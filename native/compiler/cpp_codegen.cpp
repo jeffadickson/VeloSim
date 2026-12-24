@@ -3700,6 +3700,106 @@ protected:
         }
     }
 
+    // Find the variable that a reference or an assignment target selects from.
+    Node* selected_variable(Node* e, unsigned depth = 0) const {
+        if (!e || depth > 64) return nullptr;
+        if (e->object_type() == OT::HierPath) {
+            const auto elems = lst(e, "Path_elems");
+            return elems.empty() ? nullptr : selected_variable(elems.front(), depth + 1);
+        }
+        Node* base = ref1(e, "Actual_group");
+        if (!base) return nullptr;
+        return ref1(base, "Actual_group") ? selected_variable(base, depth + 1) : base;
+    }
+
+    void collect_variables_read(Node* e, std::unordered_set<Node*>& reads, unsigned depth = 0) const {
+        if (!e || depth > 64) return;
+        if (Node* var = selected_variable(e)) reads.insert(var);
+        for (const char* f : {"Lhs", "Rhs", "Prefix", "VpiIndex", "VpiCondition", "Left_range", "Right_range",
+                              "VpiBaseExpr", "Expr"})
+            collect_variables_read(ref1(e, f), reads, depth + 1);
+        for (const char* f : {"Operands", "Path_elems", "Bit_selects", "Part_selects", "Tf_call_args", "VpiIndexes"})
+            for (Node* child : lst(e, f)) collect_variables_read(child, reads, depth + 1);
+    }
+
+    // Tell whether a block uses a value left by its previous run, as a counter
+    // does. Such a block must run once per event. Other blocks give the same
+    // result however often they run, so they can share combinational evaluation.
+    struct Carried {
+        std::unordered_set<Node*> read, written, ignored;
+    };
+    bool carries_own_value(Node* s, Carried& seen, unsigned depth = 0) const {
+        if (!s || depth > 64) return false;
+        const auto read = [&](Node* e) {
+            std::unordered_set<Node*> vars;
+            collect_variables_read(e, vars);
+            for (Node* var : vars)
+                if (!seen.written.contains(var) && !seen.ignored.contains(var)) seen.read.insert(var);
+        };
+        const auto branch = [&](Node* body, const std::unordered_set<Node*>& before,
+                                std::unordered_set<Node*>& after) {
+            seen.written = before;
+            const bool found = carries_own_value(body, seen, depth + 1);
+            after.insert(seen.written.begin(), seen.written.end());
+            return found;
+        };
+        const auto write = [&](auto&& self, Node* lhs) -> bool {
+            if (!lhs) return false;
+            if (Node* var = selected_variable(lhs)) {
+                for (Node* index : {ref1(lhs, "VpiIndex"), ref1(lhs, "VpiBaseExpr")}) read(index);
+                seen.written.insert(var);
+                return seen.read.contains(var);
+            }
+            bool found = false;
+            for (Node* part : lst(lhs, "Operands")) found |= self(self, part);
+            return found;
+        };
+        switch (s->object_type()) {
+            case OT::Begin:
+            case OT::NamedBegin:
+                for (Node* child : lst(s, "Stmts"))
+                    if (carries_own_value(child, seen, depth + 1)) return true;
+                return false;
+            case OT::Assignment:
+                read(ref1(s, "Rhs"));
+                return write(write, ref1(s, "Lhs"));
+            case OT::IfStmt:
+            case OT::IfElse: {
+                read(ref1(s, "VpiCondition"));
+                const auto before = seen.written;
+                auto after = before;
+                if (branch(ref1(s, "VpiStmt"), before, after) ||
+                    branch(ref1(s, "VpiElseStmt"), before, after)) return true;
+                seen.written = std::move(after);
+                return false;
+            }
+            case OT::CaseStmt: {
+                read(ref1(s, "VpiCondition"));
+                const auto before = seen.written;
+                auto after = before;
+                for (Node* item : lst(s, "Case_items"))
+                    if (branch(ref1(item, "Stmt"), before, after)) return true;
+                seen.written = std::move(after);
+                return false;
+            }
+            case OT::ForStmt:
+                for (Node* child : lst(s, "VpiForInitStmts"))
+                    if (carries_own_value(child, seen, depth + 1)) return true;
+                read(ref1(s, "VpiCondition"));
+                if (carries_own_value(ref1(s, "VpiStmt"), seen, depth + 1)) return true;
+                for (Node* child : lst(s, "VpiForIncStmts"))
+                    if (carries_own_value(child, seen, depth + 1)) return true;
+                return false;
+            case OT::WhileStmt:
+            case OT::DoWhile:
+            case OT::Repeat:
+                read(ref1(s, "VpiCondition"));
+                return carries_own_value(ref1(s, "VpiStmt"), seen, depth + 1);
+            default:
+                return false;
+        }
+    }
+
     void add_process(Node* p, Node* scope) {
         auto it = std::make_unique<Item>();
         it->lscope = it->rscope = scope;
@@ -3906,7 +4006,11 @@ protected:
                             return false;
                     }
                 };
-                return needs_seq(needs_seq, ref1(st, "Stmt"));
+                // A variable in the event list is feedback that has to settle, like
+                // a shift chain kept in one array, so it is not carried state.
+                Carried seen;
+                collect_variables_read(cond, seen.ignored);
+                return needs_seq(needs_seq, ref1(st, "Stmt")) || carries_own_value(ref1(st, "Stmt"), seen);
             }())) {
                 it->k = IK::Seq;
                 it->body = ref1(st, "Stmt");
@@ -17805,22 +17909,28 @@ protected:
 
     // Under --settle-reads, an initial process that can change an input of
     // combinational logic sees the outputs that follow from it.
-    void gen_stmt(Node* s, std::string& o, int in, bool comb) {
-        if (!settle_item_ || comb || !s || !cur_rw_ || cur_fn_ || cur_cls_ ||
+    template <class Generate>
+    void gen_settled(Node* s, std::string& o, int in, Generate generate) {
+        if (!settle_item_ || !s || !cur_rw_ || cur_fn_ || cur_cls_ ||
             s->object_type() == OT::Begin || s->object_type() == OT::NamedBegin) {
-            gen_stmt_now(s, o, in, comb);
+            generate(o);
             return;
         }
         RW own;
         RW* outer = std::exchange(cur_rw_, &own);
         std::string body;
-        gen_stmt_now(s, body, in, comb);
+        generate(body);
         cur_rw_ = outer;
         if (intersects(own.reads, settle_outputs_))
             for (size_t k = 0; k < parts_.size(); ++k) o += ind_s(in) + "eval_comb" + std::to_string(k) + "();\n";
         o += body;
         outer->reads.merge(own.reads);
         outer->writes.merge(own.writes);
+    }
+
+    void gen_stmt(Node* s, std::string& o, int in, bool comb) {
+        if (comb) gen_stmt_now(s, o, in, comb);
+        else gen_settled(s, o, in, [&](std::string& out) { gen_stmt_now(s, out, in, comb); });
     }
 
     // Uses the accesses found by the previous generation pass.
@@ -24838,6 +24948,10 @@ protected:
     }
 
     void gen_coro_stmt(Node* s, std::string& o, int in) {
+        gen_settled(s, o, in, [&](std::string& out) { gen_coro_stmt_now(s, out, in); });
+    }
+
+    void gen_coro_stmt_now(Node* s, std::string& o, int in) {
         if (!s) return;
         const std::string I = ind_s(in);
         const std::string top = cur_cls_ ? "_g_top->" : "";
