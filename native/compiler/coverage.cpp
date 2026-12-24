@@ -50,13 +50,8 @@ void each_child(const Node* n, Visit visit) {
     // Later visits may add layouts, but map nodes stay in place.
     const auto& layout = it->second;
     for (const auto& [slot, name] : layout) {
-        const auto& value = n->flat_values()[slot];
-        if (const auto* one = std::get_if<Node*>(&value)) {
-            if (*one) visit(*one, std::string_view(name));
-        } else if (const auto* many = std::get_if<std::vector<Node*>>(&value)) {
-            for (Node* child : *many)
-                if (child) visit(child, std::string_view(name));
-        }
+        for (Node* child : n->links(slot))
+            if (child) visit(child, std::string_view(name));
     }
 }
 
