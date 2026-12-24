@@ -9,11 +9,14 @@
  *   mode=overrun     -> overwrites 1 byte past the end of the static slab in step()
  *   mode=exception   -> throws std::runtime_error inside C++ step (caught at extern "C" boundary)
  *   mode=crash       -> triggers a real SIGSEGV (null deref) in step() when cmd pin == 1
+ *   mode=abort       -> prints to stderr and calls abort() in step()
+ *   mode=hang        -> loops forever in step()
  */
 
 #include "../../native/cosim/velosim_cosim.h"
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <new>
 #include <stdexcept>
@@ -28,7 +31,8 @@ enum FaultMode : int {
     MODE_OVERRUN    = 4,
     MODE_EXCEPTION  = 5,
     MODE_CRASH      = 6,
-    MODE_HANG       = 7
+    MODE_HANG       = 7,
+    MODE_ABORT      = 8
 };
 
 struct alignas(64) FaultyState {
@@ -50,6 +54,7 @@ FaultMode parseMode(const char* cfg) noexcept {
     if (std::strstr(cfg, "mode=exception")) return MODE_EXCEPTION;
     if (std::strstr(cfg, "mode=crash")) return MODE_CRASH;
     if (std::strstr(cfg, "mode=hang")) return MODE_HANG;
+    if (std::strstr(cfg, "mode=abort")) return MODE_ABORT;
     return MODE_CLEAN_HEAP;
 }
 
@@ -118,6 +123,11 @@ vs_cosim_status stepFn(void* state, uint64_t /*t*/, const vs_cosim_w4* in, vs_co
         if (st->mode == MODE_CRASH && (in[0].a & 1ULL) != 0ULL) {
             volatile int* p = nullptr;
             *p = 42;
+        }
+        if (st->mode == MODE_ABORT && (in[0].a & 1ULL) != 0ULL) {
+            std::fputs("faulty model gives up\n", stderr);
+            std::fflush(stderr);
+            std::abort();
         }
         if (st->mode == MODE_HANG && (in[0].a & 1ULL) != 0ULL) {
             volatile uint64_t spin = 0;
