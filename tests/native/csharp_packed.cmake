@@ -1114,6 +1114,10 @@ foreach(probe IN LISTS selected_probes)
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "STATIC_LOCALS_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Incorrect static locals ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "calleffects")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "CALLEFFECTS_OK" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Incorrect calls with side effects ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "typedkeys")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "TYPED_KEYS_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Incorrect array patterns or structure comparison ${rc} ${out} ${err}")
@@ -1888,6 +1892,34 @@ foreach(probe IN LISTS selected_probes)
     file(READ "${dir}/Vt.h" model)
     if(NOT model MATCHES "Recalculates only logic whose inputs changed")
       message(FATAL_ERROR "A name turned the skipping of unchanged logic off")
+    endif()
+  elseif(probe STREQUAL "countedloops")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "LOOPS 2a20f7ed" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A loop over an array computed something else ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    foreach(form IN ITEMS "NbaCopy<uint16_t, 64, true> " "NbaCopy<uint32_t, 5, false> " "NbaQueue<0xfffULL> " "_sum[0-9]+ [+]= " "[.]put[(]")
+      if(NOT model MATCHES "${form}")
+        message(FATAL_ERROR "An array loop is no longer generated as a plain one: ${form}")
+      endif()
+    endforeach()
+  elseif(probe STREQUAL "copyread")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "self 7 1
+self 8 7 seen 3
+child 8
+self 9 8 seen 4
+child 9
+self 10 9 seen 5
+child 9" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A copy showed a value too early ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "portrace")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "1 1, before 0 0
+2 2, before 1 1
+3 3, before 2 2
+4 4, before 3 3
+PORTS 4" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A port showed a value too early, or a stored string woke nothing ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "settleskip")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "SKIP_OK" OR NOT err STREQUAL "")

@@ -128,6 +128,17 @@ struct Arr {
     bool elem_is_shortreal = false;
     bool elem_is_event = false;
     Cls* elem_cls = nullptr;
+    uint64_t nba_writes = 0; // Elements its nonblocking assignments can write in one step
+    uint64_t nba_moving = 0; // Assignments whose element depends on more than loop counters
+    bool nba_copy = false;   // Nonblocking assignments go to a second array instead of a queue
+    // Elements that nonblocking assignments and other statements can reach, for the ones whose element is known.
+    std::pair<int64_t, int64_t> nba_span{INT64_MAX, INT64_MIN}, direct_span{INT64_MAX, INT64_MIN};
+    void forget_stores() { // Before the generator runs again
+        nba_writes = nba_moving = 0;
+        nba_span = direct_span = {INT64_MAX, INT64_MIN};
+    }
+    bool nba_apart = false;   // Both kinds store to the array, but never to the same elements
+    bool nba_realign = false; // An initial block stores to it directly
     Node* elem_mixed_rec = nullptr;
     std::string elem_vif_def;
     bool forced = false;
@@ -268,6 +279,7 @@ struct LV {
     Arr* arr = nullptr;
     std::string idx;
     Node* idx_node = nullptr;
+    Node* element = nullptr; // Selector of a fixed array's element while `idx` is its plain value
     bool slice = false;
     std::string lo;
     uint32_t w = 1;
@@ -1047,7 +1059,7 @@ protected:
     std::unordered_set<const Sig*> coro_promoted_locals_;
     std::vector<CoroDynScope*> active_dyn_scopes_;
     std::vector<std::string> coro_init_launches_;
-    std::vector<std::pair<const Item*, std::string>> coro_launch_items_; // Each launch with its generated body
+    std::vector<std::pair<Item*, std::string>> coro_launch_items_; // Each launch with its generated body
     std::string coro_helpers_;
     std::unordered_map<Cls*, std::string> coro_cls_helpers_;
     std::vector<CoroTrig> coro_trigs_;
@@ -3922,9 +3934,16 @@ protected:
     // result however often they run, so they can share combinational evaluation.
     struct Carried {
         std::unordered_set<Node*> read, written, ignored;
+        Node* subroutine = nullptr; // Its own variables start afresh in each call
     };
-    bool carries_own_value(Node* s, Carried& seen, unsigned depth = 0) const {
+    bool carries_own_value(Node* s, Carried& seen, unsigned depth = 0) {
         if (!s || depth > 64) return false;
+        const auto starts_afresh = [&](Node* var) {
+            if (!seen.subroutine || keeps_value(var, seen.subroutine)) return false;
+            for (const Node* n = var; n; n = n->parent)
+                if (n == seen.subroutine) return true;
+            return false;
+        };
         const auto read = [&](Node* e) {
             std::unordered_set<Node*> vars;
             collect_variables_read(e, vars);
@@ -3943,7 +3962,7 @@ protected:
             if (Node* var = selected_variable(lhs)) {
                 for (Node* index : {ref1(lhs, "VpiIndex"), ref1(lhs, "VpiBaseExpr")}) read(index);
                 seen.written.insert(var);
-                return seen.read.contains(var);
+                return seen.read.contains(var) && !starts_afresh(var);
             }
             bool found = false;
             for (Node* part : lst(lhs, "Operands")) found |= self(self, part);
@@ -4207,7 +4226,7 @@ protected:
                 Carried seen;
                 collect_variables_read(cond, seen.ignored);
                 if (needs_seq(needs_seq, ref1(st, "Stmt"))) return true;
-                counts_changes = carries_own_value(ref1(st, "Stmt"), seen);
+                counts_changes = carries_own_value(ref1(st, "Stmt"), seen) || effects_of_calls(ref1(st, "Stmt")).counts;
                 return counts_changes;
             }())) {
                 it->k = IK::Seq;
@@ -4298,6 +4317,57 @@ protected:
             }
         }
         items_.push_back(std::move(it));
+    }
+
+    // The function or task of a call. Tasks and void functions may be known by name only.
+    Node* called_subroutine(Node* call) {
+        if (call->object_type() != OT::FuncCall && call->object_type() != OT::TaskCall) return nullptr;
+        for (const char* field : {"Function", "Task"})
+            if (Node* callee = ref1(call, field)) return callee;
+        const Ref found = lookup_name(call->name(), call);
+        return found.fn ? found.fn->node : nullptr;
+    }
+
+    // What calling a subroutine again does, besides computing the same value again.
+    struct CallEffects {
+        bool counts = false; // Uses a value left by an earlier call, as one that counts its calls does
+        bool shows = false;  // Prints or triggers an event
+    };
+    std::unordered_map<const Node*, CallEffects> call_effects_;
+    CallEffects effects_of_calls(Node* body) {
+        CallEffects found;
+        if (!body) return found;
+        std::unordered_set<const Node*> seen{body};
+        std::vector<Node*> pending{body};
+        const auto add = [&](Node* child) {
+            for (const Node* n = child; n; n = n->parent)
+                if (n == body) {
+                    if (seen.insert(child).second) pending.push_back(child);
+                    return;
+                }
+        };
+        while (!pending.empty()) {
+            Node* n = pending.back();
+            pending.pop_back();
+            if (!n) continue;
+            Node* callee = called_subroutine(n);
+            if (Node* statement = callee ? ref1(callee, "Stmt") : nullptr) {
+                const auto [entry, fresh] = call_effects_.try_emplace(callee); // None while a recursive one is examined
+                CallEffects effects = entry->second;
+                if (fresh) {
+                    Carried inner;
+                    inner.subroutine = callee;
+                    effects = effects_of_calls(statement);
+                    effects.counts = effects.counts || carries_own_value(statement, inner);
+                    effects.shows = effects.shows || has_visible_effect(statement, true);
+                    call_effects_[callee] = effects;
+                }
+                found.counts |= effects.counts;
+                found.shows |= effects.shows;
+            }
+            for (const auto& slot : n->slots()) std::ranges::for_each(slot.links(), add);
+        }
+        return found;
     }
 
     // True for a function that only computes a value: it writes nothing but its own variables, keeps none of
@@ -8338,7 +8408,10 @@ protected:
 
     std::string arr_index_i64(Arr* a, Node* idx, Node* use) {
         if (a && !a->fixed_axes.empty() && is_axis_list(idx))
+        {
+            if (const auto offset = certain_offset(a, idx)) return affine_text(*offset);
             return fixed_offset(a, lst(idx, "Operands"), use);
+        }
         return as_i64(idx);
     }
 
@@ -10619,6 +10692,7 @@ protected:
     }
 
 #include "cpp_codegen_places.inc"
+#include "cpp_codegen_loops.inc"
 
     // One element of an array member of a record. This only asks, so it leaves no errors behind.
     MixedRecAccess record_element(Node* n) {
@@ -12666,6 +12740,8 @@ protected:
 
     std::string as_i64(Node* n) {
         if (auto it = bound_indices_.find(n); it != bound_indices_.end()) return it->second;
+        if (!loop_indices_.empty())
+            if (const auto a = affine(n); a && !a->factors.empty()) return affine_text(*a);
         if (checked_index(n)) return flat_index(n, false, [&](Node* axis) { return as_i64(axis); });
         SW s = self(n);
         std::string c = gen(n, s.w, s.s);
@@ -12680,6 +12756,8 @@ protected:
     // IEEE 1800 / Verilator / Icarus / Slang vector select addressing.
     std::string as_sel_i64(Node* n) {
         if (auto it = bound_indices_.find(n); it != bound_indices_.end()) return it->second;
+        if (!loop_indices_.empty())
+            if (const auto a = affine(n); a && !a->factors.empty()) return affine_text(*a);
         if (checked_index(n)) return flat_index(n, false, [&](Node* axis) { return as_i64(axis); });
         SW s = self(n);
         std::string c = gen(n, s.w, s.s);
@@ -13285,6 +13363,9 @@ protected:
                                cstr(n->file) + "\", " + std::to_string(n->line_no) + "))";
                     if (b.arr->akind == 3)
                         return b.arr->ew > 64 ? ("vsim_map_rd(" + selected_storage(n, b.arr) + ", " + k + ")") : ("static_cast<uint64_t>(vsim_map_rd(" + selected_storage(n, b.arr) + ", " + k + "))");
+                    if (b.arr->ew <= 64 && !(ref1(n, "Actual_group") && ref1(n, "Actual_group")->object_type() == OT::HierPath))
+                        if (const auto offset = certain_offset(b.arr, idx))
+                            return "static_cast<uint64_t>(" + selected_storage(n, b.arr) + "[" + affine_text(*offset) + "])";
                     return (b.arr->ew > 64 ? "vsim_ard_w(" : "vsim_ard(") + selected_storage(n, b.arr) + ", " + k + ", " + std::to_string(b.arr->lo) + ")";
                 }
                 if (b.sig && b.sig->vkind == 2)  // s[i] on a string: byte at index i
@@ -14828,6 +14909,7 @@ protected:
                     lv.arr = rp.arr;
                     lv.idx_node = ref1(rp.sel, "VpiIndex");
                     lv.idx = rp.arr->akind == 3 ? std::string() : arr_index_i64(rp.arr, lv.idx_node, rp.sel);
+                    lv.element = lv.idx_node;
                     lv.slice = true;
                     lv.lo = std::to_string(rp.sl.lo);
                     lv.w = rp.sl.w;
@@ -14880,6 +14962,7 @@ protected:
                 if (b.arr) {
                     lv.arr = b.arr;
                     lv.idx = arr_index_i64(b.arr, idx, n);
+                    lv.element = idx;
                     lv.w = b.arr->ew;
                     return lv;
                 }
@@ -15249,11 +15332,25 @@ protected:
                 o += I + "}\n";
                 return;
             }
-            if (nba) a->nba = true;
+            const auto offset = certain_offset(a, lv.element);
+            auto& span = nba ? a->nba_span : a->direct_span;
+            span.first = std::min(span.first, offset ? offset->low : 0);
+            span.second = std::max(span.second, offset ? offset->high : a->depth);
+            if (nba) {
+                a->nba = true;
+                if (!offset) ++a->nba_moving;
+                a->nba_writes += loop_turns_;
+                if (store_in_loop(lv, val, o, in)) return;
+                if (offset && !lv.slice && a->ew <= 64 && !cur_cls_ && !opts_.savable) {
+                    const std::string at = affine_text(*offset);
+                    o += I + "q_" + a->cpp + ".put(" + at + ", " + val + ");\n" + I + "q_" + a->cpp + ".wrote(" + at + ", " + at + ");\n";
+                    return;
+                }
+            }
             // Invalid fixed-array coordinates suppress only the storage update.
             // Evaluate calls and increments even when no element is selected.
             const std::string staged = tmp();
-            const std::string i = tmp();
+            const std::string i = offset && !nba ? "_d" + std::to_string(next_tmp_++) : tmp(); // stores_array knows the name
             o += I + "{ const int64_t " + i + " = (" + lv.idx + ") - (" + std::to_string(a->lo) + "LL);\n";
             o += I + "  const auto " + staged + " = " + val + ";\n";
             // Function copy-out and packed slice updates use the current
@@ -18544,13 +18641,13 @@ protected:
         return "_vis";
     }
     // Whether a statement triggers an event, or calls a task that does so or prints.
-    bool has_visible_effect(Node* body, bool in_task, unsigned depth = 0) const {
+    bool has_visible_effect(Node* body, bool in_task, unsigned depth = 0) {
         bool found = false;
         walk_coro_ast(body, [&](Node* s) {
             const OT type = s->object_type();
             if (type == OT::EventStmt || (in_task && type == OT::SysTaskCall)) found = true;
             else if (type == OT::TaskCall && !found && depth < 16)
-                if (Node* task = ref1(s, "Task")) found = has_visible_effect(ref1(task, "Stmt"), true, depth + 1);
+                if (Node* task = called_subroutine(s)) found = has_visible_effect(ref1(task, "Stmt"), true, depth + 1);
         });
         return found;
     }
@@ -18562,9 +18659,10 @@ protected:
         gen_stmt(it.body, body, 3, true);
         comb_item_ = nullptr;
         it.code += "    {\n";
-        // Event triggers and the messages of a task are seen outside this process, so a block
+        // Event triggers, and the messages and counters of a task or function, are seen outside this process, so a block
         // with them runs only when an input changed, never again just to settle the logic.
-        const bool effects = has_visible_effect(it.body, false);
+        const CallEffects calls = effects_of_calls(it.body);
+        const bool effects = calls.counts || calls.shows || has_visible_effect(it.body, false);
         if (effects) comb_visible_ = true;
         if (comb_visible_) {
             const size_t id = sense_ids_.try_emplace(&it, sense_ids_.size()).first->second;
@@ -18578,6 +18676,9 @@ protected:
         }
         it.code += body + "    }\n";
     }
+    // Blocks whose effects are seen outside wait for the end of startup, so the logic settles once more then.
+    std::string wake_visible() const { return skips_settle_ && !sense_ids_.empty() ? "    _changed = ~0ULL;\n" : ""; }
+
     // Compares what the whole process reads with what it read when it last ran.
     std::string sense_members() const {
         std::string o;
@@ -19535,6 +19636,7 @@ protected:
                 return;
             }
             case OT::ForStmt: {
+                if (gen_counted_loop(s, o, in, comb)) return;
                 const std::string label = "_cont" + std::to_string(next_tmp_++);
                 o += I + "{\n";
                 for (Node* i0 : lst(s, "VpiForInitStmts")) gen_stmt(i0, o, in + 1, comb);
@@ -20496,11 +20598,13 @@ protected:
         return ti;
     }
     void store_str(const TgtInfo& ti, const std::string& se, std::string& o, int in, bool comb) {
+        if (ti.str && !ti.sig->local) note_write(ti.sig->id);
         if (ti.str) { o += ind_s(in) + rd_raw(ti.sig) + " = " + se + ";\n"; return; }
         const std::string w = std::to_string(ti.w);
         emit_store(ti.lv, ti.w <= 64 ? "vsim_rt::sv_pack64(" + se + ", " + w + ")" : "vsim_rt::sv_str_to_wide<" + ty(ti.w) + ">(" + se + ", " + w + ")", false, comb, o, in);
     }
     void store_scan(const TgtInfo& ti, const std::string& so, std::string& o, int in, bool comb) {
+        if (ti.str && !ti.sig->local) note_write(ti.sig->id);
         if (ti.str) { o += ind_s(in) + rd_raw(ti.sig) + " = vsim_rt::sv_so_str(" + so + ");\n"; return; }
         const std::string w = std::to_string(ti.w);
         std::string v = ti.real ? "vsim_rt::sv_so_real(" + so + ")"
@@ -27537,6 +27641,7 @@ protected:
                         const std::string it = tmp();
                         o += I + "  const int64_t " + it + " = static_cast<int64_t>(" + idx_init + ");\n";
                         lv.idx = it;
+                        lv.element = nullptr;
                     }
                     if (cap_lo) {
                         const std::string lt = tmp();
@@ -27562,7 +27667,7 @@ protected:
                     arg_extra += ", " + gen_event_expr(ec_cond);
                     cur_scope_ = save_sc;
                 }
-                if (cap_idx) { sig_extra += ", int64_t _lhs_idx"; arg_extra += ", static_cast<int64_t>(" + idx_init + ")"; lv.idx = "_lhs_idx"; }
+                if (cap_idx) { sig_extra += ", int64_t _lhs_idx"; arg_extra += ", static_cast<int64_t>(" + idx_init + ")"; lv.idx = "_lhs_idx"; lv.element = nullptr; }
                 if (cap_lo) { sig_extra += ", int64_t _lhs_lo"; arg_extra += ", static_cast<int64_t>(" + lo_init + ")"; lv.lo = "_lhs_lo"; }
                 std::string hb;
                 hb += "  " + std::string(is_static_cls ? "static " : "") + "vsim_rt::VCoro " + hname + "(" +
@@ -28149,7 +28254,7 @@ protected:
             start_body += "      _coro_check_triggers();\n";
             start_body += "    }\n";
         }
-        start_body += "    _init_done = true;\n";
+        start_body += "    _init_done = true;\n" + wake_visible();
         start_body += "    _coro_settle();\n";
         start_body += "    if (_finished) _coro_clear();\n";
         if (!opts_.initial_source_filename.empty() && !coro_init_launches_.empty()) {
@@ -28220,14 +28325,21 @@ protected:
         return false;
     }
 
-    // Whether code may change an array otherwise than through its update queue.
-    static bool stores_array(const std::string& text, const std::string& name) {
+    // Whether code may change an array otherwise than through its update queue. `placed` passes over the stores
+    // that emit_array_store has entered in the array's direct_span.
+    static bool stores_array(const std::string& text, const std::string& name, bool placed = false) {
         const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
         constexpr std::string_view load = "vsim_ard(";
         for (size_t p = text.find(name); p != std::string::npos; p = text.find(name, p + 1)) {
             size_t end = p + name.size();
             if ((p && word(text[p - 1])) || (end < text.size() && word(text[end]))) continue;
             if (p >= load.size() && text.compare(p - load.size(), load.size(), load) == 0) continue;
+            if (placed && text.compare(end, 3, "[_d") == 0) continue;
+            if (p > 1 && end < text.size() && text[end] == ';' && text.compare(p - 2, 2, "= ") == 0) {
+                // `other = array;` reads it, unless that binds a reference.
+                const size_t begin = text.find_last_of(";{}\n", p);
+                if (text.substr(begin == std::string::npos ? 0 : begin, p - (begin == std::string::npos ? 0 : begin)).find('&') == std::string::npos) continue;
+            }
             if (end >= text.size() || text[end] != '[' || (p && text[p - 1] == '&')) return true;
             for (int depth = 0; end < text.size(); ++end) {
                 depth += text[end] == '[' ? 1 : text[end] == ']' ? -1 : 0;
@@ -28307,6 +28419,18 @@ protected:
             (!use_coro_ && (has_delay_ || !conditional_.empty()))) return keep("delays compiled into the model");
         if (opts_.vpi_objects || opts_.root_access) return keep("VPI or root access");
         if (has_dpi_ || !embedded_adapters_.empty()) return keep("DPI or embedded C code");
+        // A system task may store into a variable without listing it. Whatever a process names but doesn't list, it may write.
+        std::unordered_map<std::string_view, int> ids;
+        for (const auto& s : sigs_) ids.emplace(std::string_view(s->cpp).substr(s->cpp.find('.') + 1), s->id);
+        for (const auto& a : arrs_) ids.emplace(a->cpp, a->id);
+        const auto list_all = [&](Item& it, const std::string& code) {
+            std::set<int> named;
+            named_storage(code, ids, named);
+            for (int id : named)
+                if (!it.rw.reads.count(id)) it.rw.writes.insert(id);
+        };
+        for (int i : parts_[0].seq) list_all(*items_[static_cast<size_t>(i)], reached_code(items_[static_cast<size_t>(i)]->code));
+        for (const auto& [it, text] : coro_launch_items_) list_all(*it, reached_code(text));
         std::set<int> used, made;
         for (int i : parts_[0].comb) {
             const Item& it = *items_[static_cast<size_t>(i)];
@@ -29122,6 +29246,17 @@ protected:
 
     // Port connections and assignments that only rename a signal need no storage and no
     // code: the copy reads the source. Uses the accesses found by the first pass.
+    // Signals and arrays that generated code names, by their C++ names.
+    static void named_storage(const std::string& code, const std::unordered_map<std::string_view, int>& ids, std::set<int>& out) {
+        const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+        for (size_t p = 0; p < code.size();) {
+            if (!word(code[p])) { ++p; continue; }
+            const size_t begin = p;
+            while (p < code.size() && word(code[p])) ++p;
+            if (const auto found = ids.find(std::string_view(code).substr(begin, p - begin)); found != ids.end()) out.insert(found->second);
+        }
+    }
+
     void share_copies() {
         // Outside code can write a copy itself, and coverage counts its toggles.
         if (opts_.four_state || opts_.threads != 1 || cov_active_ || opts_.emit_vpi || opts_.vpi_objects || opts_.root_access ||
@@ -29142,6 +29277,32 @@ protected:
         const auto plain = [](const Sig* s) {
             return !s->local && s->vkind == 0 && !s->forced && !s->mixed_record && !s->string_record && !s->is_scalar_ref && !s->alias_of;
         };
+        // A process may write a variable at once while another one of the same time, or itself, reads it through a port.
+        // The port changes only after both have run, so it keeps a value of its own.
+        std::set<int> written, read;
+        std::unordered_map<std::string_view, int> ids;
+        for (const auto& s : sigs_) ids.emplace(s->cpp, s->id);
+        // Likewise a combinational block that writes the source and reads the copy, whose statements may be items of their own.
+        std::unordered_map<int, std::set<int>> group_reads;
+        std::unordered_map<int, std::vector<const Item*>> block_writers;
+        for (const auto& it : items_) {
+            if (it->k == IK::Cont || it->k == IK::Bind) continue;
+            if (it->k == IK::Comb) {
+                if (it->grp >= 0) group_reads[it->grp].insert(it->rw.reads.begin(), it->rw.reads.end());
+                for (int w : it->rw.writes) block_writers[w].push_back(it.get());
+                continue;
+            }
+            written.insert(it->rw.writes.begin(), it->rw.writes.end());
+            named_storage(reached_code(it->code), ids, read);
+            // The reads of a clocked process also name its clocks, which it doesn't read at another time.
+            if (it->k != IK::Seq) read.insert(it->rw.reads.begin(), it->rw.reads.end());
+        }
+        const auto read_by_writer = [&](int source, int copy) {
+            const auto writers_of = block_writers.find(source);
+            return writers_of != block_writers.end() && std::any_of(writers_of->second.begin(), writers_of->second.end(), [&](const Item* it) {
+                return it->rw.reads.count(copy) || (it->grp >= 0 && group_reads.at(it->grp).count(copy));
+            });
+        };
         for (const auto& it : items_) {
             if ((it->k != IK::Cont && it->k != IK::Bind) || it->prim || it->net >= 0 || it->is_inout_bind) continue;
             if (it->continuous && ref1(it->continuous, "Delay")) continue;
@@ -29151,7 +29312,8 @@ protected:
             if (!copy || !source || !plain(copy) || !plain(source) || copy->w != source->w) continue;
             if (copy->top_port || copy->nba || copy->init || writers[copy->id] != 1) continue;
             source = storage(source);
-            if (source == copy) continue;
+            if (source == copy || read_by_writer(source->id, copy->id) ||
+                ((source->blk_process || source->blk_initial) && written.count(source->id) && read.count(copy->id))) continue;
             copy->copy_of = source;
             copies_.emplace(copy->id, copy);
             it->is_shared_copy = true;
@@ -29950,7 +30112,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         for (const std::string& block : opts_.header_blocks) o += block + "\n";
         o += "namespace vsim_rt {\n";
         o += "static inline constexpr int64_t vsim_sext_c(uint64_t v, unsigned w) { return (w == 0u || w >= 64u) ? static_cast<int64_t>(v) : static_cast<int64_t>(v << (64u - w)) >> (64u - w); }\n";
-        o += "struct Nba { uint32_t idx; uint64_t mask; uint64_t val; };\n";
+        o += "struct Nba { uint32_t idx; uint64_t mask; uint64_t val; };\n" + nba_types();
         o += "}\n";
         if (any_wide_) emit_wide_runtime(o);
         const size_t wide_insert_pos = o.size();
@@ -29978,7 +30140,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                  "    return h;\n"
                  "  }\n";
         }
-        o += "  using Nba = vsim_rt::Nba;\n";
+        o += "  using Nba = vsim_rt::Nba;\n  template <uint64_t Mask> using NbaQueue = vsim_rt::NbaQueue<Mask>;\n  template <class T, size_t N, bool Whole> using NbaCopy = vsim_rt::NbaCopy<T, N, Whole>;\n";
         if (object_nba_)
             o += "  std::vector<std::function<void()>> _nba_objs;\n"
                  "  void _nba_put(std::function<void()> store) { _nba_objs.push_back(std::move(store)); }\n"
@@ -30504,9 +30666,9 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         for (auto& pi : parts_)
             for (Sig* s : pi.nba_sigs)
                 if (!s->top_port) in_struct.insert(s);
-        for (auto& s : sigs_) {
-            if (s->local || s->copy_of || in_struct.count(s.get()) || s->top_port) continue;
-            if (s->mixed_record) o += "  " + sig_cpp_type(s.get()) + " " + s->cpp + "{};\n";
+        for (Sig* s : members_in_order()) {
+            if (s->local || s->copy_of || in_struct.count(s) || s->top_port) continue;
+            if (s->mixed_record) o += "  " + sig_cpp_type(s) + " " + s->cpp + "{};\n";
             else if (s->vkind == 6) o += "  " + vif_struct_name(s->vif_def) + " " + s->cpp + ";\n";
             else if (s->vkind == 5) o += "  vsim_rt::VEvent " + s->cpp + ";\n";
             else if (s->vkind == 3 && s->cls) o += "  std::shared_ptr<" + s->cls->cpp + "> " + s->cpp + ";\n";
@@ -30575,10 +30737,6 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             }
             if (a->depth <= 65536) o += "  std::array<" + arr_elem_cpp_type(a.get()) + ", " + std::to_string(a->depth) + "> " + a->cpp + "{};\n";
             else o += "  std::vector<" + arr_elem_cpp_type(a.get()) + "> " + a->cpp + ";\n";
-            if (a->nba) {
-                if (a->ew > 64) o += "  struct NbaW_" + a->cpp + " { uint32_t idx; " + stype(a->ew) + " val; };\n  std::vector<NbaW_" + a->cpp + "> q_" + a->cpp + ";\n";
-                else o += "  std::vector<Nba> q_" + a->cpp + ";\n";
-            }
         }
         for (const auto& it : items_) {
             if (it->k != IK::Seq) continue;
@@ -30677,6 +30835,9 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             o += "  void _sva_observe() {\n" + std::string(sva_disable_.empty() ? "" : "    _sva_disable();\n") + sva_observe_ + "  }\n";
         o += "\n";
         plan_settle();
+        plan_copies();
+        for (const auto& a : arrs_)
+            if (a->nba && a->akind == 0 && !a->function_local && !a->block_array && a->cpp.rfind("f_", 0) != 0) o += nba_member(*a);
         o += skips_settle_ ? "  // Recalculates only logic whose inputs changed.\n" : "  // Recalculates all logic after each change: " + settle_note_ + ".\n";
         // The scheduler owns ordering, edge snapshots and NBA commits.
         // Keep each instance's executable processes and port transfers
@@ -30944,6 +31105,11 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         }
         const bool sync_initial_nba = !use_coro_ && !has_delay_ &&
             std::any_of(items_.begin(), items_.end(), [](const auto& it) { return it->k == IK::Initial; });
+        // A second array starts out equal to the first, before any process can store to it.
+        const auto align_copies = [&](bool changed) {
+            for (const auto& a : arrs_) if (a->nba_copy && (!changed || a->nba_realign)) o += "    q_" + a->cpp + ".align(" + a->cpp + ");\n";
+        };
+        align_copies(false);
         if (sync_initial_nba) {
             for (size_t k = 0; k < parts_.size(); ++k) o += "    snap" + std::to_string(k) + "();\n";
         }
@@ -30960,11 +31126,12 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 o+="#include \""+name+"\"\n";
             }
         } else o+=initial_code();
+        align_copies(true);
         o += "    if (!_finished) {\n";
         if (sync_initial_nba) {
             for (size_t k = 0; k < parts_.size(); ++k) o += "    commit" + std::to_string(k) + "();\n";
         }
-        o += "    _init_done = true;\n";
+        o += "    _init_done = true;\n" + wake_visible();
         if (cov_active_) o += "    _vcov_static = 1;\n";
         o += "    init_static();\n";
         o += sva_init_ + sva_refresh_;
@@ -31044,7 +31211,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             }
             for (Arr* a : P.nba_arrs) {
                 const std::string aid = std::to_string(a->id);
-                if (a->forced && a->akind == 0) {
+                if (a->nba_copy) o += "    q_" + a->cpp + ".commit(" + a->cpp + ");\n";
+                else if (a->forced && a->akind == 0) {
                     if (a->elem_is_real) {
                         o += "    for (const auto& w : q_" + a->cpp + ") if (!_afm_" + aid + "[w.idx]) " + a->cpp + "[w.idx] = static_cast<" + arr_elem_cpp_type(a) + ">(w.val);\n";
                     } else if (a->ew > 64) {
@@ -31975,6 +32143,7 @@ EmitResult Gen::run() {
     reset_coro_emit();
     proven_cases_.clear();
     sva_past_variables_ = 0;
+    for (auto& a : arrs_) a->forget_stores();
     for (auto& f : fns_) f->generated = false;
     for (auto& c : classes_)
         for (Fn* m : c->methods) gen_fn(m);
