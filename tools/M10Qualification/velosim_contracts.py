@@ -100,9 +100,11 @@ class Contracts(unittest.TestCase):
                    VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
         t = self.test
         safe = self.root / "safe.vlt"
-        safe.write_text("// comment\n`verilator_config\nno_inline -module \"l*\"\n/* x */ public -module \"l*\"\n")
+        safe.write_text("// comment\n`verilator_config\nno_inline -module \"l*\"\n/* x */ public -module \"l*\"\n"
+                        "split_var -module \"l*\" -var \"v\"\n")
         accepted = [*sorted(backend.TOOL_FLAGS), "--compiler msvc", "--make gmake", "--output-split 10",
-                    "--output-split-cfuncs 1", "--reloop-limit 63", "-CFLAGS -Wno-unused", str(safe)]
+                    "--output-split-cfuncs 1", "--reloop-limit 63", "-CFLAGS -Wno-unused", "--expand-limit 5",
+                    "-CFLAGS -ggdb", "-LDFLAGS -ggdb", "-LDFLAGS -rdynamic", str(safe)]
         with patch.dict(backend.os.environ, env):
             for group in ("verilator_flags2", "v_flags2"):
                 for option in accepted:
@@ -127,15 +129,40 @@ class Contracts(unittest.TestCase):
                 path.write_text(text)
                 unsafe.append(str(path))
             for option in ("--converge-limit 5", "--sc", "-Werror-WIDTH", "-Wno-fatal", "--structs-packed",
-                           "--compiler other", "--compiler", "--output-split -1", "-CFLAGS -DX=1",
+                           "--compiler other", "--compiler", "--output-split -1", "-CFLAGS -DX=1", "-LDFLAGS -lother",
                            "--stats --unknown", str(self.root / "missing.vlt"), *unsafe):
                 for group in ("verilator_flags2", "v_flags2"):
                     with self.subTest(group=group, option=option), self.assertRaises(RuntimeError):
                         t.compile(**{group: [option]})
+            # Reports are written by the generator, never recorded as ignored.
+            for options, option, name in ((["--stats", "+define+KEPT=1"], "--stats", "__stats.txt"),
+                                          (["--make json +define+KEPT=1"], "--make-json", ".json")):
+                for group in ("verilator_flags2", "v_flags2"):
+                    with self.subTest(group=group, option=option):
+                        t.ignored_options = []
+                        start = len(t.events)
+                        t.compile(**{group: options})
+                        elaborate, generate, _ = t.events[start:]
+                        self.assertEqual(t.ignored_options, [])
+                        self.assertIn("KEPT=1", elaborate["argv"])
+                        path = generate["argv"][generate["argv"].index(option) + 1]
+                        self.assertEqual(Path(path), Path(t.obj_dir, t.vm_prefix + name))
             # Without the C# path the native compiler still rejects them.
             backend.os.environ.pop("VELOSIM_CSHARP_CLI")
             with self.assertRaises(RuntimeError):
                 t.compile(v_flags2=["--stats"])
+
+    def test_run_placement(self):
+        """Only processor and memory placement may wrap a simulation."""
+        t = self.test
+        Path(t.run_log_filename).write_text("*-* All Finished *-*\n")
+        t.compile()
+        t.execute(run_env="numactl -m 0 -C 0,0-3")
+        self.assertEqual(t.events[-1]["argv"][:5], ["numactl", "-m", "0", "-C", "0,0-3"])
+        for text in ("LD_LIBRARY_PATH=x", "numactl -C", "numactl -C 0 true", "numactl --show x", "env -m 0",
+                     "VERILATOR_NUMA_STRATEGY=none"):
+            with self.subTest(text=text), self.assertRaises(RuntimeError):
+                t.execute(run_env=text)
 
     def test_golden_stop(self):
         """A recorded fatal stop requires status 1 and cannot be skipped."""
@@ -415,6 +442,106 @@ class Contracts(unittest.TestCase):
             self.assertEqual(event["checks"], config)
             self.assertEqual(event["argv"][-2:], options)
             self.assertEqual(event["golden_sha256"], backend.digest(golden))
+
+    def test_golden_refusals(self):
+        """Only faults in the source count, never features Verilator lacks."""
+        golden = self.root / "refusal.out"
+
+        def faults(*lines):
+            golden.write_text("\n".join([*lines, "%Error: Exiting due to 1 error(s)"]) + "\n")
+            return backend.golden_refusals(golden)
+        self.assertEqual(faults("%Error: t/a.v:3:1: bad", "    3 | code", "%Error-NOTIMING: t/a.v:4:1: worse"),
+                         {("t/a.v", 3): ["bad"], ("t/a.v", 4): ["worse"]})
+        self.assertEqual(faults("%Warning-WIDTH: t/a.v:3:1: narrow"), {("t/a.v", 3): ["narrow"]})
+        self.assertEqual(faults("%Warning-WIDTH: t/a.v:3:1: narrow", "%Error: no top"), {None: ["no top"]})
+        # Follow-on errors on an unsupported line are dropped with it.
+        self.assertEqual(faults("%Error-UNSUPPORTED: t/a.v:3:1: Unsupported: x", "%Error: t/a.v:3:9: not found"), {})
+        self.assertEqual(faults("%Error: Internal Error: t/a.v:3:1: broke"), {})
+        golden.write_text("%Error: t/a.v:3:1: printed by a run\n")
+        self.assertEqual(backend.golden_refusals(golden), {})
+        self.assertEqual(backend.golden_refusals(self.root / "missing.out"), {})
+
+    def test_golden_limits(self):
+        """A golden is set aside only if every error in it is a Verilator limit."""
+        golden = self.root / "limit.out"
+        unsupported, internal = "%Error-UNSUPPORTED: t/a.v:3:1: Unsupported: x", "%Error: Internal Error: t/a.v:3:1: broke"
+        illegal, policy, end = "%Error: t/a.v:4:1: bad", "%Error-NEEDTIMINGOPT: t/a.v:4:1: which", "%Error: Exiting due to 1 error(s)"
+        for lines, expected in (((unsupported, end), True), ((internal,), True), ((unsupported, internal), True),
+                                ((unsupported, illegal, end), False), ((illegal, internal), False),
+                                ((policy, internal), False), ((policy, end), False), ((illegal, end), False),
+                                (("%Warning-WIDTH: t/a.v:3:1: narrow", end), False),
+                                ((unsupported,), False), (("plain text",), False)):
+            golden.write_text("\n".join(lines) + "\n")
+            with self.subTest(lines=lines):
+                self.assertIs(backend.golden_limit(golden), expected)
+        self.assertFalse(backend.golden_limit(None))
+        self.assertFalse(backend.golden_limit(self.root / "missing.out"))
+
+    def test_limit_contract(self):
+        """Legal code that only Verilator refuses must build, and is recorded."""
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        t = self.test
+        golden = self.root / "limit.out"
+        golden.write_text("%Error-UNSUPPORTED: t/a.v:3:1: Unsupported: x\n%Error: Exiting due to 1 error(s)\n")
+        with patch.dict(backend.os.environ, env):
+            t.compile(fails=False, expect_filename=str(golden))
+            self.assertIsNotNone(t.binary)
+            self.assertFalse(t.refused)
+            self.assertEqual(t.limit_golden, backend.digest(golden))
+            self.assertFalse(any(event["checks"].get("expect_filename") for event in t.events))
+            # A front end that refuses the code too must fail the driver.
+            t.rc = 1
+            with self.assertRaisesRegex(RuntimeError, "Unexpected elaborate status"):
+                t.compile(fails=False, expect_filename=str(golden))
+
+    def test_refusal_contract(self):
+        """A refusal passes only on the golden's lines and for the golden's reasons."""
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        t = self.test
+        t.compile_log_filename = str(self.root / "compile.log")
+        log = Path(t.compile_log_filename)
+        golden = self.root / "refusal.out"
+        fork, wait = (f"elaboration error: VFE_NO_TIMING t/a.v:{n} a wait cannot be built with --no-timing\n" for n in (3, 5))
+        golden.write_text("%Error-NOTIMING: t/a.v:3:1: Fork statements require --timing\n"
+                          "%Error-NOTIMING: t/a.v:5:1: Wait statements require --timing\n%Error: Exiting due to 2 error(s)\n")
+        with patch.dict(backend.os.environ, env):
+            for fails in (True, False):
+                config = dict(fails=fails, expect_filename=str(golden), verilator_flags2=["--no-timing"])
+                t.rc = 0
+                log.write_text(fork + wait)
+                with self.assertRaisesRegex(RuntimeError, "Unexpected diagnostic status"):
+                    t.compile(**config)
+                t.rc = 1
+                for text, reason in ((fork, "not reported"), ("", "accepted"), ("t/a.v:3:1: error: expected\n", "unrelated"),
+                                     (fork + wait + wait.replace(":5 ", ":6 "), "not in the golden"),
+                                     (fork + wait + "elaboration error: unknown module 'x'\n", "unrelated"),
+                                     (fork + wait.replace("NO_TIMING", "STREAM_WIDTH"), "not in the golden")):
+                    log.write_text(text)
+                    with self.subTest(text=text), self.assertRaisesRegex(RuntimeError, "VSIM_REFUSAL.*" + reason):
+                        t.compile(**config)
+                log.write_text(fork + wait)
+                t.compile(**config)
+                event = t.events[-1]
+                self.assertEqual((event["phase"], event["diagnostic"]), ("diagnostic", "illegal-source"))
+                self.assertIn("--no-timing", event["argv"])
+                self.assertEqual(event["golden_sha256"], backend.digest(golden))
+                count = len(t.events)
+                t.execute()
+                self.assertEqual(len(t.events), count)
+            # Without a golden, only errors that call the source illegal count.
+            t.compile(fails=True)
+            log.write_text("elaboration error: VFE_STREAM_SLICE t/a.v:3 unknown width\n")
+            with self.assertRaisesRegex(RuntimeError, "unrelated"):
+                t.compile(fails=True)
+            golden.write_text("%Error-UNSUPPORTED: t/a.v:3:1: Unsupported: x\n%Error: Exiting due to 1 error(s)\n")
+            with self.assertRaises(RuntimeError):
+                t.compile(fails=True, expect_filename=str(golden))
+            t.rc = 0
+            t.compile()
+            self.assertIsNotNone(t.binary)
+            self.assertFalse(t.refused)
 
     def test_csharp_function_and_public_options(self):
         """Keep function calls and VPI independent of process splitting."""

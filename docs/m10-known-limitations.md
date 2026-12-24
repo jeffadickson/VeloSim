@@ -1515,8 +1515,8 @@ Wave 227 resolved the 3 coroutine class `native-failure`s (`t_scheduling_7`, `t_
 ## QUAL-459 | Waves 278–300 honest out-of-scope CLI/host buckets and IEEE-vs-Verilator divergences
 
 ### Out-of-scope CLI / host / PLI buckets (remain honestly rejected)
-- Reporting/stats/coverage/debug: the `--coverage*`, `--debug*` and `--dump*` options not listed under "Ignored tool-only options" below.
-- Alternate backends/hosts: `--sc` / `-sc`, `--structs-packed`, `--public`, `--protect-lib`, `.vlt` config files with any directive not listed below, custom C++/PLI/SystemC hosts, and `compile-golden` expectations.
+- Reporting/coverage/debug: the `--coverage*`, `--debug*` and `--dump*` options not listed under "Ignored tool-only options" below.
+- Alternate backends/hosts: `--sc` / `-sc`, `--structs-packed`, `--public`, `--protect-lib`, `.vlt` config files with any directive not listed below, custom C++/PLI/SystemC hosts, and `compile-golden` expectations other than the two kinds described below.
 - Fatal/semantic warning overrides: `-Werror-*`, `--Werror-*`, `-Wno-fatal`, `--Wno-fatal`, `-Wno-CONSTRAINTIGN`, `--Wno-CONSTRAINTIGN`.
 - Verilator-internal extensions: `$c(...)` inline C++ escapes and defining the `VERILATOR` preprocessor macro, except for drivers that compile their own DPI C sources. Those sources are already built with `-DVERILATOR`, so the SystemVerilog side must agree with them.
 
@@ -1531,10 +1531,33 @@ Every IEEE 1800-2023 Annex H argument type is passed: C numbers, `chandle`, `str
 The adapter drops options that only tune, report on or debug Verilator, instead of rejecting the driver. `TOOL_FLAGS`, `TOOL_OPERANDS` and `VLT_DIRECTIVES` in `velosim_backend.py` are the complete list. Each drop is recorded as `ignored_options` in the driver's `velosim.json`.
 - An ignored option is not an implemented one. `--coverage*` produces no coverage data and `--trace-fst` writes no FST file. Drivers that inspect such output still fail their own check.
 - Options that can change simulation results, such as `--converge-limit`, are still rejected.
-- Compile goldens are still rejected. They mostly record code Verilator must refuse, and accepting them would create false passes.
+- A driver whose compile golden records illegal code passes only if the C# front end refuses the same source lines for the same reasons. `ILLEGAL_SOURCE` in `velosim_backend.py` pairs each front end error with Verilator's wording. An extra error, a missing one or an error that means "not supported" fails the driver.
+- A compile golden that records only a Verilator limit (`%Error-UNSUPPORTED` or an internal error) is set aside when the driver writes `fails=test.vlt_all`, as upstream does for other simulators (approved by Jeff, 2026-12-23). The code is legal, so VeloSim must build it, and run it if the driver does. The driver's `velosim.json` records the golden as `verilator_limit_golden_sha256`. Many of these drivers never run a simulation, so a pass can mean only that the code builds. Drivers that write `fails=True` are still rejected.
+- Goldens for Verilator's own policies (`NEEDTIMINGOPT`, `UNOPTFLAT`, `IMPLICITSTATIC`, `SYMRSVDWORD`) are not matched.
 - When a run golden ends in `Aborting...`, the run must match that golden and exit with status 1, even though `test.vlt_all` is false here. A driver whose own golden records such a stop fails if that check never runs.
 
+### Model reports (C# path)
+`--stats` writes `<prefix>__stats.txt` and `--make json` writes `<prefix>.json`. `native/compiler/stats_report.hpp` lists every figure. A line has Verilator's name only when it counts the same thing in the generated VeloSim model. A figure of a pass that VeloSim does not have is left out, never written as zero, so drivers that look for it still fail.
+- Shared figures: stored `$past` samples, `unique`/`priority` checks proven while compiling, and `#0`, constant and variable delays. The four-state backend leaves these out.
+- Not reported, because they describe Verilator's own passes: `LiftExpr`, case tables and trees, `Combined CFuncs`, gate inlining, `SplitVar`, slice limits, loop unrolling, NBA schemes, `act` triggers, `Unknowns`, `Node count`, forced-select splitting and redundant conditions.
+- Not produced, because they are files of Verilator's C++ back end: `*_classes.mk`, `*__pch.h`, `*___024root.h`, `*__Vclpkg__0.cpp`, constant-pool files and hierarchical block wrappers.
+- `t_case_huge_noopt` only checks that a figure is absent. It passes since the report exists, which says nothing about case optimization.
+- `VL_DEBUG`, `--public` parameters, `-fno-assemble` and `--fslice-element-limit` remain rejected.
+
+### Mixed blocking and nonblocking writes
+In the two-state coroutine and cycle backends a blocking write keeps the bits that are already scheduled for the same variable. Two cases remain: `string` variables take a nonblocking assignment immediately, and the four-state backend still loses the scheduled bits, as do two-state variables reached through a virtual interface.
+
 ### IEEE 1800 vs. Verilator divergences preserved intentionally
+- `t_string_byte`: a string literal shorter than the unpacked `byte` array it initializes is left-justified and zero-filled on the right (5.9); Verilator right-justifies it.
+- `t_array_mda`: an out-of-range row of a two-state array reads 0 (7.4.5); Verilator reads row 0.
+- `t_emit_constw`: the in-range bits of a partly out-of-range `data[i +: 8]` are kept (11.5.1); Verilator returns different ones.
+- `t_param_avec`: an array assigned between `[0:7]` and `[7:0]` pairs elements left to right (7.6); Verilator pairs equal indices there.
+- `t_stream_queue`: a 128-bit stream stored in a queue of 129-bit elements is left-justified and zero-filled on the right (11.4.14.3); Verilator right-justifies it.
+- `t_interface_virtual_controlflow` and `t_interface_virtual_sched_act`: `always @(x)` does not run at time 0 without an event (9.4.2). Verilator prints one extra line there.
+- `t_opt_expand_keep_widths`: `$monitor` prints once for a time step (21.2.3); Verilator's golden has the line twice.
+- `t_constraint_global_cls_arr`: a class handle compared with an integer is refused (8.4).
+- `t_math_div.v:109-110`: division by a run-time zero is X, which two-state mode shows as 0.
+- `t_param_type5`: the expected `$typename` text is Verilator's own spelling, not the one in 20.6.1.
 - `t_math_shortreal.v:85`: IEEE 32-bit `shortreal` precision preserved.
 - `t_select_plus.v:65`: IEEE 1800 §11.5.1 partial out-of-bounds write yields `80'h0f` (Verilator produces `80'h0e`).
 - `t_math_signed5.v:150-152`: two-state mode evaluates `0/0 == 0` (`4'he`) without fabricating X; four-state mode produces `4'bxxxx`.
