@@ -23,6 +23,16 @@ class Refused(Exception):
     pass
 
 
+def cpu_flags():
+    """The compiler option for VELOSIM_CPU: native, portable (the default here) or a CPU name such as x86-64-v3."""
+    cpu = os.environ.get("VELOSIM_CPU") or "portable"
+    if cpu == "portable":
+        return []
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", cpu):
+        raise SystemExit(f"VSIM_INFRA_CPU unsupported VELOSIM_CPU {cpu!r}")
+    return ["-march=" + cpu]
+
+
 def words(groups):
     return [word for group in groups or [] for word in shlex.split(group)]
 
@@ -221,7 +231,7 @@ def compile(test, p):  # pylint: disable=redefined-builtin
     test.step("generate", 300, generate, test.compile_log_filename)
     write_headers(out, prefix)
 
-    common = ["env", "TMPDIR=" + str(out.resolve()), "clang++-19", "-std=c++20", "-O2", "-pthread", "-I" + str(out),
+    common = ["env", "TMPDIR=" + str(out.resolve()), "clang++-19", "-std=c++20", "-O2", *cpu_flags(), "-pthread", "-I" + str(out),
               "-I" + os.environ["VELOSIM_CSHARP_RUNTIME"], "-DVERILATOR=1", "-DVELOSIM_VPI_OBJECTS",
               "-DVM_PREFIX=" + prefix, f"-DVM_PREFIX_INCLUDE=<{prefix}.h>",
               f"-DVM_PREFIX_ROOT_INCLUDE=<{prefix}___024root.h>", "-DTEST_OBJ_DIR=" + str(test.obj_dir),
