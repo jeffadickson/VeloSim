@@ -1408,6 +1408,8 @@ def install(namespace):
                 if "-Wno-CONSTRAINTIGN" in options:
                     self.events[-1]["constraint_policy"] = "reject-unsupported"
                 generate = [os.environ["VELOSIM_CSHARP_READER"], str(graph), str(out / "Vt.h")]
+                # Verilator inlines such logic into the process that reads it.
+                generate.append("--settle-reads")
                 runtime = ["-I" + os.environ["VELOSIM_CSHARP_RUNTIME"]]
                 if self.name in FOUR_STATE:
                     generate.append("--four-state")
