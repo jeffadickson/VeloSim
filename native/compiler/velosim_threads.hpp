@@ -99,18 +99,25 @@ public:
         if (context_ != context) context_ = context;
         const std::uint64_t ticket = post(lanes);
         call(0, ticket);
-        for (unsigned lane = 1; lane < lanes; ++lane) wait_until(done_[lane].ticket, ticket);
+        for (unsigned lane = 1; lane < lanes; ++lane) wait_until(done_[lane].ticket, ticket, 0);
         if (failed_.load(std::memory_order_relaxed)) rethrow();
     }
 
     // Spins until `value` has reached `target`. Soon gives the processor away between looks, because on a busy machine the other
-    // lane may be waiting for it.
-    void wait_until(const std::atomic<std::uint64_t>& value, std::uint64_t target) const noexcept {
-        const unsigned patience = crowded_ ? 16u : 64u;
-        for (unsigned spins = 0; value.load(std::memory_order_acquire) < target; ++spins) {
-            if (spins < patience) cpu_relax();
-            else std::this_thread::yield();
+    // lane may be waiting for it. `lane` is the one that waits.
+    void wait_until(const std::atomic<std::uint64_t>& value, std::uint64_t target, unsigned lane) noexcept {
+        for (unsigned spins = crowded_ ? 16 : 64; spins > 0; --spins) {
+            if (value.load(std::memory_order_acquire) >= target) return;
+            cpu_relax();
         }
+        const auto start = std::chrono::steady_clock::now();
+        while (value.load(std::memory_order_acquire) < target) std::this_thread::yield();
+        if (lane == 0) longest_wait_ = std::max(longest_wait_, std::chrono::steady_clock::now() - start);
+    }
+
+    // The longest time that lane 0 has waited for another lane since the last call of this function.
+    std::chrono::steady_clock::duration take_longest_wait() noexcept {
+        return std::exchange(longest_wait_, std::chrono::steady_clock::duration::zero());
     }
 
 private:
@@ -185,6 +192,7 @@ private:
     alignas(kThreadLine) std::atomic<unsigned> sleepers_{0};
     std::atomic<bool> failed_{false};
     std::uint64_t number_ = 0;
+    std::chrono::steady_clock::duration longest_wait_{};
     const std::chrono::microseconds spin_;
     const bool crowded_;
     std::vector<std::exception_ptr> errors_;
@@ -211,6 +219,10 @@ struct PlanCosts {
 // A fixed division of tasks over the lanes of a pool. Each lane runs its own list and counts what it has finished; a task that
 // needs a result of another lane waits for that lane's count. The plan uses fewer lanes than the pool has, down to one, when it
 // expects more of them not to help.
+//
+// When other programs need the processors, the system can pause a lane for many milliseconds, and the whole cycle with it. After
+// such a pause the plan runs on the calling thread alone for a while, so that a busy machine costs the gain of threads and
+// not much more.
 class TaskPlan {
 public:
     TaskPlan(WorkerPool& pool, const PlanTask* tasks, std::size_t count, const std::uint32_t* deps, PlanCosts costs = {})
@@ -246,16 +258,37 @@ public:
     // lanes. Afterwards the exception of the earliest such task in the list is thrown again.
     void run(void* model) {
         if (model_ != model) model_ = model;
-        pool_.run(lanes(), [](void* self, unsigned lane, std::uint64_t number) {
-            static_cast<TaskPlan*>(self)->run_lane(lane, number);
-        }, this);
+        if (alone_ && Clock::now() >= alone_until_) alone_ = false;
+        if (alone_) {
+            ++runs_alone_;
+            run_steps(solo_, 0, 0);
+        } else {
+            run_shared();
+        }
         if (error_) {
             error_task_ = ~0u;
             std::rethrow_exception(std::exchange(error_, nullptr));
         }
     }
 
+    // How many runs stayed on the calling thread because a lane had been held up.
+    std::uint64_t runs_alone() const noexcept { return runs_alone_; }
+
 private:
+    using Clock = std::chrono::steady_clock;
+
+    void run_shared() {
+        pool_.run(lanes(), [](void* self, unsigned lane, std::uint64_t number) {
+            static_cast<TaskPlan*>(self)->run_lane(lane, number);
+        }, this);
+        // An instruction takes less than a nanosecond, so a wait longer than all the work can't be for the work.
+        const auto wait = pool_.take_longest_wait();
+        if (wait > std::max<Clock::duration>(std::chrono::milliseconds(1), std::chrono::nanoseconds(serial_cost_))) {
+            alone_ = true;
+            alone_until_ = Clock::now() + std::min<Clock::duration>(wait * 16, std::chrono::seconds(2));
+        }
+    }
+
     struct Wait {
         std::uint32_t lane;
         std::uint32_t steps;
@@ -333,6 +366,8 @@ private:
     }
 
     void build(const Input& in, const Layout& layout) {
+        for (std::size_t i = 0; i < in.count; ++i)
+            solo_.steps.push_back({in.tasks[i].run, static_cast<std::uint32_t>(i), 0, false});
         const std::size_t lanes = layout.lanes.size();
         lanes_ = std::vector<Lane>(lanes);
         std::vector<Wait> place(in.count);
@@ -371,16 +406,18 @@ private:
     }
 
     void run_lane(unsigned index, std::uint64_t number) noexcept {
-        Lane& lane = lanes_[index];
-        void* const model = model_;
         // Every run counts on from a new base, so the counts never have to be cleared.
-        const std::uint64_t base = number * stride_;
+        run_steps(lanes_[index], index, number * stride_);
+    }
+
+    void run_steps(Lane& lane, unsigned index, std::uint64_t base) noexcept {
+        void* const model = model_;
         const Wait* wait = lane.waits.data();
         const Step* const first = lane.steps.data();
         const Step* const last = first + lane.steps.size();
         for (const Step* step = first; step != last; ++step) {
             for (std::uint32_t i = 0; i < step->wait_count; ++i, ++wait)
-                pool_.wait_until(lanes_[wait->lane].finished, base + wait->steps);
+                pool_.wait_until(lanes_[wait->lane].finished, base + wait->steps, index);
             try {
                 step->run(model);
             } catch (...) {
@@ -398,6 +435,10 @@ private:
     WorkerPool& pool_;
     std::vector<Lane> lanes_;
     void* model_ = nullptr;
+    Lane solo_;     // all tasks in the order of the list
+    bool alone_ = false;
+    Clock::time_point alone_until_{};
+    std::uint64_t runs_alone_ = 0;
     std::uint64_t stride_ = 1;
     std::uint64_t serial_cost_ = 0;
     std::uint64_t planned_cost_ = 0;

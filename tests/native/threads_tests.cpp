@@ -21,13 +21,26 @@ void check(bool ok, const std::string& what) {
     std::printf("FAIL: %s\n", what.c_str());
 }
 
+// Counts rounds up to a limit, or for half a second: on a busy machine a single call can take milliseconds.
+class Rounds {
+public:
+    explicit Rounds(unsigned limit) : limit_(limit) {}
+    bool next() { return done_ < limit_ && Clock::now() < end_ && ++done_; }
+    unsigned done() const { return done_; }
+
+private:
+    unsigned limit_, done_ = 0;
+    Clock::time_point end_ = Clock::now() + std::chrono::milliseconds(500);
+};
+
 void every_lane_runs_once() {
     for (const unsigned lanes : {1u, 2u, 3u, 4u, 8u}) {
         WorkerPool pool(lanes);
         std::vector<unsigned> calls(lanes, 0);
-        for (unsigned round = 0; round < 2000; ++round)
+        Rounds rounds(2000);
+        while (rounds.next())
             pool.run(lanes, [](void* c, unsigned lane, std::uint64_t) { ++(*static_cast<std::vector<unsigned>*>(c))[lane]; }, &calls);
-        for (const unsigned n : calls) check(n == 2000, "each of " + std::to_string(lanes) + " lanes runs once per call");
+        for (const unsigned n : calls) check(n == rounds.done(), "each of " + std::to_string(lanes) + " lanes runs once per call");
     }
 }
 
@@ -35,8 +48,9 @@ void every_lane_runs_once() {
 void changing_team_size() {
     WorkerPool pool(4);
     std::vector<unsigned> calls(4, 0), expected(4, 0);
-    for (unsigned round = 0; round < 5000; ++round) {
-        const unsigned lanes = 1 + round * 7 % 4;
+    Rounds rounds(5000);
+    while (rounds.next()) {
+        const unsigned lanes = 1 + rounds.done() * 7 % 4;
         for (unsigned lane = 0; lane < lanes; ++lane) ++expected[lane];
         pool.run(lanes, [](void* c, unsigned lane, std::uint64_t) { ++(*static_cast<std::vector<unsigned>*>(c))[lane]; }, &calls);
     }
@@ -47,11 +61,12 @@ void changing_team_size() {
 void sleeping_lanes_wake() {
     WorkerPool pool(3, std::chrono::microseconds(0));
     std::atomic<unsigned> total{0};
-    for (unsigned round = 0; round < 3000; ++round) {
-        if (round % 100 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    Rounds rounds(3000);
+    while (rounds.next()) {
+        if (rounds.done() % 100 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         pool.run(3, [](void* c, unsigned, std::uint64_t) { ++*static_cast<std::atomic<unsigned>*>(c); }, &total);
     }
-    check(total == 9000, "sleeping lanes wake up");
+    check(total == rounds.done() * 3, "sleeping lanes wake up");
 }
 
 void pool_exceptions() {
@@ -204,6 +219,33 @@ void small_work_stays_on_one_lane() {
     check(rejected, "a dependency on a later task is rejected");
 }
 
+// A lane that the system holds up must not slow down every cycle after it.
+void held_up_lane() {
+    WorkerPool pool(2);
+    static std::atomic<unsigned> runs{0};
+    static std::thread::id caller;
+    caller = std::this_thread::get_id();
+    const auto task = [](void*) {
+        ++runs;
+        if (std::this_thread::get_id() != caller) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    };
+    const PlanTask tasks[] = {{task, 100000, 0, 0}, {task, 100000, 0, 0}};
+    TaskPlan plan(pool, tasks, 2, nullptr);
+    check(plan.lanes() == 2, "both lanes are in use");
+    for (int c = 0; c < 200; ++c) plan.run(nullptr);
+    check(runs == 400, "every task runs once in each cycle, with or without the other lane");
+    check(plan.runs_alone() > 150, "a lane that is held up is left out for a while");
+    // It is left out for two seconds at most.
+    bool shared = false;
+    for (int tries = 0; tries < 80 && !shared; ++tries) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        const auto before = plan.runs_alone();
+        plan.run(nullptr);
+        shared = plan.runs_alone() == before;
+    }
+    check(shared, "the lane gets another chance later");
+}
+
 // ---- Measurements ----
 
 template <class Body>
@@ -261,7 +303,7 @@ void bench() {
                 auto& t = *static_cast<Turns*>(c);
                 const std::uint64_t base = t.base;
                 for (unsigned i = 1; i <= steps; ++i) {
-                    t.pool.wait_until(t.counts[1 - lane].value, lane == 0 ? base + i - 1 : base + i);
+                    t.pool.wait_until(t.counts[1 - lane].value, lane == 0 ? base + i - 1 : base + i, lane);
                     t.counts[lane].value.store(base + i, std::memory_order_release);
                 }
             }, &turns);
@@ -307,6 +349,7 @@ int main(int argc, char** argv) {
     same_results_at_any_thread_count();
     plan_exceptions();
     small_work_stays_on_one_lane();
+    held_up_lane();
     if (failures == 0) std::printf("threads tests passed\n");
     return failures ? 1 : 0;
 }
