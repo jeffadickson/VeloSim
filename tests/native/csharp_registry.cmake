@@ -79,11 +79,15 @@ set(registered_probes
   portrace
   copyread
   onlychanged
+  buspieces
+  splitblocks
+  splitkeeps
   directregs outlinedregs paddedregs viflogic
   forceskip
   quietclock
   countedloops
   sharedcopies
+  foldedwires
   latetarget
   quotient badquotient uniqslots badslot memberread statecheck badcheck
   wildstate badwild wildsweep binary64 badrealkey empty forwarded
