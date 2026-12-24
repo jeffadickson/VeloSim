@@ -1557,6 +1557,14 @@ A model built with `--vpi` describes its visible scopes, variables and parameter
 - A whole unpacked struct has no value-change callback. A whole array has one, which reports the first element that changed.
 - Forcing an element of an unpacked array through VPI is refused.
 
+### Custom C++ main programs (C# path)
+A driver whose own C++ holds `main()` is linked against the model without the qualification host. With `--root-access` the reader also emits the names of Verilator's root class, so the program can use `rootp->t__DOT__x`, `t__DOT__x__VforceEn` and `t__DOT__x__VforceVal` for declarations made public or forceable.
+- A write through such a name takes effect at the next `eval()`. VeloSim then evaluates all combinational logic again.
+- Verilator's other generated classes are not there: per-module classes, `__Syms`, and `systemc_*` blocks inside a module.
+- When the design forces a top-level input, VeloSim keeps the value that the program drives and shows it after `release`. A program that writes exactly the forced value again during the force goes unnoticed.
+- Model save and restore (`--savable`) is refused.
+- `t_flag_build_jobs_and_j` and `t_flag_verilate` still fail. They look for Verilator's thread count and make files.
+
 ### IEEE 1800 vs. Verilator divergences preserved intentionally
 - Time literals: IEEE 1800-2023 5.8 rounds `1.2345678us` to the time precision, and VeloSim does so by default. Verilator keeps every digit. `vfe-cs --unrounded-time-literals` does the same. The eight `t_time_vpi_*` drivers pass only with that option.
 - `t_string_byte`: a string literal shorter than the unpacked `byte` array it initializes is left-justified and zero-filled on the right (5.9); Verilator right-justifies it.

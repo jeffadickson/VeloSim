@@ -44,6 +44,9 @@ struct EmitOptions {
     bool vpi_public_params = false;
     /// Ignore vpi_marks (rules still apply).
     bool vpi_public_ignore = false;
+    /// Give host code the hierarchical names of Verilator's root class (`rootp->t__DOT__x`), including the
+    /// `__VforceEn` and `__VforceVal` controls of a forceable declaration. Requires vpi_objects.
+    bool root_access = false;
     /// C++ text placed at file scope before the model.
     std::vector<std::string> header_blocks;
     /// Support VerilatedVcdC tracing (implies registration with the runtime).

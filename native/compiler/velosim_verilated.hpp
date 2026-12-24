@@ -4,6 +4,7 @@
 // Self-contained C++20; works with Clang, GCC and MSVC. Do not edit: emitted by velosim_cc.
 #pragma once
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <bit>
 #include <charconv>
@@ -183,6 +184,10 @@ using IData = uint32_t;
 using QData = uint64_t;
 using WData = uint32_t;
 using EData = uint32_t;
+using vluint8_t = uint8_t;
+using vluint16_t = uint16_t;
+using vluint32_t = uint32_t;
+using vluint64_t = uint64_t;
 #endif
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -190,7 +195,14 @@ using EData = uint32_t;
 // ---------------------------------------------------------------------------------------------------------------
 class VerilatedContext {
 public:
-    VerilatedContext() = default;
+    VerilatedContext() { newest_here() = this; newest().store(this, std::memory_order_release); }
+    ~VerilatedContext() {
+        if (newest_here() == this) newest_here() = nullptr;
+        VerilatedContext* self = this;
+        newest().compare_exchange_strong(self, nullptr);
+    }
+    static VerilatedContext*& newest_here() { thread_local VerilatedContext* c = nullptr; return c; }
+    static std::atomic<VerilatedContext*>& newest() { static std::atomic<VerilatedContext*> c{nullptr}; return c; }
     VerilatedContext(const VerilatedContext&) = delete;
     VerilatedContext& operator=(const VerilatedContext&) = delete;
     void commandArgs(int argc, const char* const* argv) {
@@ -417,30 +429,35 @@ private:
 
 struct Verilated {
     static VerilatedContext* defaultContextp() { static VerilatedContext ctx; return &ctx; }
-    static void commandArgs(int argc, const char* const* argv) { defaultContextp()->commandArgs(argc, argv); }
-    static void commandArgs(int argc, char** argv) { defaultContextp()->commandArgs(argc, argv); }
-    static bool gotFinish() { return defaultContextp()->gotFinish(); }
-    static void gotFinish(bool v) { defaultContextp()->gotFinish(v); }
-    static bool gotError() { return defaultContextp()->gotError(); }
-    static void gotError(bool v) { defaultContextp()->gotError(v); }
-    static bool assertOn() { return defaultContextp()->assertOn(); }
-    static void assertOn(bool flag) { defaultContextp()->assertOn(flag); }
-    static void assertKill() { defaultContextp()->assertKill(); }
-    static uint64_t assertKillSeq() { return defaultContextp()->assertKillSeq(); }
-    static void assertControl(int64_t type) { defaultContextp()->assertControl(type); }
-    static void traceEverOn(bool v) { defaultContextp()->traceEverOn(v); }
-    static void randReset(int mode) { defaultContextp()->randReset(mode); }
-    static int randReset() { return defaultContextp()->randReset(); }
-    static void randSeed(int seed) { defaultContextp()->randSeed(seed); }
-    static int randSeed() { return defaultContextp()->randSeed(); }
+    // A model or call that names no context uses the one that this thread, or else the program, created last.
+    static VerilatedContext* threadContextp() {
+        if (auto* c = VerilatedContext::newest_here()) return c;
+        if (auto* c = VerilatedContext::newest().load(std::memory_order_acquire)) return c;
+        return defaultContextp();
+    }
+    static void commandArgs(int argc, const char* const* argv) { threadContextp()->commandArgs(argc, argv); }
+    static void commandArgs(int argc, char** argv) { threadContextp()->commandArgs(argc, argv); }
+    static bool gotFinish() { return threadContextp()->gotFinish(); }
+    static void gotFinish(bool v) { threadContextp()->gotFinish(v); }
+    static bool gotError() { return threadContextp()->gotError(); }
+    static void gotError(bool v) { threadContextp()->gotError(v); }
+    static bool assertOn() { return threadContextp()->assertOn(); }
+    static void assertOn(bool flag) { threadContextp()->assertOn(flag); }
+    static void assertKill() { threadContextp()->assertKill(); }
+    static uint64_t assertKillSeq() { return threadContextp()->assertKillSeq(); }
+    static void assertControl(int64_t type) { threadContextp()->assertControl(type); }
+    static void traceEverOn(bool v) { threadContextp()->traceEverOn(v); }
+    static void randReset(int mode) { threadContextp()->randReset(mode); }
+    static int randReset() { return threadContextp()->randReset(); }
+    static void randSeed(int seed) { threadContextp()->randSeed(seed); }
+    static int randSeed() { return threadContextp()->randSeed(); }
     static void debug(int) {}
     static void mkdir(const char*) {}
     static void runFlushCallbacks() {}
     static void runExitCallbacks() {}
-    static void fatalOnVpiError(bool v) { defaultContextp()->fatalOnVpiError(v); }
-    static bool fatalOnVpiError() { return defaultContextp()->fatalOnVpiError(); }
-    static uint64_t time() { return defaultContextp()->time(); }
-    static VerilatedContext* threadContextp() { return defaultContextp(); }
+    static void fatalOnVpiError(bool v) { threadContextp()->fatalOnVpiError(v); }
+    static bool fatalOnVpiError() { return threadContextp()->fatalOnVpiError(); }
+    static uint64_t time() { return threadContextp()->time(); }
     static void scopesDump(); // Lists the DPI scopes on stdout.
     static void internalsDump() { scopesDump(); }
 };
@@ -457,6 +474,62 @@ struct ArrDesc { std::string name, full; int32_t scope = 0; void* base = nullptr
 struct View { void* ptr = nullptr; uint32_t width = 1; bool sgn = false; void* b_ptr = nullptr; bool dirty_w = false; };
 // Set when a host write lands on a signal the model does not already track as an input; the model re-runs its combinational logic.
 inline bool g_dirty = true;
+
+// The value the design itself stored: forced bits come from `base`, the others from the visible value.
+template <class T, class M> T host_unforced(const T& shown, const M& forced, const T& base) {
+    if constexpr (requires { shown.w; }) {
+        T r = shown;
+        for (size_t i = 0; i < std::size(r.w); ++i) r.w[i] = (shown.w[i] & ~forced.w[i]) | (base.w[i] & forced.w[i]);
+        return r;
+    } else return static_cast<T>((static_cast<uint64_t>(shown) & ~static_cast<uint64_t>(forced)) | (static_cast<uint64_t>(base) & static_cast<uint64_t>(forced)));
+}
+// The host drove a new value into an input that the design forces: remember it and keep showing the forced one.
+template <class T, class M> void host_drive(T& shown, const M& forced, const M& value, T& base) {
+    if constexpr (requires { shown.w; }) {
+        for (size_t i = 0; i < std::size(shown.w); ++i) host_drive(shown.w[i], forced.w[i], value.w[i], base.w[i]);
+    } else {
+        const uint64_t x = shown, m = forced, v = value;
+        if (!((x ^ v) & m)) return;
+        base = static_cast<T>(x);
+        shown = static_cast<T>((x & ~m) | (v & m));
+    }
+}
+// Applies force controls that the host wrote. `on` holds the enables applied last time. Returns 1 if the visible value
+// or the set of forced bits changed, plus 2 if bits were released.
+template <class T, class M> unsigned host_force(T& shown, M& forced, M& value, T& base, const T& enable, const T& wanted, T& on) {
+    if constexpr (requires { shown.w; }) {
+        unsigned r = 0;
+        for (size_t i = 0; i < std::size(shown.w); ++i) r |= host_force(shown.w[i], forced.w[i], value.w[i], base.w[i], enable.w[i], wanted.w[i], on.w[i]);
+        return r;
+    } else {
+        const uint64_t en = enable, was = on, x = shown, fresh = en & ~was, released = was & ~en;
+        if (!en && !was) return 0;
+        const uint64_t b = (static_cast<uint64_t>(base) & ~fresh) | (x & fresh);
+        const uint64_t next = (((x & ~released) | (b & released)) & ~en) | (static_cast<uint64_t>(wanted) & en);
+        base = static_cast<T>(b);
+        shown = static_cast<T>(next);
+        forced = static_cast<M>((static_cast<uint64_t>(forced) & ~released) | en);
+        value = static_cast<M>((static_cast<uint64_t>(value) & ~en) | (static_cast<uint64_t>(wanted) & en));
+        on = static_cast<T>(en);
+        return (next != x || fresh || released ? 1u : 0u) | (released ? 2u : 0u);
+    }
+}
+// A C++ integer can be wider than the input it is stored in.
+template <class T> void host_input(const T& value, uint64_t mask, const char* name) {
+    if (!(static_cast<uint64_t>(value) & ~mask)) return;
+    std::fflush(stdout);
+    std::fprintf(stderr, "%%Error: unknown:0: Testbench C set input '%s' to value that overflows what the signal's width can fit\nAborting...\n", name);
+    std::fflush(stderr);
+    std::exit(1);
+}
+// Nested subscripts, each from the lowest index of its dimension, over an array stored as one row.
+template <class T, size_t N, size_t... Rest> struct HostArray {
+    T* data;
+    decltype(auto) operator[](size_t i) const {
+        if constexpr (sizeof...(Rest) == 0) return (data[i]);
+        else return HostArray<T, Rest...>{data + i * (Rest * ...)};
+    }
+};
 
 inline uint32_t nwords(uint32_t w) { return (w + 63u) >> 6; }
 inline uint64_t mask64(uint32_t w) { return w >= 64u ? ~0ULL : ((1ULL << w) - 1ULL); }
@@ -2401,7 +2474,7 @@ struct Runtime {
     void attach(VerilatedContext* c, std::function<void()> ev, const void* who, const char* prod) {
         keep_exports();
         if (owner && owner != who) detach(owner);
-        ctx = c ? c : Verilated::defaultContextp();
+        ctx = c ? c : Verilated::threadContextp();
         eval_fn = std::move(ev);
         owner = who;
         product = prod ? prod : "VeloSim";
@@ -4411,6 +4484,7 @@ struct DpiScope {
     int32_t timeunit = -12;
     int32_t timeprec = -12;
     std::unordered_map<void*, void*> user_data;
+    DpiScope* shown = nullptr;     // On a canonical entry: the same instance under the host's name for the model.
 
     DpiScope& owner() { return canonical ? *canonical : *this; }
 };
@@ -4464,16 +4538,37 @@ struct DpiRuntime {
     void link_alias(const char* alias, const char* name) {
         if (DpiScope* a = find_scope(alias)) a->canonical = find_scope(name);
     }
-    // Selects the exporting instance for a call from C. An export that exists once needs no scope.
+    // `path` names an instance below the model, which the host called `model`.
+    void name_scope(const char* model, const char* path, const char* known, const char* canonical) {
+        const std::string name = model && *model ? std::string(model) + "." + path : path;
+        DpiScope* from = find_scope(known);
+        if (!from || find_scope(name.c_str())) return;
+        register_scope(name.c_str(), from->model, from->timeunit, from->timeprec);
+        link_alias(name.c_str(), canonical);
+        if (DpiScope* c = find_scope(canonical)) c->shown = find_scope(name.c_str());
+    }
+    [[noreturn]] static void scope_missing(const char* cname) {
+        std::fflush(stdout);
+        std::fprintf(stderr, "%%Error: unknown:0: Testbench C called '%s' but scope wasn't set, perhaps due to dpi import call without 'context', or missing svSetScope. See IEEE 1800-2023 35.5.3.\nAborting...\n", cname);
+        std::fflush(stderr);
+        std::exit(1);
+    }
+    // True while C code runs that was imported without `context`; it must not ask for its scope.
+    static bool& no_context_slot() { thread_local bool b = false; return b; }
+    static void context_needed() {
+        if (!no_context_slot()) return;
+        std::fflush(stdout);
+        std::fputs("%Warning: DPI C Function called by Verilog DPI import with missing 'context' keyword.\n", stderr);
+    }
+    // Selects the exporting instance for a call from C.
     template <size_t N>
     static size_t export_index(DpiScope* scope, const char* cname, const char* const (&owners)[N]) {
         if (scope)
             for (size_t i = 0; i < N; ++i)
                 if (scope->owner().name == owners[i]) return i;
+        if (!scope) scope_missing(cname);
         std::fflush(stdout);
-        if (!scope) {
-            std::fprintf(stderr, "%%Error: unknown:0: Testbench C called '%s' but no scope is set; declare the DPI import 'context' or call svSetScope\nAborting...\n", cname);
-        } else {
+        {
             const char* shown = scope->name.c_str();
             if (std::strncmp(shown, "top.", 4) == 0) shown += 4;
             std::fprintf(stderr, "%%Error: unknown:0: Testbench C called '%s' but this DPI export function exists only in other scopes, not scope '%s'\nAborting...\n", cname, shown);
@@ -4490,16 +4585,20 @@ struct SvScopeGuard {
     DpiScope* prev_scope = nullptr;
     const char* prev_file = nullptr;
     int prev_line = 0;
+    bool prev_no_context = DpiRuntime::no_context_slot();
+    // `sc` is null for an import without `context`: its C code has no scope (35.5.3).
     explicit SvScopeGuard(DpiScope* sc)
         : prev_scope(DpiRuntime::active_scope_slot()),
           prev_file(DpiRuntime::caller_file_slot()),
           prev_line(DpiRuntime::caller_line_slot()) {
-        if (sc) DpiRuntime::active_scope_slot() = sc;
+        DpiRuntime::active_scope_slot() = sc;
+        DpiRuntime::no_context_slot() = !sc;
         DpiRuntime::caller_file_slot() = DpiRuntime::pending_file_slot();
         DpiRuntime::caller_line_slot() = DpiRuntime::pending_line_slot();
     }
     ~SvScopeGuard() {
         DpiRuntime::active_scope_slot() = prev_scope;
+        DpiRuntime::no_context_slot() = prev_no_context;
         DpiRuntime::caller_file_slot() = prev_file;
         DpiRuntime::caller_line_slot() = prev_line;
     }
@@ -4518,6 +4617,7 @@ extern "C" {
 inline VS_VPI_EXPORT const char* svDpiVersion(void) { return "1800-2005"; }
 
 inline VS_VPI_EXPORT svScope svGetScope(void) {
+    vsim_rt::DpiRuntime::context_needed();
     return static_cast<svScope>(vsim_rt::DpiRuntime::active_scope_slot());
 }
 
@@ -4530,7 +4630,8 @@ inline VS_VPI_EXPORT svScope svSetScope(const svScope scope) {
 
 inline VS_VPI_EXPORT const char* svGetNameFromScope(const svScope scope) {
     if (!vsim_rt::DpiRuntime::instance().is_valid(scope)) return nullptr;
-    return static_cast<const vsim_rt::DpiScope*>(scope)->name.c_str();
+    auto* sc = static_cast<vsim_rt::DpiScope*>(scope);
+    return (sc->owner().shown ? sc->owner().shown : sc)->name.c_str();
 }
 
 inline VS_VPI_EXPORT svScope svGetScopeFromName(const char* scopeName) {
@@ -4551,6 +4652,7 @@ inline VS_VPI_EXPORT void* svGetUserData(const svScope scope, void* userKey) {
 }
 
 inline VS_VPI_EXPORT int svGetCallerInfo(const char** fileName, int* lineNumber) {
+    vsim_rt::DpiRuntime::context_needed();
     const char* f = vsim_rt::DpiRuntime::caller_file_slot();
     int l = vsim_rt::DpiRuntime::caller_line_slot();
     if (!f) return 0;
