@@ -276,6 +276,7 @@ int main(int argc, char** argv) {
             i += 2;
         } else if (arg == "--no-fold-wires") {
             opts.fold_wires = false;
+            ++i;
         } else if (arg == "--no-assert-case") {
             if (seen_no_assert_case) return usage();
             seen_no_assert_case = true;

@@ -1,7 +1,10 @@
 // Puts the expression of a wire that is read once into the place that reads it.
 // Part of class Gen; see fold_wires().
 
-    std::unordered_set<int> folded_;      // wires that no longer exist in the model
+    struct Fold { Item* driver = nullptr; Item* reader = nullptr; };
+    std::unordered_map<int, Fold> folds_;             // wires that have no storage, by signal id
+    std::unordered_set<const Item*> folded_items_;    // their drivers, which emit no code of their own
+    const Item* folding_ = nullptr;                   // the driver that gen_item() may generate next
     const std::unordered_set<std::string>* fold_keep_ = nullptr; // wires that a previous attempt could not remove
 
     static bool ident_start(char c) { return std::isalpha(static_cast<unsigned char>(c)) || c == '_'; }
@@ -95,106 +98,177 @@
     }
 
     // A wire that only one statement of the combinational logic reads needs no storage: its value is
-    // computed where it is read. This runs on the final text of the items. The evaluation order is
-    // known by then, and the reader runs after everything that the wire is computed from, so the
-    // moved expression sees the same values. A loop would run it more often, so loops are left alone.
+    // computed where it is read. The first pass has found every access, and its text shows how a wire
+    // is read. This only decides. The final pass then generates the driver in place of the reference,
+    // see rd(), and folded_in() checks that nothing else mentions the wire.
     void fold_wires() {
-        folded_.clear();
-        if (!opts_.fold_wires || vpi() || opts_.root_access || opts_.savable || cov_active_ || any_force_ ||
-            opts_.x_initial_mode || opts_.x_assign_mode)
+        if (!opts_.fold_wires || opts_.four_state || vpi() || opts_.root_access || opts_.savable || cov_active_ ||
+            any_force_ || opts_.x_initial_mode || opts_.x_assign_mode)
             return;
         constexpr size_t max_value = 4096; // Larger values gain nothing and make long lines.
-        constexpr int max_depth = 120;     // Compilers limit bracket nesting (Clang: 256).
+        constexpr int max_depth = 100;     // Compilers limit bracket nesting (Clang: 256).
 
-        std::unordered_map<std::string_view, Sig*> wires;
-        std::unordered_map<int, Sig*> by_id;
-        for (const auto& s : sigs_) {
-            if (s->local || s->top_port || s->nba || s->forced || s->vkind || s->mixed_record || s->parr || s->alias_of ||
-                s->static_prop || s->is_static_formal || s->is_scalar_ref || s->w > 64 || s->cpp.empty() ||
-                !std::all_of(s->cpp.begin(), s->cpp.end(), ident_char) || (fold_keep_ && fold_keep_->contains(s->cpp)))
-                continue;
-            wires.emplace(s->cpp, s.get());
-            by_id.emplace(s->id, s.get());
-        }
-
-        // Who mentions each wire. Anything outside the ordered combinational logic rules it out.
-        struct Use { int writer = -1, reader = -1; bool other = false; };
+        struct Use { Sig* wire = nullptr; int writer = -1, reader = -1; bool other = false; };
         std::unordered_map<int, Use> uses;
-        std::unordered_set<int> ordered;
-        for (const auto& part : parts_) ordered.insert(part.comb.begin(), part.comb.end());
-        const auto rule_out = [&](std::string_view text) {
-            each_name(text, [&](std::string_view name, size_t) {
-                if (const auto w = wires.find(name); w != wires.end()) uses[w->second->id].other = true;
+        std::unordered_map<std::string_view, int> ids; // also of the copies that share the wire's storage
+        for (const auto& s : sigs_) {
+            if (s->local || s->copy_of || s->top_port || s->nba || s->forced || s->vkind || s->mixed_record ||
+                s->string_record || s->parr || s->alias_of || s->static_prop || s->is_static_formal || s->is_scalar_ref ||
+                s->init || s->w > 64 || s->cpp.empty() || !std::all_of(s->cpp.begin(), s->cpp.end(), ident_char) ||
+                (fold_keep_ && fold_keep_->contains(s->cpp)))
+                continue;
+            uses[s->id].wire = s.get();
+            ids.emplace(s->cpp, s->id);
+        }
+        for (const auto& [id, copy] : copies_)
+            if (uses.contains(storage(copy)->id)) ids.emplace(copy->cpp, storage(copy)->id);
+        const auto rule_out = [&](const std::set<int>& signals) {
+            for (int id : signals)
+                if (const auto u = uses.find(id); u != uses.end()) u->second.other = true;
+        };
+        const auto rule_out_code = [&](std::string_view code) {
+            each_name(code, [&](std::string_view name, size_t) {
+                if (const auto id = ids.find(name); id != ids.end()) uses[id->second].other = true;
             });
         };
         for (const auto& part : parts_) {
-            for (const auto& code : part.edge_code) rule_out(code);
-            for (const auto& code : part.chg_code) rule_out(code);
+            for (const auto& code : part.edge_code) rule_out_code(code);
+            for (const auto& code : part.chg_code) rule_out_code(code);
         }
+        const auto rule_out_function = [&](const Fn& f) {
+            rule_out(f.rwset.reads);
+            rule_out(f.rwset.writes);
+        };
+        for (const auto& f : fns_) rule_out_function(*f);
+        for (const auto& c : classes_)
+            for (const Fn* m : c->methods) rule_out_function(*m);
         for (size_t i = 0; i < items_.size(); ++i) {
             const Item& it = *items_[i];
             const int n = static_cast<int>(i);
-            if (!ordered.contains(n) || loop_of_.contains(n)) {
-                rule_out(it.code);
+            if (it.k != IK::Cont && it.k != IK::Bind && it.k != IK::Comb) {
+                rule_out(it.rw.reads);
+                rule_out(it.rw.writes);
+                rule_out_code(it.code);
                 continue;
             }
             for (int w : it.rw.writes)
-                if (by_id.contains(w)) {
-                    Use& u = uses[w];
-                    if (u.writer >= 0) u.other = true;
-                    u.writer = n;
+                if (const auto u = uses.find(w); u != uses.end()) {
+                    if (u->second.writer >= 0) u->second.other = true;
+                    u->second.writer = n;
                 }
             each_name(it.code, [&](std::string_view name, size_t) {
-                const auto w = wires.find(name);
-                if (w == wires.end() || it.rw.writes.contains(w->second->id)) return;
-                Use& u = uses[w->second->id];
-                if (u.reader >= 0) u.other = true;
+                const auto id = ids.find(name);
+                if (id == ids.end() || it.rw.writes.contains(id->second)) return;
+                Use& u = uses[id->second];
+                if (u.reader >= 0) u.other = true; // Read twice
                 u.reader = n;
             });
         }
+        for (size_t i = 0; i < items_.size(); ++i)
+            for (int r : items_[i]->rw.reads)
+                if (const auto u = uses.find(r); u != uses.end() && u->second.reader != static_cast<int>(i))
+                    u->second.other = true; // Read by a function that the item calls
 
-        for (const auto& part : parts_) {
-            std::unordered_map<int, size_t> place;
-            for (size_t j = 0; j < part.comb.size(); ++j) place.emplace(part.comb[j], j);
-            for (int n : part.comb) {
-                Item& it = *items_[static_cast<size_t>(n)];
-                if (it.rw.writes.size() != 1) continue;
-                const auto found = by_id.find(*it.rw.writes.begin());
-                if (found == by_id.end()) continue;
-                Sig* wire = found->second;
-                const Use& u = uses[wire->id];
-                if (u.other || u.writer != n || u.reader < 0 || it.rw.reads.contains(wire->id)) continue;
-                if (const auto p = place.find(u.reader); p == place.end() || p->second <= place.at(n)) continue;
-                Item& reader = *items_[static_cast<size_t>(u.reader)];
-                if (intersects(reader.rw.writes, it.rw.reads)) continue;
-                const std::string_view value = only_assignment(it.code, wire->cpp);
-                int depth = 0;
-                if (value.empty() || value.size() > max_value || !pure_value(value, depth) || depth > max_depth) continue;
-                // Read as a value, once, and not inside a loop.
-                const std::string read = "static_cast<uint64_t>(" + wire->cpp + ")";
-                const size_t at = reader.code.find(read);
-                if (at == std::string::npos) continue;
-                const std::string_view before = std::string_view(reader.code).substr(0, at);
-                if (before.find("for (") != std::string_view::npos || before.find("while (") != std::string_view::npos ||
-                    before.find("do {") != std::string_view::npos)
-                    continue;
-                std::string moved = "static_cast<uint64_t>(static_cast<" + stype(wire->w) + ">(" + std::string(value) + "))";
-                reader.code.replace(at, read.size(), moved);
-                reader.rw.reads.erase(wire->id);
+        // Every driver goes into at most one reader. Work from the innermost drivers outward, so that
+        // sizes and accesses are complete when a driver is folded itself. Rings never get their turn.
+        struct Driver { int wire = 0, reader = -1; };
+        std::map<int, Driver> drivers;
+        std::unordered_map<int, int> waiting, depth;
+        std::unordered_map<int, size_t> size;
+        for (const auto& [id, u] : uses) {
+            if (u.other || u.writer < 0 || u.reader < 0) continue;
+            const Item& it = *items_[static_cast<size_t>(u.writer)];
+            const Item& reader = *items_[static_cast<size_t>(u.reader)];
+            // `always @*` runs when something it reads changes, so it needs a signal to wait for.
+            if (it.rw.writes.size() != 1 || it.implicit_list || (reader.implicit_list && it.rw.reads.empty())) continue;
+            if (it.grp >= 0 && it.grp == reader.grp) continue; // Order within one block matters.
+            const std::string_view value = only_assignment(it.code, u.wire->cpp);
+            int nesting = 0;
+            if (value.empty() || !pure_value(value, nesting) || !read_once_as_value(reader.code, id, ids)) continue;
+            drivers[u.writer] = {id, u.reader};
+            depth[u.writer] = nesting;
+            size[u.writer] = value.size();
+            ++waiting[u.reader];
+        }
+        std::vector<int> ready;
+        for (const auto& [n, driver] : drivers)
+            if (!waiting.contains(n)) ready.push_back(n);
+        std::unordered_map<int, int> inner; // deepest nesting of what has been folded into an item
+        for (size_t next = 0; next < ready.size(); ++next) {
+            const int n = ready[next];
+            const Driver& driver = drivers.at(n);
+            Item& it = *items_[static_cast<size_t>(n)];
+            Item& reader = *items_[static_cast<size_t>(driver.reader)];
+            const int nesting = depth[n] + inner[n] + 2;
+            if (size[n] <= max_value && nesting <= max_depth && !intersects(reader.rw.writes, it.rw.reads)) {
+                reader.rw.reads.erase(driver.wire);
                 reader.rw.reads.insert(it.rw.reads.begin(), it.rw.reads.end());
+                inner[driver.reader] = std::max(inner[driver.reader], nesting);
+                size[driver.reader] += size[n];
                 it.code.clear();
                 it.rw = RW{};
-                folded_.insert(wire->id);
+                folds_.emplace(driver.wire, Fold{&it, &reader});
+                folded_items_.insert(&it);
             }
+            if (--waiting[driver.reader] == 0 && drivers.contains(driver.reader)) ready.push_back(driver.reader);
         }
+    }
+
+    // Whether the only mention of a wire reads its value outside any loop.
+    bool read_once_as_value(std::string_view code, int wire, const std::unordered_map<std::string_view, int>& ids) const {
+        constexpr std::string_view cast = "static_cast<uint64_t>(";
+        bool value = false;
+        each_name(code, [&](std::string_view name, size_t at) {
+            const auto id = ids.find(name);
+            if (id == ids.end() || id->second != wire) return;
+            const std::string_view before = code.substr(0, at);
+            const size_t end = at + name.size();
+            value = before.ends_with(cast) && end < code.size() && code[end] == ')';
+            for (const std::string_view loop : {"for (", "while (", "do {"})
+                if (before.find(loop) != std::string_view::npos) value = false;
+        });
+        return value;
+    }
+
+    // The driver of a folded wire, or nothing if `s` is not read in the place it was folded into.
+    // Item::rhs in scope Item::rscope is its expression if it is a continuous assignment.
+    Item* folded_driver(Sig* s) const {
+        if (folds_.empty() || !cur_item_) return nullptr;
+        const auto fold = folds_.find(storage(s)->id);
+        return fold != folds_.end() && fold->second.reader == cur_item_ ? fold->second.driver : nullptr;
+    }
+
+    // The value of a folded wire, generated in the driver's own scope.
+    std::string folded_value(Sig* s, Item& driver) {
+        s = storage(s);
+        auto saved = std::tie(settle_item_, cur_item_, cur_rw_, cur_scope_, cur_fn_, cur_part_, cur_root_stmt_, track_);
+        const auto state = std::make_tuple(settle_item_, cur_item_, cur_rw_, cur_scope_, cur_fn_, cur_part_, cur_root_stmt_, track_);
+        auto labels = std::move(loop_labels_);
+        std::string flag = std::move(chg_);
+        folding_ = &driver;
+        track_ = false;
+        gen_item(driver);
+        saved = state;
+        loop_labels_ = std::move(labels);
+        chg_ = std::move(flag);
+        const std::string code = std::move(driver.code);
+        const RW rw = std::move(driver.rw);
+        driver.code.clear();
+        driver.rw = RW{};
+        const std::string_view value = only_assignment(code, s->cpp);
+        int nesting = 0;
+        // folded_in() finds the name and has the model generated again with the wire in place.
+        if (value.empty() || !pure_value(value, nesting)) return "static_cast<uint64_t>(" + s->cpp + ")";
+        if (cur_rw_) cur_rw_->reads.insert(rw.reads.begin(), rw.reads.end());
+        return "static_cast<uint64_t>(static_cast<" + stype(s->w) + ">(" + std::string(value) + "))";
     }
 
     // Names of folded wires that generated text still mentions.
     void find_folded(std::string_view text, std::unordered_set<std::string>& out) const {
-        if (folded_.empty()) return;
+        if (folds_.empty()) return;
         std::unordered_set<std::string_view> gone;
         for (const auto& s : sigs_)
-            if (folded_.contains(s->id)) gone.insert(s->cpp);
+            if (folds_.contains(s->id)) gone.insert(s->cpp);
         each_name(text, [&](std::string_view name, size_t) {
             if (gone.contains(name)) out.emplace(name);
         });
