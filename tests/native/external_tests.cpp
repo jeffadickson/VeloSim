@@ -28,6 +28,7 @@ PLI_INT32 pinnedContext(p_cb_data){auto q=named("test.q");s_vpi_value value{};va
 #include "external_cycles.h"
 #include "external_wide_tests.h"
 #include "external_256_tests.h"
+#include "test_paths.h"
 // The absent-clock sentinel must preserve every actual input and reject all other
 // negative indices, invalid scalar clocks and malformed public interfaces.
 void clocklessInterfaceTests(){
@@ -221,7 +222,7 @@ int main(int argc,char** argv){try{
   TtModel m;
   size_t pid = m.registerProperty("p_no_overflow","assert");
   check(m.timeTravelDepth()==0 && !m.rewindTimeTravel(0));
-  check(m.dumpTimeTravelVcd("/tmp/velosim_tt_unused.vcd")==0);
+  check(m.dumpTimeTravelVcd(temp_path("tt_unused.vcd"))==0);
   m.recordTimeTravel(); // disabled capacity==0 -> no-op
   check(m.timeTravelDepth()==0);
   m.enableTimeTravel(4);
@@ -246,7 +247,7 @@ int main(int argc,char** argv){try{
   check(m.timeTravelDepth()==4); // ring wrapped cleanly at capacity 4
   check(static_cast<uint64_t>(m.q)==6);
   // No failure yet -> dumpTimeTravelOnFailure returns 0
-  std::string vcdPath = "/tmp/velosim_native_tt_" + std::to_string(reinterpret_cast<uintptr_t>(&m)) + ".vcd";
+  std::string vcdPath = temp_path("native_tt.vcd");
   check(m.dumpTimeTravelOnFailure(vcdPath)==0);
   // Trigger SVA failure and verify rewind-on-failure VCD dump captures the 4-frame window
   m.recordPropertyFail(pid);
