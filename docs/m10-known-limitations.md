@@ -1524,7 +1524,6 @@ Wave 227 resolved the 3 coroutine class `native-failure`s (`t_scheduling_7`, `t_
 Every IEEE 1800-2023 Annex H argument type is passed: C numbers, `chandle`, `string`, packed vectors of any width, fixed arrays with any number of dimensions, and open arrays. `--dpi-hdr` writes the matching C prototypes.
 - An exported task returns `void`, as Verilator's does. IEEE gives it an `int` disable status. Imported tasks do return `int`.
 - An open array accepts one dynamic dimension, which must be the outermost.
-- `t_dpi_qw` still fails: a continuous assignment read right after an import in the same `initial` block has not settled yet.
 - `t_dpi_display` still fails: it needs Verilator's `/*verilator sformat*/` extension.
 
 ### Ignored tool-only options (C# path)
@@ -1586,7 +1585,7 @@ Strings, class handles, events, class properties, records with such members, and
 - `t_select_plus.v:65`: IEEE 1800 §11.5.1 partial out-of-bounds write yields `80'h0f` (Verilator produces `80'h0e`).
 - `t_math_signed5.v:150-152`: two-state mode evaluates `0/0 == 0` (`4'he`) without fabricating X; four-state mode produces `4'bxxxx`.
 - `t_queue_slice.v:131`: IEEE 1800-2023 §7.10.1 defines `int qi[$:5]` as max index `5` = **6** elements (`VsimBoundedQueue<..., 6>`), whereas Verilator truncates to size `5`.
-- `t_multidriven_simple`: reads the output of a combinational process immediately after a blocking write to its input, with no delay in between. IEEE 1800-2023 4.5 lets that process run only once the writer suspends. Verilator passes because it inlines the logic.
+- `t_multidriven_simple` and `t_dpi_qw` read the output of combinational logic right after changing its input, with no delay in between. IEEE 1800-2023 4.7 allows either value there. By default the reader sees the old one, as in most simulators. Verilator inlines the logic and sees the new one; `velosim_csharp_uhdm --settle-reads`, which the test adapter passes, does the same for `initial` processes in the single-threaded two-state backends.
 - `t_var_types`: `--x-assign 1` / strict 2-state vs 4-state mode distinction preserved (never silently substituted).
 - `t_tri_struct_packed`: a child driving one struct member through an `inout` port must reach the parent. Verilator records its own failure to do so (its issue 4925) as the expected `$stop`. `VERILATOR_BUG_GOLDENS` in `velosim_backend.py` lists such drivers. They pass only when the design's own checks hold and it finishes.
 - `t_tri_assigndly_nba`: two `always` blocks assign one variable, and Verilator resolves those assignments like the drivers of a net. Under §10.4.2 the last nonblocking update wins.

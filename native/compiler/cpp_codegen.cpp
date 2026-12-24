@@ -936,6 +936,9 @@ protected:
     std::vector<int> epi_; // epilogue item indices in order
     std::vector<int> order_;
     bool cyclic_ = false;
+    std::set<int> settle_inputs_, settle_outputs_; // of combinational logic, for --settle-reads
+    bool settle_exports_ = false;
+    bool settle_item_ = false;
     bool any_wide_ = false;
     std::unordered_set<int> cyc_left_;
     int next_grp_ = 0;
@@ -17632,7 +17635,47 @@ protected:
         }
     }
 
+    static bool intersects(const std::set<int>& a, const std::set<int>& b) {
+        return std::any_of(a.begin(), a.end(), [&](int id) { return b.contains(id); });
+    }
+
+    // Under --settle-reads, an initial process that can change an input of
+    // combinational logic sees the outputs that follow from it.
     void gen_stmt(Node* s, std::string& o, int in, bool comb) {
+        if (!settle_item_ || comb || !s || !cur_rw_ || cur_fn_ || cur_cls_ ||
+            s->object_type() == OT::Begin || s->object_type() == OT::NamedBegin) {
+            gen_stmt_now(s, o, in, comb);
+            return;
+        }
+        RW own;
+        RW* outer = std::exchange(cur_rw_, &own);
+        std::string body;
+        gen_stmt_now(s, body, in, comb);
+        cur_rw_ = outer;
+        if (intersects(own.reads, settle_outputs_))
+            for (size_t k = 0; k < parts_.size(); ++k) o += ind_s(in) + "eval_comb" + std::to_string(k) + "();\n";
+        o += body;
+        outer->reads.merge(own.reads);
+        outer->writes.merge(own.writes);
+    }
+
+    // Uses the accesses found by the previous generation pass.
+    void find_settle_signals() {
+        settle_inputs_.clear();
+        settle_outputs_.clear();
+        if (!opts_.settle_reads || opts_.threads != 1 || opts_.four_state) return;
+        for (const auto& it : items_) {
+            if (it->k != IK::Cont && it->k != IK::Bind && it->k != IK::Comb) continue;
+            settle_inputs_.insert(it->rw.reads.begin(), it->rw.reads.end());
+            settle_outputs_.insert(it->rw.writes.begin(), it->rw.writes.end());
+        }
+        // C code can write through an exported task during any import.
+        settle_exports_ = std::any_of(fns_.begin(), fns_.end(), [&](const auto& f) {
+            return f->is_dpi_export && intersects(f->rwset.writes, settle_inputs_);
+        });
+    }
+
+    void gen_stmt_now(Node* s, std::string& o, int in, bool comb) {
         if (!s) return;
         struct RootScopeGuard {
             Node*& slot;
@@ -21573,6 +21616,8 @@ protected:
     }
 
     void gen_item(Item& it) {
+        settle_item_ = it.k == IK::Initial && !settle_outputs_.empty() &&
+                       (settle_exports_ || intersects(it.rw.writes, settle_inputs_));
         it.code.clear();
         it.rw = RW{};
         it.edge_use.clear();
@@ -21781,6 +21826,7 @@ protected:
     }
 
     void gen_all() {
+        find_settle_signals();
         startup_.clear();
         conditional_.clear();
         delayed_writes_.clear();

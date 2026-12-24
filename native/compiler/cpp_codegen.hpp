@@ -58,6 +58,9 @@ struct EmitOptions {
     std::string dpi_header_filename;
     /// Flush stdout and file descriptors on every $display/$write/$fwrite (--autoflush).
     bool autoflush = false;
+    /// Bring combinational logic up to date before an initial process reads its outputs
+    /// (--settle-reads). IEEE 1800-2023 4.7 lets a simulator interleave processes there.
+    bool settle_reads = false;
     /// Name of the model above the top module in %m and violation messages.
     /// Hosts that name the model "top" print "top.t"; a model that owns its
     /// main (--binary) is unnamed, as in Verilator, and prints "t".

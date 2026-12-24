@@ -45,7 +45,7 @@ int usage() {
     std::cerr << "usage: velosim_csharp_uhdm graph.uhdm fresh-output.h "
                  "[--no-inline prefix existing-class-dir] [--public-flat-rw] [--four-state] "
                  "[--split-initial basename existing-dir] [--trace] [--no-timing] [--timescale spec] "
-                 "[--timescale-override spec] [--no-assert-case] [--x-assign mode] [--x-initial mode] [--autoflush] [--self-driven] "
+                 "[--timescale-override spec] [--no-assert-case] [--x-assign mode] [--x-initial mode] [--autoflush] [--settle-reads] [--self-driven] "
                  "[--stats file] [--make-json file]\n";
     return 2;
 }
@@ -168,6 +168,9 @@ int main(int argc, char** argv) {
             ++i;
         } else if (arg == "--autoflush") {
             opts.autoflush = true;
+            ++i;
+        } else if (arg == "--settle-reads") {
+            opts.settle_reads = true;
             ++i;
         } else if (arg == "--self-driven") {
             // A model that owns its main has no name above the top module.

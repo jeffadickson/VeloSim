@@ -1153,6 +1153,8 @@ def install(namespace):
                     generate.append("--x-initial-edge")
                 if autoflush_opt:
                     generate.append("--autoflush")
+                # Verilator inlines such logic into the process that reads it.
+                generate.append("--settle-reads")
                 if self_driven:
                     generate.append("--self-driven")
                 if x_assign_mode is not None:
