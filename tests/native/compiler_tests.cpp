@@ -592,7 +592,9 @@ void name_resolution() {
               r.header_source.rfind(sample) == pos, "emit the upstream binding once before its dependent");
     }
     {
-        auto r = emit_text("module t; wire [31:0] a = 32'hdeadbeef; wire [31:0] b; wire [31:0] c; alias a = b = c; wire [31:0] d = c ^ 32'h1; endmodule\n", "t");
+        velosim::compiler::EmitOptions stored;
+        stored.fold_wires = false;
+        auto r = emit_text("module t; wire [31:0] a = 32'hdeadbeef; wire [31:0] b; wire [31:0] c; alias a = b = c; wire [31:0] d = c ^ 32'h1; endmodule\n", "t", stored);
         CHECK(r.ok(), "net alias chain");
         CHECK(contains(r.header_source, "s3_d = static_cast<uint32_t>((static_cast<uint64_t>(s0_a) ^ 0x1ULL));"), "reads of an aliased net use the shared storage");
     }

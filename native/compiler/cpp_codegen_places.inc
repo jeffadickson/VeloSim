@@ -657,7 +657,8 @@
             const std::string size = args.empty() ? "0" : "static_cast<size_t>(std::max<int64_t>(0, " + as_i64(args[0]) + "))";
             if (args.size() == 1) return storage + "(" + size + ")";
             if (args.size() == 2)
-                return "[&]{ " + storage + " _grown = " + array_value(type, args[1]) + "; _grown.resize(" + size + "); return _grown; }()";
+                return "[&]{ " + storage + " _grown = " + array_value(type, args[1]) + "; _grown.resize(" + size +
+                       (fills_new_array(args[1]) ? ", std::remove_cvref_t<decltype(_grown.front())>(_grown.front())" : "") + "); return _grown; }()";
         }
         if (kind == OT::MethodFuncCall && (name == "pop_front" || name == "pop_back"))
             if (Arr* from = resolve_arr_expr(ref1(n, "Prefix")); from && from->row && same_storage(type, from->row)) {

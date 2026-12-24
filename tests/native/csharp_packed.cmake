@@ -1887,6 +1887,14 @@ foreach(probe IN LISTS selected_probes)
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "SHARED_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "A copied signal lost its value or type ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "foldedwires")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "FOLDED_OK" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A folded wire has a wrong value ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(model MATCHES "_gone_" OR NOT model MATCHES "_twice = ")
+      message(FATAL_ERROR "Wires that are read once were not folded, or others were")
+    endif()
   elseif(probe STREQUAL "onlychanged")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "CHANGED 7e6fcdd8" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Logic missed a changed value ${rc} ${out} ${err}")
@@ -1894,6 +1902,68 @@ foreach(probe IN LISTS selected_probes)
     file(READ "${dir}/Vt.h" model)
     if(NOT model MATCHES "Recalculates only logic whose inputs changed")
       message(FATAL_ERROR "A name turned the skipping of unchanged logic off")
+    endif()
+  elseif(probe STREQUAL "buspieces")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "PIECES c23dbaf8" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A piece of a bus reached its reader too late ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(model MATCHES "for \\(int _it = 0")
+      message(FATAL_ERROR "Pieces of a bus that don't overlap count as a loop")
+    endif()
+  elseif(probe STREQUAL "splitblocks")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "SPLIT c7fc9e44" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A split statement lost an assignment ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    # The settled logic is written a second time for the case that everything has to run.
+    string(FIND "${model}" "void _settle_plain0(" again)
+    string(SUBSTRING "${model}" 0 ${again} model)
+    string(REGEX MATCHALL "for \\(int _it = 0" loops "${model}")
+    list(LENGTH loops loops)
+    if(NOT loops EQUAL 1)
+      message(FATAL_ERROR "Expected only the loop that can't be split, not ${loops}")
+    endif()
+  elseif(probe STREQUAL "splitkeeps")
+    string(CONCAT expected
+      "three 1\n"
+      "note 1\n"
+      "1: 00 10 00 00 1\n"
+      "2: 10 00 00 00 1\n"
+      "three 3\n"
+      "three 3\n"
+      "3: 10 10 11 10 1\n"
+      "4: 11 00 00 01 1\n"
+      "three 5\n"
+      "note 5\n"
+      "note 5\n"
+      "5: 00 11 00 11 5\n"
+      "6: 00 01 00 00 5\n"
+      "three 7\n"
+      "three 7\n"
+      "7: 00 11 11 10 5\n"
+      "8: 00 11 01 01 5\n"
+      "three 9\n"
+      "note 9\n"
+      "9: 00 10 00 00 9\n"
+      "10: 00 00 01 00 9\n"
+      "three 11\n"
+      "three 11\n"
+      "11: 00 10 11 10 9\n"
+      "12: 11 11 01 01 9\n"
+      "three 13\n"
+      "note 13\n"
+      "note 13\n"
+      "13: 11 11 00 11 13\n"
+      "14: 11 01 01 00 13\n"
+      "KEEPS_OK\n"
+      "three 15\n"
+      "three 15\n")
+    string(FIND "${out}\n" "${expected}" at)
+    string(REGEX MATCHALL "unique case, but multiple matches found" reports "${out}${err}")
+    list(LENGTH reports reports)
+    if(rc STREQUAL "0" OR NOT at EQUAL 0 OR NOT reports EQUAL 1)
+      message(FATAL_ERROR "A print, task call or violation was lost or repeated ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "countedloops")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "LOOPS 2a20f7ed" OR NOT err STREQUAL "")
@@ -2098,6 +2168,10 @@ TOTAL 877ff379" OR NOT err STREQUAL "")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "RECORDINDEX_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Indexed structure member mismatch ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "portelements")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "PORTELEMENTS_OK" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Array element through an interface port mismatch ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "rowslices")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "ROWSLICES_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Array slice direction mismatch ${rc} ${out} ${err}")
@@ -2114,6 +2188,74 @@ TOTAL 877ff379" OR NOT err STREQUAL "")
 RECORDTEXT_OK]=])
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
       message(FATAL_ERROR "Structure text or array member mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "constvectors")
+    set(expected [=[
+556aa556aa
+0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000155aa955aa8 556aa556aa 0000000000000000000000000000000000000001400000000000000000000000000000000000000140000000000000000000000000000000000000014000000000000000000000000000000000000001555aa955aa9
+1 1 5 5 01000 01000 01000 10001 11 11 01010
+1 1 5 5 01000 01000 01000 10001 11 11 01010
+3 2 0000001000 1110 1 1 1 1 1 1 1 1 00002000
+3 2 0000001000 1110 1 1 1 1 1 1 1 1 00002000
+1 1 1
+000000001001010011000000101000 111 1010 11 11
+000000001001010011000000101000 111 1010 11 11
+1110 11
+2345 8765
+CONSTVECTORS_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong constant vector result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "vectorpatterns")
+    set(expected [=[
+11111111 11111111 11111111 111111111110000000010011 11111110 111111111110 11111111 ffffffff 11111111 11111111 11111111 01010101 00000000
+00010001 00010010 00010010 00011111
+1001 0001 1001 0001
+1111111100010001 1111111111110010 11111111111111111000000000110100
+0101 1010 1111 1111111111111111
+00010001 1111 1000 1111
+1111 1111 1111 1111 11111111
+111100000000 111111110000000000001111 00100100 000000011100
+sub_g3 11111111 00010001
+00 00 3 4
+80 87 1 7 9
+03 04 04 ff
+VECTORPATTERNS_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong vector pattern result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "ifacerecords")
+    set(expected [=[
+2d5 11 4 11 fffffffffff | 8844822611408 8844822611408
+4 3 2 05060708 | 4 3 | 06 07 2
+8844822611408 8844822611408 8844822611408 8844822611408
+448d020202020 3 08 308
+448d020202020 3 08 308
+448d020202020 3 08 308
+IFACERECORDS_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong interface structure result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "onebitvector")
+    set(expected [=[
+1 1 1 5 110 11 1
+t_m1          1                   1
+         1|                   1|1
+1 1 1 1 1
+ONEBITVECTOR_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong one-bit vector result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "startupwaits")
+    set(expected [=[
+0 0
+0 0
+1 1
+60 locked
+106 2
+STARTUPWAITS_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong startup wait result ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "recordrows")
     set(expected [=[
