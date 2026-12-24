@@ -71,6 +71,15 @@ class Contracts(unittest.TestCase):
         directory.mkdir()
         self.test = scope["VlTest"](str(directory))
 
+    def test_missing_wavediff(self):
+        message = "VCD miscompares a.vcd b.out"
+        with patch.dict(os.environ, WAVEDIFF="no-such-wavediff"):
+            with self.assertRaisesRegex(RuntimeError, "VSIM_TOOL: no-such-wavediff isn't installed"):
+                self.test.error(message)
+        with patch.dict(os.environ, WAVEDIFF="sh"):
+            with self.assertRaisesRegex(RuntimeError, "^VCD miscompares"):
+                self.test.error(message)
+
     def test_standalone_rejection_evidence(self):
         # Rejected compiles have no phase events. Reconstruct the exact token
         # sequence without converting any unsupported operation into a pass.
