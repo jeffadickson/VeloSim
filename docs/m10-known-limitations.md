@@ -1542,7 +1542,13 @@ The adapter drops options that only tune, report on or debug Verilator, instead 
 - Not reported, because they describe Verilator's own passes: `LiftExpr`, case tables and trees, `Combined CFuncs`, gate inlining, `SplitVar`, slice limits, loop unrolling, NBA schemes, `act` triggers, `Unknowns`, `Node count`, forced-select splitting and redundant conditions.
 - Not produced, because they are files of Verilator's C++ back end: `*_classes.mk`, `*__pch.h`, `*___024root.h`, `*__Vclpkg__0.cpp`, constant-pool files and hierarchical block wrappers.
 - `t_case_huge_noopt` only checks that a figure is absent. It passes since the report exists, which says nothing about case optimization.
-- `VL_DEBUG`, `--public` parameters, `-fno-assemble` and `--fslice-element-limit` remain rejected.
+- `--public` stays rejected unless `--private` cancels it. `t_math_real_public` therefore remains a failure.
+
+### Drivers that only check Verilator's internals
+`tools/M10Qualification/velosim_internals.py` lists the drivers whose only failing check is a figure of a Verilator pass, a count of its syntax tree nodes, or a C++ file or makefile that it writes, with a reason for each. The adapter sets aside only the messages listed there. The design must still build, run and match its golden, and every other check applies.
+- Such a driver has the kind `not-applicable` and `driver_ok` false. It is never a pass. If its design breaks, it is a failure again.
+- `summary.json` counts `passed`, `failed`, `skipped` and `not_applicable`. They add up to 2,238.
+- Not listed, because something else is missing or it is a choice: `t_opt_dead` (the DPI header lacks the imported functions), `t_flag_make_cmake`, `t_embed1` and `t_hier_block_cmake` (they run Verilator's build tools), `t_order_wireloop` (a Verilator lint policy), and `t_opt_slice` and `t_opt_slice_no` (they need SystemC).
 
 ### Coverage (C# path)
 `--coverage`, `--coverage-line`, `-toggle`, `-expr`, `-user` and `-fsm` write a coverage file that Verilator's own tools can read. `velosim_coverage` does the work of `verilator_coverage`: annotate, merge, rank, report and write lcov files. Coverage control comments and the `.vlt` directives in `COVERAGE_DIRECTIVES` in `velosim_backend.py` are honored. Counts equal Verilator's except here:
@@ -1554,7 +1560,13 @@ The adapter drops options that only tune, report on or debug Verilator, instead 
 - Trace counters for covered lines (`--trace-coverage`) are not written.
 
 ### Mixed blocking and nonblocking writes
-In the two-state coroutine and cycle backends a blocking write keeps the bits that are already scheduled for the same variable. Two cases remain: `string` variables take a nonblocking assignment immediately, and the four-state backend still loses the scheduled bits, as do two-state variables reached through a virtual interface.
+In the two-state coroutine and cycle backends a blocking write keeps the bits that are already scheduled for the same variable. The four-state backend still loses the scheduled bits, as do two-state variables reached through a virtual interface.
+
+Strings, class handles, events, class properties, records with such members, and whole dynamic arrays also wait for the NBA region in the two-state backends. The value and the destination are taken when the statement runs. These still take effect immediately:
+- a bit or part select of a class property inside its own method, and an element of an array property
+- an element of a queue, dynamic or associative array, which IEEE 1800-2023 6.21 does not allow as a nonblocking target
+- a property assigned in a constructor
+- all of the above in the four-state backend
 
 ### IEEE 1800 vs. Verilator divergences preserved intentionally
 - `t_string_byte`: a string literal shorter than the unpacked `byte` array it initializes is left-justified and zero-filled on the right (5.9); Verilator right-justifies it.
