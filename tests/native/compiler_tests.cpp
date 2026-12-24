@@ -144,6 +144,28 @@ void partitioned_multithreading() {
     CHECK(r1.ok() && r1.stats.worker_threads == 1 && !contains(r1.header_source, "std::thread"), "single partition emits no threading code");
 }
 
+// A block that calls functions is still ordered by statement, so feeding one of its results through
+// other logic and back into a later statement is not a loop.
+void comb_block_with_calls() {
+    const std::string head = "module sub(input logic [7:0] i, output logic [7:0] o); assign o = i ^ 8'h5a; endmodule\n"
+                             "module m(input logic [7:0] a, output logic [7:0] y, output logic [7:0] z);\n"
+                             "  logic [7:0] s, back, tmp, seen;\n  sub u(.i(s), .o(back));\n";
+    auto plain = emit_text(head +
+                           "  function automatic logic [7:0] f(input logic [7:0] v); logic [7:0] k; k = v + 8'd1; f = k; endfunction\n"
+                           "  always_comb begin s = f(a); y = f(back); z = 8'd0; end\nendmodule\n", "m");
+    CHECK(plain.ok() && !plain.stats.comb_cyclic, "calls to a function that only computes leave the block acyclic");
+    auto writes = emit_text(head +
+                            "  function automatic logic [7:0] f(input logic [7:0] v); seen = v; f = v + 8'd1; endfunction\n"
+                            "  always_comb begin s = f(a); y = f(back); z = seen; end\nendmodule\n", "m");
+    CHECK(writes.ok() && writes.stats.comb_cyclic, "a function that writes outside itself keeps its caller whole");
+    auto reset = emit_text(head +
+                           "  always_comb begin s = a; if (a[0]) begin tmp = a + 8'd1; y = tmp; end else y = a; tmp = 8'd0; z = back; end\nendmodule\n", "m");
+    CHECK(reset.ok() && !reset.stats.comb_cyclic, "clearing a temporary after its last use is not feedback");
+    auto stale = emit_text(head +
+                           "  always_comb begin s = a; if (a[0]) tmp = a + 8'd1; y = tmp; tmp = 8'd0; z = back; end\nendmodule\n", "m");
+    CHECK(stale.ok(), "a temporary that may be read before it is assigned still emits");
+}
+
 void riscue_soc_if_present() {
     const char* roots[] = {"J:/dev/", "/mnt/j/dev/"};
     for (const char* root : roots) {
@@ -471,9 +493,9 @@ void name_resolution() {
        "t", "downward paths through instance interface ports (x.u.bus.data, a.bus[1].data)");
     {
         auto r = emit_text("interface bus_if(input logic clk); logic [7:0] data; endinterface\n"
-                           "module t(input logic clk); bus_if ba[2] (clk); endmodule\n", "t");
+                           "module t(input logic clk); bus_if ba[2] (~clk); endmodule\n", "t");
         CHECK(r.ok(), "interface array with header port connection");
-        CHECK(contains(r.header_source, "_clk = static_cast<uint8_t>(static_cast<uint64_t>(clk));"), "interface-array elements get their header port bound");
+        CHECK(contains(r.header_source, "_clk = static_cast<uint8_t>(((~static_cast<uint64_t>(clk)) & 0x1ULL));"), "interface-array elements get their header port bound");
     }
     ok("module sub(input logic x); logic internal; assign internal = x; endmodule\n"
        "module t; wire [2:0] X = 3'b011; sub subs[3] (.x(X)); sub b[1:3] (.x(1'b1));\n"
@@ -570,9 +592,9 @@ void name_resolution() {
               r.header_source.rfind(sample) == pos, "emit the upstream binding once before its dependent");
     }
     {
-        auto r = emit_text("module t; wire [31:0] a = 32'hdeadbeef; wire [31:0] b; wire [31:0] c; alias a = b = c; wire [31:0] d = c; endmodule\n", "t");
+        auto r = emit_text("module t; wire [31:0] a = 32'hdeadbeef; wire [31:0] b; wire [31:0] c; alias a = b = c; wire [31:0] d = c ^ 32'h1; endmodule\n", "t");
         CHECK(r.ok(), "net alias chain");
-        CHECK(contains(r.header_source, "s3_d = static_cast<uint32_t>(static_cast<uint64_t>(s0_a));"), "reads of an aliased net use the shared storage");
+        CHECK(contains(r.header_source, "s3_d = static_cast<uint32_t>((static_cast<uint64_t>(s0_a) ^ 0x1ULL));"), "reads of an aliased net use the shared storage");
     }
     {
         auto r = emit_text("module m1; localparam A = B - 3; localparam B = P + 2; parameter P = 0; int x = A; endmodule\n"
@@ -10445,6 +10467,7 @@ constexpr TestCase kCases[] = {
     TEST_CASE(hierarchy),
     TEST_CASE(wide_signals_and_structs),
     TEST_CASE(partitioned_multithreading),
+    TEST_CASE(comb_block_with_calls),
     TEST_CASE(riscue_soc_if_present),
     TEST_CASE(png_axi_if_present),
     TEST_CASE(verilator_compat_and_vpi),

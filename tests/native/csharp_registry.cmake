@@ -2,6 +2,7 @@
 # Use cmake -P on this file alone to validate registration and selection.
 cmake_minimum_required(VERSION 3.22)
 set(registered_probes
+  defaultformals
   returnstorage
   looplifetime
   arrayinitcall
@@ -70,6 +71,8 @@ set(registered_probes
   graphstate methods bits pure badpure externals resetx
   generalsched arraydelay finishstep firstevent dottedcalls functask arraylocals untimedmailbox recordhandle modportexport disablegenerate
   settleloop
+  settleskip
+  sharedcopies
   latetarget
   quotient badquotient uniqslots badslot memberread statecheck badcheck
   wildstate badwild wildsweep binary64 badrealkey empty forwarded
