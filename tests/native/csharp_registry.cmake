@@ -82,6 +82,9 @@ set(registered_probes
   buspieces
   splitblocks
   splitkeeps
+  directregs outlinedregs
+  forceskip
+  quietclock
   countedloops
   sharedcopies
   foldedwires
