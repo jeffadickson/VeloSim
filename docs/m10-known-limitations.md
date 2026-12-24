@@ -1695,9 +1695,11 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - Assertions are still evaluated in the time step in which `$finish` is called.
 
 ### Covergroups (C# path)
-A covergroup of a module, interface, program, package or class counts its bins (IEEE 1800-2023 clause 19). `get_inst_coverage()`, `get_coverage()`, `start()`, `stop()`, `sample()` with arguments, clocking events, `iff`, crosses, automatic, array, `with`, `ignore_bins`, `default` and transition bins work.
+A covergroup of a module, interface, program, package or class counts its bins (IEEE 1800-2023 clause 19). `get_inst_coverage()`, `get_coverage()`, `start()`, `stop()`, `sample()` with arguments, clocking events, `iff`, crosses, automatic, array, `with`, `wildcard`, `ignore_bins`, `illegal_bins`, `default` and transition bins with repetitions work, also in classes and generate blocks.
 - An object with a covergroup is kept until the simulation ends, because `get_coverage()` adds up every instance.
-- Not counted yet: covergroups in generate blocks, `extends`, sampling by the start or end of a block, bins that a cross defines itself, transitions with repetitions, bins given by an expression, tolerance ranges and wildcard arrays. The front end warns with `VFE_COVERGROUP_NOT_COUNTED` or `VFE_COVERPOINT_NOT_COUNTED` and the reason, and the coverage reads 0.
+- A cross can name a variable, which gets a coverpoint of its own that counts in the group like any other. Its bins can use `binsof`, `intersect`, `with` and `matches`. A combination that no bin of the cross holds keeps an automatic bin, unless `option.cross_retain_auto_bins` is 0.
+- Not counted yet: covergroup `extends`, sampling by the start or end of a block, cross bins given by a set of values or naming one bin of an array, and coverpoints wider than 64 bits. The front end warns with `VFE_COVERGROUP_NOT_COUNTED` or `VFE_COVERPOINT_NOT_COUNTED` and the reason, and the coverage reads 0.
+- `t_covergroup_trans`: `1 [->2]` needs two occurrences (19.5.2); Verilator takes one.
 - `$get_coverage()` and the coverage file do not contain covergroups.
 
 ### Procedural checks, `force` and `assign`
