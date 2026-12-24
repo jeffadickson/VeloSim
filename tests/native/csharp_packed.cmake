@@ -2070,7 +2070,7 @@ STREAMBITS_OK]=])
   elseif(probe STREQUAL "solverlegal")
     # One draw follows a null handle. It fails with a warning, and the simulation goes on.
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "SOLVERLEGAL_OK" OR
-       NOT err MATCHES "^%Warning: [^\n]*csharp_solverlegal.sv:[0-9]+: randomize[(][)] failed: a constraint uses a null handle$")
+       NOT err MATCHES "^%Warning: [^\n]*csharp_solverlegal.sv:[0-9]+: randomize[(][)] failed: a constraint uses a null handle\n?$")
       message(FATAL_ERROR "Legal constraints mismatch ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "badmethodfork")
