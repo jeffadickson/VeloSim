@@ -73,6 +73,7 @@ set(registered_probes
   settleloop
   settleskip
   portrace
+  copyread
   onlychanged
   sharedcopies
   latetarget

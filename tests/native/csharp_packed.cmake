@@ -1873,6 +1873,16 @@ foreach(probe IN LISTS selected_probes)
     if(NOT model MATCHES "Recalculates only logic whose inputs changed")
       message(FATAL_ERROR "A name turned the skipping of unchanged logic off")
     endif()
+  elseif(probe STREQUAL "copyread")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "self 7 1
+self 8 7 seen 3
+child 8
+self 9 8 seen 4
+child 9
+self 10 9 seen 5
+child 9" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A copy showed a value too early ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "portrace")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "1 1, before 0 0
 2 2, before 1 1

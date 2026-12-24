@@ -28837,17 +28837,32 @@ protected:
         const auto plain = [](const Sig* s) {
             return !s->local && s->vkind == 0 && !s->forced && !s->mixed_record && !s->string_record && !s->is_scalar_ref && !s->alias_of;
         };
-        // A process on a clock may write a variable at once while another one on that clock reads it through a port.
+        // A process may write a variable at once while another one of the same time, or itself, reads it through a port.
         // The port changes only after both have run, so it keeps a value of its own.
         std::set<int> written, read;
-        for (const auto& it : items_)
-            if (it->k == IK::Seq) written.insert(it->rw.writes.begin(), it->rw.writes.end());
-        if (!written.empty()) {
-            std::unordered_map<std::string_view, int> ids;
-            for (const auto& s : sigs_) ids.emplace(s->cpp, s->id);
-            for (const auto& it : items_)
-                if (it->k == IK::Seq) named_storage(reached_code(it->code), ids, read);
+        std::unordered_map<std::string_view, int> ids;
+        for (const auto& s : sigs_) ids.emplace(s->cpp, s->id);
+        // Likewise a combinational block that writes the source and reads the copy, whose statements may be items of their own.
+        std::unordered_map<int, std::set<int>> group_reads;
+        std::unordered_map<int, std::vector<const Item*>> block_writers;
+        for (const auto& it : items_) {
+            if (it->k == IK::Cont || it->k == IK::Bind) continue;
+            if (it->k == IK::Comb) {
+                if (it->grp >= 0) group_reads[it->grp].insert(it->rw.reads.begin(), it->rw.reads.end());
+                for (int w : it->rw.writes) block_writers[w].push_back(it.get());
+                continue;
+            }
+            written.insert(it->rw.writes.begin(), it->rw.writes.end());
+            named_storage(reached_code(it->code), ids, read);
+            // The reads of a clocked process also name its clocks, which it doesn't read at another time.
+            if (it->k != IK::Seq) read.insert(it->rw.reads.begin(), it->rw.reads.end());
         }
+        const auto read_by_writer = [&](int source, int copy) {
+            const auto writers_of = block_writers.find(source);
+            return writers_of != block_writers.end() && std::any_of(writers_of->second.begin(), writers_of->second.end(), [&](const Item* it) {
+                return it->rw.reads.count(copy) || (it->grp >= 0 && group_reads.at(it->grp).count(copy));
+            });
+        };
         for (const auto& it : items_) {
             if ((it->k != IK::Cont && it->k != IK::Bind) || it->prim || it->net >= 0 || it->is_inout_bind) continue;
             if (it->continuous && ref1(it->continuous, "Delay")) continue;
@@ -28857,7 +28872,8 @@ protected:
             if (!copy || !source || !plain(copy) || !plain(source) || copy->w != source->w) continue;
             if (copy->top_port || copy->nba || copy->init || writers[copy->id] != 1) continue;
             source = storage(source);
-            if (source == copy || (source->blk_process && written.count(source->id) && read.count(copy->id))) continue;
+            if (source == copy || read_by_writer(source->id, copy->id) ||
+                ((source->blk_process || source->blk_initial) && written.count(source->id) && read.count(copy->id))) continue;
             copy->copy_of = source;
             copies_.emplace(copy->id, copy);
             it->is_shared_copy = true;
