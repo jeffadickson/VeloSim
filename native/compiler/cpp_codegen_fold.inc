@@ -190,6 +190,11 @@
             size[u.writer] = value.size();
             ++waiting[u.reader];
         }
+        // A block may write a variable several times. A wire behind it shows only the last value, so the
+        // block must not read the variable itself in place of the wire.
+        std::unordered_map<int, std::set<int>> block_writes;
+        for (const auto& it : items_)
+            if (it->grp >= 0) block_writes[it->grp].insert(it->rw.writes.begin(), it->rw.writes.end());
         std::vector<int> ready;
         for (const auto& [n, driver] : drivers)
             if (!waiting.contains(n)) ready.push_back(n);
@@ -200,7 +205,7 @@
             Item& it = *items_[static_cast<size_t>(n)];
             Item& reader = *items_[static_cast<size_t>(driver.reader)];
             const int nesting = depth[n] + inner[n] + 2;
-            if (size[n] <= max_value && nesting <= max_depth && !intersects(reader.rw.writes, it.rw.reads)) {
+            if (size[n] <= max_value && nesting <= max_depth && !intersects(reader.grp >= 0 ? block_writes[reader.grp] : reader.rw.writes, it.rw.reads)) {
                 reader.rw.reads.erase(driver.wire);
                 reader.rw.reads.insert(it.rw.reads.begin(), it.rw.reads.end());
                 inner[driver.reader] = std::max(inner[driver.reader], nesting);

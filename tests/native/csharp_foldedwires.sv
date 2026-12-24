@@ -49,6 +49,15 @@ module t;
   wire [7:0] star_in = a + 8'd7;
   logic [7:0] star;
   always @* star = star_in;
+  // A block that writes a variable twice sees only its last value through a wire.
+  logic [7:0] often, through, last;
+  wire [7:0] shown = often + 8'd1;
+  always_comb begin
+    often = 0;
+    through = shown;
+    often = a;
+    last = often;
+  end
   always #5 clk = ~clk;
   function automatic void check(input logic [15:0] got, want, input int line);
     if (got !== want) begin errors++; $display("line %0d: %0h, not %0h", line, got, want); end
@@ -66,6 +75,8 @@ module t;
     check(16'(outside2), 16'(8'(a + 8'd4)), `__LINE__);
     check(16'(ring1), sel ? 16'(a) : 16'(8'(b + 8'd1)), `__LINE__);
     check(16'(ring2), sel ? 16'(8'(a + 8'd1)) : 16'(b), `__LINE__);
+    check(16'(through), 16'(8'(a + 8'd1)), `__LINE__);
+    check(16'(last), 16'(a), `__LINE__);
     check(16'(star), 16'(8'(a + 8'd7)), `__LINE__);
   endtask
   initial begin
