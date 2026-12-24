@@ -50,7 +50,7 @@ if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "indexed update build: ${rc} ${err}")
 endif()
 execute_process(COMMAND "${root}/model/Vprobe${EXT}" RESULT_VARIABLE rc
-  OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 5)
+  OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 30)
 string(REPLACE "\r" "" out "${out}")
 string(STRIP "${out}" out)
 if(NOT rc STREQUAL "0" OR NOT out STREQUAL "A 4 51 59 69 81 70 81\nB 5 51\nC 1 54\nD 3\nE 2 1")

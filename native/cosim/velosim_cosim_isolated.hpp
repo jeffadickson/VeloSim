@@ -242,7 +242,11 @@ private:
     uint32_t timeout_ms_ = 2000;
     int shm_fd_ = -1;
     int stderr_fd_ = -1;
+#if defined(_WIN32)
+    int child_pid_ = -1; /* open() always throws here, so no worker exists */
+#else
     pid_t child_pid_ = -1;
+#endif
     ipc::ShmChannel* ch_ = nullptr;
     uint32_t seq_ = 0;
     vs_cosim_layout layout_{};

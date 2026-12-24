@@ -2044,7 +2044,7 @@ RECORDROWS_OK]=])
        NOT "${out}" MATCHES "WAVE230_4STATE_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Wave 230 4-state probe mismatch ${rc} ${out} ${err}")
     endif()
-  elseif(probe MATCHES "^(streamfit|textcalls|ifacehandles|ifacesched|genclass|statictask|classevents|pulls|consolidated|insidebounds_4state|hiermembers|eventorder|portnets|svaforms|forcelive|cycledelays|attempts|assertcontrol|disableiff|xvalues_4state|embeddedc|mathformats|storedtwo_4state|strongdelays)$")
+  elseif(probe MATCHES "^(streamfit|textcalls|ifacehandles|ifacesched|genclass|statictask|classevents|pulls|consolidated|insidebounds_4state|xvalues_4state|embeddedc|hiermembers|eventorder|portnets|svaforms|forcelive|cycledelays|attempts|assertcontrol|disableiff|mathformats|storedtwo_4state|strongdelays)$")
     # These probes check themselves and print their own name.
     string(TOUPPER "${probe}_OK" expected)
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
