@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
+#include "test_paths.h"
 using namespace vsrtl;
 void check(bool b){if(!b){std::cerr<<"RTL runtime assertion failed\n";std::abort();}}
 #include "rtl_100_cycles.h"
@@ -13,7 +14,7 @@ void check(bool b){if(!b){std::cerr<<"RTL runtime assertion failed\n";std::abort
 #include "signed_wide_tests.h"
 #include "input_event_cycles.h"
 #include "evolution_tests.h"
-int main(){
+int main(){try{
  // Runtime allocation validation and state preservation supplement HDL traces.
  std::vector<W> dynamic;
  dynamic_allocate(dynamic,word(2,0,0,32),8,false,false,false);check(dynamic.size()==2);dynamic[0]=parse("10100101");
@@ -351,7 +352,7 @@ int main(){
    {"clk",1,1,false,false},
    {"sub.data",8,2,false,false}
   };
-  std::string vcd_path="/tmp/velosim_native_test.vcd";
+  std::string vcd_path=temp_path("native_test.vcd");
   {
    VcdWriter vcd;
    vcd.open(vcd_path,"top",sigs,"1ns");
@@ -364,6 +365,7 @@ int main(){
   }
   std::ifstream vin(vcd_path);
   std::string vcd_text((std::istreambuf_iterator<char>(vin)),std::istreambuf_iterator<char>());
+  vin.close(); // Windows does not remove an open file.
   check(vcd_text.find("$scope module top $end")!=std::string::npos);
   check(vcd_text.find("$scope module sub $end")!=std::string::npos);
   check(vcd_text.find("$var wire 8 \" data [7:0] $end")!=std::string::npos);
@@ -373,7 +375,7 @@ int main(){
   std::remove(vcd_path.c_str());
 
   // Persistent binary checkpoint save/restore + corruption & schema-mismatch rejection.
-  std::string ckpt_path="/tmp/velosim_native_test.vscp";
+  std::string ckpt_path=temp_path("native_test.vscp");
   std::vector<W> s_orig{word(1,0,0,1),parse("10xz0101")};
   std::vector<std::vector<W>> m_orig{std::vector<W>{word(0xaa,0,0,8),word(0x55,0,0,8)}};
   std::vector<uint8_t> extra_orig{1,2,3,4,5};
@@ -399,7 +401,7 @@ int main(){
   std::remove(ckpt_path.c_str());
 
   // $readmemh & $readmemb parser with @addr, comments, '_' separators, and 4-state x/z.
-  std::string hex_path="/tmp/velosim_native_test.hex";
+  std::string hex_path=temp_path("native_test.hex");
   {
    std::ofstream out(hex_path);
    out<<"// header comment\n12_34 /* inline */ ab_cd\n@4\n00_ff xz_10\n";
@@ -516,6 +518,4 @@ int main(){
    check(threw);
   }
  }
-}
-
-
+}catch(const std::exception& e){std::cerr<<"RTL runtime test failed: "<<e.what()<<'\n';return 1;}}
