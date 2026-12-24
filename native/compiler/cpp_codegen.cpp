@@ -936,7 +936,7 @@ protected:
     std::unordered_set<int> cyc_left_;
     int next_grp_ = 0;
     std::string init_code_;
-    struct ScopeMeta { std::string name, def; int parent = -1; bool pkg = false; int timeunit = -12, timeprec = -12; };
+    struct ScopeMeta { std::string name, def; int parent = -1; bool pkg = false; int timeunit = -12, timeprec = -12; Node* node = nullptr; };
     struct ParamMeta { int scope; std::string name; uint64_t val; uint32_t w; bool sgn; };
     std::vector<ParamMeta> param_meta_;
     std::vector<ScopeMeta> scope_meta_;
@@ -2621,7 +2621,7 @@ protected:
             if (pn.empty()) continue;
             int ptu = opts_.time_unit_exponent, ptp = opts_.time_precision_exponent;
             if (!opts_.timescale_override) read_node_timescale(pkg, ptu, ptp);
-            scope_meta_.push_back({pn, pn, -1, true, ptu, ptp});
+            scope_meta_.push_back({pn, pn, -1, true, ptu, ptp, pkg});
             const int pkg_idx = static_cast<int>(scope_meta_.size()) - 1;
             auto bind_node_scope = [&](Node* n) {
                 if (!n) return;
@@ -2669,7 +2669,7 @@ protected:
                           ? scope_meta_[static_cast<size_t>(saved_scope_idx)].timeprec
                           : opts_.time_precision_exponent;
             if (!opts_.timescale_override) read_node_timescale(scope, stu, stp);
-            scope_meta_.push_back({inst, def.empty() ? inst : def, saved_scope_idx, false, stu, stp});
+            scope_meta_.push_back({inst, def.empty() ? inst : def, saved_scope_idx, false, stu, stp, scope});
             cur_scope_idx_ = static_cast<int>(scope_meta_.size()) - 1;
         }
         if (parent_scope && (scope->object_type() == OT::ModuleInst || scope->object_type() == OT::InterfaceInst) && !scope->def_name().empty()) {
@@ -26545,6 +26545,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         o += "\n";
         if (!random_classes_.empty()) o += "#include <sstream>\n#include <locale>\n";
         if (compat() || has_dpi_) o += "#include \"velosim_verilated.hpp\"\n\n";
+        for (const std::string& block : opts_.header_blocks) o += block + "\n";
         o += "namespace vsim_rt {\n";
         o += "static inline constexpr int64_t vsim_sext_c(uint64_t v, unsigned w) { return (w == 0u || w >= 64u) ? static_cast<int64_t>(v) : static_cast<int64_t>(v << (64u - w)) >> (64u - w); }\n";
         o += "struct Nba { uint32_t idx; uint64_t mask; uint64_t val; };\n";
@@ -27172,6 +27173,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         if (mt) o += "    std::lock_guard<std::mutex> lock(_task_mutex);\n";
         o += "    if (failed) { _aborted = true;";
         if (compat()) o += " _ctx->recordError();";
+        if (opts_.vpi_objects && opts_.stop_fail) o += "\n#ifdef VELOSIM_STOP_EXITS\n      vsim_vpi::Design::instance().abort();\n#endif\n   ";
         o += " }\n    if (halt) {";
         if (drains_finish()) o += "\n      if (!failed) { _finishing = true; _ctx->gotFinish(true); throw ModelExit{}; }\n";
         if (startup_edges_) {
@@ -27398,6 +27400,12 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         if (has_dpi_) o += "    _register_dpi_scopes();\n";
         for (auto& a : arrs_)
             if (a->akind == 0 && !a->function_local && !a->block_array && a->cpp.rfind("f_", 0) != 0 && a->depth > 65536) o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", " + arr_elem_cpp_type(a.get()) + "{});\n";
+        if (opts_.vpi_objects) {
+            // The host's callbacks and the design's initial blocks both need the finished object, so time zero starts
+            // with the first eval().
+            if (registry()) o += "    _register_vpi();\n";
+            o += "    _register_vpi_objects(nm);\n  }\n  bool _started = false;\n  void _startup() {\n    _started = true;\n" + bind_owner;
+        }
         o += "    try {\n";
         if (!used_vif_defs_.empty()) o += "    _init_vifs();\n";
         o += "    init_var_values();\n";
@@ -27457,9 +27465,9 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         if (uses_post_) o += "    if (_finished && !_aborted) vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL);\n";
         if (use_coro_) o += "    if (_finished) _coro_clear();\n";
         if (mt) o += "    if (!_finished) start_workers();\n";
-        if (vpi()) o += "    _register_vpi();\n";
+        if (registry() && !opts_.vpi_objects) o += "    _register_vpi();\n";
         o += "  }\n";
-        if ((vpi() || use_coro_ || has_dpi_) && !mt) o += "  ~" + cls + "() { " + std::string(has_dpi_ ? "vsim_rt::DpiRuntime::instance().clear_model(this); " : "") + std::string(vpi() ? "vsim_rt::Runtime::instance().detach(this); " : "") + std::string(use_coro_ ? "_coro_clear(); " : "") + "}\n";
+        if ((vpi() || use_coro_ || has_dpi_) && !mt) o += "  ~" + cls + "() { " + std::string(has_dpi_ ? "vsim_rt::DpiRuntime::instance().clear_model(this); " : "") + std::string(opts_.vpi_objects ? "vsim_vpi::Design::instance().end(this); " : "") + std::string(registry() ? "vsim_rt::Runtime::instance().detach(this); " : "") + std::string(use_coro_ ? "_coro_clear(); " : "") + "}\n";
         o += "  void init_var_values() {\n" + init_code_ + "  }\n";
         for (size_t k = 0; k < parts_.size(); ++k) {
             const std::string K = std::to_string(k);
@@ -27643,7 +27651,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         if (!mt) {
             const std::string drained = drains_finish() ? "\n      _drained = true;" : "";
             const std::string finishing = drains_finish() ? "    if (_finishing) _finished = true;\n" : "";
-            o += "  void eval() {\n    if (_finished) return;\n" +
+            o += "  void eval() {\n" + std::string(opts_.vpi_objects ? "    if (!_started) _startup();\n" : "") + "    if (_finished) return;\n" +
                  std::string(drains_finish() ? "    [[maybe_unused]] bool _drained = false;\n" : "") + "    try {\n      " + vsync;
             if (use_coro_) {
                 const std::string wake = drains_finish() ? "!_finishing && " : "";
@@ -27697,9 +27705,9 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             o += "        if (++spins < 4096u) relax(); else std::this_thread::yield();\n      }\n";
             o += "      seen = g;\n      if (_stop.load(std::memory_order_relaxed)) return;\n      run_bucket(b);\n      _done.fetch_add(1, std::memory_order_release);\n    }\n  }\n";
             o += "  void start_workers() { for (unsigned b = 1; b < " + std::to_string(T) + "; ++b) _thr.emplace_back([this, b] { worker(b); }); }\n";
-            o += "  ~" + cls + "() { " + std::string(has_dpi_ ? "vsim_rt::DpiRuntime::instance().clear_model(this); " : "") + std::string(vpi() ? "vsim_rt::Runtime::instance().detach(this); " : "") + "_stop.store(true); _gen.fetch_add(1); for (auto& t : _thr) t.join(); }\n";
+            o += "  ~" + cls + "() { " + std::string(has_dpi_ ? "vsim_rt::DpiRuntime::instance().clear_model(this); " : "") + std::string(opts_.vpi_objects ? "vsim_vpi::Design::instance().end(this); " : "") + std::string(registry() ? "vsim_rt::Runtime::instance().detach(this); " : "") + "_stop.store(true); _gen.fetch_add(1); for (auto& t : _thr) t.join(); }\n";
             o += "  " + cls + "(const " + cls + "&) = delete;\n  " + cls + "& operator=(const " + cls + "&) = delete;\n";
-            o += "  void eval() {\n    if (_finished) return;\n    " + vsync + "\n    if (_finished) return;\n    _done.store(0, std::memory_order_relaxed);\n    _gen.fetch_add(1, std::memory_order_release);\n    run_bucket(0);\n";
+            o += "  void eval() {\n" + std::string(opts_.vpi_objects ? "    if (!_started) _startup();\n" : "") + "    if (_finished) return;\n    " + vsync + "\n    if (_finished) return;\n    _done.store(0, std::memory_order_relaxed);\n    _gen.fetch_add(1, std::memory_order_release);\n    run_bucket(0);\n";
             o += "    while (_done.load(std::memory_order_acquire) != " + std::to_string(T - 1) + ") relax();\n    if (!_finished) { try { eval_epi();" + react + " } catch (const ModelExit&) {} }\n" + finish_sva + std::string(uses_post_ ? "    vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL);\n" : "") + "  }\n";
         }
         o += final_code() + "};\n";
@@ -27715,8 +27723,11 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         return o;
     }
 
+#include "cpp_codegen_vpi.inc"
+
     // Read-only tracing shares VPI registration. Only active VPI can drive timed signals.
-    bool vpi() const { return opts_.emit_vpi || opts_.emit_trace; }
+    bool registry() const { return opts_.emit_vpi || opts_.emit_trace; }
+    bool vpi() const { return registry() || opts_.vpi_objects; }
     bool compat() const { return opts_.verilator_compat || vpi(); }
 
     std::string compat_members(const std::string& cls) {
@@ -27740,8 +27751,9 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 o += "  uint64_t nextTimeSlot() const { return ~0ULL; }\n";
             }
         }
-        o += "  void eval_step() { eval(); }\n";
-        if (!vpi()) return o;
+        o += "  void eval_step() { eval(); }\n  void eval_end_step() {}\n";
+        if (opts_.vpi_objects) o += vpi_description(cls);
+        if (!registry()) return o;
         o += "  void trace(VerilatedVcdC* tfp, int = 99) { if (tfp) tfp->attach(&vsim_rt::Runtime::instance()); }\n";
         o += "  void _register_vpi() {\n    auto& rt = vsim_rt::Runtime::instance();\n";
         o += "    rt.attach(_ctx, [this] { eval(); }, this, \"" + cstr(opts_.vpi_product) + "\");\n";
@@ -28172,6 +28184,7 @@ EmitResult Gen::run() {
             continue;
         }
     }
+    vpi_prepare();
     for (auto& s : sigs_)
         if (!s->local) {
             res_.stats.signals++;

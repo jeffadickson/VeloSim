@@ -84,14 +84,15 @@ def campaign_backend(root, env):
 
 def campaign_hashes(root, backend):
     """Use fixed local paths, never paths supplied by a stored summary."""
-    files = ["driver.py", "velosim_backend.py", "upstream_host.cpp", "velosim_driver.py", "input.vc"]
+    files = ["driver.py", "velosim_backend.py", "velosim_vpi.py", "upstream_host.cpp", "velosim_driver.py", "input.vc"]
     if backend == "native":
         files.append("velosim_cc")
     elif backend == "csharp":
         files.extend(("csharp/reader", "csharp/cli/vfe-cs.dll", "csharp/cli/Vfe.dll",
                       "csharp/cli/RailwayForge.dll", "csharp/cli/vfe-cs.deps.json",
                       "csharp/cli/vfe-cs.runtimeconfig.json", "csharp/runtime/velosim_lv.hpp",
-                      "csharp/runtime/velosim_vpi_decls.h", "csharp/runtime/velosim_verilated.hpp"))
+                      "csharp/runtime/velosim_vpi_decls.h", "csharp/runtime/velosim_vpi_objects.hpp",
+                      "csharp/runtime/velosim_verilated.hpp"))
     else:
         raise ValueError("unknown compiler backend")
     return {name: digest(root / name) for name in files}

@@ -11,6 +11,8 @@ import subprocess
 import time
 import traceback
 
+import velosim_vpi
+
 
 def require_gate_dependencies():
     """Check the Z3 and jq probes used by the pinned gate before scheduling."""
@@ -102,6 +104,7 @@ def install(namespace):
             self.ignored_options = []
             self.trace_format = "vcd-c"
             self.binary = None
+            self.vpi_linked = False  # The driver's VPI application is part of the binary.
             self.phase = "driver"
             try:
                 super()._read()
@@ -162,9 +165,13 @@ def install(namespace):
             self.standalone_rejection = None
             p = {**vars(self), **kwargs}
             self.binary = None
+            self.vpi_linked = False
             # Only the dedicated scalar C# export accepts the complete keyed
             # pair. Refuse ambiguous channels before creating any outputs.
             csharp = "VELOSIM_CSHARP_CLI" in os.environ
+            if csharp and velosim_vpi.wanted(p):
+                velosim_vpi.compile(self, p)
+                return
             projection = None
             for group in ("verilator_flags", "verilator_flags2", "verilator_flags3",
                           "driver_verilator_flags", "v_flags", "v_flags2", "v_other_filenames"):
@@ -970,7 +977,7 @@ def install(namespace):
 
         def execute(self, **kwargs):
             p = {**vars(self), **kwargs}
-            if not self.binary or p.get("use_libvpi") or p.get("run_env") or p.get("executable"):
+            if not self.binary or (p.get("use_libvpi") and not self.vpi_linked) or p.get("run_env") or p.get("executable"):
                 self.unsupported("custom execution environment or missing binary")
             flags = [x for group in p["all_run_flags"] for x in shlex.split(group)]
             fails = p.get("fails", False)

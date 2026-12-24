@@ -1635,7 +1635,7 @@ private:
         if (has_delay_) o += startup_members();
         else o += "  bool eventsPending() const { return false; }\n"
                   "  uint64_t nextTimeSlot() const { return ~0ULL; }\n";
-        o += "  void eval_step() { eval(); }\n";
+        o += "  void eval_step() { eval(); }\n  void eval_end_step() {}\n";
         if (!vpi4()) return o;
         o += "  void trace(VerilatedVcdC* tfp, int = 99) { if (tfp) tfp->attach(&vsim_rt::Runtime::instance()); }\n";
         o += "  void _register_vpi() {\n    auto& rt = vsim_rt::Runtime::instance();\n";
