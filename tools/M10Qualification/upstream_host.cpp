@@ -22,6 +22,54 @@
 #define VS_TRACE_FILE "dump.vcd"
 #endif
 
+#ifndef VS_VPI_HOST
+#define VS_VPI_HOST 0
+#endif
+
+#if VS_VPI_HOST
+#include <algorithm>
+// The application's registration routines. A driver may have none.
+extern "C" __attribute__((weak)) void (*vlog_startup_routines[])(void);
+
+// A self-driven model with VPI: time moves to the next model event or timed callback, whichever is first.
+template<class Model>
+int exercise(Model& model, VerilatedContext& context) {
+    if (vlog_startup_routines)
+        for (auto routine = vlog_startup_routines; *routine; ++routine) (*routine)();
+    VerilatedVpi::callCbs(cbStartOfSimulation);
+    const auto settle = [&] {
+        do {
+            model.eval();
+            VerilatedVpi::clearEvalNeeded();
+            VerilatedVpi::doInertialPuts();
+            VerilatedVpi::callValueCbs();
+        } while (VerilatedVpi::evalNeeded() && !context.gotFinish());
+    };
+    while (!context.gotFinish()) {
+        VerilatedVpi::callCbs(cbAtStartOfSimTime);
+        VerilatedVpi::callTimedCbs();
+        do {
+            settle();
+            VerilatedVpi::callCbs(cbReadWriteSynch);
+            VerilatedVpi::doInertialPuts();
+        } while (VerilatedVpi::evalNeeded() && !context.gotFinish());
+        VerilatedVpi::callCbs(cbReadOnlySynch);
+        VerilatedVpi::callCbs(cbAtEndOfSimTime);
+        if (context.gotFinish()) break;
+        const uint64_t next = std::min<uint64_t>(VerilatedVpi::cbNextDeadline(), model.eventsPending() ? model.nextTimeSlot() : ~0ULL);
+        if (next == ~0ULL) break;
+        if (next <= context.time()) {
+            std::fputs("NONADVANCING_DEADLINE\n", stderr);
+            return 4;
+        }
+        context.time(next);
+        VerilatedVpi::callCbs(cbNextSimTime);
+    }
+    VerilatedVpi::callCbs(cbEndOfSimulation);
+    model.final();
+    return model._aborted ? 1 : 0;
+}
+#else
 template<class Model>
 int exercise(Model& model, VerilatedContext& context) {
     if constexpr (requires { model.clk; }) model.clk = false;
@@ -128,6 +176,7 @@ int exercise(Model& model, VerilatedContext& context) {
     }
     return model._aborted ? 1 : 0;
 }
+#endif
 
 // Use the upstream fatal assertion policy for the full simulation.
 // Older contexts and host-contract fixtures lack this optional API.
@@ -143,6 +192,12 @@ int main(int argc, char** argv) {
     configure_assertions(context);
     if (context.gotError()) return 1; // Invalid reset options must not start simulation.
     vsim_rt::sv_srandom(0);
+#if VS_VPI_HOST
+    Vt model(&context, ""); // --binary leaves the model unnamed
+#elif defined(VELOSIM_VPI_OBJECTS)
+    Vt model(&context, "top"); // the name that the default upstream main gives it
+#else
     Vt model(&context);
+#endif
     return exercise(model, context);
 }
