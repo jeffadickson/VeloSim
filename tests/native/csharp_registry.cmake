@@ -4,6 +4,8 @@ cmake_minimum_required(VERSION 3.22)
 set(registered_probes
   defaultformals
   startupedge
+  typedkeys
+  staticlocals
   returnstorage
   looplifetime
   arrayinitcall
