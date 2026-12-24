@@ -17,7 +17,7 @@ public sealed class HdlRejectionRunner(IProcessRunner? runner = null)
                 await new DesignPipeline(runner).CompileAsync(test.Sources, test.Top, directory, surelog, normalizer, cancellationToken: cancellationToken).ConfigureAwait(false);
                 results.Add(new(test.Name, false, "Design unexpectedly accepted.", directory));
             }
-            catch (Exception ex) when (ex is ArgumentException or IOException or InvalidOperationException)
+            catch (Exception ex) when (ex is ArgumentException or IOException or InvalidDataException or InvalidOperationException)
             {
                 var semanticRejection = ex is IrValidationException || ex is InvalidOperationException && (ex.Message.StartsWith("Surelog failed (", StringComparison.Ordinal) || ex.Message.StartsWith("UHDM normalizer failed (", StringComparison.Ordinal));
                 results.Add(new(test.Name, semanticRejection && ex.Message.Contains(test.ExpectedDiagnostic, StringComparison.OrdinalIgnoreCase), ex.Message, directory));

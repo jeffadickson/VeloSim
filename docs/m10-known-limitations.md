@@ -1533,7 +1533,10 @@ The adapter drops options that only tune, report on or debug Verilator, instead 
 - Options that can change simulation results, such as `--converge-limit`, are still rejected.
 - A driver whose compile golden records illegal code passes only if the C# front end refuses the same source lines for the same reasons. `ILLEGAL_SOURCE` in `velosim_backend.py` pairs each front end error with Verilator's wording. An extra error, a missing one or an error that means "not supported" fails the driver.
 - A compile golden that records only a Verilator limit (`%Error-UNSUPPORTED` or an internal error) is set aside when the driver writes `fails=test.vlt_all`, as upstream does for other simulators (approved by Jeff, 2026-12-23). The code is legal, so VeloSim must build it, and run it if the driver does. The driver's `velosim.json` records the golden as `verilator_limit_golden_sha256`. Many of these drivers never run a simulation, so a pass can mean only that the code builds. Drivers that write `fails=True` are still rejected.
-- Goldens for Verilator's own policies (`NEEDTIMINGOPT`, `UNOPTFLAT`, `IMPLICITSTATIC`, `SYMRSVDWORD`) are not matched.
+- `VERILATOR_LIMIT` lists the plain errors with which Verilator refuses legal code. A golden with only the `UNOPTFLAT` warning is also set aside for `fails=test.vlt_all`, because that warning is about speed.
+- A golden of `IMPLICITSTATIC`, `UNOPTFLAT`, `STMTDLY` or `ASSIGNDLY` warnings is compared with `vfe-cs --lint`, which finds the same faults on its own and fails like Verilator does. The other runs do not pass `--lint`. `UNOPTFLAT` looks only at continuous assignments and port connections, not at `always` blocks.
+- Some drivers give their golden to Verilator alone. If the front end refuses such a source, the refusal must match that golden.
+- Goldens for `NEEDTIMINGOPT` and `SYMRSVDWORD` are not matched. VeloSim needs no timing option and does not use HDL names as bare C++ names.
 - When a run golden ends in `Aborting...`, the run must match that golden and exit with status 1, even though `test.vlt_all` is false here. A driver whose own golden records such a stop fails if that check never runs.
 
 ### Model reports (C# path)
@@ -1547,8 +1550,14 @@ The adapter drops options that only tune, report on or debug Verilator, instead 
 ### Drivers that only check Verilator's internals
 `tools/M10Qualification/velosim_internals.py` lists the drivers whose only failing check is a figure of a Verilator pass, a count of its syntax tree nodes, or a C++ file or makefile that it writes, with a reason for each. The adapter sets aside only the messages listed there. The design must still build, run and match its golden, and every other check applies.
 - Such a driver has the kind `not-applicable` and `driver_ok` false. It is never a pass. If its design breaks, it is a failure again.
-- `summary.json` counts `passed`, `failed`, `skipped` and `not_applicable`. They add up to 2,238.
-- Not listed, because something else is missing or it is a choice: `t_opt_dead` (the DPI header lacks the imported functions), `t_flag_make_cmake`, `t_embed1` and `t_hier_block_cmake` (they run Verilator's build tools), `t_order_wireloop` (a Verilator lint policy), and `t_opt_slice` and `t_opt_slice_no` (they need SystemC).
+- `summary.json` counts `passed`, `failed`, `skipped`, `not_applicable` and `intentional_difference`. They add up to 2,238.
+- Not listed, because something else is missing or it is a choice: `t_opt_dead` (the DPI header lacks the imported functions), `t_flag_make_cmake`, `t_embed1` and `t_hier_block_cmake` (they run Verilator's build tools), and `t_opt_slice` and `t_opt_slice_no` (they need SystemC).
+
+### Drivers that expect Verilator to refuse legal code
+`tools/M10Qualification/velosim_differences.py` lists drivers that pass only when legal code is refused or warned about, which goes against VeloSim's rule to run legal code. The adapter builds the design normally instead. When it builds, and runs if it has a `$finish`, the kind is `intentional-difference` and `driver_ok` is false.
+- Counted there now: `t_timing_unset2`, `t_timing_unset3`, `t_order_wireloop`, `t_force_readwrite_unsup`, `t_fourstate_fourstate_unsup` and `t_fourstate_fourstate_hier_unsup`.
+- Listed but still failures, because VeloSim lacks the feature too: `t_disable_genfor_unsup` and `t_disable_within_task_unsup` (disable of a block in another scope), `t_property_s_eventually_unsup`, `t_property_unsup`, and `t_timing_unset1` (strong `s_until`).
+- Not listed: `t_covergroup_coverpoint_method_unsup`, which asks every other simulator to run the design, and `t_force_complex_sel_unsup`, because IEEE 1800-2023 10.6.2 does not allow `force` on a variable bit-select.
 
 ### Mixed blocking and nonblocking writes
 In the two-state coroutine and cycle backends a blocking write keeps the bits that are already scheduled for the same variable. The four-state backend still loses the scheduled bits, as do two-state variables reached through a virtual interface.
@@ -1570,6 +1579,9 @@ Strings, class handles, events, class properties, records with such members, and
 - `t_constraint_global_cls_arr`: a class handle compared with an integer is refused (8.4).
 - `t_math_div.v:109-110`: division by a run-time zero is X, which two-state mode shows as 0.
 - `t_param_type5`: the expected `$typename` text is Verilator's own spelling, not the one in 20.6.1.
+- `t_typename`: 6.6 and 20.6.1 leave the spelling of enum and class names to the tool; the golden has Verilator's.
+- `t_split_var_0`, `t_split_var_2_trace`: both read element 1 of an array declared `[-1:0]`. That index is out of range and gives X (7.4.5), or 0 in two-state mode; Verilator returns a neighbouring element.
+- `t_param_in_func`, `t_param_in_func_noinline`: `4'(8)` of a signed constant is -8 (6.24.1), so the index is out of range; Verilator reads element 8.
 - `t_math_shortreal.v:85`: IEEE 32-bit `shortreal` precision preserved.
 - `t_select_plus.v:65`: IEEE 1800 §11.5.1 partial out-of-bounds write yields `80'h0f` (Verilator produces `80'h0e`).
 - `t_math_signed5.v:150-152`: two-state mode evaluates `0/0 == 0` (`4'he`) without fabricating X; four-state mode produces `4'bxxxx`.
@@ -1583,7 +1595,9 @@ Strings, class handles, events, class properties, records with such members, and
 ### High impedance in the two-state backend
 `cpp_codegen_nets.inc` resolves every net that has a pull, a strength, a wired type or a driver that can release it. A net with bits that can float has a second signal, `<net>__en`, holding a one for each driven bit. `===`, `!==` and exact `case` read it; other operators see a floating bit as zero.
 - As in Verilator, comparing a top-level input with a `z` literal adds a public `<port>__en` member. It starts at zero, so a host that drives the pin must set it.
-- Not tracked: `z` read through a virtual interface, elements of unpacked net arrays, `z` stored by a procedural assignment, `casez` with a floating selector, and `%b` or `%h` output, which print a zero.
+- Not tracked: `z` read through a virtual interface, elements of unpacked net arrays that are also used whole or sliced, `z` stored by a procedural assignment, `casez` with a floating selector, and `%b` or `%h` output, which print a zero.
+- An unpacked array of `tri`, `wand`, `wor` or similar nets is stored as a vector when its module only selects single elements. Drivers then resolve per element, and VPI and traces show one vector.
+- A subroutine that an interface declares `extern`, or that a modport exports with its full prototype, runs the body given in the exporting module. `extern forkjoin` is refused.
 - A net that also has a delayed driver keeps the older per-item lowering.
 
 ### Timing and suspension
