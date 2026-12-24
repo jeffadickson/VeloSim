@@ -6,7 +6,7 @@ set(registered_probes
   startupedge
   vectorbounds
   typedkeys
-  staticlocals
+  staticlocals calleffects
   returnstorage
   looplifetime
   arrayinitcall
@@ -82,6 +82,7 @@ set(registered_probes
   buspieces
   splitblocks
   splitkeeps
+  countedloops
   sharedcopies
   latetarget
   quotient badquotient uniqslots badslot memberread statecheck badcheck

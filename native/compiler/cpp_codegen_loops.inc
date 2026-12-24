@@ -1,0 +1,548 @@
+// Counted loops. A loop such as `for (int i = 0; i < 64; i++) line[i] <= line[i-1];` becomes a plain C++ loop
+// over a local counter, without bounds checks that can't fail and with its sum in a local variable, because
+// that is the form Clang turns into vector instructions. Any loop outside this form takes the general path.
+
+    struct LoopIndex {
+        std::string cpp;
+        int64_t low = 0, high = 0; // Values the body sees. Neither is negative.
+    };
+    std::unordered_map<const Sig*, LoopIndex> loop_indices_;
+    uint64_t loop_turns_ = 1;       // Of all counted loops around the statement
+    std::unordered_set<const Node*> loop_elements_; // Selections the innermost loop assigns on every turn
+    struct LoopStore { Arr* arr; std::string first, last; };
+    const Sig* innermost_ = nullptr;
+    std::vector<LoopStore>* loop_stores_ = nullptr; // Whole-element stores the innermost loop makes on every turn
+
+    // constant + sum of factor * index, with the interval its value stays in.
+    struct Affine {
+        int64_t constant = 0;
+        std::map<const Sig*, int64_t> factors;
+        int64_t low = 0, high = 0;
+    };
+
+    std::string affine_text(const Affine& a) const {
+        std::string text;
+        for (const auto& [index, factor] : a.factors) {
+            if (!factor) continue;
+            text += (text.empty() ? "" : " + ") + ("int64_t{" + loop_indices_.at(index).cpp + "}");
+            if (factor != 1) text += " * " + std::to_string(factor);
+        }
+        if (text.empty()) return "int64_t{" + std::to_string(a.constant) + "}";
+        if (a.constant) text += (a.constant < 0 ? " - " : " + ") + std::to_string(std::llabs(a.constant));
+        return "(" + text + ")";
+    }
+
+    bool affine_range(Affine& a) const {
+        constexpr int64_t limit = int64_t{1} << 31;
+        a.low = a.high = a.constant;
+        for (const auto& [index, factor] : a.factors) {
+            const LoopIndex& i = loop_indices_.at(index);
+            if (std::llabs(factor) >= limit) return false;
+            a.low += factor * (factor < 0 ? i.high : i.low);
+            a.high += factor * (factor < 0 ? i.low : i.high);
+            if (a.low <= -limit || a.high >= limit) return false;
+        }
+        return a.low > -limit && a.high < limit;
+    }
+
+    // Exact only while no intermediate value wraps, so every step has to fit its own width. All leaves are
+    // nonnegative: widening one gives the same value whether the expression is signed or not.
+    std::optional<Affine> affine(Node* n, int depth = 0) {
+        if (!n || depth > 32 || bound_indices_.contains(n)) return std::nullopt;
+        Affine a;
+        if (n->object_type() == OT::RefObj) {
+            const Ref r = resolve_ref(n);
+            if (r.sig) {
+                if (!loop_indices_.contains(r.sig)) return std::nullopt;
+                a.factors[r.sig] = 1;
+                return affine_range(a) ? std::optional(a) : std::nullopt;
+            }
+            if (!r.param) return std::nullopt;
+            n = r.param;
+        }
+        if (n->object_type() != OT::Operation) {
+            const ConstVal value = parse_const(n);
+            if (!value.ok || value.w > 64 || is_real_expr(n)) return std::nullopt;
+            if (value.v() >= uint64_t{1} << 31 || (value.sgn && value.w && value.w < 64 && value.v() >> (value.w - 1))) return std::nullopt;
+            a.constant = a.low = a.high = static_cast<int64_t>(value.v());
+            return a;
+        }
+        const auto operands = lst(n, "Operands");
+        const int64_t op = n->get_field_int("VpiOpType");
+        if (operands.size() != 2 || (op != V::VpiAddOp && op != V::VpiSubOp && op != V::VpiMultOp)) return std::nullopt;
+        const auto left = affine(operands[0], depth + 1), right = affine(operands[1], depth + 1);
+        if (!left || !right) return std::nullopt;
+        if (op == V::VpiMultOp) {
+            const Affine &scaled = right->factors.empty() ? *left : *right, &scale = right->factors.empty() ? *right : *left;
+            if (!scale.factors.empty() || std::llabs(scaled.constant * scale.constant) >= int64_t{1} << 31) return std::nullopt;
+            a.constant = scaled.constant * scale.constant;
+            for (const auto& [index, factor] : scaled.factors) a.factors[index] = factor * scale.constant;
+        } else {
+            const int64_t sign = op == V::VpiSubOp ? -1 : 1;
+            a = *left;
+            a.constant += sign * right->constant;
+            for (const auto& [index, factor] : right->factors) a.factors[index] += sign * factor;
+        }
+        if (!affine_range(a)) return std::nullopt;
+        const SW type = self(n);
+        const uint32_t bits = std::min(type.w, 32u) - (type.s ? 1 : 0);
+        if (a.high >= int64_t{1} << bits || a.low < (type.s ? -(int64_t{1} << bits) : 0)) return std::nullopt;
+        return a;
+    }
+
+    // Offset of a fixed array's element when the selection can't leave the array.
+    std::optional<Affine> certain_offset(const Arr* a, Node* index) {
+        if (opts_.four_state || !a || a->akind != 0 || !index) return std::nullopt;
+        struct Axis { Node* selector; int64_t low; uint64_t count; };
+        std::vector<Axis> axes;
+        if (checked_index(index)) {
+            const auto args = lst(index, "Tf_call_args"); // Selector, low bound and length of each axis
+            for (size_t i = 0; i + 2 < args.size(); i += 3) {
+                const auto low = affine(args[i + 1]), count = affine(args[i + 2]);
+                if (!low || !count || !low->factors.empty() || !count->factors.empty()) return std::nullopt;
+                axes.push_back({args[i], low->constant, static_cast<uint64_t>(count->constant)});
+            }
+            if (axes.empty()) return std::nullopt;
+        } else if (!a->fixed_axes.empty() && is_axis_list(index)) {
+            const auto indices = lst(index, "Operands");
+            if (indices.size() != a->fixed_axes.size()) return std::nullopt;
+            for (size_t i = 0; i < indices.size(); ++i) axes.push_back({indices[i], a->fixed_axes[i].first, a->fixed_axes[i].second});
+        } else {
+            auto offset = affine(index);
+            if (!offset || offset->low < a->lo || offset->high >= a->lo + a->depth) return std::nullopt;
+            offset->constant -= a->lo;
+            offset->low -= a->lo;
+            offset->high -= a->lo;
+            return offset;
+        }
+        if (a->lo != 0) return std::nullopt;
+        Affine offset;
+        for (const auto& [selector, low, count] : axes) {
+            const auto axis = affine(selector);
+            if (!axis || count >= uint64_t{1} << 31 || axis->low < low || axis->high >= low + static_cast<int64_t>(count)) return std::nullopt;
+            offset.constant = offset.constant * static_cast<int64_t>(count) + axis->constant - low;
+            for (auto& [index_of, factor] : offset.factors) factor *= static_cast<int64_t>(count);
+            for (const auto& [index_of, factor] : axis->factors) offset.factors[index_of] += factor;
+            if (!affine_range(offset)) return std::nullopt;
+        }
+        if (offset.low < 0 || offset.high >= a->depth) return std::nullopt;
+        return offset;
+    }
+
+    // Drops the masks of a value of which only the low bits count: a sum, difference or product has the same
+    // low bits whatever the operands hold above them. The masks would keep Clang from seeing a plain sum.
+    static std::string low_bits(const std::string& text, uint64_t kept) {
+        constexpr std::string_view cast = "static_cast<uint64_t>(";
+        const auto closes = [&](size_t open) { // The bracket that ends the one at `open`
+            int depth = 0;
+            for (size_t p = open; p < text.size(); ++p) {
+                if (text[p] == '"' || text[p] == '\'') return std::string::npos;
+                if (text[p] == '(') ++depth;
+                else if (text[p] == ')' && --depth == 0) return p;
+            }
+            return std::string::npos;
+        };
+        if (text.starts_with(cast) && closes(cast.size() - 1) == text.size() - 1)
+            return std::string(cast) + low_bits(text.substr(cast.size(), text.size() - cast.size() - 1), kept) + ")";
+        if (text.empty() || text[0] != '(' || closes(0) != text.size() - 1) return text;
+        int depth = 0;
+        for (size_t p = 1; p + 3 < text.size(); ++p) {
+            if (std::string_view("([{").find(text[p]) != std::string_view::npos) ++depth;
+            else if (std::string_view(")]}").find(text[p]) != std::string_view::npos) --depth;
+            else if (depth == 0 && text[p] == ' ' && text[p + 2] == ' ') {
+                const std::string left = text.substr(1, p - 1), right = text.substr(p + 3, text.size() - p - 4);
+                if (right.find(" ? ") != std::string::npos || right.find(" : ") != std::string::npos) return text;
+                const auto plain = [&](const std::string& operand) {
+                    // One bracketed term or call, so no other operator can bind differently.
+                    const size_t open = operand.find('(');
+                    if (open == std::string::npos) return operand.find(' ') == std::string::npos;
+                    int level = 0;
+                    for (size_t q = open; q < operand.size(); ++q) {
+                        level += operand[q] == '(' ? 1 : operand[q] == ')' ? -1 : 0;
+                        if (level == 0) return q + 1 == operand.size() && operand.find(' ') >= open;
+                    }
+                    return false;
+                };
+                if (!plain(left) || !plain(right)) return text;
+                if (text[p + 1] == '&' && right.starts_with("0x") && right.ends_with("ULL")) {
+                    const uint64_t mask = std::strtoull(right.c_str(), nullptr, 16);
+                    if ((mask & kept) != kept) return text;
+                    const std::string inner = low_bits(left, kept);
+                    return inner.starts_with(cast) ? inner : std::string(cast) + inner + ")";
+                }
+                if (text[p + 1] == '+' || text[p + 1] == '-' || text[p + 1] == '*')
+                    return "(" + low_bits(left, kept) + " " + text[p + 1] + " " + low_bits(right, kept) + ")";
+                return text;
+            }
+        }
+        return text;
+    }
+
+    struct CountedLoop {
+        Sig* index = nullptr;
+        int64_t first = 0, last = 0, step = 0;
+    };
+
+    static Node* only_statement(Node* s) {
+        for (int depth = 0; s && s->object_type() == OT::Begin && depth < 64; ++depth) {
+            const auto statements = lst(s, "Stmts");
+            if (statements.size() != 1 || !lst(s, "Variables").empty()) return nullptr;
+            s = statements[0];
+        }
+        return s;
+    }
+
+    std::optional<CountedLoop> counted_loop(Node* s) {
+        if (opts_.four_state || opts_.emit_trace || opts_.emit_vpi || opts_.vpi_objects || opts_.root_access ||
+            cov_active_ || cur_cls_ || !has_attr(s, "vfe.unnamed_block.1")) return std::nullopt;
+        const auto starts = lst(s, "VpiForInitStmts"), steps = lst(s, "VpiForIncStmts");
+        Node* test = ref1(s, "VpiCondition");
+        if (starts.size() != 1 || steps.size() != 1 || !test || test->object_type() != OT::Operation) return std::nullopt;
+        CountedLoop loop;
+        const auto is_index = [&](Node* n) { return n && n->object_type() == OT::RefObj && resolve_ref(n).sig == loop.index; };
+        const auto constant = [&](Node* n) -> std::optional<int64_t> {
+            const auto value = affine(n);
+            return value && value->factors.empty() ? std::optional(value->constant) : std::nullopt;
+        };
+        if (starts[0]->object_type() != OT::Assignment) return std::nullopt;
+        Node* target = ref1(starts[0], "Lhs");
+        if (!target || target->object_type() != OT::RefObj) return std::nullopt;
+        loop.index = resolve_ref(target).sig;
+        // Another loop or a task can share a static variable. This one belongs to the loop.
+        const Sig* i = loop.index;
+        if (!i || i->w != 32 || !i->sgn || i->vkind != 0 || i->nba || i->forced || i->top_port || i->is_scalar_ref ||
+            i->copy_of || i->alias_of || loop_indices_.contains(i)) return std::nullopt;
+        const auto first = constant(ref1(starts[0], "Rhs"));
+        const auto sides = lst(test, "Operands");
+        if (!first || sides.size() != 2 || !is_index(sides[0])) return std::nullopt;
+        const auto bound = constant(sides[1]);
+        if (!bound) return std::nullopt;
+
+        Node* step = steps[0];
+        if (step->object_type() == OT::Operation) {
+            const int64_t op = step->get_field_int("VpiOpType");
+            const auto operands = lst(step, "Operands");
+            if (operands.size() != 1 || !is_index(operands[0])) return std::nullopt;
+            loop.step = op == V::VpiPostIncOp || op == V::VpiPreIncOp ? 1 : op == V::VpiPostDecOp || op == V::VpiPreDecOp ? -1 : 0;
+        } else if (step->object_type() == OT::Assignment && is_index(ref1(step, "Lhs"))) {
+            Node* value = ref1(step, "Rhs");
+            if (!value || value->object_type() != OT::Operation) return std::nullopt;
+            const int64_t op = value->get_field_int("VpiOpType");
+            const auto operands = lst(value, "Operands");
+            if (operands.size() != 2 || !is_index(operands[0]) || (op != V::VpiAddOp && op != V::VpiSubOp)) return std::nullopt;
+            const auto by = constant(operands[1]);
+            if (!by) return std::nullopt;
+            loop.step = op == V::VpiAddOp ? *by : -*by;
+        }
+        if (!loop.step || (loop.step < 0 && !self(sides[1]).s)) return std::nullopt;
+
+        int64_t end = *bound; // First value on the far side of the bound
+        switch (test->get_field_int("VpiOpType")) {
+            case V::VpiLtOp: if (loop.step < 0) return std::nullopt; break;
+            case V::VpiLeOp: if (loop.step < 0) return std::nullopt; ++end; break;
+            case V::VpiGtOp: if (loop.step > 0) return std::nullopt; break;
+            case V::VpiGeOp: if (loop.step > 0) return std::nullopt; --end; break;
+            default: return std::nullopt;
+        }
+        loop.first = *first;
+        const int64_t span = loop.step > 0 ? end - loop.first : loop.first - end;
+        if (span <= 0) return std::nullopt;
+        loop.last = loop.first + (span - 1) / std::llabs(loop.step) * loop.step;
+        const int64_t after = loop.last + loop.step;
+        if (std::min(loop.first, loop.last) < 0 || std::max({loop.first, loop.last, after}) >= INT32_MAX) return std::nullopt;
+        return plain_body(ref1(s, "VpiStmt"), loop.index) ? std::optional(loop) : std::nullopt;
+    }
+
+    // Whether a loop body runs to its end at once, without a statement that could keep or change the counter.
+    bool plain_body(Node* body, const Sig* index) {
+        const auto mentions = [&](Node* n, auto&& again, int depth = 0) -> bool {
+            if (!n || depth > 32) return n != nullptr;
+            if (n->object_type() == OT::RefObj) return resolve_ref(n).sig == index;
+            if (n->object_type() == OT::Operation)
+                for (Node* part : lst(n, "Operands")) if (again(part, again, depth + 1)) return true;
+            return false;
+        };
+        std::unordered_set<const Node*> seen;
+        const auto plain_value = [&](Node* n, auto&& again, int depth = 0) -> bool {
+            if (!n || !seen.insert(n).second) return true;
+            if (depth > 200) return false;
+            switch (n->object_type()) {
+                case OT::Constant: case OT::RefObj: case OT::Parameter: return true;
+                case OT::Operation: {
+                    const int64_t op = n->get_field_int("VpiOpType");
+                    if (op == V::VpiPostIncOp || op == V::VpiPostDecOp || op == V::VpiPreIncOp || op == V::VpiPreDecOp || op == V::VpiAssignmentOp)
+                        return false;
+                    for (Node* part : lst(n, "Operands")) if (!again(part, again, depth + 1)) return false;
+                    return true;
+                }
+                case OT::BitSelect: case OT::PartSelect: case OT::IndexedPartSelect:
+                    for (const char* part : {"VpiIndex", "Left_range", "Right_range", "Base_expr", "Width_expr"})
+                        if (!again(ref1(n, part), again, depth + 1)) return false;
+                    return true;
+                case OT::SysFuncCall: {
+                    static constexpr std::array pure{"$signed", "$unsigned", "$clog2", "$countones", "$onehot", "$onehot0", "$bits"};
+                    if (std::ranges::find(pure, n->name()) == pure.end()) return false;
+                    for (Node* part : lst(n, "Tf_call_args")) if (!again(part, again, depth + 1)) return false;
+                    return true;
+                }
+                default: return false;
+            }
+        };
+        const auto plain = [&](Node* s, auto&& again, int depth = 0) -> bool {
+            if (!s) return true;
+            if (depth > 200) return false;
+            switch (s->object_type()) {
+                case OT::Begin:
+                    if (!lst(s, "Variables").empty()) return false;
+                    for (Node* part : lst(s, "Stmts")) if (!again(part, again, depth + 1)) return false;
+                    return true;
+                case OT::IfStmt: case OT::IfElse:
+                    return plain_value(ref1(s, "VpiCondition"), plain_value) &&
+                           again(ref1(s, "VpiStmt"), again, depth + 1) && again(ref1(s, "VpiElseStmt"), again, depth + 1);
+                case OT::ForStmt:
+                    for (const char* list : {"VpiForInitStmts", "VpiForIncStmts"})
+                        for (Node* part : lst(s, list)) {
+                            if (part->object_type() != OT::Assignment && part->object_type() != OT::Operation) return false;
+                            Node* target = part->object_type() == OT::Assignment ? ref1(part, "Lhs") : part;
+                            if (mentions(target, mentions)) return false;
+                        }
+                    return plain_value(ref1(s, "VpiCondition"), plain_value) && again(ref1(s, "VpiStmt"), again, depth + 1);
+                case OT::Assignment: {
+                    if (ref1(s, "Delay_control") || ref1(s, "Event_control")) return false;
+                    Node* target = ref1(s, "Lhs");
+                    if (!target || mentions(target, mentions)) return false;
+                    const OT kind = target->object_type();
+                    if (kind != OT::RefObj && kind != OT::BitSelect && kind != OT::PartSelect && kind != OT::IndexedPartSelect) return false;
+                    return plain_value(target, plain_value) && plain_value(ref1(s, "Rhs"), plain_value);
+                }
+                default: return false;
+            }
+        };
+        return plain(body, plain);
+    }
+
+    // `sum = sum + value` as the only statement of a loop.
+    struct Accumulation {
+        Node* target = nullptr;
+        Node* value = nullptr;
+        SW context;
+    };
+    std::optional<Accumulation> accumulation(Node* body) {
+        Node* s = only_statement(body);
+        if (!s || s->object_type() != OT::Assignment || !s->get_field_bool("VpiBlocking")) return std::nullopt;
+        Accumulation sum;
+        sum.target = ref1(s, "Lhs");
+        Node* total = ref1(s, "Rhs");
+        if (!sum.target || sum.target->object_type() != OT::RefObj || !total || total->object_type() != OT::Operation ||
+            total->get_field_int("VpiOpType") != V::VpiAddOp) return std::nullopt;
+        const auto operands = lst(total, "Operands");
+        const Sig* to = resolve_ref(sum.target).sig;
+        if (operands.size() != 2 || !to || to->vkind != 0 || to->w > 64 || to->is_scalar_ref || to->forced || to->copy_of || to->alias_of ||
+            operands[0]->object_type() != OT::RefObj || resolve_ref(operands[0]).sig != to || is_real_expr(total)) return std::nullopt;
+        sum.value = operands[1];
+        sum.context = self(total);
+        sum.context.w = std::max(sum.context.w, to->w);
+        if (sum.context.w > 64) return std::nullopt;
+        return sum;
+    }
+
+    static void every_turn(Node* s, std::unordered_set<const Node*>& elements) {
+        if (!s) return;
+        if (s->object_type() == OT::Begin) {
+            for (Node* part : lst(s, "Stmts")) every_turn(part, elements);
+        } else if (s->object_type() == OT::Assignment) {
+            if (Node* target = ref1(s, "Lhs"); target && target->object_type() == OT::BitSelect) elements.insert(ref1(target, "VpiIndex"));
+        }
+    }
+
+    // A nonblocking store of a whole element that the innermost loop makes on every turn. The loop reports the
+    // range it wrote once, at its end, so the store itself is a plain one.
+    bool store_in_loop(const LV& lv, const std::string& value, std::string& o, int in) {
+        const Arr* a = lv.arr;
+        if (!loop_stores_ || opts_.savable || lv.slice || a->ew > 64 || cur_cls_ || !lv.element || !loop_elements_.contains(lv.element)) return false;
+        const auto offset = certain_offset(a, lv.element);
+        if (!offset) return false;
+        const Sig* inner = nullptr;
+        for (const auto& [index, factor] : offset->factors)
+            if (factor && index == innermost_) inner = index;
+        Affine first = *offset, last = *offset;
+        if (inner) {
+            const int64_t factor = offset->factors.at(inner);
+            const LoopIndex& range = loop_indices_.at(inner);
+            first.constant += factor * (factor < 0 ? range.high : range.low);
+            last.constant += factor * (factor < 0 ? range.low : range.high);
+            first.factors.erase(inner);
+            last.factors.erase(inner);
+        }
+        o += ind_s(in) + "q_" + a->cpp + ".put(" + affine_text(*offset) + ", " + value + ");\n";
+        loop_stores_->push_back({lv.arr, affine_text(first), affine_text(last)});
+        return true;
+    }
+
+    bool gen_counted_loop(Node* s, std::string& o, int in, bool comb) {
+        const auto loop = counted_loop(s);
+        if (!loop) return false;
+        const std::string I = ind_s(in);
+        const std::string index = "_i" + std::to_string(next_tmp_++);
+        Node* body = ref1(s, "VpiStmt");
+        const uint64_t turns = static_cast<uint64_t>((loop->last - loop->first) / loop->step) + 1;
+        const uint64_t outer_turns = std::exchange(loop_turns_, loop_turns_ * turns);
+        std::unordered_set<const Node*> elements;
+        every_turn(body, elements);
+        const auto outer_elements = std::exchange(loop_elements_, std::move(elements));
+        std::vector<LoopStore> stores;
+        auto* const outer_stores = std::exchange(loop_stores_, &stores);
+        const std::string name = std::exchange(loop->index->cpp, index);
+        const bool local = std::exchange(loop->index->local, true);
+        const Sig* const outer = std::exchange(innermost_, loop->index);
+        loop_indices_[loop->index] = {index, std::min(loop->first, loop->last), std::max(loop->first, loop->last)};
+
+        std::string head = "for (int32_t " + index + " = " + std::to_string(loop->first) + "; " + index +
+            (loop->step > 0 ? " <= " : " >= ") + std::to_string(loop->last) + "; " + index +
+            (loop->step > 0 ? " += " : " -= ") + std::to_string(std::llabs(loop->step)) + ") {\n";
+        const auto sum = accumulation(body);
+        std::string value;
+        if (sum) {
+            // Its own scope, as gen_loop_body would set.
+            Node* const scope = std::exchange(cur_scope_, s);
+            value = gen(sum->value, sum->context.w, sum->context.s);
+            cur_scope_ = scope;
+            const Sig* to = resolve_ref(sum->target).sig;
+            if (names(value, to->cpp) || value.find("[&]") != std::string::npos) value.clear();
+        }
+        if (!value.empty()) {
+            Sig* to = resolve_ref(sum->target).sig;
+            const std::string total = "_sum" + std::to_string(next_tmp_++), type = to->w <= 32 ? "uint32_t" : "uint64_t";
+            o += I + "{\n" + I + "  " + type + " " + total + " = static_cast<" + type + ">(" + rd(to) + ");\n" + I + "  " + head;
+            o += I + "    " + total + " += static_cast<" + type + ">(" + low_bits(value, maskv(to->w)) + ");\n" + I + "  }\n";
+            emit_store(parse_lv(sum->target), and_mask("static_cast<uint64_t>(" + total + ")", to->w), false, comb, o, in + 1);
+            o += I + "}\n";
+        } else {
+            o += I + head;
+            gen_loop_body(s, [&](Node* statement) { gen_stmt(statement, o, in + 1, comb); });
+            o += I + "}\n";
+        }
+        loop_indices_.erase(loop->index);
+        innermost_ = outer;
+        loop->index->cpp = name;
+        loop->index->local = local;
+        loop_stores_ = outer_stores;
+        loop_elements_ = outer_elements;
+        loop_turns_ = outer_turns;
+        for (const LoopStore& store : stores)
+            o += I + "q_" + store.arr->cpp + ".wrote(" + store.first + ", " + store.last + ");\n";
+        return true;
+    }
+
+    // ---- Nonblocking stores to arrays ----
+    // A queue holds {element, mask, value} until the commit. That suits a memory with one write per clock. An
+    // array that a clock rewrites largely, such as a delay line, gets a second array instead: the stores go
+    // there directly and the commit copies the range they touched. Outside
+    // that range both arrays are equal, or `Whole` is false and other statements own the difference.
+    static std::string nba_types() {
+        return R"(template <uint64_t Mask> struct NbaQueue : std::vector<Nba> {
+  void put(int64_t i, uint64_t v) { push_back({static_cast<uint32_t>(i), Mask, v}); }
+  void wrote(int64_t, int64_t) {}
+};
+template <class T, size_t N, bool Whole> struct NbaCopy {
+  std::array<T, N> next{};
+  uint32_t first = N, end = 0;
+  void put(int64_t i, uint64_t v) { next[static_cast<size_t>(i)] = static_cast<T>(v); }
+  void wrote(int64_t low, int64_t high) {
+    first = std::min(first, static_cast<uint32_t>(low));
+    end = std::max(end, static_cast<uint32_t>(high) + 1);
+  }
+  void push_back(const Nba& w) {
+    next[w.idx] = static_cast<T>((static_cast<uint64_t>(next[w.idx]) & ~w.mask) | w.val);
+    wrote(w.idx, w.idx);
+  }
+  bool empty() const { return first >= end; }
+  void clear() {}
+  void align(const std::array<T, N>& now) { next = now; first = N; end = 0; }
+  void commit(std::array<T, N>& now) {
+    if (empty()) return;
+    if constexpr (Whole && sizeof(next) <= 256) now = next;
+    else std::copy(next.begin() + first, next.begin() + end, now.begin() + first);
+    first = N;
+    end = 0;
+  }
+};
+)";
+    }
+
+    std::string nba_member(const Arr& a) const {
+        if (a.ew > 64) return "  struct NbaW_" + a.cpp + " { uint32_t idx; " + stype(a.ew) + " val; };\n  std::vector<NbaW_" + a.cpp + "> q_" + a.cpp + ";\n";
+        if (opts_.savable) return "  std::vector<Nba> q_" + a.cpp + ";\n";
+        return "  " + (a.nba_copy ? "NbaCopy<" + arr_elem_cpp_type(&a) + ", " + std::to_string(a.depth) + (a.nba_apart ? ", false>" : ", true>") : "NbaQueue<" + lit(maskv(a.ew)) + ">") +
+               " q_" + a.cpp + ";\n";
+    }
+
+    void plan_copies() {
+        // plan_settle has ruled out forces, host access, threads and C code.
+        if (!skips_settle_ || use_coro_ || opts_.savable || opts_.emit_trace) return;
+        std::unordered_map<int, Arr*> candidates;
+        for (const auto& a : arrs_) {
+            if (!a->nba || a->akind != 0 || a->ew > 64 || a->static_prop || a->function_local || a->block_array || a->forced ||
+                a->elem_is_str || a->elem_is_real || a->elem_is_event || a->elem_cls || a->cpp.rfind("f_", 0) == 0) continue;
+            const uint64_t bytes = static_cast<uint64_t>(a->depth) * (a->ew <= 8 ? 1 : a->ew <= 16 ? 2 : a->ew <= 32 ? 4 : 8);
+            // Two copied cache lines cost about as much as one queued store.
+            if (bytes <= 65536 && bytes <= 128 * a->nba_writes && (bytes <= 256 || a->nba_moving <= 1)) candidates[a->id] = a.get();
+        }
+        if (candidates.empty()) return;
+        for (const auto& it : items_)
+            if (reaches_objects(it->code)) return;
+        struct Stores { bool initial = false, queued = false; };
+        std::unordered_map<int, Stores> stores; // By initial blocks
+        for (const auto& it : items_) {
+            std::vector<Arr*> written;
+            for (int id : it->rw.writes)
+                if (const auto a = candidates.find(id); a != candidates.end()) written.push_back(a->second);
+            if (written.empty()) continue;
+            const std::string code = reached_code(it->code);
+            const bool objects = reaches_objects(code);
+            for (Arr* a : written) {
+                const bool apart = a->nba_span.second < a->direct_span.first || a->direct_span.second < a->nba_span.first;
+                const bool direct = stores_array(code, a->cpp, apart);
+                if (objects || (direct && it->k != IK::Initial)) candidates.erase(a->id);
+                else if (it->k == IK::Initial) {
+                    stores[a->id].initial |= direct;
+                    stores[a->id].queued |= names(code, "q_" + a->cpp);
+                }
+            }
+        }
+        for (const auto& [id, a] : candidates) {
+            const Stores by = stores[id];
+            if (by.initial && by.queued) continue; // Their order would matter
+            a->nba_copy = true;
+            a->nba_apart = a->direct_span.first <= a->direct_span.second &&
+                           (a->nba_span.second < a->direct_span.first || a->direct_span.second < a->nba_span.first);
+            a->nba_realign = by.initial;
+        }
+    }
+
+    // ---- Order of the model's members ----
+    // Repeated instances run the same statements on different signals. With the signals of one kind side by
+    // side, in the order of evaluation, Clang turns such statements into vector instructions, and the settled
+    // logic walks through memory in one direction.
+    std::vector<Sig*> members_in_order() const {
+        std::unordered_map<int, Sig*> by_id;
+        for (const auto& s : sigs_) by_id[s->id] = s.get();
+        std::map<std::pair<std::string, uint32_t>, size_t> kinds; // Name without its number, and width
+        std::vector<std::vector<Sig*>> groups;
+        std::unordered_set<const Sig*> placed;
+        for (const PartInfo& part : parts_)
+            for (int i : part.comb)
+                for (int id : items_[static_cast<size_t>(i)]->rw.writes) {
+                    const auto s = by_id.find(id);
+                    if (s == by_id.end() || s->second->vkind != 0 || !placed.insert(s->second).second) continue;
+                    const std::string& name = s->second->cpp;
+                    const auto [kind, fresh] = kinds.emplace(std::pair(name.substr(name.find('_') + 1), s->second->w), groups.size());
+                    if (fresh) groups.emplace_back();
+                    groups[kind->second].push_back(s->second);
+                }
+        std::vector<Sig*> order;
+        for (const auto& group : groups) order.insert(order.end(), group.begin(), group.end());
+        for (const auto& s : sigs_)
+            if (!placed.contains(s.get())) order.push_back(s.get());
+        return order;
+    }
