@@ -5986,6 +5986,38 @@ protected:
                     }
                     cur_ts = found->ts;
                 }
+                if (found->cls && i + 1 < elems.size()) {
+                    // Follow the handle to a field of its object, or to a record there.
+                    Cls* c = found->cls;
+                    cur_ts = nullptr;
+                    while (c && !cur_ts && ++i < elems.size()) {
+                        Sig* f = c->find_field(elems[i]->name());
+                        if (!f || f->parr || elems[i]->object_type() == OT::BitSelect) return {};
+                        ma.expr = f->static_prop ? rd_raw(f) : checked_instance(hp, ma.expr) + "->" + f->cpp;
+                        if (i + 1 == elems.size()) {
+                            if (!trailing_indices.empty()) return {};
+                            if (f->mixed_record) {
+                                ma.leaf_ts = ma.nested_rec = f->mixed_record;
+                                ma.w = 64;
+                            } else {
+                                if (f->vkind > 3) return {};
+                                ma.leaf_ts = ref1(f->node, "Typespec");
+                                ma.is_str = f->vkind == 2;
+                                ma.cls = f->vkind == 3 ? f->cls : nullptr;
+                                ma.is_real = f->vkind == 1;
+                                ma.is_shortreal = f->is_shortreal;
+                                ma.w = f->w;
+                                ma.sgn = f->sgn;
+                            }
+                            ma.ok = true;
+                            return ma;
+                        }
+                        cur_ts = f->mixed_record;
+                        c = f->vkind == 3 ? f->cls : nullptr;
+                    }
+                    if (!cur_ts) return {};
+                    continue;
+                }
                 if (i + 1 == elems.size()) {
                     ma.leaf_ts = cur_ts;
                     ma.is_str = found->is_str;

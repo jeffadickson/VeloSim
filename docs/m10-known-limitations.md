@@ -1533,7 +1533,10 @@ The adapter drops options that only tune, report on or debug Verilator, instead 
 - Options that can change simulation results, such as `--converge-limit`, are still rejected.
 - A driver whose compile golden records illegal code passes only if the C# front end refuses the same source lines for the same reasons. `ILLEGAL_SOURCE` in `velosim_backend.py` pairs each front end error with Verilator's wording. An extra error, a missing one or an error that means "not supported" fails the driver.
 - A compile golden that records only a Verilator limit (`%Error-UNSUPPORTED` or an internal error) is set aside when the driver writes `fails=test.vlt_all`, as upstream does for other simulators (approved by Jeff, 2026-12-23). The code is legal, so VeloSim must build it, and run it if the driver does. The driver's `velosim.json` records the golden as `verilator_limit_golden_sha256`. Many of these drivers never run a simulation, so a pass can mean only that the code builds. Drivers that write `fails=True` are still rejected.
-- Goldens for Verilator's own policies (`NEEDTIMINGOPT`, `UNOPTFLAT`, `IMPLICITSTATIC`, `SYMRSVDWORD`) are not matched.
+- `VERILATOR_LIMIT` lists the plain errors with which Verilator refuses legal code. A golden with only the `UNOPTFLAT` warning is also set aside for `fails=test.vlt_all`, because that warning is about speed.
+- A golden of `IMPLICITSTATIC`, `UNOPTFLAT`, `STMTDLY` or `ASSIGNDLY` warnings is compared with `vfe-cs --lint`, which finds the same faults on its own and fails like Verilator does. The other runs do not pass `--lint`. `UNOPTFLAT` looks only at continuous assignments and port connections, not at `always` blocks.
+- Some drivers give their golden to Verilator alone. If the front end refuses such a source, the refusal must match that golden.
+- Goldens for `NEEDTIMINGOPT` and `SYMRSVDWORD` are not matched. VeloSim needs no timing option and does not use HDL names as bare C++ names.
 - When a run golden ends in `Aborting...`, the run must match that golden and exit with status 1, even though `test.vlt_all` is false here. A driver whose own golden records such a stop fails if that check never runs.
 
 ### Model reports (C# path)
