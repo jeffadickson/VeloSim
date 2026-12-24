@@ -1,4 +1,5 @@
 """VeloSim two-state scenario for the pinned Verilator v5.050 Python driver."""
+import difflib
 import hashlib
 import json
 import math
@@ -11,7 +12,7 @@ import subprocess
 import time
 import traceback
 
-from velosim_differences import DIFFERENCES, ENDLESS
+from velosim_differences import DIFFERENCES, ENDLESS, GOLDENS, OUTPUTS, REFUSALS, TRACES
 from velosim_internals import BUILD_ONLY, INTERNALS, internal_check, vacuous
 try:
     import velosim_vpi
@@ -355,6 +356,50 @@ def refusal_mismatch(log, faults):
     return f"golden faults not reported: {missing}" if missing else None
 
 
+def without_stops(source):
+    """Let a design go on after a failed check. Its `stop macro follows a message already."""
+    source = re.sub(r"(`define stop) \$stop\b", r"\1", source)
+    return re.sub(r"\$stop\b", '$write("stopped at line %0d\\\\n", `__LINE__)', source)
+
+
+def golden_difference(log, golden):
+    """The lines that only one of the two files has, as "-golden" and "+log"."""
+    texts = [Path(name).read_text(encoding="utf-8", errors="replace").splitlines() for name in (golden, log)]
+    return tuple(line for line in difflib.unified_diff(*texts, n=0, lineterm="")
+                 if not line.startswith(("---", "+++", "@@")))
+
+
+def trace_changes(path):
+    """Each signal's (time, value) changes in a VCD file, by its full name."""
+    names, scope, changes, time_now = {}, [], {}, 0
+    for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
+        words = line.split()
+        if not words or words[0] in ("$end", "$dumpvars"):
+            continue
+        if words[0] == "$scope":
+            scope.append(words[2])
+        elif words[0] == "$upscope":
+            scope.pop()
+        elif words[0] == "$var":
+            names.setdefault(words[3], []).append(".".join([*scope, *words[4:-1]]))
+        elif words[0][0] == "#":
+            time_now = int(words[0][1:])
+        elif words[0][0] != "$":
+            value, code = words if len(words) == 2 else (words[0][0], words[0][1:])
+            for name in names[code]:
+                seen = changes.setdefault(name, [])
+                if not seen or seen[-1][1] != value:
+                    seen.append((time_now, value))
+    return changes
+
+
+def trace_difference(trace, golden):
+    """What VeloSim records for each signal whose changes are not the golden's."""
+    ours, theirs = trace_changes(trace), trace_changes(golden)
+    return {name: tuple(ours.get(name, ())) for name in ours.keys() | theirs.keys()
+            if ours.get(name) != theirs.get(name)}
+
+
 def install(namespace):
     """Register a simulator in both the scheduler and its forkserver workers."""
     namespace["All_Scenarios"]["velosim"] = ["simulator", "simulator_st"]
@@ -372,6 +417,8 @@ def install(namespace):
             self.not_applicable = False
             self.accepted = []
             self.differs = False
+            self.tolerated = None  # Messages of a run whose difference is known, while it runs.
+            self.compile_args = {}
             self.four_state = False
             self.limit_golden = None
             self.translated = None
@@ -416,6 +463,9 @@ def install(namespace):
             # Set aside a check of something only Verilator has. The rest of the
             # driver continues, so its design still has to run correctly.
             text = message.strip()
+            if self.tolerated is not None and self.phase == "simulate":
+                self.tolerated.append(text)
+                return
             if self.phase == "driver" and internal_check(self.name, text):
                 self.verilator_internals.append(text)
                 return
@@ -423,7 +473,50 @@ def install(namespace):
                                               for pattern in DIFFERENCES.get(self.name, ((), ()))[1]):
                 self.accepted.append(text)
                 return
+            if (self.phase == "driver" and self.name in TRACES and text.startswith("VCD miscompares ")
+                    and trace_difference(self.trace_filename, self.golden_filename) == TRACES[self.name]):
+                self.accepted.append(text)
+                return
             super().error(message)
+
+        def error_keep_going(self, message):
+            # A golden may differ in the recorded lines only.
+            lines = GOLDENS.get(self.name)
+            if lines and "VELOSIM_CSHARP_CLI" in os.environ and " miscompares; " in message:
+                found = golden_difference(self.run_log_filename, self.golden_filename)
+                if found == lines:
+                    self.accepted.append(message.strip())
+                    return
+                message = f"VSIM_ORACLE: not the recorded difference: {message}"
+            super().error_keep_going(message)
+
+        def run_past_stops(self, tolerated):
+            """Accept a failed run only if its recorded difference is all that is wrong.
+
+            The driver's design stops at its first failing check. A copy that
+            goes on after each one has to print exactly what is recorded.
+            """
+            event = self.events[-1]
+            if event["signal"] is not None or event["status"] in (124, 137):
+                self.error(tolerated[0])
+            source = os.fspath(self.compile_args.get("top_filename", self.top_filename))
+            copy = Path(self.obj_dir, "past_stops", Path(source).name)
+            copy.parent.mkdir(exist_ok=True)
+            copy.write_text(without_stops(Path(source).read_text(encoding="utf-8")), encoding="utf-8")
+            self.compile(**dict(self.compile_args, top_filename=os.fspath(copy)))
+            log = os.fspath(copy.with_suffix(".log"))
+            self.tolerated = []  # The recorded lines include the failed checks.
+            try:
+                self.step("simulate", 120, [self.binary], log, check_finished=False)
+            finally:
+                self.tolerated = None
+            if self.events[-1]["status"] != 0:
+                self.error("VSIM_ORACLE: the design does not finish after its known difference")
+            printed = Path(log).read_text(encoding="utf-8", errors="replace").replace(os.fspath(copy), source)
+            if tuple(printed.splitlines()) != OUTPUTS[self.name]:
+                self.error("VSIM_ORACLE: not the recorded difference: " + tolerated[0])
+            event["known_difference"] = True
+            self.accepted.append(tolerated[0])
 
         def step(self, phase, seconds, args, log, **checks):
             # Let upstream own the PTY, exit checks and golden-file comparisons.
@@ -467,6 +560,7 @@ def install(namespace):
                 self.accepted.append(f"no refusal like {kwargs.get('expect_filename')}")
                 self.compile(verilator_flags2=["--binary"])
                 return
+            self.compile_args = kwargs
             p = {**vars(self), **kwargs}
             self.binary = None
             self.vpi_linked = False
@@ -1292,6 +1386,15 @@ def install(namespace):
                     try:
                         self.step("elaborate", 300, args, str(log))
                     except Exception:
+                        refusal = REFUSALS.get(self.name)
+                        if (refusal and self.velosim_status == 1 and not graph.exists()
+                                and log.read_text(encoding="utf-8", errors="replace").strip() == refusal):
+                            self.errors = None
+                            self.phase = "driver"
+                            self.events[-1]["known_difference"] = True
+                            self.accepted.append(refusal)
+                            self.refused = True
+                            return
                         if (not other or self.velosim_status != 1 or graph.exists() or refusal_mismatch(
                                 log.read_text(encoding="utf-8", errors="replace"), other)):
                             raise
@@ -1466,10 +1569,17 @@ def install(namespace):
                 p.update(expect_filename=None, check_finished=True)
             fails = fails or expected_stop
             check = p.get("check_finished", False)
-            self.step("simulate", 120, [*placement, self.binary, *flags], p.get("logfile", self.run_log_filename),
-                      check_finished=not fails if check is None else check,
-                      expect_filename=p.get("expect_filename"), fails=fails,
-                      aslr_off=p.get("aslr_off", False), tee=p.get("tee", True))
+            if self.name in OUTPUTS and "VELOSIM_CSHARP_CLI" in os.environ:
+                self.tolerated = []
+            try:
+                self.step("simulate", 120, [*placement, self.binary, *flags], p.get("logfile", self.run_log_filename),
+                          check_finished=not fails if check is None else check,
+                          expect_filename=p.get("expect_filename"), fails=fails,
+                          aslr_off=p.get("aslr_off", False), tee=p.get("tee", True))
+            finally:
+                tolerated, self.tolerated = self.tolerated, None
+            if tolerated:
+                self.run_past_stops(tolerated)
             if expected_stop:
                 self.events[-1]["expected_stop"] = "driver" if unrecorded_stop else "golden"
             if bug:
@@ -1491,9 +1601,9 @@ def install(namespace):
                     self.error("VSIM_ORACLE: self-waking process ran: " + text[:200])
                     return
                 self.limit_golden = digest(golden)
-                super().passes(*args, **kwargs)
-                return
-            if ("VELOSIM_CSHARP_CLI" in os.environ and golden_aborts(golden)
+                if self.name in DIFFERENCES:
+                    self.accepted.append("the design settles before Verilator's iteration limit")
+            if ("VELOSIM_CSHARP_CLI" in os.environ and golden_aborts(golden) and not self.limit_golden
                     and not any(event["checks"].get("expect_filename") == golden
                                 or event.get("verilator_bug_golden")
                                 for event in self.events)):
@@ -1504,10 +1614,10 @@ def install(namespace):
                 # Upstream records a golden mismatch here without raising.
                 if getattr(self, "errors_keep_going", None):
                     self.error(self.errors_keep_going)
-                if not self.binary:
+                if not self.binary and not self.refused:
                     self.error("VSIM_ORACLE: no model behind the skipped check")
                 if (self.name not in BUILD_ONLY | ENDLESS
-                        and not any(event["phase"] == "simulate" for event in self.events)):
+                        and not self.refused and not any(event["phase"] == "simulate" for event in self.events)):
                     self.execute()
                 if internal:
                     self.not_applicable = True

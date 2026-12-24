@@ -1567,9 +1567,18 @@ VeloSim runs the driver suite in two-state mode. `FOUR_STATE` in `tools/M10Quali
 
 ### Drivers that expect Verilator to refuse legal code
 `tools/M10Qualification/velosim_differences.py` lists drivers that pass only when legal code is refused or warned about, which goes against VeloSim's rule to run legal code. The adapter builds the design normally instead. When it builds, and runs if it has a `$finish`, the kind is `intentional-difference` and `driver_ok` is false.
-- Counted there now: `t_timing_unset2`, `t_timing_unset3`, `t_order_wireloop`, `t_force_readwrite_unsup`, `t_fourstate_fourstate_unsup` and `t_fourstate_fourstate_hier_unsup`.
-- Listed but still failures, because VeloSim lacks the feature too: `t_disable_genfor_unsup` and `t_disable_within_task_unsup` (disable of a block in another scope), `t_property_s_eventually_unsup`, `t_property_unsup`, and `t_timing_unset1` (strong `s_until`).
+- Counted there now: `t_timing_unset2`, `t_timing_unset3`, `t_order_wireloop`, `t_force_readwrite_unsup`, `t_fourstate_fourstate_unsup`, `t_fourstate_fourstate_hier_unsup`, `t_disable_genfor_unsup` and `t_disable_within_task_unsup`.
+- Listed but still failures, because VeloSim lacks the feature too: `t_property_s_eventually_unsup`, `t_property_unsup`, and `t_timing_unset1` (strong `s_until`).
 - Not listed: `t_covergroup_coverpoint_method_unsup`, which asks every other simulator to run the design, and `t_force_complex_sel_unsup`, because IEEE 1800-2023 10.6.2 does not allow `force` on a variable bit-select.
+
+### Drivers where Verilator departs from the standard
+The same file lists 29 more drivers. VeloSim builds and runs the designs of 28, but they expect a result of Verilator's that IEEE 1800-2023 does not give or leaves open. They get the kind `intentional-difference` too.
+- A design stops at its first failed check. The adapter therefore builds a copy (`past_stops` in the driver's folder) in which each `$stop` prints its line and goes on. The copy must finish and print exactly the lines in `OUTPUTS`.
+- A driver with a golden file must differ from it in exactly the lines in `GOLDENS`, or in exactly the signal changes in `TRACES`.
+- `t_unopt_converge_run_bad` and `t_unopt_converge_initial_run_bad` expect Verilator's iteration limit. They run to the time limit as described for `SELF_WAKING` above, and no longer count as passes.
+- `t_infinite_recursion` contains illegal code: `pre_randomize` must be a void function (18.6.2). It counts only when that is the one message with which VeloSim refuses it (`REFUSALS`). It is a failure for now, because VeloSim also refuses its legal `with {1 == 1;}`.
+- Anything else is a failure. When a listed driver no longer fails, it counts as a pass.
+- Not listed, and still failures: `t_config_rules` (refused rightly, because `m42alt` does not exist, but with that module added VeloSim ignores the `liblist` rules and takes every cell from the last library), `t_sequence_within` (VeloSim reads `disable iff` as Verilator does, so one count is not the standard's), `t_math_div`, `t_var_types` and `t_tri_assigndly_nba` (they need X or Z values), `t_split_var_2_trace` (its waveform differs too), `t_constraint_global_cls_arr` (VeloSim refuses the design) and `t_assert_elab_p` (the text of a message of Verilator's).
 
 ### Coverage (C# path)
 `--coverage`, `--coverage-line`, `-toggle`, `-expr`, `-user` and `-fsm` write a coverage file that Verilator's own tools can read. `velosim_coverage` does the work of `verilator_coverage`: annotate, merge, rank, report and write lcov files. Coverage control comments and the `.vlt` directives in `COVERAGE_DIRECTIVES` in `velosim_backend.py` are honored. Counts equal Verilator's except here:
