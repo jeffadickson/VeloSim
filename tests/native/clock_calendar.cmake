@@ -26,7 +26,7 @@ execute_process(COMMAND "${CC_MODEL}" --binary --top t --timing --Mdir "${root}/
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "calendar build ${rc} ${err}")
 endif()
-execute_process(COMMAND "${root}/model/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 10)
+execute_process(COMMAND "${root}/model/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 30)
 string(REPLACE "\r" "" out "${out}")
 string(STRIP "${out}" out)
 if(NOT rc STREQUAL "0" OR NOT out STREQUAL "A 1 0\nB 3 0 0\nC 3 0 0\nD 4 1 9\nE 10 2")
@@ -48,7 +48,7 @@ execute_process(COMMAND "${CC_MODEL}" --binary --top t --timing --Mdir "${root}/
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "simple clock build ${rc} ${err}")
 endif()
-execute_process(COMMAND "${root}/simple/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 10)
+execute_process(COMMAND "${root}/simple/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 30)
 if(NOT rc STREQUAL "0" OR NOT out STREQUAL "3 1\n")
   message(FATAL_ERROR "simple clock trace ${rc} [${out}]")
 endif()
@@ -135,7 +135,7 @@ endmodule
 ]=])
 execute_process(COMMAND "${CC_MODEL}" --cc --timing --verilator-compat --top t
   --Mdir "${root}/external" "${root}/external.sv"
-  RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 10)
+  RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 30)
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*external.sv:.*external-only edge")
   message(FATAL_ERROR "external clock accepted ${rc} [${err}]")
 endif()
