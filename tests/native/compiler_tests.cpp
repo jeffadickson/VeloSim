@@ -3878,7 +3878,7 @@ static void wave239_regressions() {
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "std::deque<") &&
               contains(r.header_source, ".push_back(") &&
-              contains(r.header_source, ".clear();"),
+              contains(r.header_source, "= std::move(_rs);"),
               "W239-6: unpacked mixed_record struct with int queue supports push_back, indexing, and pattern assign");
     });
 }
@@ -4455,7 +4455,7 @@ static void wave242_regressions() {
         CHECK(r.ok() && contains(r.header_source, "el:") &&
               contains(r.header_source, "val:") &&
               contains(r.header_source, "next:") &&
-              contains(r.header_source, "pattern_hex"),
+              contains(r.header_source, "pattern_bits"),
               "W242-2: %p recursively formats nested unpacked structs with fixed arrays");
     });
 }

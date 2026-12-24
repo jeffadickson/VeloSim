@@ -42,7 +42,7 @@ set(registered_probes
   queuebounds badqueuebounds shiftlimit badshiftlimit objectpins badobjectpins previous
   badprevious contractclass badcontractclass widecycle largecycle reductions badfold
   dispatch baddispatch family childcycle structvalue distguard badgate
-  disttables badtable tailseq publicflat vpiobjects rootaccess savedmodel timeprint equalchoice badchoice queuegrowth
+  disttables badtable tailseq publicflat vpiobjects rootaccess systemc savedmodel timeprint equalchoice badchoice queuegrowth
   ragged rowstate rowsize rowrecursion livestate baddefault missingqueue
   forevernested mixedforeach badtypednew externdefault typednew pkgextern unitimports
   wordkey externfactory externtype externmethod inheritedtype methodexit methodfork
@@ -85,7 +85,7 @@ set(registered_probes
   objectprint hiermembers eventorder portnets svaforms
   forcelive settledchecks cycledelays
   localarrays recordvalues displaytext vifmember
-  recordindex rowslices observedclock
+  recordindex rowslices observedclock recordtext recordrows
   mixedwrites modelstats wavescope objectnba
 )
 
