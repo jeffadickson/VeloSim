@@ -133,11 +133,13 @@ class Contracts(unittest.TestCase):
             cases = self.root / "cases.vlt"
             cases.write_text("`verilator_config\nfull_case -file \"t.v\"\nparallel_case -file \"t.v\" -lines 3\n"
                              "timing_off -file \"t.v\"\n")
-            t.ignored_options = []
-            start = len(t.events)
-            t.compile(v_flags2=[str(cases)])
-            self.assertEqual(t.ignored_options, [])
-            self.assertTrue(any(arg.endswith("cases.vlt") for arg in t.events[start]["argv"]))
+            for group in ("verilator_flags2", "v_flags2"):
+                with self.subTest(group=group, option="cases.vlt"):
+                    t.ignored_options = []
+                    start = len(t.events)
+                    t.compile(**{group: [str(cases)]})
+                    self.assertEqual(t.ignored_options, [])
+                    self.assertTrue(any(arg.endswith("cases.vlt") for arg in t.events[start]["argv"]))
             unsafe = []
             for index, text in enumerate(("`verilator_config\nfull_case -file \"t.v\"\nlint_off -rule WIDTH\n",
                                           "`verilator_config\ntiming_off -file \"t.v\"\nlint_off -file \"t.v\"\n",

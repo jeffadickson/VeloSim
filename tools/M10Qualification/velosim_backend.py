@@ -697,7 +697,8 @@ def install(namespace):
                         rejected_opts.append(opt)
                     else:
                         extra_frontend_flags.extend(["--replication-limit", val])
-                elif csharp and not opt.startswith(("-", "+")) and opt.endswith((".v", ".sv", ".vh", ".svh", ".vg")):
+                elif csharp and not opt.startswith(("-", "+")) and (
+                        opt.endswith((".v", ".sv", ".vh", ".svh", ".vg")) or source_config(opt)):
                     extra_frontend_flags.append(opt)
                 elif csharp and not opt.startswith(("-", "+")) and opt.endswith(dpi_exts):
                     dpi_sources.append(opt)
