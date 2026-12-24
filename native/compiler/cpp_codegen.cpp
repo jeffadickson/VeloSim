@@ -452,6 +452,7 @@ protected:
     std::vector<std::unique_ptr<Cls>> classes_;
     std::vector<Sig*> top_ports_;
     std::unordered_map<const Node*, Sig*> sig_by_node_;
+    std::map<std::string, std::string> embedded_adapters_; // members that $c text calls, by name
     std::vector<std::unique_ptr<Node>> synth_elems_; // synthetic path elements created by path_elems()
     std::unordered_map<const Node*, Arr*> arr_by_node_;
     std::unordered_map<const Node*, Fn*> fn_by_node_;
@@ -3963,7 +3964,7 @@ protected:
                 it->k = IK::Seq;
                 it->edges = std::move(edges);
                 it->body = ref1(st, "Stmt");
-            } else if (edges.empty() && (it->iff || [&]() {
+            } else if (edges.empty() && (it->iff || waits_for_value(cond) || [&]() {
                 auto needs_seq = [&](auto&& self_n, Node* cur, unsigned depth = 0) -> bool {
                     if (!cur || depth > 64) return false;
                     switch (cur->object_type()) {
@@ -4085,6 +4086,15 @@ protected:
             }
         }
         items_.push_back(std::move(it));
+    }
+
+    // `@(a + b)` and `@(f(a))` wake when the value of the expression changes, not whenever an operand does.
+    static bool waits_for_value(Node* event) {
+        if (event->object_type() == OT::FuncCall || event->object_type() == OT::SysFuncCall ||
+            event->object_type() == OT::MethodFuncCall) return true;
+        if (event->object_type() != OT::Operation) return false;
+        const int64_t op = event->get_field_int("VpiOpType");
+        return (op != V::VpiConcatOp && op != V::VpiEventOrOp) || std::ranges::any_of(lst(event, "Operands"), waits_for_value);
     }
 
     // ---------------- name resolution ----------------
@@ -11155,6 +11165,7 @@ protected:
                     post += "  vsim_rt::dpi_store<" + dt.conv() + ">(" + an + ", " + from + ");\n";
                 }
             }
+            if (settles_exports()) o += "  _m->_dpi_export_ran = true;\n";
             std::string call;
             for (size_t k = 0; k + 1 < group.size(); ++k)
                 call += "_which == " + std::to_string(k) + " ? _m->" + group[k]->cpp + "(" + call_args + ") : ";
@@ -19060,6 +19071,12 @@ protected:
                     }
                 }
                 o += I + "{\n" + pre + I + "  " + call + ");\n" + post + I + "}\n";
+                // C code may have written variables through an export. Let the nets they
+                // drive settle before this process reads them. IEEE 1800-2023 4.7 permits
+                // the switch to other active events here.
+                if (settles_exports() && f->is_dpi_import && f->dpi_context && !comb && !cur_fn_ && !cur_cls_ &&
+                    cur_item_ && cur_item_->k == IK::Initial)
+                    o += I + "if (_dpi_export_ran) { _dpi_export_ran = false; eval_comb0(); }\n";
                 return;
             }
             case OT::SysFuncCall:
@@ -19831,33 +19848,93 @@ protected:
             code.replace(at, self_name.size(), name);
             at += name.size();
         }
+        return bind_embedded_names(std::move(code));
+    }
+
+    // In $c text, `this->name` is a variable, function or task of the instance that contains the call and
+    // `vlSymsp->TOP.name` is a port of the top module. A name that is not found stays as written.
+    std::string bind_embedded_names(std::string code) {
+        static constexpr std::string_view self = "this->", top = "vlSymsp->TOP.";
+        const auto ident = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+        Node* inst = cur_scope_;
+        while (inst && inst->object_type() != OT::ModuleInst) inst = inst->parent;
+        char quote = 0;
+        for (size_t at = 0; at < code.size(); ++at) {
+            if (quote) {
+                if (code[at] == '\\') ++at;
+                else if (code[at] == quote) quote = 0;
+                continue;
+            }
+            if (code[at] == '"' || code[at] == '\'') { quote = code[at]; continue; }
+            const std::string_view rest = std::string_view(code).substr(at);
+            const bool in_top = rest.starts_with(top);
+            if ((!in_top && !rest.starts_with(self)) || (at && ident(code[at - 1]))) continue;
+            const size_t begin = at + (in_top ? top.size() : self.size());
+            size_t end = begin;
+            while (end < code.size() && ident(code[end])) ++end;
+            const std::string name = code.substr(begin, end - begin);
+            const std::string found = embedded_name(in_top ? top_node_ : inst, name, in_top);
+            if (found.empty()) continue;
+            code.replace(at, end - at, found);
+            at += found.size() - 1;
+        }
         return code;
     }
 
-    static bool is_verilator_internal_c(const std::string& code) {
-        if (code.find("this->") != std::string::npos ||
-            code.find("VL_") != std::string::npos ||
-            code.find("vlSymsp") != std::string::npos ||
-            code.find("vlSelf") != std::string::npos) {
-            return true;
-        }
-        auto is_ident = [](unsigned char ch) {
-            return std::isalnum(ch) || ch == '_';
-        };
-        static constexpr std::string_view kVerilatedTypes[] = {
-            "WDataInP", "WData", "EData", "QData", "IData", "SData", "CData"
-        };
-        for (std::string_view tok : kVerilatedTypes) {
-            size_t pos = 0;
-            while ((pos = code.find(tok, pos)) != std::string::npos) {
-                const bool left_ok = (pos == 0) || !is_ident(static_cast<unsigned char>(code[pos - 1]));
-                const size_t end = pos + tok.size();
-                const bool right_ok = (end == code.size()) || !is_ident(static_cast<unsigned char>(code[end]));
-                if (left_ok && right_ok) return true;
-                pos = end;
+    std::string embedded_name(Node* scope, const std::string& name, bool ports_only) {
+        if (!scope || name.empty()) return {};
+        if (const auto names = scope_names_.find(scope); names != scope_names_.end()) {
+            if (const auto it = names->second.find(name); it != names->second.end()) {
+                if (Fn* f = it->second.fn) return ports_only ? std::string{} : embedded_call_adapter(f);
+                Sig* s = it->second.sig;
+                if (!s || s->vkind || s->mixed_record || s->is_scalar_ref) return {};
+                if (ports_only && !std::ranges::any_of(lst(scope, "Ports"), [&](Node* p) { return p->name() == name; })) return {};
+                // The text can use the variable in any way.
+                if (cur_rw_ && !s->local) { cur_rw_->reads.insert(s->id); cur_rw_->writes.insert(s->id); }
+                return (cur_cls_ && !s->local ? "_g_top->" : "") + s->cpp;
             }
         }
-        return false;
+        return {};
+    }
+
+    // C++ code passes its own types to a task: bool, an integer of another size or an array of 32-bit words.
+    std::string embedded_call_adapter(Fn* f) {
+        if (f->is_dpi_import || f->ret_str || f->ret_akind || f->ret_cls || (use_coro_ && coro_fns_.contains(f)) ||
+            (f->ret && (f->ret->vkind || f->ret->w > 64))) return {};
+        for (size_t i = 0; i < f->params.size(); ++i)
+            if (f->params[i]->vkind || f->params[i]->parr || f->params[i]->mixed_record || f->params[i]->is_scalar_ref ||
+                f->bindings.contains(f->params[i])) return {};
+        gen_fn(f);
+        if (cur_rw_) {
+            cur_rw_->reads.insert(f->rwset.reads.begin(), f->rwset.reads.end());
+            cur_rw_->writes.insert(f->rwset.writes.begin(), f->rwset.writes.end());
+        }
+        const std::string name = "_c_" + f->cpp;
+        if (auto& body = embedded_adapters_[name]; body.empty()) {
+            std::string params, before, args, after;
+            for (size_t i = 0; i < f->params.size(); ++i) {
+                const Sig* p = f->params[i];
+                const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
+                const std::string n = std::to_string(i), type = sig_cpp_type(p, false);
+                params += (i ? ", " : "") + std::string("auto&& a") + n;
+                before += "    " + type + " p" + n + "{};\n";
+                if (dir != 2) before += "    vsim_rt::c_load<" + std::to_string(p->w) + ">(p" + n + ", a" + n + ");\n";
+                args += (i ? ", p" : "p") + n;
+                if (dir != 1) after += "    vsim_rt::c_store<" + std::to_string(p->w) + ">(a" + n + ", p" + n + ");\n";
+            }
+            const bool returns = f->ret && !f->dpi_void_ret;
+            body = (returns ? "  uint64_t " : "  void ") + name + "(" + params + ") {\n" + before + "    " + (returns ? "const auto r = " : "") + f->cpp + "(" +
+                   args + ");\n" + after + (returns ? "    return r;\n" : "") + "  }\n";
+        }
+        return (cur_cls_ ? "_g_top->" : "") + name;
+    }
+
+    static bool is_verilator_internal_c(const std::string& code) {
+        for (size_t at = 0; (at = code.find("VL_", at)) != std::string::npos; ++at)
+            if (code.compare(at, 12, "VL_ASSIGN_W(") != 0) return true;
+        return code.find("this->") != std::string::npos ||
+            code.find("vlSymsp") != std::string::npos ||
+            code.find("vlSelf") != std::string::npos;
     }
 
     // Returns the C++ expression for an I/O-style system function/task, or "" when `fnm` is not one of them.
@@ -23202,6 +23279,10 @@ protected:
     // run, as in Verilator, and the model stops when the step is complete.
     bool clean_finish_ = false;
     bool drains_finish() const { return clean_finish_ && compat() && !opts_.four_state && opts_.threads == 1; }
+    // One thread owns every net, so a process may evaluate them between statements.
+    bool settles_exports() const {
+        return has_dpi_export_ && compat() && !opts_.four_state && opts_.threads == 1 && opts_.inline_processes;
+    }
     // Contain a clean finish within one process. A fatal stop still unwinds.
     std::string run_process(const std::string& code) const {
         return drains_finish() ? "try { " + code + " } catch (const ModelExit&) { if (_finished) throw; }" : code;
@@ -28390,6 +28471,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         }
         if (drains_finish()) o += "  bool _finishing = false;\n";
         o += "  bool _finished = false;\n  bool _aborted = false;\n  bool _init_done = false;\n  uint64_t _sva_pass_count = 0, _sva_fail_count = 0, _sva_cover_count = 0;\n";
+        if (settles_exports()) o += "  bool _dpi_export_ran = false;\n";
         // Only concurrent partitions need synchronization. The scheduler reads
         // failure state after the completion barrier, never mid-dispatch.
         if (mt) o += "  std::mutex _task_mutex;\n";
@@ -28469,6 +28551,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         if (compat()) o += compat_members(cls);
         for (auto& f : fns_)
             if (f->generated && !f->owner_cls) o += f->code;
+        for (const auto& [name, body] : embedded_adapters_) o += body;
         if (use_coro_) o += coro_helpers_;
         int sid = 0;
         std::unordered_map<int, int> seq_id;
