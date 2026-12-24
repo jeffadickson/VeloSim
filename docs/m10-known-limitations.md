@@ -1533,7 +1533,10 @@ The adapter drops options that only tune, report on or debug Verilator, instead 
 - Options that can change simulation results, such as `--converge-limit`, are still rejected.
 - A driver whose compile golden records illegal code passes only if the C# front end refuses the same source lines for the same reasons. `ILLEGAL_SOURCE` in `velosim_backend.py` pairs each front end error with Verilator's wording. An extra error, a missing one or an error that means "not supported" fails the driver.
 - A compile golden that records only a Verilator limit (`%Error-UNSUPPORTED` or an internal error) is set aside when the driver writes `fails=test.vlt_all`, as upstream does for other simulators (approved by Jeff, 2026-12-23). The code is legal, so VeloSim must build it, and run it if the driver does. The driver's `velosim.json` records the golden as `verilator_limit_golden_sha256`. Many of these drivers never run a simulation, so a pass can mean only that the code builds. Drivers that write `fails=True` are still rejected.
-- Goldens for Verilator's own policies (`NEEDTIMINGOPT`, `UNOPTFLAT`, `IMPLICITSTATIC`, `SYMRSVDWORD`) are not matched.
+- `VERILATOR_LIMIT` lists the plain errors with which Verilator refuses legal code. A golden with only the `UNOPTFLAT` warning is also set aside for `fails=test.vlt_all`, because that warning is about speed.
+- A golden of `IMPLICITSTATIC`, `UNOPTFLAT`, `STMTDLY` or `ASSIGNDLY` warnings is compared with `vfe-cs --lint`, which finds the same faults on its own and fails like Verilator does. The other runs do not pass `--lint`. `UNOPTFLAT` looks only at continuous assignments and port connections, not at `always` blocks.
+- Some drivers give their golden to Verilator alone. If the front end refuses such a source, the refusal must match that golden.
+- Goldens for `NEEDTIMINGOPT` and `SYMRSVDWORD` are not matched. VeloSim needs no timing option and does not use HDL names as bare C++ names.
 - When a run golden ends in `Aborting...`, the run must match that golden and exit with status 1, even though `test.vlt_all` is false here. A driver whose own golden records such a stop fails if that check never runs.
 
 ### Model reports (C# path)
@@ -1592,7 +1595,9 @@ Strings, class handles, events, class properties, records with such members, and
 ### High impedance in the two-state backend
 `cpp_codegen_nets.inc` resolves every net that has a pull, a strength, a wired type or a driver that can release it. A net with bits that can float has a second signal, `<net>__en`, holding a one for each driven bit. `===`, `!==` and exact `case` read it; other operators see a floating bit as zero.
 - As in Verilator, comparing a top-level input with a `z` literal adds a public `<port>__en` member. It starts at zero, so a host that drives the pin must set it.
-- Not tracked: `z` read through a virtual interface, elements of unpacked net arrays, `z` stored by a procedural assignment, `casez` with a floating selector, and `%b` or `%h` output, which print a zero.
+- Not tracked: `z` read through a virtual interface, elements of unpacked net arrays that are also used whole or sliced, `z` stored by a procedural assignment, `casez` with a floating selector, and `%b` or `%h` output, which print a zero.
+- An unpacked array of `tri`, `wand`, `wor` or similar nets is stored as a vector when its module only selects single elements. Drivers then resolve per element, and VPI and traces show one vector.
+- A subroutine that an interface declares `extern`, or that a modport exports with its full prototype, runs the body given in the exporting module. `extern forkjoin` is refused.
 - A net that also has a delayed driver keeps the older per-item lowering.
 
 ### Timing and suspension
