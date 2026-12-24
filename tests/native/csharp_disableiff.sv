@@ -2,6 +2,7 @@
 module t;
   bit clk; always #5 clk = !clk;
   int cyc, p, f, g, p2, p3; bit rst;
+  // The clock tick that samples cyc as 9 makes it 10, which the condition already sees (IEEE 1800-2023 16.12).
   assert property (@(posedge clk) disable iff (cyc < 10) 1'b1) p++;
   // A pulse between two clock edges ends the attempt that would fail.
   assert property (@(posedge clk) disable iff (rst) cyc == 14 |-> ##2 1'b0) else g++;
@@ -14,7 +15,7 @@ module t;
   end
   always @(posedge clk) begin
     if (cyc == 32) begin
-      if (p != 32 - 10 || g != 0 || f != 1 || p2 != 0 || p3 != 1) begin $display("%0d %0d %0d %0d %0d", p, g, f, p2, p3); $stop; end
+      if (p != 32 - 9 || g != 0 || f != 1 || p2 != 0 || p3 != 1) begin $display("%0d %0d %0d %0d %0d", p, g, f, p2, p3); $stop; end
       $display("DISABLEIFF_OK"); $finish;
     end
   end

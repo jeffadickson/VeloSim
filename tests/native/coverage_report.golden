@@ -199,6 +199,21 @@
           always_ff @(posedge clk) begin n <= n + 1; end
         endmodule
         
+        // The drive strength of a tristate net repeats the condition, which counts once.
+ 000010 module pad(input logic oe, d, inout wire w);
++000002  point: type=toggle comment=oe:0->1 hier=top.t.p
++000002  point: type=toggle comment=oe:1->0 hier=top.t.p
++000010  point: type=toggle comment=d:0->1 hier=top.t.p
++000010  point: type=toggle comment=d:1->0 hier=top.t.p
++000002  point: type=toggle comment=w:0->1 hier=top.t.p
++000002  point: type=toggle comment=w:1->0 hier=top.t.p
+~000017   assign w = oe ? d : 1'bz;
+-000000  point: type=expr comment=(oe==0) => 0 hier=top.t.p
+-000000  point: type=expr comment=(oe==1) => 1 hier=top.t.p
++000004  point: type=branch comment=cond_then hier=top.t.p
++000017  point: type=branch comment=cond_else hier=top.t.p
+        endmodule
+        
         module t;
  000010   logic clk = 0, rst = 1, go = 0;
 +000001  point: type=line comment=block hier=top.t
@@ -213,6 +228,16 @@
           unit #(.LIMIT(3)) a (.*);
           unit b (.clk, .rst, .go(1'b0));
           excluded x (.*);
+ 000002   wire w;
++000002  point: type=toggle comment=w:0->1 hier=top.t
++000002  point: type=toggle comment=w:1->0 hier=top.t
+          pad p (.oe(go), .d(clk), .w);
+          // What a covergroup turns into is not part of the report.
+          covergroup seen @(posedge clk);
+            coverpoint go;
+          endgroup
+ 000001   seen s = new;
++000001  point: type=line comment=block hier=top.t
  000001   initial begin
 +000001  point: type=line comment=block hier=top.t
  000010     for (int i = 0; i < 10; i++) begin

@@ -1559,27 +1559,30 @@ The adapter drops options that only tune, report on or debug Verilator, instead 
 `tools/M10Qualification/velosim_internals.py` lists the drivers whose only failing check is a figure of a Verilator pass, a count of its syntax tree nodes, or a C++ file or makefile that it writes, with a reason for each. The adapter sets aside only the messages listed there. The design must still build, run and match its golden, and every other check applies.
 - Such a driver has the kind `not-applicable` and `driver_ok` false. It is never a pass. If its design breaks, it is a failure again.
 - `summary.json` counts `passed`, `failed`, `skipped`, `not_applicable` and `intentional_difference`. They add up to 2,238.
-- Not listed, because something else is missing or it is a choice: `t_opt_dead` (the front end drops a package that nothing uses, so its DPI functions are missing from the header), `t_embed1` and `t_hier_block_cmake` (they run Verilator's own makefiles and CMake package), and `t_opt_slice` and `t_opt_slice_no` (they need SystemC).
+- `t_embed1` and `t_hier_block_cmake` run Verilator's own makefiles and CMake package. `velosim_builds.py` leaves those commands out; the adapter builds and runs the design itself.
+- `t_vpi_escape` compares a module name with the hashed one that only Verilator's C++ classes carry. `APPLICATION_NAMES` replaces that one expectation with the name in the source, and every other check of the application applies.
 
 ### Drivers that run in four-state mode
-VeloSim runs the driver suite in two-state mode. `FOUR_STATE` in `tools/M10Qualification/velosim_backend.py` names the only six exceptions: `t_inside`, `t_math_div`, `t_math_signed5`, `t_math_signed5_timing`, `t_select_runtime_range` and `t_var_types`. Outside Verilator they check for X (for example `0/0` in 11.4.3), which two-state mode reads as 0. The adapter gives the reader `--four-state` for them and writes `"four_state": true` in `velosim.json`.
+VeloSim runs the driver suite in two-state mode. `FOUR_STATE` in `tools/M10Qualification/velosim_backend.py` names the only seven exceptions: `t_tri_assigndly_nba`, `t_inside`, `t_math_div`, `t_math_signed5`, `t_math_signed5_timing`, `t_select_runtime_range` and `t_var_types`. Outside Verilator they check for X (for example `0/0` in 11.4.3), which two-state mode reads as 0. The adapter gives the reader `--four-state` for them and writes `"four_state": true` in `velosim.json`.
 - In four-state mode a variable of a two-state type (`bit`, `byte`, `int` and structures or enumerations of them) stores 0 for X and Z (6.3.1). A packed structure with any four-state member keeps them (7.2.1).
 - In four-state mode a comparison or `inside` with a real operand needs constants on both sides. Anything else is refused.
 
 ### Drivers that expect Verilator to refuse legal code
 `tools/M10Qualification/velosim_differences.py` lists drivers that pass only when legal code is refused or warned about, which goes against VeloSim's rule to run legal code. The adapter builds the design normally instead. When it builds, and runs if it has a `$finish`, the kind is `intentional-difference` and `driver_ok` is false.
 - Counted there now: `t_timing_unset2`, `t_timing_unset3`, `t_order_wireloop`, `t_force_readwrite_unsup`, `t_fourstate_fourstate_unsup`, `t_fourstate_fourstate_hier_unsup`, `t_disable_genfor_unsup`, `t_disable_within_task_unsup`, `t_property_s_eventually_unsup` and `t_timing_unset1`. The last two are only built: one ends while strong properties are open, which then fail (16.12.2), and the other waits for a value that nothing assigns until its own `$stop`.
-- Listed but still a failure: `t_property_unsup`. Its assertions have no clock, which 16.14.6 does not allow, so VeloSim refuses them.
-- Not listed: `t_covergroup_coverpoint_method_unsup`, which asks every other simulator to run the design, and `t_force_complex_sel_unsup`, because IEEE 1800-2023 10.6.2 does not allow `force` on a variable bit-select.
+- `t_property_unsup`: its assertions have no clock, which 16.16 does not allow, so VeloSim refuses them with `SVA_NO_CLOCK`. The nested property operators that Verilator refuses there run when a clock is given.
+- Not listed: `t_force_complex_sel_unsup`, because IEEE 1800-2023 10.6.2 does not allow `force` on a variable bit-select.
 
 ### Drivers where Verilator departs from the standard
-The same file lists 32 more drivers. VeloSim builds and runs the designs of 30, but they expect a result of Verilator's that IEEE 1800-2023 does not give or leaves open. They get the kind `intentional-difference` too.
+The same file lists more drivers. VeloSim builds and runs most of their designs, but they expect a result of Verilator's that IEEE 1800-2023 does not give or leaves open. They get the kind `intentional-difference` too.
 - A design stops at its first failed check. The adapter therefore builds a copy (`past_stops` in the driver's folder) in which each `$stop` prints its line and goes on. The copy must finish and print exactly the lines in `OUTPUTS`.
 - A driver with a golden file must differ from it in exactly the lines in `GOLDENS`, or in exactly the signal changes in `TRACES`.
 - `t_unopt_converge_run_bad` and `t_unopt_converge_initial_run_bad` expect Verilator's iteration limit. They run to the time limit as described for `SELF_WAKING` above, and no longer count as passes.
 - `t_infinite_recursion` contains illegal code: `pre_randomize` must be a void function (18.6.2). It counts only when that is the one message with which VeloSim refuses it (`REFUSALS`). The same holds for `t_config_rules`, whose configuration names two missing modules.
 - Anything else is a failure. When a listed driver no longer fails, it counts as a pass.
-- Not listed, and still failures: `t_sequence_within` (VeloSim reads `disable iff` as Verilator does, so one count is not the standard's), `t_tri_assigndly_nba` (the last nonblocking assignment wins, 10.4.2), `t_split_var_2_trace` (its waveform differs too), `t_constraint_global_cls_arr` (VeloSim refuses the design) and `t_assert_elab_p` (the text of a message of Verilator's).
+- `REFUSALS` holds the exact message for a design that is illegal code: `t_interface_ar3`, `t_interface_modport_expr_array`, `t_constraint_global_cls_arr`, `t_randomize_inline_var_ctl_unsup_1`, `t_randsequence_svtests` and `t_property_unsup`. The refusal must also have the status of a refusal, so a crash never counts. The legal parts of these designs were built and run by hand.
+- `MESSAGES` holds messages during elaboration that differ, and `TOPS` names the top module where the driver relies on a rule of Verilator's.
+- `velosim_counts.py` holds the exact lines, counts and signal changes of the coverage drivers. A long waveform difference is kept as a digest.
 
 ### Messages during elaboration
 `$info` and `$warning` outside procedures print their file, line, scope and text on the standard error stream of `vfe-cs` (20.11). A graph that is reused without elaboration prints nothing again.
@@ -1590,8 +1593,9 @@ The same file lists 32 more drivers. VeloSim builds and runs the designs of 30, 
 - Verilator counts some expression points in case arms that were not reached. VeloSim counts only what ran (`t_cover_fsm_two_proc_multi`).
 - Verilator evaluates an operand with side effects, such as `$dist_uniform(seed, ...)`, again for its expression points. VeloSim evaluates it once (`t_cover_sys_line_expr`).
 - State machines whose reset is a direct active-low signal are reported too. Verilator leaves them out.
+- The expression points of a continuous assignment to a tristate net stay at 0. Its branch points count.
 - `t_cover_line_expr_cc` expects `randomize()` to fail. `t_cover_fsm_sel_assign` depends on the order of two processes that race.
-- `t_cover_line_cc`, `t_cover_line_cc_vlt` and `t_cover_line_trace` run a task through inline C++ (`$c`), which is out of scope.
+- `t_cover_line_cc` and `t_cover_line_cc_vlt`: Verilator counts no pass of `do ; while (0)`, which has one (12.7.5).
 - `--trace-coverage` records the counters of line, expression and cover points in the waveform. `t_cover_line_trace` also expects names that Verilator makes up for its own variables, such as `get_arr__Vstatic__arr`.
 - `t_cover_trace_always` expects one expression to count 3 times while the block around it counts once. VeloSim runs that block once and counts 1 for both.
 - `t_fsm_register_wrapper_noinline` expects a reset that an `initial` block raises at time 0 to clock the register once more, but only in modules that Verilator did not inline. The same design inlined expects no such event, and VeloSim gives that result for both.
@@ -1609,7 +1613,7 @@ Strings, class handles, events, class properties, records with such members, and
 A model built with `--vpi` describes its visible scopes, variables and parameters to `native/compiler/velosim_vpi_objects.hpp`, which implements the VPI routines. The adapter (`velosim_vpi.py`) compiles the driver's own C++ against it, with the driver's `main()` when it has one.
 - The adapter asks for Verilator's product name and turns on `--unrounded-time-literals`. With the product name set, VeloSim also copies four Verilator behaviours: `vpi_get_value_array` and `vpi_put_value_array` count a descending range from its mirror image, some error messages name Verilator's internals (`vl_check_format`, `__VforceVal`), and a time unit of 10 s or 100 s reads back as 100 ms or 10 ms. Any other product name keeps the IEEE 1800-2023 behaviour.
 - As in Verilator, only declarations made public can be found: by comment, by control file, or by `--public-flat-rw`, `--public-depth` or `--public-params`.
-- `t_vpi_escape` fails on one check. It expects `vpiDefName` to be the shortened, hashed name that Verilator gives a long module name. VeloSim returns the name in the source.
+- `t_vpi_escape` is not applicable because of one check. It expects `vpiDefName` to be the shortened, hashed name that Verilator gives a long module name. VeloSim returns the name in the source.
 - The four-state backend has no VPI objects. X and Z written through VPI become 0.
 - Not visible: class objects, dynamic arrays, queues, associative arrays, events and interface handles.
 - A whole unpacked struct has no value-change callback. A whole array has one, which reports the first element that changed.
@@ -1660,7 +1664,7 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - `t_stream_queue`: a 128-bit stream stored in a queue of 129-bit elements is left-justified and zero-filled on the right (11.4.14.3); Verilator right-justifies it. A stream over a queue, dynamic array or string has its full run-time width when it is printed, compared for equality or measured with `$bits`. Other operators read it at the width of their context, or 64 bits without one; 11.4.14 asks for a cast there.
 - `t_interface_virtual_controlflow` and `t_interface_virtual_sched_act`: `always @(x)` does not run at time 0 without an event (9.4.2). Verilator prints one extra line there.
 - `t_opt_expand_keep_widths`: `$monitor` prints once for a time step (21.2.3); Verilator's golden has the line twice.
-- `t_constraint_global_cls_arr`: a class handle compared with an integer is refused (8.4).
+- `t_constraint_global_cls_arr`: `>=` between a class handle and an integer is refused (8.4).
 - `t_display_p_elab`: outside Verilator it expects `$sformatf(">%p<", Q)` of a queue to be the text `x`, a placeholder that no simulator prints.
 - `t_randsequence_svtests`: outside Verilator it defines one production twice and uses productions `sub_a` and `sub_b` that do not exist. The source is refused.
 - `t_param_type5`: the expected `$typename` text is Verilator's own spelling, not the one in 20.6.1.
@@ -1677,18 +1681,26 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - `t_assert_unique_case`: `unique`, `unique0` and `priority` violations are reported once per time step, after the logic settles (12.4.2.1), so its lines come out in a different order than Verilator's.
 - `t_force_release`: a released variable keeps the forced value until its next assignment (10.6.2). Verilator restores the old value, and prints the same `%Error` that the driver's empty `stop` macro hides.
 - `t_assign_dff`: at cycle 5 two processes on the same clock edge race, one writing and one reading. Both orders are legal (4.7).
-- Assertion counts. VeloSim counts one result for each attempt and agrees with the Questa counts written in these drivers, with one exception:
+- Assertion counts. VeloSim counts one result for each attempt and agrees with the Questa counts written in these drivers:
   - `t_prop_followed_by` (28, Verilator 29), `t_property_accept_reject_on` (14, Verilator 28), `t_sequence_sexpr_throughout` (`count_fail5` 36, Verilator 25).
   - `t_assert_nonconsec_rep`: an antecedent such as `a[=2]` can match many times, but the attempt fails once (29, 32 and 29, as in Questa). Verilator has 34, 27 and 25.
-  - `t_sequence_within`: nine of ten counts equal Questa's. `count_p3` is 19 (Questa 20, Verilator 25), because `disable iff` is read before the nonblocking updates (see below). Verilator differs from Questa in seven. The driver itself reports `NO_FINISH`: `VERILATOR` is not defined, so its `wrap` module becomes the top and the host has no `clk` to drive.
+  - `t_sequence_within`: every count equals Questa's. Verilator differs from Questa in seven. The driver itself reports `NO_FINISH`: `VERILATOR` is not defined, so its `wrap` module becomes the top and the host has no `clk` to drive.
   - `t_property_until_implication`: 8 failures by an independent evaluation of the sampled values, Verilator 7.
   - `t_assert_pre`: the pass action of a negated property runs too, giving 9 passes. Verilator leaves those out.
 
 ### Assertion control and `disable iff`
 - `$assertcontrol` and its named tasks apply every control type, assertion type and directive type. Levels and scope arguments are ignored: the whole model is controlled. The pass and fail controls do not reach `s_eventually` and `until` properties. `s_eventually` takes one Boolean expression, with constant cycle delays in front of it, and no longer sequence.
 - As in Verilator, a vacuous success does not run the pass action, except for an `if` or `case` property without a matching branch. IEEE 1800 runs it unless `$assertvacuousoff` is called.
-- `disable iff` is read at each clock tick after the blocking writes and before the nonblocking updates of that step, as in Verilator, and again whenever the logic settles. IEEE 1800-2023 16.12 reads it after the nonblocking updates. The two differ only when the condition changes at the clock edge itself; `t_assert_cover_off` depends on Verilator's reading.
+- `disable iff` reads the current values after the nonblocking updates of a clock tick, and again whenever the logic settles (IEEE 1800-2023 16.12). `$sampled` in the condition keeps the value from before the time step. Verilator reads the condition before the nonblocking updates; `velosim_csharp_uhdm --early-disable-iff` does the same. The two differ only when the condition changes at the clock edge itself. `EARLY_DISABLE` in `velosim_backend.py` names the drivers that need the option: `t_assert_cover`, `t_assert_cover_off` and `t_sequence_intersect_varlen`.
 - With several worker threads, `disable iff` is read only when the logic has settled.
+- Property operators may be nested in each other (`implies`, `iff`, `not`, `and`, `or`, `nexttime`, `until`, `eventually`, `always`, `if`, implications, and sequences of constant delays and repetitions) in `assert` and `assume`. Refused inside such a nest: four-state mode, `cover`, assertion control tasks, sampled value functions with a history, a second clock, `disable iff` in the middle, local variables, `case`, `accept_on` and `reject_on`, and the sequence operators `[->`, `[=`, `throughout`, `within` and `intersect`.
+- Properties that are not nested keep the older evaluation: strong operators that are still open when the simulation ends are not always reported (`s_always`, `s_nexttime`, `#=#`, `strong`), `not (a |-> b)` leaves out vacuous attempts, and `always p` counts once per clock tick.
+- Assertions are still evaluated in the time step in which `$finish` is called.
+
+### Covergroups (C# path)
+A covergroup of a module, interface, program or package counts its bins (IEEE 1800-2023 clause 19). `get_inst_coverage()`, `get_coverage()`, `start()`, `stop()`, `sample()` with arguments, clocking events, `iff`, crosses, automatic, array, `with`, `ignore_bins`, `default` and transition bins work.
+- Not counted yet: covergroups in classes and generate blocks, `extends`, sampling by the start or end of a block, bins that a cross defines itself, transitions with repetitions, bins given by an expression, tolerance ranges and wildcard arrays. The front end warns with `VFE_COVERGROUP_NOT_COUNTED` or `VFE_COVERPOINT_NOT_COUNTED` and the reason, and the coverage reads 0.
+- `$get_coverage()` and the coverage file do not contain covergroups.
 
 ### Procedural checks, `force` and `assign`
 - A `force` or procedural `assign` follows its expression. A blocking write in the same step reaches the target before the next statement; a source changed by a continuous assignment reaches it when the logic settles.

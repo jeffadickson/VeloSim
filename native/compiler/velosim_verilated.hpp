@@ -652,6 +652,7 @@ struct Verilated {
 #define VL_STRINGIFY2(x) #x
 #define VL_LIKELY(x) __builtin_expect(!!(x), 1)
 #define VL_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#define VL_DEBUG_IF(...) do {} while (0)
 #define VL_DO_DANGLING(statement, pointer) do { do { statement; } while (0); (pointer) = nullptr; } while (0)
 #endif
 inline uint64_t vl_time_stamp64() { return Verilated::time(); }
@@ -2554,8 +2555,8 @@ struct Prop {
         return n;
     }
     // Ends the attempts when the disable condition is true at a clock tick. This runs after the
-    // blocking writes of that step and before its nonblocking updates, like the active region
-    // evaluation in Verilator. It also takes back the results that tick() has just counted.
+    // updates of that step, or before the nonblocking ones with --early-disable-iff. It also
+    // takes back the results that tick() has just counted.
     void check_disable(uint64_t passes_done, uint64_t fails_done) {
         if ((!active() && passes == passes_done && fails == fails_done) || !disable()) return;
         kill();
@@ -2804,6 +2805,175 @@ struct Prop {
         }
         groups.swap(keep);
         return failed;
+    }
+};
+// A property with property operators inside other ones (IEEE 1800-2023 16.12). Every clock
+// tick starts an attempt. The part of the property that is still open after a tick is a
+// property itself, so an attempt is the number of that rest and equal rests share a counter.
+class Formula {
+public:
+    enum Op : uint8_t { False, True, Vacuous, Leaf, Not, And, Or, Iff, Implies, Next, Always, Eventually, Until };
+    static constexpr int kFalse = 0, kTrue = 1, kVacuous = 2;
+
+    uint64_t passes = 0, fails = 0;
+    int root = kTrue;
+
+    Formula() { for (Op op : {False, True, Vacuous}) make({op, {}, 0, 0, false, false}); }
+
+    int leaf(int index) { return make({Leaf, {}, index, 0, false, false}); }
+    int negate(int a) {
+        if (a <= kVacuous) return a == kFalse ? kTrue : kFalse;
+        return nodes_[a].op == Not ? nodes_[a].kids[0] : make({Not, {a}, 0, 0, false, false});
+    }
+    int both(int a, int b) { return combine(And, a, b); }
+    int either(int a, int b) { return combine(Or, a, b); }
+    int same(int a, int b) {
+        if (a == b) return kTrue;
+        if (a > b) std::swap(a, b);
+        if (a <= kVacuous) return a == kFalse ? negate(b) : b <= kVacuous ? (b == kFalse ? kFalse : kTrue) : b;
+        return make({Iff, {a, b}, 0, 0, false, false});
+    }
+    // A match of the antecedent of |-> or |=>. Without any match there is no pass action.
+    int when(int a, int b) {
+        if (a <= kVacuous) return a == kFalse ? kVacuous : b;
+        return b == kTrue ? kTrue : make({Implies, {a, b}, 0, 0, false, false});
+    }
+    int next(int ticks, int a, bool strong) { return make({Next, {a}, ticks, 0, strong, false}); }
+    int always(int lo, int hi, int a, bool strong) { return make({Always, {a}, lo, hi, strong, false}); }
+    int eventually(int lo, int hi, int a, bool strong) { return make({Eventually, {a}, lo, hi, strong, false}); }
+    int until(int a, int b, bool strong, bool with) { return make({Until, {a, b}, 0, 0, strong, with}); }
+
+    // `value` holds the sampled leaves of this tick. Returns whether an attempt has ended.
+    bool tick(const bool* value) {
+        done_.assign(nodes_.size(), -1);
+        const uint64_t before = passes + fails;
+        std::map<int, uint64_t> open;
+        ++open_[root];
+        for (const auto& [rest, count] : open_) {
+            const int left = step(rest, value);
+            if (left == kFalse) fails += count;
+            else if (left == kTrue) passes += count;
+            else if (left != kVacuous) open[left] += count;
+        }
+        open_ = std::move(open);
+        if (nodes_.size() > 65536) collect();
+        return passes + fails != before;
+    }
+    void clear() { open_.clear(); }
+    // The clock never ticks again. A strong operator that still waits fails (16.12.2).
+    uint64_t finish() {
+        uint64_t failed = 0;
+        for (const auto& [rest, count] : open_) if (!holds_at_end(rest)) failed += count;
+        open_.clear();
+        fails += failed;
+        return failed;
+    }
+
+private:
+    struct Node {
+        Op op; std::vector<int> kids; int lo, hi; bool strong, with;
+        auto operator<=>(const Node&) const = default;
+    };
+    std::vector<Node> nodes_;
+    std::map<Node, int> index_;
+    std::map<int, uint64_t> open_;
+    std::vector<int> done_; // What step() gave for each node in this tick.
+
+    int make(Node node) {
+        const auto [at, added] = index_.try_emplace(std::move(node), static_cast<int>(nodes_.size()));
+        if (added) nodes_.push_back(at->first);
+        return at->second;
+    }
+    int combine(Op op, int a, int b) {
+        const bool conjunction = op == And;
+        std::vector<int> kids;
+        bool vacuous = false, holds = false;
+        for (int part : {a, b}) {
+            if (part == kFalse) { if (conjunction) return kFalse; continue; }
+            if (part <= kVacuous) {
+                if (!conjunction && part == kTrue) return kTrue;
+                (part == kTrue ? holds : vacuous) = true;
+                continue;
+            }
+            if (nodes_[part].op == op) kids.insert(kids.end(), nodes_[part].kids.begin(), nodes_[part].kids.end());
+            else kids.push_back(part);
+        }
+        if (!conjunction && vacuous) return kVacuous;
+        std::ranges::sort(kids);
+        kids.erase(std::ranges::unique(kids).begin(), kids.end());
+        if (kids.empty()) return !conjunction ? kFalse : holds || !vacuous ? kTrue : kVacuous;
+        return kids.size() == 1 ? kids[0] : make({op, std::move(kids), 0, 0, false, false});
+    }
+    static int later(int bound) { return bound == kUnbounded ? bound : bound - 1; }
+    int step(int id, const bool* value) {
+        if (id <= kVacuous) return id;
+        if (id < static_cast<int>(done_.size()) && done_[id] >= 0) return done_[id];
+        const Node n = nodes_[id];
+        int result = kFalse;
+        switch (n.op) {
+            case Leaf: result = value[n.lo] ? kTrue : kFalse; break;
+            case Not: result = negate(step(n.kids[0], value)); break;
+            case And:
+            case Or:
+                result = step(n.kids[0], value);
+                for (size_t i = 1; i < n.kids.size(); ++i) result = combine(n.op, result, step(n.kids[i], value));
+                break;
+            case Iff: { const int a = step(n.kids[0], value); result = same(a, step(n.kids[1], value)); break; }
+            case Implies: { const int a = step(n.kids[0], value); result = when(a, step(n.kids[1], value)); break; }
+            case Next: result = n.lo ? next(n.lo - 1, n.kids[0], n.strong) : step(n.kids[0], value); break;
+            case Always:
+                if (n.lo) { result = always(n.lo - 1, later(n.hi), n.kids[0], n.strong); break; }
+                result = step(n.kids[0], value);
+                if (n.hi) result = both(result, always(0, later(n.hi), n.kids[0], n.strong));
+                break;
+            case Eventually:
+                if (n.lo) { result = eventually(n.lo - 1, later(n.hi), n.kids[0], n.strong); break; }
+                result = step(n.kids[0], value);
+                if (n.hi) result = either(result, eventually(0, later(n.hi), n.kids[0], n.strong));
+                break;
+            case Until: {
+                const int a = step(n.kids[0], value), b = step(n.kids[1], value);
+                result = n.with ? both(a, either(b, id)) : either(b, both(a, id));
+                break;
+            }
+            default: break;
+        }
+        if (id < static_cast<int>(done_.size())) done_[id] = result;
+        return result;
+    }
+    bool holds_at_end(int id) const {
+        const Node& n = nodes_[id];
+        const auto kid = [&](int i) { return holds_at_end(n.kids[i]); };
+        switch (n.op) {
+            case False: return false;
+            case Not: return !kid(0);
+            case And: return std::ranges::all_of(n.kids, [&](int k) { return holds_at_end(k); });
+            case Or: return std::ranges::any_of(n.kids, [&](int k) { return holds_at_end(k); });
+            case Iff: return kid(0) == kid(1);
+            case Implies: return !kid(0) || kid(1);
+            case Next: case Always: case Eventually: case Until: return !n.strong;
+            default: return true;
+        }
+    }
+    // Keeps only the rests that some attempt still has.
+    void collect() {
+        Formula kept;
+        std::vector<int> moved(nodes_.size(), -1);
+        const auto move = [&](const auto& self, int id) -> int {
+            if (moved[id] < 0) {
+                Node n = nodes_[id];
+                for (int& kid : n.kids) kid = self(self, kid);
+                if (n.op == And || n.op == Or || n.op == Iff) std::ranges::sort(n.kids);
+                moved[id] = kept.make(std::move(n));
+            }
+            return moved[id];
+        };
+        kept.root = move(move, root);
+        for (const auto& [rest, count] : open_) kept.open_[move(move, rest)] += count;
+        root = kept.root;
+        nodes_ = std::move(kept.nodes_);
+        index_ = std::move(kept.index_);
+        open_ = std::move(kept.open_);
     }
 };
 }  // namespace sva
@@ -5163,8 +5333,10 @@ inline VS_VPI_EXPORT svScope svGetScopeFromName(const char* scopeName) {
 }
 
 inline VS_VPI_EXPORT int svPutUserData(const svScope scope, void* userKey, void* userData) {
-    if (!userKey || !userData || !vsim_rt::DpiRuntime::instance().is_valid(scope)) return -1;
-    static_cast<vsim_rt::DpiScope*>(scope)->owner().user_data[userKey] = userData;
+    if (!userKey || !vsim_rt::DpiRuntime::instance().is_valid(scope)) return -1;
+    auto& data = static_cast<vsim_rt::DpiScope*>(scope)->owner().user_data;
+    if (userData) data[userKey] = userData;
+    else data.erase(userKey);
     return 0;
 }
 
