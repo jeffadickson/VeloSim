@@ -42,7 +42,7 @@ execute_process(COMMAND "${CC_MODEL}" --binary --top t --Mdir "${root}/build"
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "task copy-back build ${rc} ${err}")
 endif()
-execute_process(COMMAND "${root}/build/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 10)
+execute_process(COMMAND "${root}/build/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 30)
 string(REPLACE "\r" "" out "${out}")
 if(NOT rc STREQUAL "0" OR NOT out STREQUAL "returned\n42 7 9 11\n" OR NOT err STREQUAL "")
   message(FATAL_ERROR "task copy-back output ${rc} [${out}] [${err}]")

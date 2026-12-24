@@ -1515,7 +1515,7 @@ Wave 227 resolved the 3 coroutine class `native-failure`s (`t_scheduling_7`, `t_
 ## QUAL-459 | Waves 278–300 honest out-of-scope CLI/host buckets and IEEE-vs-Verilator divergences
 
 ### Out-of-scope CLI / host / PLI buckets (remain honestly rejected)
-- Reporting/coverage/debug: the `--coverage*`, `--debug*` and `--dump*` options not listed under "Ignored tool-only options" below.
+- Reporting/debug: the `--debug*` and `--dump*` options not listed under "Ignored tool-only options" below.
 - Alternate backends/hosts: `--public`, `--protect-lib`, `.vlt` config files with any directive not listed below, custom C++/PLI hosts, and `compile-golden` expectations other than the two kinds described below.
 - Fatal/semantic warning overrides: `-Werror-*`, `--Werror-*`, `-Wno-fatal`, `--Wno-fatal`, `-Wno-CONSTRAINTIGN`, `--Wno-CONSTRAINTIGN`.
 - Verilator-internal extensions: `$c(...)` text that uses Verilator's own C++ model (see "Inline C++" below) and defining the `VERILATOR` preprocessor macro, except for drivers that compile their own DPI C sources. Those sources are already built with `-DVERILATOR`, so the SystemVerilog side must agree with them.
@@ -1534,7 +1534,7 @@ Every IEEE 1800-2023 Annex H argument type is passed: C numbers, `chandle`, `str
 
 ### Ignored tool-only options (C# path)
 The adapter drops options that only tune, report on or debug Verilator, instead of rejecting the driver. `TOOL_FLAGS`, `TOOL_OPERANDS`, `TOOL_LEVELS` and `VLT_DIRECTIVES` in `velosim_backend.py` are the complete list. Each drop is recorded as `ignored_options` in the driver's `velosim.json`.
-- An ignored option is not an implemented one. `--coverage*` produces no coverage data and `--trace-fst` writes no FST file. Drivers that inspect such output still fail their own check.
+- An ignored option is not an implemented one. `--trace-fst` writes no FST file. Drivers that inspect such output still fail their own check.
 - Options that can change simulation results are still rejected. `--converge-limit` is dropped for the designs in `SELF_WAKING` only.
 - `always @* x = ~x` waits for itself, so under IEEE 1800-2023 9.2.2.2 and 9.4.2 nothing ever wakes it. Verilator repeats it until its limit and stops with an error. The adapter runs these designs (`SELF_WAKING`) to the time limit instead of comparing that error, and fails them if they print or finish.
 - `--structs-packed` is ignored. It gives unpacked structures the packed layout Verilator used before 5.006, which code that is legal under IEEE 1800-2023 7.2 can't tell apart.
@@ -1579,6 +1579,16 @@ The same file lists 30 more drivers. VeloSim builds and runs the designs of 29, 
 - `t_infinite_recursion` contains illegal code: `pre_randomize` must be a void function (18.6.2). It counts only when that is the one message with which VeloSim refuses it (`REFUSALS`). It is a failure for now, because VeloSim also refuses its legal `with {1 == 1;}`.
 - Anything else is a failure. When a listed driver no longer fails, it counts as a pass.
 - Not listed, and still failures: `t_config_rules` (refused rightly, because `m42alt` does not exist, but with that module added VeloSim ignores the `liblist` rules and takes every cell from the last library), `t_sequence_within` (VeloSim reads `disable iff` as Verilator does, so one count is not the standard's), `t_math_div`, `t_var_types` and `t_tri_assigndly_nba` (they need X or Z values), `t_split_var_2_trace` (its waveform differs too), `t_constraint_global_cls_arr` (VeloSim refuses the design) and `t_assert_elab_p` (the text of a message of Verilator's).
+
+### Coverage (C# path)
+`--coverage`, `--coverage-line`, `-toggle`, `-expr`, `-user` and `-fsm` write a coverage file that Verilator's own tools can read. `velosim_coverage` does the work of `verilator_coverage`: annotate, merge, rank, report and write lcov files. Coverage control comments and the `.vlt` directives in `COVERAGE_DIRECTIVES` in `velosim_backend.py` are honored. Counts equal Verilator's except here:
+- A plain `always_comb` or `always @*` counts once for each time VeloSim evaluates it. Verilator evaluates such a block a different number of times, so only zero against nonzero can be compared.
+- Verilator counts some expression points in case arms that were not reached. VeloSim counts only what ran (`t_cover_fsm_two_proc_multi`).
+- Verilator evaluates an operand with side effects, such as `$dist_uniform(seed, ...)`, again for its expression points. VeloSim evaluates it once (`t_cover_sys_line_expr`).
+- State machines whose reset is a direct active-low signal are reported too. Verilator leaves them out.
+- `t_cover_line_expr_cc` expects `randomize()` to fail. `t_cover_fsm_sel_assign` depends on the order of two processes that race.
+- `t_cover_line_cc`, `t_cover_line_cc_vlt` and `t_cover_line_trace` run a task through inline C++ (`$c`), which is out of scope. `t_cover_line_trace` also needs trace counters for covered lines (`--trace-coverage`), which are not written.
+- `t_fsm_register_wrapper_noinline` expects a reset that an `initial` block raises at time 0 to clock the register once more, but only in modules that Verilator did not inline. The same design inlined expects no such event, and VeloSim gives that result for both.
 
 ### Mixed blocking and nonblocking writes
 In the two-state coroutine and cycle backends a blocking write keeps the bits that are already scheduled for the same variable. The four-state backend still loses the scheduled bits, as do two-state variables reached through a virtual interface.

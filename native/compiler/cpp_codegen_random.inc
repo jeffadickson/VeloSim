@@ -3553,7 +3553,11 @@
             "      std::istringstream in(state);\n"
             "      in.imbue(std::locale::classic());\n"
             "      std::mt19937_64 next;\n"
-            "      if (!(in >> next) || in.peek() != std::char_traits<char>::eof()) {\n"
+            // MSVC's engine extraction throws on malformed text instead of
+            // setting failbit, which would end the simulation without a message.
+            "      bool parsed = false;\n"
+            "      try { parsed = static_cast<bool>(in >> next); } catch (const std::invalid_argument&) {}\n"
+            "      if (!parsed || in.peek() != std::char_traits<char>::eof()) {\n"
             "        std::fputs(\"VSIM_INVALID_RANDOM_STATE\\n\", stderr);\n"
             "        _g_top->_record_task(true, true);\n"
             "      }\n"
