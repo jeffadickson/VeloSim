@@ -6020,11 +6020,32 @@ protected:
                     cur_ts = found->ts;
                 }
                 if (found->cls && i + 1 < elems.size()) {
-                    if (!class_end) return {};
-                    *class_end = i + 1;
-                    ma.cls = found->cls;
-                    ma.ok = true;
-                    return ma;
+                    if (class_end) {
+                        *class_end = i + 1;
+                        ma.cls = found->cls;
+                        ma.ok = true;
+                        return ma;
+                    }
+                    // Follow the handles to a record inside the object. Other members of
+                    // the object are resolved from class_end by the caller.
+                    Cls* c = found->cls;
+                    cur_ts = nullptr;
+                    while (c && !cur_ts && ++i < elems.size()) {
+                        Sig* f = c->find_field(elems[i]->name());
+                        if (!f || f->parr || elems[i]->object_type() == OT::BitSelect) return {};
+                        ma.expr = f->static_prop ? rd_raw(f) : checked_instance(hp, ma.expr) + "->" + f->cpp;
+                        cur_ts = f->mixed_record;
+                        c = f->vkind == 3 ? f->cls : nullptr;
+                    }
+                    if (!cur_ts) return {};
+                    if (i + 1 == elems.size()) {
+                        if (!trailing_indices.empty()) return {};
+                        ma.leaf_ts = ma.nested_rec = cur_ts;
+                        ma.w = 64;
+                        ma.ok = true;
+                        return ma;
+                    }
+                    continue;
                 }
                 if (i + 1 == elems.size()) {
                     ma.leaf_ts = cur_ts;

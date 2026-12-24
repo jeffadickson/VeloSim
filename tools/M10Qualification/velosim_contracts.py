@@ -608,7 +608,13 @@ class Contracts(unittest.TestCase):
                                 ((unsupported, illegal, end), False), ((illegal, internal), False),
                                 ((policy, internal), False), ((policy, end), False), ((illegal, end), False),
                                 (("%Warning-WIDTH: t/a.v:3:1: narrow", end), False),
-                                ((unsupported,), False), (("plain text",), False)):
+                                ((unsupported,), False), (("plain text",), False),
+                                (("%Warning-UNOPTFLAT: t/a.v:3:1: Signal unoptimizable: x", end), True),
+                                (("%Warning-UNOPTFLAT: t/a.v:3:1: Signal unoptimizable: x", illegal, end), False),
+                                (("%Error: t/a.v:4:1: Expecting a data type, not DOT: ''", end), True),
+                                ((unsupported, "%Error: t/a.v:3:1: Modport item not found: 'p'",
+                                  "%Error: t/a.v:9:1: Can't find definition of 'p' in dotted variable/method: 'i.p'", end), True),
+                                ((unsupported, "%Error: t/a.v:9:1: Can't find definition of 'p' in dotted variable/method: 'i.p'", end), False)):
             golden.write_text("\n".join(lines) + "\n")
             with self.subTest(lines=lines):
                 self.assertIs(backend.golden_limit(golden), expected)
@@ -680,6 +686,33 @@ class Contracts(unittest.TestCase):
             t.compile()
             self.assertIsNotNone(t.binary)
             self.assertFalse(t.refused)
+
+    def test_lint_and_private_goldens(self):
+        """Warnings are looked for only on request, and a golden kept for Verilator still counts."""
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        t = self.test
+        t.compile_log_filename = str(self.root / "compile.log")
+        log = Path(t.compile_log_filename)
+        golden = self.root / "refusal.out"
+        end = "%Error: Exiting due to 1 error(s)\n"
+        with patch.dict(backend.os.environ, env):
+            golden.write_text("%Warning-UNOPTFLAT: t/a.v:3:1: Signal unoptimizable: Circular combinational logic: 't.x'\n" + end)
+            t.rc = 1
+            log.write_text("%Warning-UNOPTFLAT: t/a.v:3: Circular combinational logic: 'x'\n")
+            t.compile(fails=True, expect_filename=str(golden), verilator_flags2=["-fno-dfg"])
+            self.assertIn("--lint", t.events[-1]["argv"])
+            for text, reason in (("%Warning-UNOPTFLAT: t/a.v:4: Circular combinational logic: 'x'\n", "not in the golden"),
+                                 ("%Warning-STMTDLY: t/a.v:3: Ignoring delay\n", "not in the golden"), ("", "accepted")):
+                log.write_text(text)
+                with self.subTest(text=text), self.assertRaisesRegex(RuntimeError, "VSIM_REFUSAL.*" + reason):
+                    t.compile(fails=True, expect_filename=str(golden), verilator_flags2=["-fno-dfg"])
+            # The parser gives up at a syntax error, so later faults are not in the golden.
+            method = "elaboration error: VFE_COVERGROUP_METHOD t/a.v:{} illegal method\n"
+            faults = {("t/a.v", 9): ["syntax error, unexpected function"]}
+            self.assertIsNone(backend.refusal_mismatch(method.format(9) + method.format(11), faults))
+            self.assertIn("not in the golden", backend.refusal_mismatch(method.format(8) + method.format(9), faults))
+            self.assertIn("not reported", backend.refusal_mismatch(method.format(11), faults))
 
     def test_csharp_function_and_public_options(self):
         """Keep function calls and VPI independent of process splitting."""
