@@ -516,9 +516,9 @@ public static class RtlSeuCampaignEngine
         string driverPath = Path.Combine(sdkDir, "seu_driver.cpp");
         string exePath = Path.Combine(sdkDir, "seu_driver");
         await File.WriteAllTextAsync(driverPath, sb.ToString(), token).ConfigureAwait(false);
-        string vpiSrc = isSimd ? "" : $" \"{Path.Combine(sdkDir, "vpi.cpp")}\"";
-        await RunProcessAsync("g++", $"-std=c++20 -O2 -I\"{sdkDir}\" \"{driverPath}\"{vpiSrc} -o \"{exePath}\"", sdkDir, token).ConfigureAwait(false);
-        string stdout = await RunProcessAsync(exePath, "", sdkDir, token).ConfigureAwait(false);
+        string[] vpiSrc = isSimd ? [] : [Path.Combine(sdkDir, "vpi.cpp")];
+        await ProcessRunner.RunToolAsync("g++", ["-std=c++20", "-O2", "-I" + sdkDir, driverPath, .. vpiSrc, "-o", exePath], sdkDir, token).ConfigureAwait(false);
+        string stdout = await ProcessRunner.RunToolAsync(exePath, [], sdkDir, token).ConfigureAwait(false);
         return ParseSeuRunnerOutput(stdout);
     }
 
@@ -646,7 +646,7 @@ public static class RtlSeuCampaignEngine
         string binDir = Path.Combine(sdkDir, "src", "bin");
         Directory.CreateDirectory(binDir);
         await File.WriteAllTextAsync(Path.Combine(binDir, "seu_driver.rs"), sb.ToString(), token).ConfigureAwait(false);
-        string stdout = await RunProcessAsync("cargo", "run --quiet --release --bin seu_driver", sdkDir, token).ConfigureAwait(false);
+        string stdout = await ProcessRunner.RunToolAsync("cargo", ["run", "--quiet", "--release", "--bin", "seu_driver"], sdkDir, token).ConfigureAwait(false);
         return ParseSeuRunnerOutput(stdout);
     }
 
@@ -796,7 +796,7 @@ public static class RtlSeuCampaignEngine
         }
 
         await File.WriteAllTextAsync(Path.Combine(appDir, "Program.cs"), sb.ToString(), token).ConfigureAwait(false);
-        string stdout = await RunProcessAsync("dotnet", "run -c Release --nologo", appDir, token).ConfigureAwait(false);
+        string stdout = await ProcessRunner.RunToolAsync("dotnet", ["run", "-c", "Release", "--nologo"], appDir, token).ConfigureAwait(false);
         return ParseSeuRunnerOutput(stdout);
     }
 
@@ -934,30 +934,5 @@ public static class RtlSeuCampaignEngine
                 ? f with { TargetId = mid }
                 : f).ToArray();
         return (updatedIr, remapped);
-    }
-
-    private static async Task<string> RunProcessAsync(string fileName, string args, string cwd, CancellationToken token)
-    {
-        using var proc = new Process
-        {
-            StartInfo = new ProcessStartInfo
-            {
-                FileName = fileName,
-                Arguments = args,
-                WorkingDirectory = cwd,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false
-            }
-        };
-        proc.Start();
-        var outTask = proc.StandardOutput.ReadToEndAsync(token);
-        var errTask = proc.StandardError.ReadToEndAsync(token);
-        await proc.WaitForExitAsync(token).ConfigureAwait(false);
-        string stdout = await outTask.ConfigureAwait(false);
-        string stderr = await errTask.ConfigureAwait(false);
-        if (proc.ExitCode != 0)
-            throw new InvalidOperationException($"{fileName} {args} exited with {proc.ExitCode}:\n{stdout}\n{stderr}");
-        return stdout;
     }
 }

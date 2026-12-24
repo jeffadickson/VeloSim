@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -31,29 +30,11 @@ public static partial class SlangAstLowerer
         string tmpJson = Path.Combine(Path.GetTempPath(), $"velosim-slang-{Guid.NewGuid():N}.ast.json");
         try
         {
-            var psi = new ProcessStartInfo(slang)
-            {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false
-            };
-            psi.ArgumentList.Add("--std");
-            psi.ArgumentList.Add("1800-2023");
-            psi.ArgumentList.Add("--top");
-            psi.ArgumentList.Add(top);
-            psi.ArgumentList.Add("--ast-json");
-            psi.ArgumentList.Add(tmpJson);
-            foreach (string src in sourceFiles)
-                psi.ArgumentList.Add(Path.GetFullPath(src));
-
-            using var proc = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to launch slang executable: {slang}");
-            var stdoutTask = proc.StandardOutput.ReadToEndAsync(token);
-            var stderrTask = proc.StandardError.ReadToEndAsync(token);
-            await proc.WaitForExitAsync(token).ConfigureAwait(false);
-            string stdout = await stdoutTask.ConfigureAwait(false);
-            string stderr = await stderrTask.ConfigureAwait(false);
-            if (proc.ExitCode != 0)
-                throw new InvalidOperationException($"slang elaboration failed (exit {proc.ExitCode}): {(stderr + "\n" + stdout).Trim()}");
+            var result = await new ProcessRunner(64 * 1024 * 1024).RunAsync(slang,
+                ["--std", "1800-2023", "--top", top, "--ast-json", tmpJson, .. sourceFiles.Select(Path.GetFullPath)],
+                Environment.CurrentDirectory, TimeSpan.FromDays(1), token).ConfigureAwait(false);
+            if (result.ExitCode != 0)
+                throw new InvalidOperationException($"slang elaboration failed (exit {result.ExitCode}): {(result.StandardError + "\n" + result.StandardOutput).Trim()}");
             if (!File.Exists(tmpJson))
                 throw new InvalidOperationException("slang completed without producing AST JSON.");
 
