@@ -20361,6 +20361,7 @@ protected:
                         o += I + "    " + P + "_afm_" + std::to_string(fa->id) + "[" + fi + "] = 1;\n";
                         o += I + "    " + P + "_afv_" + std::to_string(fa->id) + "[" + fi + "] = static_cast<double>(_rfv);\n";
                         o += I + "  }\n" + I + "}\n";
+                        o += I + P + "_force_set = true;\n";
                         return;
                     }
                     for (const LV* x : leaves)
@@ -20473,6 +20474,7 @@ protected:
                         o += I + "}\n";
                     }
                 }
+                o += I + P + "_force_set = true;\n";
                 if (settle_needed) o += I + P + "_force_settle();\n";
                 return;
             }
@@ -28310,6 +28312,17 @@ protected:
         return all;
     }
 
+    // Whether a force that follows an expression or a signal is in effect.
+    std::string live_force() const {
+        std::set<int> targets;
+        for (const auto& [target, links] : force_links_) targets.insert(target);
+        for (const auto& [target, exprs] : force_exprs_) targets.insert(target);
+        std::string o;
+        for (int target : targets) o += (o.empty() ? "" : " || ") + ("_force_from" + std::to_string(target) + " != -1");
+        for (const auto& [id, expr] : force_slice_exprs_) o += (o.empty() ? "" : " || ") + ("_sfact_" + std::to_string(id));
+        return o;
+    }
+
     void plan_settle() {
         skips_settle_ = false;
         coro_touches_.clear();
@@ -28326,11 +28339,13 @@ protected:
         if (!compat()) return keep("not in compatibility mode");
         if (opts_.threads != 1 || parts_.size() != 1) return keep("threads or partitions");
         if (cov_active_) return keep("coverage");
-        if (any_force_ || !force_links_.empty() || !force_exprs_.empty() || !force_slice_exprs_.empty()) return keep("force or release");
+        const bool live = !live_force().empty();
+        if (live && cyclic_) return keep("forces that follow an expression, with a loop in the logic");
         if (!inertial_.empty() || wait_processes_ || delayed_edges_ || startup_edges_ ||
             (!use_coro_ && (has_delay_ || !conditional_.empty()))) return keep("delays compiled into the model");
         if (opts_.vpi_objects || opts_.root_access) return keep("VPI or root access");
-        if (has_dpi_ || !embedded_adapters_.empty()) return keep("DPI or embedded C code");
+        // An imported function only changes what the call passes to it. Exported ones let C code call back.
+        if (has_dpi_export_ || !embedded_adapters_.empty()) return keep("exported functions or embedded C code");
         // A system task may store into a variable without listing it. Whatever a process names but doesn't list, it may write.
         std::unordered_map<std::string_view, int> ids;
         for (const auto& s : sigs_) ids.emplace(std::string_view(s->cpp).substr(s->cpp.find('.') + 1), s->id);
@@ -28373,7 +28388,7 @@ protected:
         for (int i : parts_[0].seq) {
             const Item& it = *items_[static_cast<size_t>(i)];
             const std::string code = reached_code(it.code);
-            if (!reaches_objects(code) && direct(it, code).empty()) quiet_seqs_.insert(i);
+            if (!live && !uses(code, "_force_set") && !reaches_objects(code) && direct(it, code).empty()) quiet_seqs_.insert(i);
         }
         std::unordered_map<int, uint64_t> causes; // Of each signal and array
         for (const auto& s : sigs_)
@@ -28397,7 +28412,7 @@ protected:
             if (!reaches_objects(code)) {
                 const auto out = direct(*it, code);
                 const bool clock = it->k == IK::Periodic && drives_clocks(out);
-                touch = out.empty() ? 0 : clock ? 1 : 2;
+                touch = live || uses(code, "_force_set") ? 2 : out.empty() ? 0 : clock ? 1 : 2;
                 for (int w : it->rw.writes) causes[w] |= touch == 1 && out.count(w) ? kClocksMoved : kProcessRan;
                 for (int w : out) direct_causes[w] |= touch == 1 ? kClocksMoved : kProcessRan;
             } else process_causes_ = ~uint64_t{0};
@@ -28451,7 +28466,7 @@ protected:
     void plan_direct_registers(const std::map<int, std::set<int>>& moved, const std::unordered_map<int, const Sig*>& sigs) {
         const PartInfo& P = parts_[0];
         // With processes that suspend, the scheduler commits once all that are ready have run.
-        if (!P.chg_code.empty() || timed_masks_ || coro_has_nba_ || (has_delay_ && !oscillators_.empty()) || !sva_disable_.empty()) return;
+        if (!live_force().empty() || !P.chg_code.empty() || timed_masks_ || coro_has_nba_ || (has_delay_ && !oscillators_.empty()) || !sva_disable_.empty()) return;
         // A process that can move an edge may start others before the commit, and those must see the old values.
         std::set<int> clocks; // What the edges hang on
         for (const auto& [id, s] : sigs)
@@ -28897,6 +28912,11 @@ protected:
             o += "    const auto& _t = vsim_rt::g_touches;\n"
                  "    if (_t.any != _seen_any || _t.running == vsim_rt::TOUCH_ANY) _moved |= " + lit(process_causes_) + ";\n"
                  "    if (_t.clock != _seen_clock || _t.running == vsim_rt::TOUCH_CLOCK) _moved |= " + lit(kClocksMoved) + ";\n";
+        // A force or release can change any signal, and a force that follows an expression may do so at any time.
+        if (any_force_) {
+            const std::string live = live_force();
+            o += "    if (_force_set" + (live.empty() ? "" : " || " + live) + ") {\n      _force_set = false;\n      eval_comb0();\n    } else";
+        }
         o += "    if (_moved || _woken) _settle_after(_moved);\n";
         // Build with this defined to prove that skipped logic would have changed nothing.
         o += "#ifdef VELOSIM_CHECK_SETTLE\n    {\n";
@@ -31103,7 +31123,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         }
         o += apply_live_forces + sense_members() + qual_members();
         if (any_force_) {
-            o += "  void _force_settle() {\n    init_static();\n";
+            o += "  bool _force_set = false; // A force or release waits for the logic to settle\n  void _force_settle() {\n    init_static();\n";
             for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
             o += "  }\n";
         }

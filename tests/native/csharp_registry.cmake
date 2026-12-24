@@ -80,6 +80,7 @@ set(registered_probes
   copyread
   onlychanged
   directregs
+  forceskip
   sharedcopies
   latetarget
   quotient badquotient uniqslots badslot memberread statecheck badcheck
