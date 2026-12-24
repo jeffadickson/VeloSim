@@ -1056,7 +1056,7 @@ protected:
     std::unordered_set<const Sig*> coro_promoted_locals_;
     std::vector<CoroDynScope*> active_dyn_scopes_;
     std::vector<std::string> coro_init_launches_;
-    std::vector<std::pair<const Item*, std::string>> coro_launch_items_; // Each launch with its generated body
+    std::vector<std::pair<Item*, std::string>> coro_launch_items_; // Each launch with its generated body
     std::string coro_helpers_;
     std::unordered_map<Cls*, std::string> coro_cls_helpers_;
     std::vector<CoroTrig> coro_trigs_;
@@ -4330,10 +4330,7 @@ protected:
             const auto add = [&](Node* child) {
                 if (child && (!child->parent || inside(child)) && seen.insert(child).second) pending.push_back(child);
             };
-            for (const auto& value : n->flat_values()) {
-                if (auto* one = std::get_if<Node*>(&value)) add(*one);
-                else if (auto* many = std::get_if<std::vector<Node*>>(&value)) std::ranges::for_each(*many, add);
-            }
+            for (const auto& slot : n->slots()) std::ranges::for_each(slot.links(), add);
         };
         const auto own_target = [&](Node* target) {
             while (target && target != fn && !inside(ref1(target, "Actual_group"))) {
@@ -20548,11 +20545,13 @@ protected:
         return ti;
     }
     void store_str(const TgtInfo& ti, const std::string& se, std::string& o, int in, bool comb) {
+        if (ti.str && !ti.sig->local) note_write(ti.sig->id);
         if (ti.str) { o += ind_s(in) + rd_raw(ti.sig) + " = " + se + ";\n"; return; }
         const std::string w = std::to_string(ti.w);
         emit_store(ti.lv, ti.w <= 64 ? "vsim_rt::sv_pack64(" + se + ", " + w + ")" : "vsim_rt::sv_str_to_wide<" + ty(ti.w) + ">(" + se + ", " + w + ")", false, comb, o, in);
     }
     void store_scan(const TgtInfo& ti, const std::string& so, std::string& o, int in, bool comb) {
+        if (ti.str && !ti.sig->local) note_write(ti.sig->id);
         if (ti.str) { o += ind_s(in) + rd_raw(ti.sig) + " = vsim_rt::sv_so_str(" + so + ");\n"; return; }
         const std::string w = std::to_string(ti.w);
         std::string v = ti.real ? "vsim_rt::sv_so_real(" + so + ")"
@@ -28359,6 +28358,18 @@ protected:
             (!use_coro_ && (has_delay_ || !conditional_.empty()))) return keep("delays compiled into the model");
         if (opts_.vpi_objects || opts_.root_access) return keep("VPI or root access");
         if (has_dpi_ || !embedded_adapters_.empty()) return keep("DPI or embedded C code");
+        // A system task may store into a variable without listing it. Whatever a process names but doesn't list, it may write.
+        std::unordered_map<std::string_view, int> ids;
+        for (const auto& s : sigs_) ids.emplace(std::string_view(s->cpp).substr(s->cpp.find('.') + 1), s->id);
+        for (const auto& a : arrs_) ids.emplace(a->cpp, a->id);
+        const auto list_all = [&](Item& it, const std::string& code) {
+            std::set<int> named;
+            named_storage(code, ids, named);
+            for (int id : named)
+                if (!it.rw.reads.count(id)) it.rw.writes.insert(id);
+        };
+        for (int i : parts_[0].seq) list_all(*items_[static_cast<size_t>(i)], reached_code(items_[static_cast<size_t>(i)]->code));
+        for (const auto& [it, text] : coro_launch_items_) list_all(*it, reached_code(text));
         std::set<int> used, made;
         for (int i : parts_[0].comb) {
             const Item& it = *items_[static_cast<size_t>(i)];
@@ -28789,11 +28800,8 @@ protected:
         const auto uses = [&](const Node* child) {
             return child == variable || (child && child->parent == n && mentions(child, variable, id, depth + 1));
         };
-        for (const auto& value : n->flat_values()) {
-            if (auto* one = std::get_if<Node*>(&value)) {
-                if (uses(*one)) return true;
-            } else if (auto* many = std::get_if<std::vector<Node*>>(&value); many && std::ranges::any_of(*many, uses)) return true;
-        }
+        for (const auto& slot : n->slots())
+            if (std::ranges::any_of(slot.links(), uses)) return true;
         return false;
     }
 
@@ -28941,11 +28949,8 @@ protected:
         const auto simple = [&](const Node* child) {
             return !child || child->parent != n || keeps_loop_simple(child, variable, depth + 1);
         };
-        for (const auto& value : n->flat_values()) {
-            if (auto* one = std::get_if<Node*>(&value)) {
-                if (!simple(*one)) return false;
-            } else if (auto* many = std::get_if<std::vector<Node*>>(&value); many && !std::ranges::all_of(*many, simple)) return false;
-        }
+        for (const auto& slot : n->slots())
+            if (!std::ranges::all_of(slot.links(), simple)) return false;
         return true;
     }
 
@@ -29181,6 +29186,17 @@ protected:
 
     // Port connections and assignments that only rename a signal need no storage and no
     // code: the copy reads the source. Uses the accesses found by the first pass.
+    // Signals and arrays that generated code names, by their C++ names.
+    static void named_storage(const std::string& code, const std::unordered_map<std::string_view, int>& ids, std::set<int>& out) {
+        const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+        for (size_t p = 0; p < code.size();) {
+            if (!word(code[p])) { ++p; continue; }
+            const size_t begin = p;
+            while (p < code.size() && word(code[p])) ++p;
+            if (const auto found = ids.find(std::string_view(code).substr(begin, p - begin)); found != ids.end()) out.insert(found->second);
+        }
+    }
+
     void share_copies() {
         // Outside code can write a copy itself, and coverage counts its toggles.
         if (opts_.four_state || opts_.threads != 1 || cov_active_ || opts_.emit_vpi || opts_.vpi_objects || opts_.root_access ||
@@ -29201,6 +29217,32 @@ protected:
         const auto plain = [](const Sig* s) {
             return !s->local && s->vkind == 0 && !s->forced && !s->mixed_record && !s->string_record && !s->is_scalar_ref && !s->alias_of;
         };
+        // A process may write a variable at once while another one of the same time, or itself, reads it through a port.
+        // The port changes only after both have run, so it keeps a value of its own.
+        std::set<int> written, read;
+        std::unordered_map<std::string_view, int> ids;
+        for (const auto& s : sigs_) ids.emplace(s->cpp, s->id);
+        // Likewise a combinational block that writes the source and reads the copy, whose statements may be items of their own.
+        std::unordered_map<int, std::set<int>> group_reads;
+        std::unordered_map<int, std::vector<const Item*>> block_writers;
+        for (const auto& it : items_) {
+            if (it->k == IK::Cont || it->k == IK::Bind) continue;
+            if (it->k == IK::Comb) {
+                if (it->grp >= 0) group_reads[it->grp].insert(it->rw.reads.begin(), it->rw.reads.end());
+                for (int w : it->rw.writes) block_writers[w].push_back(it.get());
+                continue;
+            }
+            written.insert(it->rw.writes.begin(), it->rw.writes.end());
+            named_storage(reached_code(it->code), ids, read);
+            // The reads of a clocked process also name its clocks, which it doesn't read at another time.
+            if (it->k != IK::Seq) read.insert(it->rw.reads.begin(), it->rw.reads.end());
+        }
+        const auto read_by_writer = [&](int source, int copy) {
+            const auto writers_of = block_writers.find(source);
+            return writers_of != block_writers.end() && std::any_of(writers_of->second.begin(), writers_of->second.end(), [&](const Item* it) {
+                return it->rw.reads.count(copy) || (it->grp >= 0 && group_reads.at(it->grp).count(copy));
+            });
+        };
         for (const auto& it : items_) {
             if ((it->k != IK::Cont && it->k != IK::Bind) || it->prim || it->net >= 0 || it->is_inout_bind) continue;
             if (it->continuous && ref1(it->continuous, "Delay")) continue;
@@ -29210,7 +29252,8 @@ protected:
             if (!copy || !source || !plain(copy) || !plain(source) || copy->w != source->w) continue;
             if (copy->top_port || copy->nba || copy->init || writers[copy->id] != 1) continue;
             source = storage(source);
-            if (source == copy) continue;
+            if (source == copy || read_by_writer(source->id, copy->id) ||
+                ((source->blk_process || source->blk_initial) && written.count(source->id) && read.count(copy->id))) continue;
             copy->copy_of = source;
             copies_.emplace(copy->id, copy);
             it->is_shared_copy = true;

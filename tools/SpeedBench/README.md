@@ -18,8 +18,9 @@ python3 -B tools/SpeedBench/speed.py --root ~/velosim-speed --verilator /path/to
 | `--push` | Also save the results to the `speed-results` branch. The script never pushes anywhere else |
 
 It needs clang-19, cmake, ninja, make, git, Python 3 with PyYAML, the .NET 11 SDK, Verilator 5.050, and for
-`--push` a signed-in `gh`. The waveform check needs `wavediff` from WaveForge, built with GCC 16, as
-`ROOT/tools/wavediff`. Without it, the report says that waveforms were not compared.
+`--push` a signed-in `gh`. The waveform check uses two tools: `wavediff` 0.1.2 from
+[wavetools](https://github.com/hudson-trading/wavetools) as `ROOT/tools/wavediff`, and WaveForge's `wavediff` with its
+`libwf_cpp.so` in `ROOT/tools/waveforge/` (built with GCC 16). The report says so if one is missing.
 
 ## What makes the comparison fair
 
@@ -36,6 +37,8 @@ It needs clang-19, cmake, ninja, make, git, Python 3 with PyYAML, the .NET 11 SD
   cycles. Its speed is not reported.
 - The waveform check uses separate models, after the timed runs. It covers the signals that both simulators record,
   except the numbers of opened files, which each simulator chooses itself.
+- Both waveform tools check every pair, which is a test of WaveForge's as well. The report has each verdict and time. If
+  they disagree, the two waveforms stay in `ROOT/disagreements/DATE/DESIGN` for five nights.
 
 One difference is expected: on `XuanTie-E902`, `sout_flop` starts at 1 in VeloSim and at 0 in Verilator. Its clock is a
 continuous assignment that settles to 1 at time 0. VeloSim takes that as a rising edge and Verilator doesn't.
