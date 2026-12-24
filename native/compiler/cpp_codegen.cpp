@@ -29247,9 +29247,12 @@ static inline int64_t sext64(uint64_t v, unsigned w) { return (w == 0u || w >= 6
 template <unsigned Bits> struct Wide {
   static_assert(Bits > 64, "Wide is for values wider than 64 bits");
   static constexpr unsigned Words = (Bits + 63u) / 64u;
-  static constexpr unsigned VW = ((Words + 3u) / 4u) * 4u;
+  // Blocks of four words pay off from four words on. Below that, reading 32 bytes back right after writing them
+  // one word at a time stalls the processor, so short values have no padding and stay out of the AVX2 code.
+  static constexpr bool Blocks = Words >= 4u;
+  static constexpr unsigned VW = Blocks ? ((Words + 3u) / 4u) * 4u : Words;
   static constexpr uint64_t Top = (Bits % 64u == 0u) ? ~0ULL : ((1ULL << (Bits % 64u)) - 1ULL);
-  alignas(32) uint64_t w[VW] = {};
+  alignas(Blocks ? 32 : 16) uint64_t w[VW] = {};
   void norm() { w[Words - 1] &= Top; }
   static Wide zero() { return Wide(); }
   static Wide ones() { Wide r; for (unsigned i = 0; i < Words; ++i) r.w[i] = ~0ULL; r.norm(); return r; }
@@ -29299,43 +29302,58 @@ template <unsigned Bits> struct Wide {
   }
   friend Wide operator&(const Wide& a, const Wide& b) { Wide r;
 #if defined(__AVX2__)
-    for (unsigned i = 0; i < VW; i += 4) _mm256_store_si256(reinterpret_cast<__m256i*>(r.w + i), _mm256_and_si256(_mm256_load_si256(reinterpret_cast<const __m256i*>(a.w + i)), _mm256_load_si256(reinterpret_cast<const __m256i*>(b.w + i))));
-#else
-    for (unsigned i = 0; i < Words; ++i) r.w[i] = a.w[i] & b.w[i];
+    if constexpr (Blocks) {
+      for (unsigned i = 0; i < VW; i += 4) _mm256_store_si256(reinterpret_cast<__m256i*>(r.w + i), _mm256_and_si256(_mm256_load_si256(reinterpret_cast<const __m256i*>(a.w + i)), _mm256_load_si256(reinterpret_cast<const __m256i*>(b.w + i))));
+    } else
 #endif
+    {
+      for (unsigned i = 0; i < Words; ++i) r.w[i] = a.w[i] & b.w[i];
+    }
     return r; }
   friend Wide operator|(const Wide& a, const Wide& b) { Wide r;
 #if defined(__AVX2__)
-    for (unsigned i = 0; i < VW; i += 4) _mm256_store_si256(reinterpret_cast<__m256i*>(r.w + i), _mm256_or_si256(_mm256_load_si256(reinterpret_cast<const __m256i*>(a.w + i)), _mm256_load_si256(reinterpret_cast<const __m256i*>(b.w + i))));
-#else
-    for (unsigned i = 0; i < Words; ++i) r.w[i] = a.w[i] | b.w[i];
+    if constexpr (Blocks) {
+      for (unsigned i = 0; i < VW; i += 4) _mm256_store_si256(reinterpret_cast<__m256i*>(r.w + i), _mm256_or_si256(_mm256_load_si256(reinterpret_cast<const __m256i*>(a.w + i)), _mm256_load_si256(reinterpret_cast<const __m256i*>(b.w + i))));
+    } else
 #endif
+    {
+      for (unsigned i = 0; i < Words; ++i) r.w[i] = a.w[i] | b.w[i];
+    }
     return r; }
   friend Wide operator^(const Wide& a, const Wide& b) { Wide r;
 #if defined(__AVX2__)
-    for (unsigned i = 0; i < VW; i += 4) _mm256_store_si256(reinterpret_cast<__m256i*>(r.w + i), _mm256_xor_si256(_mm256_load_si256(reinterpret_cast<const __m256i*>(a.w + i)), _mm256_load_si256(reinterpret_cast<const __m256i*>(b.w + i))));
-#else
-    for (unsigned i = 0; i < Words; ++i) r.w[i] = a.w[i] ^ b.w[i];
+    if constexpr (Blocks) {
+      for (unsigned i = 0; i < VW; i += 4) _mm256_store_si256(reinterpret_cast<__m256i*>(r.w + i), _mm256_xor_si256(_mm256_load_si256(reinterpret_cast<const __m256i*>(a.w + i)), _mm256_load_si256(reinterpret_cast<const __m256i*>(b.w + i))));
+    } else
 #endif
+    {
+      for (unsigned i = 0; i < Words; ++i) r.w[i] = a.w[i] ^ b.w[i];
+    }
     return r; }
   friend Wide operator~(const Wide& a) { Wide r; for (unsigned i = 0; i < Words; ++i) r.w[i] = ~a.w[i]; r.norm(); return r; }
   friend bool operator==(const Wide& a, const Wide& b) {
 #if defined(__AVX2__)
-    __m256i acc = _mm256_setzero_si256();
-    for (unsigned i = 0; i < VW; i += 4) acc = _mm256_or_si256(acc, _mm256_xor_si256(_mm256_load_si256(reinterpret_cast<const __m256i*>(a.w + i)), _mm256_load_si256(reinterpret_cast<const __m256i*>(b.w + i))));
-    return _mm256_testz_si256(acc, acc) != 0;
-#else
-    uint64_t d = 0; for (unsigned i = 0; i < Words; ++i) d |= a.w[i] ^ b.w[i]; return d == 0;
+    if constexpr (Blocks) {
+      __m256i acc = _mm256_setzero_si256();
+      for (unsigned i = 0; i < VW; i += 4) acc = _mm256_or_si256(acc, _mm256_xor_si256(_mm256_load_si256(reinterpret_cast<const __m256i*>(a.w + i)), _mm256_load_si256(reinterpret_cast<const __m256i*>(b.w + i))));
+      return _mm256_testz_si256(acc, acc) != 0;
+    } else
 #endif
+    {
+      uint64_t d = 0; for (unsigned i = 0; i < Words; ++i) d |= a.w[i] ^ b.w[i]; return d == 0;
+    }
   }
   bool any() const {
 #if defined(__AVX2__)
-    __m256i acc = _mm256_setzero_si256();
-    for (unsigned i = 0; i < VW; i += 4) acc = _mm256_or_si256(acc, _mm256_load_si256(reinterpret_cast<const __m256i*>(w + i)));
-    return _mm256_testz_si256(acc, acc) == 0;
-#else
-    uint64_t d = 0; for (unsigned i = 0; i < Words; ++i) d |= w[i]; return d != 0;
+    if constexpr (Blocks) {
+      __m256i acc = _mm256_setzero_si256();
+      for (unsigned i = 0; i < VW; i += 4) acc = _mm256_or_si256(acc, _mm256_load_si256(reinterpret_cast<const __m256i*>(w + i)));
+      return _mm256_testz_si256(acc, acc) == 0;
+    } else
 #endif
+    {
+      uint64_t d = 0; for (unsigned i = 0; i < Words; ++i) d |= w[i]; return d != 0;
+    }
   }
   bool all() const { return *this == ones(); }
   unsigned parity() const { uint64_t x = 0; for (unsigned i = 0; i < Words; ++i) x ^= w[i]; return static_cast<unsigned>(std::popcount(x) & 1); }
