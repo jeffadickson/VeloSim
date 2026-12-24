@@ -482,6 +482,77 @@ void test_semaphore_fast_path_and_fifo() {
     assert(sem.keys == 0 && sem.waiters.empty());
 }
 
+void test_wait_storage_is_reused() {
+    RuntimeHarness h;
+    std::vector<int> log;
+    auto ticker = [&](std::shared_ptr<VProc> p, int id) -> VCoro {
+        for (int i = 0; i < 3; ++i) {
+            co_await h.sched.delay(h.now, 5, p);
+            log.push_back(id);
+            co_await h.trig.await_trigger(p);
+        }
+    };
+    auto p1 = VProc::spawn(nullptr, &h.sched);
+    auto p2 = VProc::spawn(nullptr, &h.sched);
+    (void)ticker(p1, 1);
+    (void)ticker(p2, 2);
+    const VCoroSlot* slot = p1->suspended_slot.p;
+    for (int i = 0; i < 3; ++i) {
+        // Equal deadlines wake in the order the processes started waiting.
+        h.now += 5;
+        assert(h.sched.resume_timed(h.now));
+        assert((log == std::vector<int>{1, 2}));
+        log.clear();
+        assert(h.sched.timed.empty() && h.trig.waiting.items.size() == 2);
+        assert(p1->suspended_slot.p == slot);
+        h.trig.fire(h.now);
+        assert(h.trig.waiting.empty());
+        h.settle();
+    }
+    assert(!p1->suspended_slot.lock() && p1->spare_slot.get() == slot);
+    assert(p1.use_count() == 1 && p2.use_count() == 1);
+}
+
+void test_slot_references() {
+    auto p = VProc::spawn(nullptr);
+    VSlotWeakRef weak;
+    {
+        auto slot = VSlotRef::make(nullptr, p);
+        weak = slot;
+        auto copy = weak.lock();
+        assert(copy.get() == slot.get() && slot->strong == 2);
+    }
+    // Still named by a weak reference, so the slot is neither live nor reusable.
+    assert(!weak.lock() && !p->spare_slot && p.use_count() == 1);
+    weak.reset();
+    // The slot holds the last reference to its process.
+    auto last = VSlotRef::make(nullptr, std::move(p));
+    last.reset();
+}
+
+void test_killed_waiters_do_not_fire() {
+    RuntimeHarness h;
+    std::vector<int> log;
+    VEvent ev;
+    auto waiter = [&](std::shared_ptr<VProc> p, int id) -> VCoro {
+        VProcFinishGuard fg{p};
+        co_await ev.await_trigger(p, &h.sched);
+        if (p->state == VProc::KILLED) co_return;
+        log.push_back(id);
+    };
+    std::vector<std::shared_ptr<VProc>> procs;
+    for (int i = 0; i < 4; ++i) {
+        procs.push_back(VProc::spawn(nullptr, &h.sched));
+        (void)waiter(procs.back(), i);
+    }
+    procs[1]->kill_tree();
+    ev.trigger(0, &h.sched);
+    h.settle();
+    assert((log == std::vector<int>{0, 2, 3}));
+    assert(ev.st->waiters.empty());
+    for (const auto& p : procs) assert(p.use_count() == 1);
+}
+
 } // namespace
 
 int main() {
@@ -494,6 +565,9 @@ int main() {
     test_dyn_trigger_poll_kill_and_clear();
     test_vproc_rng_stability();
     test_semaphore_fast_path_and_fifo();
+    test_wait_storage_is_reused();
+    test_slot_references();
+    test_killed_waiters_do_not_fire();
     std::puts("CORO_RUNTIME_TESTS_OK");
     return 0;
 }
