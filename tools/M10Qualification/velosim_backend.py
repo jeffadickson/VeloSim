@@ -171,9 +171,11 @@ def golden_aborts(path):
         return False
 
 
-# These drivers compare against X outside Verilator, which two-state mode cannot
-# hold. They run with the reader's --four-state option, and their status says so.
-FOUR_STATE = frozenset(("t_inside", "t_math_signed5", "t_math_signed5_timing", "t_select_runtime_range"))
+# These drivers compare against X outside Verilator, or divide by zero, and
+# two-state mode cannot hold the result. They run with the reader's --four-state
+# option, and their status says so.
+FOUR_STATE = frozenset(("t_inside", "t_math_div", "t_math_signed5", "t_math_signed5_timing",
+                        "t_select_runtime_range", "t_var_types"))
 
 # Front end errors that say a source is illegal, each with the wording Verilator
 # uses for the same fault. Other front end errors mean "not supported" and can
@@ -1466,6 +1468,17 @@ def install(namespace):
                       "-o", binary], str(out / "native.log"))
             if translate_only:
                 self.translated = native
+                return
+            if cmake and velosim_sc:
+                # The driver asks for a CMake build and looks for its cache in the test's own folder.
+                command = native[1][native[1].index("clang++-19") + 1:native[1].index("upstream_host.cpp")]
+                flags = [word for word in command if not word.startswith("-I")]
+                includes = [Path(word[2:]).resolve() for word in command if word.startswith("-I")]
+                project = velosim_sc.cmake_project([Path("upstream_host.cpp").resolve()], includes, [],
+                                                   [Path(obj).resolve() for obj in dpi_objs], flags)
+                tree = Path(self.obj_dir)
+                (tree / "CMakeCache.txt").unlink(missing_ok=True)
+                self.binary = str(velosim_sc.build_with_cmake(self, project, out, tree))
                 return
             self.step("native", *native)
             self.binary = binary

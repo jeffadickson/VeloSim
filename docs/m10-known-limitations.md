@@ -1562,7 +1562,8 @@ The adapter drops options that only tune, report on or debug Verilator, instead 
 - Not listed, because something else is missing or it is a choice: `t_opt_dead` (the DPI header lacks the imported functions), `t_flag_make_cmake`, `t_embed1` and `t_hier_block_cmake` (they run Verilator's build tools), and `t_opt_slice` and `t_opt_slice_no` (they need SystemC).
 
 ### Drivers that run in four-state mode
-VeloSim runs the driver suite in two-state mode. `FOUR_STATE` in `tools/M10Qualification/velosim_backend.py` names the only four exceptions: `t_inside`, `t_math_signed5`, `t_math_signed5_timing` and `t_select_runtime_range`. Outside Verilator they check for X (for example `0/0` in 11.4.3), which two-state mode reads as 0. The adapter gives the reader `--four-state` for them and writes `"four_state": true` in `velosim.json`.
+VeloSim runs the driver suite in two-state mode. `FOUR_STATE` in `tools/M10Qualification/velosim_backend.py` names the only six exceptions: `t_inside`, `t_math_div`, `t_math_signed5`, `t_math_signed5_timing`, `t_select_runtime_range` and `t_var_types`. Outside Verilator they check for X (for example `0/0` in 11.4.3), which two-state mode reads as 0. The adapter gives the reader `--four-state` for them and writes `"four_state": true` in `velosim.json`.
+- In four-state mode a variable of a two-state type (`bit`, `byte`, `int` and structures or enumerations of them) stores 0 for X and Z (6.3.1). A packed structure with any four-state member keeps them (7.2.1).
 - In four-state mode a comparison or `inside` with a real operand needs constants on both sides. Anything else is refused.
 
 ### Drivers that expect Verilator to refuse legal code
@@ -1576,9 +1577,9 @@ The same file lists 30 more drivers. VeloSim builds and runs the designs of 29, 
 - A design stops at its first failed check. The adapter therefore builds a copy (`past_stops` in the driver's folder) in which each `$stop` prints its line and goes on. The copy must finish and print exactly the lines in `OUTPUTS`.
 - A driver with a golden file must differ from it in exactly the lines in `GOLDENS`, or in exactly the signal changes in `TRACES`.
 - `t_unopt_converge_run_bad` and `t_unopt_converge_initial_run_bad` expect Verilator's iteration limit. They run to the time limit as described for `SELF_WAKING` above, and no longer count as passes.
-- `t_infinite_recursion` contains illegal code: `pre_randomize` must be a void function (18.6.2). It counts only when that is the one message with which VeloSim refuses it (`REFUSALS`). It is a failure for now, because VeloSim also refuses its legal `with {1 == 1;}`.
+- `t_infinite_recursion` contains illegal code: `pre_randomize` must be a void function (18.6.2). It counts only when that is the one message with which VeloSim refuses it (`REFUSALS`).
 - Anything else is a failure. When a listed driver no longer fails, it counts as a pass.
-- Not listed, and still failures: `t_config_rules` (refused rightly, because `m42alt` does not exist, but with that module added VeloSim ignores the `liblist` rules and takes every cell from the last library), `t_sequence_within` (VeloSim reads `disable iff` as Verilator does, so one count is not the standard's), `t_math_div`, `t_var_types` and `t_tri_assigndly_nba` (they need X or Z values), `t_split_var_2_trace` (its waveform differs too), `t_constraint_global_cls_arr` (VeloSim refuses the design) and `t_assert_elab_p` (the text of a message of Verilator's).
+- Not listed, and still failures: `t_sequence_within` (VeloSim reads `disable iff` as Verilator does, so one count is not the standard's), `t_tri_assigndly_nba` (the last nonblocking assignment wins, 10.4.2), `t_split_var_2_trace` (its waveform differs too), `t_constraint_global_cls_arr` (VeloSim refuses the design) and `t_assert_elab_p` (the text of a message of Verilator's).
 
 ### Mixed blocking and nonblocking writes
 In the two-state coroutine and cycle backends a blocking write keeps the bits that are already scheduled for the same variable. The four-state backend still loses the scheduled bits, as do two-state variables reached through a virtual interface.
@@ -1619,7 +1620,6 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - `t_interface_virtual_controlflow` and `t_interface_virtual_sched_act`: `always @(x)` does not run at time 0 without an event (9.4.2). Verilator prints one extra line there.
 - `t_opt_expand_keep_widths`: `$monitor` prints once for a time step (21.2.3); Verilator's golden has the line twice.
 - `t_constraint_global_cls_arr`: a class handle compared with an integer is refused (8.4).
-- `t_math_div.v:109-110`: division by a run-time zero is X, which two-state mode shows as 0.
 - `t_display_p_elab`: outside Verilator it expects `$sformatf(">%p<", Q)` of a queue to be the text `x`, a placeholder that no simulator prints.
 - `t_randsequence_svtests`: outside Verilator it defines one production twice and uses productions `sub_a` and `sub_b` that do not exist. The source is refused.
 - `t_param_type5`: the expected `$typename` text is Verilator's own spelling, not the one in 20.6.1.
@@ -1631,7 +1631,6 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - `t_select_plus.v:65`: IEEE 1800 §11.5.1 partial out-of-bounds write yields `80'h0f` (Verilator produces `80'h0e`).
 - `t_queue_slice.v:131`: IEEE 1800-2023 §7.10.1 defines `int qi[$:5]` as max index `5` = **6** elements (`VsimBoundedQueue<..., 6>`), whereas Verilator truncates to size `5`.
 - `t_multidriven_simple`: reads the output of a combinational process immediately after a blocking write to its input, with no delay in between. IEEE 1800-2023 4.5 lets that process run only once the writer suspends. Verilator passes because it inlines the logic.
-- `t_var_types`: `--x-assign 1` / strict 2-state vs 4-state mode distinction preserved (never silently substituted).
 - `t_tri_struct_packed`: a child driving one struct member through an `inout` port must reach the parent. Verilator records its own failure to do so (its issue 4925) as the expected `$stop`. `VERILATOR_BUG_GOLDENS` in `velosim_backend.py` lists such drivers. They pass only when the design's own checks hold and it finishes.
 - `t_tri_assigndly_nba`: two `always` blocks assign one variable, and Verilator resolves those assignments like the drivers of a net. Under §10.4.2 the last nonblocking update wins.
 - `t_assert_unique_case`: `unique`, `unique0` and `priority` violations are reported once per time step, after the logic settles (12.4.2.1), so its lines come out in a different order than Verilator's.

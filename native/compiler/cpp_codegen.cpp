@@ -10488,6 +10488,16 @@ protected:
             default: return false;
         }
     }
+    // $time, $stime and $realtime in the unit of the current scope.
+    std::string time_value(const std::string& fnm) {
+        if (!compat()) return std::string("0ULL");
+        const std::string ctx = cur_cls_ ? "_g_top->_ctx" : "_ctx";
+        const std::string ticks = "(" + ctx + " ? " + ctx + "->time() : 0ULL)";
+        const std::string scale = std::to_string(scope_ticks_per_unit()) + "ULL";
+        if (fnm == "$realtime")
+            return "std::bit_cast<uint64_t>(static_cast<double>(" + ticks + ") / " + scale + ")";
+        return "vsim_rt::sv_time_units(" + ticks + ", " + scale + ")";
+    }
     // `n` as a C++ double expression (integral operands convert by value, signed-aware).
     std::string gen_real(Node* n) {
         if (!n) return "0.0";
@@ -12907,13 +12917,7 @@ protected:
                         if (fnm == "$inferred_disable") return "0ULL";
                     }
                     if (fnm == "$time" || fnm == "$stime" || fnm == "$realtime") {
-                        if (!compat()) return std::string("0ULL");
-                        const std::string ctx = cur_cls_ ? "_g_top->_ctx" : "_ctx";
-                        const std::string ticks = "(" + ctx + " ? " + ctx + "->time() : 0ULL)";
-                        const std::string scale = std::to_string(scope_ticks_per_unit()) + "ULL";
-                        if (fnm == "$realtime")
-                            return "std::bit_cast<uint64_t>(static_cast<double>(" + ticks + ") / " + scale + ")";
-                        return "vsim_rt::sv_time_units(" + ticks + ", " + scale + ")";
+                        return time_value(fnm);
                     }
                     if (fnm == "$onehot" || fnm == "$onehot0" || fnm == "$countones" || fnm == "$isunknown" || fnm == "$clog2" || fnm == "$bits" ||
                         fnm == "$past" || fnm == "$rose" || fnm == "$fell" || fnm == "$stable" || fnm == "$changed") {

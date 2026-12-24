@@ -203,7 +203,16 @@ private:
         if (w == W) return c;
         return "(" + c + ").template ext<" + std::to_string(W) + ">(" + BL(S) + ")";
     }
-    std::string initv(const Sig* s) const { return LT(s->w) + (s->is_2state ? "::zero()" : "::allx()"); }
+    // Two-state storage never holds X or Z, whatever is stored in it.
+    static bool two_state4(const Sig* s) {
+        return s->is_2state || (s->node && packed_2state(ref1(s->node, "Typespec")));
+    }
+    static bool two_state4(const Arr* a) { return packed_2state(a->ets); }
+    static bool two_state4(const Fn* f) { return f->ret && two_state4(f->ret); }
+    template <class T> static std::string stored4(const T* target, const std::string& val) {
+        return two_state4(target) ? "vsim_rt::lv_two_state(" + val + ")" : val;
+    }
+    static std::string initv(const Sig* s) { return LT(s->w) + (two_state4(s) ? "::zero()" : "::allx()"); }
 
     std::string const_expr4(const ConstVal& cv, uint32_t W, bool S) {
         if (cv.fill) {
@@ -438,7 +447,7 @@ private:
                     if (!args[i]) return reject_value4(n,sw,"missing function argument");
                     SW a = self(args[i]);
                     uint32_t W = std::max(a.w, f->params[i]->w);
-                    call += fit4(gen4(args[i], W, a.s), W, false, f->params[i]->w);
+                    call += stored4(f->params[i], fit4(gen4(args[i], W, a.s), W, false, f->params[i]->w));
                 }
                 return call + ")";
             }
@@ -461,6 +470,8 @@ private:
                     const SW a = self(args[0]);
                     return gen4(args[0], a.w, a.s);
                 }
+                if ((n->name() == "$time" || n->name() == "$stime") && args.empty())
+                    return LT(sw.w) + "::from({" + time_value(n->name()) + "}, {0ULL})";
                 if (n->name() == "$isunknown" && args.size() == 1) {
                     const SW a = self(args[0]);
                     return "vsim_rt::lv_bit1((" + gen4(args[0], a.w, a.s) + ").has_unknown(), 0)";
@@ -808,7 +819,8 @@ private:
             if (nba && !s->local) s->nba = true;
             const bool shadow = nba && !s->local;
             const std::string tgt = shadow ? s->shadow : s->cpp;
-            std::string body = lv.slice ? tgt + " = " + tgt + ".put_idx(" + lv.lo + ", " + val + ");" : tgt + " = " + val + ";";
+            const std::string v = stored4(s, val);
+            std::string body = lv.slice ? tgt + " = " + tgt + ".put_idx(" + lv.lo + ", " + v + ");" : tgt + " = " + v + ";";
             if (!s->local && s->nba && !nba && !comb) body += " " + s->shadow + " = " + s->cpp + ";";
             o += I + body + "\n";
             return;
@@ -821,9 +833,10 @@ private:
             const auto base = "(" + std::to_string(a->lo) + "LL)";
             o += I + "{ const vsim_rt::Idx " + i + " = " + lv.idx + "; const uint64_t " + k + " = static_cast<uint64_t>(" + i + ".v) - static_cast<uint64_t>(" + base + ");\n";
             o += I + "  if (!" + i + ".x && " + i + ".v >= " + base + " && " + k + " < " + std::to_string(a->depth) + ") {\n";
+            const std::string v = stored4(a, val);
             const std::string elem = a->cpp + "[static_cast<size_t>(" + k + ")]";
-            if (lv.slice) o += I + "    const " + LT(a->ew) + " " + nv + " = " + elem + ".put_idx(" + lv.lo + ", " + val + ");\n";
-            else o += I + "    const " + LT(a->ew) + " " + nv + " = " + val + ";\n";
+            if (lv.slice) o += I + "    const " + LT(a->ew) + " " + nv + " = " + elem + ".put_idx(" + lv.lo + ", " + v + ");\n";
+            else o += I + "    const " + LT(a->ew) + " " + nv + " = " + v + ";\n";
             if (nba) o += I + "    q_" + a->cpp + ".push_back({static_cast<uint32_t>(" + k + "), " + nv + "});\n";
             else o += I + "    " + elem + " = " + nv + ";\n";
             o += I + "  }\n" + I + "}\n";
@@ -1322,7 +1335,7 @@ private:
             c += (f->is_task ? type + " " : "const " + type + "& ") + f->params[i]->cpp;
         }
         c += ") {\n";
-        if (!f->is_task) c += "    " + LT(f->rw) + " _ret = " + LT(f->rw) + "::allx();\n";
+        if (!f->is_task) c += "    " + LT(f->rw) + " _ret = " + LT(f->rw) + (two_state4(f) ? "::zero();\n" : "::allx();\n");
         for (Sig* l : f->locals) c += "    " + LT(l->w) + " " + l->cpp + " = " + initv(l) + ";\n";
         c += body;
         if (!f->is_task) c += "    return _ret;\n";
@@ -1765,9 +1778,7 @@ private:
         }
         if (opts_.autoflush) o += "    vsim_rt::sv_autoflush_flag() = true;\n";
         for (auto& a : arrs_) {
-            const bool two = false;
-            (void)two;
-            o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", " + LT(a->ew) + "::allx());\n";
+            o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", " + LT(a->ew) + (two_state4(a.get()) ? "::zero());\n" : "::allx());\n");
         }
         // Nets carry their drivers' values before the first initial block runs.
         o += "    try {\n    init_var_values();\n    settle();\n";
