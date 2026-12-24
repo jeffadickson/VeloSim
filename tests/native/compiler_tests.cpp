@@ -8150,7 +8150,7 @@ static void wave261_regressions() {
         if (tgt) r->set_ref("Actual_group", tgt);
         return r;
     };
-    auto make_case_design = [&](UhdmDatabase& db, bool sfull, bool spar, bool u0, int qual) {
+    auto make_case_design = [&](UhdmDatabase& db, bool sfull, bool spar, bool u0, int qual, bool overlap = false) {
         auto [des, top] = make_design(db, "t");
         auto* sel = db.create(UhdmObjectType::LogicVar); sel->parent = top; sel->set_string("VpiName", "sel"); sel->set_int("VpiSize", 2);
         auto* out = db.create(UhdmObjectType::LogicVar); out->parent = top; out->set_string("VpiName", "out"); out->set_int("VpiSize", 4);
@@ -8175,6 +8175,11 @@ static void wave261_regressions() {
         asg->set_ref("Lhs", make_ref(db, asg, "out", out)); asg->set_ref("Rhs", make_const(db, asg, 5, 4));
         ci->set_ref("Stmt", asg);
         cs->add_list_ref("Case_items", ci);
+        if (overlap) {
+            auto* again = db.create(UhdmObjectType::CaseItem); again->parent = cs;
+            again->add_list_ref("VpiExprs", make_const(db, again, 1, 2));
+            cs->add_list_ref("Case_items", again);
+        }
         ini->set_ref("Stmt", cs);
         top->add_list_ref("Process", ini);
         return des;
@@ -8192,11 +8197,19 @@ static void wave261_regressions() {
     // W261-2: unique0 case emits multi-match check but omits none-match violation.
     section([&] {
         UhdmDatabase db;
-        make_case_design(db, false, false, true, 1);
+        make_case_design(db, false, false, true, 1, true);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "qualifierCaseMultiViolation") &&
               !contains(r.header_source, "qualifierCaseNoneViolation"),
               "W261-2: unique0 case checks multi-match without none-match error");
+    });
+    // W261-2b: a check that no selector value can fail is proven and removed.
+    section([&] {
+        UhdmDatabase db;
+        make_case_design(db, false, false, true, 1);
+        auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
+        CHECK(r.ok() && r.stats.proven_cases == 1 && !contains(r.header_source, "qualifierCase"),
+              "W261-2b: disjoint unique0 case keeps no runtime check");
     });
     // W261-3: stop_fail=false passes false and omits _record_task(true, true).
     section([&] {
