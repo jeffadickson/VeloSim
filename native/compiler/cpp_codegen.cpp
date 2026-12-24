@@ -14032,6 +14032,19 @@ protected:
         for (const char* child : {"VpiIndex", "Left_range", "Right_range", "Base_expr", "Width_expr", "Prefix"})
             note_force_sources(ref1(rhs, child), depth + 1);
     }
+    // The value a force stores into an integral target. A real rounds to the nearest
+    // integer, ties away from zero, as in any assignment (IEEE 1800 6.12.2).
+    std::string force_value(Node* rhs, uint32_t w) {
+        if (is_real_expr(rhs)) {
+            if (w > 64) return ty(w) + "::from_double(" + gen_real(rhs) + ")";
+            const std::string v = "vsim_rt::sv_real_to_u64(" + gen_real(rhs) + ")";
+            return w < 64 ? and_mask(v, w) : v;
+        }
+        const SW rs = self(rhs);
+        const uint32_t W = std::max(rs.w, w);
+        return fit(gen(rhs, W, rs.s), W, rs.s, w);
+    }
+
     bool feeds_live_force(const LV& lv) const {
         if (lv.concat) return std::any_of(lv.parts.begin(), lv.parts.end(), [&](const LV& p) { return feeds_live_force(p); });
         return (lv.sig && !lv.sig->local && force_sources_.contains(lv.sig->id)) || (lv.arr && force_sources_.contains(lv.arr->id));
@@ -19043,10 +19056,9 @@ protected:
                         o += I + "  }\n" + I + "}\n";
                         return;
                     }
-                    SW rs = self(rhs);
-                    const uint32_t W = std::max(rs.w, lv.w);
+                    const bool real_target = !lv.concat && !lv.slice && lv.sig && lv.sig->vkind == 1;
                     in_force_ = true;
-                    emit_store(lv, fit(gen(rhs, W, rs.s), W, rs.s, lv.w), false, false, o, in);
+                    emit_store(lv, real_target ? real_store_expr(lv.sig->is_shortreal, gen_real(rhs)) : force_value(rhs, lv.w), false, false, o, in);
                     in_force_ = false;
                 }
                 bool settle_needed = false;
@@ -27922,9 +27934,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     const auto tid = std::to_string(target);
                     for (const auto& [eid, fe] : emap) {
                         cur_scope_ = fe.rscope;
-                        SW rs = self(fe.rhs);
-                        const uint32_t W = std::max(fe.target->w, rs.w);
-                        const std::string val = fit(gen(fe.rhs, W, rs.s), W, false, fe.target->w);
+                        const std::string val = force_value(fe.rhs, fe.target->w);
                         live_exprs_code += "    if (_force_from" + tid + " == " + std::to_string(eid) + ") { fv" + tid +
                              " = " + val + "; " + fe.target->cpp + " = static_cast<" +
                              stype(fe.target->w) + ">(fv" + tid + "); }\n";
@@ -27934,9 +27944,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     cur_scope_ = fse.rscope;
                     const auto tid = std::to_string(fse.target->id);
                     const auto es = std::to_string(eid);
-                    SW rs = self(fse.rhs);
-                    const uint32_t W = std::max(fse.w, rs.w);
-                    const std::string val = fit(gen(fse.rhs, W, rs.s), W, false, fse.w);
+                    const std::string val = force_value(fse.rhs, fse.w);
                     const std::string sm = "((" + lit(maskv(fse.w)) + " << (" + fse.lo + ")) & " + lit(maskv(fse.target->w)) + ")";
                     live_exprs_code += "    if (_sfact_" + es + ") { const uint64_t _fm = " + sm +
                          "; const uint64_t _sv = (static_cast<uint64_t>(" + val + ") << (" + fse.lo + ")) & _fm; fv" + tid +
