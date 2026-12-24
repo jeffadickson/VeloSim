@@ -6,7 +6,7 @@ set(registered_probes
   startupedge
   vectorbounds
   typedkeys
-  staticlocals
+  staticlocals calleffects
   returnstorage
   looplifetime
   arrayinitcall
