@@ -519,3 +519,30 @@ template <class T, size_t N, bool Whole> struct NbaCopy {
             a->nba_realign = by.initial;
         }
     }
+
+    // ---- Order of the model's members ----
+    // Repeated instances run the same statements on different signals. With the signals of one kind side by
+    // side, in the order of evaluation, Clang turns such statements into vector instructions, and the settled
+    // logic walks through memory in one direction.
+    std::vector<Sig*> members_in_order() const {
+        std::unordered_map<int, Sig*> by_id;
+        for (const auto& s : sigs_) by_id[s->id] = s.get();
+        std::map<std::pair<std::string, uint32_t>, size_t> kinds; // Name without its number, and width
+        std::vector<std::vector<Sig*>> groups;
+        std::unordered_set<const Sig*> placed;
+        for (const PartInfo& part : parts_)
+            for (int i : part.comb)
+                for (int id : items_[static_cast<size_t>(i)]->rw.writes) {
+                    const auto s = by_id.find(id);
+                    if (s == by_id.end() || s->second->vkind != 0 || !placed.insert(s->second).second) continue;
+                    const std::string& name = s->second->cpp;
+                    const auto [kind, fresh] = kinds.emplace(std::pair(name.substr(name.find('_') + 1), s->second->w), groups.size());
+                    if (fresh) groups.emplace_back();
+                    groups[kind->second].push_back(s->second);
+                }
+        std::vector<Sig*> order;
+        for (const auto& group : groups) order.insert(order.end(), group.begin(), group.end());
+        for (const auto& s : sigs_)
+            if (!placed.contains(s.get())) order.push_back(s.get());
+        return order;
+    }

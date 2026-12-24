@@ -15283,6 +15283,11 @@ protected:
                 if (!offset) ++a->nba_moving;
                 a->nba_writes += loop_turns_;
                 if (store_in_loop(lv, val, o, in)) return;
+                if (offset && !lv.slice && a->ew <= 64 && !cur_cls_ && !opts_.savable) {
+                    const std::string at = affine_text(*offset);
+                    o += I + "q_" + a->cpp + ".put(" + at + ", " + val + ");\n" + I + "q_" + a->cpp + ".wrote(" + at + ", " + at + ");\n";
+                    return;
+                }
             }
             // Invalid fixed-array coordinates suppress only the storage update.
             // Evaluate calls and increments even when no element is selected.
@@ -30547,9 +30552,9 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         for (auto& pi : parts_)
             for (Sig* s : pi.nba_sigs)
                 if (!s->top_port) in_struct.insert(s);
-        for (auto& s : sigs_) {
-            if (s->local || s->copy_of || in_struct.count(s.get()) || s->top_port) continue;
-            if (s->mixed_record) o += "  " + sig_cpp_type(s.get()) + " " + s->cpp + "{};\n";
+        for (Sig* s : members_in_order()) {
+            if (s->local || s->copy_of || in_struct.count(s) || s->top_port) continue;
+            if (s->mixed_record) o += "  " + sig_cpp_type(s) + " " + s->cpp + "{};\n";
             else if (s->vkind == 6) o += "  " + vif_struct_name(s->vif_def) + " " + s->cpp + ";\n";
             else if (s->vkind == 5) o += "  vsim_rt::VEvent " + s->cpp + ";\n";
             else if (s->vkind == 3 && s->cls) o += "  std::shared_ptr<" + s->cls->cpp + "> " + s->cpp + ";\n";
