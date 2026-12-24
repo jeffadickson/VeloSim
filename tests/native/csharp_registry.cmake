@@ -42,7 +42,7 @@ set(registered_probes
   queuebounds badqueuebounds shiftlimit badshiftlimit objectpins badobjectpins previous
   badprevious contractclass badcontractclass widecycle largecycle reductions badfold
   dispatch baddispatch family childcycle structvalue distguard badgate
-  disttables badtable tailseq publicflat equalchoice badchoice queuegrowth
+  disttables badtable tailseq publicflat vpiobjects rootaccess savedmodel timeprint equalchoice badchoice queuegrowth
   ragged rowstate rowsize rowrecursion livestate baddefault missingqueue
   forevernested mixedforeach badtypednew externdefault typednew pkgextern unitimports
   wordkey externfactory externtype externmethod inheritedtype methodexit methodfork
@@ -68,7 +68,7 @@ set(registered_probes
   badelementorder tuples shapes words wordbudget wordcast retained
   badretained columns protected stream each rows soft
   graphstate methods bits pure badpure externals resetx
-  generalsched arraydelay finishstep firstevent dottedcalls functask arraylocals untimedmailbox recordhandle modportexport
+  generalsched arraydelay finishstep firstevent dottedcalls functask arraylocals untimedmailbox recordhandle modportexport disablegenerate
   latetarget
   quotient badquotient uniqslots badslot memberread statecheck badcheck
   wildstate badwild wildsweep binary64 badrealkey empty forwarded

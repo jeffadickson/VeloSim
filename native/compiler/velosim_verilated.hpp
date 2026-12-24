@@ -4,6 +4,7 @@
 // Self-contained C++20; works with Clang, GCC and MSVC. Do not edit: emitted by velosim_cc.
 #pragma once
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <bit>
 #include <charconv>
@@ -13,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cctype>
+#include <cinttypes>
 #include <cstring>
 #include <cerrno>
 #include <deque>
@@ -25,10 +27,14 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <numeric>
 #include <random>
+#include <sstream>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -182,14 +188,27 @@ using IData = uint32_t;
 using QData = uint64_t;
 using WData = uint32_t;
 using EData = uint32_t;
+using vluint8_t = uint8_t;
+using vluint16_t = uint16_t;
+using vluint32_t = uint32_t;
+using vluint64_t = uint64_t;
 #endif
 
 // ---------------------------------------------------------------------------------------------------------------
 // Verilated context
 // ---------------------------------------------------------------------------------------------------------------
+class VerilatedScope;
+class VerilatedScopeNameMap;
 class VerilatedContext {
 public:
-    VerilatedContext() = default;
+    VerilatedContext() { newest_here() = this; newest().store(this, std::memory_order_release); }
+    ~VerilatedContext() {
+        if (newest_here() == this) newest_here() = nullptr;
+        VerilatedContext* self = this;
+        newest().compare_exchange_strong(self, nullptr);
+    }
+    static VerilatedContext*& newest_here() { thread_local VerilatedContext* c = nullptr; return c; }
+    static std::atomic<VerilatedContext*>& newest() { static std::atomic<VerilatedContext*> c{nullptr}; return c; }
     VerilatedContext(const VerilatedContext&) = delete;
     VerilatedContext& operator=(const VerilatedContext&) = delete;
     void commandArgs(int argc, const char* const* argv) {
@@ -383,6 +402,12 @@ public:
         std::fflush(stdout);
     }
     void fatalOnError(bool) {}
+    // Whether a VPI call that fails ends the simulation (velosim_vpi_objects.hpp). Off, the application has to check.
+    void fatalOnVpiError(bool enabled) { fatal_vpi_ = enabled; }
+    bool fatalOnVpiError() const { return fatal_vpi_; }
+    void scopesDump() const;
+    const VerilatedScope* scopeFind(const char* name) const;
+    const VerilatedScopeNameMap* scopeNameMap();
     void errorLimit(int) {}
     void assertOn(bool enabled) { assertions_ = enabled; }
     bool assertOn() const { return assertions_; }
@@ -406,6 +431,7 @@ private:
     std::string dump_path_ = "dump.vcd";
     bool error_ = false;
     bool halt_cast_ = false;
+    bool fatal_vpi_ = true;
     bool assertions_ = true;
     uint64_t assert_kill_seq_ = 0;
     int errors_ = 0;
@@ -418,27 +444,40 @@ private:
 
 struct Verilated {
     static VerilatedContext* defaultContextp() { static VerilatedContext ctx; return &ctx; }
-    static void commandArgs(int argc, const char* const* argv) { defaultContextp()->commandArgs(argc, argv); }
-    static void commandArgs(int argc, char** argv) { defaultContextp()->commandArgs(argc, argv); }
-    static bool gotFinish() { return defaultContextp()->gotFinish(); }
-    static void gotFinish(bool v) { defaultContextp()->gotFinish(v); }
-    static bool gotError() { return defaultContextp()->gotError(); }
-    static void gotError(bool v) { defaultContextp()->gotError(v); }
-    static bool assertOn() { return defaultContextp()->assertOn(); }
-    static void assertOn(bool flag) { defaultContextp()->assertOn(flag); }
-    static void assertKill() { defaultContextp()->assertKill(); }
-    static uint64_t assertKillSeq() { return defaultContextp()->assertKillSeq(); }
-    static void assertControl(int64_t type) { defaultContextp()->assertControl(type); }
-    static void traceEverOn(bool v) { defaultContextp()->traceEverOn(v); }
-    static void randReset(int mode) { defaultContextp()->randReset(mode); }
-    static int randReset() { return defaultContextp()->randReset(); }
-    static void randSeed(int seed) { defaultContextp()->randSeed(seed); }
-    static int randSeed() { return defaultContextp()->randSeed(); }
+    // A model or call that names no context uses the one that this thread, or else the program, created last.
+    static VerilatedContext* threadContextp() {
+        if (auto* c = VerilatedContext::newest_here()) return c;
+        if (auto* c = VerilatedContext::newest().load(std::memory_order_acquire)) return c;
+        return defaultContextp();
+    }
+    static void commandArgs(int argc, const char* const* argv) { threadContextp()->commandArgs(argc, argv); }
+    static void commandArgs(int argc, char** argv) { threadContextp()->commandArgs(argc, argv); }
+    static bool gotFinish() { return threadContextp()->gotFinish(); }
+    static void gotFinish(bool v) { threadContextp()->gotFinish(v); }
+    static bool gotError() { return threadContextp()->gotError(); }
+    static void gotError(bool v) { threadContextp()->gotError(v); }
+    static bool assertOn() { return threadContextp()->assertOn(); }
+    static void assertOn(bool flag) { threadContextp()->assertOn(flag); }
+    static void assertKill() { threadContextp()->assertKill(); }
+    static uint64_t assertKillSeq() { return threadContextp()->assertKillSeq(); }
+    static void assertControl(int64_t type) { threadContextp()->assertControl(type); }
+    static void traceEverOn(bool v) { threadContextp()->traceEverOn(v); }
+    static void randReset(int mode) { threadContextp()->randReset(mode); }
+    static int randReset() { return threadContextp()->randReset(); }
+    static void randSeed(int seed) { threadContextp()->randSeed(seed); }
+    static int randSeed() { return threadContextp()->randSeed(); }
     static void debug(int) {}
     static void mkdir(const char*) {}
     static void runFlushCallbacks() {}
     static void runExitCallbacks() {}
+    static void fatalOnVpiError(bool v) { threadContextp()->fatalOnVpiError(v); }
+    static bool fatalOnVpiError() { return threadContextp()->fatalOnVpiError(); }
+    static uint64_t time() { return threadContextp()->time(); }
     static void scopesDump(); // Lists the DPI scopes on stdout.
+    // Verilator's view of the model. Defined with the VPI objects, which hold its description.
+    static const VerilatedScope* dpiScope();
+    static const VerilatedScope* scopeFind(const char* name);
+    static const VerilatedScopeNameMap* scopeNameMap();
     static void internalsDump() { scopesDump(); }
 };
 
@@ -454,6 +493,67 @@ struct ArrDesc { std::string name, full; int32_t scope = 0; void* base = nullptr
 struct View { void* ptr = nullptr; uint32_t width = 1; bool sgn = false; void* b_ptr = nullptr; bool dirty_w = false; };
 // Set when a host write lands on a signal the model does not already track as an input; the model re-runs its combinational logic.
 inline bool g_dirty = true;
+
+// The value the design itself stored: forced bits come from `base`, the others from the visible value.
+template <class T, class M> T host_unforced(const T& shown, const M& forced, const T& base) {
+    if constexpr (requires { shown.w; }) {
+        T r = shown;
+        for (size_t i = 0; i < std::size(r.w); ++i) r.w[i] = (shown.w[i] & ~forced.w[i]) | (base.w[i] & forced.w[i]);
+        return r;
+    } else return static_cast<T>((static_cast<uint64_t>(shown) & ~static_cast<uint64_t>(forced)) | (static_cast<uint64_t>(base) & static_cast<uint64_t>(forced)));
+}
+// `shown` was just assigned continuously. If the assignment gave the same value as before, what the host wrote stays.
+template <class T> void host_hold(T& shown, const T& before, std::optional<T>& driven) {
+    if (driven && *driven == shown) shown = before;
+    else driven = shown;
+}
+// The host drove a new value into an input that the design forces: remember it and keep showing the forced one.
+template <class T, class M> void host_drive(T& shown, const M& forced, const M& value, T& base) {
+    if constexpr (requires { shown.w; }) {
+        for (size_t i = 0; i < std::size(shown.w); ++i) host_drive(shown.w[i], forced.w[i], value.w[i], base.w[i]);
+    } else {
+        const uint64_t x = shown, m = forced, v = value;
+        if (!((x ^ v) & m)) return;
+        base = static_cast<T>(x);
+        shown = static_cast<T>((x & ~m) | (v & m));
+    }
+}
+// Applies force controls that the host wrote. `on` holds the enables applied last time. Returns 1 if the visible value
+// or the set of forced bits changed, plus 2 if bits were released.
+template <class T, class M> unsigned host_force(T& shown, M& forced, M& value, T& base, const T& enable, const T& wanted, T& on) {
+    if constexpr (requires { shown.w; }) {
+        unsigned r = 0;
+        for (size_t i = 0; i < std::size(shown.w); ++i) r |= host_force(shown.w[i], forced.w[i], value.w[i], base.w[i], enable.w[i], wanted.w[i], on.w[i]);
+        return r;
+    } else {
+        const uint64_t en = enable, was = on, x = shown, fresh = en & ~was, released = was & ~en;
+        if (!en && !was) return 0;
+        const uint64_t b = (static_cast<uint64_t>(base) & ~fresh) | (x & fresh);
+        const uint64_t next = (((x & ~released) | (b & released)) & ~en) | (static_cast<uint64_t>(wanted) & en);
+        base = static_cast<T>(b);
+        shown = static_cast<T>(next);
+        forced = static_cast<M>((static_cast<uint64_t>(forced) & ~released) | en);
+        value = static_cast<M>((static_cast<uint64_t>(value) & ~en) | (static_cast<uint64_t>(wanted) & en));
+        on = static_cast<T>(en);
+        return (next != x || fresh || released ? 1u : 0u) | (released ? 2u : 0u);
+    }
+}
+// A C++ integer can be wider than the input it is stored in.
+template <class T> void host_input(const T& value, uint64_t mask, const char* name) {
+    if (!(static_cast<uint64_t>(value) & ~mask)) return;
+    std::fflush(stdout);
+    std::fprintf(stderr, "%%Error: unknown:0: Testbench C set input '%s' to value that overflows what the signal's width can fit\nAborting...\n", name);
+    std::fflush(stderr);
+    std::exit(1);
+}
+// Nested subscripts, each from the lowest index of its dimension, over an array stored as one row.
+template <class T, size_t N, size_t... Rest> struct HostArray {
+    T* data;
+    decltype(auto) operator[](size_t i) const {
+        if constexpr (sizeof...(Rest) == 0) return (data[i]);
+        else return HostArray<T, Rest...>{data + i * (Rest * ...)};
+    }
+};
 
 inline uint32_t nwords(uint32_t w) { return (w + 63u) >> 6; }
 inline uint64_t mask64(uint32_t w) { return w >= 64u ? ~0ULL : ((1ULL << w) - 1ULL); }
@@ -667,21 +767,26 @@ struct SvDesignTime { int unit = -9, prec = -12; };
 inline SvDesignTime& sv_design_time() { static SvDesignTime d; return d; }
 struct SvTimeFmt { int tick_exp = -12; bool set = false; int units = 0; int prec = 0; std::string suffix; int minw = 20; };
 inline SvTimeFmt& sv_timefmt() { static SvTimeFmt t; return t; }
-inline std::string sv_fmt_time(uint64_t now, int width) {
-    auto& T = sv_timefmt();
-    // The model may own a context distinct from the default context.
-    const int shift = -T.units + T.prec + T.tick_exp;
-    uint64_t v = now;
-    if (shift < 0) { for (int i = 0; i < -shift; ++i) v /= 10; } else { for (int i = 0; i < shift; ++i) v *= 10; }
-    uint64_t fp = 1; for (int i = 0; i < T.prec; ++i) fp *= 10;
-    auto dec = [](uint64_t x) { std::string s; if (!x) s = "0"; while (x) { s.insert(s.begin(), static_cast<char>('0' + static_cast<int>(x % 10))); x /= 10; } return s; };
-    std::string r = dec(v / fp);
-    if (T.prec) { std::string f = dec(v % fp); r += "." + std::string(static_cast<size_t>(T.prec) - f.size(), '0') + f; }
+inline std::string sv_time_field(std::string r, int width) {
+    const auto& T = sv_timefmt();
     r += T.suffix;
     const int mw = width >= 0 ? width : T.minw;
     if (static_cast<int>(r.size()) < mw) r.insert(0, static_cast<size_t>(mw) - r.size(), ' ');
     return r;
 }
+// Formats a decimal number of ticks. Text has no size limit, and a scaled time can need more than 64 bits.
+inline std::string sv_fmt_time(std::string ticks, int width) {
+    const auto& T = sv_timefmt();
+    // The model may own a context distinct from the default context.
+    const int shift = -T.units + T.prec + T.tick_exp;
+    if (shift < 0) ticks.resize(ticks.size() - std::min(ticks.size(), static_cast<size_t>(-shift)));
+    else if (ticks != "0") ticks.append(static_cast<size_t>(shift), '0');
+    const size_t prec = static_cast<size_t>(std::max(T.prec, 0));
+    if (ticks.size() <= prec) ticks.insert(0, prec + 1 - ticks.size(), '0');
+    if (prec) ticks.insert(ticks.size() - prec, 1, '.');
+    return sv_time_field(std::move(ticks), width);
+}
+inline std::string sv_fmt_time(uint64_t ticks, int width) { return sv_fmt_time(std::to_string(ticks), width); }
 // %f / %e / %g with optional field width and precision (`%6.3f`, `%.2e`, `%10g`), C printf semantics.
 inline std::string fmt_real(double dv, char sp, int width, int prec) {
     if (std::isnan(dv) || std::isinf(dv)) {
@@ -697,6 +802,22 @@ inline std::string fmt_real(double dv, char sp, int width, int prec) {
     char buf[512];
     std::snprintf(buf, sizeof buf, spec.c_str(), dv);
     return buf;
+}
+// %t with a real argument, which keeps its fraction when $timeformat shows one. `scale` is the number of ticks per unit.
+inline std::string fmt_real_time(double units, uint64_t scale, bool minw, int width) {
+    if (!std::isfinite(units)) return fmt_real(units, 'f', width, 0);
+    const auto& T = sv_timefmt();
+    const int exponent = T.tick_exp - T.units;
+    // Powers of ten are combined first, so that the value is rounded only once.
+    const double ticks = static_cast<double>(scale);
+    const double shown = !T.set ? std::round(units * ticks) : exponent < 0 ? units * ticks / std::pow(10.0, -exponent) : units * (ticks * std::pow(10.0, exponent));
+    char buf[512];
+    std::snprintf(buf, sizeof buf, "%.*f", T.set ? std::clamp(T.prec, 0, 100) : 0, shown);
+    if (T.set) return sv_time_field(buf, minw ? 0 : (width > 0 ? width : -1));
+    std::string r = buf;
+    const size_t columns = minw ? 0 : static_cast<size_t>(width > 0 ? width : 20);
+    if (r.size() < columns) r.insert(0, columns - r.size(), ' ');
+    return r;
 }
 // X/Z values use the owning buffer for both planes. The first half is
 // the data plane and the second half is the unknown mask. Indexing the
@@ -838,6 +959,11 @@ inline std::string sequence_pattern(const std::string& value, uint32_t) {
 }
 // Recurse on actual container storage, preserving empty and singleton
 // boundaries. The generator supplies the packed width of integral leaves.
+// The operand of %f, %e or %g. An integral one is converted, as in an assignment to a real variable.
+inline double fmt_real_operand(const FmtArg& a) {
+    if (a.real_value || (a.k != FmtArg::U && a.k != FmtArg::W)) return std::bit_cast<double>(a.u);
+    return std::strtod(fmt_digits(a, 'd', true, 0).c_str(), nullptr);
+}
 template<class T>
 std::string sequence_pattern(const T& value, uint32_t width) {
     if constexpr (requires { value.begin(); }) {
@@ -983,8 +1109,15 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
                     break;
                 }
                 case 't': {
+                    if (a.real_value) { out += fmt_real_time(std::bit_cast<double>(a.u), scale, minw, width); break; }
                     const uint64_t ticks = a.k == FmtArg::S ? now : a.low_word() * scale;
-                    if (sv_timefmt().set) out += sv_fmt_time(ticks, minw ? 0 : (width > 0 ? width : -1));
+                    const int field = minw ? 0 : (width > 0 ? width : -1);
+                    if (a.k != FmtArg::S && scale && ticks / scale != a.low_word()) {
+                        // Past 64 bits. A scale is a power of ten, so scaling appends zeros.
+                        std::string digits = std::to_string(a.low_word());
+                        for (uint64_t s = scale; s >= 10; s /= 10) digits += '0';
+                        out += sv_timefmt().set ? sv_fmt_time(std::move(digits), field) : digits;
+                    } else if (sv_timefmt().set) out += sv_fmt_time(ticks, field);
                     else out += fmt_digits(FmtArg::u64(ticks, 64, false), 'd', minw, width);
                     break;
                 }
@@ -993,7 +1126,7 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
                     append_string_field(out, a, minw && width == 0, width, left);
                     break;
                 case 'f': case 'g': case 'e': {
-                    out += fmt_real(std::bit_cast<double>(a.u), sp, width, prec);
+                    out += fmt_real(fmt_real_operand(a), sp, width, prec);
                     break;
                 }
                 default: out += "%"; out += f[c]; break;
@@ -1990,7 +2123,14 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, [[maybe_unu
             if (sp == 't') {
                 // Like a numeric conversion, %t consumes its own argument.
                 // Only an explicit time format needs conversion into ticks.
-                if (a.k==FmtArg::S || a.k==FmtArg::R || a.real_value) {
+                if (a.real_value) {
+                    uint64_t ticks = scale ? scale : 1;
+                    if (!sv_timefmt().set) ticks = 1; // as for an integral argument below
+                    else if (!scale) for (int unit = sv_design_time().prec; unit < sv_design_time().unit; ++unit) ticks *= 10;
+                    out += fmt_real_time(std::bit_cast<double>(a.u), ticks, zpad, minw);
+                    continue;
+                }
+                if (a.k==FmtArg::S || a.k==FmtArg::R) {
                     std::fputs("VSIM_UNSUPPORTED string formatting %t requires an integral value\n", stderr);
                     std::exit(1);
                 }
@@ -2022,7 +2162,7 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, [[maybe_unu
                 else if (minw > 0) { std::string dg = fmt_digits(a, sp == 'x' ? 'h' : sp, true, 0); if (static_cast<int>(dg.size()) < minw) dg.insert(0, static_cast<size_t>(minw) - dg.size(), '0'); out += dg; }
                 else out += fmt_digits(a, sp == 'x' ? 'h' : sp, zpad && minw == 0, 0);
             } else if (sp == 'f' || sp == 'g' || sp == 'e') {
-                out += fmt_real(std::bit_cast<double>(a.u), sp, minw, prec);
+                out += fmt_real(fmt_real_operand(a), sp, minw, prec);
             } else {
                 out += std::format("{}", a.u);
             }
@@ -2397,7 +2537,7 @@ struct Runtime {
     void attach(VerilatedContext* c, std::function<void()> ev, const void* who, const char* prod) {
         keep_exports();
         if (owner && owner != who) detach(owner);
-        ctx = c ? c : Verilated::defaultContextp();
+        ctx = c ? c : Verilated::threadContextp();
         eval_fn = std::move(ev);
         owner = who;
         product = prod ? prod : "VeloSim";
@@ -3913,6 +4053,9 @@ inline bool sv_udp_match_2state(uint8_t bit, char sym) {
 // ---------------------------------------------------------------------------------------------------------------
 // VPI C API
 // ---------------------------------------------------------------------------------------------------------------
+#ifdef VELOSIM_VPI_OBJECTS
+#include "velosim_vpi_objects.hpp"
+#else
 extern "C" {
 
 inline VS_VPI_EXPORT vpiHandle vpi_handle_by_name(PLI_BYTE8* name, vpiHandle scope) {
@@ -4290,10 +4433,13 @@ inline VS_VPI_EXPORT PLI_INT32 vpi_get_vlog_info(p_vpi_vlog_info info) {
     info->argc = rt.ctx ? rt.ctx->argc() : 0; info->argv = rt.ctx ? rt.ctx->argv() : nullptr;
     return 1;
 }
+} // extern "C"
+#endif // VELOSIM_VPI_OBJECTS
 
 // ---------------------------------------------------------------------------------------------------------------
 // Fast direct C ABI: no handles, no strings, no allocation. Signal ids are stable for the model's lifetime.
 // ---------------------------------------------------------------------------------------------------------------
+extern "C" {
 inline VS_VPI_EXPORT uint32_t velosim_fast_abi_version(void) { return 1u; }
 inline VS_VPI_EXPORT uint32_t velosim_fast_signal_count(void) { return static_cast<uint32_t>(vsim_rt::Runtime::instance().sigs.size()); }
 inline VS_VPI_EXPORT int32_t velosim_fast_find(const char* name) {
@@ -4401,6 +4547,7 @@ struct DpiScope {
     int32_t timeunit = -12;
     int32_t timeprec = -12;
     std::unordered_map<void*, void*> user_data;
+    DpiScope* shown = nullptr;     // On a canonical entry: the same instance under the host's name for the model.
 
     DpiScope& owner() { return canonical ? *canonical : *this; }
 };
@@ -4411,6 +4558,11 @@ struct DpiRuntime {
     static const char*& caller_file_slot() { thread_local const char* f = nullptr; return f; }
     static int& caller_line_slot() { thread_local int l = 0; return l; }
     static void keep_exports();
+    static const char*& calling_scope_slot() { thread_local const char* s = nullptr; return s; }
+    static void call_site(const char* file, int line, const char* scope) {
+        call_site(file, line);
+        calling_scope_slot() = scope;
+    }
     static void call_site(const char* file, int line) {
         pending_file_slot() = file;
         pending_line_slot() = line;
@@ -4454,16 +4606,37 @@ struct DpiRuntime {
     void link_alias(const char* alias, const char* name) {
         if (DpiScope* a = find_scope(alias)) a->canonical = find_scope(name);
     }
-    // Selects the exporting instance for a call from C. An export that exists once needs no scope.
+    // `path` names an instance below the model, which the host called `model`.
+    void name_scope(const char* model, const char* path, const char* known, const char* canonical) {
+        const std::string name = model && *model ? std::string(model) + "." + path : path;
+        DpiScope* from = find_scope(known);
+        if (!from || find_scope(name.c_str())) return;
+        register_scope(name.c_str(), from->model, from->timeunit, from->timeprec);
+        link_alias(name.c_str(), canonical);
+        if (DpiScope* c = find_scope(canonical)) c->shown = find_scope(name.c_str());
+    }
+    [[noreturn]] static void scope_missing(const char* cname) {
+        std::fflush(stdout);
+        std::fprintf(stderr, "%%Error: unknown:0: Testbench C called '%s' but scope wasn't set, perhaps due to dpi import call without 'context', or missing svSetScope. See IEEE 1800-2023 35.5.3.\nAborting...\n", cname);
+        std::fflush(stderr);
+        std::exit(1);
+    }
+    // True while C code runs that was imported without `context`; it must not ask for its scope.
+    static bool& no_context_slot() { thread_local bool b = false; return b; }
+    static void context_needed() {
+        if (!no_context_slot()) return;
+        std::fflush(stdout);
+        std::fputs("%Warning: DPI C Function called by Verilog DPI import with missing 'context' keyword.\n", stderr);
+    }
+    // Selects the exporting instance for a call from C.
     template <size_t N>
     static size_t export_index(DpiScope* scope, const char* cname, const char* const (&owners)[N]) {
         if (scope)
             for (size_t i = 0; i < N; ++i)
                 if (scope->owner().name == owners[i]) return i;
+        if (!scope) scope_missing(cname);
         std::fflush(stdout);
-        if (!scope) {
-            std::fprintf(stderr, "%%Error: unknown:0: Testbench C called '%s' but no scope is set; declare the DPI import 'context' or call svSetScope\nAborting...\n", cname);
-        } else {
+        {
             const char* shown = scope->name.c_str();
             if (std::strncmp(shown, "top.", 4) == 0) shown += 4;
             std::fprintf(stderr, "%%Error: unknown:0: Testbench C called '%s' but this DPI export function exists only in other scopes, not scope '%s'\nAborting...\n", cname, shown);
@@ -4480,16 +4653,20 @@ struct SvScopeGuard {
     DpiScope* prev_scope = nullptr;
     const char* prev_file = nullptr;
     int prev_line = 0;
+    bool prev_no_context = DpiRuntime::no_context_slot();
+    // `sc` is null for an import without `context`: its C code has no scope (35.5.3).
     explicit SvScopeGuard(DpiScope* sc)
         : prev_scope(DpiRuntime::active_scope_slot()),
           prev_file(DpiRuntime::caller_file_slot()),
           prev_line(DpiRuntime::caller_line_slot()) {
-        if (sc) DpiRuntime::active_scope_slot() = sc;
+        DpiRuntime::active_scope_slot() = sc;
+        DpiRuntime::no_context_slot() = !sc;
         DpiRuntime::caller_file_slot() = DpiRuntime::pending_file_slot();
         DpiRuntime::caller_line_slot() = DpiRuntime::pending_line_slot();
     }
     ~SvScopeGuard() {
         DpiRuntime::active_scope_slot() = prev_scope;
+        DpiRuntime::no_context_slot() = prev_no_context;
         DpiRuntime::caller_file_slot() = prev_file;
         DpiRuntime::caller_line_slot() = prev_line;
     }
@@ -4497,6 +4674,136 @@ struct SvScopeGuard {
 
 } // namespace vsim_rt
 
+#ifdef VELOSIM_VPI_OBJECTS
+// The scope of the import that is running, as svGetScope() gives it.
+inline const VerilatedScope* Verilated::dpiScope() {
+    vsim_rt::DpiRuntime::context_needed();
+    auto* scope = vsim_rt::DpiRuntime::active_scope_slot();
+    return scope ? scopeFind((scope->owner().shown ? scope->owner().shown : scope)->name.c_str()) : nullptr;
+}
+#endif
+// ---- saved models (generated with EmitOptions::savable) ----
+namespace vsim_rt {
+[[noreturn]] inline void save_failed(const std::string& file, const char* what) {
+    std::fflush(stdout);
+    std::fprintf(stderr, "%%Error: %s:0: %s%s\nAborting...\n", file.c_str(), what, file.c_str());
+    std::fflush(stderr);
+    std::exit(1);
+}
+// Moves the values of a model in one direction. Types without a rule here do not compile.
+template <class Raw, bool Saving> struct Archive {
+    Raw& raw;
+    template <class T> void value(T& v) {
+        using U = std::remove_cv_t<T>;
+        static_assert(!std::is_pointer_v<U>, "a pointer cannot be saved");
+        if constexpr (std::is_trivially_copyable_v<U>) raw(&v, sizeof v);
+        else if constexpr (requires { v.has_value(); v.reset(); }) {
+            bool some = v.has_value();
+            value(some);
+            if constexpr (!Saving) { if (some) v.emplace(); else v.reset(); }
+            if (some) value(*v);
+        } else if constexpr (requires { typename U::mapped_type; }) {
+            if constexpr (requires { v.fallback; }) value(v.fallback);
+            uint64_t n = v.size();
+            value(n);
+            if constexpr (Saving) {
+                for (auto& [key, item] : v) { auto k = key; value(k); value(item); }
+            } else {
+                v.clear();
+                for (; n; --n) {
+                    typename U::key_type key{};
+                    typename U::mapped_type item{};
+                    value(key);
+                    value(item);
+                    v.emplace(std::move(key), std::move(item));
+                }
+            }
+        } else if constexpr (requires { v.resize(size_t{}); v.begin(); }) {
+            uint64_t n = v.size();
+            value(n);
+            if constexpr (!Saving) v.resize(static_cast<size_t>(n));
+            if constexpr (std::is_same_v<U, std::string>) { if (n) raw(v.data(), v.size()); }
+            else for (auto& item : v) value(item);
+        } else if constexpr (requires { std::tuple_size<U>::value; v.begin(); }) {
+            for (auto& item : v) value(item);
+        } else static_assert(!sizeof(U), "this member's type cannot be saved");
+    }
+};
+// The generator behind $random and $urandom.
+inline std::string rng_text() { std::ostringstream o; o << sv_rng(); return o.str(); }
+inline void rng_text(const std::string& s) { std::istringstream i(s); i >> sv_rng(); }
+
+class SaveFile {
+protected:
+    std::FILE* file_ = nullptr;
+    std::string name_;
+    static constexpr char head[] = "velosim-save-1\n", tail[] = "velosim-save-end\n";
+    void open(const char* name, const char* mode) { close(); name_ = name; file_ = std::fopen(name, mode); }
+    SaveFile() = default;
+    ~SaveFile() { close(); }
+public:
+    SaveFile(const SaveFile&) = delete;
+    SaveFile& operator=(const SaveFile&) = delete;
+    bool isOpen() const { return file_; }
+    const std::string& filename() const { return name_; }
+    void flush() { if (file_) std::fflush(file_); }
+    void close() {
+        if (file_ && std::fclose(file_) != 0) save_failed(name_, "Can't write save-restore file: ");
+        file_ = nullptr;
+    }
+};
+} // namespace vsim_rt
+
+class VerilatedSave : public vsim_rt::SaveFile {
+public:
+    void open(const char* name) { SaveFile::open(name, "wb"); }
+    void open(const std::string& name) { open(name.c_str()); }
+    void operator()(const void* p, size_t n) {
+        if (!file_ || std::fwrite(p, 1, n, file_) != n) vsim_rt::save_failed(name_, "Can't write save-restore file: ");
+    }
+    template <class Model> VerilatedSave& operator<<(Model& model) {
+        vsim_rt::Archive<VerilatedSave, true> a{*this};
+        (*this)(head, sizeof head);
+        uint64_t key = Model::_archive_key, time = model.contextp()->time();
+        bool finish = model.contextp()->gotFinish(), error = model.contextp()->gotError();
+        std::string rng = vsim_rt::rng_text();
+        a.value(key); a.value(time); a.value(finish); a.value(error); a.value(rng);
+        model._archive(a);
+        (*this)(tail, sizeof tail);
+        return *this;
+    }
+};
+class VerilatedRestore : public vsim_rt::SaveFile {
+    void check(const char* text, size_t n, const char* what) {
+        std::string got(n, '\0');
+        if (!file_ || std::fread(got.data(), 1, n, file_) != n || std::memcmp(got.data(), text, n)) vsim_rt::save_failed(name_, what);
+    }
+public:
+    void open(const char* name) { SaveFile::open(name, "rb"); }
+    void open(const std::string& name) { open(name.c_str()); }
+    void operator()(void* p, size_t n) {
+        if (!file_ || std::fread(p, 1, n, file_) != n) vsim_rt::save_failed(name_, "Can't deserialize; file is too short: ");
+    }
+    template <class Model> VerilatedRestore& operator>>(Model& model) {
+        vsim_rt::Archive<VerilatedRestore, false> a{*this};
+        check(head, sizeof head, "Can't deserialize; file has wrong header signature, or file not found: ");
+        uint64_t key = 0, time = 0;
+        bool finish = false, error = false;
+        std::string rng;
+        a.value(key);
+        if (key != Model::_archive_key) vsim_rt::save_failed(name_, "Can't deserialize save-restore file as was made from different model: ");
+        a.value(time); a.value(finish); a.value(error); a.value(rng);
+        model._archive(a);
+        check(tail, sizeof tail, "Can't deserialize; file has wrong end-of-file signature: ");
+        model.contextp()->time(time);
+        model.contextp()->gotFinish(finish);
+        model.contextp()->gotError(error);
+        vsim_rt::rng_text(rng);
+        return *this;
+    }
+};
+
+inline void VerilatedContext::scopesDump() const { Verilated::scopesDump(); }
 inline void Verilated::scopesDump() {
     std::printf("DPI scopes:\n");
     for (const auto& sc : vsim_rt::DpiRuntime::instance().scopes) std::printf("  %s\n", sc.name.c_str());
@@ -4507,6 +4814,7 @@ extern "C" {
 inline VS_VPI_EXPORT const char* svDpiVersion(void) { return "1800-2005"; }
 
 inline VS_VPI_EXPORT svScope svGetScope(void) {
+    vsim_rt::DpiRuntime::context_needed();
     return static_cast<svScope>(vsim_rt::DpiRuntime::active_scope_slot());
 }
 
@@ -4519,7 +4827,8 @@ inline VS_VPI_EXPORT svScope svSetScope(const svScope scope) {
 
 inline VS_VPI_EXPORT const char* svGetNameFromScope(const svScope scope) {
     if (!vsim_rt::DpiRuntime::instance().is_valid(scope)) return nullptr;
-    return static_cast<const vsim_rt::DpiScope*>(scope)->name.c_str();
+    auto* sc = static_cast<vsim_rt::DpiScope*>(scope);
+    return (sc->owner().shown ? sc->owner().shown : sc)->name.c_str();
 }
 
 inline VS_VPI_EXPORT svScope svGetScopeFromName(const char* scopeName) {
@@ -4540,6 +4849,7 @@ inline VS_VPI_EXPORT void* svGetUserData(const svScope scope, void* userKey) {
 }
 
 inline VS_VPI_EXPORT int svGetCallerInfo(const char** fileName, int* lineNumber) {
+    vsim_rt::DpiRuntime::context_needed();
     const char* f = vsim_rt::DpiRuntime::caller_file_slot();
     int l = vsim_rt::DpiRuntime::caller_line_slot();
     if (!f) return 0;
@@ -5283,12 +5593,14 @@ inline void vsim_rt::DpiRuntime::keep_exports() {
 
 inline void vsim_rt::Runtime::keep_exports() {
     static const void* const keep[] = {
+#ifndef VELOSIM_VPI_OBJECTS
         reinterpret_cast<const void*>(&vpi_handle_by_name), reinterpret_cast<const void*>(&vpi_handle_by_index), reinterpret_cast<const void*>(&vpi_handle),
         reinterpret_cast<const void*>(&vpi_iterate), reinterpret_cast<const void*>(&vpi_scan), reinterpret_cast<const void*>(&vpi_free_object),
         reinterpret_cast<const void*>(&vpi_compare_objects), reinterpret_cast<const void*>(&vpi_get), reinterpret_cast<const void*>(&vpi_get_str),
         reinterpret_cast<const void*>(&vpi_get_value), reinterpret_cast<const void*>(&vpi_put_value), reinterpret_cast<const void*>(&vpi_get_time),
         reinterpret_cast<const void*>(&vpi_register_cb), reinterpret_cast<const void*>(&vpi_remove_cb), reinterpret_cast<const void*>(&vpi_chk_error),
         reinterpret_cast<const void*>(&vpi_control), reinterpret_cast<const void*>(&vpi_printf), reinterpret_cast<const void*>(&vpi_get_vlog_info),
+#endif
         reinterpret_cast<const void*>(&velosim_fast_abi_version), reinterpret_cast<const void*>(&velosim_fast_signal_count),
         reinterpret_cast<const void*>(&velosim_fast_find), reinterpret_cast<const void*>(&velosim_fast_info), reinterpret_cast<const void*>(&velosim_fast_read_u64),
         reinterpret_cast<const void*>(&velosim_fast_write_u64), reinterpret_cast<const void*>(&velosim_fast_read_batch_u32),
@@ -5299,6 +5611,7 @@ inline void vsim_rt::Runtime::keep_exports() {
     (void)sink;
 }
 
+#ifndef VELOSIM_VPI_OBJECTS
 // ---------------------------------------------------------------------------------------------------------------
 // VerilatedVpi: callback dispatch used by Verilator-style simulation loops
 // ---------------------------------------------------------------------------------------------------------------
@@ -5391,6 +5704,7 @@ private:
         rt.cbs.swap(keep);
     }
 };
+#endif // VELOSIM_VPI_OBJECTS
 
 // ---------------------------------------------------------------------------------------------------------------
 // VCD tracing (VerilatedVcdC / VerilatedFstC are the same writer; FST output is written as VCD)
