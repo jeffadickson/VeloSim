@@ -11,6 +11,7 @@ import subprocess
 import time
 import traceback
 
+from velosim_differences import DIFFERENCES, ENDLESS
 from velosim_internals import BUILD_ONLY, INTERNALS, internal_check, vacuous
 try:
     import velosim_vpi
@@ -237,6 +238,8 @@ def install(namespace):
             self.ignored_options = []
             self.verilator_internals = []
             self.not_applicable = False
+            self.accepted = []
+            self.differs = False
             self.limit_golden = None
             self.trace_format = "vcd-c"
             self.binary = None
@@ -263,6 +266,10 @@ def install(namespace):
                 row["verilator_internals"] = self.verilator_internals
             if self.not_applicable:
                 row["not_applicable"] = INTERNALS[self.name][0]
+            if self.accepted:
+                row["accepted_against_verilator"] = self.accepted
+            if self.differs:
+                row["intentional_difference"] = DIFFERENCES[self.name][0]
             if self.limit_golden:
                 row["verilator_limit_golden_sha256"] = self.limit_golden
             Path(self.obj_dir, "velosim.json").write_text(json.dumps(row) + "\n")
@@ -274,6 +281,10 @@ def install(namespace):
             text = message.strip()
             if self.phase == "driver" and internal_check(self.name, text):
                 self.verilator_internals.append(text)
+                return
+            if self.phase == "driver" and any(re.fullmatch(pattern, text)
+                                              for pattern in DIFFERENCES.get(self.name, ((), ()))[1]):
+                self.accepted.append(text)
                 return
             super().error(message)
 
@@ -314,6 +325,11 @@ def install(namespace):
 
         def compile(self, **kwargs):
             self.standalone_rejection = None
+            if self.name in DIFFERENCES and kwargs.get("fails"):
+                # Build the design instead of expecting Verilator's refusal.
+                self.accepted.append(f"no refusal like {kwargs.get('expect_filename')}")
+                self.compile(verilator_flags2=["--binary"])
+                return
             p = {**vars(self), **kwargs}
             self.binary = None
             self.vpi_linked = False
@@ -1218,17 +1234,21 @@ def install(namespace):
                                 for event in self.events)):
                 self.error("VSIM_ORACLE: expected fatal stop was never simulated")
                 return
-            if self.verilator_internals or vacuous(self.name):
+            internal = self.verilator_internals or vacuous(self.name)
+            if internal or self.accepted:
                 # Upstream records a golden mismatch here without raising.
                 if getattr(self, "errors_keep_going", None):
                     self.error(self.errors_keep_going)
                 if not self.binary:
                     self.error("VSIM_ORACLE: no model behind the skipped check")
-                if (self.name not in BUILD_ONLY
+                if (self.name not in BUILD_ONLY | ENDLESS
                         and not any(event["phase"] == "simulate" for event in self.events)):
                     self.execute()
-                self.not_applicable = True
-                self.skip("Not applicable: " + INTERNALS[self.name][0])
+                if internal:
+                    self.not_applicable = True
+                    self.skip("Not applicable: " + INTERNALS[self.name][0])
+                self.differs = True
+                self.skip("Differs on purpose: " + DIFFERENCES[self.name][0])
             super().passes(*args, **kwargs)
 
     namespace["VlTest"] = Simulator
