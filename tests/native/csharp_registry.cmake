@@ -79,6 +79,9 @@ set(registered_probes
   portrace
   copyread
   onlychanged
+  buspieces
+  splitblocks
+  splitkeeps
   directregs outlinedregs
   forceskip
   quietclock
