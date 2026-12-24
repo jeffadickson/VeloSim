@@ -40,6 +40,10 @@ not compiled again.
 It needs Clang. With another compiler, or if a part can't be compiled, `velosim_build` says so and runs the original
 command. Models with VPI access to their objects and SystemC models are still compiled as one file by the adapter.
 
+Two things differ from the original command. The constructor of a very large model isn't optimized, because it runs once.
+And two internal LLVM settings limit work that takes long on large generated functions. Each one is tried out once per
+compiler and left out if the compiler doesn't know it.
+
 ## Measurements
 
 2026-12-24, 4 processors in the cloud, Clang 19 with `-O3 -fvectorize -fslp-vectorize`, from source to program, in
@@ -51,6 +55,13 @@ seconds. Verilator 5.050 ran `make -j4`. Timings there vary by about 20%.
 | VeeR EH1 | 57 | 23 | 25 |
 | PicoRV32 | 11 | 3.3 | 9.8 |
 | FFT-stream | 10 | 2.8 | 8.4 |
+| VeeR EH2 | not measured | 130 | 65 |
+
+One function of VeeR EH2 takes 80 of the 130 seconds. It fills a 4,192-bit vector piece by piece with `put_u64`, which
+copies the whole vector each time.
+
+Native Windows with Clang 23, on a PC that was busy with other work, C++ compile only: PicoRV32 23 s as one file and 8 s
+divided, XuanTie E902 64 s and 29 s.
 
 The first build with new C++ options also compiles the runtime, which takes about 10 seconds more on 4 processors.
 
