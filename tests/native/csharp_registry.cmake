@@ -81,7 +81,7 @@ set(registered_probes
   typebase functionbounds functioncycle scopeset seeded badseed process
   forkstate detached badfork proctimed procfinal bitlimit coupled
   sequence ordered unsigned frontfix backfix impure stop quiescent
-  forcerelease sliceforce settlereads covergroups nestedprops disablecurrent disableearly
+  forcerelease sliceforce settlereads covergroups covergroupforms crossbins classcovergroups moduleclasses nestedprops disablecurrent disableearly
   changeblocks badforce procassign badprocstmt namedfork_sync baddisable
   alias_live priorityb badargs coro_fork_disable coro_4state_reject
   realargs killedwait
