@@ -375,16 +375,16 @@ public sealed class UhdmDatabase
     public IReadOnlyList<UhdmNode> GetFactory(UhdmObjectType type) =>
         factories.TryGetValue((uint)type, out var list) ? list : [];
 
-    public static UhdmDatabase Load(string path, int maxUnpackedBytes = CapnpPackedStream.DefaultMaxUnpackedBytes,
-        long traversalLimitWords = CapnpMessageReader.DefaultTraversalLimitWords, int nestingLimit = CapnpMessageReader.DefaultNestingLimit)
+    public static UhdmDatabase Load(string path, long? maxUnpackedBytes = null,
+        long? traversalLimitWords = null, int nestingLimit = CapnpMessageReader.DefaultNestingLimit)
     {
         if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("UHDM file path required.", nameof(path));
         byte[] packed = File.ReadAllBytes(path);
         return Load(packed, maxUnpackedBytes, traversalLimitWords, nestingLimit);
     }
 
-    public static UhdmDatabase Load(ReadOnlySpan<byte> packedBytes, int maxUnpackedBytes = CapnpPackedStream.DefaultMaxUnpackedBytes,
-        long traversalLimitWords = CapnpMessageReader.DefaultTraversalLimitWords, int nestingLimit = CapnpMessageReader.DefaultNestingLimit)
+    public static UhdmDatabase Load(ReadOnlySpan<byte> packedBytes, long? maxUnpackedBytes = null,
+        long? traversalLimitWords = null, int nestingLimit = CapnpMessageReader.DefaultNestingLimit)
     {
         var reader = CapnpMessageReader.FromPacked(packedBytes, maxUnpackedBytes, traversalLimitWords, nestingLimit);
         var root = reader.GetRootStruct();
