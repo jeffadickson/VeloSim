@@ -102,7 +102,7 @@
     // is read. This only decides. The final pass then generates the driver in place of the reference,
     // see rd(), and folded_in() checks that nothing else mentions the wire.
     void fold_wires() {
-        if (!opts_.fold_wires || !opts_.inline_processes || opts_.four_state || vpi() || opts_.root_access || opts_.savable || cov_active_ ||
+        if (!opts_.fold_wires || !opts_.inline_processes || opts_.four_state || registry() || opts_.root_access || opts_.savable || cov_active_ ||
             any_force_ || opts_.x_initial_mode || opts_.x_assign_mode)
             return;
         constexpr size_t max_value = 4096; // Larger values gain nothing and make long lines.
@@ -113,7 +113,7 @@
         std::unordered_map<std::string_view, int> ids; // also of the copies that share the wire's storage
         for (const auto& s : sigs_) {
             if (s->local || s->copy_of || s->top_port || s->nba || s->forced || s->vkind || s->mixed_record ||
-                s->string_record || s->parr || s->alias_of || s->static_prop || s->is_static_formal || s->is_scalar_ref ||
+                s->string_record || s->parr || s->alias_of || host_writes(s.get()) || s->static_prop || s->is_static_formal || s->is_scalar_ref ||
                 s->init || s->w > 64 || s->cpp.empty() || !std::all_of(s->cpp.begin(), s->cpp.end(), ident_char) ||
                 (fold_keep_ && fold_keep_->contains(s->cpp)))
                 continue;

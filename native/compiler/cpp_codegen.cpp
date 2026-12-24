@@ -29771,17 +29771,20 @@ protected:
     // Removes logic whose results nothing reads, such as the text for a waveform viewer that many cores compute.
     // What prints, stops, draws a random number or has another effect stays, with all that it depends on.
     void drop_unread() {
-        // Waveforms, outside code and coverage can read any signal, and assertions are generated later.
-        if (!compat() || opts_.keep_unread || opts_.four_state || opts_.emit_trace || cov_active_ || opts_.emit_vpi || opts_.vpi_objects || opts_.root_access ||
+        // Waveforms, code that reads by name and coverage can read any signal, and assertions are generated later.
+        if (!compat() || opts_.keep_unread || opts_.four_state || opts_.emit_trace || cov_active_ || opts_.emit_vpi || opts_.root_access ||
             has_dpi_export_ || !classes_.empty() || !used_vif_defs_.empty() || !embedded_adapters_.empty() || !opts_.systemc_name.empty() ||
             !sva_items_.empty() || !proc_sva_items_.empty() || !clocking_blocks_.empty() || any_force_) return;
         std::unordered_map<std::string_view, int> ids;
         std::set<int> outside;
         for (const auto& s : sigs_) {
             ids.emplace(s->cpp, s->id);
-            if (s->top_port || s->vkind != 0 || s->alias_of || s->is_scalar_ref) outside.insert(s->id);
+            if (s->top_port || s->vkind != 0 || s->alias_of || s->is_scalar_ref || host_writes(s.get())) outside.insert(s->id);
         }
-        for (const auto& a : arrs_) ids.emplace(a->cpp, a->id);
+        for (const auto& a : arrs_) {
+            ids.emplace(a->cpp, a->id);
+            if (host_writes(a.get())) outside.insert(a->id);
+        }
         std::unordered_map<int, std::vector<size_t>> writers;
         std::vector<char> live(items_.size(), 0);
         std::vector<size_t> open;

@@ -193,7 +193,7 @@
     }
 
     std::optional<CountedLoop> counted_loop(Node* s) {
-        if (opts_.four_state || opts_.emit_trace || opts_.emit_vpi || opts_.vpi_objects || opts_.root_access ||
+        if (opts_.four_state || opts_.emit_trace || opts_.emit_vpi || opts_.root_access ||
             cov_active_ || cur_cls_ || !has_attr(s, "vfe.unnamed_block.1")) return std::nullopt;
         const auto starts = lst(s, "VpiForInitStmts"), steps = lst(s, "VpiForIncStmts");
         Node* test = ref1(s, "VpiCondition");
@@ -211,7 +211,7 @@
         // Another loop or a task can share a static variable. This one belongs to the loop.
         const Sig* i = loop.index;
         if (!i || i->w != 32 || !i->sgn || i->vkind != 0 || i->nba || i->forced || i->top_port || i->is_scalar_ref ||
-            i->copy_of || i->alias_of || loop_indices_.contains(i)) return std::nullopt;
+            i->copy_of || i->alias_of || host_writes(i) || loop_indices_.contains(i)) return std::nullopt;
         const auto first = constant(ref1(starts[0], "Rhs"));
         const auto sides = lst(test, "Operands");
         if (!first || sides.size() != 2 || !is_index(sides[0])) return std::nullopt;
