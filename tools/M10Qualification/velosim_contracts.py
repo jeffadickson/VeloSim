@@ -941,6 +941,12 @@ class VpiRequests(unittest.TestCase):
             path = Path(tmp) / "a.vlt"
             path.write_text('`verilator_config // note\npublic_flat_rw -module "t" -var "a*" @(posedge t.clk)\npublic_module -module "sub"\n')
             self.assertEqual(velosim_vpi.control_rules(path), ["rule\tflat_rw\tt\ta*", "rule\tmodule\tsub\t"])
+            path.write_text('`verilator_config\nsformat -task "show" -var "text"\n')
+            formats = []
+            self.assertEqual((velosim_vpi.control_rules(path, formats), formats), ([], ["show.text"]))
+            self.assertEqual(self.request("--exe --vpi " + str(path)).frontend, ["--format-argument", "show.text"])
+            with self.assertRaises(velosim_vpi.Refused):
+                velosim_vpi.control_rules(path)
             path.write_text('`verilator_config\nlint_off -rule WIDTH\n')
             with self.assertRaises(velosim_vpi.Refused):
                 velosim_vpi.control_rules(path)

@@ -26,6 +26,19 @@
 #define VS_VPI_HOST 0
 #endif
 
+// A driver that saves its model names the file. "+save_time=<t>" stops there; "+save_restore=1" starts from the file.
+#ifdef VS_SAVE_FILE
+#include <cstdlib>
+#include <string>
+static std::string plus_argument(int argc, char** argv, const std::string& name) {
+    for (int i = 1; i < argc; ++i)
+        if (std::string(argv[i]).rfind(name, 0) == 0) return argv[i] + name.size();
+    return {};
+}
+static unsigned long long save_time = 0;
+static bool save_restore = false;
+#endif
+
 #if VS_VPI_HOST
 #include <algorithm>
 // The application's registration routines. A driver may have none.
@@ -136,9 +149,18 @@ int exercise(Model& model, VerilatedContext& context) {
             context.time(next);
         }
     } else {
-        model.eval();
-        trace_dump();
-        context.timeInc(10 * VS_MULT);
+#ifdef VS_SAVE_FILE
+        if (save_restore) {
+            VerilatedRestore file;
+            file.open(VS_SAVE_FILE);
+            file >> model;
+        } else
+#endif
+        {
+            model.eval();
+            trace_dump();
+            context.timeInc(10 * VS_MULT);
+        }
     }
     while (!VS_TIMING_LOOP && !context.gotFinish() && context.time() < limit) {
         for (unsigned phase = 0; phase < 5; ++phase) {
@@ -157,6 +179,15 @@ int exercise(Model& model, VerilatedContext& context) {
                 model.eval();
                 trace_dump();
             }
+#ifdef VS_SAVE_FILE
+            if (save_time && context.time() == save_time) {
+                VerilatedSave file;
+                file.open(VS_SAVE_FILE);
+                file << model;
+                std::puts("Exiting after save_model");
+                return 0;
+            }
+#endif
             context.timeInc(VS_MULT);
         }
     }
@@ -192,6 +223,10 @@ int main(int argc, char** argv) {
     configure_assertions(context);
     if (context.gotError()) return 1; // Invalid reset options must not start simulation.
     vsim_rt::sv_srandom(0);
+#ifdef VS_SAVE_FILE
+    save_time = std::strtoull(plus_argument(argc, argv, "+save_time=").c_str(), nullptr, 10);
+    save_restore = !plus_argument(argc, argv, "+save_restore=").empty();
+#endif
 #if VS_VPI_HOST
     Vt model(&context, ""); // --binary leaves the model unnamed
 #elif defined(VELOSIM_VPI_OBJECTS)

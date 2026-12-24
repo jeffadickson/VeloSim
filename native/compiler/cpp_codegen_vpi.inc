@@ -89,8 +89,11 @@
                         continue;
                     }
                     const auto it = sig_by_node_.find(n);
-                    if (it == sig_by_node_.end() || !vpi_access(n, def, depth, false).force) continue;
+                    if (it == sig_by_node_.end()) continue;
+                    const VpiAccess access = vpi_access(n, def, depth, false);
                     Sig* s = it->second;
+                    if (opts_.root_access && access.write && !access.force && !s->local && !s->mixed_record && s->vkind <= 1) host_writes_.insert(s);
+                    if (!access.force) continue;
                     if (s->local || s->mixed_record || s->vkind > 1) continue;
                     s->forced = true;
                     vpi_forceable_.insert(s);
@@ -100,6 +103,65 @@
     }
     std::unordered_set<const Sig*> vpi_forceable_;
 
+    // ---------------- Saved models (EmitOptions::savable) ----------------
+    // Every data member of the finished class is archived, whatever part of the generator declared it. A declaration
+    // that is not understood is refused here, and a member whose type cannot be written to a file fails to compile.
+    std::string archive_code(const std::string& text, const std::string& cls) {
+        if (use_coro_ || has_delay_ || !oscillators_.empty() || !inertial_.empty()) unsupported(nullptr, "saving a model with delays or suspended processes");
+        if (!classes_.empty()) unsupported(nullptr, "saving a model with class objects");
+        std::vector<std::string> names;
+        std::string signature;
+        const size_t begin = text.rfind("\nstruct " + cls + " {\n");
+        std::istringstream lines(begin == std::string::npos ? std::string() : text.substr(begin + 1));
+        for (std::string line; std::getline(lines, line);) {
+            // Members sit two spaces deep. Bodies of functions and types are deeper.
+            if (line.size() < 4 || line.compare(0, 2, "  ") || line[2] == ' ' || line[2] == '/') continue;
+            line.erase(0, 2);
+            // `_vlSymsp_obj` only leads back to the model, and `_nba_objs` is empty after every evaluation.
+            if (line == "};" || line == "} _vlSymsp_obj;" || line == "std::vector<std::function<void()>> _nba_objs;" || line.rfind("template ", 0) == 0) continue;
+            if (line.back() == ';') {
+                for (const std::string& declaration : split_outside(line, ';')) archive_members(declaration, names);
+                signature += line + "\n";
+            } else if (line.back() != '}' && line.find('=') < line.find('(')) unsupported(nullptr, "saving member " + line);
+        }
+        if (names.empty()) unsupported(nullptr, "saving this model");
+        uint64_t hash = 0xcbf29ce484222325ULL;
+        for (const unsigned char c : signature) hash = (hash ^ c) * 0x100000001b3ULL;
+        std::string o = "  static constexpr uint64_t _archive_key = " + std::to_string(hash) + "ULL;\n  template <class A> void _archive(A& a) {\n";
+        for (const std::string& name : names) o += "    a.value(" + name + ");\n";
+        return o + "  }\n";
+    }
+    // Splits where no bracket is open, which also passes over template arguments and initializers.
+    static std::vector<std::string> split_outside(const std::string& text, char at) {
+        std::vector<std::string> parts(1);
+        int nesting = 0;
+        for (const char c : text) {
+            if (c == at && !nesting) { parts.emplace_back(); continue; }
+            if (c == '<' || c == '(' || c == '{' || c == '[') ++nesting;
+            if (c == '>' || c == ')' || c == '}' || c == ']') --nesting;
+            if (c != ' ' || !parts.back().empty()) parts.back() += c;
+        }
+        if (parts.back().empty()) parts.pop_back();
+        return parts;
+    }
+    void archive_members(std::string body, std::vector<std::string>& names) {
+        const auto starts = [&](const char* word) { return body.rfind(word, 0) == 0; };
+        if (starts("using ") || starts("struct ") || starts("static constexpr ") || starts("explicit ")) return;
+        // These point at the model and its context.
+        if (starts("VerilatedContext* _ctx") || starts("_VlSymsp* vlSymsp")) return;
+        if (starts("alignas(")) body.erase(0, body.find(' ') + 1);
+        for (const std::string& part : split_outside(body, ',')) {
+            // What precedes the initializer ends in the name.
+            std::string p = part.substr(0, part.find_first_of("={"));
+            while (!p.empty() && p.back() == ' ') p.pop_back();
+            const size_t before = p.find_last_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_$");
+            const std::string name = p.substr(before == std::string::npos ? 0 : before + 1);
+            if (name.empty() || starts("static ") || starts("inline ") || p.find_first_of("&*()") != std::string::npos)
+                return unsupported(nullptr, "saving member " + body);
+            names.push_back(name);
+        }
+    }
+
     // ---------------- Host access by name (EmitOptions::root_access) ----------------
     // A host may write `x__VforceEn` and `x__VforceVal` between evaluations. Those are an overlay: when the enable
     // bits fall, the declaration shows what the design stored last, so that value is kept beside the visible one.
@@ -107,6 +169,18 @@
     bool host_forced(const Sig* s) const { return opts_.root_access && !s->vkind && !s->local && vpi_forceable_.contains(s); }
     bool host_forced(const Arr* a) const { return host_forced_arrs_.contains(a); }
     template <class T> static std::string host_base(const T* x) { return "_hb" + std::to_string(x->id); }
+    // A value that the host writes over a continuous assignment stays until the assignment produces another one.
+    std::unordered_set<const Sig*> host_writes_, host_holds_;
+    const Sig* host_held(Node* lhs, Node* scope) {
+        if (host_writes_.empty()) return nullptr;
+        Node* const saved = std::exchange(cur_scope_, scope ? scope : cur_scope_);
+        const Sig* s = lhs && (lhs->object_type() == OT::RefObj || sig_by_node_.contains(lhs)) ? resolve_ref(lhs).sig : nullptr;
+        cur_scope_ = saved;
+        if (!s || !host_writes_.contains(s)) return nullptr;
+        host_holds_.insert(s);
+        return s;
+    }
+    static std::string host_driven(const Sig* s) { return "_hd" + std::to_string(s->id); }
     std::string host_unforced(const Sig* s, const std::string& owner, const std::string& value) const {
         return "static_cast<" + stype(s->w) + ">(vsim_rt::host_unforced(" + owner + value + ", " + owner + "fz" + std::to_string(s->id) + ", " + owner + host_base(s) + "))";
     }
@@ -117,6 +191,7 @@
             o += "  " + type + " _hb" + n + "{}, _he" + n + "{}, _hv" + n + "{}, _ho" + n + "{};\n";
         };
         for (const auto& s : sigs_) if (host_forced(s.get())) fields(s->id, stype(s->w));
+        for (const auto& s : sigs_) if (host_holds_.contains(s.get())) o += "  std::optional<decltype(" + s->cpp + ")> " + host_driven(s.get()) + ";\n";
         for (const auto& a : arrs_) if (host_forced(a.get())) fields(a->id, "std::array<" + stype(a->ew) + ", " + std::to_string(a->depth) + ">");
         return o;
     }
