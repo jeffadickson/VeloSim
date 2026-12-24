@@ -79,6 +79,9 @@ set(registered_probes
   portrace
   copyread
   onlychanged
+  directregs outlinedregs
+  forceskip
+  quietclock
   countedloops
   sharedcopies
   latetarget

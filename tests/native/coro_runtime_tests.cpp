@@ -482,6 +482,196 @@ void test_semaphore_fast_path_and_fifo() {
     assert(sem.keys == 0 && sem.waiters.empty());
 }
 
+void test_wait_storage_is_reused() {
+    RuntimeHarness h;
+    std::vector<int> log;
+    auto ticker = [&](std::shared_ptr<VProc> p, int id) -> VCoro {
+        for (int i = 0; i < 3; ++i) {
+            co_await h.sched.delay(h.now, 5, p);
+            log.push_back(id);
+            co_await h.trig.await_trigger(p);
+        }
+    };
+    auto p1 = VProc::spawn(nullptr, &h.sched);
+    auto p2 = VProc::spawn(nullptr, &h.sched);
+    (void)ticker(p1, 1);
+    (void)ticker(p2, 2);
+    const VCoroSlot* slot = p1->suspended_slot.p;
+    for (int i = 0; i < 3; ++i) {
+        // Equal deadlines wake in the order the processes started waiting.
+        h.now += 5;
+        assert(h.sched.resume_timed(h.now));
+        assert((log == std::vector<int>{1, 2}));
+        log.clear();
+        assert(h.sched.timed.empty() && h.trig.waiting.items.size() == 2);
+        assert(p1->suspended_slot.p == slot);
+        h.trig.fire(h.now);
+        assert(h.trig.waiting.empty());
+        h.settle();
+    }
+    assert(!p1->suspended_slot.lock() && p1->spare_slot.get() == slot);
+    assert(p1.use_count() == 1 && p2.use_count() == 1);
+}
+
+void test_timed_queue_order() {
+    // Compare with a plain sorted list, with ties, new earliest deadlines and killed processes.
+    VTimedQueue queue;
+    std::vector<std::pair<uint64_t, std::shared_ptr<VProc>>> expected;
+    std::mt19937 rng(7);
+    uint64_t now = 0;
+    size_t woken = 0;
+    for (int step = 0; step < 20000; ++step) {
+        const bool growing = (step / 2000) % 2 == 0;
+        const uint32_t action = rng() % 10;
+        if (action < (growing ? 6u : 3u)) {
+            const uint64_t deadline = now + 1 + rng() % 12;
+            auto p = VProc::spawn(nullptr);
+            queue.add(deadline, VCoroHandle{std::noop_coroutine(), p});
+            auto at = std::upper_bound(expected.begin(), expected.end(), deadline,
+                                       [](uint64_t d, const auto& e) { return d < e.first; });
+            expected.insert(at, {deadline, std::move(p)});
+        } else if (action == 9 && !expected.empty()) {
+            auto victim = expected.begin() + static_cast<std::ptrdiff_t>(rng() % expected.size());
+            victim->second->state = VProc::KILLED;
+            expected.erase(victim);
+        } else {
+            assert(queue.next_live() == (expected.empty() ? ~0ULL : expected.front().first));
+            queue.prune_killed();
+            assert(queue.empty() == expected.empty());
+            if (expected.empty()) continue;
+            assert(queue.next_at() == expected.front().first);
+            now = queue.next_at();
+            assert(queue.pop().process.slot->proc == expected.front().second);
+            expected.erase(expected.begin());
+            ++woken;
+        }
+        assert(queue.size() <= std::max<size_t>(64, 2 * expected.size() + 64));
+    }
+    assert(woken > 1000);
+}
+
+struct ClockProbe {
+    RuntimeHarness& h;
+    std::vector<int>& log;
+    int id;
+    static void tick(void* self) {
+        auto& c = *static_cast<ClockProbe*>(self);
+        assert(g_touches.running == TOUCH_CLOCK);
+        c.log.push_back(c.id);
+        c.h.sched.call_after(c.h.now, 5, &tick, self, TOUCH_CLOCK);
+    }
+};
+
+void test_call_after_keeps_turn() {
+    RuntimeHarness h;
+    std::vector<int> log;
+    auto process = [&](std::shared_ptr<VProc> p, int id) -> VCoro {
+        for (;;) {
+            co_await h.sched.delay(h.now, 5, p);
+            if (p->state == VProc::KILLED) co_return;
+            log.push_back(id);
+        }
+    };
+    ClockProbe first{h, log, 1}, last{h, log, 3};
+    auto p = VProc::spawn(nullptr, &h.sched);
+    h.sched.call_after(0, 5, &ClockProbe::tick, &first, TOUCH_CLOCK);
+    (void)process(p, 2);
+    h.sched.call_after(0, 5, &ClockProbe::tick, &last, TOUCH_CLOCK);
+    for (h.now = 5; h.now < 50; h.now += 5) {
+        assert(h.sched.next_time(h.now - 1) == h.now && h.sched.has_timed_at(h.now));
+        const auto before = g_touches;
+        log.clear();
+        assert(h.sched.resume_timed(h.now));
+        assert((log == std::vector<int>{1, 2, 3}));
+        assert(g_touches.clock >= before.clock + 2 && g_touches.running == before.running);
+        assert(!h.sched.has_timed_at(h.now));
+    }
+    // A clock counts as pending even when every process is gone.
+    p->kill_tree();
+    assert(h.sched.resume_deferred());
+    assert(h.sched.next_time(0) == h.now);
+    h.sched.clear();
+    assert(h.sched.next_time(0) == ~0ULL && p.use_count() == 1);
+}
+
+void test_waits_by_plain_pointer() {
+    RuntimeHarness h;
+    std::vector<int> log;
+    auto child = [&](VProc* p) -> VCoro {
+        co_await h.sched.delay(h.now, 1, p);
+        log.push_back(3);
+    };
+    auto process = [&](VProc* p) -> VCoro {
+        for (int i = 0; i < 2; ++i) {
+            co_await h.sched.delay(h.now, 5, p);
+            log.push_back(1);
+            assert(g_active_vproc.get() == p);
+            // Another process that starts and waits here must leave this one active.
+            auto c = VProc::spawn(g_active_vproc, &h.sched);
+            {
+                VProcActiveGuard active{c};
+                (void)child(c.get());
+            }
+            assert(g_active_vproc.get() == p);
+            co_await h.trig.await_trigger(p);
+            log.push_back(2);
+        }
+    };
+    auto p = VProc::spawn(nullptr, &h.sched);
+    (void)process(p.get());  // not active yet, so the wait has to find its own reference
+    assert(p.use_count() == 2);
+    for (int i = 0; i < 2; ++i) {
+        h.now += 5;
+        assert(h.sched.resume_timed(h.now));
+        assert(p.use_count() == 2 && !g_active_vproc);
+        assert(h.sched.resume_timed(++h.now));
+        h.trig.fire(h.now);
+        h.settle();
+    }
+    assert((log == std::vector<int>{1, 3, 2, 1, 3, 2}));
+    assert(p.use_count() == 1 && !g_active_vproc && !active_process_rng);
+}
+
+void test_slot_references() {
+    auto p = VProc::spawn(nullptr);
+    VSlotWeakRef weak;
+    {
+        auto slot = VSlotRef::make(nullptr, p);
+        weak = slot;
+        auto copy = weak.lock();
+        assert(copy.get() == slot.get() && slot->strong == 2);
+    }
+    // Still named by a weak reference, so the slot is neither live nor reusable.
+    assert(!weak.lock() && !p->spare_slot && p.use_count() == 1);
+    weak.reset();
+    // The slot holds the last reference to its process.
+    auto last = VSlotRef::make(nullptr, std::move(p));
+    last.reset();
+}
+
+void test_killed_waiters_do_not_fire() {
+    RuntimeHarness h;
+    std::vector<int> log;
+    VEvent ev;
+    auto waiter = [&](std::shared_ptr<VProc> p, int id) -> VCoro {
+        VProcFinishGuard fg{p};
+        co_await ev.await_trigger(p, &h.sched);
+        if (p->state == VProc::KILLED) co_return;
+        log.push_back(id);
+    };
+    std::vector<std::shared_ptr<VProc>> procs;
+    for (int i = 0; i < 4; ++i) {
+        procs.push_back(VProc::spawn(nullptr, &h.sched));
+        (void)waiter(procs.back(), i);
+    }
+    procs[1]->kill_tree();
+    ev.trigger(0, &h.sched);
+    h.settle();
+    assert((log == std::vector<int>{0, 2, 3}));
+    assert(ev.st->waiters.empty());
+    for (const auto& p : procs) assert(p.use_count() == 1);
+}
+
 } // namespace
 
 int main() {
@@ -494,6 +684,12 @@ int main() {
     test_dyn_trigger_poll_kill_and_clear();
     test_vproc_rng_stability();
     test_semaphore_fast_path_and_fifo();
+    test_wait_storage_is_reused();
+    test_timed_queue_order();
+    test_call_after_keeps_turn();
+    test_waits_by_plain_pointer();
+    test_slot_references();
+    test_killed_waiters_do_not_fire();
     std::puts("CORO_RUNTIME_TESTS_OK");
     return 0;
 }

@@ -125,6 +125,7 @@ void usage() {
                  "                            portable runs on any CPU of this kind; a name such as x86-64-v3 goes to the C++ compiler\n"
                  "  --timing supports literal two-state startup delays or periodic bit toggles; --no-timing rejects delays.\n"
                  "  --timescale <unit/precision>  Two-state fallback for sources without a directive (default 1ns/1ps)\n"
+                 "  --keep-unread             Generate logic whose result nothing reads, too\n"
                  "  -fno-inline               Emit two-state instance processes as non-inlined member calls\n"
                  "  --assert | --no-assert    Enable (default) or omit two-state assertions\n"
                  "  Verilator warning and x-assign options are accepted and ignored.\n";
@@ -430,6 +431,7 @@ int main(int argc, char** argv) {
     bool single_unit = false, stb = false, four_state = false, stats = false, stats_file = false, cc = false, exe = false, build = false, vpi = false, trace = false, vcompat_flag = false;
     bool allow_delays = true;
     bool inline_processes = true;
+    bool keep_unread = false;
     bool generated_main = false;
     bool assertions = true;
     bool autoflush = false;
@@ -546,6 +548,7 @@ int main(int argc, char** argv) {
         }
         // Lookup always rescans. Specify timing checks are not modeled.
         else if (a == "+librescan" || a == "+notimingchecks") {}
+        else if (a == "--keep-unread") keep_unread = true;
         else if (a == "-fno-inline" || a == "--fno-inline") inline_processes = false;
         else if (a == "--timing" || a == "--no-timing") allow_delays = a == "--timing";
         else if (a == "--assert" || a == "--no-assert") assertions = a == "--assert";
@@ -664,6 +667,7 @@ int main(int argc, char** argv) {
     eopt.require_executable_timing = true;
     eopt.allow_delays = allow_delays;
     eopt.inline_processes = inline_processes;
+    eopt.keep_unread = keep_unread;
     eopt.assertions = assertions;
     if (!assertions && four_state) {
         std::cerr << "VSIM_UNSUPPORTED --no-assert with four-state emission\n";

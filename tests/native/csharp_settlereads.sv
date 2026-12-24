@@ -3,6 +3,16 @@ module inverter(input logic [3:0] a, output logic [3:0] y);
   assign y = ~a;
 endmodule
 
+// The port copies a variable that the block writes, so a read of the port reads the variable.
+module selector(input logic sel, output logic val);
+  logic kept;
+  always_comb begin
+    kept = 0;
+    if (sel) kept = 1;
+  end
+  assign val = kept;
+endmodule
+
 module t;
   logic [3:0] a;
   logic en;
@@ -11,6 +21,8 @@ module t;
   int changes = 0;
   int total;
   inverter u(.a(a), .y(y));
+  logic pick, picked;
+  selector s(.sel(pick), .val(picked));
   always_comb masked = en ? y : 4'd0;
   always @(masked) changes = changes + 1;
   task set(input logic [3:0] v);
@@ -27,6 +39,12 @@ module t;
       a = i[3:0];
       total += masked;
     end
+    pick = 0;
+    if (picked) $stop;
+    pick = 1;
+    if (!picked) $stop;
+    pick = 0;
+    if (picked) $stop;
     if (total != 15 + 14 + 13 + 12) $stop;
     #1 en = 0;
     if (masked != 0) $stop;
