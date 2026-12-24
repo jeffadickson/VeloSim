@@ -83,6 +83,7 @@ set(registered_probes
   streamfit textcalls ifacehandles ifacesched genclass statictask classevents
   pulls consolidated insidebounds_4state unique0_fail unique0_fail_4state
   objectprint hiermembers eventorder portnets svaforms
+  mixedwrites modelstats
 )
 
 function(check_probe_list variable)

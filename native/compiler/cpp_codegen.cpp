@@ -47,6 +47,10 @@ struct Sig {
     uint32_t w = 1;
     bool sgn = false;
     bool nba = false;
+    bool nba_initial = false; // scheduled by an initial block that never suspends
+    bool blk_initial = false; // assigned without scheduling by such a block
+    bool blk_process = false; // assigned without scheduling anywhere else
+    bool mixed = false;       // both kinds can meet in one step; commits merge by mask
     bool local = false;
     bool top_port = false;
     Node* string_record = nullptr; // Nominal unpacked input, copied by value.
@@ -301,7 +305,7 @@ struct Item {
     Node* arm_signal = nullptr; // sample at suspension, after the preceding blocking writes
     uint64_t wait_count = 1;
     std::vector<Node*> segment;
-    struct SeqHist { std::string var; int depth = 1; std::string expr; };
+    struct SeqHist { std::string var; int depth = 1; std::string expr; int past = 0; }; // $past reads the first `past` samples
     std::vector<SeqHist> seq_hists;
     std::vector<std::pair<Node*, Node*>> extra_drivers;
     std::vector<std::pair<Node*, Node*>> extra_prims;
@@ -11045,17 +11049,25 @@ protected:
                (cls->base ? " override" : "") + " { return \"" + cstr(label) + "\"; }\n";
     }
 
+    static Cls* family_root(Cls* cls) {
+        while (cls->base) cls=cls->base;
+        return cls;
+    }
+
     std::string integral_object_format(Node* value,Cls* cls) {
-        if (cls->is_interface) return {};
-        auto* root=cls;
-        while (root->base) root=root->base;
+        // The object behind an interface handle can be of any class that
+        // implements the interface, so every such family needs a writer.
+        std::unordered_set<Cls*> roots;
+        if (cls->is_interface) {
+            for (const auto& candidate:classes_)
+                if (!candidate->is_interface && std::ranges::find(candidate->contracts,cls)!=candidate->contracts.end())
+                    roots.insert(family_root(candidate.get()));
+        } else roots.insert(family_root(cls));
         std::vector<Sig*> reads;
         std::vector<Arr*> arr_reads;
         std::vector<Cls*> handle_roots;
         for (const auto& candidate:classes_) {
-            auto* family=candidate.get();
-            while (family->base) family=family->base;
-            if (family!=root) continue;
+            if (candidate->is_interface || !roots.contains(family_root(candidate.get()))) continue;
             for (auto* af:candidate->arr_fields) {
                 if (af->static_prop) continue;
                 if (af->akind!=0 || !af->axes.empty() || !af->fixed_axes.empty() ||
@@ -11093,7 +11105,8 @@ protected:
             for (auto* f:reads) cur_rw_->reads.insert(f->id);
             for (auto* af:arr_reads) cur_rw_->reads.insert(af->id);
         }
-        pattern_roots_.insert(root);
+        pattern_roots_.insert(roots.begin(),roots.end());
+        if (cls->is_interface) pattern_roots_.insert(cls);
         for (auto* hr:handle_roots) type_label_roots_.insert(hr);
         return "[&]{ const auto _obj="+gen_cls_expr(value,cls)+
             "; auto _arg=vsim_rt::FmtArg::u64(reinterpret_cast<uintptr_t>(_obj.get()),64,false); "
@@ -12489,11 +12502,18 @@ protected:
                         std::string h;
                         if (sva_ctx_) {
                             const size_t k = sva_ctx_->hist.size();
-                            sva_ctx_->hist.push_back({depth, x});
+                            sva_ctx_->hist.push_back({depth, x, fnm == "$past" ? depth : 0});
                             h = "_svh" + std::to_string(sva_ctx_->idx) + "_" + std::to_string(k);
                         } else if (cur_item_ && cur_item_->k == IK::Seq) {
-                            h = "_sh_" + std::to_string(next_seq_hist_id_++);
-                            cur_item_->seq_hists.push_back({h, depth, x});
+                            // One process samples all its histories together, so
+                            // equal expressions share one, as deep as any needs.
+                            auto& hists = cur_item_->seq_hists;
+                            auto hist = std::ranges::find(hists, x, &Item::SeqHist::expr);
+                            if (hist == hists.end())
+                                hist = hists.insert(hists.end(), {"_sh_" + std::to_string(next_seq_hist_id_++), depth, x});
+                            hist->depth = std::max(hist->depth, depth);
+                            if (fnm == "$past") hist->past = std::max(hist->past, depth);
+                            h = hist->var;
                         } else {
                             err("sampled-value function \x27" + fnm + "\x27 is only supported inside assertions");
                             return zeroc(sw.w);
@@ -13978,6 +13998,11 @@ protected:
             if (!s->local) note_write(s->id);
             if (nba && !s->local && !comb) s->nba = true;
             const bool shadow = nba && !s->local && !comb;
+            if (!s->local && !comb) {
+                const bool initial = cur_item_ && cur_item_->k == IK::Initial;
+                if (nba) s->nba_initial |= initial;
+                else (initial ? s->blk_initial : s->blk_process) = true;
+            }
             const std::string tgt_raw = shadow ? s->shadow : s->cpp;
             const std::string tgt = (cur_cls_ && !s->local) ? ("_g_top->" + tgt_raw) : tgt_raw;
             const bool swide = s->w > 64;
@@ -14029,7 +14054,13 @@ protected:
             if (timed_masks_ && shadow) {
                 const std::string pending = pfx + "_pending" + std::to_string(s->id);
                 body += " " + pending + " |= " + (lv.slice ? written_mask : "~0ULL") + ";";
-            } else if (!timed_masks_ && !s->local && s->nba && !nba && !comb) {
+            } else if (s->mixed && shadow) {
+                const std::string pending = pfx + "_pending" + std::to_string(s->id);
+                if (s->w <= 64 || s->vkind != 0) body += " " + pending + (lv.slice ? " |= " + written_mask : " = ~0ULL") + ";";
+                else if (!lv.slice) body += " " + pending + " = ~" + stype(s->w) + "{};";
+                else if (lv.w <= 64) body += " " + pending + ".set_u64(" + wl + ", " + std::to_string(lv.w) + ", ~0ULL);";
+                else body += " " + pending + ".set_wide(" + wl + ", ~" + stype(lv.w) + "{});";
+            } else if (!timed_masks_ && !s->local && s->nba && !s->mixed && !nba && !comb) {
                 body += " " + pfx + s->shadow + " = " + pfx + s->cpp + ";";
             }
             o += fpre;
@@ -17684,7 +17715,9 @@ protected:
                 const bool sfull = has_attr(s, "vfe.synth_full_case.1");
                 const bool spar = has_attr(s, "vfe.synth_parallel_case.1");
                 const bool is_u0 = has_attr(s, "vfe.unique0.1");
-                if ((qual != 0 || sfull || spar) && opts_.assertions && opts_.assert_case) {
+                if ((qual != 0 || sfull || spar) && opts_.assertions && opts_.assert_case &&
+                    !(!is_real_case && case_checks_proven(s, W, Sg, qual == 1 || qual == 3 || spar,
+                                                          !has_def && !is_u0 && (qual == 1 || qual == 2 || sfull)))) {
                     const std::string owner = cur_cls_ ? "_g_top->" : "";
                     const char* qkind = (sfull && spar) ? "synthesis full_case parallel_case"
                                       : sfull ? "synthesis full_case"
@@ -19129,7 +19162,8 @@ protected:
 
     // ---------------- SVA (concurrent assertions) ----------------
     struct SvaStep { int dmin, dmax, leaf, rmin, rmax; bool terminal = false; int rep_kind = 0; int match_fn = -1; };
-    struct SvaHist { int depth; std::string expr; };
+    struct SvaHist { int depth; std::string expr; int past = 0; };
+    size_t sva_past_variables_ = 0;
     struct SvaCtx {
         int idx = 0;
         std::vector<std::string> leaves;
@@ -19971,6 +20005,7 @@ protected:
                 }
                 if (cx.uses_future) sva_decl_ += "  bool _svf_valid" + I + " = false;\n";
                 if (kind == 2) sva_decl_ += "  uint64_t _sva_cov_done" + I + " = 0;\n";
+                for (const auto& hist : cx.hist) sva_past_variables_ += static_cast<size_t>(hist.past);
                 for (size_t k = 0; k < cx.hist.size(); ++k)
                     sva_decl_ += "  uint64_t _svh" + I + "_" + std::to_string(k) + "[" + std::to_string(std::max(cx.hist[k].depth, 1)) + "] = {};\n";
                 sva_init_ += "    {\n      auto& P = _sva" + I + ";\n      P.kind = " + std::to_string(kind) + "; P.name = \"" + cstr(name) + "\";\n";
@@ -23822,6 +23857,97 @@ protected:
         else coro_helpers_ += code;
     }
 
+    // Decide a unique or priority check while compiling by trying every value
+    // of a narrow selector against constant labels. The caller then emits a
+    // plain case statement. `single` asks that no two items match together,
+    // `full` that some item always matches.
+    static constexpr uint32_t kProvenCaseWidth = 12;
+    std::unordered_set<Node*> proven_cases_;
+    bool case_checks_proven(Node* s, uint32_t W, bool Sg, bool single, bool full) {
+        // Labels can be wider than the selector. An operator may carry into the
+        // wider comparison, but any other selector only extends its own bits.
+        Node* selector = ref1(s, "VpiCondition");
+        const uint32_t own = selector->object_type() == OT::Operation ? W : std::min(W, self(selector).w);
+        if (opts_.four_state || own == 0 || own > kProvenCaseWidth || W > 64 || (!single && !full)) return false;
+        const int64_t kind = s->get_field_int("VpiCaseType");
+        const bool any_unknown = kind == V::VpiCaseX || kind == V::VpiCaseInside;
+        struct Label { uint64_t care, value; };
+        std::vector<std::vector<Label>> items;
+        for (Node* item : lst(s, "Case_items")) {
+            const auto labels = lst(item, "VpiExprs");
+            if (labels.empty()) continue;
+            auto& row = items.emplace_back();
+            for (Node* label : labels) {
+                Node* constant = label;
+                if (label->object_type() == OT::RefObj) constant = resolve_ref(label).param;
+                else if (label->object_type() != OT::Constant) return false;
+                if (!constant) return false;
+                const ConstVal k = parse_const(constant);
+                if (!k.ok || k.fill || k.w == 0 || k.w > 64) return false;
+                uint64_t value = k.a4.empty() ? k.v() : k.a4[0];
+                uint64_t unknown = k.b4.empty() ? 0 : k.b4[0];
+                if (k.w < W && Sg) {
+                    const uint64_t sign = 1ULL << (k.w - 1), high = ~maskv(k.w);
+                    if (value & sign) value |= high;
+                    if (unknown & sign) unknown |= high;
+                }
+                const uint64_t wild = any_unknown ? unknown : kind == V::VpiCaseZ ? unknown & ~value : 0;
+                if ((unknown & ~wild) & maskv(W)) return false;
+                const uint64_t care = ~wild & maskv(W);
+                row.push_back({care, value & care});
+            }
+        }
+        for (uint64_t bits = 0; bits <= maskv(own); ++bits) {
+            const bool negative = Sg && ((bits >> (own - 1)) & 1);
+            const uint64_t value = negative ? (bits | ~maskv(own)) & maskv(W) : bits;
+            const auto matches = std::ranges::count_if(items, [&](const auto& row) {
+                return std::ranges::any_of(row, [&](const Label& label) { return (value & label.care) == label.value; });
+            });
+            if ((single && matches > 1) || (full && matches == 0)) return false;
+        }
+        proven_cases_.insert(s);
+        return true;
+    }
+
+    // Classify each delay the way the scheduler receives it.
+    std::unordered_set<Node*> timed_statements_;
+    void count_delays() {
+        const auto count = [&](Node* control) {
+            if (!control || !timed_statements_.insert(control).second || has_attr(control, "vfe.cycle_delay.1")) return;
+            uint64_t ticks = 0, rise = 0, fall = 0;
+            bool pair = false;
+            if (literal_ticks(control, ticks)) ++(ticks ? res_.stats.const_delays : res_.stats.zero_delays);
+            else if (parse_delay_pair(control, pair, rise, fall)) ++res_.stats.const_delays;
+            else if (const ConstVal k = eval_const_4state(ref1(control, "Delay")); k.ok)
+                ++(std::ranges::any_of(k.words, [](uint64_t word) { return word != 0; }) ? res_.stats.const_delays : res_.stats.zero_delays);
+            else ++res_.stats.variable_delays;
+        };
+        const auto body = [&](Node* root) {
+            walk_coro_ast(root, [&](Node* s) {
+                if (s->object_type() == OT::DelayControl) count(s);
+                else count(ref1(s, "Delay_control"));
+            });
+        };
+        for (const auto& it : items_) {
+            body(it->body);
+            for (Node* driver : {it->continuous, it->prim})
+                if (Node* delay = driver ? ref1(driver, "Delay") : nullptr)
+                    count(delay);
+        }
+        for (const auto& f : fns_) if (f->node) body(ref1(f->node, "Stmt"));
+        for (const auto& c : classes_)
+            for (const Fn* m : c->methods) if (m->node) body(ref1(m->node, "Stmt"));
+    }
+
+    // Count what the finished model contains, after the last generation pass.
+    void count_statistics() {
+        res_.stats.analyzed = true;
+        res_.stats.proven_cases = proven_cases_.size();
+        res_.stats.past_variables = sva_past_variables_;
+        for (const auto& it : items_)
+            for (const auto& hist : it->seq_hists) res_.stats.past_variables += static_cast<size_t>(hist.past);
+    }
+
     void emit_coro_case(Node* s, std::string& o, int in) {
         const std::string I = ind_s(in);
         const int64_t ct = s->get_field_int("VpiCaseType");
@@ -23942,7 +24068,9 @@ protected:
         const bool sfull = has_attr(s, "vfe.synth_full_case.1");
         const bool spar = has_attr(s, "vfe.synth_parallel_case.1");
         const bool is_u0 = has_attr(s, "vfe.unique0.1");
-        if ((qual != 0 || sfull || spar) && opts_.assertions && opts_.assert_case) {
+        if ((qual != 0 || sfull || spar) && opts_.assertions && opts_.assert_case &&
+                    !(!is_real_case && case_checks_proven(s, W, Sg, qual == 1 || qual == 3 || spar,
+                                                          !has_def && !is_u0 && (qual == 1 || qual == 2 || sfull)))) {
             const std::string owner = cur_cls_ ? "_g_top->" : "";
             const char* qkind = (sfull && spar) ? "synthesis full_case parallel_case"
                               : sfull ? "synthesis full_case"
@@ -26468,6 +26596,29 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         return o;
     }
 
+    // A blocking write must not cancel an update that another statement or
+    // process already scheduled for the same variable (IEEE 1800-2023 4.9.4).
+    // Variables written both ways therefore record which bits are scheduled.
+    // Updates scheduled through a virtual interface carry no mask, so the
+    // variables such a handle can reach keep the unmasked commit.
+    void mark_mixed_writes() {
+        for (auto& part : parts_)
+            for (Sig* s : part.nba_sigs)
+                s->mixed = s->blk_process || (s->blk_initial && s->nba_initial);
+        for (const auto& def : ordered_used_vif_defs()) {
+            const auto instances = ifaces_by_def_.find(def);
+            if (instances == ifaces_by_def_.end()) continue;
+            const VifLayout layout = collect_vif_layout(def);
+            for (Node* instance : instances->second) {
+                const auto names = scope_names_.find(instance);
+                if (names == scope_names_.end()) continue;
+                for (const auto& member : layout.sigs)
+                    if (const auto found = names->second.find(member.name); found != names->second.end() && found->second.sig)
+                        found->second.sig->mixed = false;
+            }
+        }
+    }
+
     std::string emit_init_vifs(const std::string& cls) const {
         const std::vector<std::string> defs = ordered_used_vif_defs();
         std::string o = "  void _init_vifs() {\n";
@@ -26879,6 +27030,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 o += " {\n";
                 o += "    virtual ~" + c->cpp + "() = default;\n";
                 if (c->is_interface) {
+                    if (pattern_roots_.contains(c)) o += "    virtual void __sv_pattern(std::string&) const = 0;\n";
                     for (Fn* m : c->methods) o += m->code;
                     o += "  };\n";
                     continue;
@@ -27164,6 +27316,9 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 o += "  bool _sfact_" + std::to_string(eid) + " = false;\n";
             }
         }
+        for (const auto& part : parts_)
+            for (Sig* s : part.nba_sigs)
+                if (s->mixed) o += "  " + (s->vkind == 0 && s->w > 64 ? stype(s->w) : std::string("uint64_t")) + " _pending" + std::to_string(s->id) + "{};\n";
         for (size_t k = 0; k < parts_.size(); ++k) {
             for (size_t i = 0; i < parts_[k].edge_code.size(); ++i) {
                 o += "  uint8_t prev_e" + std::to_string(k) + "_" + std::to_string(i) + " = 0;\n";
@@ -27497,6 +27652,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             if (timed_masks_)
                 for (Sig* s : P.nba_sigs)
                     o += "    _pending" + std::to_string(s->id) + " = 0;\n";
+            for (Sig* s : P.nba_sigs)
+                if (s->mixed) o += "    _pending" + std::to_string(s->id) + " = {};\n";
             bool st = false;
             for (Sig* s : P.nba_sigs) st = st || !s->top_port;
             if (st) o += "    N" + K + " = R" + K + ";\n";
@@ -27510,6 +27667,13 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     o += "    " + s->shadow + " = static_cast<" + stype(s->w) + ">((" + s->shadow +
                          " & " + mask + ") | (" + s->cpp + " & ~" + mask + "));\n";
                 }
+            }
+            for (Sig* s : P.nba_sigs) {
+                if (!s->mixed) continue;
+                const auto mask = "_pending" + std::to_string(s->id);
+                if (s->vkind != 0) o += "    if (!" + mask + ") " + s->shadow + " = " + s->cpp + ";\n";
+                else o += "    " + s->shadow + " = static_cast<" + stype(s->w) + ">((" + s->shadow +
+                          " & " + mask + ") | (" + s->cpp + " & ~" + mask + "));\n";
             }
             if (st) o += "    R" + K + " = N" + K + ";\n";
             for (Sig* s : P.nba_sigs)
@@ -28340,6 +28504,7 @@ EmitResult Gen::run() {
         }
     }
 
+    count_delays();
     plan_coverage_points();
     detect_coro_mode();
     if ((has_named_events_ || has_ipc_) && !use_coro_) {
@@ -28379,6 +28544,7 @@ EmitResult Gen::run() {
     track_ = cyclic_;
     finalize_parts(); // renames NBA members into R<k>/N<k> blocks
     timed_masks_ = has_delay_;
+    if (!timed_masks_) mark_mixed_writes();
     if (timed_masks_)
         for (const auto& part : parts_)
             for (Sig* sig : part.nba_sigs)
@@ -28386,6 +28552,8 @@ EmitResult Gen::run() {
                     calendar_limit(top_node_, "timed NBA to wide or nonintegral variable");
     // Final pass: emit code with the final names and partition-local edge tables.
     reset_coro_emit();
+    proven_cases_.clear();
+    sva_past_variables_ = 0;
     for (auto& f : fns_) f->generated = false;
     for (auto& c : classes_)
         for (Fn* m : c->methods) gen_fn(m);
@@ -28397,6 +28565,7 @@ EmitResult Gen::run() {
     // The generated comb order may differ per partition; keep the global topological order.
     gen_init_values();
     gen_sva();
+    count_statistics();
     if (res_.ok()) res_.header_source = assemble(cls);
     return std::move(res_);
 }

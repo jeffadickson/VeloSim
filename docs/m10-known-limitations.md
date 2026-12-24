@@ -1515,7 +1515,7 @@ Wave 227 resolved the 3 coroutine class `native-failure`s (`t_scheduling_7`, `t_
 ## QUAL-459 | Waves 278–300 honest out-of-scope CLI/host buckets and IEEE-vs-Verilator divergences
 
 ### Out-of-scope CLI / host / PLI buckets (remain honestly rejected)
-- Reporting/stats/coverage/debug: the `--coverage*`, `--debug*` and `--dump*` options not listed under "Ignored tool-only options" below.
+- Reporting/coverage/debug: the `--coverage*`, `--debug*` and `--dump*` options not listed under "Ignored tool-only options" below.
 - Alternate backends/hosts: `--sc` / `-sc`, `--structs-packed`, `--public`, `--protect-lib`, `.vlt` config files with any directive not listed below, custom C++/PLI/SystemC hosts, and `compile-golden` expectations other than the two kinds described below.
 - Fatal/semantic warning overrides: `-Werror-*`, `--Werror-*`, `-Wno-fatal`, `--Wno-fatal`, `-Wno-CONSTRAINTIGN`, `--Wno-CONSTRAINTIGN`.
 - Verilator-internal extensions: `$c(...)` inline C++ escapes and defining the `VERILATOR` preprocessor macro, except for drivers that compile their own DPI C sources. Those sources are already built with `-DVERILATOR`, so the SystemVerilog side must agree with them.
@@ -1535,6 +1535,17 @@ The adapter drops options that only tune, report on or debug Verilator, instead 
 - A compile golden that records only a Verilator limit (`%Error-UNSUPPORTED` or an internal error) is set aside when the driver writes `fails=test.vlt_all`, as upstream does for other simulators (approved by Jeff, 2026-12-23). The code is legal, so VeloSim must build it, and run it if the driver does. The driver's `velosim.json` records the golden as `verilator_limit_golden_sha256`. Many of these drivers never run a simulation, so a pass can mean only that the code builds. Drivers that write `fails=True` are still rejected.
 - Goldens for Verilator's own policies (`NEEDTIMINGOPT`, `UNOPTFLAT`, `IMPLICITSTATIC`, `SYMRSVDWORD`) are not matched.
 - When a run golden ends in `Aborting...`, the run must match that golden and exit with status 1, even though `test.vlt_all` is false here. A driver whose own golden records such a stop fails if that check never runs.
+
+### Model reports (C# path)
+`--stats` writes `<prefix>__stats.txt` and `--make json` writes `<prefix>.json`. `native/compiler/stats_report.hpp` lists every figure. A line has Verilator's name only when it counts the same thing in the generated VeloSim model. A figure of a pass that VeloSim does not have is left out, never written as zero, so drivers that look for it still fail.
+- Shared figures: stored `$past` samples, `unique`/`priority` checks proven while compiling, and `#0`, constant and variable delays. The four-state backend leaves these out.
+- Not reported, because they describe Verilator's own passes: `LiftExpr`, case tables and trees, `Combined CFuncs`, gate inlining, `SplitVar`, slice limits, loop unrolling, NBA schemes, `act` triggers, `Unknowns`, `Node count`, forced-select splitting and redundant conditions.
+- Not produced, because they are files of Verilator's C++ back end: `*_classes.mk`, `*__pch.h`, `*___024root.h`, `*__Vclpkg__0.cpp`, constant-pool files and hierarchical block wrappers.
+- `t_case_huge_noopt` only checks that a figure is absent. It passes since the report exists, which says nothing about case optimization.
+- `VL_DEBUG`, `--public` parameters, `-fno-assemble` and `--fslice-element-limit` remain rejected.
+
+### Mixed blocking and nonblocking writes
+In the two-state coroutine and cycle backends a blocking write keeps the bits that are already scheduled for the same variable. Two cases remain: `string` variables take a nonblocking assignment immediately, and the four-state backend still loses the scheduled bits, as do two-state variables reached through a virtual interface.
 
 ### IEEE 1800 vs. Verilator divergences preserved intentionally
 - `t_math_shortreal.v:85`: IEEE 32-bit `shortreal` precision preserved.

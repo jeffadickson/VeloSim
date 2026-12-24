@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>VeloSim.Gpu — WebGPU Batch RTL Runner (Vendor-Neutral)</title>
+  <style>
+    :root { font-family: system-ui, -apple-system, sans-serif; color-scheme: dark; }
+    body { max-width: 900px; margin: 2rem auto; padding: 0 1rem; background: #0f1117; color: #e6edf3; }
+    h1 { font-size: 1.4rem; margin-bottom: 0.25rem; }
+    .sub { color: #8b949e; margin-top: 0; font-size: 0.9rem; }
+    .controls { display: flex; flex-wrap: wrap; gap: 1rem; align-items: end; margin: 1rem 0; }
+    label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; color: #c9d1d9; }
+    input, button { padding: 0.45rem 0.7rem; border-radius: 6px; border: 1px solid #30363d; background: #161b22; color: #e6edf3; }
+    button { background: #238636; border-color: #2ea043; cursor: pointer; font-weight: 600; }
+    button:hover { background: #2ea043; }
+    pre { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 1rem; overflow-x: auto; font-size: 0.85rem; line-height: 1.45; }
+  </style>
+</head>
+<body>
+  <h1>VeloSim.Gpu — WebGPU Batch RTL Runner</h1>
+  <p class="sub">Runs the exact <code>u32</code>-limb SoA 64-bit maximal-length Rule 90/150 CA WGSL kernel on Intel, AMD, NVIDIA, or Apple GPUs and checks bit-exact parity against a BigInt scalar oracle.</p>
+
+  <div class="controls">
+    <label>Instances (N) <input id="instances" type="number" value="65536" min="64" step="64" /></label>
+    <label>Fused Cycles (K) <input id="cycles" type="number" value="1024" min="1" step="64" /></label>
+    <button id="runBtn">Run on GPU &amp; Verify Parity</button>
+  </div>
+
+  <pre id="log">Ready. Click "Run on GPU &amp; Verify Parity" in Chrome/Edge/Safari with WebGPU enabled.</pre>
+
+  <script>
+    const RULE_MASK_64 = 0x4797B2C957207246n;
+    const DEFAULT_SEED = 0xCAFEBABEDEADBEEFn;
+    const GOLDEN_MULT  = 0x9E3779B97F4A7C15n;
+    const MASK64       = 0xFFFFFFFFFFFFFFFFn;
+
+    const CA_WGSL = `
+struct Params {
+  num_instances: u32,
+  num_cycles: u32,
+  base_seed_lo: u32,
+  base_seed_hi: u32,
+};
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var<storage, read_write> state_buf: array<u32>;
+
+struct U64 { lo: u32, hi: u32 };
+
+fn ca90_150_step(s: U64) -> U64 {
+  let left_lo  = s.lo << 1u;
+  let left_hi  = (s.hi << 1u) | (s.lo >> 31u);
+  let right_lo = (s.lo >> 1u) | ((s.hi & 1u) << 31u);
+  let right_hi = s.hi >> 1u;
+  return U64(left_lo ^ right_lo ^ (s.lo & 0x57207246u),
+             left_hi ^ right_hi ^ (s.hi & 0x4797B2C9u));
+}
+
+@compute @workgroup_size(64u)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let tid = gid.x;
+  let n = params.num_instances;
+  if (tid >= n) { return; }
+  var s = U64(state_buf[tid], state_buf[n + tid]);
+  for (var c: u32 = 0u; c < params.num_cycles; c = c + 1u) {
+    s = ca90_150_step(s);
+  }
+  state_buf[tid] = s.lo;
+  state_buf[n + tid] = s.hi;
+}`;
+
+    function seed64(tid) {
+      const s = DEFAULT_SEED ^ ((BigInt(tid) * GOLDEN_MULT) & MASK64);
+      return s === 0n ? 1n : s;
+    }
+
+    function step64(s) {
+      return (((s << 1n) & MASK64) ^ (s >> 1n) ^ (s & RULE_MASK_64)) & MASK64;
+    }
+
+    document.getElementById('runBtn').addEventListener('click', async () => {
+      const logEl = document.getElementById('log');
+      const log = (m) => { logEl.textContent += m + '\n'; };
+      logEl.textContent = '';
+
+      if (!navigator.gpu) {
+        log('WebGPU is not available in this browser.');
+        return;
+      }
+
+      const N = Number(document.getElementById('instances').value);
+      const K = Number(document.getElementById('cycles').value);
+
+      const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+      if (!adapter) { log('No WebGPU adapter found.'); return; }
+      const info = adapter.info || {};
+      log(`Adapter: ${info.vendor || 'unknown'} / ${info.architecture || ''} / ${info.description || ''}`);
+
+      const device = await adapter.requestDevice();
+      const module = device.createShaderModule({ code: CA_WGSL });
+      const pipeline = device.createComputePipeline({
+        layout: 'auto',
+        compute: { module, entryPoint: 'main' },
+      });
+
+      const hostState = new Uint32Array(2 * N);
+      for (let tid = 0; tid < N; tid++) {
+        const s = seed64(tid);
+        hostState[tid] = Number(s & 0xFFFFFFFFn);
+        hostState[N + tid] = Number((s >> 32n) & 0xFFFFFFFFn);
+      }
+
+      const paramsData = new Uint32Array([N, K, 0xDEADBEEF, 0xCAFEBABE]);
+      const ubo = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      device.queue.writeBuffer(ubo, 0, paramsData);
+
+      const stateBytes = hostState.byteLength;
+      const sbo = device.createBuffer({
+        size: stateBytes,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
+      });
+      device.queue.writeBuffer(sbo, 0, hostState);
+
+      const readback = device.createBuffer({
+        size: stateBytes,
+        usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+      });
+
+      const bindGroup = device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: ubo } },
+          { binding: 1, resource: { buffer: sbo } },
+        ],
+      });
+
+      const t0 = performance.now();
+      const encoder = device.createCommandEncoder();
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, bindGroup);
+      pass.dispatchWorkgroups(Math.ceil(N / 64));
+      pass.end();
+      encoder.copyBufferToBuffer(sbo, 0, readback, 0, stateBytes);
+      device.queue.submit([encoder.finish()]);
+      await readback.mapAsync(GPUMapMode.READ);
+      const t1 = performance.now();
+
+      const out = new Uint32Array(readback.getMappedRange().slice(0));
+      readback.unmap();
+
+      const totalSteps = N * K;
+      const ms = t1 - t0;
+      const gStepsPerSec = (totalSteps / (ms / 1000)) / 1e9;
+      log(`GPU dispatch + readback: ${N} instances x ${K} cycles = ${totalSteps.toLocaleString()} steps in ${ms.toFixed(2)} ms (${gStepsPerSec.toFixed(3)} G inst-cycles/s)`);
+
+      // Spot-check 64 instances against independent BigInt scalar oracle
+      const checkCount = Math.min(N, 64);
+      let ok = true;
+      for (let tid = 0; tid < checkCount; tid++) {
+        let exp = seed64(tid);
+        for (let c = 0; c < K; c++) exp = step64(exp);
+        const got = BigInt(out[tid]) | (BigInt(out[N + tid]) << 32n);
+        if (got !== exp) {
+          log(`PARITY MISMATCH at tid=${tid}: got=0x${got.toString(16)} exp=0x${exp.toString(16)}`);
+          ok = false;
+          break;
+        }
+      }
+      if (ok) {
+        log(`Bit-exact parity vs BigInt scalar oracle: PASS (${checkCount} instances checked).`);
+      }
+    });
+  </script>
+</body>
+</html>
