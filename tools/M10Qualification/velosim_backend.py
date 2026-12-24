@@ -34,7 +34,7 @@ def require_gate_dependencies():
 # drop. A driver that inspects their output still fails its own check. Options
 # with an effect on simulation results (such as --converge-limit) stay rejected.
 TOOL_FLAGS = frozenset((
-    "--stats", "--debug", "--debug-collision", "--dump-tree", "--no-json-edit-nums",
+    "--debug", "--debug-collision", "--dump-tree", "--no-json-edit-nums",
     "--hierarchical", "-public", "--pins-inout-enables", "--trace-structs", "--trace-fst",
     "--coverage", "--coverage-expr", "--coverage-line", "--coverage-toggle", "--coverage-user",
     "-fno-const-bit-op-tree", "-fno-dedup", "-fno-dfg-peephole", "-fno-dfg-push-down-sels",
@@ -46,6 +46,9 @@ TOOL_OPERANDS = {
     "--output-split": r"[0-9]{1,10}", "--output-split-cfuncs": r"[0-9]{1,10}",
     "--reloop-limit": r"[0-9]{1,10}",
 }
+# Reports that VeloSim writes itself. They hold only what VeloSim really counts,
+# so a driver that looks for a figure of a Verilator pass still fails.
+REPORT_OPTIONS = (["--stats"], ["--make", "json"])
 # Configuration directives that only steer Verilator's optimizer or visibility.
 VLT_DIRECTIVES = frozenset(("inline", "no_inline", "public", "clocker", "no_clocker"))
 
@@ -80,6 +83,31 @@ def split_tool_options(groups):
         else:
             kept.append(word)
     return kept, dropped
+
+
+def split_report_options(groups):
+    """Return the remaining options and the requested VeloSim reports."""
+    words = [word for group in groups for word in shlex.split(group)]
+    kept, reports = [], set()
+    while words:
+        found = next((option for option in REPORT_OPTIONS if words[:len(option)] == option), None)
+        if found:
+            reports.add(found[-1].lstrip("-"))
+            del words[:len(found)]
+        else:
+            kept.append(words.pop(0))
+    return kept, reports
+
+
+def pinned_environment(text):
+    """Return a numactl prefix that only places the run, or None for anything else."""
+    words = shlex.split(text or "")
+    if not words:
+        return []
+    placed = (words[0] == "numactl" and len(words) % 2 == 1
+              and all(option in ("-m", "-C", "-N") and re.fullmatch(r"[0-9]+([,-][0-9]+)*", value)
+                      for option, value in zip(words[1::2], words[2::2])))
+    return words if placed else None
 
 
 def golden_aborts(path):
@@ -182,8 +210,13 @@ def install(namespace):
                                                        "--protect-lib", "-protect-lib"):
                             self.unsupported("identifier protection requires backend support")
                             return
+            reports = set()
             if csharp and not projection:
                 for group in ("verilator_flags2", "v_flags2"):
+                    kept, found = split_report_options(p.get(group, []))
+                    if found:
+                        p[group] = [shlex.quote(word) for word in kept]
+                        reports |= found
                     kept, dropped = split_tool_options(p.get(group, []))
                     if dropped:
                         p[group] = [shlex.quote(word) for word in kept]
@@ -915,6 +948,13 @@ def install(namespace):
                     startup = self.vm_prefix + "___024root__" + out.name + "__Slow.cpp"
                     generate.extend(["--split-initial", startup, self.obj_dir])
                     runtime.append("-I" + str(self.obj_dir))
+                # A repeated compile replaces its own report, as Verilator does.
+                for report, option, path in (
+                        ("stats", "--stats", Path(self.obj_dir, self.vm_prefix + "__stats.txt")),
+                        ("json", "--make-json", Path(self.obj_dir, self.vm_prefix + ".json"))):
+                    if report in reports:
+                        path.unlink(missing_ok=True)
+                        generate.extend([option, str(path)])
                 self.step("generate", 300, generate, self.compile_log_filename)
                 if header_dir is not None:
                     header_dir.mkdir(parents=True, exist_ok=True)
@@ -970,7 +1010,8 @@ def install(namespace):
 
         def execute(self, **kwargs):
             p = {**vars(self), **kwargs}
-            if not self.binary or p.get("use_libvpi") or p.get("run_env") or p.get("executable"):
+            placement = pinned_environment(p.get("run_env"))
+            if not self.binary or p.get("use_libvpi") or placement is None or p.get("executable"):
                 self.unsupported("custom execution environment or missing binary")
             flags = [x for group in p["all_run_flags"] for x in shlex.split(group)]
             fails = p.get("fails", False)
@@ -981,7 +1022,7 @@ def install(namespace):
                              and golden_aborts(p.get("expect_filename")))
             fails = fails or expected_stop
             check = p.get("check_finished", False)
-            self.step("simulate", 120, [self.binary, *flags], p.get("logfile", self.run_log_filename),
+            self.step("simulate", 120, [*placement, self.binary, *flags], p.get("logfile", self.run_log_filename),
                       check_finished=not fails if check is None else check,
                       expect_filename=p.get("expect_filename"), fails=fails,
                       aslr_off=p.get("aslr_off", False), tee=p.get("tee", True))
