@@ -85,7 +85,7 @@ set(registered_probes
   objectprint hiermembers eventorder portnets svaforms
   forcelive settledchecks cycledelays
   localarrays recordvalues displaytext vifmember
-  recordindex rowslices observedclock
+  recordindex rowslices observedclock recordtext recordrows
   mixedwrites modelstats objectnba
 )
 
