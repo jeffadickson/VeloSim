@@ -80,7 +80,10 @@ module dut(input logic clk, rst, input logic [31:0] x, output logic [31:0] out);
   always_ff @(posedge clk) for (int i = 16; i < 32; i++) halves[i] <= rst ? 8'd2 : halves[i-16] + 8'(i);
   always_ff @(posedge clk)
     if (rst) for (int i = 0; i < 1024; i++) sparse[i] <= 12'(i);
-    else sparse[x[9:0]] <= sparse[x[19:10]] + 12'd1;
+    else begin                                 // Two stores to places that move: stays a queue
+      sparse[x[9:0]] <= sparse[x[19:10]] + 12'd1;
+      sparse[x[15:6]] <= x[11:0];
+    end
 
   // The stores beyond either end change nothing.
   always_ff @(posedge clk) for (int i = -2; i < 10; i++) bounded[i] <= 8'(i + 1);
