@@ -48,6 +48,7 @@ int usage() {
                  "[--no-inline prefix existing-class-dir] [--public-flat-rw] [--four-state] "
                  "[--split-initial basename existing-dir] [--trace] [--no-timing] [--timescale spec] "
                  "[--timescale-override spec] [--no-assert-case] [--x-assign mode] [--x-initial mode] [--autoflush] [--settle-reads] [--self-driven] "
+                 "[--systemc class file] [--pins-bv width] [--pins-sc-uint] [--pins-sc-uint-bool] [--pins-sc-biguint] [--pins-uint8] "
                  "[--vpi product] [--metacomments file] [--vpi-rules file] [--public-depth levels] [--public-params] [--public-ignore] "
                  "[--savable] [--root-access] [--model-name name] [--stats file] [--make-json file]\n";
     return 2;
@@ -149,7 +150,7 @@ int main(int argc, char** argv) {
     bool seen_x_initial = false;
     bool seen_dpi_hdr = false;
     std::string dpi_hdr_path;
-    std::string stats_path, json_path;
+    std::string stats_path, json_path, systemc_path;
     int ts_unit = -9, ts_prec = -12;
     int tso_unit = -9, tso_prec = -12;
     for (int i = 3; i < argc; ) {
@@ -165,6 +166,31 @@ int main(int argc, char** argv) {
             if (!path.empty() || i + 1 >= argc || !argv[i + 1][0]) return usage();
             path = argv[i + 1];
             i += 2;
+        } else if (arg == "--systemc") {
+            if (!systemc_path.empty() || i + 2 >= argc || !argv[i + 1][0] || !argv[i + 2][0] || argv[i + 1] == opts.class_name) return usage();
+            opts.systemc_name = argv[i + 1];
+            systemc_path = argv[i + 2];
+            i += 3;
+        } else if (arg == "--pins-bv") {
+            // Verilator accepts 1 to 65; wider vectors have no C++ integer type.
+            const std::string_view n = i + 1 < argc ? argv[i + 1] : "";
+            const auto r = std::from_chars(n.data(), n.data() + n.size(), opts.systemc_pins.bv);
+            if (n.empty() || r.ec != std::errc{} || r.ptr != n.data() + n.size() || opts.systemc_pins.bv < 1 || opts.systemc_pins.bv > 65) return usage();
+            i += 2;
+        } else if (arg == "--pins-sc-uint") {
+            opts.systemc_pins.uint = true;
+            if (!opts.systemc_pins.biguint) opts.systemc_pins.bv = 65;
+            ++i;
+        } else if (arg == "--pins-sc-uint-bool") {
+            opts.systemc_pins.uint_bool = true;
+            ++i;
+        } else if (arg == "--pins-sc-biguint") {
+            opts.systemc_pins.biguint = true;
+            opts.systemc_pins.bv = 513;
+            ++i;
+        } else if (arg == "--pins-uint8") {
+            opts.systemc_pins.uint8 = true;
+            ++i;
         } else if (arg == "--no-inline") {
             if (seen_no_inline || seen_split_initial || i + 2 >= argc || !argv[i + 1][0] || !argv[i + 2][0]) return usage();
             seen_no_inline = true;
@@ -295,6 +321,7 @@ int main(int argc, char** argv) {
         }
     }
     if ((opts.vpi_objects && opts.four_state) || (opts.root_access && !opts.vpi_objects) || (opts.savable && opts.four_state)) return usage();
+    if (!systemc_path.empty() && opts.four_state) return usage();
     if (opts.vpi_objects && opts.emit_vpi) {
         opts.emit_vpi = false; // The object model takes the place of the flat registry.
         opts.vpi_public_flat_rw = true;
@@ -363,6 +390,7 @@ int main(int argc, char** argv) {
             }
         }
         if (!write_new(argv[2], model.header_source)) return 5;
+        if (!systemc_path.empty() && !write_new(systemc_path, model.systemc_source)) return 5;
         if (!stats_path.empty() && !write_new(stats_path, velosim::compiler::stats_report(model))) return 5;
         if (!json_path.empty()) {
             velosim::compiler::BuildFiles files{argv[2], {}};

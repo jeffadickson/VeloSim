@@ -28,6 +28,15 @@ managed_path(cli_path "${CLI}")
 include("${CMAKE_CURRENT_LIST_DIR}/csharp_limits.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/csharp_registry.cmake")
 foreach(probe IN LISTS selected_probes)
+  if(probe STREQUAL "systemc")
+    find_path(systemc_include systemc PATHS "$ENV{SYSTEMC_INCLUDE}" "$ENV{SYSTEMC}/include" /usr/include /usr/local/include NO_DEFAULT_PATH)
+    file(GLOB systemc_multiarch LIST_DIRECTORIES true "/usr/lib/*-linux-gnu")
+    find_library(systemc_library systemc PATHS "$ENV{SYSTEMC_LIBDIR}" "$ENV{SYSTEMC}/lib" ${systemc_multiarch} /usr/lib /usr/local/lib NO_DEFAULT_PATH)
+    if(NOT systemc_include OR NOT systemc_library)
+      message(STATUS "C# SystemC module skipped: no SystemC library")
+      continue()
+    endif()
+  endif()
   set(dir "${work}/${probe}")
   file(MAKE_DIRECTORY "${dir}")
   managed_path(graph "${dir}/input.uhdm")
@@ -616,6 +625,20 @@ foreach(probe IN LISTS selected_probes)
     foreach(header IN ITEMS vpi_user.h sv_vpi_user.h)
       file(WRITE "${dir}/${header}" "#pragma once\n#include \"velosim_vpi_decls.h\"\n")
     endforeach()
+  elseif(probe STREQUAL "systemc")
+    # Its C++ is the program around two SystemC modules of the same design, each with its own pin types.
+    set(emission --trace --systemc Vplain "${dir}/Vplain.h")
+    file(MAKE_DIRECTORY "${dir}/pins")
+    execute_process(COMMAND "${READER}" "${dir}/input.uhdm" "${dir}/pins/Vt.h" --trace --systemc Vpins "${dir}/Vpins.h"
+      --pins-sc-biguint --pins-sc-uint --pins-sc-uint-bool TIMEOUT 180 COMMAND_ERROR_IS_FATAL ANY)
+    # SystemC links only with programs that name the C++ standard that the library was built for.
+    file(STRINGS "${systemc_library}" standard REGEX "sc_api_version_[a-z0-9_]*cxx[0-9]+L" LIMIT_COUNT 1)
+    string(REGEX REPLACE ".*cxx([0-9]+L).*" "\\1" standard "${standard}")
+    set(native_flags "-DSC_CPLUSPLUS=${standard}")
+    if(NOT systemc_include STREQUAL "/usr/include") # Naming it again would reorder the standard headers.
+      list(APPEND native_flags -isystem "${systemc_include}")
+    endif()
+    set(probe_host)
   elseif(probe STREQUAL "rootaccess")
     # Its C++ is the whole program as well.
     set(emission --vpi VeloSim --root-access --metacomments "${dir}/source.meta")
@@ -697,11 +720,15 @@ foreach(probe IN LISTS selected_probes)
   if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/csharp_${probe}.cpp")
     set(probe_c_source "${CMAKE_CURRENT_LIST_DIR}/csharp_${probe}.cpp")
   endif()
+  if(probe STREQUAL "systemc")
+    get_filename_component(systemc_dir "${systemc_library}" DIRECTORY)
+    list(APPEND probe_c_source "${systemc_library}" "-Wl,-rpath,${systemc_dir}")
+  endif()
   execute_process(COMMAND "${CXX}" -std=c++20 -O3 -pthread ${native_flags} "-I${dir}" "-I${RUNTIME}"
     ${probe_host} ${probe_c_source} -o "${dir}/probe" TIMEOUT 360 COMMAND_ERROR_IS_FATAL ANY)
-  # Memory file probes need isolated working storage for each invocation.
+  # Probes that write or read files need isolated working storage for each invocation.
   set(probe_work "${CMAKE_CURRENT_BINARY_DIR}")
-  if(probe STREQUAL "overlay")
+  if(probe STREQUAL "overlay" OR probe STREQUAL "systemc")
     set(probe_work "${dir}")
   endif()
   set(probe_command "${dir}/probe")
@@ -1048,6 +1075,11 @@ foreach(probe IN LISTS selected_probes)
   elseif(probe STREQUAL "tailseq")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "TAIL_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Unexpected tail return ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "systemc")
+    string(REGEX REPLACE ".*\n" "" out "${out}") # The library prints its version first.
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "SYSTEMC_OK")
+      message(FATAL_ERROR "Incorrect SystemC module ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "savedmodel")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "SAVEDMODEL_OK" OR NOT err STREQUAL "")
@@ -1909,6 +1941,41 @@ foreach(probe IN LISTS selected_probes)
   elseif(probe STREQUAL "rowslices")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "ROWSLICES_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Array slice direction mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "recordtext")
+    set(expected [=[
+'{p:'{a:'h5, b:'h0}, q:'{'{'{a:'h0, b:'h0}, '{a:'h0, b:'h0}}, '{'{a:'h0, b:'h1}, '{a:'h0, b:'h0}}}, w:'h12340000000000000001}
+'{a:'h5, b:'h0}
+00000000a
+'{s:"a", p:'{'{a:'h1, b:'h1}, '{a:'h2, b:'h0}}, k:'{'h3, 'h4}, n:'{'{"b", "c"}, '{"d", "e"}}, r:1.5, v:'{'h3fffffffffffffffff, 'h2}}
+'{'{a:'h1, b:'h1}, '{a:'h2, b:'h0}}
+'{a:'h2, b:'h0}
+'{p:'{a:'h0, b:'h0}, f:'{p:'{a:'h0, b:'h0}, q:'{'{'{a:'h0, b:'h0}, '{a:'h0, b:'h0}}, '{'{a:'h0, b:'h0}, '{a:'h0, b:'h0}}}, w:'h0}, m:'{s:"", p:'{'{a:'h0, b:'h0}, '{a:'h0, b:'h0}}, k:'{'h0, 'h0}, n:'{'{"", ""}, '{"", ""}}, r:0, v:'{'h0, 'h0}}, l:'{null, t::Leaf}, n:'{'{"", ""}, '{"", ""}}, b:'{'{null}, '{top.t.b0}}, q:'{'h7}}
+RECORDTEXT_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Structure text or array member mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "recordrows")
+    set(expected [=[
+3 1
+10 4
+7 1
+8
+8
+5 0
+'{"a", "b"}
+'{'h1, 'h2, 'h0}
+'{'h2, 'h1} '{'h2, 'h1}
+'{arr:'{'{}, '{'{}, '{}, '{t::I, t::I}}}, d:'{'{'h1, 'h2}, '{'h3}}, q:'{}, s:'{'{}, '{"a", "b"}}, f:'{'h2, 'h1}}
+1 9
+10 5
+9
+5 2
+3 5
+9
+RECORDROWS_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Nested rows of a structure member mismatch ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "observedclock")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "'{v:top.t.b0, w:'{null, top.t.b0}}\ntop.t.b0.who\nOBSERVEDCLOCK_OK" OR NOT err STREQUAL "")

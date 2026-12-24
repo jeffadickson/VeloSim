@@ -24,6 +24,15 @@ struct VpiRule {
     std::string module, name;
 };
 
+/// How ports appear on a SystemC module (Verilator's --pins-* options).
+struct SystemCPins {
+    uint32_t bv = 65;        // narrowest vector that is an sc_bv
+    bool uint = false;       // 2 to 64 bits: sc_uint
+    bool uint_bool = false;  // 1 bit: sc_uint<1> instead of bool
+    bool biguint = false;    // 65 to 512 bits: sc_biguint
+    bool uint8 = false;      // up to 16 bits: uint8_t or uint16_t instead of uint32_t
+};
+
 struct EmitOptions {
     /// C++ class name of the generated model. Defaults to "V" + top module name.
     std::string class_name;
@@ -99,6 +108,9 @@ struct EmitOptions {
     /// Hosts that name the model "top" print "top.t"; a model that owns its
     /// main (--binary) is unnamed, as in Verilator, and prints "t".
     std::string scope_root = "top";
+    /// Class name of a SystemC module to generate around the model. Empty for none.
+    std::string systemc_name;
+    SystemCPins systemc_pins;
 };
 
 struct EmitStats {
@@ -137,6 +149,8 @@ struct EmitResult {
     std::string initial_source;
     /// Generated IEEE 1800 DPI-C header declarations when DPI is present or requested.
     std::string dpi_header_source;
+    /// Header with the SystemC module, when requested. It includes "<class_name>.h" and velosim_systemc.hpp.
+    std::string systemc_source;
     bool ok() const noexcept { return errors.empty(); }
 };
 
