@@ -46,6 +46,30 @@ public sealed class UhdmNet11PortTests
     }
 
     [Test]
+    public void CapnpPackedStream_SizeLimitFollowsTheFileButStopsDamagedOnes()
+    {
+        // 5 MB that unpack to 160 MB, more than the old fixed limit.
+        var large = new byte[5_000_000];
+        for (int i = 0; i < large.Length; i += 10)
+        {
+            // Two words with one byte each, then runs of zeros.
+            (large[i], large[i + 1], large[i + 2], large[i + 3]) = (0x01, 7, 0x80, 9);
+            (large[i + 5], large[i + 7], large[i + 9]) = (12, 12, 10);
+        }
+        byte[] unpacked = CapnpPackedStream.Unpack(large);
+        Assert.That(unpacked, Has.Length.EqualTo(500_000 * 39 * 8));
+        Assert.That(unpacked[^(39 * 8)], Is.EqualTo(7));
+        Assert.That(unpacked[^(39 * 8 - 15)], Is.EqualTo(9));
+        Assert.That(unpacked[^1], Is.Zero);
+
+        // 200 KB of zero runs stand for 200 MB.
+        var zeros = new byte[200_000];
+        for (int i = 1; i < zeros.Length; i += 2) zeros[i] = 0xFF;
+        var error = Assert.Throws<InvalidDataException>(() => CapnpPackedStream.Unpack(zeros));
+        Assert.That(error!.Message, Does.Contain("exceeds size limit"));
+    }
+
+    [Test]
     public void CapnpPackedStream_And_Reader_RejectMalformedInputs()
     {
         Assert.Throws<InvalidDataException>(() => CapnpPackedStream.Unpack([]));
