@@ -1,4 +1,7 @@
 #pragma once
+// Also by name: velosim_build precompiles a copy of this file.
+#ifndef VELOSIM_SOLVER_HPP
+#define VELOSIM_SOLVER_HPP
 // General constraint solver for object randomization. Expressions become gates over bits, and a
 // conflict-driven search finds values that satisfy them. Generated code includes this header only
 // for draws that no specialized plan covers.
@@ -884,3 +887,5 @@ template <class Fields, class Rules> int draw(std::mt19937_64& rng, Fields field
     return pass(true) && pass(false);
 }
 }
+
+#endif // VELOSIM_SOLVER_HPP

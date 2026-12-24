@@ -2,6 +2,9 @@
 // Lv<W> stores two planes (a = value/X, b = unknown/Z): 0=(0,0) 1=(1,0) Z=(0,1) X=(1,1). Any width, one code path.
 // Self-contained C++20. Do not edit: emitted by velosim_cc.
 #pragma once
+// Also by name: velosim_build precompiles a copy of this file.
+#ifndef VELOSIM_LV_HPP
+#define VELOSIM_LV_HPP
 #include <array>
 #include <bit>
 #include <cstdint>
@@ -544,3 +547,5 @@ inline bool lv_udp_match_sym(const Lv<1>& bit, char sym) {
 }
 
 } // namespace vsim_rt
+
+#endif // VELOSIM_LV_HPP

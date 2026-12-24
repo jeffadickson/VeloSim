@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "cpp_codegen.hpp"
+#include "model_build.hpp"
 #include "stats_report.hpp"
 #include "vfe/diagnostics/diagnostics.hpp"
 #include "vfe/numeric/time.hpp"
@@ -121,6 +122,7 @@ void usage() {
                  "  --stats                   Write <class>__stats.txt beside the model (Verilator-compatible output)\n"
                  "  --print-lowering          Emit syntax and UHDM counts on stderr for qualification\n"
                  "  -CFLAGS <s> -LDFLAGS <s> -O0..-O3 -j <N>   (build step)\n"
+                 "  --single-file             Compile the model as one file, for profiling (default: several at once)\n"
                  "  --cpu <native|portable|name>  Instructions the built model may use (default: VELOSIM_CPU, else native).\n"
                  "                            portable runs on any CPU of this kind; a name such as x86-64-v3 goes to the C++ compiler\n"
                  "  --timing supports literal two-state startup delays or periodic bit toggles; --no-timing rejects delays.\n"
@@ -262,6 +264,46 @@ std::string find_cxx() {
     if (!cl.empty()) return cl;
 #endif
     return {};
+}
+
+// Adds an include guard. The compile step uses a second copy of the header, and sources beside this one find both.
+std::string guarded(const std::string& header, const std::string& cls) {
+    const std::string once = "#pragma once\n";
+    const auto at = header.find(once);
+    if (at == header.npos) return header;
+    const std::string name = "VELOSIM_MODEL_" + cls;
+    return header.substr(0, at + once.size()) + "#ifndef " + name + "\n#define " + name + "\n" + header.substr(at + once.size()) + "\n#endif\n";
+}
+
+// Splits options as a shell does. Nothing if they need a real shell.
+std::optional<std::vector<std::string>> split_words(const std::string& text) {
+#if defined(_WIN32)
+    const std::string_view quotes = "\"", special = "%^&|<>";
+#else
+    const std::string_view quotes = "\"'", special = "$`\\&|;<>()*?[]{}~#\n";
+#endif
+    std::vector<std::string> out;
+    std::string word;
+    char quoted = 0;
+    bool started = false;
+    for (const char c : text) {
+        if (quoted ? c == quoted : quotes.find(c) != quotes.npos) {
+            quoted = quoted ? 0 : c;
+            started = true;
+        } else if (quoted != '\'' && special.find(c) != special.npos) {
+            return std::nullopt;
+        } else if (!quoted && (c == ' ' || c == '\t')) {
+            if (started) out.push_back(std::move(word));
+            word.clear();
+            started = false;
+        } else {
+            word += c;
+            started = true;
+        }
+    }
+    if (quoted) return std::nullopt;
+    if (started) out.push_back(std::move(word));
+    return out;
 }
 
 std::string quote(const std::string& s) { return "\"" + s + "\""; }
@@ -440,6 +482,7 @@ int main(int argc, char** argv) {
     uint32_t threads = 1;
     int opt_level = 2;
     const char* cpu_env = std::getenv("VELOSIM_CPU");
+    velosim::compiler::BuildOptions build_options;
     std::string cpu = cpu_env && *cpu_env ? cpu_env : "native";
     LanguageVersion lang = LanguageVersion::V1800_2017;
     auto need = [&](size_t& i, const char* opt) -> std::string {
@@ -515,7 +558,8 @@ int main(int argc, char** argv) {
         else if (a == "-CFLAGS" || a == "--CFLAGS") cflags += " " + need(i, a.c_str());
         else if (a == "-LDFLAGS" || a == "--LDFLAGS") ldflags += " " + need(i, a.c_str());
         else if (a == "-LDLIBS" || a == "--LDLIBS") ldflags += " " + need(i, a.c_str());
-        else if (a == "-j" || a == "--build-jobs") { need(i, a.c_str()); }
+        else if (a == "-j" || a == "--build-jobs") build_options.jobs = static_cast<unsigned>(std::strtoul(need(i, a.c_str()).c_str(), nullptr, 10));
+        else if (a == "--single-file") build_options.single_file = true;
         else if (a == "--cpu") cpu = need(i, "--cpu");
         else if (a.rfind("--cpu=", 0) == 0) cpu = val_of("--cpu=");
         else if (a == "-O0" || a == "-O1" || a == "-O2" || a == "-O3") opt_level = a[2] - '0';
@@ -717,7 +761,7 @@ int main(int argc, char** argv) {
             fs::create_directories(dir);
             include_dir = dir.string();
             const std::string cls = r.class_name;
-            write_text(dir / (cls + ".h"), r.header_source);
+            write_text(dir / (cls + ".h"), guarded(r.header_source, cls));
             if (stats_file) write_text(dir / (cls + "__stats.txt"), velosim::compiler::stats_report(r));
             write_text(dir / (cls + ".hpp"), "#pragma once\n#include \"" + cls + ".h\"\n");
             write_text(dir / "velosim_verilated.hpp", std::string(reinterpret_cast<const char*>(kRuntimeHpp), sizeof(kRuntimeHpp) - 1));
@@ -837,7 +881,23 @@ int main(int argc, char** argv) {
 #if defined(_WIN32)
         cmd = "\"" + cmd + "\"";
 #endif
-        const int rc = std::system(cmd.c_str());
+        const auto more = split_words(*cpu_flag + cflags + ldflags);
+        int rc = 0;
+        if (is_cl || !more) {
+            rc = std::system(cmd.c_str());
+        } else {
+            std::vector<std::string> args{cxx, "-std=c++20", "-O" + std::to_string(opt_level), "-w"};
+            if (trace) args.push_back("-DVM_TRACE=1");
+#if !defined(_WIN32)
+            args.push_back("-pthread");
+#endif
+            args.push_back("-I" + include_dir);
+            args.insert(args.end(), cpp_files.begin(), cpp_files.end());
+            args.insert(args.end(), {"-o", staged.file.string()});
+            args.insert(args.end(), more->begin(), more->end());
+            build_options.model = result_path;
+            rc = velosim::compiler::build_model(args, build_options);
+        }
         if (rc != 0) { std::cerr << "error: C++ build failed (exit " << rc << ")\n"; return 1; }
         std::error_code ec;
         if (!fs::is_regular_file(fs::symlink_status(staged.file, ec)) || ec ||

@@ -79,11 +79,15 @@ set(registered_probes
   portrace
   copyread
   onlychanged
+  buspieces
+  splitblocks
+  splitkeeps
   directregs outlinedregs
   forceskip
   quietclock
   countedloops
   sharedcopies
+  foldedwires
   latetarget
   quotient badquotient uniqslots memberread statecheck badcheck
   wildstate badwild wildsweep binary64 badrealkey empty forwarded
@@ -104,6 +108,7 @@ set(registered_probes
   recordindex rowslices portelements observedclock recordtext recordrows streambits sampledclock
   mixedwrites modelstats wavescope objectnba
   mathformats storedtwo_4state strongdelays
+  constvectors vectorpatterns ifacerecords onebitvector startupwaits
   libstrings libclasses libarrays librandom libresults libforks softbases
   solverobjects solverrules solverforms solverlists solverelements solverlegal
 )
