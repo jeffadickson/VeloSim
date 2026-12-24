@@ -50,6 +50,12 @@
 #include <coroutine>
 #endif
 
+#if defined(__AVX2__)
+#include <immintrin.h>
+#elif defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#endif
+
 #if defined(_WIN32)
 #define VS_VPI_EXPORT __declspec(dllexport)
 #define VS_DPI_EXPORT __declspec(dllexport)
@@ -3372,6 +3378,70 @@ struct VTouches {
     }
 };
 inline thread_local VTouches g_touches;
+
+// Where a register lies in its struct, and the first of its reader marks.
+struct RegisterAt { uint32_t at, size, first; };
+struct ReaderMark { uint32_t word; uint64_t bits; };
+
+// The register that each byte belongs to.
+template<size_t Bytes, size_t Count> constexpr std::array<uint16_t, Bytes> register_owners(const RegisterAt (&regs)[Count]) {
+    std::array<uint16_t, Bytes> owner{};
+    for (auto& o : owner) o = 0xffff;
+    for (size_t r = 0; r + 1 < Count; ++r)
+        for (uint32_t b = 0; b < regs[r].size; ++b) owner[regs[r].at + b] = static_cast<uint16_t>(r);
+    return owner;
+}
+
+// One bit for each of up to 64 bytes that differ.
+inline uint64_t differing_bytes(const unsigned char* a, const unsigned char* b, size_t count) {
+    uint64_t bits = 0;
+#if defined(__AVX2__)
+    if (count >= 64) {
+        const auto half = [&](size_t at) {
+            const __m256i x = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + at)), y = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b + at));
+            return static_cast<uint64_t>(static_cast<uint32_t>(~_mm256_movemask_epi8(_mm256_cmpeq_epi8(x, y))));
+        };
+        return half(0) | half(32) << 32;
+    }
+#elif defined(__SSE2__) || defined(_M_X64)
+    if (count >= 64) {
+        const auto quarter = [&](size_t at) {
+            const __m128i x = _mm_loadu_si128(reinterpret_cast<const __m128i*>(a + at)), y = _mm_loadu_si128(reinterpret_cast<const __m128i*>(b + at));
+            return static_cast<uint64_t>(~_mm_movemask_epi8(_mm_cmpeq_epi8(x, y)) & 0xffff);
+        };
+        return quarter(0) | quarter(16) << 16 | quarter(32) << 32 | quarter(48) << 48;
+    }
+#endif
+    for (size_t at = 0; at < count; at += 8) {
+        uint64_t x = 0, y = 0;
+        const size_t size = std::min<size_t>(8, count - at);
+        std::memcpy(&x, a + at, size);
+        std::memcpy(&y, b + at, size);
+        if (x == y) continue;
+        for (size_t i = 0; i < size; ++i) bits |= static_cast<uint64_t>(a[at + i] != b[at + i]) << (at + i);
+    }
+    return bits;
+}
+
+// Marks the readers of every register that differs between two structs.
+template<typename Regs, size_t Count, size_t Marks>
+inline void mark_changed(const Regs& old_values, const Regs& new_values, const std::array<uint16_t, sizeof(Regs)>& owner,
+                         const RegisterAt (&regs)[Count], const ReaderMark (&marks)[Marks], uint64_t* run) {
+    const auto* a = reinterpret_cast<const unsigned char*>(&old_values);
+    const auto* b = reinterpret_cast<const unsigned char*>(&new_values);
+    for (size_t at = 0; at < sizeof(Regs); at += 64) {
+        for (uint64_t bits = differing_bytes(a + at, b + at, std::min<size_t>(64, sizeof(Regs) - at)); bits;) {
+            const uint16_t r = owner[at + static_cast<size_t>(std::countr_zero(bits))];
+            if (r == 0xffff) {
+                bits &= bits - 1;
+                continue;
+            }
+            const size_t end = regs[r].at + regs[r].size - at;
+            bits = end >= 64 ? 0 : bits & (~uint64_t{0} << end);
+            for (uint32_t m = regs[r].first; m < regs[r + 1].first; ++m) run[marks[m].word] |= marks[m].bits;
+        }
+    }
+}
 
 struct VProc : std::enable_shared_from_this<VProc> {
     enum State : int { FINISHED = 0, RUNNING = 1, WAITING = 2, SUSPENDED = 3, KILLED = 4 };

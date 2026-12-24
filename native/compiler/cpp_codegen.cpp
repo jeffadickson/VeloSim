@@ -28108,7 +28108,9 @@ protected:
         o += "        _coro_check_triggers();\n";
         o += "        if (" + wake + "_coro_resume_triggers()) _s = true;\n";
         if (!sva_tick_.empty()) o += "        if (!_finished) _sva_tick();\n";
-        o += "        if (!_finished) { eval_p0(); " + settle_call() + " }\n";
+        if (commits_early()) o += "        if (!_finished) {\n          const int _left = eval_p0();\n          if (_left == 1) return;\n"
+                                  "          if (!_left) { if (_s) continue; break; }\n          _settle();\n        }\n";
+        else o += "        if (!_finished) { eval_p0(); " + settle_call() + " }\n";
         if (!sva_tick_ev_.empty()) o += "        if (!_finished) _sva_tick_ev();\n";
         o += "        if (" + wake + "_coro_sched.resume_deferred()) _s = true;\n";
         o += "        _coro_check_triggers();\n";
@@ -28133,7 +28135,7 @@ protected:
             if (opts_.early_disable && !sva_disable_.empty()) o += "        _sva_disable();\n";
             if (skips_settle_) o += "        _due |= " + lit(process_causes_) + ";\n";
             o += "        commit0();\n";
-            o += "        snap0();\n";
+            if (!keeps_shadows()) o += "        snap0();\n";
             o += "        " + settle_call() + "\n";
             o += "        _nba_step = true;\n";
             o += "      }\n";
@@ -28232,6 +28234,7 @@ protected:
     std::unordered_map<int, std::set<int>> readers_;    // Cells that read a signal or array
     std::map<uint64_t, std::set<int>> woken_;           // Cells to run after each cause
     std::unordered_map<int, uint64_t> scheduled_by_;    // Causes that commit a register
+    std::unordered_set<int> unlisted_;                  // Signals and arrays that a process may write without saying so
     std::vector<std::pair<int, int>> cell_bit_;         // Word and bit of each cell
 
     // Registers without a shadow. No other process reads them, so the processes that
@@ -28248,6 +28251,9 @@ protected:
                sva_observe_.empty() && sva_actions_.empty() && sva_disable_.empty() && clocking_blocks_.empty() && !timed_masks_ &&
                std::none_of(coro_trigs_.begin(), coro_trigs_.end(), [](const auto& tr) { return tr.observed; });
     }
+
+    // A register that only scheduled updates change equals its shadow after each commit. Then one copy at the start is enough.
+    bool keeps_shadows() const { return skips_settle_ && !any_force_ && !timed_masks_ && !opts_.savable && !object_nba_; }
 
     std::string settle_call() const { return skips_settle_ ? "_settle();" : "eval_comb0();"; }
 
@@ -28362,6 +28368,7 @@ protected:
         if (opts_.vpi_objects || opts_.root_access) return keep("VPI or root access");
         // An imported function only changes what the call passes to it. Exported ones let C code call back.
         if (has_dpi_export_ || !embedded_adapters_.empty()) return keep("exported functions or embedded C code");
+        unlisted_.clear();
         // A system task may store into a variable without listing it. Whatever a process names but doesn't list, it may write.
         std::unordered_map<std::string_view, int> ids;
         for (const auto& s : sigs_) ids.emplace(std::string_view(s->cpp).substr(s->cpp.find('.') + 1), s->id);
@@ -28370,7 +28377,7 @@ protected:
             std::set<int> named;
             named_storage(code, ids, named);
             for (int id : named)
-                if (!it.rw.reads.count(id)) it.rw.writes.insert(id);
+                if (!it.rw.reads.count(id) && it.rw.writes.insert(id).second) unlisted_.insert(id);
         };
         for (int i : parts_[0].seq) list_all(*items_[static_cast<size_t>(i)], reached_code(items_[static_cast<size_t>(i)]->code));
         for (const auto& [it, text] : coro_launch_items_) list_all(*it, reached_code(text));
@@ -28579,10 +28586,10 @@ protected:
             else o += "    " + stype(s->w) + " " + base + (s->w > 64 ? "{};\n" : " = 0;\n");
         }
         if (shadowed.empty() && direct.empty()) return {};
-        if (direct.empty()) return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  alignas(32) NbaRegs" + K + " R" + K + "{}, N" + K + "{};\n";
+        if (direct.empty()) return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  alignas(64) NbaRegs" + K + " R" + K + "{}, N" + K + "{};\n";
         return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  struct DirectRegs" + K + " {\n" + direct +
-               "  };\n  struct AllRegs" + K + " : NbaRegs" + K + ", DirectRegs" + K + " {};\n  alignas(32) AllRegs" + K + " R" + K +
-               "{};\n  alignas(32) NbaRegs" + K + " N" + K + "{};\n" +
+               "  };\n  struct AllRegs" + K + " : NbaRegs" + K + ", DirectRegs" + K + " {};\n  alignas(64) AllRegs" + K + " R" + K +
+               "{};\n  alignas(64) NbaRegs" + K + " N" + K + "{};\n" +
                (may_wait_ ? "  alignas(32) DirectRegs0 _was0{}, _next0{};\n  bool _held = false;\n" : "");
     }
 
@@ -28869,9 +28876,16 @@ protected:
     std::string wake_registers(const PartInfo& P) const {
         std::map<uint64_t, std::map<std::set<int>, std::string>> compares; // By cause, then by readers
         std::map<uint64_t, std::set<int>> always;
+        // Few registers change at a time. Many of them are compared in blocks, and only those that differ are looked up.
+        std::vector<const Sig*> tested;
+        const bool plain = std::all_of(P.nba_sigs.begin(), P.nba_sigs.end(), [](const Sig* s) { return s->top_port || s->vkind == 0; });
+        for (const Sig* s : P.nba_sigs)
+            if (plain && readers_.count(s->id) && !direct_regs_.count(s->id) && !s->top_port && !s->mixed && !timed_masks_ && !s->shadow.empty()) tested.push_back(s);
+        if (tested.size() < 32 || tested.size() > 32 * 1024) tested.clear();
+        const std::unordered_set<const Sig*> blocks(tested.begin(), tested.end());
         for (const Sig* s : P.nba_sigs) {
             const auto r = readers_.find(s->id);
-            if (r == readers_.end() || direct_regs_.count(s->id)) continue;
+            if (r == readers_.end() || direct_regs_.count(s->id) || blocks.count(s)) continue;
             const auto by = scheduled_by_.find(s->id);
             const uint64_t cause = by == scheduled_by_.end() ? ~uint64_t{0} : by->second;
             if (s->vkind != 0 || s->mixed || timed_masks_ || s->shadow.empty()) {
@@ -28884,11 +28898,27 @@ protected:
         std::string o = "    const uint64_t _fired = _due;\n    _due = 0;\n";
         if (two_versions_) {
             size_t cost = 0;
-            for (const Sig* s : P.nba_sigs) cost += readers_.count(s->id) ? 7 : 0;
+            for (const Sig* s : P.nba_sigs) cost += !readers_.count(s->id) ? 0 : blocks.count(s) ? 1 : 7;
             o += "    _reached |= _fired;\n    if (_steps >= _next_sample) _cost_checked += " + std::to_string(cost) + ";\n";
         }
         o += "    if constexpr (!_checks) {\n      _changed |= _fired;\n    } else {\n    _woken = true;\n";
         if (two_versions_) o.replace(o.find("if constexpr"), 12, "if");
+        if (!tested.empty()) {
+            std::string list, marks;
+            size_t count = 0;
+            for (const Sig* s : tested) {
+                const std::string base = "NbaRegs0::" + s->cpp.substr(s->cpp.find('.') + 1);
+                list += "      {offsetof(NbaRegs0, " + base.substr(10) + "), sizeof(" + base + "), " + std::to_string(count) + "},\n";
+                std::map<int, uint64_t> words;
+                for (int c : readers_.at(s->id)) words[cell_bit_[static_cast<size_t>(c)].first] |= uint64_t{1} << cell_bit_[static_cast<size_t>(c)].second;
+                for (const auto& [word, bits] : words) marks += "      {" + std::to_string(word) + ", " + lit(bits) + "},\n";
+                count += words.size();
+            }
+            o += "    static constexpr vsim_rt::RegisterAt _regs[] = {\n" + list + "      {sizeof(NbaRegs0), 0, " + std::to_string(count) + "}};\n"
+                 "    static constexpr vsim_rt::ReaderMark _marks[] = {\n" + marks + "    };\n"
+                 "    static constexpr auto _owner = vsim_rt::register_owners<sizeof(NbaRegs0)>(_regs);\n"
+                 "    vsim_rt::mark_changed(static_cast<const NbaRegs0&>(R0), N0, _owner, _regs, _marks, _run.data());\n";
+        }
         for (const auto& [cause, cells] : always) o += wake_cells(cells, "    ", cause == ~uint64_t{0} ? "" : "_fired & " + lit(cause));
         for (const auto& [cause, list] : compares) {
             if (cause != ~uint64_t{0}) o += "    if (_fired & " + lit(cause) + ") {\n";
@@ -31372,19 +31402,29 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         for (size_t k = 0; k < parts_.size(); ++k) {
             const std::string K = std::to_string(k);
             const PartInfo& P = parts_[k];
+            if (skips_settle_) o += "  bool _shadowed = false; // Whether each shadow has started out equal to its register\n";
             o += "  void snap" + K + "() {\n";
             if (timed_masks_)
                 for (Sig* s : P.nba_sigs)
                     o += "    _pending" + std::to_string(s->id) + " = 0;\n";
             for (Sig* s : P.nba_sigs)
                 if (s->mixed) o += "    _pending" + std::to_string(s->id) + " = {};\n";
+            const bool once = keeps_shadows();
+            if (once) o += "    if (_shadowed) {\n";
+            std::string changed;
+            for (Sig* s : P.nba_sigs)
+                if (!s->top_port && !direct_regs_.count(s->id) && (s->vkind || s->mixed || s->blk_process || s->blk_initial || unlisted_.count(s->id)))
+                    changed += "      " + s->shadow + " = " + s->cpp + ";\n";
+            if (once) o += changed + "    } else {\n      _shadowed = true;\n  ";
             bool st = false;
             for (Sig* s : P.nba_sigs) st = st || (!s->top_port && !direct_regs_.count(s->id));
             if (st) o += "    N" + K + " = R" + K + ";\n";
+            if (once) o += "    }\n";
             for (Sig* s : P.nba_sigs)
                 if (host_forced(s)) o += "    " + s->shadow + " = " + host_unforced(s, "", s->cpp) + ";\n";
                 else if (s->top_port) o += "    " + s->shadow + " = " + s->cpp + ";\n";
-            for (Arr* a : P.nba_arrs) o += "    q_" + a->cpp + ".clear();\n";
+            if (!once)
+                for (Arr* a : P.nba_arrs) o += "    q_" + a->cpp + ".clear();\n";
             o += "  }\n  void commit" + K + "() {\n";
             if (skips_settle_) o += wake_registers(P);
             if (!direct_regs_.empty() && may_wait_)
@@ -31435,10 +31475,12 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     if (a->ew > 64) o += "    for (const auto& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = w.val;\n";
                     else o += "    for (const Nba& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = static_cast<" + stype(a->ew) + ">((static_cast<uint64_t>(" + a->cpp + "[w.idx]) & ~w.mask) | w.val);\n";
                 }
+                if (once) o += "    q_" + a->cpp + ".clear();\n";
             }
             o += "  }\n";
             std::string joined_seqs; // Bodies of joined processes, after the function that calls them
-            o += "  void eval_p" + K + (startup_edges_ ? "(bool active_slot = false)" : "()") +
+            if (commits_early()) o += "  // What it leaves: 0 it did nothing, 1 nothing is left to do in this step, 2 maybe more\n";
+            o += (commits_early() ? "  int eval_p" : "  void eval_p") + K + (startup_edges_ ? "(bool active_slot = false)" : "()") +
                  " {\n    if (pin_changed" + K + "()) " + (skips_settle_ && !vpi() ? "{ _changed |= " + lit(kInputsMoved) + "; _settle(); }" : "eval_comb" + K + "();") + "\n";
             if (!P.edge_code.empty() || !P.chg_code.empty()) {
                 // IEEE 1800-2023 §4.4: settle blocking writes and blocking-derived
@@ -31446,7 +31488,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 // A chain of distinct wait continuations can legitimately
                 // consume more than eight rounds in a single simulation tick.
                 if (wait_processes_) o += "    unsigned _rounds = 0;\n";
-                if (commits_early()) o += "    bool _launched = _coro_nba_pending; // By a process that suspends\n";
+                if (commits_early()) o += "    bool _launched = _coro_nba_pending; // By a process that suspends\n    int _left = 0;\n";
                 o += wait_processes_ ? "    for (;;) {\n"
                                      : "    for (int _nba = 0; _nba < 8; ++_nba) {\n";
                 if (startup_edges_) {
@@ -31655,18 +31697,16 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 if (cov_active_) o += "        _vcov_quiet = false;\n";
                 o += "      }\n";
                 if (commits_early()) {
-                    if (stores.empty()) o += "      if (_did_snap && _coro_nba_pending) _quiet = _coro_quiet();\n";
-                    else o += "      if (_did_snap && _coro_nba_pending && !_quiet) _quiet = _coro_quiet();\n";
-                    o += "      if (_did_snap && _coro_nba_pending && _quiet) {\n        _coro_nba_pending = false;\n"
+                    o += std::string("      if (!_did_snap) break;\n      _left = 2;\n      if (") + (stores.empty() ? "" : "_quiet || ") + "_coro_quiet()) {\n        _coro_nba_pending = false;\n"
                          "        if (_launched) _due |= " + lit(process_causes_) + ";\n        _launched = false;\n"
-                         "        commit0();\n        snap0();\n        _settle();\n        if (!_coro_quiet()) break;\n        continue;\n      }\n";
+                         "        commit0();\n" + (keeps_shadows() ? "" : "        snap0();\n") + "        _settle();\n        if (!_coro_quiet()) break;\n        if (_nba < 7) _left = 1;\n        continue;\n      }\n";
                 }
                 const std::string cmt = (use_coro_ && coro_has_nba_ && k == 0) ? "if (!_coro_nba_pending) commit0();"
                     : (k == 0 && opts_.early_disable && !sva_disable_.empty() ? "_sva_disable(); " : "") + ("commit" + K + "();");
-                o += "      if (!_did_snap) break;\n      " + cmt + "\n" + cov_committed("      ", use_coro_) + "      " +
+                o += (commits_early() ? "      " : "      if (!_did_snap) break;\n      ") + cmt + "\n" + cov_committed("      ", use_coro_) + "      " +
                      (skips_settle_ ? settle_call() : "eval_comb" + K + "();") + "\n    }\n";
             }
-            o += "  }\n" + joined_seqs;
+            o += (commits_early() ? "    return _left;\n  }\n" : "  }\n") + joined_seqs;
         }
         if (vpi()) {
             o += "  void _vpi_sync() {\n    if (vsim_rt::g_dirty) {\n      vsim_rt::g_dirty = false;\n";
@@ -31708,7 +31748,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                                         lit(vpi() ? ~uint64_t{0} : kInputsMoved) + ";\n      ";
                 o += "const uint64_t _now = _coro_now();\n      _coro_check_triggers();\n"
                      "      if (!_finished) { " + std::string(coro_has_nba_ ? "snap0(); " : "") + "_coro_sched.resume_timed(_now); _coro_settle(); }\n"
-                     "      if (!_finished) eval_p0();\n"
+                     + (commits_early() ? "" : "      if (!_finished) eval_p0();\n") +
                      "      if (!_finished) { for (unsigned _dl = 0; _dl < 1000000u && !_finished; ++_dl) {\n"
                      "        if (" + wake + "_coro_sched.has_timed_at(_now)) { _coro_sched.resume_timed(_now); _coro_settle(); continue; }\n"
                      "        if (" + (wake.empty() ? "_coro_sched.has_active() || _coro_sched.has_zero()" : "(!_finishing && (_coro_sched.has_active() || _coro_sched.has_zero()))") +
