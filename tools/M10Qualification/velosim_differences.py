@@ -16,6 +16,7 @@ tables at the end record exactly what differs, and anything else is a failure.
 Illegal code belongs here only when VeloSim refuses it for that reason alone.
 """
 from velosim_internals import absent, figure
+from velosim_counts import COUNTS, COUNT_TRACES
 
 FINISHED = "*-* All Finished *-*"
 UNSUPPORTED = "expects Verilator to refuse legal code that it does not support: "
@@ -24,6 +25,8 @@ ORDER = "initial processes of different instances run in another order, which th
 LIMIT = "expects Verilator's iteration limit to stop always @* x = ~x, which waits for itself (9.2.2.2, 9.4.2)"
 TEXTS = ("\\r is not an escape and a backslash joins lines (5.9), and each null argument prints a space (21.2.1); "
          "Verilator differs in all three")
+ILLEGAL = "the design is illegal and VeloSim refuses it: "
+COUNTING = "counts how often Verilator evaluates each process and expression; "
 FOURSTATE = "expects a message that Verilator's own --fourstate option is unfinished"
 
 # driver: (reason, messages of the driver's own checks to set aside)
@@ -36,7 +39,7 @@ DIFFERENCES = {
     "t_order_wireloop": ("expects Verilator's warning that a combinational loop is slow to simulate",
                          (r"File_grep: \S+/vlt_compile\.log: Regexp not found: %Warning-UNOPTFLAT: .*",)),
     "t_property_s_eventually_unsup": (UNSUPPORTED + "a cycle delay inside s_eventually", ()),
-    "t_property_unsup": (UNSUPPORTED + "eventually with a range", ()),
+    "t_module_reserved_keyword": (UNSUPPORTED + "a module called interrupt, which is a word of its C++ compiler", ()),
     "t_timing_unset1": (TIMING, ()),
     "t_timing_unset2": (TIMING, ()),
     "t_timing_unset3": (TIMING, ()),
@@ -45,13 +48,16 @@ DIFFERENCES = {
 # These designs have no $finish or can't end well, so a clean build is all there is to check.
 # t_property_s_eventually_unsup finishes while strong properties are open, which then fail (16.12.2).
 # t_timing_unset1 waits for a value that nothing assigns, until its own $stop.
-ENDLESS = frozenset(("t_order_wireloop", "t_property_s_eventually_unsup", "t_timing_unset1", "t_timing_unset3"))
+ENDLESS = frozenset(("t_module_reserved_keyword", "t_order_wireloop", "t_property_s_eventually_unsup", "t_timing_unset1", "t_timing_unset3"))
 
 # Each driver from here on has an entry in OUTPUTS, GOLDENS, TRACES or REFUSALS, except
 # for the two iteration limits, which velosim_backend.py runs to its own time limit.
 DIFFERENCES.update({
     "t_array_mda": ("an out-of-range row of a two-state array reads 0 (IEEE 1800-2023 7.4.5); Verilator reads row 0",
                     ()),
+    "t_assert_elab_p": ("expects Verilator's own layout for the message of $info, with %m left as it is; 21.2.1.6 "
+                        "makes it the name of the instance",
+                        ()),
     "t_assert_nonconsec_rep": ("an attempt whose antecedent matches many times fails once, as in the Questa "
                                "counts in the driver",
                                ()),
@@ -106,6 +112,32 @@ DIFFERENCES.update({
     "t_typename": ("the names of enums and classes in $typename are up to the tool (20.6.1); the golden has "
                    "Verilator's",
                    ()),
+    "t_constraint_global_cls_arr": (ILLEGAL + "a class handle has no order, so >= can't compare one with 8 (8.4)", ()),
+    "t_cover_fsm_sel_assign": ("two processes race at one clock edge, and both orders are legal (4.7)", ()),
+    "t_cover_fsm_two_proc_multi": (COUNTING + "VeloSim runs a process once for each change of what it reads", ()),
+    "t_cover_line_cc_vlt": (COUNTING + "it also counts no pass of do ; while (0), which has one (12.7.5)", ()),
+    "t_cover_line_expr_cc": (COUNTING + "it also expects randomize() to fail with a constraint that can hold", ()),
+    "t_cover_line_trace": (COUNTING + "it also expects Verilator's names for variables of functions and generate blocks", ()),
+    "t_cover_sys_line_expr": ("expects each random call to run once for the test and again for each count, which "
+                              "changes the numbers that the design gets (20.14), and Verilator's text for three constant "
+                              "expressions",
+                              ()),
+    "t_cover_trace_always": (COUNTING + "one count goes up by two at a time when no input changes", ()),
+    "t_covergroup_coverpoint_method_unsup": ("expects coverage as a fraction of 1, and it is a percentage (19.8)", ()),
+    "t_display_p_elab": ("expects x as the text of a queue and an associative array, not their elements (21.2.1.7)", ()),
+    "t_fsm_register_wrapper_noinline": ("the first clock edge and the reset change at time 0, in an order that the "
+                                        "standard leaves open (4.7)",
+                                        ()),
+    "t_interface_ar3": (ILLEGAL + "the slice [2:0] of an array declared [0:2] runs the wrong way (7.4.6)", ()),
+    "t_interface_modport_expr_array": (ILLEGAL + "it assigns to inputs of a modport (25.5)", ()),
+    "t_property_unsup": (ILLEGAL + "its assertions have no clock (16.16)", ()),
+    "t_randomize_inline_var_ctl_unsup_1": (ILLEGAL + "randomize() is given members of other objects (18.11)", ()),
+    "t_randsequence_svtests": (ILLEGAL + "one production is defined twice and two are missing (18.17)", ()),
+    "t_sequence_within": ("assertion counts equal the Questa counts in the driver; Verilator's do not", ()),
+    "t_split_var_2_trace": ("an index outside the array has no element (7.4.5) and reads 0 in two-state mode; "
+                            "Verilator returns a neighbor",
+                            (figure("SplitVar,"),)),
+    "t_tri_assigndly_nba": ("the last nonblocking assignment to a variable wins (10.4.2), also when it writes z", ()),
     "t_unopt_converge_initial_run_bad": (LIMIT, ()),
     "t_unopt_converge_run_bad": (LIMIT, ()),
 })
@@ -243,6 +275,36 @@ OUTPUTS = {
     ),
 }
 
+OUTPUTS.update({
+    "t_covergroup_coverpoint_method_unsup": (
+        "coverage a = 93.750000",
+        "coverage b = 80.000000",
+        FINISHED,
+    ),
+    "t_display_p_elab": (
+        "%Error: t/t_display_p_elab.v:39:  got='>'{1, 2}<' exp='x'",
+        "%Error: t/t_display_p_elab.v:48:  got='>'{1:10, 2:20}<' exp='x'",
+        FINISHED,
+    ),
+    "t_sequence_within": (
+        "%Error: t/t_sequence_within.v:110:  got=20 exp=25",
+        "%Error: t/t_sequence_within.v:111:  got=22 exp=23",
+        "%Error: t/t_sequence_within.v:113:  got=16 exp=21",
+        "%Error: t/t_sequence_within.v:114:  got=9 exp=15",
+        "%Error: t/t_sequence_within.v:115:  got=4 exp=15",
+        "%Error: t/t_sequence_within.v:116:  got=10 exp=15",
+        "%Error: t/t_sequence_within.v:117:  got=15 exp=23",
+        FINISHED,
+    ),
+    "t_tri_assigndly_nba": (
+        *("%Error: t/t_tri_assigndly_nba.v:50:  got=z exp=0 (tribus !== driver1_dat)",
+          "%Error: t/t_tri_assigndly_nba.v:50:  got=z exp=1 (tribus !== driver1_dat)") * 6,
+        "%Error: t/t_tri_assigndly_nba.v:50:  got=z exp=0 (tribus !== driver1_dat)",
+        FINISHED,
+    ),
+    "t_split_var_2_trace": OUTPUTS["t_split_var_0"],
+})
+
 DISPLAY = (
     "-[0] Embedded tab '\t' and <#013> return",
     "-[0] Embedded",
@@ -320,6 +382,33 @@ TRACES = {
 REFUSALS = {
     # The rule for m43 names a missing module too, m43alt.
     "t_config_rules": "elaboration error: unknown module 'm42'\nelaboration error: unknown module 'm43'",
+    "t_constraint_global_cls_arr": ("VSIM_UNSUPPORTED t/t_constraint_global_cls_arr.v:32:11 CLASS_HANDLE_ORDER: select an integral member before ordering class handles"),
+    "t_interface_ar3": ("elaboration error: VFE_INSTANCE_PORT_WIDTH t/t_interface_ar3.v:65 primsig: expected a constant slice of 3 unpacked elements of 32 bits, in declaration order"),
+    "t_interface_modport_expr_array": ("elaboration error: VFE_MODPORT_INPUT_WRITE t/t_interface_modport_expr_array.v:37 cannot drive port.ch0_rd\n"
+        "elaboration error: VFE_MODPORT_INPUT_WRITE t/t_interface_modport_expr_array.v:38 cannot drive port.ch1_rd"),
+    "t_property_unsup": "\n".join(f"VSIM_UNSUPPORTED t/t_property_unsup.v:{line}:3 SVA_NO_CLOCK: a concurrent assertion needs a clocking event"
+                                  for line in (64, 79, 89, 91, 93, 95, 97, 99, 101, 111, 113, 115, 117, 119, 121, 123)),
+    "t_randomize_inline_var_ctl_unsup_1": ("VSIM_UNSUPPORTED t/t_randomize_inline_var_ctl_unsup_1.v:20:11 RAND_ARGUMENT: randomize() takes the names of the object's own variables\n"
+        "VSIM_UNSUPPORTED t/t_randomize_inline_var_ctl_unsup_1.v:21:11 RAND_ARGUMENT: randomize() takes the names of the object's own variables"),
+    "t_randsequence_svtests": ("elaboration error: VFE_RANDSEQUENCE_PRODUCTION t/t_randsequence_svtests.v:173 production add is defined twice\n"
+        "elaboration error: VFE_RANDSEQUENCE_PRODUCTION t/t_randsequence_svtests.v:173 production sub_a is not defined\n"
+        "elaboration error: VFE_RANDSEQUENCE_PRODUCTION t/t_randsequence_svtests.v:173 production sub_b is not defined"),
     "t_infinite_recursion": ("elaboration error: VFE_INVALID_RANDOM_HOOK t/t_infinite_recursion.v:11 "
                              "expected instance void function pre_randomize without arguments"),
 }
+
+GOLDENS.update(COUNTS)
+TRACES.update(COUNT_TRACES)
+# out[3] of t and out of shifter3 stay 0 instead of taking the neighbor's value. 176 signals lack only the change at
+# time 80, which follows the assignment after $finish in the same process. 49 variables of generate blocks, named
+# blocks and an unused variable are in VeloSim's waveform only.
+TRACES["t_split_var_2_trace"] = "ac221174fdfce82b188aa7ed3bfd67196d65f27c9849ee5a8020bb006c5ea1bc"
+
+# All that the front end prints while it builds a legal design.
+MESSAGES = {
+    "t_assert_elab_p": ("-Info: t/t_assert_elab_p.v:14: t.pipe: t.pipe test.sv:25: 4=4 2=2 "
+                        "STAGE_IDS='{'{'h1, 'h1}, '{'h1, 'h1}, '{'h1, 'h1}, '{'h1, 'h1}}"),
+}
+
+# The top module, where the file also has one that is there for other simulators.
+TOPS = {"t_sequence_within": "t"}

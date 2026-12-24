@@ -3124,6 +3124,21 @@
         };
         auto& methods=inline_methods_[type];
         if (auto it=methods.find(call);it!=methods.end()) return receiver+it->second+"()";
+        // The arguments name variables of the object itself (IEEE 1800-2023 18.11). A path from the object's own
+        // handle, as in o.randomize(o.x), means the same.
+        const auto owns=[&](std::string_view name) {
+            const std::string root(name.substr(0,name.find_first_of(".[(:")));
+            return !root.empty() && (type->find_field(root) || type->find_arr_field(root));
+        };
+        for (auto* arg:lst(call,"Tf_call_args")) {
+            if (arg && (arg->object_type()==OT::Constant || owns(arg->name()))) continue;
+            const auto path=arg && arg->object_type()==OT::HierPath ? lst(arg,"Path_elems") : std::vector<Node*>{};
+            if (!path.empty() && path[0] && owns(path[0]->name())) continue;
+            const auto* object=ref1(call,"Prefix");
+            if (path.size()>1 && path[0] && path[1] && object && path[0]->name()==object->name() && owns(path[1]->name())) continue;
+            unsupported(call,"RAND_ARGUMENT: randomize() takes the names of the object's own variables");
+            return std::string("0ULL");
+        }
 
         // A single explicit integral target overrides the stored modes
         // for this call only. Keep hard constraints on frozen siblings.

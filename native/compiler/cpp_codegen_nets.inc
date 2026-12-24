@@ -187,6 +187,7 @@ std::string fit_plane(const std::string& plane, uint32_t w, bool S, uint32_t W) 
 std::string gen_plane(Node* n, uint32_t W, bool S) {
     const bool outer = plane_mode_;
     plane_mode_ = false;
+    ++cov_mute_; // The value of the same expression already counts.
     std::string out;
     if (!may_float(n)) {
         out = onesc(W);
@@ -237,6 +238,7 @@ std::string gen_plane(Node* n, uint32_t W, bool S) {
             std::swap(s->cpp, text);
         }
     }
+    --cov_mute_;
     plane_mode_ = outer;
     return out;
 }
