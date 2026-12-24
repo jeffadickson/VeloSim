@@ -670,7 +670,7 @@ foreach(probe IN LISTS selected_probes)
   elseif(probe STREQUAL "settlereads")
     set(emission --settle-reads)
   elseif(probe STREQUAL "wavescope")
-    set(emission --trace)
+    set(emission --trace --coverage-user --trace-coverage)
     # The campaign host opens the file when the design asks for a dump.
     set(probe_host "${CMAKE_CURRENT_LIST_DIR}/../../tools/M10Qualification/upstream_host.cpp")
     set(native_flags -DVS_TRACE=1 -DVS_TRACE_FILE="wavescope.vcd" -DVS_TIMING_LOOP=1 -DVS_SELF_DRIVEN=1
@@ -2122,7 +2122,8 @@ STREAMBITS_OK]=])
     endif()
     file(READ "${probe_work}/wavescope.vcd" wave)
     foreach(entry "scope module u " "var wire 4 [^ ]+ x " "var wire 8 [^ ]+ word " "var real 64 [^ ]+ level "
-        "rows.0. " "rows.1. " "scope [a-z]+ g " "scope [a-z]+ unnamedblk1 " " bare " "count " "r1.5 " "b0*1011010 ")
+        "rows.0. " "rows.1. " "scope [a-z]+ g " "scope [a-z]+ unnamedblk1 " " bare " "count " "r1.5 " "b0*1011010 "
+        "var wire 32 [^ ]+ seen_vlCoverageUserTrace ")
       if(NOT wave MATCHES "${entry}")
         message(FATAL_ERROR "Waveform lacks '${entry}':\n${wave}")
       endif()

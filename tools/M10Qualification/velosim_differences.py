@@ -70,9 +70,6 @@ DIFFERENCES.update({
     "t_gen_upscope": (ORDER, ()),
     "t_genfor_signed": (ORDER, ()),
     "t_infinite_recursion": ("declares pre_randomize as a task, and it has to be a void function (18.6.2)", ()),
-    "t_multidriven_simple": ("a combinational process runs once the writer of its input suspends (4.5); "
-                             "Verilator inlines it into the writer",
-                             ()),
     "t_opt_expand_keep_widths": ("$monitor prints once for each time step (21.2.3); Verilator prints one line twice",
                                  ()),
     "t_param_avec": ("an array assigned between opposite ranges pairs elements left to right (7.6); Verilator "
@@ -146,19 +143,6 @@ OUTPUTS = {
         "                  10 d=1,e=1",
         "                  20 d=1,e=0",
         "%Error: t/t_force_release.v:34:  got='h1 exp='h00000000",
-    ),
-    "t_multidriven_simple": (
-        "%Error: t/t_multidriven_simple.v:142:  got=0 exp=1 (v0 !== 1)",
-        "%Error: t/t_multidriven_simple.v:143:  got=0 exp=1 (v1 !== 1)",
-        "%Error: t/t_multidriven_simple.v:144:  got=0 exp=1 (v2 !== 1)",
-        "%Error: t/t_multidriven_simple.v:145:  got=0 exp=1 (v3 !== 1)",
-        "%Error: t/t_multidriven_simple.v:146:  got=0 exp=1 (v4 !== 1)",
-        "%Error: t/t_multidriven_simple.v:149:  got=1 exp=0 (v0 !== 0)",
-        "%Error: t/t_multidriven_simple.v:150:  got=1 exp=0 (v1 !== 0)",
-        "%Error: t/t_multidriven_simple.v:151:  got=1 exp=0 (v2 !== 0)",
-        "%Error: t/t_multidriven_simple.v:152:  got=1 exp=0 (v3 !== 0)",
-        "%Error: t/t_multidriven_simple.v:153:  got=1 exp=0 (v4 !== 0)",
-        FINISHED,
     ),
     "t_param_avec": (
         "%Error: t/t_param_avec.v:49:  got='h00000011 exp='h0000000a",

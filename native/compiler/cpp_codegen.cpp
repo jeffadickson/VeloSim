@@ -29529,6 +29529,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             o += "    rt.add_param(" + std::to_string(pm.scope) + ", \"" + cstr(pm.name) + "\", " + lit(pm.val) + ", " + std::to_string(pm.w) + ", " + (pm.sgn ? "true" : "false") + ");\n";
             if (pm.real) o += "    rt.sigs.back().kind = 1;\n";
         }
+        if (!deferred_start()) o += cov_traced_counters();
         o += "  }\n";
         return o;
     }
