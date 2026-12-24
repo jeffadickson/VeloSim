@@ -1515,22 +1515,26 @@ Wave 227 resolved the 3 coroutine class `native-failure`s (`t_scheduling_7`, `t_
 ## QUAL-459 | Waves 278–300 honest out-of-scope CLI/host buckets and IEEE-vs-Verilator divergences
 
 ### Out-of-scope CLI / host / PLI buckets (remain honestly rejected)
-- Reporting/coverage/debug: the `--coverage*`, `--debug*` and `--dump*` options not listed under "Ignored tool-only options" below.
+- Reporting/debug: the `--debug*` and `--dump*` options not listed under "Ignored tool-only options" below.
 - Alternate backends/hosts: `--public`, `--protect-lib`, `.vlt` config files with any directive not listed below, custom C++/PLI hosts, and `compile-golden` expectations other than the two kinds described below.
 - Fatal/semantic warning overrides: `-Werror-*`, `--Werror-*`, `-Wno-fatal`, `--Wno-fatal`, `-Wno-CONSTRAINTIGN`, `--Wno-CONSTRAINTIGN`.
-- Verilator-internal extensions: `$c(...)` inline C++ escapes and defining the `VERILATOR` preprocessor macro, except for drivers that compile their own DPI C sources. Those sources are already built with `-DVERILATOR`, so the SystemVerilog side must agree with them.
+- Verilator-internal extensions: `$c(...)` text that uses Verilator's own C++ model (see "Inline C++" below) and defining the `VERILATOR` preprocessor macro, except for drivers that compile their own DPI C sources. Those sources are already built with `-DVERILATOR`, so the SystemVerilog side must agree with them.
 
 ### DPI-C arguments (C# path)
 Every IEEE 1800-2023 Annex H argument type is passed: C numbers, `chandle`, `string`, packed vectors of any width, fixed arrays with any number of dimensions, and open arrays. `--dpi-hdr` writes the matching C prototypes.
 - An exported task returns `void`, as Verilator's does. IEEE gives it an `int` disable status. Imported tasks do return `int`.
 - An open array accepts one dynamic dimension, which must be the outermost.
-- `t_dpi_qw` still fails: a continuous assignment read right after an import in the same `initial` block has not settled yet.
+- After a context import that called an export, the nets settle before the calling `initial` block goes on (4.7 allows it). Calls from other processes, functions and class methods do not do this.
 - `/*verilator sformat*/` on the last argument of a subroutine, `sformat -task -var` in a control file and `vfe-cs --format-argument task.argument` let that argument take a format and its values, as `$sformatf` does.
 - An import declared in `$unit` runs in the scope `$unit`. With Verilator's product name set it runs in the scope of its caller, as in Verilator.
 
+### Inline C++ (`$c`)
+`$c`, `$c32` and the other `$c` forms work in two-state mode. After `this->`, the text may name a variable, port, task or function of the enclosing instance, and it reads, writes and calls the real object.
+- Refused: any other `this->` name, `vlSymsp`, `vlSelf`, and `VL_` macros other than `VL_ASSIGN_W`. Text inside a C++ string literal is checked in the same way.
+
 ### Ignored tool-only options (C# path)
 The adapter drops options that only tune, report on or debug Verilator, instead of rejecting the driver. `TOOL_FLAGS`, `TOOL_OPERANDS`, `TOOL_LEVELS` and `VLT_DIRECTIVES` in `velosim_backend.py` are the complete list. Each drop is recorded as `ignored_options` in the driver's `velosim.json`.
-- An ignored option is not an implemented one. `--coverage*` produces no coverage data and `--trace-fst` writes no FST file. Drivers that inspect such output still fail their own check.
+- An ignored option is not an implemented one. `--trace-fst` writes no FST file. Drivers that inspect such output still fail their own check.
 - Options that can change simulation results are still rejected. `--converge-limit` is dropped for the designs in `SELF_WAKING` only.
 - `always @* x = ~x` waits for itself, so under IEEE 1800-2023 9.2.2.2 and 9.4.2 nothing ever wakes it. Verilator repeats it until its limit and stops with an error. The adapter runs these designs (`SELF_WAKING`) to the time limit instead of comparing that error, and fails them if they print or finish.
 - `--structs-packed` is ignored. It gives unpacked structures the packed layout Verilator used before 5.006, which code that is legal under IEEE 1800-2023 7.2 can't tell apart.
@@ -1557,11 +1561,25 @@ The adapter drops options that only tune, report on or debug Verilator, instead 
 - `summary.json` counts `passed`, `failed`, `skipped`, `not_applicable` and `intentional_difference`. They add up to 2,238.
 - Not listed, because something else is missing or it is a choice: `t_opt_dead` (the DPI header lacks the imported functions), `t_flag_make_cmake`, `t_embed1` and `t_hier_block_cmake` (they run Verilator's build tools), and `t_opt_slice` and `t_opt_slice_no` (they need SystemC).
 
+### Drivers that run in four-state mode
+VeloSim runs the driver suite in two-state mode. `FOUR_STATE` in `tools/M10Qualification/velosim_backend.py` names the only four exceptions: `t_inside`, `t_math_signed5`, `t_math_signed5_timing` and `t_select_runtime_range`. Outside Verilator they check for X (for example `0/0` in 11.4.3), which two-state mode reads as 0. The adapter gives the reader `--four-state` for them and writes `"four_state": true` in `velosim.json`.
+- In four-state mode a comparison or `inside` with a real operand needs constants on both sides. Anything else is refused.
+
 ### Drivers that expect Verilator to refuse legal code
 `tools/M10Qualification/velosim_differences.py` lists drivers that pass only when legal code is refused or warned about, which goes against VeloSim's rule to run legal code. The adapter builds the design normally instead. When it builds, and runs if it has a `$finish`, the kind is `intentional-difference` and `driver_ok` is false.
 - Counted there now: `t_timing_unset2`, `t_timing_unset3`, `t_order_wireloop`, `t_force_readwrite_unsup`, `t_fourstate_fourstate_unsup` and `t_fourstate_fourstate_hier_unsup`.
 - Listed but still failures, because VeloSim lacks the feature too: `t_disable_genfor_unsup` and `t_disable_within_task_unsup` (disable of a block in another scope), `t_property_s_eventually_unsup`, `t_property_unsup`, and `t_timing_unset1` (strong `s_until`).
 - Not listed: `t_covergroup_coverpoint_method_unsup`, which asks every other simulator to run the design, and `t_force_complex_sel_unsup`, because IEEE 1800-2023 10.6.2 does not allow `force` on a variable bit-select.
+
+### Coverage (C# path)
+`--coverage`, `--coverage-line`, `-toggle`, `-expr`, `-user` and `-fsm` write a coverage file that Verilator's own tools can read. `velosim_coverage` does the work of `verilator_coverage`: annotate, merge, rank, report and write lcov files. Coverage control comments and the `.vlt` directives in `COVERAGE_DIRECTIVES` in `velosim_backend.py` are honored. Counts equal Verilator's except here:
+- A plain `always_comb` or `always @*` counts once for each time VeloSim evaluates it. Verilator evaluates such a block a different number of times, so only zero against nonzero can be compared.
+- Verilator counts some expression points in case arms that were not reached. VeloSim counts only what ran (`t_cover_fsm_two_proc_multi`).
+- Verilator evaluates an operand with side effects, such as `$dist_uniform(seed, ...)`, again for its expression points. VeloSim evaluates it once (`t_cover_sys_line_expr`).
+- State machines whose reset is a direct active-low signal are reported too. Verilator leaves them out.
+- `t_cover_line_expr_cc` expects `randomize()` to fail. `t_cover_fsm_sel_assign` depends on the order of two processes that race.
+- `t_cover_line_cc`, `t_cover_line_cc_vlt` and `t_cover_line_trace` run a task through inline C++ (`$c`), which is out of scope. `t_cover_line_trace` also needs trace counters for covered lines (`--trace-coverage`), which are not written.
+- `t_fsm_register_wrapper_noinline` expects a reset that an `initial` block raises at time 0 to clock the register once more, but only in modules that Verilator did not inline. The same design inlined expects no such event, and VeloSim gives that result for both.
 
 ### Mixed blocking and nonblocking writes
 In the two-state coroutine and cycle backends a blocking write keeps the bits that are already scheduled for the same variable. The four-state backend still loses the scheduled bits, as do two-state variables reached through a virtual interface.
@@ -1603,6 +1621,8 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - `t_opt_expand_keep_widths`: `$monitor` prints once for a time step (21.2.3); Verilator's golden has the line twice.
 - `t_constraint_global_cls_arr`: a class handle compared with an integer is refused (8.4).
 - `t_math_div.v:109-110`: division by a run-time zero is X, which two-state mode shows as 0.
+- `t_display_p_elab`: outside Verilator it expects `$sformatf(">%p<", Q)` of a queue to be the text `x`, a placeholder that no simulator prints.
+- `t_randsequence_svtests`: outside Verilator it defines one production twice and uses productions `sub_a` and `sub_b` that do not exist. The source is refused.
 - `t_param_type5`: the expected `$typename` text is Verilator's own spelling, not the one in 20.6.1.
 - `t_math_shortreal`: `shortreal` has 32 bits (6.12). Verilator documents that it reads `shortreal` as `real`. `vfe-cs --shortreal-as-real` does the same, and the test adapter passes it. The default keeps 32 bits.
 - `t_typename`: 6.6 and 20.6.1 leave the spelling of enum and class names to the tool; the golden has Verilator's.
@@ -1610,7 +1630,6 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - `t_split_var_0`, `t_split_var_2_trace`: both read element 1 of an array declared `[-1:0]`. That index is out of range and gives X (7.4.5), or 0 in two-state mode; Verilator returns a neighbouring element.
 - `t_param_in_func`, `t_param_in_func_noinline`: `4'(8)` of a signed constant is -8 (6.24.1), so the index is out of range; Verilator reads element 8.
 - `t_select_plus.v:65`: IEEE 1800 §11.5.1 partial out-of-bounds write yields `80'h0f` (Verilator produces `80'h0e`).
-- `t_math_signed5.v:150-152`: two-state mode evaluates `0/0 == 0` (`4'he`) without fabricating X; four-state mode produces `4'bxxxx`.
 - `t_queue_slice.v:131`: IEEE 1800-2023 §7.10.1 defines `int qi[$:5]` as max index `5` = **6** elements (`VsimBoundedQueue<..., 6>`), whereas Verilator truncates to size `5`.
 - `t_multidriven_simple`: reads the output of a combinational process immediately after a blocking write to its input, with no delay in between. IEEE 1800-2023 4.5 lets that process run only once the writer suspends. Verilator passes because it inlines the logic.
 - `t_var_types`: `--x-assign 1` / strict 2-state vs 4-state mode distinction preserved (never silently substituted).
@@ -1619,16 +1638,25 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - `t_assert_unique_case`: `unique`, `unique0` and `priority` violations are reported once per time step, after the logic settles (12.4.2.1), so its lines come out in a different order than Verilator's.
 - `t_force_release`: a released variable keeps the forced value until its next assignment (10.6.2). Verilator restores the old value, and prints the same `%Error` that the driver's empty `stop` macro hides.
 - `t_assign_dff`: at cycle 5 two processes on the same clock edge race, one writing and one reading. Both orders are legal (4.7).
-- Assertion counts. VeloSim counts one result for each attempt and agrees with the Questa counts written in the drivers where there are any:
+- Assertion counts. VeloSim counts one result for each attempt and agrees with the Questa counts written in these drivers, with one exception:
   - `t_prop_followed_by` (28, Verilator 29), `t_property_accept_reject_on` (14, Verilator 28), `t_sequence_sexpr_throughout` (`count_fail5` 36, Verilator 25).
+  - `t_assert_nonconsec_rep`: an antecedent such as `a[=2]` can match many times, but the attempt fails once (29, 32 and 29, as in Questa). Verilator has 34, 27 and 25.
+  - `t_sequence_within`: nine of ten counts equal Questa's. `count_p3` is 19 (Questa 20, Verilator 25), because `disable iff` is read before the nonblocking updates (see below). Verilator differs from Questa in seven. The driver itself reports `NO_FINISH`: `VERILATOR` is not defined, so its `wrap` module becomes the top and the host has no `clk` to drive.
   - `t_property_until_implication`: 8 failures by an independent evaluation of the sampled values, Verilator 7.
   - `t_assert_pre`: the pass action of a negated property runs too, giving 9 passes. Verilator leaves those out.
+
+### Assertion control and `disable iff`
+- `$assertcontrol` and its named tasks apply every control type, assertion type and directive type. Levels and scope arguments are ignored: the whole model is controlled. The pass and fail controls do not reach `s_eventually` and `until` properties.
+- As in Verilator, a vacuous success does not run the pass action, except for an `if` or `case` property without a matching branch. IEEE 1800 runs it unless `$assertvacuousoff` is called.
+- `disable iff` is read at each clock tick after the blocking writes and before the nonblocking updates of that step, as in Verilator, and again whenever the logic settles. IEEE 1800-2023 16.12 reads it after the nonblocking updates. The two differ only when the condition changes at the clock edge itself; `t_assert_cover_off` depends on Verilator's reading.
+- With several worker threads, `disable iff` is read only when the logic has settled.
 
 ### Procedural checks, `force` and `assign`
 - A `force` or procedural `assign` follows its expression. A blocking write in the same step reaches the target before the next statement; a source changed by a continuous assignment reaches it when the logic settles.
 - A real forced onto an integer is rounded (6.12.2).
-- Not supported: a force of a concatenation from a variable, a live force inside `always_comb`, and a force whose expression reads a local variable or a net. These are refused.
-- Messages in a combinational process are printed once for each change of the values it reads. The four-state backend still prints on each evaluation.
+- Not supported: a force of a concatenation from a variable, and a force whose expression reads a local variable or a net. These are refused.
+- Messages in a combinational process are printed once for each change of the values it reads. A combinational block that triggers an event, or calls a task that does so or prints, runs once for each such change. The four-state backend still does both on each evaluation.
+- Any process may `disable` a named block of an `initial` process that is waiting.
 - `full_case` and `parallel_case` work as comments and in a `.vlt` file, as do `timing_off` and `timing_on`. Other directives in a `.vlt` file are refused.
 
 - `t_timing_osc`: `a <= #d b` takes the value of `b` when the statement runs (9.4.5); the expected output takes it when the delay ends.

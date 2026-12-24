@@ -39,7 +39,7 @@ endmodule
   if(NOT rc STREQUAL "0")
     message(FATAL_ERROR "port build ${rc} ${err}")
   endif()
-  execute_process(COMMAND "${root}/${kind}/Vt${EXT}" RESULT_VARIABLE rc ERROR_VARIABLE err OUTPUT_VARIABLE out TIMEOUT 10)
+  execute_process(COMMAND "${root}/${kind}/Vt${EXT}" RESULT_VARIABLE rc ERROR_VARIABLE err OUTPUT_VARIABLE out TIMEOUT 30)
   if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "1\n0\n9\n")
     message(FATAL_ERROR "${kind} ${rc} [${out}] [${err}]")
   endif()

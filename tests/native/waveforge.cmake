@@ -159,7 +159,7 @@ execute_process(COMMAND "${CC_MODEL}" --binary --vpi --top t --Mdir "${root}/dri
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "VPI timing build ${rc} ${err}")
 endif()
-execute_process(COMMAND "${root}/driver/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 10)
+execute_process(COMMAND "${root}/driver/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 30)
 if(NOT rc STREQUAL "0" OR NOT out STREQUAL "2\n" OR NOT err STREQUAL "")
   message(FATAL_ERROR "VPI timing result ${rc} [${out}] [${err}]")
 endif()

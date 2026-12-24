@@ -195,11 +195,161 @@ using vluint32_t = uint32_t;
 using vluint64_t = uint64_t;
 #endif
 
+// Wide values in the text of a $c call, which sees them as arrays of 32-bit words.
+class WDataInP {
+  const EData* data_;
+public:
+  explicit WDataInP(const EData* data) : data_(data) {}
+  static WDataInP external(const EData* data) { return WDataInP(data); }
+  EData operator[](size_t i) const { return data_[i]; }
+};
+
+namespace vsim_rt {
+// Copy a value between C++ code and a variable of W bits.
+template <unsigned W, class T, class A> void c_load(T& to, const A& from) {
+  if constexpr (std::is_same_v<T, A>) {
+    to = from;
+  } else if constexpr (requires { to.w[0]; to.norm(); }) {
+    to = T{};
+    if constexpr (std::is_arithmetic_v<A>) to.w[0] = static_cast<uint64_t>(from);
+    else for (unsigned i = 0; i < (W + 31) / 32; ++i) to.w[i / 2] |= static_cast<uint64_t>(from[i]) << (i % 2 * 32);
+    to.norm();
+  } else {
+    to = static_cast<T>(static_cast<uint64_t>(from) & (W < 64 ? (uint64_t{1} << (W % 64)) - 1 : ~uint64_t{0}));
+  }
+}
+template <unsigned W, class T, class A> void c_store(A&& to, const T& from) {
+  if constexpr (std::is_same_v<std::remove_reference_t<A>, T>) {
+    to = from;
+  } else if constexpr (requires { from.w[0]; }) {
+    for (unsigned i = 0; i < (W + 31) / 32; ++i) to[i] = static_cast<EData>(from.w[i / 2] >> (i % 2 * 32));
+  } else {
+    to = static_cast<std::remove_reference_t<A>>(from);
+  }
+}
+} // namespace vsim_rt
+
+template <class T> void VL_ASSIGN_W(int bits, T& to, const WDataInP& from) {
+  T value{};
+  for (int i = 0; i < (bits + 31) / 32; ++i) value.w[i / 2] |= static_cast<uint64_t>(from[static_cast<size_t>(i)]) << (i % 2 * 32);
+  value.norm();
+  to = value;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Coverage data
+// ---------------------------------------------------------------------------------------------------------------
+namespace vsim_rt {
+/// One coverage point of a generated model. The key is a list of \001<name>\002<value> fields, already escaped.
+struct CoveragePoint { const char* key; const char* hier; };
+
+/// Counts the changes since the last call, for the bits in `mask`: two counters for each, rising and falling.
+inline void cover_toggles(uint32_t* hits, uint64_t now, uint64_t& last, uint64_t mask) {
+    for (uint64_t changed = (now ^ last) & mask; changed; changed &= changed - 1) {
+        const uint64_t bit = changed & (~changed + 1);
+        ++hits[2 * std::popcount(mask & (bit - 1)) + ((now & bit) ? 0 : 1)];
+    }
+    last = now;
+}
+}
+
+/// Owns the hit counters of every model in a context, so that data can still be written after a model is gone.
+class VerilatedCovContext {
+public:
+    explicit VerilatedCovContext(const std::string& file) : file_(file) {}
+    /// Registers `count` points and returns their zeroed counters.
+    uint32_t* add(const vsim_rt::CoveragePoint* points, size_t count) {
+        auto& group = groups_.emplace_back();
+        for (size_t i = 0; i < count; ++i) group.text.emplace_back(points[i].key, points[i].hier);
+        group.hits.assign(count, 0u);
+        return group.hits.data();
+    }
+    void filename(const std::string& file) { file_ = file; }
+    void forcePerInstance(bool flag) { per_instance_ = flag; }
+    void zero() { for (auto& g : groups_) std::fill(g.hits.begin(), g.hits.end(), 0u); }
+    void clear() { groups_.clear(); }
+    void write() { write(file_); }
+    void write(const std::string& name) {
+        // Instances of one module share a line in the file unless the design asked for a line each.
+        std::map<std::string, std::pair<std::string, uint64_t>> lines;
+        for (const auto& g : groups_) for (size_t i = 0; i < g.text.size(); ++i) {
+            const auto& [key, hier] = g.text[i];
+            const bool own = per_instance_ && !hier.empty();
+            auto [it, fresh] = lines.try_emplace(own ? key + "\001h\002" + hier : key, own ? std::string() : hier, 0);
+            if (!fresh && !own) it->second.first = common(it->second.first, hier);
+            it->second.second += g.hits[i];
+        }
+        std::ofstream out(name, std::ios::binary);
+        if (!out) { std::fprintf(stderr, "%%Error: Can't write '%s'\n", name.c_str()); return; }
+        out << "# SystemC::Coverage-3\n";
+        for (const auto& [key, value] : lines) {
+            out << "C '" << key;
+            if (!value.first.empty()) out << "\001h\002" << value.first;
+            out << "' " << value.second << '\n';
+        }
+    }
+private:
+    struct Group {
+        std::vector<std::pair<std::string, std::string>> text;
+        std::vector<uint32_t> hits;
+    };
+    // The shared start and end of two scope names, with '*' for what differs.
+    static std::string common(const std::string& a, const std::string& b) {
+        if (a == b || a.empty()) return b;
+        if (b.empty()) return a;
+        const size_t least = std::min(a.size(), b.size());
+        size_t head = 0, tail = 0;
+        while (head < least && a[head] == b[head]) ++head;
+        while (head + tail + 1 < least && a[a.size() - 1 - tail] == b[b.size() - 1 - tail]) ++tail;
+        return a.substr(0, head) + "*" + a.substr(a.size() - tail);
+    }
+    std::deque<Group> groups_;
+    std::string file_;
+    bool per_instance_ = false;
+};
+
 // ---------------------------------------------------------------------------------------------------------------
 // Verilated context
 // ---------------------------------------------------------------------------------------------------------------
 class VerilatedScope;
 class VerilatedScopeNameMap;
+
+// The state behind $assertcontrol and its relatives (IEEE 1800-2023 20.11). A mask has one
+// bit for each assertion type of Table 20-6, repeated for assert, cover and assume.
+struct VsimAssertControl {
+    enum : uint32_t { CONCURRENT = 1, IMMEDIATE = 2, OBSERVED = 4, FINAL = 8, UNIQUE = 32, UNIQUE0 = 64, PRIORITY = 128 };
+    static constexpr uint32_t all = 0xffffff;
+    uint32_t on = all, pass_on = all, vacuous_on = all, fail_on = all, locked = 0;
+    uint64_t kill_seq = 0;  // changes when concurrent assertions must drop their attempts
+
+    bool enabled(uint32_t mask = CONCURRENT) const { return on & mask; }
+    bool pass(uint32_t mask) const { return pass_on & mask; }
+    bool vacuous(uint32_t mask) const { return vacuous_on & mask; }
+    bool fail(uint32_t mask) const { return fail_on & mask; }
+    // Applies a control type of Table 20-5. Returns false when there is no such type.
+    bool control(int64_t type, int64_t types = 255, int64_t directives = 7) {
+        uint32_t mask = 0;
+        for (int d = 0; d < 3; ++d)
+            if (directives >> d & 1) mask |= static_cast<uint32_t>(types & 255) << (8 * d);
+        const uint32_t open = mask & ~locked;
+        switch (type) {
+            case 1: locked |= mask; break;
+            case 2: locked &= ~mask; break;
+            case 3: on |= open; break;
+            case 4: on &= ~open; break;
+            case 5: on &= ~open; if (open & (CONCURRENT * 0x10101)) ++kill_seq; break;
+            case 6: pass_on |= open; vacuous_on |= open; break;
+            case 7: pass_on &= ~open; vacuous_on &= ~open; break;
+            case 8: fail_on |= open; break;
+            case 9: fail_on &= ~open; break;
+            case 10: pass_on |= open; break;
+            case 11: vacuous_on &= ~open; break;
+            default: return false;
+        }
+        return true;
+    }
+};
+
 class VerilatedContext {
 public:
     VerilatedContext() { newest_here() = this; newest().store(this, std::memory_order_release); }
@@ -232,6 +382,7 @@ public:
             };
             parse("+verilator+rand+reset+",2,[&](int value){randReset(value);});
             parse("+verilator+seed+",std::numeric_limits<int>::max(),[&](int value){randSeed(value);});
+            if (constexpr std::string_view cover="+verilator+coverage+file+"; s.starts_with(cover)) coverageFilename(s.substr(cover.size()));
         }
         argv_.push_back(nullptr);
     }
@@ -276,6 +427,16 @@ public:
             }
         }
         return false;
+    }
+    /// Coverage data of the models in this context, written on request to coverageFilename().
+    VerilatedCovContext* coveragep() {
+        if (!coverage_) coverage_ = std::make_unique<VerilatedCovContext>(coverage_path_);
+        return coverage_.get();
+    }
+    const std::string& coverageFilename() const { return coverage_path_; }
+    void coverageFilename(const std::string& path) {
+        coverage_path_ = path;
+        if (coverage_) coverage_->filename(path);
     }
     uint64_t time() const { return time_; }
     void time(uint64_t t) { time_ = t; }
@@ -411,16 +572,13 @@ public:
     const VerilatedScope* scopeFind(const char* name) const;
     const VerilatedScopeNameMap* scopeNameMap();
     void errorLimit(int) {}
-    void assertOn(bool enabled) { assertions_ = enabled; }
-    bool assertOn() const { return assertions_; }
-    void assertKill() { assertions_ = false; ++assert_kill_seq_; }
-    uint64_t assertKillSeq() const { return assert_kill_seq_; }
-    void assertControl(int64_t type) {
-        // IEEE 1800-2023 Table 20-5: 1..11 are valid control types; 3 off, 4 on, 5 kill, 8 failon, 9 failoff
-        if (type == 3 || type == 9) assertions_ = false;
-        else if (type == 4 || type == 8) assertions_ = true;
-        else if (type == 5) assertKill();
-        else if (type < 1 || type > 11)
+    VsimAssertControl& assertions() { return assertions_; }
+    void assertOn(bool enabled) { assertions_.control(enabled ? 3 : 4); }
+    bool assertOn() const { return assertions_.enabled(); }
+    void assertKill() { assertions_.control(5); }
+    uint64_t assertKillSeq() const { return assertions_.kill_seq; }
+    void assertControl(int64_t type, int64_t types = 255, int64_t directives = 7) {
+        if (!assertions_.control(type, types, directives))
             std::printf("%%Warning: Bad $assertcontrol control_type '%lld' (IEEE 1800-2023 Table 20-5)\n",
                         static_cast<long long>(type));
     }
@@ -433,13 +591,14 @@ private:
     std::string dump_path_ = "dump.vcd";
     bool error_ = false;
     bool halt_cast_ = false;
+    VsimAssertControl assertions_;
     bool fatal_vpi_ = true;
-    bool assertions_ = true;
-    uint64_t assert_kill_seq_ = 0;
     int errors_ = 0;
     int unit_ = -9, prec_ = -12;
     int reset_mode_=0, reset_seed_=1;
     std::unique_ptr<std::mt19937_64> reset_rng_;
+    std::string coverage_path_ = "coverage.dat";
+    std::unique_ptr<VerilatedCovContext> coverage_;
     std::vector<std::string> args_;
     std::vector<char*> argv_;
 };
@@ -1612,22 +1771,13 @@ inline std::string sv_timescale_str(int p) {
     const int g = e / 3, r = e % 3;
     return std::string(r == 0 ? "1" : r == 1 ? "100" : "10") + un[r == 0 ? g : std::min(g + 1, 5)];
 }
-inline bool& sv_assert_flag() { static bool b = true; return b; }
-inline uint64_t& sv_assert_kill_seq() { static uint64_t seq = 0; return seq; }
-inline bool sv_assert_on() { return sv_assert_flag(); }
-inline void sv_assert_set(bool on) { sv_assert_flag() = on; }
-inline void sv_assert_kill() { sv_assert_set(false); ++sv_assert_kill_seq(); }
-inline void sv_assert_control(int64_t type) {
-    // IEEE 1800-2017 20.12: 3 off, 4 on, 5 kill, 8 failon, 9 failoff (lock/unlock/pass/vacuous controls do not change failure reporting).
-    if (type < 1 || type > 11) {
-        std::fprintf(stderr, "%%Warning: Bad $assertcontrol control_type '%lld' (IEEE 1800-2023 Table 20-5)\n",
-                     static_cast<long long>(type));
-        std::fflush(stderr);
-        return;
-    }
-    if (type == 3 || type == 9) sv_assert_set(false);
-    else if (type == 4 || type == 8) sv_assert_set(true);
-    else if (type == 5) sv_assert_kill();
+// The controls of models that have no context of their own.
+inline VsimAssertControl& sv_assertions() { static VsimAssertControl control; return control; }
+inline void sv_assert_control(int64_t type, int64_t types = 255, int64_t directives = 7) {
+    if (sv_assertions().control(type, types, directives)) return;
+    std::fprintf(stderr, "%%Warning: Bad $assertcontrol control_type '%lld' (IEEE 1800-2023 Table 20-5)\n",
+                 static_cast<long long>(type));
+    std::fflush(stderr);
 }
 inline int64_t sv_system(const std::string& cmd) {
     std::fflush(nullptr);
@@ -2272,8 +2422,14 @@ inline uint64_t sv_strength_resolve_u64(std::initializer_list<StrengthDriver> dr
 // SVA runtime: clocked sequence/property matcher (concurrent assertions). One Prop per assert/assume/cover property.
 // ---------------------------------------------------------------------------------------------------------------
 namespace sva {
+// The code generator writes $ as this bound. Counters past the lower bound then stop, so
+// a long wait never ends the attempt and equal waits share one thread.
+inline constexpr int kUnbounded = 1 << 28;
 struct Step { int dmin = 0, dmax = 0, leaf = 0, rmin = 1, rmax = 1; bool terminal = false; int rep_kind = 0; int match_fn = -1; };
-struct Thread { uint16_t s = 0; int d = 0; int rep = 0; bool fresh = true; bool nonconsec = false; std::vector<uint64_t> locals; };
+struct Thread {
+    uint16_t s = 0; int d = 0; int rep = 0; bool fresh = true; bool nonconsec = false; std::vector<uint64_t> locals;
+    bool operator==(const Thread&) const = default;
+};
 struct Seq {
     std::vector<Step> steps;
     // A normal linear sequence starts at zero. Composed sequences may
@@ -2287,7 +2443,17 @@ struct Seq {
         }
     }
 };
+// One evaluation attempt whose antecedent may match more than once. Every match starts
+// its own consequent, but the attempt has a single result (IEEE 1800 16.12.7).
+struct Attempt {
+    std::vector<Thread> ante;
+    uint64_t count = 1;    // attempts in this same state
+    uint64_t open = 0;     // consequents still being evaluated
+    bool matched = false;
+    bool decided = false;
+};
 struct Group {
+    std::shared_ptr<Attempt> attempt;
     std::vector<Thread> th;
     std::vector<Thread> th2;
     bool m1 = false;
@@ -2305,6 +2471,7 @@ struct Prop {
     std::vector<std::function<bool(const std::vector<uint64_t>&)>> leaf;
     std::vector<uint64_t> init_locals;
     std::vector<std::function<void(std::vector<uint64_t>&)>> match_fns;
+    // Read by check_disable() and observe_disable(), never by tick().
     std::function<bool()> disable;
     std::function<bool()> accept_cond;
     std::function<bool()> reject_cond;
@@ -2312,18 +2479,94 @@ struct Prop {
     std::function<bool()> enabled;
     bool has_ante = false, nonoverlap = false, neg = false, followed_by = false, sync_abort = false;
     bool ante_isolate = false, has_and_rhs = false;
+    bool every_match = false; // cover sequence: an attempt can match more than once
     uint64_t last_kill_seq = 0;
     Seq ante, cons, cons2;
     std::vector<Thread> ante_th;
-    std::vector<Group> ante_groups;
+    std::vector<std::shared_ptr<Attempt>> attempts;
     std::vector<Group> groups, pending;
     uint64_t passes = 0, fails = 0;
 
     void kill() {
         ante_th.clear();
-        ante_groups.clear();
+        attempts.clear();
         groups.clear();
         pending.clear();
+    }
+
+    // The number of attempts that have no result yet.
+    uint64_t active() const {
+        uint64_t n = 0;
+        for (const auto& a : attempts) if (!a->decided) n += a->count;
+        for (const auto* list : {&groups, &pending})
+            for (const auto& g : *list) n += !g.attempt;
+        return n;
+    }
+    // Ends the attempts when the disable condition is true at a clock tick. This runs after the
+    // blocking writes of that step and before its nonblocking updates, like the active region
+    // evaluation in Verilator. It also takes back the results that tick() has just counted.
+    void check_disable(uint64_t passes_done, uint64_t fails_done) {
+        if ((!active() && passes == passes_done && fails == fails_done) || !disable()) return;
+        kill();
+        passes = passes_done;
+        fails = fails_done;
+    }
+    // A disable condition that is true only between two clock ticks also ends the attempts.
+    void observe_disable() {
+        if (active() && disable()) kill();
+    }
+    // Records the truth of the property for `count` attempts. Returns true on a failure.
+    bool finish(bool holds, uint64_t count = 1) {
+        (holds != neg ? passes : fails) += count;
+        return holds == neg;
+    }
+    // Records the result of one consequent.
+    bool finish(const Group& g, bool holds) {
+        if (!g.attempt) return finish(holds);
+        Attempt& a = *g.attempt;
+        --a.open;
+        if (a.decided) return false;
+        // An implication needs every consequent to hold, a followed-by needs one.
+        const bool last = a.ante.empty() && !a.open;
+        a.decided = holds == followed_by || last;
+        return a.decided && finish(holds, a.count);
+    }
+    bool advance_attempts(bool start_new) {
+        if (start_new) {
+            auto a = std::make_shared<Attempt>();
+            ante.begin(a->ante, init_locals);
+            attempts.push_back(std::move(a));
+        }
+        bool failed = false;
+        std::vector<std::shared_ptr<Attempt>> keep;
+        for (auto& a : attempts) {
+            if (a->decided) continue;
+            if (!a->ante.empty()) {
+                std::vector<std::vector<uint64_t>> locals;
+                advance(ante, a->ante, &locals);
+                for (const auto& l : locals) {
+                    (nonoverlap ? pending : groups).push_back(fresh_group(l));
+                    (nonoverlap ? pending : groups).back().attempt = a;
+                    a->matched = true;
+                    ++a->open;
+                }
+                if (a->ante.empty() && !a->open) {
+                    // An implication without any match is vacuous and has no action.
+                    if (followed_by || a->matched) failed |= finish(!followed_by, a->count);
+                    continue;
+                }
+            }
+            // Attempts that wait for the same thing share one entry.
+            if (!a->open) {
+                auto same = std::find_if(keep.begin(), keep.end(), [&](const auto& b) {
+                    return !b->open && b->matched == a->matched && b->ante == a->ante; });
+                if (same != keep.end()) { (*same)->count += a->count; continue; }
+            }
+            keep.push_back(std::move(a));
+        }
+        attempts.swap(keep);
+        std::erase_if(attempts, [](const auto& a) { return a->decided; });
+        return failed;
     }
 
     // Advances the threads of `q` by one clock tick; returns the number of sequence matches completed at this tick.
@@ -2332,8 +2575,7 @@ struct Prop {
         std::vector<Thread> work = th;
         auto push_uniq = [](std::vector<Thread>& vec, const Thread& x) {
             for (const auto& y : vec)
-                if (y.s == x.s && y.d == x.d && y.rep == x.rep && y.fresh == x.fresh &&
-                    y.nonconsec == x.nonconsec && y.locals == x.locals) return;
+                if (y == x) return;
             vec.push_back(x);
         };
         auto apply_match = [&](const Thread& src, int mfn) -> std::vector<uint64_t> {
@@ -2351,6 +2593,7 @@ struct Prop {
                 if (!t.nonconsec) {
                     if (!t.fresh) ++t.d;
                     if (t.d > st.dmax) continue;
+                    if (st.dmax >= kUnbounded && t.d > st.dmin) t.d = st.dmin;
                     const bool evalNow = t.d >= st.dmin;
                     t.fresh = false;
                     if (!evalNow) { push_uniq(out, t); continue; }
@@ -2360,7 +2603,7 @@ struct Prop {
                 }
                 const bool v = leaf[static_cast<size_t>(st.leaf)](t.locals);
                 if (v) {
-                    const int rep = t.rep + 1;
+                    const int rep = st.rmax >= kUnbounded ? std::min(t.rep + 1, std::max(st.rmin, 1)) : t.rep + 1;
                     if (rep <= st.rmax) {
                         if (rep >= st.rmin) {
                             auto ml = apply_match(t, st.match_fn);
@@ -2398,25 +2641,26 @@ struct Prop {
             else {
                 if (!t.fresh) ++t.d;
                 if (t.d > st.dmax) continue;
+                if (st.dmax >= kUnbounded && t.d > st.dmin) t.d = st.dmin;
                 evalNow = t.d >= st.dmin;
             }
             t.fresh = false;
-            if (!evalNow) { out.push_back(std::move(t)); continue; }
+            if (!evalNow) { push_uniq(out, t); continue; }
             const bool v = leaf[static_cast<size_t>(st.leaf)](t.locals);
             // A match now does not consume later legal delay choices.
-            if (t.rep == 0 && t.d < st.dmax) out.push_back(t);
+            if (t.rep == 0 && t.d < st.dmax) push_uniq(out, t);
             if (!v) continue;
-            const int rep = t.rep + 1;
+            const int rep = st.rmax >= kUnbounded ? std::min(t.rep + 1, std::max(st.rmin, 1)) : t.rep + 1;
             if (rep >= st.rmin) {
                 auto ml = apply_match(t, st.match_fn);
                 if (is_last) { ++matches; if (matched_locals) matched_locals->push_back(std::move(ml)); }
                 else {
                     Thread nt; nt.s = static_cast<uint16_t>(t.s + 1); nt.d = 0; nt.rep = 0; nt.locals = std::move(ml);
                     if (q.steps[nt.s].dmin == 0) { nt.fresh = true; work.push_back(std::move(nt)); }
-                    else { nt.fresh = false; out.push_back(std::move(nt)); }
+                    else { nt.fresh = false; push_uniq(out, nt); }
                 }
             }
-            if (rep < st.rmax) { Thread rt = t; rt.rep = rep; rt.d = 0; out.push_back(std::move(rt)); }
+            if (rep < st.rmax) { Thread rt = t; rt.rep = rep; rt.d = 0; push_uniq(out, rt); }
         }
         th.swap(out);
         return matches;
@@ -2428,28 +2672,23 @@ struct Prop {
         if (has_and_rhs) cons2.begin(g.th2, lvars);
         return g;
     }
+    // As tick(), but the user's action for a pass or a failure may be switched off.
+    bool tick(bool pass_action, bool fail_action) {
+        const uint64_t p = passes, f = fails;
+        const bool failed = tick();
+        if (!pass_action) passes = p;
+        if (!fail_action) fails = f;
+        return failed && fail_action;
+    }
     // One clock tick on sampled values. Returns true if the property failed at this tick.
     bool tick() {
-        if (disable && disable()) { kill(); return false; }
         for (auto& g : pending) groups.push_back(std::move(g));
         pending.clear();
         const bool start_new = !enabled || enabled();
         bool failed = false;
         if (has_ante) {
             if (followed_by || ante_isolate) {
-                if (start_new) { Group ag; ag.locals = init_locals; ante.begin(ag.th, init_locals); ante_groups.push_back(std::move(ag)); }
-                std::vector<Group> keep_ag;
-                for (auto& ag : ante_groups) {
-                    std::vector<std::vector<uint64_t>> mlocs;
-                    const int m = advance(ante, ag.th, &mlocs);
-                    for (auto& ml : mlocs) (nonoverlap ? pending : groups).push_back(fresh_group(ml));
-                    if (followed_by && m == 0 && ag.th.empty()) {
-                        if (neg) ++passes; else { ++fails; failed = true; }
-                    } else if (!ag.th.empty()) {
-                        keep_ag.push_back(std::move(ag));
-                    }
-                }
-                ante_groups.swap(keep_ag);
+                failed = advance_attempts(start_new);
             } else {
                 if (start_new) ante.begin(ante_th, init_locals);
                 if (!ante_th.empty()) {
@@ -2461,7 +2700,7 @@ struct Prop {
         } else if (start_new) {
             groups.push_back(fresh_group(init_locals));
         }
-        const size_t n_act = groups.size() + pending.size() + ante_groups.size();
+        const uint64_t n_act = active();
         if (n_act > 0) {
             if (!aborts.empty()) {
                 for (const auto& ab : aborts) {
@@ -2492,22 +2731,25 @@ struct Prop {
         }
         std::vector<Group> keep;
         for (auto& g : groups) {
+            if (g.attempt && g.attempt->decided) continue;
+            bool holds, over;
             if (has_and_rhs) {
-                if (!g.m1 && !g.th.empty()) {
-                    if (advance(cons, g.th) > 0) g.m1 = true;
-                }
-                if (!g.m2 && !g.th2.empty()) {
-                    if (advance(cons2, g.th2) > 0) g.m2 = true;
-                }
-                if (g.m1 && g.m2) { if (neg) { ++fails; failed = true; } else ++passes; continue; }
-                if ((!g.m1 && g.th.empty()) || (!g.m2 && g.th2.empty())) { if (neg) ++passes; else { ++fails; failed = true; } continue; }
-                keep.push_back(std::move(g));
+                if (!g.m1 && !g.th.empty()) g.m1 = advance(cons, g.th) > 0;
+                if (!g.m2 && !g.th2.empty()) g.m2 = advance(cons2, g.th2) > 0;
+                holds = g.m1 && g.m2;
+                over = (!g.m1 && g.th.empty()) || (!g.m2 && g.th2.empty());
             } else {
-                const int m = advance(cons, g.th);
-                if (m > 0) { if (neg) { ++fails; failed = true; } else ++passes; continue; }
-                if (g.th.empty()) { if (neg) ++passes; else { ++fails; failed = true; } continue; }
-                keep.push_back(std::move(g));
+                const int matches = advance(cons, g.th);
+                if (every_match) {
+                    passes += static_cast<uint64_t>(matches);
+                    if (!g.th.empty()) keep.push_back(std::move(g));
+                    continue;
+                }
+                holds = matches > 0;
+                over = g.th.empty();
             }
+            if (holds || over) failed |= finish(g, holds);
+            else keep.push_back(std::move(g));
         }
         groups.swap(keep);
         return failed;

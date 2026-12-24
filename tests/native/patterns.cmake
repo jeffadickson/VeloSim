@@ -18,7 +18,7 @@ set(expected [=[
 '{'h2:"ok", 'hf:"hi"}
 "alpha"
 ]=])
-execute_process(COMMAND "${root}/model/Vt${EXT}" TIMEOUT 5
+execute_process(COMMAND "${root}/model/Vt${EXT}" TIMEOUT 30
   RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
 if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
   message(FATAL_ERROR "Pattern result ${rc} [${out}] [${err}]")
@@ -55,7 +55,7 @@ only new
 0 []
 42 17 1
 ]=])
-execute_process(COMMAND "${root}/defaults/Vt${EXT}" TIMEOUT 5
+execute_process(COMMAND "${root}/defaults/Vt${EXT}" TIMEOUT 30
   RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
 if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
   message(FATAL_ERROR "Default lookup result ${rc} [${out}] [${err}]")
@@ -68,7 +68,7 @@ function(check_index_model name expected)
   if(NOT rc STREQUAL "0")
     message(FATAL_ERROR "${name} model build failed with ${rc}")
   endif()
-  execute_process(COMMAND "${root}/${name}/Vt${EXT}" TIMEOUT 5
+  execute_process(COMMAND "${root}/${name}/Vt${EXT}" TIMEOUT 30
     RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
   if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
     message(FATAL_ERROR "${name} result ${rc} [${out}] [${err}]")

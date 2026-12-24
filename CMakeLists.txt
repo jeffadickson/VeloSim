@@ -169,7 +169,8 @@ if(VELOSIM_BUILD_COMPILER)
     message(FATAL_ERROR "VELOSIM_BUILD_COMPILER=ON requires VELOSIM_VFE_CPP_DIR pointing at velosim-frontend/cpp (not found: ${VELOSIM_VFE_CPP_DIR})")
   endif()
   add_subdirectory("${VELOSIM_VFE_CPP_DIR}" "${CMAKE_BINARY_DIR}/vfe_cpp_build" EXCLUDE_FROM_ALL)
-  add_library(velosim_compiler STATIC native/compiler/cpp_codegen.cpp)
+  add_library(velosim_compiler STATIC native/compiler/cpp_codegen.cpp native/compiler/coverage.cpp
+    native/compiler/coverage_machines.cpp)
   target_include_directories(velosim_compiler PUBLIC native/compiler)
   target_link_libraries(velosim_compiler PUBLIC vfe_cpp)
   # Embed the Verilator-compatible runtime header into velosim_cc (regenerated when the header changes).
@@ -216,7 +217,9 @@ if(VELOSIM_BUILD_COMPILER)
   file(WRITE "${CMAKE_BINARY_DIR}/generated/velosim_stb_main_data.inc.tmp" "${_vs_stb_arr}\n")
   execute_process(COMMAND "${CMAKE_COMMAND}" -E copy_if_different
     "${CMAKE_BINARY_DIR}/generated/velosim_stb_main_data.inc.tmp" "${CMAKE_BINARY_DIR}/generated/velosim_stb_main_data.inc")
-  set_property(SOURCE native/compiler/cpp_codegen.cpp APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/native/compiler/cpp_codegen_4state.inc")
+  set_property(SOURCE native/compiler/cpp_codegen.cpp APPEND PROPERTY OBJECT_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/compiler/cpp_codegen_4state.inc"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/compiler/cpp_codegen_coverage.inc")
   add_executable(velosim_cc native/compiler/main.cpp)
   target_include_directories(velosim_cc PRIVATE "${CMAKE_BINARY_DIR}/generated")
   target_link_libraries(velosim_cc PRIVATE velosim_compiler)
@@ -230,7 +233,14 @@ if(VELOSIM_BUILD_COMPILER)
   if(WIN32)
     target_link_options(velosim_cc PRIVATE "LINKER:/STACK:16777216")
   endif()
-  install(TARGETS velosim_cc RUNTIME DESTINATION bin)
+  # Reports on the coverage data that generated models write.
+  add_executable(velosim_coverage native/coverage/velosim_coverage.cpp)
+  if(MSVC)
+    target_compile_options(velosim_coverage PRIVATE /W4)
+  else()
+    target_compile_options(velosim_coverage PRIVATE -Wall -Wextra)
+  endif()
+  install(TARGETS velosim_cc velosim_coverage RUNTIME DESTINATION bin)
   if(BUILD_TESTING)
     # The frontend subdirectory excludes its CLI and tools from the
     # default graph, but still registers this executable with CTest.
@@ -240,6 +250,7 @@ if(VELOSIM_BUILD_COMPILER)
     # Consume a packed C# graph directly without parsing the source again.
     add_executable(velosim_csharp_uhdm tests/native/csharp_uhdm.cpp)
     target_link_libraries(velosim_csharp_uhdm PRIVATE velosim_compiler)
+    add_dependencies(velosim_csharp_uhdm velosim_coverage)
     set(VELOSIM_CSHARP_CLI "" CACHE FILEPATH "Optional C# vfe-cs.dll for packed graph qualification")
     set(VELOSIM_CSHARP_DOTNET "dotnet" CACHE STRING "Host for vfe-cs.dll")
     if(VELOSIM_CSHARP_CLI AND UNIX)
@@ -250,6 +261,12 @@ if(VELOSIM_BUILD_COMPILER)
         "-DRUNTIME=${CMAKE_CURRENT_SOURCE_DIR}/native/compiler" "-DOUTPUT=${CMAKE_BINARY_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/csharp_packed.cmake")
       set_tests_properties(compiler_csharp_packed PROPERTIES TIMEOUT 3200)
+      add_test(NAME compiler_csharp_coverage COMMAND "${CMAKE_COMMAND}"
+        "-DCLI=${VELOSIM_CSHARP_CLI}" "-DDOTNET=${VELOSIM_CSHARP_DOTNET}"
+        "-DREADER=$<TARGET_FILE:velosim_csharp_uhdm>" "-DTOOL=$<TARGET_FILE:velosim_coverage>"
+        "-DCXX=${CMAKE_CXX_COMPILER}" "-DRUNTIME=${CMAKE_CURRENT_SOURCE_DIR}/native/compiler"
+        "-DOUTPUT=${CMAKE_BINARY_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/coverage_report.cmake")
+      set_tests_properties(compiler_csharp_coverage PROPERTIES TIMEOUT 300)
       # Check the packed-string conversion used by C# graph consumers
       # against a bit-at-a-time oracle, including partial high bytes.
       add_executable(velosim_csharp_string_words tests/native/csharp_string_words.cpp)

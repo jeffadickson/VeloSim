@@ -5,6 +5,7 @@
 #include "vfe/numeric/time.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <cstdint>
@@ -452,6 +453,7 @@ protected:
     std::vector<std::unique_ptr<Cls>> classes_;
     std::vector<Sig*> top_ports_;
     std::unordered_map<const Node*, Sig*> sig_by_node_;
+    std::map<std::string, std::string> embedded_adapters_; // members that $c text calls, by name
     std::vector<std::unique_ptr<Node>> synth_elems_; // synthetic path elements created by path_elems()
     std::unordered_map<const Node*, Arr*> arr_by_node_;
     std::unordered_map<const Node*, Fn*> fn_by_node_;
@@ -821,6 +823,7 @@ protected:
     bool any_mixed_force_ = false;
     std::unordered_set<int> driven_cont_sigs_;
 #include "cpp_codegen_nets.inc"
+#include "cpp_codegen_coverage.inc"
 
     int next_force_expr_id_ = 1000000;
     std::vector<int> force_order_;
@@ -3963,7 +3966,7 @@ protected:
                 it->k = IK::Seq;
                 it->edges = std::move(edges);
                 it->body = ref1(st, "Stmt");
-            } else if (edges.empty() && (it->iff || [&]() {
+            } else if (edges.empty() && (it->iff || waits_for_value(cond) || [&]() {
                 auto needs_seq = [&](auto&& self_n, Node* cur, unsigned depth = 0) -> bool {
                     if (!cur || depth > 64) return false;
                     switch (cur->object_type()) {
@@ -4065,7 +4068,8 @@ protected:
                 for (Node* op : lst(n, "Operands")) self_c(self_c, op, depth + 1);
             };
             for (Node* st1 : stmts) scan_calls(scan_calls, st1);
-            if (stmts.size() > 1 && !has_call) {
+            // A disable of the block itself has to skip the statements that follow it.
+            if (stmts.size() > 1 && !has_call && !contains_disable_of(it->body, it->body)) {
                 const int g = next_grp_++;
                 int gi = 0;
                 for (Node* st1 : stmts) {
@@ -4084,6 +4088,15 @@ protected:
             }
         }
         items_.push_back(std::move(it));
+    }
+
+    // `@(a + b)` and `@(f(a))` wake when the value of the expression changes, not whenever an operand does.
+    static bool waits_for_value(Node* event) {
+        if (event->object_type() == OT::FuncCall || event->object_type() == OT::SysFuncCall ||
+            event->object_type() == OT::MethodFuncCall) return true;
+        if (event->object_type() != OT::Operation) return false;
+        const int64_t op = event->get_field_int("VpiOpType");
+        return (op != V::VpiConcatOp && op != V::VpiEventOrOp) || std::ranges::any_of(lst(event, "Operands"), waits_for_value);
     }
 
     // ---------------- name resolution ----------------
@@ -11154,6 +11167,7 @@ protected:
                     post += "  vsim_rt::dpi_store<" + dt.conv() + ">(" + an + ", " + from + ");\n";
                 }
             }
+            if (settles_exports()) o += "  _m->_dpi_export_ran = true;\n";
             std::string call;
             for (size_t k = 0; k + 1 < group.size(); ++k)
                 call += "_which == " + std::to_string(k) + " ? _m->" + group[k]->cpp + "(" + call_args + ") : ";
@@ -12412,6 +12426,10 @@ protected:
     }
 
     std::string gen(Node* n, uint32_t W, bool S) {
+        return cov_active_ ? cov_expression(n, gen_plain(n, W, S), W) : gen_plain(n, W, S);
+    }
+
+    std::string gen_plain(Node* n, uint32_t W, bool S) {
         if (!n) return zeroc(W == 0 ? 1 : W);
         if (W == 0) W = 1;
         if (W > kMaxWidth) W = kMaxWidth;
@@ -13000,7 +13018,19 @@ protected:
                     if (fnm == "$itor" && !args.empty()) {
                         return "std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(args[0]) + "))";
                     }
-                    if (fnm == "$sampled" && !args.empty()) { SW a = self(args[0]); return gen(args[0], a.w, a.s); }
+                    if (fnm == "$sampled" && !args.empty()) {
+                        const SW a = self(args[0]);
+                        if (sva_holds_samples_ && a.w <= 64) {
+                            sva_holds_samples_ = false;
+                            const std::string value = gen(args[0], a.w, a.s), name = "_svasample" + std::to_string(next_name_++);
+                            sva_holds_samples_ = true;
+                            // The disable condition is read after the clock tick, so it needs the value kept before this one.
+                            sva_decl_ += "  uint64_t " + name + " = 0, " + name + "_next = 0;\n";
+                            sva_refresh_ += "    " + name + " = " + name + "_next; " + name + "_next = static_cast<uint64_t>(" + value + ");\n";
+                            return name;
+                        }
+                        return gen(args[0], a.w, a.s);
+                    }
                     if (fnm == "$shortrealtobits" && !args.empty())
                         return "static_cast<uint64_t>(vsim_rt::sv_shortreal_to_bits(" + gen_real(args[0]) + "))";
                     if (fnm == "$bitstoshortreal" && !args.empty()) {
@@ -14358,11 +14388,7 @@ protected:
     // The value a force stores into an integral target. A real rounds to the nearest
     // integer, ties away from zero, as in any assignment (IEEE 1800 6.12.2).
     std::string force_value(Node* rhs, uint32_t w) {
-        if (is_real_expr(rhs)) {
-            if (w > 64) return ty(w) + "::from_double(" + gen_real(rhs) + ")";
-            const std::string v = "vsim_rt::sv_real_to_u64(" + gen_real(rhs) + ")";
-            return w < 64 ? and_mask(v, w) : v;
-        }
+        if (is_real_expr(rhs)) return integral_from_real_expr(w, rhs);
         const SW rs = self(rhs);
         const uint32_t W = std::max(rs.w, w);
         return fit(gen(rhs, W, rs.s), W, rs.s, w);
@@ -16385,6 +16411,21 @@ protected:
                     o += ind + "} else {\n";
                     self_load(self_load, arms[2], ind + "  ");
                     o += ind + "}\n";
+                } else if (Fn* rf = resolve_any_fn_call(src); rf && rf->fixed_result) {
+                    const Arr* result = rf->fixed_result;
+                    if (result->depth != dsub->sub_depth || result->ew != da->ew || result->esgn != da->esgn ||
+                        result->elem_is_str != da->elem_is_str || result->elem_is_real != da->elem_is_real ||
+                        result->elem_cls != da->elem_cls) {
+                        unsupported(src, "incompatible fixed sub-array function result");
+                        return;
+                    }
+                    const std::pair<int64_t, int64_t> single{result->left, result->right};
+                    const auto bounds = !result->fixed_bounds.empty()
+                        ? std::span<const std::pair<int64_t, int64_t>>(result->fixed_bounds)
+                        : std::span<const std::pair<int64_t, int64_t>>(&single, 1);
+                    o += ind + "const auto _src = " + gen_self(src, self(src)) + ";\n";
+                    for (int64_t ord = 0; ord < dsub->sub_depth; ++ord)
+                        o += ind + "_tmp[" + std::to_string(ord) + "] = _src[" + std::to_string(map_fixed_ordinal_to_slot(bounds, ord)) + "];\n";
                 } else {
                     unsupported(src, "unsupported fixed sub-array store RHS");
                 }
@@ -17550,6 +17591,12 @@ protected:
         }
     }
 
+    // Whether a synchronous statement can leave a loop by disabling a block around it.
+    bool disables_enclosing_block(Node* body) const {
+        return std::any_of(block_exits_.begin(), block_exits_.end(),
+                           [&](const auto& exit) { return contains_disable_of(body, exit.first); });
+    }
+
     // A static task writes its formals in place, so every way out copies them back.
     void copy_static_outputs(std::string& o, const std::string& I) const {
         if (cur_fn_->static_formal_decls.empty()) return;
@@ -17895,6 +17942,17 @@ protected:
         comb_visible_ = true;
         return "_vis";
     }
+    // Whether a statement triggers an event, or calls a task that does so or prints.
+    bool has_visible_effect(Node* body, bool in_task, unsigned depth = 0) const {
+        bool found = false;
+        walk_coro_ast(body, [&](Node* s) {
+            const OT type = s->object_type();
+            if (type == OT::EventStmt || (in_task && type == OT::SysTaskCall)) found = true;
+            else if (type == OT::TaskCall && !found && depth < 16)
+                if (Node* task = ref1(s, "Task")) found = has_visible_effect(ref1(task, "Stmt"), true, depth + 1);
+        });
+        return found;
+    }
     void gen_comb_item(Item& it) {
         comb_item_ = &it;
         comb_visible_ = false;
@@ -17903,9 +17961,14 @@ protected:
         gen_stmt(it.body, body, 3, true);
         comb_item_ = nullptr;
         it.code += "    {\n";
+        // Event triggers and the messages of a task are seen outside this process, so a block
+        // with them runs only when an input changed, never again just to settle the logic.
+        const bool effects = has_visible_effect(it.body, false);
+        if (effects) comb_visible_ = true;
         if (comb_visible_) {
             const size_t id = sense_ids_.try_emplace(&it, sense_ids_.size()).first->second;
             it.code += "      const bool _vis = _sense" + std::to_string(id) + "();\n";
+            if (effects) body = "      if (_vis || !_senses" + std::to_string(id) + ")\n" + "      {\n" + body + "      }\n";
             if (!comb_quals_.empty()) {
                 it.code += "      if (_vis) {";
                 for (size_t q : comb_quals_) it.code += " _qual" + std::to_string(q) + ".clear();";
@@ -17932,7 +17995,8 @@ protected:
             for (const auto& s : sigs_)
                 if (reads.contains(s->id)) {
                     ++known;
-                    if (writes.contains(s->id) || s->local) continue;
+                    // Triggering an event is not reading a value.
+                    if (writes.contains(s->id) || s->local || s->vkind == 5) continue;
                     comparable = comparable && !s->mixed_record && (s->vkind == 0 || s->vkind == 1 || s->vkind == 2);
                     values.push_back(s->cpp);
                 }
@@ -17954,6 +18018,7 @@ protected:
                 same += " && " + last + " == " + values[i];
                 keep += "    " + last + " = " + values[i] + ";\n";
             }
+            o += "  static constexpr bool _senses" + id + " = " + (comparable ? "true" : "false") + ";\n";
             o += "  bool _sense" + id + "() {\n    if (!_init_done) return false;\n";
             if (comparable) o += "    if (_ran" + id + same + ") return false;\n" + keep;
             o += "    _ran" + id + " = true;\n    return true;\n  }\n";
@@ -18050,7 +18115,7 @@ protected:
         const char* qkind = qual == 2 ? "priority" : "unique";
         auto emit_violation = [&](std::string& dst, int d) {
             const std::string D = ind_s(d);
-            std::string en = compat() ? (owner + "_ctx->assertOn()") : std::string("vsim_rt::sv_assert_on()");
+            std::string en = assertions() + ".enabled(" + (qual == 2 ? "128" : qual == 3 ? "64" : "32") + ")";
             if (comb && !coro) en = "(" + (cur_cls_ ? owner : "") + visible_now(comb) + " && " + en + ")";
             const std::string call = "_ctx->qualifierViolation(\"" + std::string(qkind) + "\", \"if\", \"" +
                 cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\", " +
@@ -18150,6 +18215,10 @@ protected:
     }
 
     void gen_stmt(Node* s, std::string& o, int in, bool comb) {
+        cov_statement(s, o, in, [&] { gen_plain_stmt(s, o, in, comb); });
+    }
+
+    void gen_plain_stmt(Node* s, std::string& o, int in, bool comb) {
         if (!s) return;
         struct RootScopeGuard {
             Node*& slot;
@@ -18339,7 +18408,9 @@ protected:
                 SW sc = self(c);
                 const bool has_sva = stmt_has_concurrent_sva(s);
                 std::string sva_gc;
+                ++cov_mute_; // The statement itself counts its condition.
                 if (has_sva) sva_gc = "(" + nz(gen(c, sc.w, false), sc.w) + ")";
+                --cov_mute_;
                 o += I + "if (" + nz(gen(c, sc.w, false), sc.w) + ") {\n";
                 if (has_sva) proc_sva_conds_.push_back(sva_gc);
                 gen_stmt(ref1(s, "VpiStmt"), o, in + 1, comb);
@@ -18649,7 +18720,7 @@ protected:
                                       : (qual == 2 ? "priority" : qual == 3 ? "unique0" : "unique");
                     auto emit_case_violation = [&](std::string& dst, int d, bool multi = false) {
                         const std::string D = ind_s(d);
-                        std::string en = compat() ? (owner + "_ctx->assertOn()") : std::string("vsim_rt::sv_assert_on()");
+                        std::string en = assertions() + ".enabled(" + (qual == 2 ? "128" : is_u0 ? "64" : "32") + ")";
                         if (comb) en = "(" + (cur_cls_ ? owner : "") + visible_now(comb) + " && " + en + ")";
                         const uint32_t width = is_str_case ? 0 : W;
                         const std::string value = is_real_case || width == 0 || width > 64 ? "0" : "static_cast<uint64_t>(" + cv + ")";
@@ -18748,7 +18819,7 @@ protected:
             }
             case OT::ForeverStmt: {
                 auto* body=ref1(s,"VpiStmt");
-                if (opts_.four_state || !has_local_break(body)) {
+                if (opts_.four_state || !(has_local_break(body) || disables_enclosing_block(body))) {
                     unsupported(s,"FOREVER_EXIT: expected a two-state procedural loop with a local break");
                     return;
                 }
@@ -19112,6 +19183,12 @@ protected:
                     }
                 }
                 o += I + "{\n" + pre + I + "  " + call + ");\n" + post + I + "}\n";
+                // C code may have written variables through an export. Let the nets they
+                // drive settle before this process reads them. IEEE 1800-2023 4.7 permits
+                // the switch to other active events here.
+                if (settles_exports() && f->is_dpi_import && f->dpi_context && !comb && !cur_fn_ && !cur_cls_ &&
+                    cur_item_ && cur_item_->k == IK::Initial)
+                    o += I + "if (_dpi_export_ran) { _dpi_export_ran = false; eval_comb0(); }\n";
                 return;
             }
             case OT::SysFuncCall:
@@ -19306,14 +19383,22 @@ protected:
                 SW sc = self(c);
                 const std::string owner = cur_cls_ ? "_g_top->" : "";
                 // Disabled assertions must not evaluate expressions or run either action.
-                const auto enabled = compat() ? owner + "_ctx->assertOn()" : std::string("vsim_rt::sv_assert_on()");
+                const uint32_t kind = (s->get_field_int("VpiIsFinal") ? 8 : s->get_field_int("VpiIsDeferred") ? 4 : 2)
+                    << (cover ? 8 : s->object_type() == OT::ImmediateAssume ? 16 : 0);
+                const std::string bit = "(" + std::to_string(kind) + "u)";
+                const auto enabled = assertions() + ".enabled" + bit;
                 o += I + "if (" + enabled + ") {\n";
                 o += I + "if (" + nz(gen(c, std::max<uint32_t>(sc.w, 1), false), std::max<uint32_t>(sc.w, 1)) + ") {\n";
                 o += I + "  ++" + owner + (cover ? "_sva_cover_count" : "_sva_pass_count") + ";\n";
-                if (Node* ps = ref1(s, "Stmt")) gen_stmt(ps, o, in + 1, comb);
+                if (cover) o += I + "  " + cov_cover(s, "1") + "\n";
+                if (Node* ps = ref1(s, "Stmt")) {
+                    if (assert_actions()) o += I + "  if (" + assertions() + ".pass" + bit + ") {\n";
+                    gen_stmt(ps, o, in + 1, comb);
+                    if (assert_actions()) o += I + "  }\n";
+                }
                 o += I + "}";
                 if (!cover) {
-                    o += " else {\n";
+                    o += " else " + (assert_actions() ? "if (" + assertions() + ".fail" + bit + ") " : std::string()) + "{\n";
                     if (Node* es = ref1(s, "Else_stmt")) {
                         o += I + "  ++" + owner + "_sva_fail_count;\n";
                         gen_stmt(es, o, in + 1, comb);
@@ -19447,20 +19532,20 @@ protected:
                                 ? ("((" + lit(maskv(lv.w)) + " << (" + lv.lo + ")) & " + lit(maskv(lv.sig->w)) + ")")
                                 : lit(maskv(lv.sig->w));
                             clear_slice_forces(lv.sig->id, cm, -1);
-                        } else if (!lv.slice && !cur_cls_ && !comb &&
+                        } else if (!lv.slice && !cur_cls_ &&
                                    source && !source->local && !source->is_net && !source->vkind && source->w == lv.sig->w) {
                             force_links_[lv.sig->id][source->id] = {lv.sig, source};
                             force_sources_.insert(source->id);
                             o += I + "_force_from" + std::to_string(lv.sig->id) + " = " + std::to_string(source->id) + ";\n";
                             clear_slice_forces(lv.sig->id, lit(maskv(lv.sig->w)), -1);
-                        } else if (!lv.slice && !cur_cls_ && !comb && rhs && !force_rhs_has_local(rhs, 0)) {
+                        } else if (!lv.slice && !cur_cls_ && rhs && !force_rhs_has_local(rhs, 0)) {
                             int& eid = force_stmt_ids_[s];
                             if (!eid) eid = next_force_expr_id_++;
                             force_exprs_[lv.sig->id][eid] = {lv.sig, rhs, cur_scope_};
                             note_force_sources(rhs);
                             o += I + "_force_from" + std::to_string(lv.sig->id) + " = " + std::to_string(eid) + ";\n";
                             clear_slice_forces(lv.sig->id, lit(maskv(lv.sig->w)), -1);
-                        } else if (lv.slice && !cur_cls_ && !comb && rhs && !force_rhs_has_local(rhs, 0)) {
+                        } else if (lv.slice && !cur_cls_ && rhs && !force_rhs_has_local(rhs, 0)) {
                             int& eid = force_stmt_ids_[s];
                             if (!eid) eid = next_force_expr_id_++;
                             if (!force_slice_exprs_.contains(eid)) {
@@ -19876,33 +19961,93 @@ protected:
             code.replace(at, self_name.size(), name);
             at += name.size();
         }
+        return bind_embedded_names(std::move(code));
+    }
+
+    // In $c text, `this->name` is a variable, function or task of the instance that contains the call and
+    // `vlSymsp->TOP.name` is a port of the top module. A name that is not found stays as written.
+    std::string bind_embedded_names(std::string code) {
+        static constexpr std::string_view self = "this->", top = "vlSymsp->TOP.";
+        const auto ident = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+        Node* inst = cur_scope_;
+        while (inst && inst->object_type() != OT::ModuleInst) inst = inst->parent;
+        char quote = 0;
+        for (size_t at = 0; at < code.size(); ++at) {
+            if (quote) {
+                if (code[at] == '\\') ++at;
+                else if (code[at] == quote) quote = 0;
+                continue;
+            }
+            if (code[at] == '"' || code[at] == '\'') { quote = code[at]; continue; }
+            const std::string_view rest = std::string_view(code).substr(at);
+            const bool in_top = rest.starts_with(top);
+            if ((!in_top && !rest.starts_with(self)) || (at && ident(code[at - 1]))) continue;
+            const size_t begin = at + (in_top ? top.size() : self.size());
+            size_t end = begin;
+            while (end < code.size() && ident(code[end])) ++end;
+            const std::string name = code.substr(begin, end - begin);
+            const std::string found = embedded_name(in_top ? top_node_ : inst, name, in_top);
+            if (found.empty()) continue;
+            code.replace(at, end - at, found);
+            at += found.size() - 1;
+        }
         return code;
     }
 
-    static bool is_verilator_internal_c(const std::string& code) {
-        if (code.find("this->") != std::string::npos ||
-            code.find("VL_") != std::string::npos ||
-            code.find("vlSymsp") != std::string::npos ||
-            code.find("vlSelf") != std::string::npos) {
-            return true;
-        }
-        auto is_ident = [](unsigned char ch) {
-            return std::isalnum(ch) || ch == '_';
-        };
-        static constexpr std::string_view kVerilatedTypes[] = {
-            "WDataInP", "WData", "EData", "QData", "IData", "SData", "CData"
-        };
-        for (std::string_view tok : kVerilatedTypes) {
-            size_t pos = 0;
-            while ((pos = code.find(tok, pos)) != std::string::npos) {
-                const bool left_ok = (pos == 0) || !is_ident(static_cast<unsigned char>(code[pos - 1]));
-                const size_t end = pos + tok.size();
-                const bool right_ok = (end == code.size()) || !is_ident(static_cast<unsigned char>(code[end]));
-                if (left_ok && right_ok) return true;
-                pos = end;
+    std::string embedded_name(Node* scope, const std::string& name, bool ports_only) {
+        if (!scope || name.empty()) return {};
+        if (const auto names = scope_names_.find(scope); names != scope_names_.end()) {
+            if (const auto it = names->second.find(name); it != names->second.end()) {
+                if (Fn* f = it->second.fn) return ports_only ? std::string{} : embedded_call_adapter(f);
+                Sig* s = it->second.sig;
+                if (!s || s->vkind || s->mixed_record || s->is_scalar_ref) return {};
+                if (ports_only && !std::ranges::any_of(lst(scope, "Ports"), [&](Node* p) { return p->name() == name; })) return {};
+                // The text can use the variable in any way.
+                if (cur_rw_ && !s->local) { cur_rw_->reads.insert(s->id); cur_rw_->writes.insert(s->id); }
+                return (cur_cls_ && !s->local ? "_g_top->" : "") + s->cpp;
             }
         }
-        return false;
+        return {};
+    }
+
+    // C++ code passes its own types to a task: bool, an integer of another size or an array of 32-bit words.
+    std::string embedded_call_adapter(Fn* f) {
+        if (f->is_dpi_import || f->ret_str || f->ret_akind || f->ret_cls || (use_coro_ && coro_fns_.contains(f)) ||
+            (f->ret && (f->ret->vkind || f->ret->w > 64))) return {};
+        for (size_t i = 0; i < f->params.size(); ++i)
+            if (f->params[i]->vkind || f->params[i]->parr || f->params[i]->mixed_record || f->params[i]->is_scalar_ref ||
+                f->bindings.contains(f->params[i])) return {};
+        gen_fn(f);
+        if (cur_rw_) {
+            cur_rw_->reads.insert(f->rwset.reads.begin(), f->rwset.reads.end());
+            cur_rw_->writes.insert(f->rwset.writes.begin(), f->rwset.writes.end());
+        }
+        const std::string name = "_c_" + f->cpp;
+        if (auto& body = embedded_adapters_[name]; body.empty()) {
+            std::string params, before, args, after;
+            for (size_t i = 0; i < f->params.size(); ++i) {
+                const Sig* p = f->params[i];
+                const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
+                const std::string n = std::to_string(i), type = sig_cpp_type(p, false);
+                params += (i ? ", " : "") + std::string("auto&& a") + n;
+                before += "    " + type + " p" + n + "{};\n";
+                if (dir != 2) before += "    vsim_rt::c_load<" + std::to_string(p->w) + ">(p" + n + ", a" + n + ");\n";
+                args += (i ? ", p" : "p") + n;
+                if (dir != 1) after += "    vsim_rt::c_store<" + std::to_string(p->w) + ">(a" + n + ", p" + n + ");\n";
+            }
+            const bool returns = f->ret && !f->dpi_void_ret;
+            body = (returns ? "  uint64_t " : "  void ") + name + "(" + params + ") {\n" + before + "    " + (returns ? "const auto r = " : "") + f->cpp + "(" +
+                   args + ");\n" + after + (returns ? "    return r;\n" : "") + "  }\n";
+        }
+        return (cur_cls_ ? "_g_top->" : "") + name;
+    }
+
+    static bool is_verilator_internal_c(const std::string& code) {
+        for (size_t at = 0; (at = code.find("VL_", at)) != std::string::npos; ++at)
+            if (code.compare(at, 12, "VL_ASSIGN_W(") != 0) return true;
+        return code.find("this->") != std::string::npos ||
+            code.find("vlSymsp") != std::string::npos ||
+            code.find("vlSelf") != std::string::npos;
     }
 
     // Returns the C++ expression for an I/O-style system function/task, or "" when `fnm` is not one of them.
@@ -20028,20 +20173,18 @@ protected:
         if (fnm == "$timeunit") return r32(std::to_string(top_tunit_));
         if (fnm == "$timeprecision") return r32(std::to_string(top_tprec_));
         if (fnm == "$get_initial_random_seed") return "0ULL";
-        if (fnm == "$assertoff" || fnm == "$asserton") {
-            const std::string set = compat() ? (cur_cls_ ? "_g_top->_ctx->assertOn" : "_ctx->assertOn") : "vsim_rt::sv_assert_set";
-            return blk(set + (fnm == "$asserton" ? "(true);" : "(false);"));
-        }
-        if (fnm == "$assertkill") {
-            const std::string call = compat() ? (cur_cls_ ? "_g_top->_ctx->assertKill();" : "_ctx->assertKill();") : "vsim_rt::sv_assert_kill();";
-            return blk(call);
-        }
+        // Each task stands for a control type (IEEE 1800-2023 Table 20-5). Levels and
+        // scopes are not applied: the whole model is controlled.
+        static const std::unordered_map<std::string, int> kAssertTasks = {
+            {"$asserton", 3}, {"$assertoff", 4}, {"$assertkill", 5}, {"$assertpasson", 6}, {"$assertpassoff", 7},
+            {"$assertfailon", 8}, {"$assertfailoff", 9}, {"$assertnonvacuouson", 10}, {"$assertvacuousoff", 11}};
+        const std::string control = compat() ? (cur_cls_ ? "_g_top->_ctx->assertControl(" : "_ctx->assertControl(") : "vsim_rt::sv_assert_control(";
+        if (auto task = kAssertTasks.find(fnm); task != kAssertTasks.end()) return blk(control + std::to_string(task->second) + ");");
         if (fnm == "$assertcontrol") {
-            if (!args.empty()) {
-                const std::string ctl = compat() ? (cur_cls_ ? "_g_top->_ctx->assertControl" : "_ctx->assertControl") : "vsim_rt::sv_assert_control";
-                return blk(ctl + "(" + as_i64(args[0]) + ");");
-            }
-            return "0ULL";
+            if (args.empty()) return "0ULL";
+            std::string values = as_i64(args[0]);
+            for (size_t i = 1; i < args.size() && i < 3; ++i) values += ", " + (args[i] ? as_i64(args[i]) : i == 1 ? "255" : "7");
+            return blk(control + values + ");");
         }
         if (fnm == "$monitoron") return blk("vsim_rt::sv_monitor_on(true);");
         if (fnm == "$monitoroff") return blk("vsim_rt::sv_monitor_on(false);");
@@ -20144,7 +20287,11 @@ protected:
     std::vector<SvaItem> sva_items_;
     std::vector<SvaItem> proc_sva_items_;
     std::vector<std::string> proc_sva_conds_;
-    std::string sva_decl_, sva_init_, sva_tick_, sva_tick_ev_, sva_actions_, sva_observe_, sva_final_;
+    std::string sva_decl_, sva_init_, sva_tick_, sva_tick_ev_, sva_actions_, sva_observe_, sva_disable_, sva_final_;
+    // A clocking event on a variable that the design writes is seen at the start of the next evaluation.
+    // The values sampled for it are those of the start of this one, so they are kept until then.
+    std::string sva_refresh_;
+    bool sva_holds_samples_ = false; // $sampled reads a kept value.
 
     static bool stmt_has_concurrent_sva(Node* s) {
         if (!s) return false;
@@ -20221,9 +20368,26 @@ protected:
     }
     SvaCtx* sva_ctx_ = nullptr;
 
+    std::string assertions() const {
+        return compat() ? (cur_cls_ ? "_g_top->_ctx->assertions()" : "_ctx->assertions()") : "vsim_rt::sv_assertions()";
+    }
+    // Whether the design can switch the action blocks of its assertions on and off.
+    bool assert_actions() {
+        if (!assert_actions_) {
+            assert_actions_ = false;
+            for (OT type : {OT::SysFuncCall, OT::SysTaskCall})
+                for (Node* call : db_.get_factory(type)) {
+                    const auto name = call->name();
+                    if (name.starts_with("$assert") && name != "$asserton" && name != "$assertoff" && name != "$assertkill") assert_actions_ = true;
+                }
+        }
+        return *assert_actions_;
+    }
+    std::optional<bool> assert_actions_;
+    static constexpr int kSvaUnbounded = 1 << 28;  // vsim_rt::sva::kUnbounded
     int sva_const(Node* n, int dflt) {
         if (!n) return dflt;
-        if (n->object_type() == OT::Constant && n->get_field_string("VpiValue") == "STRING:$") return 100000;
+        if (n->object_type() == OT::Constant && n->get_field_string("VpiValue") == "STRING:$") return kSvaUnbounded;
         if (const auto value = sva_const_value(n); value && *value >= INT_MIN && *value <= INT_MAX) return static_cast<int>(*value);
         // Falling back to the default would check a different property.
         unsupported(n, "SVA delay or repetition bound is not a constant");
@@ -20654,7 +20818,7 @@ protected:
                         if ((opt == V::VpiAlwaysOp || opt == V::VpiSAlwaysOp) && oops.size() == 2) {
                             const int lo = sva_const(ref1(oops[1], "Left_expr"), -1);
                             const int hi = sva_const(ref1(oops[1], "Right_expr"), 0);
-                            if (lo == 0 && hi >= 100000) {
+                            if (lo == 0 && hi >= kSvaUnbounded) {
                                 p_in = oops[0];
                                 continue;
                             }
@@ -20681,6 +20845,7 @@ protected:
                 std::string iff;
                 std::string prev_ty;
                 bool wide = false;
+                bool written = false; // A variable of the design, not an input of the model.
             };
             std::vector<SvaClkTerm> clk_terms;
             auto resolve_sva_clk_bind = [&](Node* e, Node* sc) -> std::pair<Node*, Node*> {
@@ -20784,8 +20949,10 @@ protected:
                     const bool wide = w > 64;
                     if (wide) any_wide_ = true;
                     std::string cexpr = gen(cn, w, false);
+                    const Ref written = cn->object_type() == OT::RefObj ? resolve_ref(cn) : Ref{};
                     cur_scope_ = sv;
-                    clk_terms.push_back({4, std::move(cexpr), std::move(eff_iff), wide ? ty(w) : "uint64_t", wide});
+                    clk_terms.push_back({4, std::move(cexpr), std::move(eff_iff), wide ? ty(w) : "uint64_t", wide,
+                                         written.sig && !written.sig->top_port});
                 };
             if (ev) {
                 Node* cond = ref1(ev, "VpiCondition");
@@ -20811,8 +20978,10 @@ protected:
                 }
                 clk_iff = clk_terms[0].iff;
             }
+            const bool holds_samples = !use_coro_ && clk_terms.size() == 1 && clk_terms[0].written && prop_local_vars.empty();
             std::string dis = "nullptr";
             if (!dc_nodes.empty()) {
+                sva_holds_samples_ = holds_samples;
                 std::string dc_all;
                 for (Node* dn : dc_nodes) {
                     SW sw = self(dn);
@@ -20820,6 +20989,7 @@ protected:
                     dc_all = dc_all.empty() ? part : (dc_all + " || " + part);
                 }
                 dis = "[this]() -> bool { return " + dc_all + "; }";
+                sva_holds_samples_ = false;
             }
             auto bool_raw = [&](Node* cond_expr) -> std::string {
                 SW sw = self(cond_expr);
@@ -20991,8 +21161,12 @@ protected:
                     if (!cx.ok || cx.cons.empty() || (has_and_rhs && cx.cons2.empty())) { err("unsupported SVA property form"); continue; }
                 }
                 bool ante_isolate = !prop_local_vars.empty();
-                for (const auto& stp : cx.ante)
-                    if (stp.rep_kind != 0) { ante_isolate = true; break; }
+                // An antecedent that can match more than once still gives one result per attempt.
+                for (size_t i = 0; i < cx.ante.size(); ++i) {
+                    const auto& stp = cx.ante[i];
+                    ante_isolate |= stp.rep_kind != 0 || stp.dmax > stp.dmin || stp.rmax > stp.rmin ||
+                                    (stp.terminal && i + 1 < cx.ante.size());
+                }
                 const std::string I = std::to_string(idx);
                 std::string name = a->name().empty() ? (std::string("assert") + I) : a->name();
                 std::string& tick_dst = all_ev_clk ? sva_tick_ev_ : sva_tick_;
@@ -21015,7 +21189,16 @@ protected:
                 for (size_t k = 0; k < cx.hist.size(); ++k)
                     sva_decl_ += "  uint64_t _svh" + I + "_" + std::to_string(k) + "[" + std::to_string(std::max(cx.hist[k].depth, 1)) + "] = {};\n";
                 sva_init_ += "    {\n      auto& P = _sva" + I + ";\n      P.kind = " + std::to_string(kind) + "; P.name = \"" + cstr(name) + "\";\n";
-                for (auto& l : cx.leaves) sva_init_ += "      P.leaf.push_back(" + l + ");\n";
+                for (size_t k = 0; k < cx.leaves.size(); ++k) {
+                    std::string leaf = cx.leaves[k];
+                    if (holds_samples) {
+                        const std::string kept = "_svaleaf" + I + "_" + std::to_string(k);
+                        sva_decl_ += "  bool " + kept + " = false;\n";
+                        sva_refresh_ += "    " + kept + " = (" + leaf + ")({});\n";
+                        leaf = "[this](const std::vector<uint64_t>&) -> bool { return " + kept + "; }";
+                    }
+                    sva_init_ += "      P.leaf.push_back(" + leaf + ");\n";
+                }
                 for (auto& li : cx.local_inits) sva_init_ += "      P.init_locals.push_back(" + li + ");\n";
                 for (auto& mf : cx.match_fns) sva_init_ += "      P.match_fns.push_back(" + mf + ");\n";
                 auto steps = [&](const char* nm, const std::vector<SvaStep>& v) {
@@ -21033,6 +21216,7 @@ protected:
                              "; P.sync_abort = " + (sync_abort ? "true" : "false") +
                              "; P.ante_isolate = " + (ante_isolate ? "true" : "false") +
                              "; P.has_and_rhs = " + (has_and_rhs ? "true" : "false") +
+                             (kind == 2 && a->get_field_bool("VpiIsCoverSequence") && !has_ante && !has_and_rhs && !neg ? "; P.every_match = true" : "") +
                              ";\n      P.disable = " + dis + ";\n";
                 if (!acc_cond.empty()) sva_init_ += "      P.accept_cond = " + acc_cond + ";\n";
                 if (!rej_cond.empty()) sva_init_ += "      P.reject_cond = " + rej_cond + ";\n";
@@ -21040,7 +21224,15 @@ protected:
                     sva_init_ += std::string("      P.aborts.push_back({") + (ab.accept ? "true" : "false") + ", " +
                                  (ab.sync ? "true" : "false") + ", [this]() -> bool { return " + ab.cond + "; }});\n";
                 }
-                if (!br.guard.empty()) sva_init_ += "      P.enabled = [this]() -> bool { return " + br.guard + "; };\n";
+                if (!br.guard.empty()) {
+                    std::string guard = br.guard;
+                    if (holds_samples) {
+                        guard = "_svaguard" + I;
+                        sva_decl_ += "  bool " + guard + " = false;\n";
+                        sva_refresh_ += "    " + guard + " = " + br.guard + ";\n";
+                    }
+                    sva_init_ += "      P.enabled = [this]() -> bool { return " + guard + "; };\n";
+                }
                 sva_init_ += "      P.last_kill_seq = _ctx ? _ctx->assertKillSeq() : 0ULL;\n";
                 auto emit_term_init = [&](const SvaClkTerm& ct, const std::string& ts) {
                     if (ct.kind == 5) sva_init_ += "      _svaev" + ts + " = (" + ct.expr + ").gen();\n";
@@ -21050,7 +21242,12 @@ protected:
                 if (clk_terms.size() == 1) emit_term_init(clk_terms[0], I);
                 else for (size_t ti = 0; ti < clk_terms.size(); ++ti) emit_term_init(clk_terms[ti], I + "_" + std::to_string(ti));
                 sva_init_ += "    }\n";
-                const std::string tick_call = cx.uses_future ? ("(_svf_valid" + I + " ? _sva" + I + ".tick() : false)") : ("_sva" + I + ".tick()");
+                const std::string kind_bit = "(" + std::to_string(1u << (kind == 2 ? 8 : kind == 1 ? 16 : 0)) + "u)";
+                std::string tick_call = "_sva" + I + ".tick()";
+                if (kind != 2 && assert_actions())
+                    tick_call = "_sva" + I + ".tick(" + assertions() + (br.vacuous ? ".vacuous" : ".pass") + kind_bit + ", " +
+                                assertions() + ".fail" + kind_bit + ")";
+                if (cx.uses_future) tick_call = "(_svf_valid" + I + " ? " + tick_call + " : false)";
                 tick_dst += "    {\n";
                 if (clk_terms.size() == 1) {
                     const auto& ct = clk_terms[0];
@@ -21093,13 +21290,21 @@ protected:
                     }
                     tick_dst += "      const bool edge = " + any_e + ";\n";
                 }
-                tick_dst += "      if (_ctx && _ctx->assertKillSeq() != _sva" + I + ".last_kill_seq) { _sva" + I + ".last_kill_seq = _ctx->assertKillSeq(); _sva" + I + ".kill(); }\n      if (edge && _ctx->assertOn()) {\n        const bool f = " + tick_call + ";\n";
+                tick_dst += "      if (_ctx && _ctx->assertKillSeq() != _sva" + I + ".last_kill_seq) { _sva" + I + ".last_kill_seq = _ctx->assertKillSeq(); _sva" + I + ".kill(); }\n      if (edge && " + assertions() + ".enabled" + kind_bit + ") {\n        const bool f = " + tick_call + ";\n";
                 if (cx.uses_future) tick_dst += "        _svf_valid" + I + " = true;\n";
+                const auto hist_now = [&](size_t k) {
+                    if (!holds_samples) return cx.hist[k].expr;
+                    const std::string kept = "_svahist" + I + "_" + std::to_string(k);
+                    sva_decl_ += "  uint64_t " + kept + " = 0;\n";
+                    sva_refresh_ += "    " + kept + " = " + cx.hist[k].expr + ";\n";
+                    return kept;
+                };
                 for (size_t k = 0; k < cx.hist.size(); ++k) {
                     const std::string h = "_svh" + I + "_" + std::to_string(k);
-                    tick_dst += "        for (int j = " + std::to_string(std::max(cx.hist[k].depth, 1) - 1) + "; j > 0; --j) " + h + "[j] = " + h + "[j - 1];\n        " + h + "[0] = " + cx.hist[k].expr + ";\n";
+                    tick_dst += "        for (int j = " + std::to_string(std::max(cx.hist[k].depth, 1) - 1) + "; j > 0; --j) " + h + "[j] = " + h + "[j - 1];\n        " + h + "[0] = " + hist_now(k) + ";\n";
                 }
                 tick_dst += "        (void)f;\n";
+                const std::string cover = (kind == 2 ? cov_cover(a, "_sva" + I + ".passes - _sva_cov_done" + I) : std::string()) + "_sva_cover_count += (_sva" + I + ".passes - _sva_cov_done" + I + "); _sva_cov_done" + I + " = _sva" + I + ".passes;\n";
                 std::string pass_code, fail_code;
                 {
                     // User action blocks: `assert property (...) pass_stmt; else fail_stmt;`
@@ -21114,37 +21319,49 @@ protected:
                         tick_dst += "        if (" + done + " != " + count + ") _sva_pending = true;\n";
                         sva_actions_ += "    while (" + done + " != " + count + ") {\n      ++" + done + ";\n" + code + "    }\n";
                     };
+                    const bool has_disable = dis != "nullptr";
                     if (kind != 2) {
-                        if (fail_code.empty() && pass_code.empty())
+                        // With a disable condition the result is final only after check_disable().
+                        if (has_disable && fail_code.empty())
+                            defer("fails", pass_code.empty() ? sva_default_fail_code(a, kind, "      ") : std::string("      ++_sva_fail_count;\n"));
+                        else if (fail_code.empty() && pass_code.empty())
                             tick_dst += "        if (f) {\n" + sva_default_fail_code(a, kind, "          ") + "        }\n";
                         else if (fail_code.empty())
                             tick_dst += "        if (f) { ++_sva_fail_count; }\n";
                         else defer("fails", "      ++_sva_fail_count;\n" + fail_code);
-                    } else {
-                        tick_dst += "        _sva_cover_count += (_sva" + I + ".passes - _sva_cov_done" + I + "); _sva_cov_done" + I + " = _sva" + I + ".passes;\n";
+                    } else if (!has_disable) {
+                        tick_dst += "        " + cover;
                     }
                     if (!pass_code.empty()) defer("passes", pass_code);
+                    if (has_disable) {
+                        const std::string prop = "_sva" + I;
+                        const std::string passes = !pass_code.empty() ? "_sva_done_passes" + I : kind == 2 ? "_sva_cov_done" + I : prop + ".passes";
+                        const std::string fails = kind != 2 ? "_sva_done_fails" + I : prop + ".fails";
+                        tick_dst += "        _sva_ticked = true;\n";
+                        sva_disable_ += "    " + prop + ".check_disable(" + passes + ", " + fails + ");\n";
+                        sva_observe_ += "    " + prop + ".observe_disable();\n";
+                        if (kind == 2) sva_observe_ += "    " + cover;
+                    }
                 }
                 if (!abort_list.empty()) {
                     bool any_async = false;
                     for (const auto& ab : abort_list) if (!ab.sync) { any_async = true; break; }
                     if (any_async) {
-                        std::string obs = "    if (!_sva" + I + ".groups.empty() || !_sva" + I + ".pending.empty() || !_sva" + I + ".ante_groups.empty()) {\n";
-                        obs += "      const size_t _n_act = _sva" + I + ".groups.size() + _sva" + I + ".pending.size() + _sva" + I + ".ante_groups.size();\n";
+                        std::string obs = "    if (const uint64_t _n_act = _sva" + I + ".active()) {\n";
                         obs += "      for (const auto& _ab : _sva" + I + ".aborts) {\n";
                         obs += "        if (_ab.sync || !_ab.cond || !_ab.cond()) continue;\n";
                         obs += "        const bool _is_fail = (";
                         obs += neg ? "_ab.accept" : "!_ab.accept";
                         obs += ");\n";
                         obs += "        if (_is_fail) {\n";
-                        obs += "          _sva" + I + ".fails += _n_act;\n";
+                        obs += "          " + (kind != 2 && assert_actions() ? "if (" + assertions() + ".fail" + kind_bit + ") " : std::string()) + "_sva" + I + ".fails += _n_act;\n";
                         if (kind != 2 && fail_code.empty() && pass_code.empty())
                             obs += sva_default_fail_code(a, kind, "          ");
                         else if (kind != 2 && fail_code.empty())
                             obs += "          _sva_fail_count += _n_act;\n";
                         obs += "        } else {\n";
-                        obs += "          _sva" + I + ".passes += _n_act;\n";
-                        if (kind == 2) obs += "          _sva_cover_count += (_sva" + I + ".passes - _sva_cov_done" + I + "); _sva_cov_done" + I + " = _sva" + I + ".passes;\n";
+                        obs += "          " + (kind != 2 && assert_actions() ? "if (" + assertions() + ".pass" + kind_bit + ") " : std::string()) + "_sva" + I + ".passes += _n_act;\n";
+                        if (kind == 2) obs += "          " + cover;
                         obs += "        }\n";
                         obs += "        _sva" + I + ".kill(); _sva_pending = true; break;\n";
                         obs += "      }\n";
@@ -21247,6 +21464,8 @@ protected:
                 }
             }
         }
+        if (const auto points = cov_.constructed.find(c->node); points != cov_.constructed.end())
+            for (const int point : points->second) o += "    " + cov_hit(point) + "\n";
         c->finit_code = std::move(o);
         cur_scope_ = c->node;
         if (!c->ctor && !c->is_interface) c->implicit_ctor = constructor_prologue(c);
@@ -22214,7 +22433,9 @@ protected:
             case IK::Bind: {
                 const Sig* held = host_held(it.lhs, it.lscope);
                 if (held) it.code += "    const auto _keep = " + held->cpp + ";\n";
-                gen_assign(it.lhs, it.rhs, true, true, it.code, 2, it.lscope, it.rscope);
+                cov_statement(it.continuous, it.code, 2, [&] {
+                    gen_assign(it.lhs, it.rhs, true, true, it.code, 2, it.lscope, it.rscope);
+                });
                 if (held) it.code = "    {\n" + it.code + "      vsim_rt::host_hold(" + held->cpp + ", _keep, " + host_driven(held) + ");\n    }\n";
                 break;
             }
@@ -23210,6 +23431,10 @@ protected:
     // run, as in Verilator, and the model stops when the step is complete.
     bool clean_finish_ = false;
     bool drains_finish() const { return clean_finish_ && compat() && !opts_.four_state && opts_.threads == 1; }
+    // One thread owns every net, so a process may evaluate them between statements.
+    bool settles_exports() const {
+        return has_dpi_export_ && compat() && !opts_.four_state && opts_.threads == 1 && opts_.inline_processes;
+    }
     // Contain a clean finish within one process. A fatal stop still unwinds.
     std::string run_process(const std::string& code) const {
         return drains_finish() ? "try { " + code + " } catch (const ModelExit&) { if (_finished) throw; }" : code;
@@ -24032,12 +24257,16 @@ protected:
         // Recompute disabled_targets_ cleanly in deterministic encounter order: include every NamedBegin,
         // NamedFork, or Task actually referenced by OT::Disable inside coroutine trees.
         disabled_targets_.clear();
-        auto collect_disabled = [&](Node* root) {
+        auto may_wait = [&](Node* target) {
+            return std::any_of(items_.begin(), items_.end(), [&](const auto& it) {
+                return (it->k == IK::Initial || it->k == IK::Periodic) && it->body && stmt_contains_node(it->body, target); });
+        };
+        auto collect_disabled = [&](Node* root, bool synchronous = false) {
             walk_coro_ast(root, [&](Node* s) {
                 if (s->object_type() != OT::Disable) return;
                 Node* ref = ref1(s, "VpiExpr");
                 Node* tgt = ref && ref->object_type() == OT::RefObj ? ref1(ref, "Actual_group") : nullptr;
-                if (!tgt || non_coro_blocks_.contains(tgt)) return;
+                if (!tgt || non_coro_blocks_.contains(tgt) || (synchronous && !may_wait(tgt))) return;
                 if (tgt->object_type() == OT::NamedBegin || tgt->object_type() == OT::NamedFork ||
                     tgt->object_type() == OT::Task) {
                     if (disabled_targets_.insert(tgt).second) {
@@ -24049,6 +24278,8 @@ protected:
         };
         for (const auto& itp : items_)
             if (itp->k == IK::Initial || itp->k == IK::Periodic) collect_disabled(itp->body);
+            // Other processes run to completion, but they may end a block that is waiting.
+            else collect_disabled(itp->body, true);
         for (Fn* t : all_tasks) collect_disabled(ref1(t->node, "Stmt"));
 
         // Capture analysis & VDynScope creation across Initial/Periodic/coro Tasks.
@@ -25100,7 +25331,7 @@ protected:
                               : (qual == 2 ? "priority" : qual == 3 ? "unique0" : "unique");
             auto emit_case_violation = [&](std::string& dst, int d, bool multi = false) {
                 const std::string D = ind_s(d);
-                const std::string en = compat() ? (owner + "_ctx->assertOn()") : std::string("vsim_rt::sv_assert_on()");
+                const std::string en = assertions() + ".enabled(" + (qual == 2 ? "128" : is_u0 ? "64" : "32") + ")";
                 const uint32_t width = is_str_case ? 0 : W;
                 const std::string value = is_real_case || width == 0 || width > 64 ? "0" : "static_cast<uint64_t>(" + cv + ")";
                 dst += D + "if (" + en + ") {\n" + D + "  " +
@@ -25204,6 +25435,10 @@ protected:
     }
 
     void gen_coro_stmt(Node* s, std::string& o, int in) {
+        cov_statement(s, o, in, [&] { gen_plain_coro_stmt(s, o, in); });
+    }
+
+    void gen_plain_coro_stmt(Node* s, std::string& o, int in) {
         if (!s) return;
         const std::string I = ind_s(in);
         const std::string top = cur_cls_ ? "_g_top->" : "";
@@ -26987,7 +27222,8 @@ protected:
         if (coro_has_nba_) {
             o += "      bool _nba_step = false;\n";
             o += "      if (_coro_nba_pending) {\n";
-            o += "        _coro_nba_pending = false;\n";
+            o += "        _coro_nba_pending = false;\n" + cov_committed("        ", false);
+            if (!sva_disable_.empty()) o += "        _sva_disable();\n";
             o += "        commit0();\n";
             o += "        snap0();\n";
             o += "        eval_comb0();\n";
@@ -27744,7 +27980,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         if (method_fork_site_) o+="#include <functional>\n#include <utility>\n";
         if (mt) o += "#include <atomic>\n#include <mutex>\n#include <thread>\n#if defined(__x86_64__) || defined(_M_X64)\n#include <xmmintrin.h>\n#endif\n";
         o += "\n";
-        if (!random_classes_.empty()) o += "#include <sstream>\n#include <locale>\n";
+        if (!random_classes_.empty()) o += "#include <sstream>\n#include <locale>\n#include <stdexcept>\n";
         if (compat() || has_dpi_) o += "#include \"velosim_verilated.hpp\"\n\n";
         for (const std::string& block : opts_.header_blocks) o += block + "\n";
         o += "namespace vsim_rt {\n";
@@ -28391,6 +28627,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         }
         if (drains_finish()) o += "  bool _finishing = false;\n";
         o += "  bool _finished = false;\n  bool _aborted = false;\n  bool _init_done = false;\n  uint64_t _sva_pass_count = 0, _sva_fail_count = 0, _sva_cover_count = 0;\n";
+        if (settles_exports()) o += "  bool _dpi_export_ran = false;\n";
         // Only concurrent partitions need synchronization. The scheduler reads
         // failure state after the completion barrier, never mid-dispatch.
         if (mt) o += "  std::mutex _task_mutex;\n";
@@ -28438,9 +28675,12 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             if (mt) o += "    eval_epi();\n";
             o += "  }\n";
         }
-        if (!sva_tick_.empty()) o += "  void _sva_tick() {\n" + sva_tick_ + "  }\n";
+        if (!sva_tick_.empty()) o += "  void _sva_tick() {\n" + sva_tick_ + sva_refresh_ + "  }\n";
         if (!sva_tick_ev_.empty()) o += "  void _sva_tick_ev() {\n" + sva_tick_ev_ + "  }\n";
-        if (!sva_observe_.empty()) o += "  void _sva_observe() {\n" + sva_observe_ + "  }\n";
+        if (!sva_disable_.empty())
+            o += "  bool _sva_ticked = false;\n  void _sva_disable() {\n    if (!_sva_ticked) return;\n    _sva_ticked = false;\n" + sva_disable_ + "  }\n";
+        if (!sva_observe_.empty())
+            o += "  void _sva_observe() {\n" + std::string(sva_disable_.empty() ? "" : "    _sva_disable();\n") + sva_observe_ + "  }\n";
         o += "\n";
         // The scheduler owns ordering, edge snapshots and NBA commits.
         // Keep each instance's executable processes and port transfers
@@ -28467,6 +28707,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         if (compat()) o += compat_members(cls);
         for (auto& f : fns_)
             if (f->generated && !f->owner_cls) o += f->code;
+        for (const auto& [name, body] : embedded_adapters_) o += body;
         if (use_coro_) o += coro_helpers_;
         int sid = 0;
         std::unordered_map<int, int> seq_id;
@@ -28476,13 +28717,15 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 o += "  void seq" + std::to_string(sid++) + "() {\n" + items_[i]->code + "  }\n";
             }
         o += "  void init_static() {\n";
+        if (cov_active_) o += "    _vcov_on = _vcov_static;\n    _vcov_static = 0;\n";
         for (auto& it : items_)
             if (it->is_static) o += it->code;
+        if (cov_active_) o += "    _vcov_on = 1;\n";
         o += "  }\n";
         std::string apply_live_forces;
         for (size_t k = 0; k < parts_.size(); ++k) {
             const std::string K = std::to_string(k);
-            o += "  void eval_comb" + K + "() {\n";
+            o += "  void eval_comb" + K + "() {\n" + cov_probe_code();
             // Sample procedural sources after active/inactive work and NBA
             // commit, before continuous drivers and their consumers settle.
             std::string live_forces_code, live_exprs_code;
@@ -28544,9 +28787,10 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             // Each scheduled item owns its locals and ends at a complete
             // statement. Never split an item or reorder a producer and reader.
             const auto& order = parts_[k].comb;
-            auto body = [&](size_t j) -> const std::string& {
-                return items_[static_cast<size_t>(order[j])]->code;
-            };
+            std::vector<std::string> bodies;
+            bodies.reserve(order.size());
+            for (const int index : order) bodies.push_back(cov_gated(*items_[static_cast<size_t>(index)]));
+            auto body = [&](size_t j) -> const std::string& { return bodies[j]; };
             constexpr size_t target = 32 * 1024;
             size_t total = 0;
             for (size_t j = 0; j < order.size(); ++j) total += body(j).size();
@@ -28570,7 +28814,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             } else {
                 for (size_t n = 0; n < ends.size(); ++n) o += "    " + helper(n) + ";\n";
             }
-            if (cyclic_) o += "    if (!_chg" + K + ") break;\n    }\n";
+            if (cyclic_) o += std::string(cov_active_ ? "    _vcov_cause = 0;\n" : "") + "    if (!_chg" + K + ") break;\n    }\n";
+            if (cov_active_) o += "    _vcov_cause = 0;\n    _vcov_on = 1;\n    if (!_vcov_hold && !_vcov_quiet) _vcov_toggles();\n";
             o += "  }\n";
             size_t first = 0;
             for (size_t n = 0; n < ends.size(); ++n) {
@@ -28641,6 +28886,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         }
         o += "    try {\n";
         if (!used_vif_defs_.empty()) o += "    _init_vifs();\n";
+        o += cov_constructor();
         o += "    init_var_values();\n";
         // Settle constant drivers and combinational logic before time-0 initial blocks, so a delay-free
         // `initial` reads continuously-assigned nets (`wire [2:0] X = 3'b110; ... if (sub[0].x ...)`) with
@@ -28677,9 +28923,13 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             for (size_t k = 0; k < parts_.size(); ++k) o += "    commit" + std::to_string(k) + "();\n";
         }
         o += "    _init_done = true;\n";
+        if (cov_active_) o += "    _vcov_static = 1;\n";
         o += "    init_static();\n";
-        o += sva_init_;
+        o += sva_init_ + sva_refresh_;
+        if (cov_active_) o += "    _vcov_hold = false;\n    _vcov_cause = " + lit(~uint64_t{0}) + ";\n";
         for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
+        // The first evaluation takes in every input, changed or not.
+        if (cov_active_) o += "    _vcov_cause = " + lit(cov_input_causes_) + ";\n";
         if (mt) o += "    eval_epi();\n";
         for (size_t k = 0; k < parts_.size(); ++k) {
             for (size_t i = 0; i < parts_[k].edge_code.size(); ++i) {
@@ -28867,12 +29117,18 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 for (auto& [lj, sq] : run) {
                     o += "        if (t" + std::to_string(lj) + ") { ";
                     if (wait_processes_ || calendar || delayed_edges_ || startup_edges_) o += "_startup_peer_pending = --ready != 0; ";
+                    if (cov_active_) o += "_vcov_next |= " + lit(cov_triggers_[P.seq[static_cast<size_t>(lj)]]) + "; ";
                     o += run_process("seq" + std::to_string(sq) + "();") + " }\n";
                 }
                 if (calendar) o += "        if (slot_due) { _startup_peer_pending = false; _run_startup_slot(); }\n";
-                o += "        eval_comb" + K + "();\n      }\n";
-                const std::string cmt = (use_coro_ && coro_has_nba_ && k == 0) ? "if (!_coro_nba_pending) commit0();" : ("commit" + K + "();");
-                o += "      if (!_did_snap) break;\n      " + cmt + "\n      eval_comb" + K + "();\n    }\n";
+                // Values between two regions of one step are not worth counting.
+                if (cov_active_) o += "        _vcov_quiet = true;\n";
+                o += "        eval_comb" + K + "();\n";
+                if (cov_active_) o += "        _vcov_quiet = false;\n";
+                o += "      }\n";
+                const std::string cmt = (use_coro_ && coro_has_nba_ && k == 0) ? "if (!_coro_nba_pending) commit0();"
+                    : (k == 0 && !sva_disable_.empty() ? "_sva_disable(); " : "") + ("commit" + K + "();");
+                o += "      if (!_did_snap) break;\n      " + cmt + "\n" + cov_committed("      ", use_coro_) + "      eval_comb" + K + "();\n    }\n";
             }
             o += "  }\n";
         }
@@ -28890,8 +29146,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             }
         if (!inputs.empty()) o += "  void _input_sync() {" + inputs + " }\n";
         const std::string evtick = sva_tick_ev_.empty() ? std::string() : " if (!_finished) _sva_tick_ev();";
-        const std::string react = std::string(qual_reports_.empty() ? "" : " if (!_finished) _qual_report();") + evtick + (sva_actions_.empty() ? "" :
-            (sva_observe_.empty() ? std::string() : " _sva_observe();") +
+        const std::string react = std::string(qual_reports_.empty() ? "" : " if (!_finished) _qual_report();") + evtick +
+            (sva_observe_.empty() ? "" : " if (!_finished) _sva_observe();") + (sva_actions_.empty() ? "" :
             " if (!_finished && _sva_pending) _sva_react();");
         const std::string finish_sva = (!qual_reports_.empty() || !sva_tick_ev_.empty() || !sva_observe_.empty() || !sva_actions_.empty())
             ? ("    if (_finished && !_aborted" + std::string(drains_finish() ? " && !_drained" : "") + ") { try { " +
@@ -28929,6 +29185,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 o += finish_sva;
             }
             if (uses_post_) o += "    vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL);\n";
+            if (cov_active_) o += "    _vcov_toggles();\n";
             o += "  }\n";
         } else {
             const size_t T = std::min<size_t>(opts_.threads, parts_.size());
@@ -28995,6 +29252,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
 
     std::string compat_members(const std::string& cls) {
         std::string o;
+        o += cov_members() + cov_toggle_method();
         o += "  // ---- Verilator-compatible model API ----\n";
         o += "  VerilatedContext* _ctx = nullptr;\n";
         o += "  VerilatedContext* contextp() const { return _ctx; }\n";
@@ -29597,6 +29855,7 @@ EmitResult Gen::run() {
     }
 
     count_delays();
+    plan_coverage_points();
     detect_coro_mode();
     if ((has_named_events_ || has_ipc_) && !use_coro_) {
         calendar_limit(top_node_, "named events and IPC primitives require two-state coroutine execution");
@@ -29652,6 +29911,7 @@ EmitResult Gen::run() {
         if (f->is_dpi_export || f->is_dpi_import) gen_fn(f.get());
     for (auto& c : classes_) gen_finit(c.get());
     gen_all();
+    cov_find_causes();
     // The generated comb order may differ per partition; keep the global topological order.
     gen_init_values();
     gen_sva();

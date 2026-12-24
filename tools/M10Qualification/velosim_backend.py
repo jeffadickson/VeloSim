@@ -47,7 +47,6 @@ def require_gate_dependencies():
 TOOL_FLAGS = frozenset((
     "--debug", "--debug-collision", "--dump-tree", "--dump-tree-addrids", "--no-json-edit-nums",
     "--hierarchical", "-public", "--pins-inout-enables", "--trace-structs", "--trace-fst",
-    "--coverage", "--coverage-expr", "--coverage-line", "--coverage-toggle", "--coverage-user",
     "-fno-const-bit-op-tree", "-fno-dedup", "-fno-dfg-peephole", "-fno-dfg-push-down-sels",
     "-fno-inline-cfuncs", "-fno-life-post", "-fno-reloop", "-fno-subst", "-fno-subst-const",
     "-fno-table", "-fno-assemble", "--runtime-debug", "--no-decoration", "-no-l2name", "-no-dump-tree", "--build",
@@ -101,6 +100,57 @@ def tool_only_config(path):
 def source_config(path):
     """Accept a .vlt file whose directives are tool-only or apply to source lines."""
     return path.endswith(".vlt") and config_contains_only(path, VLT_DIRECTIVES | VLT_SOURCE_DIRECTIVES)
+
+
+COVERAGE_KINDS = ("line", "toggle", "user", "expr", "fsm")
+COVERAGE_DIRECTIVES = frozenset(("coverage_off", "coverage_block_off", "fsm_register_wrapper"))
+
+
+def coverage_config(path):
+    """Accept a .vlt file whose directives only choose what to cover."""
+    return config_contains_only(path, COVERAGE_DIRECTIVES | VLT_DIRECTIVES)
+
+
+def split_coverage_options(words):
+    """Return the other options, the reader's coverage arguments, and whether instances are reported apart."""
+    kept, chosen = [], []
+    wanted = {}
+    per_instance = False
+    index = 0
+    while index < len(words):
+        word = words[index]
+        index += 1
+        name, equals, value = word.partition("=")
+        name = re.sub(r"^--?(no-)?", lambda m: m.group(1) or "", name)
+        on = not name.startswith("no-")
+        name = name.removeprefix("no-")
+        if name in ("coverage-expr-max", "coverage-max-width"):
+            if not equals and index < len(words):
+                value = words[index]
+                index += 1
+            chosen.extend(("--" + name, value))
+        elif not word.startswith("-") and word.endswith(".vlt") and coverage_config(word) and not tool_only_config(word):
+            chosen.extend(("--coverage-rules", word))
+        elif not word.startswith("-") or equals:
+            kept.append(word)
+        elif word == "-Werror-COVERIGN":
+            pass  # VeloSim does not warn about what it leaves uncovered.
+        elif name == "coverage":
+            wanted.update(dict.fromkeys(COVERAGE_KINDS, on))
+        elif name.removeprefix("coverage-") in COVERAGE_KINDS and name.startswith("coverage-"):
+            wanted[name.removeprefix("coverage-")] = on
+        elif name in ("coverage-underscore", "trace-coverage"):
+            wanted[name] = on
+        elif name == "coverage-per-instance":
+            per_instance = on
+        else:
+            kept.append(word)
+    kinds = ["--coverage-" + kind for kind in COVERAGE_KINDS if wanted.get(kind)]
+    if kinds:
+        kinds += ["--" + name for name in ("coverage-underscore", "trace-coverage") if wanted.get(name)] + chosen
+        if "-fno-inline" in words:
+            kinds.append("--coverage-keep-modules")
+    return kept, kinds, per_instance
 
 
 def split_tool_options(groups):
@@ -169,6 +219,10 @@ def golden_aborts(path):
     except (OSError, TypeError):
         return False
 
+
+# These drivers compare against X outside Verilator, which two-state mode cannot
+# hold. They run with the reader's --four-state option, and their status says so.
+FOUR_STATE = frozenset(("t_inside", "t_math_signed5", "t_math_signed5_timing", "t_select_runtime_range"))
 
 # Front end errors that say a source is illegal, each with the wording Verilator
 # uses for the same fault. Other front end errors mean "not supported" and can
@@ -318,6 +372,7 @@ def install(namespace):
             self.not_applicable = False
             self.accepted = []
             self.differs = False
+            self.four_state = False
             self.limit_golden = None
             self.translated = None
             self.trace_format = "vcd-c"
@@ -348,6 +403,8 @@ def install(namespace):
                 row["not_applicable"] = INTERNALS[self.name][0]
             if self.accepted:
                 row["accepted_against_verilator"] = self.accepted
+            if self.four_state:
+                row["four_state"] = True
             if self.differs:
                 row["intentional_difference"] = DIFFERENCES[self.name][0]
             if self.limit_golden:
@@ -440,6 +497,7 @@ def install(namespace):
                                                        "--protect-lib", "-protect-lib"):
                             self.unsupported("identifier protection requires backend support")
                             return
+            coverage, per_instance = [], False
             model_name = None
             savable = False
             translate_only = False
@@ -472,6 +530,12 @@ def install(namespace):
                     translate_only = not links
                 p["verilator_flags2"] = [shlex.quote(word) for word in words]
                 for group in ("verilator_flags2", "v_flags2"):
+                    words = [word for value in p.get(group, []) for word in shlex.split(value)]
+                    kept, chosen, apart = split_coverage_options(words)
+                    if len(kept) != len(words):
+                        p[group] = [shlex.quote(word) for word in kept]
+                    coverage += chosen
+                    per_instance |= apart
                     kept = velosim_vpi.words(p.get(group))
                     if "--savable" in kept and p["make_main"]:
                         savable = True
@@ -1242,6 +1306,9 @@ def install(namespace):
                     self.events[-1]["constraint_policy"] = "reject-unsupported"
                 generate = [os.environ["VELOSIM_CSHARP_READER"], str(graph), str(out / "Vt.h")]
                 runtime = ["-I" + os.environ["VELOSIM_CSHARP_RUNTIME"]]
+                if self.name in FOUR_STATE:
+                    generate.append("--four-state")
+                    self.four_state = True
                 if public_flat:
                     generate.append("--public-flat-rw")
                 if has_trace:
@@ -1269,6 +1336,7 @@ def install(namespace):
                     generate.append("--self-driven")
                     if model_name:
                         generate.extend(["--model-name", model_name])
+                generate.extend(coverage)
                 if x_assign_mode is not None:
                     generate.extend(["--x-assign", x_assign_mode])
                 if x_initial_mode is not None:
@@ -1340,11 +1408,16 @@ def install(namespace):
                           "-DVERILATOR", dpi_name, "-I" + str(out), *runtime, dsrc, "-o", dobj], str(out / f"dpi_{di}.log"))
                 dpi_objs.append(dobj)
             binary = str(out / "Vt")
+            coverage_defs = []
+            if coverage:
+                # A generated main leaves the file name to the run. The wrapper's main names it.
+                name = "" if self_driven else self.coverage_filename
+                coverage_defs = [f"-DVS_COVERAGE_FILE=\"{name}\"", f"-DVS_COVERAGE_PER_INSTANCE={int(per_instance)}"]
             # A shared /tmp made temporary-object failures hard to attribute.
             # Keep compiler scratch files inside this invocation's fresh build.
             native = (900, ["env", "TMPDIR=" + str(out.resolve()),
                       "clang++-19", "-std=c++20", "-O3", "-fvectorize",
-                      "-fslp-vectorize", "-pthread", "-I" + str(out), *runtime, *dpi_defs,
+                      "-fslp-vectorize", "-pthread", "-I" + str(out), *runtime, *dpi_defs, *coverage_defs,
                       f"-DVS_TIMING_LOOP={int((timed and not no_timing_opt) or self_driven)}", f"-DVS_SELF_DRIVEN={int(self_driven)}",
                       f"-DVS_SIM_TIME={limit}ULL",
                       *([f"-DVS_RUNTIME_TIMEOUT={runtime_timeout}"] if runtime_timeout else []),
@@ -1356,6 +1429,16 @@ def install(namespace):
                 return
             self.step("native", *native)
             self.binary = binary
+
+        def run(self, **kwargs):
+            # Drivers call Verilator's coverage tool by its path. VeloSim has its own.
+            if kwargs.get("verilator_run") and kwargs["cmd"][0].endswith("/bin/verilator_coverage"):
+                tool = Path(os.environ.get("VELOSIM_CSHARP_READER", "")).with_name("velosim_coverage")
+                if not tool.is_file():
+                    self.unsupported("coverage tool missing next to the reader")
+                    return False
+                kwargs["cmd"] = [str(tool), *kwargs["cmd"][1:]]
+            return base.run(self, **kwargs)
 
         def execute(self, **kwargs):
             p = {**vars(self), **kwargs}
