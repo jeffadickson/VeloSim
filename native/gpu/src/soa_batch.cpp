@@ -1,6 +1,7 @@
 #include "velosim_gpu/soa_batch.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <stdexcept>
 
 namespace velosim::gpu {
@@ -25,6 +26,17 @@ inline bool is_truthy(Word4 w, int width) {
 inline Word4 all_x(int width) {
     uint64_t m = width_mask64(width);
     return {m, m};
+}
+
+inline Word4 logical_not(Word4 x) {
+    if ((x.a & ~x.b) != 0ULL) return {0ULL, 0ULL};
+    return x.b ? Word4{1ULL, 1ULL} : Word4{1ULL, 0ULL};
+}
+
+// Storing into a two-state signal turns X and Z into 0.
+inline Word4 store_word(Word4 w, const Signal& sig) {
+    if (sig.two_state) w = {w.a & ~w.b, 0ULL};
+    return mask_word(w, sig.width);
 }
 
 Word4 eval_expr_scalar(const Design& d, const Expr& e, const std::vector<Word4>& state) {
@@ -59,20 +71,13 @@ Word4 eval_expr_scalar(const Design& d, const Expr& e, const std::vector<Word4>&
         return mask_word({a, b}, w);
     }
 
-    if (e.kind == "not") {
+    if (e.kind == "bitnot") {
         Word4 x = eval_expr_scalar(d, *e.args[0], state);
         // ~: unknown bits become X (a=1, b=1); known bits invert a.
-        uint64_t a = (~x.a) | x.b;
-        uint64_t b = x.b;
-        return mask_word({a, b}, w);
+        return mask_word({(~x.a) | x.b, x.b}, w);
     }
-    if (e.kind == "lnot") {
-        Word4 x = eval_expr_scalar(d, *e.args[0], state);
-        uint64_t m = width_mask64(e.args[0]->width);
-        uint64_t known1 = (x.a & ~x.b) & m;
-        if (known1 != 0ULL) return {0ULL, 0ULL};
-        if ((x.b & m) != 0ULL) return {1ULL, 1ULL};
-        return {1ULL, 0ULL};
+    if (e.kind == "not") {
+        return logical_not(eval_expr_scalar(d, *e.args[0], state));
     }
     if (e.kind == "pos") {
         return mask_word(eval_expr_scalar(d, *e.args[0], state), w);
@@ -82,45 +87,41 @@ Word4 eval_expr_scalar(const Design& d, const Expr& e, const std::vector<Word4>&
         if (!is_known(x, e.args[0]->width)) return all_x(w);
         return mask_word({static_cast<uint64_t>(-x.a), 0ULL}, w);
     }
-    if (e.kind == "red_and" || e.kind == "red_or" || e.kind == "red_xor") {
+    if (e.kind == "redand" || e.kind == "rednand" || e.kind == "redor" || e.kind == "rednor" ||
+        e.kind == "redxor" || e.kind == "redxnor") {
         Word4 x = eval_expr_scalar(d, *e.args[0], state);
         uint64_t m = width_mask64(e.args[0]->width);
         uint64_t known0 = (~x.a & ~x.b) & m;
         uint64_t known1 = (x.a & ~x.b) & m;
         uint64_t unk = x.b & m;
-        if (e.kind == "red_and") {
-            if (known0 != 0ULL) return {0ULL, 0ULL};
-            if (unk != 0ULL) return {1ULL, 1ULL};
-            return {1ULL, 0ULL};
+        Word4 out;
+        if (e.kind == "redand" || e.kind == "rednand") {
+            out = known0 ? Word4{0ULL, 0ULL} : unk ? Word4{1ULL, 1ULL} : Word4{1ULL, 0ULL};
+        } else if (e.kind == "redor" || e.kind == "rednor") {
+            out = known1 ? Word4{1ULL, 0ULL} : unk ? Word4{1ULL, 1ULL} : Word4{0ULL, 0ULL};
+        } else {
+            out = unk ? Word4{1ULL, 1ULL} : Word4{static_cast<uint64_t>(std::popcount(known1) & 1), 0ULL};
         }
-        if (e.kind == "red_or") {
-            if (known1 != 0ULL) return {1ULL, 0ULL};
-            if (unk != 0ULL) return {1ULL, 1ULL};
-            return {0ULL, 0ULL};
-        }
-        // red_xor
-        if (unk != 0ULL) return {1ULL, 1ULL};
-        uint64_t p = __builtin_parityll(x.a & m);
-        return {p, 0ULL};
+        return (e.kind == "rednand" || e.kind == "rednor" || e.kind == "redxnor") ? logical_not(out) : out;
     }
 
-    if (e.kind == "and" || e.kind == "or" || e.kind == "xor" || e.kind == "xnor") {
+    if (e.kind == "bitand" || e.kind == "bitor" || e.kind == "bitxor" || e.kind == "bitxnor") {
         Word4 l = eval_expr_scalar(d, *e.args[0], state);
         Word4 r = eval_expr_scalar(d, *e.args[1], state);
-        if (e.kind == "and") {
+        if (e.kind == "bitand") {
             uint64_t k0 = (~l.a & ~l.b) | (~r.a & ~r.b);
             uint64_t k1 = (l.a & ~l.b) & (r.a & ~r.b);
             uint64_t unk = ~(k0 | k1);
             return mask_word({k1 | unk, unk}, w);
         }
-        if (e.kind == "or") {
+        if (e.kind == "bitor") {
             uint64_t k1 = (l.a & ~l.b) | (r.a & ~r.b);
             uint64_t k0 = (~l.a & ~l.b) & (~r.a & ~r.b);
             uint64_t unk = ~(k0 | k1);
             return mask_word({k1 | unk, unk}, w);
         }
         uint64_t unk = l.b | r.b;
-        uint64_t res = (e.kind == "xor") ? (l.a ^ r.a) : ~(l.a ^ r.a);
+        uint64_t res = (e.kind == "bitxor") ? (l.a ^ r.a) : ~(l.a ^ r.a);
         return mask_word({res | unk, unk}, w);
     }
 
@@ -144,22 +145,26 @@ Word4 eval_expr_scalar(const Design& d, const Expr& e, const std::vector<Word4>&
         return mask_word({l.a >> sh, l.b >> sh}, w);
     }
 
-    if (e.kind == "eq" || e.kind == "ne" || e.kind == "lt" || e.kind == "le" || e.kind == "gt" || e.kind == "ge") {
+    if (e.kind == "eq" || e.kind == "neq" || e.kind == "lt" || e.kind == "le" || e.kind == "gt" || e.kind == "ge") {
         int cw = std::max(e.args[0]->width, e.args[1]->width);
         Word4 l = mask_word(eval_expr_scalar(d, *e.args[0], state), cw);
         Word4 r = mask_word(eval_expr_scalar(d, *e.args[1], state), cw);
+        if (e.kind == "eq" || e.kind == "neq") {
+            // Bits known on both sides that differ decide the result even when other bits are unknown.
+            uint64_t unk = l.b | r.b;
+            Word4 same = ((l.a ^ r.a) & ~unk) ? Word4{0ULL, 0ULL} : unk ? Word4{1ULL, 1ULL} : Word4{1ULL, 0ULL};
+            return e.kind == "eq" ? same : logical_not(same);
+        }
         if (!is_known(l, cw) || !is_known(r, cw)) return {1ULL, 1ULL};
         bool cmp = false;
-        if (e.kind == "eq") cmp = (l.a == r.a);
-        else if (e.kind == "ne") cmp = (l.a != r.a);
-        else if (e.kind == "lt") cmp = (l.a < r.a);
+        if (e.kind == "lt") cmp = (l.a < r.a);
         else if (e.kind == "le") cmp = (l.a <= r.a);
         else if (e.kind == "gt") cmp = (l.a > r.a);
         else cmp = (l.a >= r.a);
         return {cmp ? 1ULL : 0ULL, 0ULL};
     }
 
-    if (e.kind == "land" || e.kind == "lor") {
+    if (e.kind == "and" || e.kind == "or") {
         Word4 l = eval_expr_scalar(d, *e.args[0], state);
         Word4 r = eval_expr_scalar(d, *e.args[1], state);
         uint64_t lm = width_mask64(e.args[0]->width);
@@ -168,7 +173,7 @@ Word4 eval_expr_scalar(const Design& d, const Expr& e, const std::vector<Word4>&
         bool r_t = ((r.a & ~r.b) & rm) != 0ULL;
         bool l_f = !l_t && ((l.b & lm) == 0ULL);
         bool r_f = !r_t && ((r.b & rm) == 0ULL);
-        if (e.kind == "land") {
+        if (e.kind == "and") {
             if (l_f || r_f) return {0ULL, 0ULL};
             if (l_t && r_t) return {1ULL, 0ULL};
             return {1ULL, 1ULL};
@@ -216,14 +221,12 @@ void exec_stmt_scalar(const Design& d,
         return;
     }
     if (s.kind == "blocking") {
-        Word4 v = mask_word(eval_expr_scalar(d, *s.value, cur), d.signals[s.target_id].width);
-        if (d.signals[s.target_id].two_state) v.b = 0ULL;
+        Word4 v = store_word(eval_expr_scalar(d, *s.value, cur), d.signals[s.target_id]);
         cur[s.target_id] = v;
         return;
     }
     if (s.kind == "nba") {
-        Word4 v = mask_word(eval_expr_scalar(d, *s.value, cur), d.signals[s.target_id].width);
-        if (d.signals[s.target_id].two_state) v.b = 0ULL;
+        Word4 v = store_word(eval_expr_scalar(d, *s.value, cur), d.signals[s.target_id]);
         nba_next[s.target_id] = v;
         nba_dirty[s.target_id] = true;
         return;
@@ -242,8 +245,7 @@ void exec_stmt_scalar(const Design& d,
 
 void eval_continuous_scalar(const Design& d, std::vector<Word4>& state) {
     for (const auto& ca : d.continuous) {
-        Word4 v = mask_word(eval_expr_scalar(d, *ca.value, state), d.signals[ca.target_id].width);
-        if (d.signals[ca.target_id].two_state) v.b = 0ULL;
+        Word4 v = store_word(eval_expr_scalar(d, *ca.value, state), d.signals[ca.target_id]);
         state[ca.target_id] = v;
     }
 }
@@ -263,6 +265,11 @@ inline Word4Limbs mask_limbs(Word4Limbs w, int width) {
     uint32_t m0 = limb_mask32(width, 0);
     uint32_t m1 = limb_mask32(width, 1);
     return {{w.a.lo & m0, w.a.hi & m1}, {w.b.lo & m0, w.b.hi & m1}};
+}
+
+inline Word4Limbs store_limbs(Word4Limbs w, const Signal& sig) {
+    if (sig.two_state) w = {{w.a.lo & ~w.b.lo, w.a.hi & ~w.b.hi}, {0u, 0u}};
+    return mask_limbs(w, sig.width);
 }
 
 inline U32x2 shl_u32x2(U32x2 v, uint32_t sh) {
@@ -335,23 +342,23 @@ Word4Limbs eval_expr_limbs(const Design& d, const Expr& e, const std::vector<Wor
         return mask_limbs({res, {0u, 0u}}, w);
     }
 
-    if (e.kind == "and" || e.kind == "or" || e.kind == "xor" || e.kind == "xnor") {
+    if (e.kind == "bitand" || e.kind == "bitor" || e.kind == "bitxor" || e.kind == "bitxnor") {
         Word4Limbs l = eval_expr_limbs(d, *e.args[0], cur);
         Word4Limbs r = eval_expr_limbs(d, *e.args[1], cur);
         auto op32 = [&](uint32_t la, uint32_t lb, uint32_t ra, uint32_t rb, uint32_t& oa, uint32_t& ob) {
-            if (e.kind == "and") {
+            if (e.kind == "bitand") {
                 uint32_t k0 = (~la & ~lb) | (~ra & ~rb);
                 uint32_t k1 = (la & ~lb) & (ra & ~rb);
                 uint32_t unk = ~(k0 | k1);
                 oa = k1 | unk; ob = unk;
-            } else if (e.kind == "or") {
+            } else if (e.kind == "bitor") {
                 uint32_t k1 = (la & ~lb) | (ra & ~rb);
                 uint32_t k0 = (~la & ~lb) & (~ra & ~rb);
                 uint32_t unk = ~(k0 | k1);
                 oa = k1 | unk; ob = unk;
             } else {
                 uint32_t unk = lb | rb;
-                uint32_t res = (e.kind == "xor") ? (la ^ ra) : ~(la ^ ra);
+                uint32_t res = (e.kind == "bitxor") ? (la ^ ra) : ~(la ^ ra);
                 oa = res | unk; ob = unk;
             }
         };
@@ -379,14 +386,12 @@ void exec_stmt_limbs(const Design& d,
         return;
     }
     if (s.kind == "blocking") {
-        Word4Limbs v = mask_limbs(eval_expr_limbs(d, *s.value, cur), d.signals[s.target_id].width);
-        if (d.signals[s.target_id].two_state) v.b = {0u, 0u};
+        Word4Limbs v = store_limbs(eval_expr_limbs(d, *s.value, cur), d.signals[s.target_id]);
         cur[s.target_id] = v;
         return;
     }
     if (s.kind == "nba") {
-        Word4Limbs v = mask_limbs(eval_expr_limbs(d, *s.value, cur), d.signals[s.target_id].width);
-        if (d.signals[s.target_id].two_state) v.b = {0u, 0u};
+        Word4Limbs v = store_limbs(eval_expr_limbs(d, *s.value, cur), d.signals[s.target_id]);
         nba_next[s.target_id] = v;
         nba_dirty[s.target_id] = true;
         return;
@@ -428,6 +433,19 @@ Word4 soa_read_word(const SoaLayout& layout, const std::vector<uint32_t>& buf,
         bhi = buf[layout.offset_bval_hi(sig_id, tid)];
     }
     return {(ahi << 32) | alo, (bhi << 32) | blo};
+}
+
+std::vector<Word4> initial_state(const Design& d) {
+    std::vector<Word4> state(d.signals.size());
+    for (const auto& sig : d.signals) {
+        if (!sig.two_state) state[sig.id] = all_x(sig.width);
+    }
+    if (d.initialization) {
+        std::vector<Word4> nba_next(d.signals.size());
+        std::vector<bool> nba_dirty(d.signals.size(), false);
+        exec_stmt_scalar(d, *d.initialization, state, nba_next, nba_dirty);
+    }
+    return state;
 }
 
 void eval_scalar_cycles(const Design& d,
@@ -494,8 +512,7 @@ void eval_soa_batch_cpu(const Design& d,
 
         auto eval_cont = [&]() {
             for (const auto& ca : d.continuous) {
-                Word4Limbs v = mask_limbs(eval_expr_limbs(d, *ca.value, cur), d.signals[ca.target_id].width);
-                if (d.signals[ca.target_id].two_state) v.b = {0u, 0u};
+                Word4Limbs v = store_limbs(eval_expr_limbs(d, *ca.value, cur), d.signals[ca.target_id]);
                 cur[ca.target_id] = v;
             }
         };

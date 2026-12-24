@@ -1,0 +1,258 @@
+{
+  "requirements": [
+    "VFE-M10-MODPORT-039",
+    "VSIM-M10-QUAL-093"
+  ],
+  "velosim": "91181f4cc35cff77e12792a561769359ae9e631c",
+  "frontend": "ee83dd10aa6390bc92acbf9fc9a3407cda899477",
+  "beforeFrontend": "1f7a253f12783b83d9202806eae3c6ff3d39b766",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "environment": "Ubuntu 24.04 WSL, clang 19.1.1 -O3 -DNDEBUG -std=c++26 -march=native, two-state compatibility",
+  "compilerSha256": "103eb00a50c8d19478be223d3f82c4fc1f09be4c04b713eb90b468aef6248a21",
+  "elaboratorSha256": "a9a2a7407ccce1a9e59f8161a0ac4ed4b8a2acf4724e0e58feb100688ef87190",
+  "before": "VeloSim generation exits 1 for both p.write_data and p.read_data. First new frontend test against original library fails packed binding (142 pass, one failure).",
+  "after": "144/144 release frontend and 144/144 LLVM instrumented. compiler_modport_alias passes with alias 37 ed. Both StrictDoc exports completed.",
+  "negative": "Input write, unknown signal, arithmetic alias, incompatible alias views, reversed, out-of-bounds and output slices rejected by frontend tests. Unused invalid views are not validated, t_interface_modport_expr_bad still reports NO_FINISH.",
+  "mutation": "Dropped concrete sink assignment and replaced input shift 8 with 0 separately in generated header, both failed via $fatal status 1 at lines 28 and 29 respectively. Upstream generated-header mutants triggered $stop in t_interface_modport_expr:63, _hier:140, _nested:127 and _partsel:42. The original _partsel driver remains a compile-log mismatch despite successful simulation.",
+  "properties": "C++ mt19937 seed 2238. 32 generated ascending/descending packed ranges with nonzero and zero origins tested against independent C++ arithmetic. sweep.sv SHA256 2dcd00d56e85a7e1865855e108c33bfc868978bf5e97afe956df490835142737. No parser fuzz campaign.",
+  "differential": "Pinned Verilator v5.050 and VeloSim both print alias 37 for direct forwarding. Verilator rejects the projection extension as unsupported. No differential result on that part.",
+  "coverage": {
+    "scope": "LLVM 19 elaborator.cpp from 144 frontend tests only. No VeloSim production changes in this group.",
+    "lines": [
+      9790,
+      13287
+    ],
+    "branches": [
+      5631,
+      10444
+    ],
+    "functionsLineAndBranchPercent": {
+      "extract_modport_dirs": [
+        95.83,
+        73.91
+      ],
+      "input_alias_range": [
+        100,
+        61.11
+      ],
+      "wire_interface_port_conn": [
+        81.82,
+        62.5
+      ]
+    }
+  },
+  "limits": "No C# or Rust implementation yet (https://github.com/jeffadickson/velosim-frontend/issues/24). Array paths, writable projections, general expressions and incompatible view forwarding remain unsupported. No four-state claim. -fno-inline in verilator_flags2 is not implemented and must not receive qualification credit.",
+  "commands": {
+    "red99": [
+      "test -d \"$r/count01\";cd \"$r/count01\";test ! -e alias99;mkdir alias99;cd alias99;cat >alias.sv <<'SV'",
+      "interface Bus #(parameter W=4);",
+      "  logic [W-1:0] source, sink;",
+      "  modport view(input .read_data(source), output .write_data(sink));",
+      "endinterface",
+      "module Leaf(Bus.view p);",
+      "  assign p.write_data = p.read_data ^ 8'h5a;",
+      "endmodule",
+      "module Relay(Bus.view link);",
+      "  Leaf child(link);",
+      "endmodule",
+      "module t;",
+      "  Bus #(8) b();",
+      "  Relay relay(b);",
+      "  initial begin",
+      "    b.source = 8'ha5;",
+      "    #1;",
+      "    if (b.sink !== 8'hff) $fatal;",
+      "    b.source = 8'h6d;",
+      "    #1;",
+      "    if (b.sink !== 8'h37) $fatal;",
+      "    $display(\"alias %0h\", b.sink);",
+      "    $finish;",
+      "  end",
+      "endmodule",
+      "SV",
+      "rc=0;../build/bin/velosim_cc --cc --timing --top t --verilator-compat --Mdir red alias.sv || rc=$?;echo \"rc=$rc\";test \"$rc\" = 1;test ! -e red/Vt.h;grep -nE 'UhdmObjectType::Port\\)|get_field_ref\\(\"High_conn\"' ../../cpp/tests/test_main.cpp|head -6;grep -n 'OT::PartSelect' ../src/native/compiler/cpp_codegen.cpp|head -8;tail -2 ../deck98/test.log"
+    ],
+    "unit99": [
+      "test -d velosim-frontend-development/cpp/tests;test -d \"$r/count01/alias99\";cp velosim-frontend-development/cpp/tests/test_main.cpp \"$r/count01/alias99/\";cd \"$r/count01/alias99\";test -d \"$r/cpp/include\";clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -I\"$r/cpp/include\" -c test_main.cpp -o tests.o >testbuild.log 2>&1 || { head -15 testbuild.log;exit 1; };clang++-19 tests.o ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o redtest;rc=0;timeout 120 ./redtest >redlog 2>&1 || rc=$?;echo \"red=$rc\";grep -iE 'fail|explicit_modport' redlog|tail -6;test \"$rc\" = 1"
+    ],
+    "release99": [
+      "test -d velosim-frontend-development/cpp/tests;test -d \"$r/cpp/src/uhdm\";test -d \"$r/cpp/tests\";test -d \"$r/count01/alias99\";cp velosim-frontend-development/cpp/src/uhdm/elaborator.cpp \"$r/cpp/src/uhdm/\";cp velosim-frontend-development/cpp/tests/test_main.cpp \"$r/cpp/tests/\";cd \"$r/count01\";cmake --build build -j 2 --target vfe_cpp_tests velosim_cc velosim_compiler_tests >alias99/build.log 2>&1 || { grep 'error:' alias99/build.log|head -6;exit 1; };timeout 180 build/bin/vfe_cpp_tests >alias99/unit.log 2>&1 || { grep -E 'FAIL|Summary:' alias99/unit.log|tail;exit 1; };tail -2 alias99/unit.log;sha256sum build/bin/velosim_cc ../cpp/src/uhdm/elaborator.cpp"
+    ],
+    "fc99": [
+      "cd \"$r/count01/alias99\";test -d \"$r/cpp/src/uhdm\";cp \"$r/cpp/src/uhdm/elaborator.cpp\" .;clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -I\"$r/cpp/include\" -fprofile-instr-generate -fcoverage-mapping -c elaborator.cpp -o finalfe.o >finalcov.log 2>&1 || { head -6 finalcov.log;exit 1; };obj=../build/vfe_cpp_build/CMakeFiles/vfe_cpp_tests.dir/tests/test_main.cpp.o;test -f \"$obj\";clang++-19 -fprofile-instr-generate \"$obj\" finalfe.o ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o finaltest;LLVM_PROFILE_FILE=final.profraw timeout 180 ./finaltest >finalout 2>&1 || { grep -E 'FAIL|Summary' finalout;exit 1; };tail -2 finalout;llvm-profdata-19 merge -sparse final.profraw -o final.profdata;llvm-cov-19 report ./finaltest -instr-profile=final.profdata \"$PWD/elaborator.cpp\"|tail -1;llvm-cov-19 report ./finaltest -show-functions -instr-profile=final.profdata \"$PWD/elaborator.cpp\"|grep -E 'input_alias_range|extract_modport_dirs|wire_interface_port_conn'|awk '{print substr($1,1,87),$(NF-5),$(NF-4),$(NF-3),$(NF-2),$(NF-1),$NF}'|head -5"
+    ],
+    "probe99": [
+      "test -d \"$r/count01/alias99\";cd \"$r/count01/alias99\";cat >project.sv <<'SV'",
+      "interface Bus #(parameter W=4);",
+      "  logic [W-1:0] source, sink;",
+      "  modport view(input .read_data(source), output .write_data(sink));",
+      "endinterface",
+      "module Leaf(Bus.view p);",
+      "  assign p.write_data = p.read_data ^ 8'h5a;",
+      "endmodule",
+      "module Relay(Bus.view link);",
+      "  Leaf child(link);",
+      "endmodule",
+      "interface Window;",
+      "  logic [2:17] raw;",
+      "  logic [7:0] result;",
+      "  modport tap(input .d(raw[2:9]), output .q(result));",
+      "endinterface",
+      "module Capture(Window.tap bus);",
+      "  assign bus.q = ~bus.d;",
+      "endmodule",
+      "module t;",
+      "  Window w();",
+      "  Capture capture(w);",
+      "  Bus #(8) b();",
+      "  Relay relay(b);",
+      "  initial begin",
+      "    w.raw = 16'habcd;",
+      "    b.source = 8'ha5;",
+      "    #1;",
+      "    if (b.sink !== 8'hff) $fatal;",
+      "    if (w.result !== 8'h54) $fatal;",
+      "    w.raw = 16'h1245;",
+      "    b.source = 8'h6d;",
+      "    #1;",
+      "    if (b.sink !== 8'h37) $fatal;",
+      "    if (w.result !== 8'hed) $fatal;",
+      "    $display(\"alias %0h %0h\", b.sink, w.result);",
+      "    $finish;",
+      "  end",
+      "endmodule",
+      "SV",
+      "export LLVM_PROFILE_FILE=pr-%p.profraw;../build/bin/velosim_cc --binary --timing --verilator-compat --top t --Mdir projected project.sv;timeout 10 projected/Vt"
+    ],
+    "test99cmd": [
+      "test -d VeloSim-Development/tests/native;test -d \"$r/count01/src/tests/native\";cp VeloSim-Development/tests/native/modport_alias.{cmake,sv} \"$r/count01/src/tests/native/\";cp VeloSim-Development/CMakeLists.txt \"$r/count01/src/\";cd \"$r/count01\";cmake --build build -j 2 --target velosim_compiler_tests velosim_cc >alias99/build2.log 2>&1 || { tail -10 alias99/build2.log;exit 1; };ctest --test-dir build -j 1 -R '^compiler_modport_alias$' --timeout 300 --output-on-failure >alias99/test.log 2>&1 || { grep -A8 Failed alias99/test.log |head;exit 1; };tail -5 alias99/test.log;sha256sum build/bin/velosim_cc"
+    ],
+    "diff99": [
+      "test -d \"$r/count01/alias99\";cd \"$r/count01/alias99\";test -d \"$r/ref5050\";export VERILATOR_ROOT=\"$r/ref5050\";unset VERILATOR_BIN;export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\";timeout 180 \"$VERILATOR_ROOT/bin/verilator\" --binary --timing --assert --top-module t --Mdir pinned --build-jobs 1 project.sv -Wno-fatal >pin.log 2>&1 || { head -12 pin.log|cut -c1-160;exit 1; };ulimit -c 0;timeout 10 pinned/Vt >pin.out 2>&1 || { tail -8 pin.out;exit 1; };head -2 pin.out"
+    ],
+    "diff99a": [
+      "test -d \"$r/count01/alias99\";cd \"$r/count01/alias99\";test -d \"$r/ref5050\";export VERILATOR_ROOT=\"$r/ref5050\";unset VERILATOR_BIN;export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\";timeout 180 \"$VERILATOR_ROOT/bin/verilator\" --binary --timing --assert --top-module t --Mdir reference --build-jobs 1 alias.sv  >aliasref.log 2>&1 || { head -12 aliasref.log|cut -c1-160;exit 1; };ulimit -c 0;timeout 10 reference/Vt >aliasref.out 2>&1 || { tail -8 aliasref.out;exit 1; };head -2 aliasref.out"
+    ],
+    "prop99": [
+      "cd \"$r/count01/alias99\";test ! -e sweep.cpp;cat >sweep.cpp <<'CPP'",
+      "#include <iostream>",
+      "#include <random>",
+      "#include <cstdint>",
+      "int main() {",
+      "    std::mt19937 rng(2238);",
+      "    for (int i=0;i<32;++i) {",
+      "        unsigned base=rng()%12, width=1+rng()%15, offset=rng()%(17-width), val=rng()%65536;",
+      "        auto index=[&](unsigned bit){return base+((i&1)?15-bit:bit);};",
+      "        std::cout<<\"interface I\"<<i<<\"; logic [\"<<index(15)<<\":\"<<index(0)<<\"] v; logic [\"<<width-1<<\":0] y; modport mp(input .d(v[\"<<index(offset+width-1)<<\":\"<<index(offset)<<\"]), output .q(y)); endinterface\\n\"",
+      "                 <<\"module L\"<<i<<\"(I\"<<i<<\".mp p); assign p.q=p.d; endmodule\\n\"",
+      "                 <<\"module C\"<<i<<\"; I\"<<i<<\" b(); L\"<<i<<\" u(b); initial begin b.v=\"<<val<<\"; #1; if(b.y!==\"<<((val>>offset)&((1u<<width)-1))<<\") $fatal; end endmodule\\n\";",
+      "    }",
+      "    std::cout<<\"module t; \";",
+      "    for(int i=0;i<32;++i) std::cout<<\"C\"<<i<<\" c\"<<i<<\"(); \";",
+      "    std::cout<<\"initial begin #2; $display(\\\"checked 32\\\"); $finish; end endmodule\\n\";",
+      "}",
+      "CPP",
+      "clang++-19 -std=c++20 sweep.cpp -o sweep;./sweep >sweep.sv;timeout 150 ../build/bin/velosim_cc --binary --timing --verilator-compat --top t --Mdir sweepmodel sweep.sv;timeout 10 sweepmodel/Vt",
+      "test -d sweepmodel;grep -m1 -E 's[0-9]+_p_d =' sweepmodel/Vt.h;sha256sum sweep.sv"
+    ],
+    "mut99": [
+      "cd \"$r/count01/alias99\";test -d ../build/modport-alias-test;src=$(dirname \"$(find ../build/modport-alias-test -path '*/model/Vt.h' -print -quit)\");test -f \"$src/Vt__main.cpp\"",
+      "for variant in drop shift;do",
+      "test ! -e \"$variant\";mkdir \"$variant\";cp \"$src/Vt__main.cpp\" \"$variant/\"",
+      "if [[ $variant = drop ]];then sed '/^    s[0-9]*_sink = /d' \"$src/Vt.h\" >\"$variant/Vt.h\"",
+      "else sed '/^    s[0-9]*_bus_d = /s/0x8ULL/0x0ULL/' \"$src/Vt.h\" >\"$variant/Vt.h\";fi",
+      "if cmp -s \"$src/Vt.h\" \"$variant/Vt.h\";then exit 1;fi",
+      "clang++-19 -std=c++20 -O0 -pthread -I\"$variant\" -I\"$src\" \"$variant/Vt__main.cpp\" -o \"$variant/changed\"",
+      "rc=0;timeout 5 \"$variant/changed\" >\"$variant/log\" 2>&1 || rc=$?;head -1 \"$variant/log\";echo \"$variant rc=$rc\";test \"$rc\" = 1;grep -q 'Verilog \\$fatal' \"$variant/log\";done"
+    ],
+    "sd99": [
+      "test -d VeloSim-Development/docs;test -d velosim-frontend-development;test -d \"$r/count01/alias99\";cp VeloSim-Development/docs/m10-requirements.sdoc velosim-frontend-development/M10-requirements.sdoc \"$r/count01/alias99/\";cd \"$r/count01/alias99\";test -d \"$HOME/.cache/trs-risc-strictdoc/bin\";for i in m10 M10;do \"$HOME/.cache/trs-risc-strictdoc/bin/strictdoc\" export \"$i-requirements.sdoc\" --formats html --output-dir \"$r/sdoc-alias99-$i\" >\"$i.log\" 2>&1 || { tail -6 \"$i.log\";exit 1; };tail -1 \"$i.log\";grep -rl 'VFE-M10-MODPORT-039' \"$r/sdoc-alias99-$i\"|head -1;done"
+    ],
+    "replay99": [
+      "test -d VeloSim-Development/tools/M10Qualification;src=\"$PWD/VeloSim-Development/tools/M10Qualification\"",
+      "test -d \"$r/v5.050/test_regress\";test ! -e \"$r/alias99replay\";cp -a \"$r/v5.050\" \"$r/alias99replay\"",
+      "cd \"$r/alias99replay/test_regress\"",
+      "cp \"$src\"/{velosim_backend.py,velosim_results.py,upstream_host.cpp} .",
+      "cp \"$r/count01/build/bin/velosim_cc\" .",
+      "export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" VERILATOR_BIN=/usr/bin/verilator_bin",
+      "ulimit -c 0",
+      "python3 velosim_backend.py;python3 -c 'import velosim_backend as b;b.require_gate_dependencies()'",
+      "cut -d, -f1 ../../python2238ae/drivers.csv |sort -u >../all",
+      "grep -E '^t_interface_(modport|find|generic|param|func|array[1-5]$|nested|interface|typedef)' ../all >../ids",
+      "grep -q '^t_interface_modport_expr$' ../ids",
+      "mapfile -t drivers < <(sed 's|^|t/|;s|$|.py|' ../ids)",
+      "timeout -k 5 900 python3 -u velosim_driver.py --velosim -j 1 \"${drivers[@]}\" >../campaign.log 2>&1 || echo $? >../exit",
+      "tail -2 ../campaign.log",
+      "diff -qr --exclude=__pycache__ \"$r/v5.050/test_regress/t\" t",
+      "python3 - <<'PY'",
+      "import glob,json,velosim_results,collections",
+      "base={x['id']:x for x in map(json.loads,open('../../python2238ae/drivers.jsonl'))}",
+      "rows=[json.load(open(f)) for f in glob.glob('obj_velosim/*/velosim.json')]",
+      "assert {x['id'] for x in rows}==set(open('../ids').read().split())",
+      "for x in rows:",
+      " b=base[x['id']];assert b['driver_sha256']==x['driver_sha256'];x['kind']=velosim_results.classify(x)",
+      " if b['kind']!=x['kind']:print(x['id'],b['kind'],x['kind'])",
+      "print(sum(base[x['id']]['kind'].startswith('driver-ok') for x in rows));print(collections.Counter(x['kind'] for x in rows))",
+      "PY"
+    ],
+    "drop99": [
+      "test -d \"$r/alias99replay/test_regress\";cd \"$r/alias99replay/test_regress\";export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\"",
+      "export out=\"$r/count01/alias99/driver-mutants\";test ! -e \"$out\";mkdir \"$out\"",
+      "jq -r '.id' obj_velosim/t_interface_modport_expr{,_hier,_nested,_partsel}/velosim.json |xargs -n1 -P1 bash -c '",
+      "set -eu",
+      "id=$1;src=\"obj_velosim/$id/build0\";test -d \"$src\";dst=\"$out/$id\";mkdir \"$dst\"",
+      "case \"$id\" in",
+      "t_interface_modport_expr) sed \"/^    s1_sig_b = /d\" \"$src/Vt.h\" >\"$dst/Vt.h\";;",
+      "t_interface_modport_expr_hier) sed \"/^    s1_raw_out = /d\" \"$src/Vt.h\" >\"$dst/Vt.h\";;",
+      "t_interface_modport_expr_nested) sed \"/^    s5_val = /d\" \"$src/Vt.h\" >\"$dst/Vt.h\";;",
+      "t_interface_modport_expr_partsel) sed \"/^    s4_i_in = /s/0x8ULL/0x0ULL/\" \"$src/Vt.h\" >\"$dst/Vt.h\";;",
+      "esac",
+      "if cmp -s \"$src/Vt.h\" \"$dst/Vt.h\";then exit 1;fi",
+      "mapfile -t flags < <(jq -r \".events[1].argv[9:13][]\" \"obj_velosim/$id/velosim.json\")",
+      "test \"${#flags[@]}\" = 4",
+      "timeout -k 3 90 env TMPDIR=\"$dst\" clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread -I\"$dst\" -I\"$src\" \"${flags[@]}\" upstream_host.cpp -o \"$dst/Vt\" >\"$dst/build.log\" 2>&1",
+      "rc=0;timeout 10 \"$dst/Vt\" >\"$dst/log\" 2>&1 || rc=$?",
+      "if test \"$rc\" = 1 && grep -Fq \"Verilog \\$stop\" \"$dst/log\";then echo \"$id killed\";elif test \"$rc\" = 0;then echo \"$id exit0\";else echo \"$id status $rc\";fi",
+      "' _ >\"$out/results\"",
+      "sort \"$out/results\""
+    ],
+    "retry99": [
+      "cd \"$r/count01\";test -d alias99;test -s \"$r/python2238af/summary.json\";test -f \"$r/alias99replay/exit\";if pgrep -af '^python3 -u velosim_driver.py --velosim';then exit 1;fi",
+      "test ! -e alias99/timeout-groups.log;ctest --test-dir build -R '^compiler_(patterns|binary)$' -j 2 --timeout 300 --output-on-failure >alias99/timeout-groups.log 2>&1 || { tail -20 alias99/timeout-groups.log;exit 1; };tail -7 alias99/timeout-groups.log"
+    ]
+  },
+  "replay": "Bash in WSL Ubuntu-24.04 with r=/tmp/m10dev1212, preexisting count01 and pinned suites. Replay in fresh directories. red99 and the single-regression red test used the previous frontend library. unit99 used the first new test only. Final verification uses release99 and fc99. Reuse alias.sv from red99 for the direct differential. Pinned Verilator reference projection uses -Wno-fatal to report ascending dimension warnings while retaining errors. No gate flags changed. probe99 is a release reproduction of an intermediate instrumented probe. Final release evidence is test99cmd.",
+  "focused": {
+    "selected": 59,
+    "matchedHashes": 59,
+    "baseline": "python2238af",
+    "rawBefore": 28,
+    "rawAfter": 35,
+    "simulatedSuccesses": 33,
+    "qualified": 0,
+    "losses": [],
+    "gains": [
+      "t_interface_modport_expr",
+      "t_interface_modport_expr_hier",
+      "t_interface_modport_expr_nested",
+      "t_interface_find"
+    ],
+    "unsupportedFlagGains": [
+      "t_interface_modport_expr_noinl",
+      "t_interface_modport_expr_hier_noinl",
+      "t_interface_modport_expr_nested_noinl"
+    ],
+    "noSimulation": [
+      "t_interface_param_local_access",
+      "t_interface_modport_import_export_list"
+    ],
+    "failures": {
+      "generate": 10,
+      "simulate": 8,
+      "unsupported": 5,
+      "driver": 1
+    },
+    "note": "The replay command compares AE, followed by an AF comparison of all hashes and driver_ok. AE and AF agree across the 59 selected drivers. t_interface_find is due to library lookup. Do not add the gains to full gate counts."
+  },
+  "compilerGroups": "Earlier 91181f4 with frontend 1f7a253 ran 35/37 pass under contention. With ee83dd1 and no competing driver campaigns compiler_binary passed 139.60 s and compiler_patterns passed 149.88 s. These are separate checks on a new revision, not a clean first run."
+}

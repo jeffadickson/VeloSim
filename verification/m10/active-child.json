@@ -1,0 +1,406 @@
+{
+  "requirement": "VSIM-M10-QUAL-151",
+  "base": "cc8cde4914fc147721a5b8d0fddacfbdbb2844f3",
+  "frontend": "9b1936a8cf1e80f05a05099a2870e607480d3f98",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "--verilator-compat two-state, Clang 19 instrumented codegen and elaborator linked to build231 Release libraries",
+  "sha256": {
+    "velosim_cc": "c2c4bb62eb2957e082cc54c1b0c8e2c1b6ec1ba8c0a84bcc07efadd6c2a0e499",
+    "random": "2475006975cc7bbf451874271d442d2ab31cd0789ef322f743d7976e3b593e79",
+    "sequence": "d0d2d2fe10292288166bb47a47186e577196ce4994bfa45926035d27174706f1",
+    "cmake": "290a24deed11c7506e2fc00629b1f2348658ca0bfa5357ce4b7fbdf5ea758ac5",
+    "leaf": "25519150b267bf2e4c84dc5bf1f643efb251ade35732f1965791b7e0a3c23c2f"
+  },
+  "object_paths": {
+    "positive": [
+      "CHILD_QUALIFIED",
+      "CHILD_RELATIVE",
+      "CALLER_INPUT",
+      "RECEIVER_INPUT",
+      "FIELD_LITERAL",
+      "ACTIVE_CHILD"
+    ],
+    "rejected": [
+      "GUARDED_FIELD"
+    ]
+  },
+  "before": "VSIM_UNSUPPORTED child.sv:22:11 object randomization needs nonstatic rand integral fields up to 64 bits: child (variant with extra null case)",
+  "after": "child checked, 16 iterations, 4 outcomes each",
+  "negative": [
+    "siblings",
+    "recursive",
+    "hook",
+    "handle_scalar"
+  ],
+  "reference": {
+    "command": "verilator --binary --timing -j 1 --top-module t --Mdir refleaf leaf.sv && ./refleaf/Vt",
+    "version": "5.050 with Z3 4.8.12",
+    "exit": 1,
+    "stop": "leaf.sv:33",
+    "diagnostic_variant": "after inline parent=23 child=55 enabled=1",
+    "expected": "child=17 under leaf_c on successful draw"
+  },
+  "mutations": [
+    {
+      "remove_child": "$stop at 23",
+      "exit": 1
+    },
+    {
+      "commit_parent_early": "$stop at 28",
+      "exit": 1
+    }
+  ],
+  "coverage_llvm19": {
+    "scope": "instrumented generator after rebuild, focused drivers plus native cases and object probes through 20:28:40 UTC",
+    "random": {
+      "line": 70.37,
+      "branch": 51.52
+    },
+    "sequence": {
+      "line": 25.07,
+      "branch": 15.02
+    }
+  },
+  "cohort": {
+    "compared": "receiver-inputs.json",
+    "matched": 41,
+    "simulated": 20,
+    "generateFailures": 21,
+    "gains": [],
+    "losses": [],
+    "seconds": 78,
+    "qualificationCredit": 0
+  },
+  "gate": "BD remains last reconciled, 2238",
+  "limitations": "No full-suite delta, no four-state measurement, no proof of distributions. Null variant exits 1 at cached draw source.",
+  "drivers": [
+    {
+      "id": "t_constraint_dyn_size_inline",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_constraint_foreach_classref",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_constraint_global_nested_member",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_constraint_global_random",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_constraint_implication_set",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_constraint_inheritance_with",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_constraint_inside_typedef_array",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_constraint_shift_width",
+      "driver_sha256": "9a3661b2a6ba1586b858435858096ab3fe5b81a4306a465cb91e218f5e6198ce",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_constraint_unsat",
+      "driver_sha256": "67ea72a568bbf1db16a8caa2ed5b42cd57de8f515d8e47b926e15527b747093e",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_constraint_unsat_nowarn",
+      "driver_sha256": "fcf4d00039ae1c74155efef7bf67a5c0c7ac7b68be5cede91e5b2d0e3635c6e9",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_constraint_unsat_protect_ids",
+      "driver_sha256": "4d7146fbcfdd5ba13edfab6751ffdd35326f6306e541bafe42e7640a10864a36",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_array_elem_with",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_arraysel_membersel",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_complex",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_complex_arrays",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_complex_associative_arrays",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_complex_dynamic_arrays",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_complex_queue",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_complex_typedef",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_from_randomized_class",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_inline_var_ctl",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_inside_cond",
+      "driver_sha256": "2b06a8edb8e9a90a3cce997fcf749b225526092fc265a94983c1dc71efac7758",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_local_paramed",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_member_select",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_method_with",
+      "driver_sha256": "981b92d022a8f60e641eb1f121fa771be71931d6f62df4f497d0e3619ef017fa",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_method_with_scoping",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_param_with",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_prepost",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_prepost_with_baseref",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_rand_mode_constr",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_std_inside_queue",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_std_param_extends",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_std_static",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_this_inline",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_with_constraint",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_within_func",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_std_randomize",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_std_randomize_queue",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_std_randomize_static_member",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_std_randomize_with",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    }
+  ]
+}

@@ -1,0 +1,176 @@
+{
+  "requirement": "VSIM-M10-QUAL-065",
+  "base": "a8e9940a7cb021b3ef61344e3b077524631e39f5",
+  "frontend": "5434d8d45578d7387a01b486275b0bd01c2f124a",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "codegen_sha256": "173f5b31acb147ad2844df032c61fdd3609c1cf1caec45110d0b722e5bae19de",
+  "binary_sha256": "03854024e1bc27bcbd4cf86b273316612e5e4e1e9bfa476c2e26295e02b8e168",
+  "environment": "Ubuntu 24.04 Clang 19.1.1 two-state. Scratch r=/tmp/m10dev1212. Recreate in fresh scratch after count01 setup.",
+  "red": "large model still monolithic",
+  "ctest": {
+    "passed": 13,
+    "failed": 0,
+    "seconds": 60.98
+  },
+  "test": "mt19937 seed 6501, all 1024 lanes and two misses. Removing second call returned 1. No malformed-input fuzz or large cyclic/force coverage in this slice.",
+  "coverage": "llvm-cov-19 focused compiler_comb_chunks only, cpp_codegen.cpp 14.81% lines 9.89% branches. Lines 7676-7702 and 7706-7710 hit 32/32 lines and 20/22 branch outcomes.",
+  "focused": {
+    "passed_raw": 7,
+    "failed": 2,
+    "qualified": 0,
+    "seconds": 67,
+    "ids_verified": 9,
+    "source_diff_empty": true,
+    "comparison": "P seven workers vs focused three. Different load, no inferred speedup. 90s native timeout unchanged.",
+    "native_seconds_P_focused_helpers_result": {
+      "t_reloop_local": [
+        90.091,
+        58.916,
+        5,
+        "timeout to marker only"
+      ],
+      "t_gate_chained": [
+        90.105,
+        22.392,
+        45,
+        "timeout to missing stats"
+      ],
+      "t_stream3": [
+        82.395,
+        17.876,
+        17,
+        "identical error 7 vs e"
+      ]
+    }
+  },
+  "benchmark": {
+    "scope": "500000 checked evals per sample, shared machine during gate and builds. Four-lane header identical. No general throughput claim.",
+    "columns": "bytes, compile ms, elapsed us samples, checksum",
+    "old4": [
+      5991,
+      11065,
+      [
+        10628,
+        12959,
+        10979
+      ],
+      "1074179428173461"
+    ],
+    "new4": [
+      5991,
+      11002,
+      [
+        15386,
+        8969,
+        10866
+      ],
+      "1074179428173461"
+    ],
+    "old1024": [
+      224344,
+      16370,
+      [
+        522194,
+        701809,
+        426123
+      ],
+      "1074179428581926"
+    ],
+    "new1024": [
+      224644,
+      20105,
+      [
+        509948,
+        439838,
+        455561
+      ],
+      "1074179428581926"
+    ]
+  },
+  "commands": {
+    "red65": [
+      "test -d VeloSim-Development/tests/native;test -d \"$r/count01/src/tests/native\";cp VeloSim-Development/tests/native/comb_chunks.cmake \"$r/count01/src/tests/native/\";cd \"$r/count01\";cmake -DCC_MODEL=\"$PWD/build/bin/velosim_cc\" -DOUT=\"$PWD/red65\" -P src/tests/native/comb_chunks.cmake"
+    ],
+    "b65": [
+      "test -d velosim-frontend-development/cpp/tests;test -d \"$r/cpp/tests\";cp velosim-frontend-development/cpp/tests/test_main.cpp \"$r/cpp/tests/\";test -d \"$r/cpp\";cp velosim-frontend-development/cpp/CMakeLists.txt \"$r/cpp/\";test -d VeloSim-Development/tests/native;test -d \"$r/count01/src/tests/native\";test -d \"$r/count01/src/native/compiler\";cp VeloSim-Development/CMakeLists.txt \"$r/count01/src/\"; cp VeloSim-Development/native/compiler/{cpp_codegen.cpp,velosim_verilated.hpp} \"$r/count01/src/native/compiler/\";cp VeloSim-Development/tests/native/{comb_chunks,relative_wait,conditional_wait,fork_join,monitor,clock_calendar,oscillators}.cmake \"$r/count01/src/tests/native/\";test -d VeloSim-Development/verification/m10;test -d \"$r/count01/src/verification\" || mkdir \"$r/count01/src/verification\";test -d \"$r/count01/src/verification/m10\" || mkdir \"$r/count01/src/verification/m10\";cp VeloSim-Development/verification/m10/wait-condition.{cmake,sv} \"$r/count01/src/verification/m10/\";cd \"$r/count01\";cmake --build build -j 3 --target velosim_compiler_tests velosim_cc >comb65-build.log 2>&1 || { tail -14 comb65-build.log; exit 1; };ctest --test-dir build -j 3 -R '^compiler_(comb_chunks|relative_wait|conditional_wait|fork_join|monitor|codegen|clock_calendar|initial_edges|oscillators|child_delays|sva_actions|countbits_four|timescale)$' --timeout 300 --output-on-failure >comb65-test.log 2>&1 || { tail -35 comb65-test.log;exit 1; };tail -15 comb65-test.log"
+    ],
+    "cov65": [
+      "test -d VeloSim-Development/verification/m10;test -d VeloSim-Development/native/compiler;test -d \"$r/count01\";test ! -e \"$r/count01/comb65cov\";mkdir \"$r/count01/comb65cov\";cp VeloSim-Development/native/compiler/cpp_codegen.cpp VeloSim-Development/verification/m10/wait-condition.{cmake,sv} \"$r/count01/comb65cov/\"",
+      "test -d VeloSim-Development/tests/native;test -d \"$r/count01/src/tests/native\";cd \"$r/count01/comb65cov\";cxx=clang++-19",
+      "flags=\"-DVFE_UHDM_FORK_JOIN_MODES=1 -DVFE_UHDM_FORK_CONTROLS=1 -I../src/native/compiler -I$r/cpp/include -std=c++26 -march=native -DNDEBUG -O0\"",
+      "$cxx $flags -fprofile-instr-generate -fcoverage-mapping -c cpp_codegen.cpp -o code.o >build.log 2>&1 || { tail -10 build.log;exit 1; }",
+      "$cxx -fprofile-instr-generate ../build/CMakeFiles/velosim_cc.dir/native/compiler/main.cpp.o code.o ../build/libvelosim_compiler.a ../build/vfe_cpp_build/libvfe_cpp.a -o cc",
+      "LLVM_PROFILE_FILE=test-%p.profraw cmake -DCC_MODEL=\"$PWD/cc\" -DOUT=\"$PWD/check\" -P ../src/tests/native/comb_chunks.cmake",
+      "llvm-profdata-19 merge -sparse test-*.profraw -o test.profdata",
+      "llvm-cov-19 report ./cc -instr-profile=test.profdata \"$PWD/cpp_codegen.cpp\"|tail -2",
+      "llvm-cov-19 export ./cc -instr-profile=test.profdata \"$PWD/cpp_codegen.cpp\" -format=lcov >lines.info"
+    ],
+    "bench65": [
+      "cd \"$r/count01\"",
+      "test -d red65;test -d comb65cov/check;test ! -e bench65;mkdir bench65;cd bench65",
+      "cp ../comb65cov/check/*/probe.cpp .",
+      "cat >bench.cpp <<'CPP'",
+      "#include \"Vprobe.h\"",
+      "#include <chrono>",
+      "#include <cstdio>",
+      "#include <random>",
+      "int main(){",
+      "    VerilatedContext ctx;",
+      "    Vprobe m(&ctx);",
+      "    std::mt19937 rng(6501);",
+      "    uint64_t sum=0;",
+      "    auto begin=std::chrono::steady_clock::now();",
+      "    for(unsigned n=0;n<500000;n++){",
+      "        uint32_t x=rng(), k=rng()%1026;",
+      "        m.data=x; m.sel=k; m.eval();",
+      "        if(m.result!=(k && k<=SIZE ? x^k : x))return 1;",
+      "        sum+=m.result;",
+      "    }",
+      "    printf(\"%llu %lld\\n\",(unsigned long long)sum,(long long)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-begin).count());",
+      "}",
+      "CPP",
+      "for n in 4 1024;do",
+      "for v in old new;do",
+      "d=$v$n",
+      "if test \"$v\" = old;then cp -r ../red65/*/m$n \"$d\";else cp -r ../comb65cov/check/*/m$n \"$d\";fi",
+      "wc -c \"$d/Vprobe.h\"",
+      "start=$(date +%s%3N)",
+      "timeout -k 3 90 clang++-19 -pthread -std=c++20 -O3 -fvectorize -fslp-vectorize -I\"$d\" -DSIZE=$n bench.cpp -o \"$d/bench\" >\"$d/build.log\" 2>&1 || { tail \"$d/build.log\";exit 1; }",
+      "echo \"$d compile ms $(($(date +%s%3N)-start))\"",
+      "done",
+      "for v in old new new old old new;do echo -n \"$v$n \";timeout 15 ./$v$n/bench;done",
+      "done",
+      "cmp old4/Vprobe.h new4/Vprobe.h",
+      "cp -r new1024 mutant",
+      "sed -i '/^    _comb_part0_1();/d' mutant/Vprobe.h",
+      "timeout 90 clang++-19 -std=c++20 -pthread -O2 -Imutant probe.cpp -o mutant/mut >mutant/log 2>&1",
+      "rc=0;timeout 10 mutant/mut || rc=$?;echo \"mutation $rc\";test \"$rc\" = 1"
+    ],
+    "r65": [
+      "test -d VeloSim-Development/tools/M10Qualification;src=\"$PWD/VeloSim-Development/tools/M10Qualification\"",
+      "test -d \"$r/v5.050/test_regress\";test ! -e \"$r/comb65replay\";cp -a \"$r/v5.050\" \"$r/comb65replay\"",
+      "cd \"$r/comb65replay/test_regress\"",
+      "cp \"$src\"/{velosim_backend.py,velosim_results.py,upstream_host.cpp} .",
+      "cp \"$r/count01/build/bin/velosim_cc\" .",
+      "export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" VERILATOR_BIN=/usr/bin/verilator_bin",
+      "ulimit -c 0",
+      "python3 velosim_backend.py;python3 -c 'import velosim_backend as b;b.require_gate_dependencies()'",
+      "printf \"%s\\n\" t_timing_wait1 t_timing_wait2 t_gate_chained t_reloop_local t_stream3 t_assert_preponed_nba t_sys_monitor_changes t_event_control_timing t_case_priority_overlap | sort >../ids",
+      "grep -q '^t_timing_wait1$' ../ids",
+      "mapfile -t drivers < <(sed 's|^|t/|;s|$|.py|' ../ids)",
+      "timeout -k 5 900 python3 -u velosim_driver.py --velosim -j 3 \"${drivers[@]}\" >../campaign.log 2>&1 || echo $? >../exit",
+      "tail -2 ../campaign.log",
+      "diff -qr --exclude=__pycache__ \"$r/v5.050/test_regress/t\" t",
+      "python3 - <<'PY'",
+      "import glob,json,velosim_results,collections",
+      "base={x['id']:x for x in map(json.loads,open('../../python2238p/drivers.jsonl'))}",
+      "rows=[json.load(open(f)) for f in glob.glob('obj_velosim/*/velosim.json')]",
+      "assert {x['id'] for x in rows}==set(open('../ids').read().split())",
+      "for x in rows:",
+      " b=base[x['id']];assert b['driver_sha256']==x['driver_sha256'];x['kind']=velosim_results.classify(x)",
+      " if b['kind']!=x['kind']:print(x['id'],b['kind'],x['kind'])",
+      "print(sum(base[x['id']]['kind'].startswith('driver-ok') for x in rows));print(collections.Counter(x['kind'] for x in rows))",
+      "PY"
+    ]
+  }
+}

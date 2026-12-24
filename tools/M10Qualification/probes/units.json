@@ -1,0 +1,3 @@
+[
+  {"id":"units","file":"units.sv","mode":"2state","expected":{"kind":"positive","stdout":"units=2 ticks=200\n","stderr":"","exitCode":0,"description":"Two 10 ns units correspond to 200 precision ticks of 100 ps."},"issue":"F05","timescale":"10ns/100ps"}
+]

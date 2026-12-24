@@ -1,0 +1,150 @@
+{
+  "requirement": "VSIM-M10-QUAL-081",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "frontend": "724e743fc12a9a83d189314f9a11d5f03819d554",
+  "parent": "7e90037dda71c2d80fe67c05ceb7e9ae1a762c0d",
+  "platform": "WSL Ubuntu 24.04 Clang 19 Release -O3 -march=native, one-thread two-state compatibility",
+  "sha256": {
+    "generator_include": "12a28894958ef7218120c15adf2a96f06fcb6355b37af4a5eb40cdbcf81aeb1f",
+    "elaborator": "e8c0327db03a0c0f24cf2cd05e65b7976f29770ecaebc56fcdec4dc54221c87f",
+    "compiler": "9257acf96d1f7c23d8a0690abbe1547eea691d6448d8c9db31cd417cdc2f6889",
+    "directed": "ccccab06281f515edf9b957c3673260e6c8058f30dde81c4b2683a453f45a35e"
+  },
+  "tests": {
+    "compiler": [
+      36,
+      36
+    ],
+    "elapsed_seconds": 184.65,
+    "frontend": [
+      133,
+      133
+    ],
+    "seed": 861,
+    "draws": 512,
+    "before": "Gate Y rejected interval.sv:23:17",
+    "mutation": "Forced success on unsat, caught interval.sv:31 exit 1",
+    "differential": "v5.050 WIDTHEXPAND on 3-bit x==8. Removed only Overflow case in paired probe, retained full VeloSim test. Both pass 512 draws, paired Verilator stops line 27. Separate trace tuples are [rc,x,y,posts] on unsat.",
+    "disabled": {
+      "VeloSim": [
+        0,
+        999,
+        6,
+        512
+      ],
+      "Verilator": [
+        0,
+        999,
+        6,
+        513
+      ]
+    },
+    "conflict": {
+      "VeloSim": [
+        0,
+        45,
+        3,
+        0
+      ],
+      "Verilator": [
+        0,
+        45,
+        3,
+        1
+      ]
+    }
+  },
+  "coverage": {
+    "scope": "LLVM 19 object_random.cmake generator only and frontend unit tests separately",
+    "generator_include": {
+      "lines": [
+        183,
+        195
+      ],
+      "branches": [
+        164,
+        214
+      ]
+    },
+    "elaborator": {
+      "lines": [
+        9325,
+        12893
+      ],
+      "branches": [
+        5323,
+        10140
+      ]
+    }
+  },
+  "focused": {
+    "total": 171,
+    "framework_success": 25,
+    "prior": 24,
+    "negative_success": 1,
+    "gain": "t_constraint",
+    "losses": [],
+    "generation_failure": 128,
+    "unsupported_failure": 9,
+    "simulation_failure": 9,
+    "new_simulation_failure": "t_randomize_null_object null pointer dereferenced line 26",
+    "automatic_credit": 0
+  },
+  "commands_context": "Historical WSL shell fragments with r set to the existing Linux scratch root. Snapshot builds and generated paths are run-specific.",
+  "commands": {
+    "fe86": [
+      "test -d \"$r/count01\";test ! -e \"$r/count01/rand86\";mkdir \"$r/count01/rand86\";test -d velosim-frontend-development/cpp/src/parsing;test -d \"$r/cpp/src/parsing\";cp velosim-frontend-development/cpp/src/parsing/parser_members.cpp \"$r/cpp/src/parsing/\";test -d velosim-frontend-development/cpp/tests;test -d \"$r/cpp/src/uhdm\";test -d \"$r/cpp/tests\";cp velosim-frontend-development/cpp/src/uhdm/elaborator.cpp \"$r/cpp/src/uhdm/\";cp velosim-frontend-development/cpp/tests/test_main.cpp \"$r/cpp/tests/\";cd \"$r/count01\";cmake --build build -j 2 --target vfe_cpp_tests >rand86/fe.log 2>&1 || { grep 'error:' rand86/fe.log|head;exit 1; };timeout 180 build/bin/vfe_cpp_tests >rand86/fet.log 2>&1 || { grep -i 'fail' rand86/fet.log|tail;exit 1; };tail -3 rand86/fet.log"
+    ],
+    "fecov86": [
+      "cd \"$r/count01/rand86\";test -d \"$r/cpp/src/uhdm\";cp \"$r/cpp/src/uhdm/elaborator.cpp\" .;clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -I\"$r/cpp/include\" -fprofile-instr-generate -fcoverage-mapping -c elaborator.cpp -o fe.o >covfe.log 2>&1 || { head -5 covfe.log;exit 1; };test -d \"$r/cpp/src/parsing\";cp \"$r/cpp/src/parsing/parser_members.cpp\" .;clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -I\"$r/cpp/include\" -fprofile-instr-generate -fcoverage-mapping -c parser_members.cpp -o parser.o >covparser.log 2>&1 || { head -5 covparser.log;exit 1; };obj=../build/vfe_cpp_build/CMakeFiles/vfe_cpp_tests.dir/tests/test_main.cpp.o;test -f \"$obj\";clang++-19 -fprofile-instr-generate \"$obj\" fe.o parser.o ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o ftest;LLVM_PROFILE_FILE=fe.profraw timeout 180 ./ftest >feout 2>&1;tail -2 feout;llvm-profdata-19 merge -sparse fe.profraw -o fe.profdata;llvm-cov-19 report ./ftest -instr-profile=fe.profdata \"$PWD/elaborator.cpp\" \"$PWD/parser_members.cpp\"|tail -5"
+    ],
+    "q86": [
+      "test -d \"$r/count01/rand86\";test -d VeloSim-Development/native/compiler;cp VeloSim-Development/native/compiler/{cpp_codegen.cpp,cpp_codegen_random.inc} \"$r/count01/rand86/\";cd \"$r/count01/rand86\"",
+      "flags=\"-I$r/cpp/include -I../src/native/compiler -std=c++26 -DNDEBUG -O0 -march=native -DVFE_UHDM_FORK_CONTROLS=1 -DVFE_UHDM_FORK_JOIN_MODES=1 -DVFE_UHDM_METHOD_LOCAL_LIFETIME=1\"",
+      "clang++-19 $flags -fprofile-instr-generate -fcoverage-mapping -c cpp_codegen.cpp -o cg.o >cg.log 2>&1 || { head -10 cg.log;exit 1; }",
+      "clang++-19 -fprofile-instr-generate ../build/CMakeFiles/velosim_cc.dir/native/compiler/main.cpp.o cg.o ../build/libvelosim_compiler.a ../build/vfe_cpp_build/libvfe_cpp.a -o cc",
+      "export LLVM_PROFILE_FILE=case-%p.profraw;./cc --binary --top t --Mdir one --verilator-compat \"$r/v5.050/test_regress/t/t_constraint.v\";timeout 10 one/Vt"
+    ],
+    "check86": [
+      "test -d VeloSim-Development/tests/native;test -d \"$r/count01/rand86\";cp VeloSim-Development/tests/native/object_random.cmake \"$r/count01/rand86/\";cd \"$r/count01/rand86\";export LLVM_PROFILE_FILE=final-%p.profraw;cmake -DCC_MODEL=\"$PWD/cc\" -DOUT=\"$PWD\" -P object_random.cmake;llvm-profdata-19 merge -sparse final-*.profraw -o final.profdata;llvm-cov-19 report ./cc -instr-profile=final.profdata \"$PWD/cpp_codegen.cpp\" \"$PWD/cpp_codegen_random.inc\"|tail -5;sha256sum object_random.cmake"
+    ],
+    "build86": [
+      "test -d \"$r/count01/src/native/compiler\";test -d \"$r/count01/rand86\";cp \"$r/count01/rand86/cpp_codegen_random.inc\" \"$r/count01/src/native/compiler/\";test -d VeloSim-Development/tests/native;test -d \"$r/count01/src/tests/native\";test -d \"$r/count01/rand86\";cmp \"$r/python2238y/test_regress/velosim_cc\" \"$r/count01/build/bin/velosim_cc\";cp VeloSim-Development/tests/native/{compiler_tests.cpp,object_random.cmake} \"$r/count01/src/tests/native/\";cd \"$r/count01\";cmp src/native/compiler/cpp_codegen.cpp rand86/cpp_codegen.cpp;cmp src/native/compiler/cpp_codegen_random.inc rand86/cpp_codegen_random.inc;cmake --build build -j 3 --target velosim_compiler_tests velosim_cc >rand86-build.log 2>&1 || { tail -10 rand86-build.log;exit 1; };sha256sum build/bin/velosim_cc;ctest --test-dir build -j 3 -R '^compiler_' --timeout 300 --output-on-failure >rand86-test.log 2>&1 || { tail -14 rand86-test.log;exit 1; };tail -6 rand86-test.log"
+    ],
+    "mut86": [
+      "test -d \"$r/count01/rand86/yZckW2cbnKDr/interval\";cd \"$r/count01/rand86/yZckW2cbnKDr\";test ! -e mutant;cp -r interval mutant;sed -i 's/if (!_draw_fields()) return 0;/if (!_draw_fields()) return 1;/' mutant/Vt.h;grep '_draw_fields()) return 1' mutant/Vt.h;clang++-19 -std=c++20 -O0 -pthread -Imutant mutant/Vt__main.cpp -o mutant/changed;rc=0;timeout 5 mutant/changed >mutant.log 2>&1 || rc=$?;head -4 mutant.log;test \"$rc\" = 1;test -d \"$r/ref5050\";export VERILATOR_ROOT=\"$r/ref5050\";unset VERILATOR_BIN;export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\";timeout 180 \"$VERILATOR_ROOT/bin/verilator\" --binary --timing --assert --top-module t --Mdir pinned --build-jobs 2 interval.sv >pin.log 2>&1 || { head -12 pin.log|cut -c1-160;exit 1; };ulimit -c 0;timeout 40 pinned/Vt >pin.out 2>&1 || { tail -8 pin.out;exit 1; };tail -5 pin.out"
+    ],
+    "diff86": [
+      "test -d \"$r/count01/rand86/yZckW2cbnKDr\";cd \"$r/count01/rand86/yZckW2cbnKDr\";sed '/^class Overflow;/,/^endclass/d;s/ Overflow narrow;//;/narrow\\./d' interval.sv >paired.sv;test -d \"$r/count01/rand86\";export LLVM_PROFILE_FILE=paired.profraw;../cc --binary --top t --verilator-compat --Mdir pair paired.sv;timeout 5 pair/Vt;test -d \"$r/ref5050\";export VERILATOR_ROOT=\"$r/ref5050\";unset VERILATOR_BIN;export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\";timeout 180 \"$VERILATOR_ROOT/bin/verilator\" --binary --timing --assert --top-module t --Mdir pair_ref --build-jobs 2 paired.sv >pin.log 2>&1 || { head -12 pin.log|cut -c1-160;exit 1; };ulimit -c 0;timeout 40 pair_ref/Vt >pin.out 2>&1 || { tail -8 pin.out;exit 1; };tail -5 pin.out"
+    ],
+    "trace86": [
+      "test -d \"$r/count01/rand86/yZckW2cbnKDr\";cd \"$r/count01/rand86/yZckW2cbnKDr\";sed -e 's/int i,seen;/int i,seen,rc;/' -e '27c\\    rc=h.randomize(); $display(\"disabled rc=%0d x=%0d y=%0d posts=%0d\",rc,c.x,c.y,c.posts);' -e '29c\\    rc=h.randomize(); $display(\"active rc=%0d y=%0d posts=%0d\",rc,c.y,c.posts);' -e '31c\\    rc=h.randomize(); $display(\"conflict rc=%0d x=%0d y=%0d posts=%0d\",rc,bad.x,bad.y,bad.posts);' -e '32d' paired.sv >trace.sv;export LLVM_PROFILE_FILE=paired.profraw;../cc --binary --top t --verilator-compat --Mdir trace1 trace.sv;timeout 5 trace1/Vt;test -d \"$r/ref5050\";export VERILATOR_ROOT=\"$r/ref5050\";unset VERILATOR_BIN;export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\";timeout 180 \"$VERILATOR_ROOT/bin/verilator\" --binary --timing --assert --top-module t --Mdir trace_ref --build-jobs 2 trace.sv >pin.log 2>&1 || { head -12 pin.log|cut -c1-160;exit 1; };ulimit -c 0;timeout 40 trace_ref/Vt >pin.out 2>&1 || { tail -8 pin.out;exit 1; };cat pin.out"
+    ],
+    "replay86": [
+      "test -d VeloSim-Development/tools/M10Qualification;src=\"$PWD/VeloSim-Development/tools/M10Qualification\"",
+      "test -d \"$r/v5.050/test_regress\";test ! -e \"$r/rand86replay\";cp -a \"$r/v5.050\" \"$r/rand86replay\"",
+      "cd \"$r/rand86replay/test_regress\"",
+      "cp \"$src\"/{velosim_backend.py,velosim_results.py,upstream_host.cpp} .",
+      "cp \"$r/count01/build/bin/velosim_cc\" .",
+      "export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" VERILATOR_BIN=/usr/bin/verilator_bin",
+      "ulimit -c 0",
+      "python3 velosim_backend.py;python3 -c 'import velosim_backend as b;b.require_gate_dependencies()'",
+      "{ cut -d, -f1 ../../python2238y/drivers.csv|grep -E '^t_(constraint|rand|process_rand|multidriven_class|class_(new|default|extend|virtual))';grep -l 'class randomization requires constraint solving' ../../python2238y/test_regress/obj_velosim/*/vlt_compile.log|awk -F/ '{print $(NF-1)}'; }|sort -u >../ids",
+      "grep -q '^t_randomize_srandom$' ../ids",
+      "mapfile -t drivers < <(sed 's|^|t/|;s|$|.py|' ../ids)",
+      "timeout -k 5 900 python3 -u velosim_driver.py --velosim -j 3 \"${drivers[@]}\" >../campaign.log 2>&1 || echo $? >../exit",
+      "tail -2 ../campaign.log",
+      "diff -qr --exclude=__pycache__ \"$r/v5.050/test_regress/t\" t",
+      "python3 - <<'PY'",
+      "import glob,json,velosim_results,collections",
+      "base={x['id']:x for x in map(json.loads,open('../../python2238y/drivers.jsonl'))}",
+      "rows=[json.load(open(f)) for f in glob.glob('obj_velosim/*/velosim.json')]",
+      "assert {x['id'] for x in rows}==set(open('../ids').read().split())",
+      "for x in rows:",
+      " b=base[x['id']];assert b['driver_sha256']==x['driver_sha256'];x['kind']=velosim_results.classify(x)",
+      " if b['kind']!=x['kind']:print(x['id'],b['kind'],x['kind'])",
+      "print(sum(base[x['id']]['kind'].startswith('driver-ok') for x in rows));print(collections.Counter(x['kind'] for x in rows))",
+      "PY"
+    ]
+  }
+}

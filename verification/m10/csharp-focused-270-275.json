@@ -1,0 +1,347 @@
+{
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize",
+  "eligible": 2238,
+  "scope": "Independent focused selections. Never add runs or apply their deltas to the gate.",
+  "qualified": 0,
+  "workers": 3,
+  "windowsSdk": "11.0.101",
+  "releaseFlags": "clang++-19 -O3 -fvectorize -fslp-vectorize",
+  "coverage": "Coverlet.Console 10.1.0 Vfe unit suite, LLVM 19.1.1 Vt.h per directed sanitized probe, separate cpp_codegen.cpp scopes in docs/m10-qualification.md. Percent lines, branches.",
+  "items": [
+    {
+      "frontend": "cf5bf8523123c407141b9d7213fe926f6955b40a",
+      "velosim": "db882bcb78db79388bfc31e361649ada58d4bcd9",
+      "requirement": "VSIM-M10-QUAL-270",
+      "run": "cs372rows",
+      "selected": 19,
+      "accepted": 16,
+      "acceptedSimulations": 16,
+      "failed": 3,
+      "identified": 450,
+      "notObserved": 0,
+      "checks": {
+        "units": 219,
+        "properties": 94,
+        "iterations": 256,
+        "seed": "PCG(1,440001)",
+        "mutationSeed": "3WwBW30KJmz1",
+        "vfeLineBranch": [
+          57.32,
+          43.97
+        ],
+        "generatedLineBranch": [
+          60.5,
+          44.62
+        ],
+        "sanitizers": [
+          "address",
+          "undefined"
+        ],
+        "probes": "rowshapes livequery liverows slices bounded typedmap associative",
+        "driverSeconds": 93
+      },
+      "comparisonBaseline": "cs2238d362",
+      "gained": [
+        "t_dynarray_concat",
+        "t_dynarray_unpacked",
+        "t_queue",
+        "t_queue_array",
+        "t_queue_slice_assign",
+        "t_queue_var_slice"
+      ],
+      "lost": []
+    },
+    {
+      "frontend": "451d65baa332685ffe0e2f3bf240c9b6e28b1d74",
+      "velosim": "dbb0eeed4cdda85ac1e7f78a508570d294144b9d",
+      "requirement": "VSIM-M10-QUAL-271",
+      "run": "cs373tuple",
+      "selected": 17,
+      "accepted": 15,
+      "acceptedSimulations": 15,
+      "failed": 2,
+      "identified": 397,
+      "notObserved": 0,
+      "checks": {
+        "units": 220,
+        "properties": 95,
+        "iterations": 256,
+        "seed": "PCG(1,441001)",
+        "mutationSeed": "0003c5v3kBJ1",
+        "vfeLineBranch": [
+          57.32,
+          43.99
+        ],
+        "generatedLineBranch": [
+          73.64,
+          49.12
+        ],
+        "generatorLineBranch": [
+          23.6,
+          14.52
+        ],
+        "sanitizers": [
+          "address",
+          "undefined"
+        ],
+        "probes": "tuplemap tuples rowshapes liverows typedmap associative",
+        "driverSeconds": 97
+      },
+      "comparisonBaseline": "cs2238d362",
+      "gained": [
+        "t_dynarray_concat",
+        "t_dynarray_unpacked",
+        "t_foreach_array",
+        "t_queue",
+        "t_queue_array"
+      ],
+      "lost": []
+    },
+    {
+      "frontend": "a6514a21b96a6a0fbcbccb11eacad1fa59337abb",
+      "velosim": "8d01f82ff1780e60d6662d779a89cc69167925b0",
+      "requirement": "VSIM-M10-QUAL-272",
+      "run": "cs374alias",
+      "selected": 15,
+      "accepted": 12,
+      "acceptedSimulations": 12,
+      "failed": 3,
+      "identified": 375,
+      "notObserved": 0,
+      "checks": {
+        "units": 221,
+        "properties": 96,
+        "iterations": 256,
+        "seed": "PCG(1,442001)",
+        "mutationSeed": "7RYTyK9dlXf1",
+        "vfeLineBranch": [
+          57.34,
+          44.07
+        ],
+        "generatedLineBranch": [
+          63.79,
+          44.34
+        ],
+        "sanitizers": [
+          "address",
+          "undefined"
+        ],
+        "probes": "aliasrows tuplemap rowshapes liverows typedmap",
+        "driverSeconds": 100
+      },
+      "comparisonBaseline": "cs2238d362",
+      "gained": [
+        "t_dynarray_concat",
+        "t_dynarray_unpacked",
+        "t_foreach_array",
+        "t_queue",
+        "t_queue_array",
+        "t_queue_assignment",
+        "t_queue_slice_assign",
+        "t_queue_var_slice"
+      ],
+      "lost": []
+    },
+    {
+      "frontend": "22515c77ae65e0dcf07dbce1e848a7d217c54a67",
+      "velosim": "7475827f3e5909d2fa62dbd4908e3d6156bbb340",
+      "requirement": "VSIM-M10-QUAL-273",
+      "run": "cs375rows",
+      "selected": 17,
+      "accepted": 14,
+      "acceptedSimulations": 14,
+      "failed": 3,
+      "identified": 497,
+      "notObserved": 0,
+      "checks": {
+        "units": 222,
+        "properties": 97,
+        "iterations": 256,
+        "seed": "PCG(1,443001)",
+        "mutationSeed": "06J6o6l71jD1",
+        "vfeLineBranch": [
+          57.41,
+          44.23
+        ],
+        "generatedLineBranch": [
+          56.41,
+          42.09
+        ],
+        "generatorLineBranch": [
+          27.61,
+          17.69
+        ],
+        "sanitizers": [
+          "address",
+          "undefined"
+        ],
+        "probes": "rowvalues aliasrows tuplemap rowshapes liverows typedmap associative",
+        "driverSeconds": 117
+      },
+      "comparisonBaseline": "cs2238d362",
+      "gained": [
+        "t_dynarray_concat",
+        "t_dynarray_init",
+        "t_dynarray_multid",
+        "t_dynarray_unpacked",
+        "t_foreach_array",
+        "t_queue",
+        "t_queue_array",
+        "t_queue_assignment",
+        "t_queue_init"
+      ],
+      "lost": []
+    },
+    {
+      "frontend": "48cc0cd68f5348b6d806003374e0b015010414c7",
+      "velosim": "45c2c725d73e73f253dcd67634f8f406f45a4eaa",
+      "requirement": "VSIM-M10-QUAL-274",
+      "run": "cs376allocation",
+      "selected": 21,
+      "accepted": 20,
+      "acceptedSimulations": 20,
+      "failed": 1,
+      "identified": 629,
+      "notObserved": 0,
+      "checks": {
+        "units": 223,
+        "properties": 98,
+        "iterations": 256,
+        "seed": "PCG(1,444001)",
+        "mutationSeed": "0PbItlLo3Gf1",
+        "vfeLineBranch": [
+          57.43,
+          44.27
+        ],
+        "generatedLineBranch": [
+          59.11,
+          42.5
+        ],
+        "generatorLineBranch": [
+          36.39,
+          21.92
+        ],
+        "sanitizers": [
+          "address",
+          "undefined"
+        ],
+        "probes": "badalloc realloc rowvalues aliasrows tuplemap rowshapes livequery liverows typedmap associative",
+        "driverSeconds": 99
+      },
+      "comparisonBaseline": "cs2238d362",
+      "gained": [
+        "t_dynarray",
+        "t_dynarray_cast_write",
+        "t_dynarray_concat",
+        "t_dynarray_init",
+        "t_dynarray_multid",
+        "t_dynarray_unpacked",
+        "t_foreach_array",
+        "t_queue",
+        "t_queue_array",
+        "t_queue_assignment",
+        "t_queue_init"
+      ],
+      "lost": []
+    },
+    {
+      "frontend": "f1055e201b83cb315e7ee4546229c20750f70128",
+      "velosim": "5ca1d9504aa71da1c7e35d8c5ca04efca7f4897c",
+      "requirement": "VSIM-M10-QUAL-275",
+      "run": "cs377fold",
+      "selected": 8,
+      "accepted": 8,
+      "acceptedSimulations": 8,
+      "failed": 0,
+      "identified": 252,
+      "notObserved": 0,
+      "checks": {
+        "units": 224,
+        "properties": 99,
+        "iterations": 256,
+        "seed": "PCG(1,445001)",
+        "mutationSeed": "c-kMtpzoKNj1",
+        "vfeLineBranch": [
+          57.53,
+          44.36
+        ],
+        "generatedLineBranch": [
+          43.82,
+          25
+        ],
+        "sanitizers": [
+          "address",
+          "undefined"
+        ],
+        "probes": "arrayfold badalloc realloc rowvalues aliasrows tuplemap rowshapes livequery",
+        "driverSeconds": 45,
+        "slang": "12.2.0+1130e4d42",
+        "slangResultsInDeclarationOrder": {
+          "fixed_sums": [
+            50,
+            42,
+            29
+          ],
+          "dynamic_sums": [
+            50,
+            21,
+            8
+          ],
+          "SUMS_ARRAY": [
+            10,
+            9,
+            7,
+            4
+          ],
+          "SUMS_DYN": [
+            10,
+            6,
+            3,
+            1
+          ]
+        }
+      },
+      "comparisonBaseline": "cs2238d362",
+      "gained": [
+        "t_dynarray",
+        "t_dynarray_cast_write",
+        "t_dynarray_concat",
+        "t_dynarray_init",
+        "t_dynarray_multid",
+        "t_dynarray_param",
+        "t_dynarray_unpacked"
+      ],
+      "lost": []
+    }
+  ],
+  "packedCTest": [
+    {
+      "build": 369,
+      "frontend": "062f8e4bd77b405c0862d2e58949cdc1f5cb82d8",
+      "velosim": "d000ee89310fd397efe6dfca04e925e9f6508bd4",
+      "name": "compiler_csharp_packed",
+      "passed": 1,
+      "total": 1,
+      "elapsedSeconds": 1054.92
+    },
+    {
+      "build": 371,
+      "frontend": "8653a9125e620495dff75d4fbdd9de86ead6007a",
+      "velosim": "72b9229a675a4c63f11e741ffa4e4b970c55c5f6",
+      "name": "compiler_csharp_packed",
+      "passed": 1,
+      "total": 1,
+      "elapsedSeconds": 1196.3
+    },
+    {
+      "build": 373,
+      "frontend": "451d65baa332685ffe0e2f3bf240c9b6e28b1d74",
+      "velosim": "dbb0eeed4cdda85ac1e7f78a508570d294144b9d",
+      "name": "compiler_csharp_packed",
+      "passed": 1,
+      "total": 1,
+      "elapsedSeconds": 1237.66
+    }
+  ]
+}

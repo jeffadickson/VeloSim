@@ -9,7 +9,6 @@ namespace velosim::gpu {
 
 struct WgslEmitOptions {
     uint32_t workgroup_size = 64;
-    bool force_two_state = false;
     bool drive_inputs_with_ca90_150 = false;
 };
 

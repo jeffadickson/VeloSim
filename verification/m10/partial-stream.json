@@ -1,0 +1,134 @@
+{
+  "requirement": "VSIM-M10-QUAL-066",
+  "frontend_requirement": "VFE-M10-STREAM-023",
+  "compiler": "8422c89361a752e3e595f55843444fb90495be0d",
+  "frontend": "69f0994fd138d377f80ad83a2fb664ca7c01cd6c",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "binary_sha256": "bc40d2c6224c66d7cae3a7e8795777ac6473b2ece9300fa0ac69d8bbbb623dfe",
+  "elaborator_sha256": "3a93a8f50686f5a18789c37d17cb7aa271fcd5af0e3e93d4cc1ac57d36a1c19f",
+  "configuration": "Ubuntu 24.04 clang 19.1.1 Release -O3 -march=native, two-state single-thread. CMake test registration and fixture copied before build. WSL r=/tmp/m10dev1212.",
+  "before": "Q partial.sv got 7 expected e, exit 1. Exhaustive CTest failed ya2_1 input 1 expected 2 got 1.",
+  "after": "actual=e expected=e exit 0. Debian Verilator 5.020 matched.",
+  "frontend_passed": {
+    "cpp": 124,
+    "rust": 44,
+    "csharp_focused": 2
+  },
+  "ctest": {
+    "passed": 14,
+    "failed": 0,
+    "wall_s": 71.14,
+    "partial_stream_s": 30.33,
+    "comparisons": 50331648,
+    "domain": "65536 data words, widths and sizes 1..16, three declarations"
+  },
+  "mutation": "Before diagnostics, changed generated yx4_3 shift 1 to 0, exit 1 input 1 expected 2 got 1.",
+  "negative": "Zero, 65 groups, unknown expression width emitted models on Q. Now exit 1 VFE_STREAM_SLICE line 6. Malformed <<+ parser rejection retained. No models emitted.",
+  "coverage": "LLVM 19 elaborator.cpp 8700/12445 lines, 4892/9660 branches. Lines 11402-11446 39/41 lines 26/36 branches. Rust and C# unmeasured. No random parser fuzz run.",
+  "focused": {
+    "selected": 22,
+    "raw": 8,
+    "failed": 14,
+    "no_simulation": 2,
+    "qualified": 0,
+    "seconds": 36,
+    "gains": [
+      "t_stream2",
+      "t_stream3"
+    ],
+    "losses": [],
+    "cycle": 99,
+    "crc": "c77bb9b3784ea091",
+    "sums": [
+      "0da01049b480c38a",
+      "0000000000000000"
+    ],
+    "driver_hashes_matched_Q": true,
+    "source_diff_empty": true,
+    "failures": {
+      "generate": 11,
+      "unsupported": 1,
+      "driver": 1,
+      "simulate": 1
+    }
+  },
+  "commands": {
+    "streamred": [
+      "test -d \"$r/python2238q/test_regress\";test ! -e \"$r/stream66red\";mkdir \"$r/stream66red\";cd \"$r/stream66red\"",
+      "cat > partial.sv <<'SV'",
+      "module t;",
+      " bit [3:0] x;",
+      " bit [3:0] y;",
+      " initial begin",
+      "   x = 4'h7;",
+      "   y = {<<3{x}};",
+      "   $display(\"actual=%h expected=e\", y);",
+      "   if (y !== 4'he) $stop;",
+      "   $finish;",
+      " end",
+      "endmodule",
+      "SV",
+      "../python2238q/test_regress/velosim_cc --binary --top t --Mdir model partial.sv >build.log 2>&1 || { tail -5 build.log;exit 1; }",
+      "rc=0;timeout 10 model/Vt || rc=$?;echo \"exit $rc\";test \"$rc\" = 1"
+    ],
+    "last66": [
+      "test -d velosim-frontend-development/cpp/tests;test -d \"$r/cpp/tests\";cp velosim-frontend-development/cpp/tests/test_main.cpp \"$r/cpp/tests/\";test -d velosim-frontend-development/cpp/src/uhdm;test -d \"$r/cpp/src/uhdm\";cp velosim-frontend-development/cpp/src/uhdm/elaborator.cpp \"$r/cpp/src/uhdm/\";cd \"$r/count01\";ninja -C build -j 3 vfe_cpp_tests velosim_cc velosim_compiler_tests >fe66last-build.log 2>&1 || { tail -12 fe66last-build.log;exit 1; };build/bin/vfe_cpp_tests >fe66last.log 2>&1 || { grep -A2 FAIL fe66last.log;exit 1; };tail -4 fe66last.log",
+      "cc=\"$r/count01/build/bin/velosim_cc\";tag=last;cd \"$r/stream66red\";sed 's/\\[3:0\\]/[64:0]/g;s/<<3/<<1/' partial.sv >wide.sv;sed 's/<<3{x}/<<3{x+4\\x27d1}/' partial.sv >expr.sv",
+      "for i in zero bad wide expr;do rc=0;timeout 10 \"$cc\" --cc --top t --Mdir \"$i-$tag\" \"$i.sv\" >\"$i-$tag.log\" 2>&1 || rc=$?;echo \"$i $rc\";head -1 \"$i-$tag.log\";done;echo 'module t; bit [64:0] x,y; initial begin y={<<0{x}}; y={<<1{x}}; y={<<3{x+x}}; end endmodule' >triple.sv;\"$cc\" --cc --top t --Mdir triplelast triple.sv || true",
+      "cd \"$r/count01\";ninja -C build -j 3 velosim_compiler_tests velosim_cc >stream66last-build.log 2>&1 || { tail -8 stream66last-build.log;exit 1; };ctest --test-dir build -j 3 -R '^compiler_(partial_stream|comb_chunks|relative_wait|conditional_wait|fork_join|monitor|codegen|clock_calendar|initial_edges|oscillators|child_delays|sva_actions|countbits_four|timescale)$' --timeout 300 --output-on-failure >stream66last-test.log 2>&1 || { tail -35 stream66last-test.log;exit 1; };tail -15 stream66last-test.log"
+    ],
+    "lastcov": [
+      "cd \"$r/count01\";test ! -e stream66lastcov;test -d \"$r/cpp/src/uhdm\";mkdir stream66lastcov;cd stream66lastcov",
+      "src=\"$r/cpp/src/uhdm/elaborator.cpp\"",
+      "clang++-19 -O0 -DNDEBUG -std=c++26 -march=native -I\"$r/cpp/include\" -fprofile-instr-generate -fcoverage-mapping -c \"$src\" -o fe.o >build.log 2>&1 || { tail -8 build.log;exit 1; }",
+      "clang++-19 -fprofile-instr-generate ../build/vfe_cpp_build/CMakeFiles/vfe_cpp_tests.dir/tests/test_main.cpp.o fe.o ../build/vfe_cpp_build/libvfe_cpp.a -o test",
+      "LLVM_PROFILE_FILE=fe.profraw ./test >log 2>&1 || { grep FAIL log;exit 1; }",
+      "llvm-profdata-19 merge -sparse fe.profraw -o fe.profdata",
+      "llvm-cov-19 report ./test -instr-profile=fe.profdata \"$src\" | tail -2",
+      "llvm-cov-19 export ./test -instr-profile=fe.profdata \"$src\" -format=lcov >lines.info",
+      "awk -F'[:,]' '$2>=11402 && $2<=11446{if($1==\"DA\"){l++;h+=($3>0)}if($1==\"BRDA\"){b++;c+=($5>0)}}END{print h,l,c,b}' lines.info"
+    ],
+    "mut66": [
+      "cd \"$r/count01\";test -d build/stream-test;test ! -e mut66;mkdir mut66;cp -r build/stream-test/dVboOXeiW1Qa/model mut66/;cp build/stream-test/dVboOXeiW1Qa/stream.cpp mut66/;cd mut66",
+      "sed -i '/^    yx4_3 =/s/<< 1/<< 0/' model/Vstream.h",
+      "grep '^    yx4_3 =' model/Vstream.h",
+      "timeout 90 clang++-19 -std=c++20 -pthread -O0 -Imodel stream.cpp -o mutant >build.log 2>&1",
+      "rc=0;timeout 15 ./mutant || rc=$?;echo \"mutation=$rc\";test \"$rc\" = 1"
+    ],
+    "diff66": [
+      "cd \"$r/stream66red\";verilator --version;timeout 100 verilator --binary --top-module t --Mdir ref --build-jobs 2 partial.sv >ref.log 2>&1 || { tail -6 ref.log;exit 1; };timeout 10 ref/Vt;cd ../count01;rc=0;cmake -DCC_MODEL=\"$r/python2238q/test_regress/velosim_cc\" -DOUT=\"$PWD/old66\" -P src/tests/native/partial_stream.cmake >old66.log 2>&1 || rc=$?;tail -10 old66.log;test $rc = 1"
+    ],
+    "lastreplay": [
+      "test -d VeloSim-Development/tools/M10Qualification;src=\"$PWD/VeloSim-Development/tools/M10Qualification\"",
+      "test -d \"$r/v5.050/test_regress\";test ! -e \"$r/stream66final\";cp -a \"$r/v5.050\" \"$r/stream66final\"",
+      "cd \"$r/stream66final/test_regress\"",
+      "cp \"$src\"/{velosim_backend.py,velosim_results.py,upstream_host.cpp} .",
+      "cp \"$r/count01/build/bin/velosim_cc\" .",
+      "export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" VERILATOR_BIN=/usr/bin/verilator_bin",
+      "ulimit -c 0",
+      "python3 velosim_backend.py;python3 -c 'import velosim_backend as b;b.require_gate_dependencies()'",
+      "{ cut -d, -f1 ../../python2238q/drivers.csv|grep stream;printf \"%s\\n\" t_timing_wait1 t_timing_wait2; }|sort -u >../ids",
+      "grep -q '^t_timing_wait1$' ../ids",
+      "mapfile -t drivers < <(sed 's|^|t/|;s|$|.py|' ../ids)",
+      "timeout -k 5 900 python3 -u velosim_driver.py --velosim -j 3 \"${drivers[@]}\" >../campaign.log 2>&1 || echo $? >../exit",
+      "tail -2 ../campaign.log",
+      "diff -qr --exclude=__pycache__ \"$r/v5.050/test_regress/t\" t",
+      "python3 - <<'PY'",
+      "import glob,json,velosim_results,collections",
+      "base={x['id']:x for x in map(json.loads,open('../../python2238q/drivers.jsonl'))}",
+      "rows=[json.load(open(f)) for f in glob.glob('obj_velosim/*/velosim.json')]",
+      "assert {x['id'] for x in rows}==set(open('../ids').read().split())",
+      "for x in rows:",
+      " b=base[x['id']];assert b['driver_sha256']==x['driver_sha256'];x['kind']=velosim_results.classify(x)",
+      " if b['kind']!=x['kind']:print(x['id'],b['kind'],x['kind'])",
+      "print(sum(base[x['id']]['kind'].startswith('driver-ok') for x in rows));print(collections.Counter(x['kind'] for x in rows))",
+      "PY"
+    ],
+    "class66": [
+      "cd \"$r/python2238q/test_regress\";awk -F, '$2==\"generate-failure\"{print \"obj_velosim/\"$1\"/vlt_compile.log\"}' ../drivers.csv |xargs awk 'FNR==1{seen=0} /error:|%Error|^velosim_cc:/ && !seen++ {sub(/^.*error: /,\"\");sub(/^VSIM_UNSUPPORTED [^ ]+ /,\"\");print}' |cut -d' ' -f1-3|sort|uniq -c|sort -nr|head -15"
+    ],
+    "ctor66": [
+      "cd \"$r/python2238q/test_regress\";awk -F, '$2==\"generate-failure\"{print \"obj_velosim/\"$1\"/vlt_compile.log\"}' ../drivers.csv |xargs awk 'FNR==1{seen=0} /error:|%Error|^velosim_cc:/ && !seen++ && /unresolved function call/ {print FILENAME,$NF}'|cut -d/ -f2- |sed 's|/vlt_compile.log||'"
+    ]
+  }
+}

@@ -1,0 +1,196 @@
+{
+  "requirement": "VSIM-M10-QUAL-071",
+  "compiler_parent": "c78ede2f2ad0c0666cae1174c43d2c3b830ebab8",
+  "frontend": "a8db6beed7ef3924163da9982ea39fd9abfc4961",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "build": "Ubuntu 24.04 x86_64 Clang 19.1.1 CMake Ninja Release -O3 -march=native, two-state",
+  "sha256": {
+    "cpp_codegen": "edd5c204b7f78aba1e6ad940d857901bdcae31188af381c390b57c7b0c1a2966",
+    "elaborator": "df74ac111da4e28b38fb1ecf9a520a4b3ffd13c805af7b70050b9b49930e8c73",
+    "velosim_cc": "3afeb8adf78602f541e0e5eba1813f7bd0f991d4b3d355149cd16b324c052997"
+  },
+  "before": "compiler generated auto _fr for void task, native failure. Null and literal outputs dropped, invalid downcast deferred to C++.",
+  "after": [
+    "returned",
+    "42 7 9 11"
+  ],
+  "negative": {
+    "inputs": [
+      "null handle actual",
+      "Base to Leaf downcast",
+      "literal string actual"
+    ],
+    "before_generation": [
+      0,
+      0,
+      0
+    ],
+    "after_generation": [
+      1,
+      1,
+      1
+    ],
+    "located_diagnostic": "VSIM_UNSUPPORTED at line 12, no header"
+  },
+  "mutation": "Removed counter write in generated header, trace became 42 6 9 11.",
+  "reference": "5.020 rejected upcast on preliminary source. Same-type control matched 37 7 9 11. Permanent test adds an alias write and string output.",
+  "coverage": {
+    "scope": "LLVM 19 -O0 compiler_task_copyback only, covered/total",
+    "cpp_codegen": {
+      "lines": [
+        2013,
+        7719
+      ],
+      "branches": [
+        1360,
+        8392
+      ]
+    }
+  },
+  "limitations": [
+    "Two-state directed coverage only",
+    "No standalone fuzz or sanitizer run for this patch",
+    "Coverage excludes generated code and host"
+  ],
+  "commands": {
+    "red71": [
+      "cd \"$r/count01\";test ! -e copy71;mkdir copy71;cd copy71",
+      "cat >copy.sv <<'SV'",
+      "class Base;",
+      " int value;",
+      "endclass",
+      "class Leaf extends Base;",
+      "endclass",
+      "class Channel #(type T=Base);",
+      " T saved;",
+      " task put(input T v); saved=v; endtask",
+      " task get(output T v, inout int count); v=saved; count++; endtask",
+      " function int peek(output int x); x=9; return x+2; endfunction",
+      "endclass",
+      "module t;",
+      " initial begin",
+      "  Channel#(Leaf) q;",
+      "  Leaf src;",
+      "  Base dst;",
+      "  int visits,x,y;",
+      "  visits=6;",
+      "  q=new;",
+      "  src=new;",
+      "  src.value=37;",
+      "  q.put(src);",
+      "  q.get(dst,visits);",
+      "  y=q.peek(x);",
+      "  $display(\"%0d %0d %0d %0d\",dst.value,visits,x,y);",
+      " end",
+      "endmodule",
+      "SV",
+      "rc=0;timeout 60 ../build/bin/velosim_cc --binary --top t --Mdir old copy.sv >old.log 2>&1 || rc=$?;echo \"$rc\";head -4 old.log|cut -c1-155;grep '_fr =' old/Vt.h|head -2|cut -c1-246"
+    ],
+    "ref71": [
+      "cd \"$r/count01/copy71\";test ! -e ref;sed '/^ end$/i\\  $finish;' copy.sv >done.sv",
+      "timeout 120 verilator --binary --top-module t --Mdir ref --build-jobs 1 done.sv >ref.log 2>&1 || { head -6 ref.log;exit 1; }",
+      "timeout 5 ./ref/Vt >ref.out;head -2 ref.out;grep -qx '37 7 9 11' ref.out"
+    ],
+    "control71": [
+      "cd \"$r/count01/copy71\";test ! -e control;sed -e 's/Base dst;/Leaf dst;/' -e '/^ end$/i\\  $finish;' copy.sv >control.sv",
+      "timeout 120 verilator --binary --top-module t --Mdir control --build-jobs 1 control.sv >control.log 2>&1 || { head -6 control.log;exit 1; }",
+      "timeout 5 ./control/Vt >control.out;head -2 control.out;grep -qx '37 7 9 11' control.out"
+    ],
+    "ct71b": [
+      "test -d VeloSim-Development/tests/native;test -d \"$r/count01/ext70\";test ! -e \"$r/count01/copy71b\";mkdir \"$r/count01/copy71b\";cp \"$r/count01/ext70\"/{fe.o,elaborator.cpp} \"$r/count01/copy71b/\";cp VeloSim-Development/tests/native/task_copyback.cmake \"$r/count01/copy71b/\"",
+      "test -d VeloSim-Development/native/compiler;test -d \"$r/count01/copy71b\";cp VeloSim-Development/native/compiler/cpp_codegen.cpp \"$r/count01/copy71b/\";cd \"$r/count01/copy71b\"",
+      "flags=\"-I$r/cpp/include -I../src/native/compiler -std=c++26 -DNDEBUG -O0 -march=native -DVFE_UHDM_FORK_CONTROLS=1 -DVFE_UHDM_FORK_JOIN_MODES=1 -DVFE_UHDM_METHOD_LOCAL_LIFETIME=1\"",
+      "clang++-19 $flags -fprofile-instr-generate -fcoverage-mapping -c cpp_codegen.cpp -o cg.o >cg.log 2>&1 || { head -10 cg.log;exit 1; }",
+      "clang++-19 -fprofile-instr-generate ../build/CMakeFiles/velosim_cc.dir/native/compiler/main.cpp.o cg.o ../build/libvelosim_compiler.a fe.o ../build/vfe_cpp_build/libvfe_cpp.a -o cc",
+      "cd \"$r/count01/copy71b\";test -d ../src/tests/native;LLVM_PROFILE_FILE=task-%p.profraw cmake -DCC_MODEL=\"$PWD/cc\" -DOUT=\"$PWD/live\" -P task_copyback.cmake",
+      "llvm-profdata-19 merge -sparse task-*.profraw -o task.profdata;llvm-cov-19 report ./cc -instr-profile=task.profdata \"$PWD/cpp_codegen.cpp\"|tail -3",
+      "llvm-cov-19 show ./cc -instr-profile=task.profdata \"$PWD/cpp_codegen.cpp\" |grep -E 'class output requires|string output requires|is_task\\) return lam'|head -6"
+    ],
+    "ct71c": [
+      "test -d VeloSim-Development/tests/native;test -d \"$r/count01/copy71b\";cp VeloSim-Development/tests/native/task_copyback.cmake \"$r/count01/copy71b/\"",
+      "cd \"$r/count01/copy71b\";test -d ../src/tests/native;LLVM_PROFILE_FILE=final-%p.profraw cmake -DCC_MODEL=\"$PWD/cc\" -DOUT=\"$PWD/live\" -P task_copyback.cmake",
+      "llvm-profdata-19 merge -sparse final-*.profraw -o task.profdata;llvm-cov-19 report ./cc -instr-profile=task.profdata \"$PWD/cpp_codegen.cpp\"|tail -3",
+      "llvm-cov-19 show ./cc -instr-profile=task.profdata \"$PWD/cpp_codegen.cpp\" |grep -E 'class output requires|string output requires|is_task\\) return lam'|head -6"
+    ],
+    "red71b": [
+      "cd \"$r/count01/copy71b\";test -d live/3UttsauwOZGS;test -d \"$r/ext70replay/test_regress\"",
+      "for n in null downcast literal; do",
+      "rc=0;timeout 15 \"$r/ext70replay/test_regress/velosim_cc\" --cc --top t --Mdir \"old-$n\" \"live/3UttsauwOZGS/$n.sv\" >\"$n-before.log\" 2>&1 || rc=$?;echo \"$n before $rc\";grep -F 'm_get(_t' \"old-$n/Vt.h\"|cut -c1-240 || true",
+      "rc=0;timeout 15 ./cc --cc --top t --Mdir \"new-$n\" \"live/3UttsauwOZGS/$n.sv\" >\"$n-after.log\" 2>&1 || rc=$?;echo \"$n after $rc\";head -1 \"$n-after.log\";test $rc = 1;test ! -e \"new-$n/Vt.h\";done"
+    ],
+    "mut71b": [
+      "cd \"$r/count01/copy71b\";test ! -e mutant;cp -r live/3UttsauwOZGS/build mutant;cd mutant",
+      "sed -i 's/s11_visits = static_cast<uint32_t>(_t5);/\\/\\* removed copy-back \\*\\//' Vt.h",
+      "grep -q 'removed copy-back' Vt.h",
+      "timeout 90 clang++-19 -std=c++20 -pthread -O0 -I. Vt__main.cpp -o changed >build.log 2>&1 || { head -4 build.log;exit 1; }",
+      "timeout 5 ./changed >changed.out;cat changed.out;grep -qx \"42 6 9 11\" changed.out"
+    ],
+    "build71b": [
+      "test -d VeloSim-Development/native/compiler;test -d VeloSim-Development/tests/native;test -d \"$r/count01/src/native/compiler\";test -d \"$r/count01/src/tests/native\";cp VeloSim-Development/native/compiler/cpp_codegen.cpp \"$r/count01/src/native/compiler/\";cp VeloSim-Development/tests/native/task_copyback.cmake \"$r/count01/src/tests/native/\";cp VeloSim-Development/CMakeLists.txt \"$r/count01/src/\";cd \"$r/count01\";cmp src/native/compiler/cpp_codegen.cpp copy71b/cpp_codegen.cpp;cmake --build build -j 3 --target velosim_compiler_tests velosim_cc >copy71b-build.log 2>&1 || { tail -12 copy71b-build.log;exit 1; };sha256sum build/bin/velosim_cc;ctest --test-dir build -j 3 -R '^compiler_(class|task|extern|static|scoped|package|native)' --timeout 300 --output-on-failure >copy71b-test.log 2>&1 || { tail -12 copy71b-test.log;exit 1; };tail -8 copy71b-test.log"
+    ],
+    "replay71": [
+      "test -d VeloSim-Development/tools/M10Qualification;src=\"$PWD/VeloSim-Development/tools/M10Qualification\"",
+      "test -d \"$r/v5.050/test_regress\";test ! -e \"$r/copy71replay\";cp -a \"$r/v5.050\" \"$r/copy71replay\"",
+      "cd \"$r/copy71replay/test_regress\"",
+      "cp \"$src\"/{velosim_backend.py,velosim_results.py,upstream_host.cpp} .",
+      "cp \"$r/count01/build/bin/velosim_cc\" .",
+      "export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" VERILATOR_BIN=/usr/bin/verilator_bin",
+      "ulimit -c 0",
+      "python3 velosim_backend.py;python3 -c 'import velosim_backend as b;b.require_gate_dependencies()'",
+      "cut -d, -f1 ../../python2238t/drivers.csv |grep -E '^t_(class_type_param_upcast(_all)?$|func_inout_bit_sel$|multidriven_class$|resize_lvalue$|class_extern2$|display_class$|uvm_return_type[23]?$|class_param_typedef_extends$|class_new_noparen$|timing_wait[12]$)'|sort -u >../ids",
+      "grep -q '^t_timing_wait1$' ../ids",
+      "mapfile -t drivers < <(sed 's|^|t/|;s|$|.py|' ../ids)",
+      "timeout -k 5 900 python3 -u velosim_driver.py --velosim -j 3 \"${drivers[@]}\" >../campaign.log 2>&1 || echo $? >../exit",
+      "tail -2 ../campaign.log",
+      "diff -qr --exclude=__pycache__ \"$r/v5.050/test_regress/t\" t",
+      "python3 - <<'PY'",
+      "import glob,json,velosim_results,collections",
+      "base={x['id']:x for x in map(json.loads,open('../../python2238t/drivers.jsonl'))}",
+      "rows=[json.load(open(f)) for f in glob.glob('obj_velosim/*/velosim.json')]",
+      "assert {x['id'] for x in rows}==set(open('../ids').read().split())",
+      "for x in rows:",
+      " b=base[x['id']];assert b['driver_sha256']==x['driver_sha256'];x['kind']=velosim_results.classify(x)",
+      " if b['kind']!=x['kind']:print(x['id'],b['kind'],x['kind'])",
+      "print(sum(base[x['id']]['kind'].startswith('driver-ok') for x in rows));print(collections.Counter(x['kind'] for x in rows))",
+      "PY"
+    ]
+  },
+  "notes": "From existing Linux workspace root r with ext70/fe.o and the configured count01 CMake tree. Substitute the generated live directory for 3UttsauwOZGS. red71 used the parent binary. The selected upstream subset includes every T header with a method return captured in an output lambda.",
+  "compiler_tests": {
+    "passed": 6,
+    "total": 6,
+    "seconds": 27.2
+  },
+  "focused": {
+    "eligible": 14,
+    "matching_hashes": 14,
+    "baseline_T_raw": 5,
+    "raw": 10,
+    "failed": 4,
+    "qualified": 0,
+    "seconds": 28,
+    "counts": {
+      "other": 9,
+      "golden": 1,
+      "generation": 2,
+      "simulation": 2
+    },
+    "gains": [
+      "t_class_type_param_upcast",
+      "t_class_type_param_upcast_all",
+      "t_display_class",
+      "t_class_extern2",
+      "t_uvm_return_type",
+      "t_uvm_return_type2",
+      "t_uvm_return_type3"
+    ],
+    "losses": [
+      "t_class_param_typedef_extends",
+      "t_class_new_noparen"
+    ],
+    "stage_changes": [
+      "t_multidriven_class null dereference at line 104",
+      "t_resize_lvalue stop at line 63"
+    ]
+  }
+}

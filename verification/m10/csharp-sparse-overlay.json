@@ -1,0 +1,289 @@
+{
+  "requirement": "VSIM-M10-QUAL-258",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize",
+  "readerSha256": "70cce9aca30f5012dd72ca9b1e2bce318c5d34be49b3f7a61003cd826b366b2f",
+  "eligible": 2238,
+  "qualified": 0,
+  "run": "cs360typed",
+  "workers": 3,
+  "seconds": 92,
+  "selected": 17,
+  "acceptedSimulations": 17,
+  "retries": 0,
+  "columns": [
+    "driver",
+    "driver_sha256",
+    "phaseStatuses",
+    "seconds"
+  ],
+  "cases": [
+    ["t_assoc","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],16.943],
+    ["t_assoc2","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],7.514],
+    ["t_assoc_compare","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],9.052],
+    ["t_assoc_enum","b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",[0,0,0,0],9.53],
+    ["t_assoc_method","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],40.211],
+    ["t_assoc_ref_type","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],13.236],
+    ["t_assoc_wildcard","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],11.907],
+    ["t_assoc_wildcard_method","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],23.195],
+    ["t_foreach_class","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],11.92],
+    ["t_foreach_delete","9d53151cde90d2235d0a760586c1a7310e68a8ac647750bd9a9c40f0cb34096c",[0,0,0,0],13.774],
+    ["t_sys_readmem","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],13.193],
+    ["t_sys_readmem_assoc","460bb03f07345961238be51750c999934a5c6b4e3ba34c7034ec810f6a4720b1",[0,0,0,0],12.072],
+    ["t_sys_readmem_bad_end","3f9391d1ae0b1eadb4707fd7052a11e61164106cb73cf343e079a0ccb3c17b10",[0,0,0,0],10.722],
+    ["t_sys_readmem_bad_notfound","3f9391d1ae0b1eadb4707fd7052a11e61164106cb73cf343e079a0ccb3c17b10",[0,0,0,0],11.465],
+    ["t_sys_readmem_eof","cda03ed4452394227655fa1d9724c6a64bcd5c96a855190ee9f8339d38a6c007",[0,0,0,0],10.997],
+    ["t_sys_writemem","d12bfc89a6510633df7ab97a64f462d84b2c9cd6ff0f1002fe2501cde2c6822b",[0,0,0,0],17.793],
+    ["t_sys_writemem_b","af9007eca4c777f3f30141f3ce69023f62ff1c6897c3d0aef0c1cf357dbf1ea2",[0,0,0,0],16.98]
+  ],
+  "replays": [
+    {
+      "id": "t_assoc",
+      "header": "2d0ffc29e522fccf5c1c0609595c0e346e443563d82dbd5609ec608ef7c269e1",
+      "status": "observed",
+      "output_match": true,
+      "identified": 61,
+      "notObserved": 0
+    },
+    {
+      "id": "t_assoc2",
+      "header": "8e0f6b0e61271037ddbec4d0935e97d875f1f18cd011b657d00639a9dde0546b",
+      "status": "observed",
+      "output_match": true,
+      "identified": 2,
+      "notObserved": 0
+    },
+    {
+      "id": "t_assoc_compare",
+      "header": "8d23f827f666016845ddc760ca76d3052d6e56065342e18646aa0f0fada766d4",
+      "status": "observed",
+      "output_match": true,
+      "identified": 20,
+      "notObserved": 0
+    },
+    {
+      "id": "t_assoc_enum",
+      "header": "ce1a434a71f5fa27b95b2e74727cb096ab186506fc72fcd3a5be6c69b08e0872",
+      "status": "observed",
+      "output_match": true,
+      "identified": 2,
+      "notObserved": 0
+    },
+    {
+      "id": "t_assoc_method",
+      "header": "7fee56363b761201754a663e00f05a7a73e6a50f520d2de2360828036f9f83b8",
+      "status": "observed",
+      "output_match": true,
+      "identified": 101,
+      "notObserved": 0
+    },
+    {
+      "id": "t_assoc_ref_type",
+      "header": "1b3eadf09534e40136e06fe77bd9d482004f3c10ec7a305e7b73f9cae4400c94",
+      "status": "observed",
+      "output_match": true,
+      "identified": 4,
+      "notObserved": 0
+    },
+    {
+      "id": "t_assoc_wildcard",
+      "header": "190b1984e719d5a05be6e85a0d4c7ac976b86c86f6bbb631b5f8b64bffa74649",
+      "status": "observed",
+      "output_match": true,
+      "identified": 12,
+      "notObserved": 0
+    },
+    {
+      "id": "t_assoc_wildcard_method",
+      "header": "f715f06b1f45af6985d2df1be0da1c52967639dd3ccd2da195be0ec0daf424db",
+      "status": "observed",
+      "output_match": true,
+      "identified": 48,
+      "notObserved": 0
+    },
+    {
+      "id": "t_foreach_class",
+      "header": "74026f1e7f74a3b968b4d2845b106bb6644f664340c0a194eeec14d89bdcb1f0",
+      "status": "observed",
+      "output_match": true,
+      "identified": 1,
+      "notObserved": 0
+    },
+    {
+      "id": "t_foreach_delete",
+      "header": "61cd0ef75245e1c093c745049338af457c49d5c15d69e8957ff41826caf9f8d0",
+      "status": "observed",
+      "output_match": true,
+      "identified": 20,
+      "notObserved": 0
+    }
+  ],
+  "exploratory": {
+    "run": "cs359typed",
+    "frontend": "fb7beb8a67191a54475f3521af9757de3c0ac111",
+    "velosim": "ae1fdd6d8d6fe82edf652325b632766596324e13",
+    "workers": 2,
+    "seconds": 50,
+    "columns": [
+      "id",
+      "driverAccepted",
+      "phaseStatuses"
+    ],
+    "cases": [
+      [
+        "t_cast_types",
+        false,
+        [
+          0,
+          0,
+          1
+        ]
+      ],
+      [
+        "t_class_extends_param",
+        false,
+        [
+          1
+        ]
+      ],
+      [
+        "t_class_param",
+        false,
+        [
+          1
+        ]
+      ],
+      [
+        "t_class_typedef",
+        false,
+        [
+          1
+        ]
+      ],
+      [
+        "t_display_p_elab",
+        false,
+        [
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      [
+        "t_foreach_delete",
+        false,
+        [
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      [
+        "t_func_automatic_clear",
+        false,
+        [
+          1
+        ]
+      ],
+      [
+        "t_param_typedef2",
+        false,
+        [
+          1
+        ]
+      ],
+      [
+        "t_sys_readmem_assoc",
+        false,
+        [
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      [
+        "t_typename_min",
+        false,
+        [
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      [
+        "t_uvm_typeof_type",
+        false,
+        [
+          1
+        ]
+      ]
+    ]
+  },
+  "fileOracleSha256": {
+    "narrow": "b8e43b6c19cdc64d7b66b8e7f8124ab922352fa4717a52c9e6f64cd2ca24d187",
+    "wide": "a93c23d304d6f190e92515f14560c411dd576e403ecb585c47ebbce243f915b1",
+    "overlay": "39d9a40ed190a9fd2e6777a1b9e3c2aab5e487997300529b9adfbdb2cf360198"
+  },
+  "checks": {
+    "unitsPassed": 205,
+    "propertiesPassed": 82,
+    "iterations": 256,
+    "seed": "PCG(1,425001)",
+    "mutationDetected": "een5yOiitwA1 (182,False)",
+    "coverletVfeLineBranch": [
+      56.95,
+      43.28
+    ],
+    "generatorLineBranch": [
+      25.89,
+      15.97
+    ],
+    "shrinkLineBranch": [
+      69.9,
+      49.02
+    ],
+    "overlayLineBranch": [
+      71.95,
+      48.15
+    ],
+    "slangAccepted": 2,
+    "verilatorReference": [
+      "SHRINK_OK",
+      "SPARSE_OVERLAY_OK"
+    ],
+    "asanUbsan": [
+      "SHRINK_OK",
+      "SPARSE_OVERLAY_OK"
+    ],
+    "boundedWrite": "VSIM_UNSUPPORTED:8:30 exit 4, no Vt.h"
+  },
+  "frontend": "d6f933763fea7ebc365b4054711fc57c97d7cc28",
+  "velosim": "2e2ec1613f03aa32f3f4c17aee4441a2a255f1ec",
+  "randomization": {
+    "run": "cs360full",
+    "selected": 165,
+    "driverAccepted": 158,
+    "simulatedAccepted": 154,
+    "recoveredHistoricalFailures": 110,
+    "originalFailures": 117,
+    "failed": 7,
+    "elapsedSeconds": 471,
+    "comparison": "cs359full",
+    "idHashPhaseStatusSha256": "c50ce8ff342f1551e7ad66a1f999b596f6cd9d717f49a18d4d42bf02b67b592c",
+    "acceptedIdsSha256": "8880ea4db59c07de5bb6a9eaea3b7220cc8be0758a2f3e1ef42f1d484f664da5",
+    "deltas": 0,
+    "open": [
+      "t_constraint_global_cls_arr",
+      "t_constraint_operators",
+      "t_randomize_inline_var_ctl_unsup_1",
+      "t_randomize_inline_var_ctl_unsup_2",
+      "t_randomize_method_types_unsup",
+      "t_randomize_null_unsup",
+      "t_randsequence_svtests"
+    ]
+  }
+}

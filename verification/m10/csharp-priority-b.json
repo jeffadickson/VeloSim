@@ -1,0 +1,1380 @@
+{
+  "frontend": "9659191760c5224ca57bb298c00235afdaa513c1",
+  "requirement": "VSIM-M10-QUAL-386",
+  "interval": "VFE-M10-INTERVAL-225",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release (pin502), Linux Clang 19.1.1 Release (build449)",
+  "vfeDllSha256": "9f8feb0ceea68e3dd1a460ed566e91cc0419c2821b8ef2d7dd39207f5c41f670",
+  "vfeCsDllSha256": "81405689312cd18b295e0a320b09d390bd0afab977149e01257cc2030f617111",
+  "readerSha256": "8fd242d37bb876f4342c6719483f89de95f98ff0191913b5a362bfb42860a9cd",
+  "ct449Probes": 311,
+  "ct449DurationSec": 1455.66,
+  "ct449LogSha256": "8dac363487d34315637aefa719cc9ff2a2119e050ffa96ed08838053c74a17dc",
+  "frontendVerification": {
+    "vfeTestsPassed": 332,
+    "vfeTestsFailed": 0,
+    "classConstraintTestsPassed": 200,
+    "classConstraintTestsFailed": 0,
+    "fuzzIter": 256,
+    "newFuzzSeed": "PCG(1,576001)",
+    "coverletMergedVfe": {
+      "linePct": 61.11,
+      "branchPct": 49.82,
+      "methodPct": 72.23
+    },
+    "compiledMutantsKilled": 3,
+    "compiledMutantsTotal": 3
+  },
+  "nativeVerification": {
+    "nonPausedCTestsPassed": 56,
+    "nonPausedCTestsTotal": 56,
+    "fourStateTruthTablePassed": true,
+    "preExistingVfeCppFailures": [
+      "compiler_codegen",
+      "compiler_object_random"
+    ],
+    "fullPackedProbesPassed": 311,
+    "fullPackedProbesTotal": 311,
+    "fullPackedDurationSec": 1455.66,
+    "focusedPackedProbesPassed": 8,
+    "focusedPackedProbesTotal": 8,
+    "focusedProbes": [
+      "alias_live",
+      "priorityb",
+      "badargs",
+      "missingqueue",
+      "baddefault",
+      "forcerelease",
+      "namedfork_sync",
+      "baddisable"
+    ],
+    "asanUbsanVtH": {
+      "status": "clean",
+      "twoState": [
+        {
+          "probe": "alias2",
+          "stdout": "ALIAS_LIVE_OK",
+          "linePct": 70.75,
+          "regionPct": 59.51,
+          "branchPct": 51.37,
+          "functionPct": 56.76
+        },
+        {
+          "probe": "pri2",
+          "stdout": "PRIORITYB_OK",
+          "linePct": 50.61,
+          "regionPct": 35.57,
+          "branchPct": 28.03,
+          "functionPct": 49.06
+        }
+      ],
+      "fourState": [
+        {
+          "probe": "alias4",
+          "stdout": "ALIAS_LIVE_OK",
+          "linePct": 66.23,
+          "regionPct": 69.28,
+          "branchPct": 56.12,
+          "functionPct": 88.46
+        },
+        {
+          "probe": "imply4",
+          "stdout": "IMPLY4_OK",
+          "linePct": 35.45,
+          "regionPct": 37.97,
+          "branchPct": 26.32,
+          "functionPct": 35.29
+        }
+      ]
+    },
+    "asanUbsanReader": {
+      "status": "clean",
+      "twoStateCppCodegen": {
+        "linePct": 33.7,
+        "regionPct": 25.57,
+        "branchPct": 19.58,
+        "functionPct": 51.83
+      },
+      "fourStateInc": {
+        "linePct": 48.88,
+        "regionPct": 44.1,
+        "branchPct": 42.48,
+        "functionPct": 80.0
+      },
+      "combinedLinePct": 11.85,
+      "negativeChecks": [
+        "csharp_badargs.sv (elaboration exit 1)",
+        "4-state csharp_priorityb.sv (reader exit 4: four-state unresolved function new)"
+      ]
+    }
+  },
+  "run": "cs502prib",
+  "selected": 15,
+  "accepted": 12,
+  "failed": 3,
+  "retries": 0,
+  "workers": 2,
+  "summary": "==TESTS DONE, FAILED: Passed 12  Failed 3  Time 0:50",
+  "genuineGainsAndVerifiedRecoveries": [
+    "t_alias_simple (live union-find net alias propagation; cycle-0 false positive closed)",
+    "t_class_name",
+    "t_class_nested_link",
+    "t_for_comma",
+    "t_func_defaults (including line 34 IEEE 1800 11.6.1 ConstEval contextWidth)",
+    "t_func_named",
+    "t_func_return_init",
+    "t_inside_unbounded",
+    "t_inst_sv",
+    "t_unbounded",
+    "t_array_query_with (regression control)",
+    "t_queue_method (regression control)"
+  ],
+  "nonPriorityBFailures": [
+    "t_inside_unbounded_both (unsupported-failure: VSIM-ADAPTER compile argument -Wno-INSIDETRUE)",
+    "t_iff (simulate-failure: event-control iff `@(d iff enable)`, outside expression <->)",
+    "t_math_arith (simulate-failure: two-state mode vs four-state `!1'bx !== 1'bx` check at t_math_arith.v:100)"
+  ],
+  "reachability": {
+    "targetsChecked": 12,
+    "observedTargets": 11,
+    "noStopSiteTargets": 1,
+    "noStopSiteIds": [
+      "t_class_name"
+    ],
+    "notes": "11/11 stop-site targets observed (t_class_name has 0 stop sites; t_inside_unbounded has 16/16 non-null guards hit plus 2 lambda null-enclosing guards; output_match=True across all 11 observed targets).",
+    "details": [
+      {
+        "id": "t_alias_simple",
+        "header": "95d6b5b50b8eeccfe38b2e38fae64b6b753b47912792bea66e5ab8cb5776456d",
+        "guards": [
+          [
+            114,
+            113
+          ],
+          [
+            119,
+            118
+          ],
+          [
+            124,
+            123
+          ],
+          [
+            129,
+            128
+          ],
+          [
+            134,
+            133
+          ],
+          [
+            139,
+            138
+          ]
+        ],
+        "hits": [
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1"
+        ],
+        "output_match": true,
+        "status": "observed"
+      },
+      {
+        "id": "t_class_nested_link",
+        "header": "6b911c56414076b3e10dd8428ac28f17b7fad63e85f39556c89488e40bac3592",
+        "guards": [
+          [
+            12,
+            7
+          ]
+        ],
+        "initial": "4c2504c1ec9f7c0845d0cbcd84b0c9ab40c3e2983ddfbb707160ec0aa6569e41",
+        "sources": [
+          "Vt_class_nested_link___024root__build0__Slow.cpp"
+        ],
+        "hits": [
+          "1"
+        ],
+        "output_match": true,
+        "status": "observed"
+      },
+      {
+        "id": "t_for_comma",
+        "header": "d0e929d3725d77a1db33bbfc791e61837522b8f85542f75ce062f56c5ed3ce1d",
+        "guards": [
+          [
+            21,
+            16
+          ],
+          [
+            50,
+            45
+          ],
+          [
+            80,
+            75
+          ],
+          [
+            109,
+            104
+          ],
+          [
+            139,
+            134
+          ],
+          [
+            170,
+            165
+          ],
+          [
+            200,
+            195
+          ],
+          [
+            230,
+            225
+          ],
+          [
+            261,
+            256
+          ],
+          [
+            291,
+            286
+          ],
+          [
+            321,
+            316
+          ],
+          [
+            352,
+            347
+          ],
+          [
+            382,
+            377
+          ],
+          [
+            412,
+            407
+          ],
+          [
+            443,
+            438
+          ],
+          [
+            474,
+            469
+          ],
+          [
+            505,
+            500
+          ],
+          [
+            537,
+            532
+          ],
+          [
+            569,
+            564
+          ]
+        ],
+        "initial": "940ff0141405ddcc494f66d9a1dbbc6cbeb2c0cf1604bf4e261e93510981915a",
+        "sources": [
+          "Vt_for_comma___024root__build0__Slow.cpp",
+          "Vt_for_comma___024root__build0__Slow.cpp",
+          "Vt_for_comma___024root__build0__Slow.cpp",
+          "Vt_for_comma___024root__build0__Slow.cpp",
+          "Vt_for_comma___024root__build0__Slow.cpp",
+          "Vt_for_comma___024root__build0__Slow.cpp",
+          "Vt_for_comma___024root__build0__Slow.cpp",
+          "Vt_for_comma___024root__build0__Slow.cpp",
+          "Vt_for_comma___024root__build0__Slow.cpp",
+          "Vt_for_comma___024root__build0__Slow.cpp",
+          "Vt_for_comma___024root__build0__Slow.cpp",
+          "Vt_for_comma___024root__build0__Slow.cpp",
+          "Vt_for_comma___024root__build0__Slow.cpp",
+          "Vt_for_comma___024root__build0__Slow.cpp",
+          "Vt_for_comma___024root__build0__Slow.cpp",
+          "Vt_for_comma___024root__build0__Slow.cpp",
+          "Vt_for_comma___024root__build0__Slow.cpp",
+          "Vt_for_comma___024root__build0__Slow.cpp",
+          "Vt_for_comma___024root__build0__Slow.cpp"
+        ],
+        "hits": [
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1"
+        ],
+        "output_match": true,
+        "status": "observed"
+      },
+      {
+        "id": "t_class_name",
+        "header": "aa80901431038b4794084fb415d79390cc3fa68da71d438413f25fe529b28bfb",
+        "guards": [],
+        "initial": "cf07e51cc6412b8c0b9fc8312ff123f0b898a8ff8f0fcd689140003a270115eb",
+        "sources": [],
+        "status": "no-stop-sites"
+      },
+      {
+        "id": "t_inst_sv",
+        "header": "2747ba47bfc431720834c12c8e09e7a914f06d9c3a8ae13440e05a65a6996d27",
+        "guards": [
+          [
+            127,
+            126
+          ],
+          [
+            132,
+            131
+          ],
+          [
+            137,
+            136
+          ],
+          [
+            142,
+            141
+          ],
+          [
+            157,
+            156
+          ],
+          [
+            162,
+            161
+          ]
+        ],
+        "initial": "a20420478dc2b26f215bfcc1709e43139071473a403d21927f708d5866cb35aa",
+        "sources": [
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h"
+        ],
+        "hits": [
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1"
+        ],
+        "output_match": true,
+        "status": "observed"
+      },
+      {
+        "id": "t_inside_unbounded",
+        "header": "5a74afb15e7c3084cb67ccb920f4f4ace55731dab4afa1d6691b18b2e9b7dd24",
+        "guards": [
+          [
+            5,
+            4
+          ],
+          [
+            11,
+            10
+          ],
+          [
+            17,
+            16
+          ],
+          [
+            23,
+            22
+          ],
+          [
+            29,
+            28
+          ],
+          [
+            35,
+            34
+          ],
+          [
+            41,
+            40
+          ],
+          [
+            47,
+            46
+          ],
+          [
+            53,
+            52
+          ],
+          [
+            59,
+            58
+          ],
+          [
+            65,
+            64
+          ],
+          [
+            70,
+            69
+          ],
+          [
+            75,
+            74
+          ],
+          [
+            80,
+            79
+          ],
+          [
+            89,
+            null
+          ],
+          [
+            94,
+            93
+          ],
+          [
+            103,
+            null
+          ],
+          [
+            108,
+            107
+          ]
+        ],
+        "initial": "071455be1a503d75639732ebcab6a994460aff3c1f57494628b92cf0deca6de5",
+        "sources": [
+          "Vt_inside_unbounded___024root__build0__Slow.cpp",
+          "Vt_inside_unbounded___024root__build0__Slow.cpp",
+          "Vt_inside_unbounded___024root__build0__Slow.cpp",
+          "Vt_inside_unbounded___024root__build0__Slow.cpp",
+          "Vt_inside_unbounded___024root__build0__Slow.cpp",
+          "Vt_inside_unbounded___024root__build0__Slow.cpp",
+          "Vt_inside_unbounded___024root__build0__Slow.cpp",
+          "Vt_inside_unbounded___024root__build0__Slow.cpp",
+          "Vt_inside_unbounded___024root__build0__Slow.cpp",
+          "Vt_inside_unbounded___024root__build0__Slow.cpp",
+          "Vt_inside_unbounded___024root__build0__Slow.cpp",
+          "Vt_inside_unbounded___024root__build0__Slow.cpp",
+          "Vt_inside_unbounded___024root__build0__Slow.cpp",
+          "Vt_inside_unbounded___024root__build0__Slow.cpp",
+          "Vt_inside_unbounded___024root__build0__Slow.cpp",
+          "Vt_inside_unbounded___024root__build0__Slow.cpp",
+          "Vt_inside_unbounded___024root__build0__Slow.cpp",
+          "Vt_inside_unbounded___024root__build0__Slow.cpp"
+        ],
+        "hits": [
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          null,
+          "1",
+          null,
+          "1"
+        ],
+        "output_match": true,
+        "status": "observed"
+      },
+      {
+        "id": "t_unbounded",
+        "header": "995c3227bb5bb8adeae1d4ec9b90e32367ce3ee60b3baa408930c720d95dbe0e",
+        "guards": [
+          [
+            4,
+            3
+          ],
+          [
+            9,
+            8
+          ],
+          [
+            14,
+            13
+          ],
+          [
+            19,
+            18
+          ],
+          [
+            24,
+            23
+          ],
+          [
+            29,
+            28
+          ]
+        ],
+        "initial": "a178fc676e6e51529fc16b7d3deb3dc84069203467930808956b73aff101fb8a",
+        "sources": [
+          "Vt_unbounded___024root__build0__Slow.cpp",
+          "Vt_unbounded___024root__build0__Slow.cpp",
+          "Vt_unbounded___024root__build0__Slow.cpp",
+          "Vt_unbounded___024root__build0__Slow.cpp",
+          "Vt_unbounded___024root__build0__Slow.cpp",
+          "Vt_unbounded___024root__build0__Slow.cpp"
+        ],
+        "hits": [
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1"
+        ],
+        "output_match": true,
+        "status": "observed"
+      },
+      {
+        "id": "t_func_named",
+        "header": "ca23743e2a7135ac0f1d47e7378aa30165a031a63f33a65376253bdfbda27df1",
+        "guards": [
+          [
+            9,
+            4
+          ],
+          [
+            21,
+            16
+          ],
+          [
+            33,
+            28
+          ],
+          [
+            45,
+            40
+          ],
+          [
+            57,
+            52
+          ],
+          [
+            69,
+            64
+          ],
+          [
+            81,
+            76
+          ],
+          [
+            93,
+            88
+          ]
+        ],
+        "initial": "eb0f676af421fd82ca2cba0e6537a3bc981ff2fc0d19a6c3df0c342770da05d0",
+        "sources": [
+          "Vt_func_named___024root__build0__Slow.cpp",
+          "Vt_func_named___024root__build0__Slow.cpp",
+          "Vt_func_named___024root__build0__Slow.cpp",
+          "Vt_func_named___024root__build0__Slow.cpp",
+          "Vt_func_named___024root__build0__Slow.cpp",
+          "Vt_func_named___024root__build0__Slow.cpp",
+          "Vt_func_named___024root__build0__Slow.cpp",
+          "Vt_func_named___024root__build0__Slow.cpp"
+        ],
+        "hits": [
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1"
+        ],
+        "output_match": true,
+        "status": "observed"
+      },
+      {
+        "id": "t_func_defaults",
+        "header": "ac84525985635d6d80a362bb5e173f76091a6b63ae278a670ab49e058020d721",
+        "guards": [
+          [
+            5,
+            4
+          ],
+          [
+            10,
+            9
+          ],
+          [
+            15,
+            14
+          ],
+          [
+            21,
+            20
+          ]
+        ],
+        "initial": "05b2652cf6153c63a09530aff937811d94df89bcfdcdc3fe6f6aec1229886abc",
+        "sources": [
+          "Vt_func_defaults___024root__build0__Slow.cpp",
+          "Vt_func_defaults___024root__build0__Slow.cpp",
+          "Vt_func_defaults___024root__build0__Slow.cpp",
+          "Vt_func_defaults___024root__build0__Slow.cpp"
+        ],
+        "hits": [
+          "1",
+          "1",
+          "1",
+          "1"
+        ],
+        "output_match": true,
+        "status": "observed"
+      },
+      {
+        "id": "t_func_return_init",
+        "header": "7a76aca0b89d9a0023cf728eb829a96bec94b751f0e4da7bb3fed70a9a4f7332",
+        "guards": [
+          [
+            26,
+            21
+          ],
+          [
+            38,
+            33
+          ],
+          [
+            65,
+            60
+          ],
+          [
+            77,
+            72
+          ]
+        ],
+        "initial": "7c240bdf10454afd16183a7ba4be34aa26883034b6a6520cb9ee062caaf0767f",
+        "sources": [
+          "Vt_func_return_init___024root__build0__Slow.cpp",
+          "Vt_func_return_init___024root__build0__Slow.cpp",
+          "Vt_func_return_init___024root__build0__Slow.cpp",
+          "Vt_func_return_init___024root__build0__Slow.cpp"
+        ],
+        "hits": [
+          "1",
+          "1",
+          "1",
+          "1"
+        ],
+        "output_match": true,
+        "status": "observed"
+      },
+      {
+        "id": "t_array_query_with",
+        "header": "0a39dac622093244ea761555598f956f25a79158bccaca7513e0870808f64dec",
+        "guards": [
+          [
+            4,
+            3
+          ],
+          [
+            9,
+            8
+          ],
+          [
+            14,
+            13
+          ],
+          [
+            19,
+            18
+          ],
+          [
+            24,
+            23
+          ],
+          [
+            29,
+            28
+          ]
+        ],
+        "initial": "701e18e027d6058953443c8f0137d7ed204add66c46e1be5155ad37ba2226eb6",
+        "sources": [
+          "Vt_array_query_with___024root__build0__Slow.cpp",
+          "Vt_array_query_with___024root__build0__Slow.cpp",
+          "Vt_array_query_with___024root__build0__Slow.cpp",
+          "Vt_array_query_with___024root__build0__Slow.cpp",
+          "Vt_array_query_with___024root__build0__Slow.cpp",
+          "Vt_array_query_with___024root__build0__Slow.cpp"
+        ],
+        "hits": [
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1"
+        ],
+        "output_match": true,
+        "status": "observed"
+      },
+      {
+        "id": "t_queue_method",
+        "header": "013c5ab8561179cdf0b87fbe16f8a69233c06eda4c4b0521ead93f4af7869129",
+        "guards": [
+          [
+            31,
+            26
+          ],
+          [
+            47,
+            42
+          ],
+          [
+            63,
+            58
+          ],
+          [
+            79,
+            74
+          ],
+          [
+            95,
+            90
+          ],
+          [
+            111,
+            106
+          ],
+          [
+            127,
+            122
+          ],
+          [
+            143,
+            138
+          ],
+          [
+            166,
+            161
+          ],
+          [
+            180,
+            175
+          ],
+          [
+            193,
+            188
+          ],
+          [
+            206,
+            201
+          ],
+          [
+            220,
+            215
+          ],
+          [
+            235,
+            230
+          ],
+          [
+            249,
+            244
+          ],
+          [
+            263,
+            258
+          ],
+          [
+            276,
+            271
+          ],
+          [
+            289,
+            284
+          ],
+          [
+            305,
+            300
+          ],
+          [
+            321,
+            316
+          ],
+          [
+            335,
+            330
+          ],
+          [
+            351,
+            346
+          ],
+          [
+            365,
+            360
+          ],
+          [
+            380,
+            375
+          ],
+          [
+            396,
+            391
+          ],
+          [
+            412,
+            407
+          ],
+          [
+            426,
+            421
+          ],
+          [
+            439,
+            434
+          ],
+          [
+            454,
+            449
+          ],
+          [
+            468,
+            463
+          ],
+          [
+            481,
+            476
+          ],
+          [
+            494,
+            489
+          ],
+          [
+            507,
+            502
+          ],
+          [
+            524,
+            519
+          ],
+          [
+            540,
+            535
+          ],
+          [
+            556,
+            551
+          ],
+          [
+            574,
+            569
+          ],
+          [
+            589,
+            584
+          ],
+          [
+            602,
+            597
+          ],
+          [
+            615,
+            610
+          ],
+          [
+            630,
+            625
+          ],
+          [
+            646,
+            641
+          ],
+          [
+            662,
+            657
+          ],
+          [
+            678,
+            673
+          ],
+          [
+            694,
+            689
+          ],
+          [
+            710,
+            705
+          ],
+          [
+            726,
+            721
+          ],
+          [
+            742,
+            737
+          ],
+          [
+            756,
+            751
+          ],
+          [
+            769,
+            764
+          ],
+          [
+            782,
+            777
+          ],
+          [
+            795,
+            790
+          ],
+          [
+            808,
+            803
+          ],
+          [
+            821,
+            816
+          ],
+          [
+            834,
+            829
+          ],
+          [
+            847,
+            842
+          ],
+          [
+            860,
+            855
+          ],
+          [
+            873,
+            868
+          ],
+          [
+            886,
+            881
+          ],
+          [
+            903,
+            898
+          ],
+          [
+            916,
+            911
+          ],
+          [
+            929,
+            924
+          ],
+          [
+            942,
+            937
+          ],
+          [
+            955,
+            950
+          ],
+          [
+            968,
+            963
+          ],
+          [
+            981,
+            976
+          ],
+          [
+            994,
+            989
+          ],
+          [
+            1007,
+            1002
+          ],
+          [
+            1020,
+            1015
+          ],
+          [
+            1033,
+            1028
+          ],
+          [
+            1046,
+            1041
+          ],
+          [
+            1066,
+            1061
+          ],
+          [
+            1078,
+            1073
+          ],
+          [
+            1097,
+            1092
+          ],
+          [
+            1110,
+            1105
+          ],
+          [
+            1123,
+            1118
+          ],
+          [
+            1136,
+            1131
+          ],
+          [
+            1149,
+            1144
+          ],
+          [
+            1162,
+            1157
+          ],
+          [
+            1184,
+            1179
+          ],
+          [
+            1200,
+            1195
+          ],
+          [
+            1215,
+            1210
+          ]
+        ],
+        "initial": "4ef45c69a595063e49c5a3dcedc684bade2e86043e79d0ff37fc3cb5896aa6bb",
+        "sources": [
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp",
+          "Vt_queue_method___024root__build0__Slow.cpp"
+        ],
+        "hits": [
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1"
+        ],
+        "output_match": true,
+        "status": "observed"
+      }
+    ]
+  },
+  "columns": [
+    "driver",
+    "driver_sha256",
+    "kind",
+    "phaseStatuses",
+    "seconds",
+    "qualified"
+  ],
+  "cases": [
+    [
+      "t_alias_simple",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "driver-ok-other",
+      null,
+      4.867,
+      false
+    ],
+    [
+      "t_array_query_with",
+      "d46c4cb56385f74ef36b9b94e78ace97942996447d9517b47a862a01466ca259",
+      "driver-ok-other",
+      null,
+      5.838,
+      false
+    ],
+    [
+      "t_class_name",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "driver-ok-other",
+      null,
+      7.375,
+      false
+    ],
+    [
+      "t_class_nested_link",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "driver-ok-other",
+      null,
+      5.103,
+      false
+    ],
+    [
+      "t_for_comma",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "driver-ok-other",
+      null,
+      4.957,
+      false
+    ],
+    [
+      "t_func_defaults",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "driver-ok-other",
+      null,
+      4.828,
+      false
+    ],
+    [
+      "t_func_named",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "driver-ok-other",
+      null,
+      4.741,
+      false
+    ],
+    [
+      "t_func_return_init",
+      "52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429",
+      "driver-ok-other",
+      null,
+      5.466,
+      false
+    ],
+    [
+      "t_iff",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      null,
+      5.225,
+      false
+    ],
+    [
+      "t_inside_unbounded",
+      "1d3022c2851d0e89d95f3b40e41f74d5222985ac7d255a91a9ff90b480cf2785",
+      "driver-ok-other",
+      null,
+      4.783,
+      false
+    ],
+    [
+      "t_inside_unbounded_both",
+      "10244cdfeb592a697172eac095fe28f4a395d586763324e315bde5cd7fbcd3bc",
+      "unsupported-failure",
+      null,
+      0.002,
+      false
+    ],
+    [
+      "t_inst_sv",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "driver-ok-other",
+      null,
+      5.03,
+      false
+    ],
+    [
+      "t_math_arith",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      null,
+      5.037,
+      false
+    ],
+    [
+      "t_queue_method",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "driver-ok-other",
+      null,
+      19.158,
+      false
+    ],
+    [
+      "t_unbounded",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "driver-ok-other",
+      null,
+      4.694,
+      false
+    ]
+  ]
+}

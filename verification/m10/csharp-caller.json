@@ -1,0 +1,144 @@
+{
+  "requirement": "VSIM-M10-QUAL-169",
+  "frontendRequirement": "VFE-M10-INTERVAL-018",
+  "velosim": "d236eb2673b2877d13fa97728e461bff1def623b",
+  "frontend": "39bd23ea735a6ef7685540dff6e423fe1c9e56ca",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "baseline": "csharp-packed.json",
+  "dateUtc": "2026-12-15",
+  "gate": {
+    "eligible": 2238,
+    "csharpDriverRuns": 0,
+    "driverUnverified": 2238,
+    "cleanDriverPasses": null,
+    "semanticFailures": null,
+    "regressions": null,
+    "infrastructureFailures": null,
+    "flaky": null
+  },
+  "mode": "Single-thread two-state compatibility. Four-state unmeasured.",
+  "build": {
+    "dotnetSdk": "11.0.101",
+    "managed": "Windows net11.0 Release Vfe.Cli",
+    "vfeAssemblySha256": "574d755eef7b0ffd4ac17857153aad7e0d3a7aa9e26ef8d9340f19591d8a3791",
+    "native": "Ubuntu 24.04 WSL Clang 19 CMake Ninja Release -O3 -DNDEBUG -std=c++26 -march=native",
+    "readerSha256": "f0e1c3a8b6e43ad878927b42dc54a710af4d5e19df8c9aef70be30799645126d",
+    "mode": "two-state, one thread, Verilator compatibility",
+    "models": "clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread",
+    "reach": "clang++-19 -std=c++20 -O1 -fprofile-instr-generate -fcoverage-mapping -pthread. Compare output bytes, count nearest preceding if lines for generated Verilog $stop sites. See docs/m10-qualification.md.",
+    "provenance": "Incremental CMake rebuild of the QUAL-168 graph consumer with updated shared generator. Per-path model header hashes. Reproduction in docs/m10-qualification.md QUAL-168 and QUAL-169."
+  },
+  "tests": {
+    "releaseCSharp": {
+      "passed": 114,
+      "failed": 0
+    },
+    "csCheck": {
+      "passed": 2,
+      "samplesEach": 256,
+      "pcgStream": 1,
+      "seeds": [
+        266005,
+        268001
+      ],
+      "workers": 1
+    },
+    "compiler_csharp_packed": {
+      "passed": 1,
+      "failed": 0,
+      "seconds": 24,
+      "filtered": 0,
+      "caller": 0,
+      "stop": 1,
+      "quiescent": 3
+    },
+    "strictdoc": "0.33.1 exports passed",
+    "caller": {
+      "source": "tests/native/csharp_caller.sv",
+      "baselineWriterExit": 1,
+      "baselineReaderWithUpdatedGraphExit": 4,
+      "output": "CALLER_OK",
+      "headerSha256": "906e7fd259610fb1596f1882491a45a41db1ede4f7e880f4c4cd6428c20df78b",
+      "visits": [
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        1,
+        1
+      ],
+      "slang": "12.2.0+1130e4d42 zero warnings or errors, no simulation"
+    },
+    "mutation": {
+      "removeFirstLocalQualifier": "detected at line 23 via Verilog $stop",
+      "staticMethod": "writer exit 1 with VFE_UNSUPPORTED_INLINE_CONSTRAINT, previous static graph rejected by reader with RAND_CAPTURE_INPUT exit 4",
+      "strykerScore": null
+    }
+  },
+  "coveragePercent": {
+    "Vfe": {
+      "line": 50.47,
+      "branch": 33.94
+    },
+    "classImpl": {
+      "line": 73.61,
+      "branch": 57.97
+    },
+    "expressionImpl": {
+      "line": 80.65,
+      "branch": 66.19
+    },
+    "cpp_codegen_random_inc": {
+      "line": 70.49,
+      "branch": 49.7
+    },
+    "scope": "Coverlet 10.1.0 Vfe.Tests excluding CsCheck. LLVM 19 instrumented shared generator on nine previous inputs plus caller and mutation probes. Host and adapter not instrumented."
+  },
+  "cohort": {
+    "ids": 18,
+    "uniqueSources": 16,
+    "elaborationRejected": 7,
+    "unchangedAcceptedGraphs": 11,
+    "unchangedDistinctHeaders": 9,
+    "reexecutedOriginalDrivers": 0,
+    "variantsUnverified": 2,
+    "observations": [
+      {
+        "id": "t_randomize_method_with_scoping",
+        "resolved": [
+          62
+        ],
+        "remaining": [
+          69,
+          70,
+          71,
+          72,
+          76,
+          80,
+          90,
+          92,
+          94,
+          96,
+          98,
+          100,
+          102
+        ]
+      },
+      {
+        "id": "t_randomize_method_with",
+        "resolved": [
+          58
+        ],
+        "remaining": [
+          42,
+          52,
+          150,
+          152
+        ]
+      }
+    ]
+  },
+  "next": "Typed nested member paths at t_randomize_method_with_scoping line 69. Preserve all predicates and reject unsupported operations."
+}

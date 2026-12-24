@@ -1,0 +1,10 @@
+{
+  "stryker-config": {
+    "project": "Qualification.csproj",
+    "mutate": ["**/Checker.cs"],
+    "concurrency": 1,
+    "reporters": ["json", "cleartext"],
+    "additional-timeout": 10000,
+    "thresholds": {"high": 100, "low": 90, "break": 0}
+  }
+}

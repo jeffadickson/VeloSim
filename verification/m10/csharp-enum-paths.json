@@ -1,0 +1,287 @@
+{
+  "frontend": "4a14c8e9ef6f633525e1b34d837fd2e8b12c5fbc",
+  "requirement": "VSIM-M10-QUAL-308",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize",
+  "readerSha256": "21e48fe8069d3ccc9e9dc9849190dea2cbdbd998093c06fd74cb794f601a44e6",
+  "eligible": 2238,
+  "run": "cs419paths",
+  "selected": 13,
+  "accepted": 11,
+  "failed": 2,
+  "acceptedSimulations": 11,
+  "qualified": 0,
+  "retries": 0,
+  "workers": 3,
+  "summary": "==TESTS DONE, FAILED: Passed 11  Failed 2  Time 0:27",
+  "columns": [
+    "driver",
+    "driver_sha256",
+    "phaseStatuses",
+    "seconds",
+    "driverAccepted"
+  ],
+  "cases": [
+    [
+      "t_assoc_enum",
+      "b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      6.028,
+      true
+    ],
+    [
+      "t_class_enum",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        1
+      ],
+      7.406,
+      false
+    ],
+    [
+      "t_class_param_enum",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      5.816,
+      true
+    ],
+    [
+      "t_class_param_extends2",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      5.771,
+      true
+    ],
+    [
+      "t_class_param_func_return",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      5.688,
+      true
+    ],
+    [
+      "t_class_param_rewrite",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      4.783,
+      true
+    ],
+    [
+      "t_enum_base",
+      "b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      5.139,
+      true
+    ],
+    [
+      "t_enum_const_methods",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      4.788,
+      true
+    ],
+    [
+      "t_enum_func",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      4.781,
+      true
+    ],
+    [
+      "t_enum_name3",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      5.055,
+      true
+    ],
+    [
+      "t_enum_param_class",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      5.633,
+      true
+    ],
+    [
+      "t_enum_param_class2",
+      "b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      5.229,
+      true
+    ],
+    [
+      "t_enum_type_methods",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        1
+      ],
+      7.817,
+      false
+    ]
+  ],
+  "replayColumns": [
+    "driver",
+    "status",
+    "output_match",
+    "identified",
+    "not_observed",
+    "header_sha256"
+  ],
+  "replays": [
+    [
+      "t_class_param_rewrite",
+      "observed",
+      true,
+      3,
+      1,
+      "3948baf47126c0b9f4a5a9fd7a8a579ae6a921e5b72f4aee50b1f232a739c558"
+    ],
+    [
+      "t_enum_const_methods",
+      "observed",
+      true,
+      4,
+      0,
+      "b85b3c9ca00d2fdf687aab23262e9ef76bc62119d4e983af6ba0b862088faa71"
+    ],
+    [
+      "t_enum_param_class",
+      "observed",
+      true,
+      1,
+      0,
+      "512a0ee4e084707597b2c830f3c08ec01fc55e68a8f21e2d46843290454d88b9"
+    ],
+    [
+      "t_class_param_enum",
+      "observed",
+      true,
+      2,
+      0,
+      "8f8fcc6037c5d36ae4eae35b22cd2c7632448c371248acb487a79cad0cc69b51"
+    ],
+    [
+      "t_enum_param_class2",
+      "observed",
+      true,
+      2,
+      0,
+      "60240ff186381fed61d0017618ca0227bb5da9f6ad5d220c0815b7b0caf19582"
+    ],
+    [
+      "t_enum_name3",
+      "no-stop-sites",
+      null,
+      0,
+      0,
+      "8522303449204d8b71157bc4c133c17d2bcc2221590ad44e63b1d074f8dd8f42"
+    ],
+    [
+      "t_assoc_enum",
+      "observed",
+      true,
+      2,
+      0,
+      "01c5f81a99b6bd12e0253adb04465c6873d735cf3742c1937c6634919944ce5f"
+    ],
+    [
+      "t_class_param_func_return",
+      "observed",
+      true,
+      4,
+      0,
+      "6de97718b10ae52b9a610e98bbafc39f057f2c03f98b67c7a69fd6eaad8f188d"
+    ],
+    [
+      "t_class_param_extends2",
+      "observed",
+      true,
+      2,
+      0,
+      "88b35dc0af0f79c2c40d1c9aca413dfa6c702788d06f5c3256fb8023d4f0d462"
+    ],
+    [
+      "t_enum_base",
+      "no-stop-sites",
+      null,
+      0,
+      0,
+      "d61cc8567ac100fb98860b99471e4e2c3d3f98ae48831cb5b21ff62b3b519178"
+    ],
+    [
+      "t_enum_func",
+      "observed",
+      true,
+      4,
+      0,
+      "4325ddd62f9036608690edb66220be8b473d8043a336add6047429de5f63f069"
+    ]
+  ],
+  "identified": 24,
+  "notObserved": 1,
+  "generatedCoveragePercent": {
+    "line": 55.65,
+    "branch": 45.74
+  },
+  "before": "b5a032d1c01fb365219a21bc2f399933e01b1288"
+}

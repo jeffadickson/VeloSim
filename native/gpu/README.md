@@ -34,7 +34,8 @@ cmake --build build-gpu --target velosim-gpu-emit velosim_gpu_tests
 ctest --test-dir build-gpu -R gpu_batch --output-on-failure
 ```
 
-With native `wgpu-native` GPU execution enabled (Vulkan / DX12 / Metal):
+With native `wgpu-native` GPU execution enabled (Vulkan / DX12 / Metal). This needs the
+v22 C API (tested with v22.1.0.5); later releases changed `webgpu.h` incompatibly:
 
 ```sh
 cmake -S . -B build-gpu -G Ninja \
@@ -50,7 +51,12 @@ cmake --build build-gpu --target velosim-gpu-emit velosim_gpu_tests
 - **Batch throughput target:** Designed for multi-instance / multi-stimulus workloads
   (fuzzing, seeded regressions, fault injection), not single-instance latency.
 - **Current GPU subset v0:** Unsigned 1..64-bit signals (1–2 `u32` limbs), 2-state and
-  4-state (`aval`/`bval`), synchronous `body`, continuous assigns, direct signal targets.
-  Memories, signed arithmetic, dynamic containers, and DPI-C are explicitly rejected.
-- **Oracle parity:** Every batch mode is checked bit-for-bit against the independent
-  scalar oracle (`eval_scalar_cycles`).
+  4-state (`aval`/`bval`), `initialization`, one-clock synchronous `body`, continuous assigns,
+  direct signal targets. Operator names and meanings are those of `velosim.rtl.v1`.
+- **Rejected with an error:** memories, `combinational` blocks, signed arithmetic, multiply and
+  divide, `case`, event processes, reading the clock as data, dynamic containers and DPI-C.
+- **Batch size:** one run is limited to the default WebGPU limits, 128 MiB of state and
+  65535 workgroups.
+- **Oracle parity:** `gpu_batch` checks every operator against VeloSim's structural runtime
+  (`native/rtl/runtime.h`), and checks the scalar oracle, the SoA engine and, when built with
+  `wgpu-native` on a machine with an adapter, the GPU against each other bit for bit.

@@ -1,0 +1,275 @@
+{
+  "frontend": "471e0436ebaeae56668c046e70bee380b6f8394a",
+  "requirement": "VSIM-M10-QUAL-297",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize",
+  "readerSha256": "e0159e10db231ce53a8443654c657da74c259c5f5c00958a876f39bd7f21ee53",
+  "eligible": 2238,
+  "run": "cs407classtypes",
+  "selected": 16,
+  "accepted": 8,
+  "failed": 8,
+  "acceptedSimulations": 8,
+  "qualified": 0,
+  "retries": 0,
+  "workers": 3,
+  "summary": "==TESTS DONE, FAILED: Passed 8  Failed 8  Time 0:38",
+  "columns": [
+    "driver",
+    "driver_sha256",
+    "phaseStatuses",
+    "seconds",
+    "driverAccepted"
+  ],
+  "cases": [
+    [
+      "t_class_param_noinit",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        1
+      ],
+      1.025,
+      false
+    ],
+    [
+      "t_class_param_type",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        1
+      ],
+      1.904,
+      false
+    ],
+    [
+      "t_class_param_typedef",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        1
+      ],
+      1.155,
+      false
+    ],
+    [
+      "t_class_param_typedef5",
+      "4de08cc4637e6265f40772e0c5927aa1253920d23c5cb3388692fdc6761b756e",
+      [
+        1
+      ],
+      1.374,
+      false
+    ],
+    [
+      "t_class_param_typedef6",
+      "4de08cc4637e6265f40772e0c5927aa1253920d23c5cb3388692fdc6761b756e",
+      [
+        1
+      ],
+      1.806,
+      false
+    ],
+    [
+      "t_class_typedef",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        1
+      ],
+      1.776,
+      false
+    ],
+    [
+      "t_iface_param_class_typedef",
+      "214d8e5b3952712e213fd38fcbcd8a553da8f915704054554acc940f207786e2",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      14.042,
+      true
+    ],
+    [
+      "t_mod_param_class_typedef1",
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      8.786,
+      true
+    ],
+    [
+      "t_mod_param_class_typedef2",
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      8.791,
+      true
+    ],
+    [
+      "t_mod_param_class_typedef3",
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      9.054,
+      true
+    ],
+    [
+      "t_mod_param_class_typedef4",
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      11.327,
+      true
+    ],
+    [
+      "t_mod_param_class_typedef5",
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      12.805,
+      true
+    ],
+    [
+      "t_mod_param_class_typedef6",
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      13.086,
+      true
+    ],
+    [
+      "t_mod_param_class_typedef7",
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      [
+        1
+      ],
+      1.249,
+      false
+    ],
+    [
+      "t_param_pattern3",
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      [
+        1
+      ],
+      1.25,
+      false
+    ],
+    [
+      "t_struct_with_param_class",
+      "2cdb48476188962fbf550d8a6e3631b435b0cd4f9ef3a103075a44bc14e8bc4a",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      15.219,
+      true
+    ]
+  ],
+  "replayColumns": [
+    "driver",
+    "status",
+    "output_match",
+    "identified",
+    "not_observed",
+    "header_sha256"
+  ],
+  "replays": [
+    [
+      "t_mod_param_class_typedef2",
+      "observed",
+      true,
+      3,
+      0,
+      "f9fd2ada9920aa5c26f57260e18f4d9f36d10c17eb53603ded3544721f924014"
+    ],
+    [
+      "t_mod_param_class_typedef1",
+      "observed",
+      true,
+      2,
+      0,
+      "8718ebb0c6686d3eb1fa14432e1e59bf4aa288329fe8b0604d024a63b15ac394"
+    ],
+    [
+      "t_mod_param_class_typedef3",
+      "observed",
+      true,
+      1,
+      0,
+      "bea2895483437ea6894eba216fabf5fd56f73e099b69cf3e9d061b6a9b71d9c4"
+    ],
+    [
+      "t_mod_param_class_typedef4",
+      "observed",
+      true,
+      4,
+      0,
+      "c5a649d5e37b328e92613ca5aa828c1df06af18b96ae1e717ed729c3a36580aa"
+    ],
+    [
+      "t_mod_param_class_typedef5",
+      "observed",
+      true,
+      1,
+      0,
+      "1e41dccc59bbf958815bd9f28c047f6f5b3dd0ea1a3d14d43beff02539e89969"
+    ],
+    [
+      "t_mod_param_class_typedef6",
+      "observed",
+      true,
+      1,
+      0,
+      "695349b74b1a84ae5bca2ed0c01ba3bd88517e056c7efc8d9133f9567483174d"
+    ],
+    [
+      "t_iface_param_class_typedef",
+      "observed",
+      true,
+      2,
+      0,
+      "5fc03d0b6259377cb9b270f468785446a96465152b76beb85c3c65eccdb1863f"
+    ],
+    [
+      "t_struct_with_param_class",
+      "observed",
+      true,
+      8,
+      0,
+      "ad94a82c006243e483373e56c294121be7025a16ad5c438657d033b5dfa2982c"
+    ]
+  ],
+  "identified": 22,
+  "notObserved": 0,
+  "velosimReader": "e3e8cd10ccd60c87cb690b568f8c7036a3955137",
+  "generatedCoveragePercent": {
+    "line": 56.11,
+    "branch": 50
+  }
+}

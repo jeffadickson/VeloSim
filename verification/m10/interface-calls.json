@@ -1,0 +1,234 @@
+{
+  "requirement": "VSIM-M10-QUAL-086",
+  "frontend": "050844fb88e100783cb9777bf6e18b08c79eace9",
+  "frontendBefore": "b8c0a0ac691bccb956bc2f54d84580fce17df37a",
+  "velosimBase": "cf0c3178bc202c4f86ef2bbe51881d72730e9287",
+  "compilerSource": "0a04d93cae63dacc2c03de9855e1746aecedae6a",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "adapter": "78eda4eaf3211b8d2e036f8659e3d35d4494c44a",
+  "compilerSha256": "fff2be5f261651a334f86232c7e78a06151ed27309e73fb570fa04e7d93a09a7",
+  "elaboratorSha256": "544b685cda420849724836e6f5c4e255c6b5503dd2566f666d26bff3c7aa8d35",
+  "environment": "Ubuntu 24.04 WSL, clang 19.1.1 -O3 -DNDEBUG -std=c++26 -march=native, two-state compatibility",
+  "before": "VSIM_UNSUPPORTED unresolved put/get calls on lines 10 and 11",
+  "after": "readback 12 25",
+  "reference": "Verilator 5.050 readback 12 25",
+  "visibilityMatrix": {
+    "accepted": 18,
+    "rejected": 14,
+    "unexpected": 0
+  },
+  "mutation": "Redirect second get to first instance, $stop at line 23 exit 1",
+  "frontendTests": 138,
+  "coverage": {
+    "scope": "elaborator.cpp, LLVM 19 -O0 frontend tests only",
+    "lines": [
+      9570,
+      13087
+    ],
+    "branches": [
+      5478,
+      10280
+    ]
+  },
+  "focused": {
+    "idsAndHashesChecked": 100,
+    "sourceDiff": false,
+    "baselineFramework": 49,
+    "framework": 53,
+    "simulatedSuccess": 52,
+    "noSimulation": 1,
+    "generateFailure": 28,
+    "simulateFailure": 11,
+    "unsupported": 8,
+    "losses": [],
+    "gainedReachedAndKilledDroppedCall": [
+      "t_interface_generic_task",
+      "t_interface_generic_modport_task"
+    ],
+    "gainedMissedDelayedCheckWithheld": [
+      "t_interface_generic_function",
+      "t_interface_generic_modport_function"
+    ]
+  },
+  "open": "Also withhold ten missed checks in generic-interfaces.json. No full gate credit inferred. No new random fuzzing, four-state, Windows or C#/Rust parity results. Issue jeffadickson/velosim-frontend#18.",
+  "nextDefect": {
+    "case": "t_interface_generic_submod_param",
+    "generatedOverrideValues": [
+      35,
+      3,
+      0,
+      0,
+      32,
+      32,
+      0
+    ],
+    "expected": [
+      35,
+      3,
+      32,
+      35,
+      32,
+      32,
+      13
+    ]
+  },
+  "replay": "Bash set -eu from workspace, r=/tmp/m10dev1212. Requires staged AA baseline and clean disposable output names. Run before93 before switching frontend source. Run remaining commands after switching.",
+  "commands": {
+    "before93": [
+      "test -d \"$r/count01\";test ! -e \"$r/count01/calls93\";mkdir \"$r/count01/calls93\";cd \"$r/count01/calls93\";cat > calls.sv <<'SV'",
+      "interface Bank #(parameter int Bias=0);",
+      "  int value;",
+      "  task automatic put(input int v); value=v+Bias; endtask",
+      "  function automatic int get(); return value; endfunction",
+      "  modport client(import put, get);",
+      "endinterface",
+      "module Access(interface.client port, input int d, output int ack);",
+      "  initial begin",
+      "    #1;",
+      "    port.put(d);",
+      "    ack=port.get();",
+      "  end",
+      "endmodule",
+      "module Relay(interface link, input int d, output int reply);",
+      "  Access a(.port(link),.d(d),.ack(reply));",
+      "endmodule",
+      "module t;",
+      "  Bank #(2) x(); Bank #(5) y();",
+      "  wire [31:0] a,b;",
+      "  Relay first(x,10,a); Relay second(y,20,b);",
+      "  initial begin",
+      "    #2;",
+      "    if(a!==12 || b!==25 || x.value!=12 || y.value!=25) $stop;",
+      "    $display(\"readback %0d %0d\",a,b);",
+      "    $finish;",
+      "  end",
+      "endmodule",
+      "SV",
+      "timeout 30 ../build/bin/velosim_cc --cc --top t --timing --verilator-compat --Mdir before calls.sv"
+    ],
+    "pin93": [
+      "test -d \"$r/count01/calls93\";cd \"$r/count01/calls93\";test -d \"$r/ref5050\";export VERILATOR_ROOT=\"$r/ref5050\";unset VERILATOR_BIN;export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\";timeout 180 \"$VERILATOR_ROOT/bin/verilator\" --binary --timing --assert --top-module t --Mdir pinned --build-jobs 2 calls.sv >pin.log 2>&1 || { head -12 pin.log|cut -c1-160;exit 1; };ulimit -c 0;timeout 40 pinned/Vt >pin.out 2>&1 || { tail -8 pin.out;exit 1; };tail -5 pin.out"
+    ],
+    "fe93": [
+      "test -d \"$r/count01\";test -d \"$r/count01/calls93\";test -d velosim-frontend-development/cpp/src/parsing;test -d \"$r/cpp/src/parsing\";cp velosim-frontend-development/cpp/src/parsing/parser_members.cpp \"$r/cpp/src/parsing/\";test -d velosim-frontend-development/cpp/tests;test -d \"$r/cpp/src/uhdm\";test -d \"$r/cpp/tests\";cp velosim-frontend-development/cpp/src/uhdm/elaborator.cpp \"$r/cpp/src/uhdm/\";cp velosim-frontend-development/cpp/tests/test_main.cpp \"$r/cpp/tests/\";cd \"$r/count01\";cmake --build build -j 2 --target vfe_cpp_tests >calls93/fe.log 2>&1 || { grep 'error:' calls93/fe.log|head;exit 1; };timeout 180 build/bin/vfe_cpp_tests >calls93/fet.log 2>&1 || { grep -i 'fail' calls93/fet.log|tail;exit 1; };tail -3 calls93/fet.log"
+    ],
+    "build93": [
+      "test -d \"$r/count01/src/tests/native\";test -d VeloSim-Development/tests/native;cp VeloSim-Development/tests/native/{dependent_types.cmake,interface_calls.sv} \"$r/count01/src/tests/native/\";cd \"$r/count01\";cmp build/bin/velosim_cc \"$r/python2238aa/test_regress/velosim_cc\";cmake --build build -j 3 --target velosim_compiler_tests velosim_cc >calls93-build.log 2>&1;sha256sum build/bin/velosim_cc src/tests/native/dependent_types.cmake;ctest --test-dir build -j 3 -R '^compiler_' --timeout 300 --output-on-failure >calls93-test.log 2>&1 || { grep -A8 Failed calls93-test.log|head -16;exit 1; };tail -5 calls93-test.log"
+    ],
+    "fecov93": [
+      "cd \"$r/count01/calls93\";test -d \"$r/cpp/src/uhdm\";cp \"$r/cpp/src/uhdm/elaborator.cpp\" .;clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -I\"$r/cpp/include\" -fprofile-instr-generate -fcoverage-mapping -c elaborator.cpp -o fe.o >covfe.log 2>&1 || { head -5 covfe.log;exit 1; };obj=../build/vfe_cpp_build/CMakeFiles/vfe_cpp_tests.dir/tests/test_main.cpp.o;test -f \"$obj\";clang++-19 -fprofile-instr-generate \"$obj\" fe.o ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o ftest;LLVM_PROFILE_FILE=fe.profraw timeout 180 ./ftest >feout 2>&1;tail -2 feout;llvm-profdata-19 merge -sparse fe.profraw -o fe.profdata;llvm-cov-19 report ./ftest -instr-profile=fe.profdata \"$PWD/elaborator.cpp\"|tail -5"
+    ],
+    "mut93": [
+      "test -d \"$r/count01/calls93\";cd \"$r/count01/calls93\";test ! -e mutant;timeout 90 ../build/bin/velosim_cc --binary --timing --verilator-compat --top t --Mdir final calls.sv;timeout 5 final/Vt",
+      "mkdir mutant;sed 's/s15_ack = static_cast<uint32_t>(fn7_get()/s15_ack = static_cast<uint32_t>(fn4_get()/' final/Vt.h >mutant/Vt.h",
+      "grep 's15_ack .*fn4_get' mutant/Vt.h",
+      "cp final/Vt__main.cpp mutant/",
+      "clang++-19 -std=c++20 -O0 -pthread -Imutant -Ifinal mutant/Vt__main.cpp -o mutant/changed",
+      "rc=0;timeout 5 mutant/changed >mutant.log 2>&1 || rc=$?;head -2 mutant.log;echo \"exit=$rc\";test \"$rc\" = 1"
+    ],
+    "matrix93": [
+      "test -d \"$r/count01/calls93\";cd \"$r/count01/calls93\";test ! -e matrix;mkdir matrix;cd matrix",
+      "for view in \"\" .reader .writer .both;do for inner in \"\" .reader .writer .both;do for method in get put;do",
+      "id=\"bus${view}_leaf${inner}_$method\";stmt='p.put(2)';allowed=.writer",
+      "if test \"$method\" = get;then stmt='x=p.get()';allowed=.reader;fi",
+      "cat >\"$id.sv\" <<SV",
+      "interface Bus;",
+      " int v; function int get(); return v; endfunction task put(input int i); v=i; endtask",
+      " modport reader(import get); modport writer(import put); modport both(import put, get);",
+      "endinterface",
+      "module Leaf(interface$inner p); int x; initial $stmt; endmodule",
+      "module Relay(interface$view q); Leaf l(q); endmodule",
+      "module top; Bus b(); Relay r(b); endmodule",
+      "SV",
+      "rc=0;timeout 5 ../../build/bin/velosim_cc --cc --timing --verilator-compat --top top --Mdir \"$id\" \"$id.sv\" >\"$id.log\" 2>&1 || rc=$?",
+      "permits(){ [[ $1 = \"\" || $1 = \"$allowed\" || $1 = .both ]]; }",
+      "if permits \"$view\" && permits \"$inner\";then test \"$rc\" = 0 && echo \"ok $id\" || echo \"unexpected rejection $id\"",
+      "else test \"$rc\" != 0 && grep -q VFE_INTERFACE_CALL \"$id.log\" && echo \"rejected $id\" || echo \"unexpected acceptance $id\"",
+      "fi",
+      "done;done;done |tee results |cut -d' ' -f1|sort|uniq -c",
+      "grep unexpected results || true"
+    ],
+    "replay93": [
+      "test -d VeloSim-Development/tools/M10Qualification;src=\"$PWD/VeloSim-Development/tools/M10Qualification\"",
+      "test -d \"$r/v5.050/test_regress\";test ! -e \"$r/calls93replay\";cp -a \"$r/v5.050\" \"$r/calls93replay\"",
+      "cd \"$r/calls93replay/test_regress\"",
+      "cp \"$src\"/{velosim_backend.py,velosim_results.py,upstream_host.cpp} .",
+      "cp \"$r/count01/build/bin/velosim_cc\" .",
+      "export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" VERILATOR_BIN=/usr/bin/verilator_bin",
+      "ulimit -c 0",
+      "python3 velosim_backend.py;python3 -c 'import velosim_backend as b;b.require_gate_dependencies()'",
+      "cut -d, -f1 ../../python2238aa/drivers.csv |grep -E '^t_(interface_generic|lparam_dep_iface|class_(extends_arg|super_new|new_base_call|new_copy_polymorphism)|interface_(array|modport|nested)|iface_)'|sort -u >../ids",
+      "grep -q '^t_class_new_copy_polymorphism$' ../ids",
+      "mapfile -t drivers < <(sed 's|^|t/|;s|$|.py|' ../ids)",
+      "timeout -k 5 900 python3 -u velosim_driver.py --velosim -j 3 \"${drivers[@]}\" >../campaign.log 2>&1 || echo $? >../exit",
+      "tail -2 ../campaign.log",
+      "diff -qr --exclude=__pycache__ \"$r/v5.050/test_regress/t\" t",
+      "python3 - <<'PY'",
+      "import glob,json,velosim_results,collections",
+      "base={x['id']:x for x in map(json.loads,open('../../python2238aa/drivers.jsonl'))}",
+      "rows=[json.load(open(f)) for f in glob.glob('obj_velosim/*/velosim.json')]",
+      "assert {x['id'] for x in rows}==set(open('../ids').read().split())",
+      "for x in rows:",
+      " b=base[x['id']];assert b['driver_sha256']==x['driver_sha256'];x['kind']=velosim_results.classify(x)",
+      " if b['kind']!=x['kind']:print(x['id'],b['kind'],x['kind'])",
+      "print(sum(base[x['id']]['kind'].startswith('driver-ok') for x in rows));print(collections.Counter(x['kind'] for x in rows))",
+      "PY"
+    ],
+    "slots93": [
+      "test -d \"$r/calls93replay/test_regress\";cd \"$r/calls93replay/test_regress\";export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\"",
+      "export out=\"$r/count01/calls93/slots\";test ! -e \"$out\";mkdir \"$out\"",
+      "jq -r 'select(.driver_ok==true)|.id' obj_velosim/t_interface_generic{,_modport}_{task,function}/velosim.json |xargs -n1 -P2 bash -c '",
+      "set -eu",
+      "id=$1;src=\"obj_velosim/$id/build0\";test -d \"$src\";dst=\"$out/$id\";mkdir \"$dst\"",
+      "test \"$(grep -c \"^    case 1: {\" \"$src/Vt.h\")\" = 1",
+      "sed \"/^    case 1: {/a\\\\      std::fputs(\\\"SLOT_ONE_REACHED\\\\\\\\n\\\", stderr); _record_task(true, true);\" \"$src/Vt.h\" >\"$dst/Vt.h\"",
+      "grep -q SLOT_ONE_REACHED \"$dst/Vt.h\"",
+      "mapfile -t flags < <(jq -r \".events[1].argv[9:13][]\" \"obj_velosim/$id/velosim.json\")",
+      "test \"${#flags[@]}\" = 4",
+      "timeout -k 3 90 env TMPDIR=\"$dst\" clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread -I\"$dst\" -I\"$src\" \"${flags[@]}\" upstream_host.cpp -o \"$dst/Vt\" >\"$dst/build.log\" 2>&1",
+      "rc=0;timeout 10 \"$dst/Vt\" >\"$dst/log\" 2>&1 || rc=$?",
+      "if grep -q SLOT_ONE_REACHED \"$dst/log\" && test \"$rc\" = 1;then echo \"$id reached\";elif test \"$rc\" = 0 && grep -q \"All Finished\" \"$dst/log\";then echo \"$id missed\";else echo \"$id unexpected $rc\";exit 1;fi",
+      "' _ >\"$out/results\"",
+      "sort \"$out/results\""
+    ],
+    "drop93": [
+      "test -d \"$r/calls93replay/test_regress\";cd \"$r/calls93replay/test_regress\";export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\"",
+      "export out=\"$r/count01/calls93/drop\";test ! -e \"$out\";mkdir \"$out\"",
+      "jq -r 'select(.driver_ok==true)|.id' obj_velosim/t_interface_generic{,_modport}_task/velosim.json |xargs -n1 -P2 bash -c '",
+      "set -eu",
+      "id=$1;src=\"obj_velosim/$id/build0\";test -d \"$src\";dst=\"$out/$id\";mkdir \"$dst\"",
+      "test \"$(grep -c \"^        fn1_setup();\" \"$src/Vt.h\")\" = 1",
+      "sed \"/^        fn1_setup();/d\" \"$src/Vt.h\" >\"$dst/Vt.h\"",
+      "mapfile -t flags < <(jq -r \".events[1].argv[9:13][]\" \"obj_velosim/$id/velosim.json\")",
+      "test \"${#flags[@]}\" = 4",
+      "timeout -k 3 90 env TMPDIR=\"$dst\" clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread -I\"$dst\" -I\"$src\" \"${flags[@]}\" upstream_host.cpp -o \"$dst/Vt\" >\"$dst/build.log\" 2>&1",
+      "rc=0;timeout 10 \"$dst/Vt\" >\"$dst/log\" 2>&1 || rc=$?",
+      "test \"$rc\" = 1 && grep -Fq \"Verilog \\$stop\" \"$dst/log\" || exit 1",
+      "echo \"$id detected missing call\"",
+      "' _ >\"$out/results\"",
+      "sort \"$out/results\""
+    ],
+    "bits93": [
+      "test -d \"$r/count01/calls93\";cd \"$r/count01/calls93\";test ! -e widths;mkdir widths;cd widths",
+      "for expr in '35' 'pkg::A' '$bits(b.x)' 'pkg::A + $bits(b.x)' '$bits(int)' '$bits(v)' '$bits(b.z)';do",
+      "i=$((${i:-0}+1))",
+      "cat >\"p$i.sv\" <<SV",
+      "module sub #(parameter P); endmodule",
+      "package pkg; parameter A=3; endpackage",
+      "class B; int x; logic [12:0] z; endclass",
+      "module t;",
+      " B b; int v;",
+      " sub #(.P($expr)) s();",
+      " initial begin v=s.P; \\$display(\"%0d\", v); \\$finish; end",
+      "endmodule",
+      "SV",
+      "echo \"$expr\";timeout 5 ../../build/bin/velosim_cc --cc --timing --top t --verilator-compat --Mdir \"p$i\" \"p$i.sv\" && grep -E 's[0-9]+_v = static' \"p$i/Vt.h\" || :",
+      "done"
+    ]
+  },
+  "compilerTests": {
+    "passed": 36,
+    "failed": 0,
+    "seconds": 219.69
+  }
+}

@@ -1,0 +1,313 @@
+{
+  "requirement": "VSIM-M10-QUAL-174",
+  "frontendRequirement": "VFE-M10-INTERVAL-023",
+  "velosim": "de12fe796c95c4c7057f30a2095d2fd937374124",
+  "frontend": "aedd2c7d1f1cf2c96ad3e3a4ea47b9468141e6fd",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# net11 Release packed graph, WSL Clang 19 Release single-thread two-state -O3, CMake as QUAL-168. Four-state untested.",
+  "readerSha256": "dbab909a890c808ba73aebf1e2fba37f453fb11c0905459a2efaeae55d860b45",
+  "eligible": 2238,
+  "gateRun": false,
+  "qualificationCredit": 0,
+  "focusedDrivers": [
+    {
+      "id": "t_constraint_foreach_classref",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 7.653,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.473
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.017
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 7.079
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.01
+        }
+      ]
+    },
+    {
+      "id": "t_constraint_global_nested_member",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 7.738,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.473
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.011
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 7.166
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.01
+        }
+      ]
+    },
+    {
+      "id": "t_constraint_global_random",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 8.442,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.692
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.015
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 7.639
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.012
+        }
+      ]
+    },
+    {
+      "id": "t_constraint_shift_width",
+      "driver_sha256": "9a3661b2a6ba1586b858435858096ab3fe5b81a4306a465cb91e218f5e6198ce",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 8.578,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.583
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.012
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 7.848
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.021
+        }
+      ]
+    },
+    {
+      "id": "t_randomize",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 6.231,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.568
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.012
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 5.604
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.016
+        }
+      ]
+    },
+    {
+      "id": "t_randomize_method_with_scoping",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 6.716,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.577
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.012
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 6.078
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.017
+        }
+      ]
+    },
+    {
+      "id": "t_std_randomize",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 9.643,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.763
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.026
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 8.754
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.016
+        }
+      ]
+    }
+  ],
+  "originalCohort": {
+    "ids": 18,
+    "elaborationRejected": 1,
+    "uniqueCompletedAcrossCheckpoints": 15,
+    "priorHeadersByteIdentical": 13,
+    "sharedSourceContractsUnverified": 2
+  },
+  "checks": {
+    "frontend": "119/119",
+    "strictdoc": "both exports passed",
+    "ctest": "1/1 compiler_csharp_packed 57.32 s",
+    "t_randomize": {
+      "ordinaryCalls": 4,
+      "inlineCalls": 1,
+      "assertionDraws": 2
+    },
+    "ordered": {
+      "draws": 16384,
+      "seed": 275001,
+      "relativeWeights": [
+        1,
+        1,
+        2
+      ]
+    },
+    "mutation": "aggregate range weight changed to per-value detected at line 39 exit 1"
+  },
+  "coveragePercent": {
+    "Vfe": [
+      51.55,
+      35.36
+    ],
+    "orderedCs": [
+      95.38,
+      72.63
+    ],
+    "cppOrderedDist": [
+      95.69,
+      61.58
+    ],
+    "scope": "line, branch. Coverlet on Vfe.Tests, llvm-cov on instrumented generator before final empty-bin guard. CTest host and Python unmeasured."
+  },
+  "priorNativeBH": {
+    "idsAndHashesMatched": 2238,
+    "simulated": 1039,
+    "frameworkPassed": 1097,
+    "failed": 1140,
+    "skipped": 1,
+    "newSimulations": 3,
+    "lost": 0,
+    "qualified": 0,
+    "seconds": 3044
+  },
+  "next": "t_randomize_method_with"
+}

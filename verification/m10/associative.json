@@ -1,0 +1,145 @@
+{
+  "requirement": "VSIM-M10-QUAL-020",
+  "compiler": "b9127992bb3c2325dd64bbfe8ecdc55eda651031",
+  "frontend": "447e0329d0a7e8bfafd9a9744b5b06455541866d",
+  "regressionRevision": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "compilerBinarySha256": "9efaec9cdc96ad215829867e0eadd5a313b1f5b5f1fead56c7b606f2690e96fc",
+  "build": "Ubuntu 24.04 WSL Clang 19.1.1 Release Ninja -O3 -march=native",
+  "eligibleSuite": {
+    "semanticFailures": null,
+    "cleanFirstRunPasses": null,
+    "unsupported": null,
+    "flaky": null,
+    "reason": "Original IDs and contracts unavailable",
+    "infrastructureFailures": null,
+    "unverified": 1112,
+    "eligible": 1112,
+    "regressions": null
+  },
+  "native": {
+    "ctestPassed": 16,
+    "frontendCpp": 94,
+    "frontendCSharp": 93,
+    "seconds": 91.64,
+    "frontendRust": 88,
+    "ctestTotal": 16
+  },
+  "before": "c2c40b0 rejected first, last, next, prev. Negative folded key -5 sorted as 4294967291 with frontend 2f757da.",
+  "after": "assoc_step exact stdout, 21 cursor positions, four-bit truncation status -1 and key 15.",
+  "upstream": {
+    "qualificationCredit": 0,
+    "mode": "two-state --verilator-compat",
+    "generated": 619,
+    "markers": 1,
+    "replays": [
+      {
+        "id": "t_assoc",
+        "phase": "execute",
+        "exit": "1"
+      },
+      {
+        "id": "t_assoc2",
+        "phase": "execute",
+        "exit": "1"
+      },
+      {
+        "id": "t_assoc_compare",
+        "phase": "execute",
+        "exit": "1"
+      },
+      {
+        "id": "t_assoc_enum",
+        "phase": "execute",
+        "exit": "1"
+      },
+      {
+        "id": "t_assoc_method",
+        "phase": "generate",
+        "exit": "1"
+      },
+      {
+        "id": "t_assoc_wildcard_method",
+        "phase": "execute",
+        "exit": "1"
+      },
+      {
+        "id": "t_math_shortcircuit_assocsel",
+        "phase": "execute",
+        "exit": "0"
+      }
+    ],
+    "changed": [
+      {
+        "id": "t_assoc",
+        "exit": "0"
+      },
+      {
+        "id": "t_math_shortcircuit_assocsel",
+        "exit": "0"
+      }
+    ],
+    "rejected": 139,
+    "timeouts": 0,
+    "generationBaseline": "interfaces.json"
+  },
+  "firstMismatches": {
+    "t_assoc_method": "82 unsupported hierarchical reference p.x",
+    "t_assoc_compare": "29 compared 0ULL == 0ULL for different maps",
+    "t_assoc_wildcard_method": "31 numeric keys instead of strings",
+    "t_assoc": "65 numeric key formatting",
+    "t_assoc_enum": "35 empty string instead of INITIAL",
+    "t_assoc2": "40 nested read expected 8 observed 0"
+  },
+  "sanitizer": {
+    "shortCircuitOutput": "1 followed by completion marker",
+    "allExitZero": true,
+    "mutation": "upper_bound to lower_bound",
+    "detected": "sweep.sv:8",
+    "compiler": "LLVM coverage build -O0 of paired sources. Host -O0 -fsanitize=address,undefined -fno-sanitize-recover=all",
+    "ids": [
+      "iter",
+      "sweep",
+      "t_math_shortcircuit_assocsel"
+    ],
+    "mutantExit": 1
+  },
+  "directed": {
+    "counts": [
+      {
+        "Name": "confirmed-other-failure",
+        "Count": 9
+      },
+      {
+        "Name": "confirmed-pass",
+        "Count": 25
+      },
+      {
+        "Name": "expected-negative",
+        "Count": 9
+      },
+      {
+        "Name": "infrastructure-failure",
+        "Count": 1
+      },
+      {
+        "Name": "reference-disagreement",
+        "Count": 2
+      }
+    ],
+    "baseline": "compat-attempts.jsonl",
+    "toolSha256": "3c909ac7aa7f0c37d840859ad1e28fbbca5ccf0dd4641dc6136d97dab17120ab",
+    "unchangedInputAndVerdict": 46
+  },
+  "coverage": {
+    "scope": "Clang 19 -O0 llvm-cov, 94 frontend tests plus four positive and five negative generation cases. No new randomized fuzz or C# or Rust coverage.",
+    "elaborator": {
+      "branchPct": 48.72,
+      "linePct": 68.31
+    },
+    "cpp_codegen": {
+      "branchPct": 23.78,
+      "linePct": 35.68
+    }
+  },
+  "next": "Prevent scalar zero fallback in associative comparisons. Preserve declared key types."
+}

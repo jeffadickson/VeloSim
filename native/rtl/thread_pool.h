@@ -32,7 +32,8 @@ inline constexpr size_t kCacheLineSize = 64;
 class ThreadPool {
  using RangeInvoker = void(*)(const void* ctx, size_t begin, size_t end);
 
- std::vector<std::jthread> workers_;
+ // Not std::jthread: some libc++ releases only provide it as an experimental feature.
+ std::vector<std::thread> workers_;
  std::mutex mtx_;
  std::condition_variable cv_work_;
  std::condition_variable cv_done_;
@@ -100,6 +101,9 @@ public:
    stopping_ = true;
   }
   cv_work_.notify_all();
+  for (auto& t : workers_) {
+   if (t.joinable()) t.join();
+  }
   workers_.clear();
  }
 

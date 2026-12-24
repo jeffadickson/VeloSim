@@ -1,0 +1,80 @@
+{
+  "requirement": "VSIM-M10-QUAL-107",
+  "base": "4bbc72461ebc519d537288134ee26640c0a870f0",
+  "frontend": "4a7bf291aa180b6fe0a4ad234dedd949bc314288",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "gate": {
+    "eligible": 2238,
+    "AM": "running with original deadlines",
+    "AN": "pending",
+    "credited_retries": 0
+  },
+  "adapter_sha256": "196006db48fe5d22dafbd204ee2f9fe4c93479ed5cf83822d4b1aedb51a44b7d",
+  "phase_seconds": {
+    "generate": 300,
+    "native": 900,
+    "simulate": 120,
+    "dependency_probe": 60
+  },
+  "contracts": {
+    "red": "KeyError timeout_seconds against previous adapter",
+    "setup_failure": "two errors with missing distro in initial environment",
+    "green": "15/15 with system site packages",
+    "coverage": {
+      "tool": "coverage 7.10.7",
+      "scope": "velosim_backend.py, contract tests only",
+      "statements": [
+        134,
+        142
+      ],
+      "branches": [
+        60,
+        64
+      ]
+    }
+  },
+  "packed112replay": {
+    "first": {
+      "generate_failure": 2,
+      "simulation_failure": 4,
+      "native_timeout_or_kill": 2,
+      "passed": 0
+    },
+    "separate_retry": {
+      "compiler_sha256": "846e3ef8598398b96c260395b2144e397211a87c77964ec6c2c027179c2b8246",
+      "passed": 2,
+      "elapsed_seconds": 143,
+      "native_seconds": {
+        "t_array_pattern_side_effect": 62.836,
+        "t_array_sel_short": 74.065
+      },
+      "interpretation": "Both below old limit. Host load and concurrency changed."
+    }
+  },
+  "native": {
+    "deadline_only_diff": 6,
+    "original": [
+      "static_identity passed",
+      "extern_specialization passed",
+      "dependent_types timeout at 120 seconds"
+    ],
+    "expanded": [
+      "nested_sequences passed",
+      "dependent_types passed all six builds and checks on separate retry 21:27:02 to 21:36:52 UTC"
+    ]
+  },
+  "limitations": [
+    "No full reconfigured CTest run or CMake coverage measurement",
+    "No new mutation or fuzz campaign for deadline changes",
+    "No full gate results with expanded deadlines"
+  ],
+  "replay": "Ubuntu-24.04 bash from workspace with w=workspace and r=isolated run root. Retain pinned v5.050 and compiler builds. Use fresh wall115. Red requires old adapter and new contracts. For green only run setup with current sources and expect the single test to pass.",
+  "commands": {
+    "setup": "test -d \"$w/VeloSim-Development/tools/M10Qualification\";test ! -e \"$r/wall115\";cp -a \"$r/v5.050\" \"$r/wall115\";test -d \"$r/wall115/test_regress\";cd \"$r/wall115/test_regress\";cp \"$w\"/VeloSim-Development/tools/M10Qualification/{velosim_contracts.py,velosim_backend.py,velosim_results.py,upstream_host.cpp} .;python3 velosim_backend.py;rc=0;python3 -m unittest velosim_contracts.Contracts.test_busy_host_timeouts >../red.log 2>&1 || rc=$?;echo \"$rc\";tail -8 ../red.log",
+    "contracts_and_retry": "test -d \"$r/wall115/test_regress\";test -d \"$w/VeloSim-Development/tools/M10Qualification\";cd \"$r/wall115/test_regress\";export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\"\ntest ! -e ../env;uv venv --python /usr/bin/python3 --system-site-packages ../env;uv pip install --python ../env/bin/python coverage==7.10.7;../env/bin/python -c \"import distro,psutil\";\nexport COVERAGE_FILE=\"$r/wall115/.coverage\"\n../env/bin/python -m coverage run --branch -m unittest velosim_contracts >../tests2.log 2>&1 || { tail -12 ../tests2.log;exit 1; };tail -4 ../tests2.log\n../env/bin/python -m coverage json -o ../cov.json velosim_backend.py; jq .totals ../cov.json\ncp \"$r/sv112/velosim_cc\" .;export LLVM_PROFILE_FILE=\"$r/wall115/retry-%p.profraw\";ulimit -c 0\nrc=0;timeout -k 15 3600 python3 -u velosim_driver.py --velosim -j 1 t/t_array_pattern_side_effect.py t/t_array_sel_short.py >../retry.log 2>&1 || rc=$?\necho \"retry $rc\";tail -3 ../retry.log;for file in obj_velosim/*/velosim.json;do jq -c '[.id,.driver_ok,.events[]|if type==\"object\" then [.phase,.timeout_seconds,.status,.seconds] else . end]' \"$file\";done",
+    "native": "test -d \"$w/VeloSim-Development/tests/native\";test -d \"$r/wall115\";test -d \"$r/sv114\";cd \"$r/wall115\";test ! -e native;mkdir native;cp \"$w\"/VeloSim-Development/tests/native/{static_identity,extern_specialization,dependent_types,nested_sequences,object_random,binary}.cmake native/;cp \"$w\"/VeloSim-Development/tests/native/{interface_readers,interface_calls,class_property_bits,virtual_inputs}.sv native/\nfor f in native/*.cmake;do test -f \"../count01/src/tests/$f\";diff -u <(sed -E 's/TIMEOUT [0-9]+/TIMEOUT LIMIT/g;s/\\r$//' \"../count01/src/tests/$f\") <(sed -E 's/TIMEOUT [0-9]+/TIMEOUT LIMIT/g;s/\\r$//' \"$f\") || exit 1;done;echo deadlines_only\nexport LLVM_PROFILE_FILE=\"$PWD/check-%p.profraw\";timeout 1800 cmake -DCC_MODEL=\"$r/sv114/velosim_cc\" -DOUT=\"$PWD\" -DEXT= -P native/nested_sequences.cmake >nested.log 2>&1 || { tail -10 nested.log;exit 1; };echo nested_passed;date -u",
+    "strictdoc": "test -d VeloSim-Development/docs;test -d velosim-frontend-development;test -d \"$r/wall115\";cp VeloSim-Development/docs/m10-requirements.sdoc velosim-frontend-development/M10-requirements.sdoc \"$r/wall115/\";cd \"$r/wall115\";test -d \"$HOME/.cache/trs-risc-strictdoc/bin\";for i in m10 M10;do \"$HOME/.cache/trs-risc-strictdoc/bin/strictdoc\" export \"$i-requirements.sdoc\" --formats html --output-dir \"$r/sdoc-wall115-$i\" >\"$i.log\" 2>&1 || { tail -6 \"$i.log\";exit 1; };tail -1 \"$i.log\";grep -rl 'QUAL-107' \"$r/sdoc-wall115-$i\"|head -1;done",
+    "dependent": "test -d \"$r/wall115/native\";cd \"$r/wall115\";test -d \"$r/sv114\";test ! -e dependent.retry.log;export LLVM_PROFILE_FILE=\"$PWD/dep-%p.profraw\";date -u;rc=0;timeout -k 15 10800 cmake -DCC_MODEL=\"$r/sv114/velosim_cc\" -DOUT=\"$PWD\" -DEXT= -P native/dependent_types.cmake >dependent.retry.log 2>&1 || rc=$?;echo \"$rc\" >dependent.retry.exit;tail -9 dependent.retry.log;echo \"dependent retry $rc\";date -u;exit \"$rc\""
+  },
+  "strictdoc": "Both HTML exports completed. Requirements remain draft."
+}

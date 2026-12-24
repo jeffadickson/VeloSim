@@ -1,0 +1,135 @@
+{
+  "requirement": "VSIM-M10-QUAL-021",
+  "compiler": "f7f4937acca39b1466409ab0f8977fae5c83820f",
+  "frontend": "e0d03160c1c8a96d0c8ea66078cc22c39bbd3bee",
+  "regressionRevision": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "compilerBinarySha256": "5a3f996a01fc631a2432b130a1f325d1af93779fd3a00250b18d17adb009d1a1",
+  "build": "Ubuntu 24.04 WSL Clang 19.1.1 Release Ninja -O3 -march=native",
+  "eligibleSuite": {
+    "regressions": null,
+    "unsupported": null,
+    "reason": "Original IDs and contracts unavailable",
+    "unverified": 1112,
+    "semanticFailures": null,
+    "flaky": null,
+    "infrastructureFailures": null,
+    "eligible": 1112,
+    "cleanFirstRunPasses": null
+  },
+  "native": {
+    "frontendRust": null,
+    "parityIssue": 4,
+    "ctestPassed": 16,
+    "seconds": 48.7,
+    "ctestTotal": 16,
+    "frontendCpp": 95,
+    "frontendCSharp": null
+  },
+  "before": "d68d910 generated literal 0 == 0 and stopped at eq.sv:8 and t_assoc_compare:29.",
+  "after": "map_identity printed maps match. Exhaustive mask sweep completed 256 ordered pairs.",
+  "upstream": {
+    "rejected": 139,
+    "replays": [
+      {
+        "id": "t_assoc",
+        "phase": "execute",
+        "exit": "1"
+      },
+      {
+        "id": "t_assoc2",
+        "phase": "execute",
+        "exit": "1"
+      },
+      {
+        "id": "t_assoc_compare",
+        "phase": "execute",
+        "exit": "0"
+      },
+      {
+        "id": "t_assoc_enum",
+        "phase": "execute",
+        "exit": "1"
+      },
+      {
+        "id": "t_assoc_method",
+        "phase": "generate",
+        "exit": "1"
+      },
+      {
+        "id": "t_assoc_wildcard_method",
+        "phase": "execute",
+        "exit": "1"
+      },
+      {
+        "id": "t_math_shortcircuit_assocsel",
+        "phase": "execute",
+        "exit": "0"
+      }
+    ],
+    "changed": [],
+    "generationBaseline": "associative.json",
+    "mode": "two-state --verilator-compat",
+    "qualificationCredit": 0,
+    "timeouts": 0,
+    "markers": 2,
+    "generated": 619
+  },
+  "firstMismatches": {
+    "t_assoc_method": "82 unsupported hierarchical reference p.x",
+    "t_assoc_wildcard_method": "31 numeric keys instead of strings",
+    "t_assoc": "65 numeric key formatting",
+    "t_assoc2": "40 nested read expected 8 observed 0",
+    "t_assoc_enum": "35 empty string instead of INITIAL"
+  },
+  "sanitizer": {
+    "allExitZero": true,
+    "detected": "sweep.sv:14",
+    "mutation": "map equality to size equality",
+    "ids": [
+      "eq",
+      "sweep",
+      "t_assoc_compare"
+    ],
+    "mutantExit": 1,
+    "compiler": "LLVM coverage build -O0 of paired sources. Host -O0 -fsanitize=address,undefined -fno-sanitize-recover=all"
+  },
+  "directed": {
+    "baseline": "compat-attempts.jsonl",
+    "unchangedInputAndVerdict": 46,
+    "counts": [
+      {
+        "Name": "confirmed-other-failure",
+        "Count": 9
+      },
+      {
+        "Name": "confirmed-pass",
+        "Count": 25
+      },
+      {
+        "Name": "expected-negative",
+        "Count": 9
+      },
+      {
+        "Name": "infrastructure-failure",
+        "Count": 1
+      },
+      {
+        "Name": "reference-disagreement",
+        "Count": 2
+      }
+    ],
+    "toolSha256": "3c909ac7aa7f0c37d840859ad1e28fbbca5ccf0dd4641dc6136d97dab17120ab"
+  },
+  "coverage": {
+    "scope": "Clang 19 -O0 llvm-cov, 95 frontend tests plus three positive and four negative generation cases. No new randomized fuzz or C# or Rust coverage.",
+    "elaborator": {
+      "branchPct": 47.74,
+      "linePct": 67.63
+    },
+    "cpp_codegen": {
+      "branchPct": 18.69,
+      "linePct": 27.44
+    }
+  },
+  "next": "Section C four-state numeric display. Track five remaining associative failures."
+}

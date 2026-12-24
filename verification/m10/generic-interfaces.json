@@ -1,0 +1,179 @@
+{
+  "requirement": "VSIM-M10-QUAL-085",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "compiler_source": "0a04d93cae63dacc2c03de9855e1746aecedae6a",
+  "frontend": "b8c0a0ac691bccb956bc2f54d84580fce17df37a",
+  "platform": "WSL Ubuntu 24.04 Clang 19 Release -O3 -march=native, one-thread two-state compatibility",
+  "sha256": {
+    "compiler": "714df4a36c31d28eba42b1021bced5ca76d11b3ad3e790494337db66af81cfef",
+    "dependent_types": "06c5bbb7dba1ff44de320d46956f8c8871a68defce714234e242b2fc3e43818d",
+    "elaborator": "c9e5a89b2db4413070b710ddcb45d285ba5e35f31d228bd617cc3d70c2c5fcd4"
+  },
+  "tests": {
+    "frontend": [
+      136,
+      136
+    ],
+    "before": "Unresolved inst and result and non-struct accesses to value, W and result. Intermediate compiler accepted an input modport write.",
+    "negative": "Six additional negative sources rejected, no header. Not upstream linter qualification.",
+    "reference": "Verilator 5.050 and VeloSim printed interface checked",
+    "mutation": "Clearing generic bindings failed generic_interface_binding, 135/136 passed.",
+    "compiler": [
+      36,
+      36
+    ],
+    "ctest_seconds": 208.64
+  },
+  "coverage": {
+    "scope": "LLVM 19 C++ frontend tests, excludes generated executables and other ports",
+    "elaborator": {
+      "lines": [
+        9438,
+        12977
+      ],
+      "branches": [
+        5383,
+        10184
+      ]
+    }
+  },
+  "focused": {
+    "drivers": 100,
+    "baseline_Z": 33,
+    "framework_success": 49,
+    "no_simulation": 1,
+    "losses": [],
+    "generate_failure": 32,
+    "simulate_failure": 11,
+    "unsupported_failure": 8,
+    "automatic_credit": 0,
+    "new_simulation_failure": "t_interface_generic_submod_param",
+    "constructor_gains": [
+      "t_class_super_new",
+      "t_class_extends_arg"
+    ]
+  },
+  "startup_slot_mutation": {
+    "scope": "14 generic-interface framework gains only. Inject forced failure at entry to startup slot 1 in fresh header copies. Original upstream_host and timing macros. Survival means no slot entry. Reaching a slot alone gives no semantic credit.",
+    "reached": [
+      "t_interface_generic",
+      "t_interface_generic_array",
+      "t_interface_generic_modport2",
+      "t_interface_generic_modport_function2"
+    ],
+    "missed": [
+      "t_interface_generic2",
+      "t_interface_generic_iface_forward",
+      "t_interface_generic_iface_param",
+      "t_interface_generic_mod_param",
+      "t_interface_generic_modport",
+      "t_interface_generic_modport_param",
+      "t_interface_generic_modport_task2",
+      "t_interface_generic_normal",
+      "t_interface_generic_positional",
+      "t_interface_generic_task2"
+    ]
+  },
+  "context": "Historical WSL shell fragments. r denotes existing Linux scratch root, prior builds required. probe91 and sim91 predate final modport write validation.",
+  "commands": {
+    "before91": [
+      "test -d \"$r/count01\";test ! -e \"$r/count01/iface91\";mkdir \"$r/count01/iface91\";cd \"$r/count01/iface91\";cat > forwarded.sv <<'SV'",
+      "interface Bus #(parameter int W=1);",
+      "  int value;",
+      "endinterface",
+      "interface Other;",
+      "  int result;",
+      "endinterface",
+      "module Leaf(input logic en, interface a, interface b);",
+      "  initial begin",
+      "    #1;",
+      "    if(!en || a.value!=17 || a.W!=5) $stop;",
+      "    b.result=a.value+3;",
+      "  end",
+      "endmodule",
+      "module Relay(interface x, interface y);",
+      "  Leaf l(1'b1,x,y);",
+      "endmodule",
+      "module t;",
+      "  Bus #(5) inst(); Other result();",
+      "  Relay r(.x(inst),.y(result));",
+      "  initial begin",
+      "    inst.value=17;",
+      "    #2;",
+      "    if(result.result!=20) $stop;",
+      "    $display(\"interface checked\");",
+      "    $finish;",
+      "  end",
+      "endmodule",
+      "SV",
+      "timeout 40 ../build/bin/velosim_cc --cc --timing --verilator-compat --top t --Mdir before forwarded.sv || true;grep -A3 'ctor90' ../ctor90-test.log|tail -3;date -u"
+    ],
+    "probe91": [
+      "test -d velosim-frontend-development/cpp/src/uhdm;test -d \"$r/count01/iface91\";cp velosim-frontend-development/cpp/src/uhdm/elaborator.cpp \"$r/count01/iface91/\";cd \"$r/count01/iface91\";test -d \"$r/cpp/include\";clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -I\"$r/cpp/include\" -fprofile-instr-generate -fcoverage-mapping -c elaborator.cpp -o fe.o >fe.log 2>&1 || { head -8 fe.log;exit 1; };clang++-19 -fprofile-instr-generate ../build/CMakeFiles/velosim_cc.dir/native/compiler/main.cpp.o ../build/libvelosim_compiler.a fe.o ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o cc;export LLVM_PROFILE_FILE=direct-%p.profraw;for i in forwarded t_interface_generic t_interface_generic2 t_interface_generic_iface_forward t_interface_generic_array;do f=forwarded.sv;if [[ $i = t_* ]];then f=\"$r/v5.050/test_regress/t/$i.v\";fi;echo \"$i\";timeout 30 ./cc --cc --timing --top t --Mdir \"$i\" --verilator-compat \"$f\" 2>&1 |head -5;done"
+    ],
+    "sim91": [
+      "test -d \"$r/count01/iface91\";cd \"$r/count01/iface91\";export LLVM_PROFILE_FILE=sim-%p.profraw;timeout 100 ./cc --binary --timing --top t --Mdir model --verilator-compat forwarded.sv;timeout 8 model/Vt"
+    ],
+    "fe91": [
+      "test -d \"$r/count01\";test -d \"$r/count01/iface91\";test -d velosim-frontend-development/cpp/src/parsing;test -d \"$r/cpp/src/parsing\";cp velosim-frontend-development/cpp/src/parsing/parser_members.cpp \"$r/cpp/src/parsing/\";test -d velosim-frontend-development/cpp/tests;test -d \"$r/cpp/src/uhdm\";test -d \"$r/cpp/tests\";cp velosim-frontend-development/cpp/src/uhdm/elaborator.cpp \"$r/cpp/src/uhdm/\";cp velosim-frontend-development/cpp/tests/test_main.cpp \"$r/cpp/tests/\";cd \"$r/count01\";cmake --build build -j 2 --target vfe_cpp_tests >iface91/fe.log 2>&1 || { grep 'error:' iface91/fe.log|head;exit 1; };timeout 180 build/bin/vfe_cpp_tests >iface91/fet.log 2>&1 || { grep -i 'fail' iface91/fet.log|tail;exit 1; };tail -3 iface91/fet.log"
+    ],
+    "fecov91": [
+      "cd \"$r/count01/iface91\";test -d \"$r/cpp/src/uhdm\";test ! -e initial.cpp;cp elaborator.cpp initial.cpp;cp \"$r/cpp/src/uhdm/elaborator.cpp\" .;clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -I\"$r/cpp/include\" -fprofile-instr-generate -fcoverage-mapping -c elaborator.cpp -o fe.o >covfe.log 2>&1 || { head -5 covfe.log;exit 1; };test -d \"$r/cpp/src/parsing\";cp \"$r/cpp/src/parsing/parser_members.cpp\" .;clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -I\"$r/cpp/include\" -fprofile-instr-generate -fcoverage-mapping -c parser_members.cpp -o parser.o >covparser.log 2>&1 || { head -5 covparser.log;exit 1; };obj=../build/vfe_cpp_build/CMakeFiles/vfe_cpp_tests.dir/tests/test_main.cpp.o;test -f \"$obj\";clang++-19 -fprofile-instr-generate \"$obj\" fe.o parser.o ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o ftest;LLVM_PROFILE_FILE=fe.profraw timeout 180 ./ftest >feout 2>&1;tail -2 feout;llvm-profdata-19 merge -sparse fe.profraw -o fe.profdata;llvm-cov-19 report ./ftest -instr-profile=fe.profdata \"$PWD/elaborator.cpp\" \"$PWD/parser_members.cpp\"|tail -5"
+    ],
+    "mut91": [
+      "test -d \"$r/count01/iface91\";cd \"$r/count01/iface91\";test ! -e altered.cpp;sed 's/generic_bindings\\[port\\] = type;/generic_bindings.clear();/' elaborator.cpp >altered.cpp;! cmp -s altered.cpp elaborator.cpp;test -d \"$r/cpp/include\";clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -I\"$r/cpp/include\" -c altered.cpp -o altered.o >mutbuild.log 2>&1 || { tail -5 mutbuild.log;exit 1; };obj=../build/vfe_cpp_build/CMakeFiles/vfe_cpp_tests.dir/tests/test_main.cpp.o;test -f \"$obj\";clang++-19 \"$obj\" altered.o ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o mutated;rc=0;timeout 180 ./mutated >mutation.log 2>&1 || rc=$?;grep -i fail mutation.log |tail -4;echo rc=$rc;test \"$rc\" = 1;grep -q 'FAIL.*generic_interface_binding' mutation.log"
+    ],
+    "pin91": [
+      "test -d \"$r/count01/iface91\";cd \"$r/count01/iface91\";test -d \"$r/ref5050\";export VERILATOR_ROOT=\"$r/ref5050\";unset VERILATOR_BIN;export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\";timeout 180 \"$VERILATOR_ROOT/bin/verilator\" --binary --timing --assert --top-module t --Mdir pinned --build-jobs 2 forwarded.sv >pin.log 2>&1 || { head -12 pin.log|cut -c1-160;exit 1; };ulimit -c 0;timeout 40 pinned/Vt >pin.out 2>&1 || { tail -8 pin.out;exit 1; };tail -5 pin.out"
+    ],
+    "build91": [
+      "test -d \"$r/count01/src/tests/native\";test -d VeloSim-Development/tests/native;cp VeloSim-Development/tests/native/dependent_types.cmake \"$r/count01/src/tests/native/\";cd \"$r/count01\";cmp build/bin/velosim_cc \"$r/ctor90replay/test_regress/velosim_cc\";cmake --build build -j 3 --target velosim_compiler_tests velosim_cc >iface91-build.log 2>&1;sha256sum build/bin/velosim_cc src/tests/native/dependent_types.cmake;ctest --test-dir build -j 3 -R '^compiler_' --timeout 300 --output-on-failure >iface91-test.log 2>&1 || { grep -A8 Failed iface91-test.log|head -16;exit 1; };tail -5 iface91-test.log"
+    ],
+    "replay91": [
+      "test -d VeloSim-Development/tools/M10Qualification;src=\"$PWD/VeloSim-Development/tools/M10Qualification\"",
+      "test -d \"$r/v5.050/test_regress\";test ! -e \"$r/iface91replay\";cp -a \"$r/v5.050\" \"$r/iface91replay\"",
+      "cd \"$r/iface91replay/test_regress\"",
+      "cp \"$src\"/{velosim_backend.py,velosim_results.py,upstream_host.cpp} .",
+      "cp \"$r/count01/build/bin/velosim_cc\" .",
+      "export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" VERILATOR_BIN=/usr/bin/verilator_bin",
+      "ulimit -c 0",
+      "python3 velosim_backend.py;python3 -c 'import velosim_backend as b;b.require_gate_dependencies()'",
+      "cut -d, -f1 ../../python2238z/drivers.csv |grep -E '^t_(interface_generic|lparam_dep_iface|class_(extends_arg|super_new|new_base_call|new_copy_polymorphism)|interface_(array|modport|nested)|iface_)'|sort -u >../ids",
+      "grep -q '^t_class_new_copy_polymorphism$' ../ids",
+      "mapfile -t drivers < <(sed 's|^|t/|;s|$|.py|' ../ids)",
+      "timeout -k 5 900 python3 -u velosim_driver.py --velosim -j 3 \"${drivers[@]}\" >../campaign.log 2>&1 || echo $? >../exit",
+      "tail -2 ../campaign.log",
+      "diff -qr --exclude=__pycache__ \"$r/v5.050/test_regress/t\" t",
+      "python3 - <<'PY'",
+      "import glob,json,velosim_results,collections",
+      "base={x['id']:x for x in map(json.loads,open('../../python2238z/drivers.jsonl'))}",
+      "rows=[json.load(open(f)) for f in glob.glob('obj_velosim/*/velosim.json')]",
+      "assert {x['id'] for x in rows}==set(open('../ids').read().split())",
+      "for x in rows:",
+      " b=base[x['id']];assert b['driver_sha256']==x['driver_sha256'];x['kind']=velosim_results.classify(x)",
+      " if b['kind']!=x['kind']:print(x['id'],b['kind'],x['kind'])",
+      "print(sum(base[x['id']]['kind'].startswith('driver-ok') for x in rows));print(collections.Counter(x['kind'] for x in rows))",
+      "PY"
+    ],
+    "neg91": [
+      "test -d \"$r/count01/iface91\";cd \"$r/count01/iface91\";test -d \"$r/v5.050/test_regress/t\";for i in t_interface_generic_bad t_interface_generic_bad2 t_interface_generic_bad3 t_interface_generic_bad4 t_interface_generic_modport_bad t_interface_generic_modport_bad2;do test ! -e \"neg-$i\";rc=0;timeout 20 ../build/bin/velosim_cc --cc --verilator-compat --timing --top t --Mdir \"neg-$i\" \"$r/v5.050/test_regress/t/$i.v\" >\"neg-$i.log\" 2>&1 || rc=$?;echo \"$i $rc\";head -2 \"neg-$i.log\"|cut -c1-145;test \"$rc\" = 1;test ! -e \"neg-$i/Vt.h\";done"
+    ],
+    "slots91": [
+      "test -d \"$r/iface91replay/test_regress\";cd \"$r/iface91replay/test_regress\";export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\"",
+      "export out=\"$r/count01/iface91/slots\";test ! -e \"$out\";mkdir \"$out\"",
+      "jq -r 'select(.driver_ok==true)|.id' obj_velosim/t_interface_generic*/velosim.json |xargs -n1 -P2 bash -c '",
+      "set -eu",
+      "id=$1;src=\"obj_velosim/$id/build0\";test -d \"$src\";dst=\"$out/$id\";mkdir \"$dst\"",
+      "test \"$(grep -c \"^    case 1: {\" \"$src/Vt.h\")\" = 1",
+      "sed \"/^    case 1: {/a\\\\      std::fputs(\\\"SLOT_ONE_REACHED\\\\\\\\n\\\", stderr); _record_task(true, true);\" \"$src/Vt.h\" >\"$dst/Vt.h\"",
+      "grep -q SLOT_ONE_REACHED \"$dst/Vt.h\"",
+      "mapfile -t flags < <(jq -r \".events[1].argv[9:13][]\" \"obj_velosim/$id/velosim.json\")",
+      "test \"${#flags[@]}\" = 4",
+      "timeout -k 3 90 env TMPDIR=\"$dst\" clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread -I\"$dst\" -I\"$src\" \"${flags[@]}\" upstream_host.cpp -o \"$dst/Vt\" >\"$dst/build.log\" 2>&1",
+      "rc=0;timeout 10 \"$dst/Vt\" >\"$dst/log\" 2>&1 || rc=$?",
+      "if grep -q SLOT_ONE_REACHED \"$dst/log\" && test \"$rc\" = 1;then echo \"$id reached\";elif test \"$rc\" = 0 && grep -q \"All Finished\" \"$dst/log\";then echo \"$id missed\";else echo \"$id unexpected $rc\";exit 1;fi",
+      "' _ >\"$out/results\"",
+      "sort \"$out/results\""
+    ]
+  }
+}

@@ -15,7 +15,12 @@
 #elif __has_include(<experimental/simd>)
 #include <experimental/simd>
 #define VELOSIM_SVINT_HAS_STD_SIMD 0
+// libc++ ships this header without a usable implementation; only the feature macro says it is complete.
+#if defined(__cpp_lib_experimental_parallel_simd)
 #define VELOSIM_SVINT_HAS_EXP_SIMD 1
+#else
+#define VELOSIM_SVINT_HAS_EXP_SIMD 0
+#endif
 #else
 #define VELOSIM_SVINT_HAS_STD_SIMD 0
 #define VELOSIM_SVINT_HAS_EXP_SIMD 0

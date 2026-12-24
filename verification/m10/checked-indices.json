@@ -1,0 +1,131 @@
+{
+  "velosim": "f3aa4c320bceedcbcefec9c5f18553efa14fd815",
+  "frontend": "cfafed7066fd3534fcd399896c9260d23ea6a380",
+  "regressionRevision": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "build": "WSL Ubuntu 24.04, Ninja Release Clang 19.1.1 -O3 -march=native, VELOSIM_CXX=clang++-19",
+  "compilerSha256": "d0bc85bc744814d03f1269a62693dd92bd2e9fb26172c180896e4d1b2e352864",
+  "eligibleSuite": {
+    "eligible": 1112,
+    "cleanFirstRunPasses": null,
+    "unverified": 1112,
+    "semanticFailures": null,
+    "unsupported": null,
+    "regressions": null,
+    "infrastructureFailures": null,
+    "flaky": null,
+    "reason": "Historical contracts and IDs unavailable"
+  },
+  "replay": {
+    "total": 46,
+    "confirmedPass": 25,
+    "expectedNegative": 9,
+    "confirmedOtherFailure": 9,
+    "infrastructureFailure": 1,
+    "referenceDisagreement": 2,
+    "changedInputsOrVerdicts": [],
+    "comparedTo": "compat-attempts.jsonl",
+    "eligibleCredit": 0
+  },
+  "native": {
+    "ctest": 17,
+    "failed": 0,
+    "seconds": 143.33,
+    "frontendPass": 109,
+    "frontendFail": 0
+  },
+  "screen": {
+    "sources": 758,
+    "generated": 616,
+    "rejected": 142,
+    "exitCsvSha256": "b948e57c978e44f98caebd750a032a8a81a891da41967f3631d28144f2b3102d",
+    "newRejectionsWithPreviousStopLines": {},
+    "newlyGenerated": [],
+    "focusExitZeroAndMarker": [
+      "t_assoc_wildcard_method",
+      "t_assoc",
+      "t_assoc_wildcard",
+      "t_array_type_methods",
+      "t_func_automatic_clear",
+      "t_class_new_this",
+      "t_array_pattern_side_effect"
+    ],
+    "eligibleCredit": 0
+  },
+  "requirements": [
+    "VSIM-M10-QUAL-042",
+    "VFE-M10-INDEX-014"
+  ],
+  "beforeBothModes": [
+    "37 42",
+    "1 2",
+    "9 9",
+    "42 2a"
+  ],
+  "afterTwo": [
+    "0 0",
+    "55 66",
+    "55 0",
+    "77 0"
+  ],
+  "afterFour": [
+    "xx xx",
+    "55 66",
+    "55 xx",
+    "77 xx"
+  ],
+  "negative": "X and Z selectors read xx and retain 21 at the neighboring location. Two calls in the effect probe.",
+  "instrumentation": {
+    "clang19_asan_ubsan": "checked_index both modes, unknown_axis and axis_calls",
+    "libFuzzer": {
+      "target": "checked_index_fuzz.cpp",
+      "runs": 20000,
+      "seed": 531042,
+      "maxLen": 128,
+      "findings": 0,
+      "mutants": [
+        "allow column offset equal to length"
+      ],
+      "replayHex": "030b07",
+      "originalExit": 0,
+      "mutantExits": [
+        77
+      ]
+    },
+    "llvmCov19Percent": {
+      "cpp_codegen": {
+        "lines": 24.08,
+        "branches": 15.21,
+        "scope": "four sanitizer models plus clock model generation"
+      },
+      "cpp_codegen_4state": {
+        "lines": 38.34,
+        "branches": 32.58,
+        "scope": "same"
+      },
+      "elaborator": {
+        "lines": 68.19,
+        "branches": 48.81,
+        "scope": "109 C++ tests"
+      },
+      "checked_index_fuzz": {
+        "lines": 95.83,
+        "branches": 81.82
+      },
+      "generatedVtHeader": {
+        "lines": 74.29,
+        "branches": 73.68
+      }
+    }
+  },
+  "headerBytes": {
+    "before": [
+      8710,
+      6235
+    ],
+    "after": [
+      15019,
+      14295
+    ]
+  },
+  "next": "fold pure known coordinates after checking each bound"
+}

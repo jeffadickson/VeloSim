@@ -1,5 +1,9 @@
 # VeloSim
 
+[WaveForge event tracing](docs/waveforge.md) covers source-linked notes,
+assertion outcomes, transactions and latency, coverage bins, state changes
+and checkpoints in the native simulator.
+
 The included [SchematicLab](apps/SchematicLab/README.md) project provides an
 independently runnable browser schematic, waveform views and a typed MCP host.
 It is separate from HDL execution; importing it does not establish analog/HDL

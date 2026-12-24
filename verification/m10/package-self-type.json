@@ -1,0 +1,124 @@
+{
+  "requirement": "VSIM-M10-QUAL-068",
+  "frontend_requirement": "VFE-M10-PKG-024",
+  "compiler": "285fb5e2f1a0f7391836b48e27ce7331160fba86",
+  "frontend": "2079bf3ad908e8980c1445a40b59c84bd4f389ac",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "binary_sha256": "35962d061f6b1d763afc96866a5f8f9c72b3c91721fef3cea288e800a079067c",
+  "elaborator_sha256": "282fa78627b53069105b21603c8d0bcd13f6bfbe95de27fd75d79cf7d56ea2e6",
+  "configuration": "Ubuntu 24.04 clang++-19 Release -O3 -march=native, two-state. WSL r=/tmp/m10dev1212. Compiler source at 285fb5e plus CMake test registration.",
+  "before": "12-bit alias emitted 1 1 in C++ and measured one bit in C#. Rust test process overflowed stack 0xc00000fd. Nonparameterized class alias failed new in C++.",
+  "after": "12 fff and 31 in separate probes. Transitive widths 1..64 and alias update passed. Missing alias rejected across ports.",
+  "frontend_passed": {
+    "cpp": 126,
+    "rust": 46,
+    "csharp_focused": 2
+  },
+  "coverage": "LLVM 19 elaborator.cpp 8707/12452 lines, 4905/9674 branches. C# and Rust unmeasured. No independent parser fuzz.",
+  "mutation": "Clearing bit 11 in generated assignment triggered $stop at probe.sv:155 exit 1. Initial harness expected empty stdout, but diagnostic is on stdout. Confirmed no success trace.",
+  "ctest": {
+    "passed": 10,
+    "failed": 0,
+    "seconds": 63.9
+  },
+  "focused": {
+    "baseline": "python2238r",
+    "selected": 19,
+    "raw": 12,
+    "no_simulation": 1,
+    "failed": 7,
+    "qualified": 0,
+    "seconds": 52,
+    "id_hashes_matched": true,
+    "source_diff_empty": true,
+    "gained": [
+      "t_foreach_class"
+    ],
+    "lost": [
+      "t_class_param_extends3"
+    ],
+    "limitations": "Deltas already observed in scoped-handle.json. t_class_param_pkg and t_class_param_mod remain unresolved. C# and Rust class parity issue #19."
+  },
+  "commands": {
+    "pkgred": [
+      "cd \"$r/count01\";test ! -e pkg68;mkdir pkg68;cd pkg68",
+      "cat >self.sv <<'SV'",
+      "package P;",
+      "  typedef bit [11:0] word_t;",
+      "  typedef P::word_t alias_t;",
+      "endpackage",
+      "module t;",
+      "  P::alias_t a;",
+      "  initial begin a='1; $display(\"%0d %0h\", $bits(a), a); end",
+      "endmodule",
+      "SV",
+      "cat >object.sv <<'SV'",
+      "package P;",
+      "  class C;",
+      "    int x;",
+      "    function new(int n); x=n; endfunction",
+      "  endclass",
+      "  typedef P::C alias_t;",
+      "endpackage",
+      "module t;",
+      "  P::alias_t a;",
+      "  initial begin a=new(31); $display(\"%0d\",a.x); end",
+      "endmodule",
+      "SV",
+      "for i in self object;do timeout 60 ../build/bin/velosim_cc --binary --top t --Mdir \"old$i\" \"$i.sv\" >\"$i.log\" 2>&1 && timeout 5 \"old$i/Vt\" || tail -4 \"$i.log\";done"
+    ],
+    "cpp68red": [
+      "test -d velosim-frontend-development/cpp/tests;test -d \"$r/count01/pkg68\";cp velosim-frontend-development/cpp/tests/test_main.cpp \"$r/count01/pkg68/\";cd \"$r/count01/pkg68\";clang++-19 -std=c++26 -O0 -march=native -DNDEBUG -DVFE_UHDM_FORK_CONTROLS=1 -DVFE_UHDM_FORK_JOIN_MODES=1 -I\"$r/cpp/include\" test_main.cpp ../build/vfe_cpp_build/libvfe_cpp.a -o red >build.log 2>&1 || { tail -7 build.log;exit 1; };./red >red.log 2>&1 || grep -A1 FAIL red.log"
+    ],
+    "build68": [
+      "test -d velosim-frontend-development/cpp/tests;test -d \"$r/cpp/tests\";cp velosim-frontend-development/cpp/tests/test_main.cpp \"$r/cpp/tests/\";test -d velosim-frontend-development/cpp/src/uhdm;test -d \"$r/cpp/src/uhdm\";cp velosim-frontend-development/cpp/src/uhdm/elaborator.cpp \"$r/cpp/src/uhdm/\";cd \"$r/count01\";ninja -C build -j 3 vfe_cpp_tests velosim_cc velosim_compiler_tests >fe68-build.log 2>&1 || { tail -12 fe68-build.log;exit 1; };build/bin/vfe_cpp_tests >fe68.log 2>&1 || { grep -A2 FAIL fe68.log;exit 1; };tail -4 fe68.log",
+      "cd pkg68;for i in self object;do timeout 60 ../build/bin/velosim_cc --binary --top t --Mdir \"new$i\" \"$i.sv\" >\"new$i.log\" 2>&1 && timeout 5 \"new$i/Vt\" || tail -4 \"new$i.log\";done"
+    ],
+    "ct68": [
+      "test -d VeloSim-Development/native/compiler;test -d VeloSim-Development/tests/native;test -d \"$r/count01/src/native/compiler\";test -d \"$r/count01/src/tests/native\";cp VeloSim-Development/tests/native/package_self_type.cmake \"$r/count01/src/tests/native/\";cp VeloSim-Development/CMakeLists.txt \"$r/count01/src/\";cd \"$r/count01\";cmake --build build -j 3 --target velosim_compiler_tests velosim_cc >pkg68-build.log 2>&1 || { tail -12 pkg68-build.log;exit 1; };ctest --test-dir build -j 3 -R '^compiler_(package_self_type|scoped_handle|class_handle|codegen|root_selection|display_scope|partial_stream|countbits_four|indexed_updates|timescale)$' --timeout 300 --output-on-failure >pkg68-test.log 2>&1 || { tail -25 pkg68-test.log;exit 1; };tail -6 pkg68-test.log"
+    ],
+    "cov68": [
+      "cd \"$r/count01\";test ! -e package68cov;test -d \"$r/cpp/src/uhdm\";mkdir package68cov;cd package68cov",
+      "src=\"$r/cpp/src/uhdm/elaborator.cpp\"",
+      "clang++-19 -O0 -DNDEBUG -std=c++26 -march=native -I\"$r/cpp/include\" -fprofile-instr-generate -fcoverage-mapping -c \"$src\" -o fe.o >build.log 2>&1 || { tail -8 build.log;exit 1; }",
+      "clang++-19 -fprofile-instr-generate ../build/vfe_cpp_build/CMakeFiles/vfe_cpp_tests.dir/tests/test_main.cpp.o fe.o ../build/vfe_cpp_build/libvfe_cpp.a -o test",
+      "LLVM_PROFILE_FILE=fe.profraw ./test >log 2>&1 || { grep FAIL log;exit 1; }",
+      "llvm-profdata-19 merge -sparse fe.profraw -o fe.profdata",
+      "llvm-cov-19 report ./test -instr-profile=fe.profdata \"$src\" | tail -2",
+      "llvm-cov-19 export ./test -instr-profile=fe.profdata \"$src\" -format=lcov >lines.info",
+      "awk -F'[:,]' '$2>=5624 && $2<=5636{if($1==\"DA\"){l++;h+=($3>0)}if($1==\"BRDA\"){b++;c+=($5>0)}}END{print h,l,c,b}' lines.info"
+    ],
+    "mut68": [
+      "cd \"$r/count01\";test ! -e pkg68mut;cp -r build/package-self-test/*/model pkg68mut;cd pkg68mut;grep -q 's15_x12 = static_cast<uint16_t>(0xfffULL)' Vt.h",
+      "sed -i '/s15_x12 = static_cast<uint16_t>/s/0xfffULL/0x7ffULL/' Vt.h",
+      "timeout 60 clang++-19 -std=c++20 -O0 -pthread Vt__main.cpp -o mutant >build.log 2>&1",
+      "rc=0;timeout 10 ./mutant >out 2>err || rc=$?;echo \"mutant=$rc\";head -2 err;test $rc = 1;test ! -s out"
+    ],
+    "replay68": [
+      "test -d VeloSim-Development/tools/M10Qualification;src=\"$PWD/VeloSim-Development/tools/M10Qualification\"",
+      "test -d \"$r/v5.050/test_regress\";test ! -e \"$r/pkg68replay\";cp -a \"$r/v5.050\" \"$r/pkg68replay\"",
+      "cd \"$r/pkg68replay/test_regress\"",
+      "cp \"$src\"/{velosim_backend.py,velosim_results.py,upstream_host.cpp} .",
+      "cp \"$r/count01/build/bin/velosim_cc\" .",
+      "export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" VERILATOR_BIN=/usr/bin/verilator_bin",
+      "ulimit -c 0",
+      "python3 velosim_backend.py;python3 -c 'import velosim_backend as b;b.require_gate_dependencies()'",
+      "cut -d, -f1 ../../python2238r/drivers.csv |grep -E '^t_(package|pkg|class_param_(pkg|mod|extends3)$|foreach_class$|timing_wait[12]$)'|sort -u >../ids",
+      "grep -q '^t_timing_wait1$' ../ids",
+      "mapfile -t drivers < <(sed 's|^|t/|;s|$|.py|' ../ids)",
+      "timeout -k 5 900 python3 -u velosim_driver.py --velosim -j 3 \"${drivers[@]}\" >../campaign.log 2>&1 || echo $? >../exit",
+      "tail -2 ../campaign.log",
+      "diff -qr --exclude=__pycache__ \"$r/v5.050/test_regress/t\" t",
+      "python3 - <<'PY'",
+      "import glob,json,velosim_results,collections",
+      "base={x['id']:x for x in map(json.loads,open('../../python2238r/drivers.jsonl'))}",
+      "rows=[json.load(open(f)) for f in glob.glob('obj_velosim/*/velosim.json')]",
+      "assert {x['id'] for x in rows}==set(open('../ids').read().split())",
+      "for x in rows:",
+      " b=base[x['id']];assert b['driver_sha256']==x['driver_sha256'];x['kind']=velosim_results.classify(x)",
+      " if b['kind']!=x['kind']:print(x['id'],b['kind'],x['kind'])",
+      "print(sum(base[x['id']]['kind'].startswith('driver-ok') for x in rows));print(collections.Counter(x['kind'] for x in rows))",
+      "PY"
+    ]
+  }
+}

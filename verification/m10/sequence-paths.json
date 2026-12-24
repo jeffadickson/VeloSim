@@ -1,0 +1,293 @@
+{
+  "prior": "AN",
+  "cases": 46,
+  "compiler": "183b929ed500a6336f8012d86e288d61fccd5ab7afc18585906f128acaf4e6ff",
+  "adapter": "8c4e7970d2ecd890431d2b4b5f2fff1cfc84c35919d1fd8b05e9d6588d4bf8cb",
+  "counts": {
+    "driver-ok-other": 15,
+    "generate-failure": 22,
+    "simulate-failure": 4,
+    "no-simulation": 1,
+    "driver-failure": 1,
+    "driver-ok-golden": 1,
+    "unsupported-failure": 2
+  },
+  "byId": {
+    "t_assert_basic": [
+      "0bdccbfef12620ce5d8473f3399940eb4e1ecb796aa4738378871d91d209f4bb",
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_assert_property_stop_bad": [
+      "3043831dd5902102e83db45394f86b23e387b4853734add1cbf48a3f07e5393f",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_assert_property_unsized": [
+      "52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_iff": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_opt_const": [
+      "402036a2a6c5b82ee5dc25f10352430dfeb1a31f1b2588ce10e88c8f11421df8",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_opt_const_dfg": [
+      "47f6472c5060bbda74dcc5c784e526a42b96ffbaef1833332b196e3b63068438",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_opt_const_no_expand": [
+      "58871ba46732c7cac145bcb00301e4849e9594064e5926d5cb5803f2e6f8ae66",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_opt_const_no_opt": [
+      "56e072b9ae184f991c3491b7d1c313fa6208e8e8420f29f87681d06f1c324009",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_property_accept_reject_on": [
+      "434a77af5610016d9492c594858c687ba60ed610153ec43e40a09c77e7a5ca94",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_property_arg_type": [
+      "3835a4fe1a34f28edd8ed664ff15cb0e46ddf97382b86354831819578bea393c",
+      "no-simulation",
+      "no-simulation",
+      0
+    ],
+    "t_property_case": [
+      "434a77af5610016d9492c594858c687ba60ed610153ec43e40a09c77e7a5ca94",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_property_default_clocking_sexpr": [
+      "434a77af5610016d9492c594858c687ba60ed610153ec43e40a09c77e7a5ca94",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_property_disable_iff_held": [
+      "7295c0e7eea6618fef60072190baa76f29b113a2195c2395cffacbc8500e93bc",
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_property_disable_iff_midreset": [
+      "434a77af5610016d9492c594858c687ba60ed610153ec43e40a09c77e7a5ca94",
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_property_fail_1": [
+      "d320516fbf125a9d8f519d963bd21b83fce68246be596a607b7ad6cd9266afe0",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_property_fail_2_bad": [
+      "1f6582d1ec7ac0872faf605b20770b648d81ec93753359bb7948741688564924",
+      "driver-failure",
+      "driver-failure",
+      1
+    ],
+    "t_property_if_else": [
+      "434a77af5610016d9492c594858c687ba60ed610153ec43e40a09c77e7a5ca94",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_property_imply_delay": [
+      "434a77af5610016d9492c594858c687ba60ed610153ec43e40a09c77e7a5ca94",
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_property_local_var_delay": [
+      "434a77af5610016d9492c594858c687ba60ed610153ec43e40a09c77e7a5ca94",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_property_named": [
+      "d46c4cb56385f74ef36b9b94e78ace97942996447d9517b47a862a01466ca259",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_property_negated": [
+      "d46c4cb56385f74ef36b9b94e78ace97942996447d9517b47a862a01466ca259",
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_property_pexpr": [
+      "25b122b3c198e0c054bc4010ba7efccedd5e2fb2c3ac676e1f712415bc109a95",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_property_s_eventually": [
+      "fc38a4dfb9ef3b457870cfddb87ef72d3657bcebc19e8361b592c3c888dc1486",
+      "driver-ok-golden",
+      "driver-ok-golden",
+      1
+    ],
+    "t_property_s_eventually2": [
+      "b96191b96a9ed46f8f0a27ed49a41488123df762b08e77f3e3b332b124689b12",
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_property_s_eventually_iface": [
+      "b96191b96a9ed46f8f0a27ed49a41488123df762b08e77f3e3b332b124689b12",
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_property_s_eventually_iface_param": [
+      "b96191b96a9ed46f8f0a27ed49a41488123df762b08e77f3e3b332b124689b12",
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_property_s_eventually_unsup": [
+      "0eb435eb0c2ff74fd1d8a255dcfda68214b4d516cd47163c5f00403a05fa0e48",
+      "unsupported-failure",
+      "unsupported-failure",
+      0
+    ],
+    "t_property_sexpr": [
+      "80f06e7e629e11533f2faaa2d3bc20adc36ad2b765693cf076189e8e6e334d86",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_property_sexpr_cov": [
+      "4c1c32cf3452d70265ed3207689c9e4cfa36c1ce11a5c91029b36f6e7e2bbf33",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_property_sexpr_disable": [
+      "434a77af5610016d9492c594858c687ba60ed610153ec43e40a09c77e7a5ca94",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_property_sexpr_multi": [
+      "9d67cb876e78dca5f0c4d082bcd7f2a6bfd6784a4bf84bb187f580542234ee2b",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_property_sexpr_range_delay": [
+      "434a77af5610016d9492c594858c687ba60ed610153ec43e40a09c77e7a5ca94",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_property_unsup": [
+      "e60eee15876cdb3f77c73c9d650f82aaddfdcc8e1a32eb6e4e2bd830937814ca",
+      "unsupported-failure",
+      "unsupported-failure",
+      0
+    ],
+    "t_property_until": [
+      "434a77af5610016d9492c594858c687ba60ed610153ec43e40a09c77e7a5ca94",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_property_until_implication": [
+      "e8e5e34bd0d884d1aca2781192cbb51da59bf28a699181c8a001f82098f8f174",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_property_untyped": [
+      "d46c4cb56385f74ef36b9b94e78ace97942996447d9517b47a862a01466ca259",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_sequence_bool_ops": [
+      "434a77af5610016d9492c594858c687ba60ed610153ec43e40a09c77e7a5ca94",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_sequence_first_match": [
+      "e8e5e34bd0d884d1aca2781192cbb51da59bf28a699181c8a001f82098f8f174",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_sequence_intersect": [
+      "33bc52aa3d51d7d9a272d2d507ec6f4fd21d261da3796cb0c828dc789e90cbf1",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_sequence_intersect_nevermatch": [
+      "33bc52aa3d51d7d9a272d2d507ec6f4fd21d261da3796cb0c828dc789e90cbf1",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_sequence_intersect_varlen": [
+      "33bc52aa3d51d7d9a272d2d507ec6f4fd21d261da3796cb0c828dc789e90cbf1",
+      "generate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_sequence_local_var": [
+      "434a77af5610016d9492c594858c687ba60ed610153ec43e40a09c77e7a5ca94",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_sequence_ref": [
+      "434a77af5610016d9492c594858c687ba60ed610153ec43e40a09c77e7a5ca94",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_sequence_sexpr_throughout": [
+      "434a77af5610016d9492c594858c687ba60ed610153ec43e40a09c77e7a5ca94",
+      "generate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_sequence_unused": [
+      "b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_sequence_within": [
+      "5ecffba206511cb5ee4e0da3c6cc365ced5ed40f49d82f19e88fcdc8eba730a8",
+      "generate-failure",
+      "generate-failure",
+      0
+    ]
+  }
+}

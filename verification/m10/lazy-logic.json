@@ -1,0 +1,202 @@
+{
+  "requirement": "VSIM-M10-QUAL-023",
+  "compiler": "2a5dbfa8385a7719d40bb6aea1b0e71ebcaa3bab",
+  "frontend": "e0d03160c1c8a96d0c8ea66078cc22c39bbd3bee",
+  "regressionRevision": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "compilerBinarySha256": "0f783ea375d202027869736c93e7a9ab618aab40eea4aa00dcddca4f0a70536d",
+  "baseline": "55f1038, binary hash in xz-output.json",
+  "build": "WSL Ubuntu 24.04, Ninja Release Clang 19.1.1 -O3 -march=native, VELOSIM_CXX=clang++-19",
+  "change": "Defer logical RHS and conditional arms in four-state generated C++",
+  "eligibleSuite": {
+    "eligible": 1112,
+    "cleanFirstRunPasses": null,
+    "unverified": 1112,
+    "semanticFailures": null,
+    "unsupported": null,
+    "regressions": null,
+    "infrastructureFailures": null,
+    "flaky": null,
+    "reason": "Historical contracts and IDs unavailable"
+  },
+  "native": {
+    "ctestPassed": 16,
+    "ctestTotal": 16,
+    "seconds": 95.7,
+    "frontendCpp": 95,
+    "frontendCSharp": null,
+    "frontendRust": null,
+    "strictdocExport": true
+  },
+  "differential": {
+    "fourStateReference": "Icarus 12.0 -g2012",
+    "knownReference": "Verilator 5.020 Debian 5.020-1",
+    "known": {
+      "bothModesMatchedRows": 6,
+      "sha256": "604b77d10ce6be3d8e82254497275b3099fc3ea66caaeba782834e6b65d4e6ba"
+    },
+    "scalar": {
+      "beforeCalls": 10,
+      "expectedCalls": 6,
+      "actualCalls": 6,
+      "sha256": "fbba31f1254039aa18284aad25b6b0863a88462ce80e4fcec7d910625b548f81"
+    },
+    "vector": {
+      "rows": 256,
+      "beforeDifferences": 128,
+      "afterDifferences": 0,
+      "sha256": "a6e4b15b87effc7025ca54f044f7475f76a0d903668f634d1239bfd3d63200f9"
+    },
+    "nested": {
+      "seed": "0x10c023",
+      "rows": 1024,
+      "distinctOutputRows": 208,
+      "differences": 0,
+      "sha256": "68f8aa660669a12ea7e882c1c4a01b7febbb64401b7bcfd3a4e27471602bf99f"
+    },
+    "repeated": "xz-sweep and xz-operators matched both 256-line Icarus references in xz-output.json"
+  },
+  "negative": {
+    "malformed": "module t; initial if (1'b0 && ) $finish; endmodule",
+    "observed": "exit 1, expected expression at 1:31",
+    "trap": "lazy-trap.sv exit 1, skipped=0, no unreachable output, missing fatal text and source location"
+  },
+  "mutation": {
+    "scope": "private native header copies, eager evaluation on decisive control",
+    "andFailures": 4,
+    "orFailures": 4,
+    "conditionalFailures": 16
+  },
+  "coverage": {
+    "scope": "llvm-cov 19 -O0, line and branch percentages. Native scalar ASan UBSan, separate codegen calls for scalar and known in four-state and known in two-state. No parser fuzz campaign.",
+    "velosim_lv": {
+      "line": 89.33,
+      "branch": 81.55
+    },
+    "cpp_codegen_4state": {
+      "line": 41.26,
+      "branch": 36.73
+    },
+    "cpp_codegen": {
+      "line": 20.7,
+      "branch": 13.95
+    }
+  },
+  "upstream": {
+    "scope": "v5.050 two-state release screen with upstream_host.cpp. Instrumented -O0 replay matched output. No historical credit.",
+    "t_expr_shortcircuit": "exit 0, 11 conditions, 5 is_odd calls",
+    "t_class_short_circuit": "exit 0, two setter calls, one getter",
+    "t_math_cond_short_circuit": "exit 0, six distinct 96-bit checks each hit once, silent finish",
+    "t_math_shortcircuit_assocsel": "exit 0, size comparison hit once, printed 1 and completion",
+    "t_math_shortcircuit_dynsel": "generation exit 1, unsupported hierarchical reference dict.size at line 14"
+  },
+  "next": "Restore four-state fatal diagnostics and verify stop/error contracts.",
+  "directed": {
+    "scope": "In progress at cutoff, comparison against compat-attempts.jsonl",
+    "total": 46,
+    "observed": 25,
+    "differences": [],
+    "toolSha256": "3c909ac7aa7f0c37d840859ad1e28fbbca5ccf0dd4641dc6136d97dab17120ab",
+    "observations": [
+      {
+        "Id": "assert_module",
+        "Verdict": "expected-negative"
+      },
+      {
+        "Id": "case_ports",
+        "Verdict": "confirmed-pass"
+      },
+      {
+        "Id": "class_error",
+        "Verdict": "expected-negative"
+      },
+      {
+        "Id": "class_stop",
+        "Verdict": "expected-negative"
+      },
+      {
+        "Id": "conditional_z",
+        "Verdict": "confirmed-pass"
+      },
+      {
+        "Id": "control",
+        "Verdict": "confirmed-pass"
+      },
+      {
+        "Id": "control_mutant",
+        "Verdict": "confirmed-other-failure"
+      },
+      {
+        "Id": "hang",
+        "Verdict": "confirmed-other-failure"
+      },
+      {
+        "Id": "hang_while",
+        "Verdict": "infrastructure-failure"
+      },
+      {
+        "Id": "module_error",
+        "Verdict": "expected-negative"
+      },
+      {
+        "Id": "module_fatal",
+        "Verdict": "expected-negative"
+      },
+      {
+        "Id": "module_stop",
+        "Verdict": "expected-negative"
+      },
+      {
+        "Id": "nested_interface",
+        "Verdict": "confirmed-pass"
+      },
+      {
+        "Id": "numeric_context",
+        "Verdict": "confirmed-pass"
+      },
+      {
+        "Id": "rand_callbacks",
+        "Verdict": "confirmed-other-failure"
+      },
+      {
+        "Id": "rand_disabled",
+        "Verdict": "confirmed-other-failure"
+      },
+      {
+        "Id": "rand_impossible",
+        "Verdict": "confirmed-other-failure"
+      },
+      {
+        "Id": "rand_one",
+        "Verdict": "confirmed-other-failure"
+      },
+      {
+        "Id": "rand_replay",
+        "Verdict": "confirmed-other-failure"
+      },
+      {
+        "Id": "task_stop",
+        "Verdict": "expected-negative"
+      },
+      {
+        "Id": "unfinished",
+        "Verdict": "confirmed-other-failure"
+      },
+      {
+        "Id": "unknown_task",
+        "Verdict": "confirmed-other-failure"
+      },
+      {
+        "Id": "xselect_ports",
+        "Verdict": "confirmed-pass"
+      },
+      {
+        "Id": "xz_eq_ports",
+        "Verdict": "confirmed-pass"
+      },
+      {
+        "Id": "xz_ports",
+        "Verdict": "confirmed-pass"
+      }
+    ]
+  }
+}

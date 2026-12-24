@@ -1,0 +1,31 @@
+{
+  "requirement": "VSIM-M10-QUAL-046",
+  "base": "2d26137b58875b5ed9dd6bb65e1cc5e2ff9a315d",
+  "frontend": "cfafed7066fd3534fcd399896c9260d23ea6a380",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "compiler_sha256": "08f7438b0c320d5a71bfa4c1daddafc6449e4ca386b4f023648f6b8d612a41c5",
+  "before": "Two independent modules first and second emitted only top.first without error. Forced --top t excluded other root names.",
+  "after": "Explicit selection and unique implicit root accepted. Ambiguity rejected before writing Vt.h.",
+  "native": "ctest -R '^compiler_(root_selection|codegen)$' passed 2/2",
+  "coverage": "Clang 19 -O0 -fprofile-instr-generate -fcoverage-mapping main.cpp. Three root selection inputs cover lines 473-484 and 7/8 branch outcomes in the guard. File 252/587 lines, 184/580 branches. Python contracts 5/5, 128/155 lines, 46/62 branches. No new CLI fuzz campaign.",
+  "dependency_replay": {
+    "compiler": "08e918b",
+    "solver": "Ubuntu z3 4.8.12-3.1build1",
+    "jq": "1.7.1-3ubuntu0.24.04.3",
+    "selected": 57,
+    "passed": 1,
+    "failed": 56
+  },
+  "top_replay": {
+    "selected": 54,
+    "passed": 10,
+    "failed": 44,
+    "ambiguities": 3,
+    "randomization_diagnostics": 16
+  },
+  "gate_credit": 0,
+  "previous_array_checkpoint": {
+    "native_ctest": "15/17 passed. compiler_patterns timeout at 420s and compiler_binary timeout at 240s.",
+    "replays": "Unchanged patterns.cmake and binary.cmake run serially via cmake -DCC_MODEL=... -DOUT=... -DEXT= -P ... with 5400s outer timeout, exit 0 in 985s and 842s respectively. No first-run credit."
+  }
+}

@@ -1,0 +1,161 @@
+{
+  "requirement": "VSIM-M10-QUAL-171",
+  "frontendRequirement": "VFE-M10-INTERVAL-020",
+  "velosim": "25310bfe6442e4d8dbad92371aa158ecf43028e7",
+  "frontend": "9965030e012dd557377b91a1373e095007818072",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# net11 Release packed graph, WSL Clang 19 Release single-thread two-state -O3, CMake as QUAL-168. Four-state untested.",
+  "readerSha256": "ef663a938aeaac0b8e6b8383b046d3ce1ef1a9c06fba9adbe38b6629b5fb5100",
+  "eligible": 2238,
+  "gateRun": false,
+  "qualificationCredit": 0,
+  "focusedDrivers": [
+    {
+      "id": "t_constraint_global_nested_member",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 5.775,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.437
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.014
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 5.256
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.009
+        }
+      ]
+    },
+    {
+      "id": "t_constraint_global_random",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 6.085,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.434
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.01
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 5.594
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.011
+        }
+      ]
+    },
+    {
+      "id": "t_constraint_shift_width",
+      "driver_sha256": "9a3661b2a6ba1586b858435858096ab3fe5b81a4306a465cb91e218f5e6198ce",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 5.601,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.48
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.01
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 5.061
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.011
+        }
+      ]
+    }
+  ],
+  "originalCohort": {
+    "ids": 18,
+    "elaborationRejected": 4,
+    "uniqueCompletedAcrossCheckpoints": 12,
+    "sharedSourceContractsUnverified": 2
+  },
+  "checks": {
+    "frontend": "116/116",
+    "strictdoc": "both exports passed",
+    "ctest": "1/1 compiler_csharp_packed 30.05 s",
+    "stopGuardVisits": {
+      "t_constraint_shift_width": 8
+    },
+    "mutation": "forced _align=true killed at line 31 exit 1"
+  },
+  "coveragePercent": {
+    "Vfe": [
+      50.78,
+      34.39
+    ],
+    "AlignmentCs": [
+      100,
+      74.13
+    ],
+    "cppAlignment": [
+      95.69,
+      57.05
+    ],
+    "scope": "line, branch. Coverlet on Vfe.Tests, llvm-cov on instrumented generator during alignment replay. CTest host and Python unmeasured."
+  },
+  "priorNativeBH": {
+    "idsAndHashesMatched": 2238,
+    "simulated": 1039,
+    "frameworkPassed": 1097,
+    "failed": 1140,
+    "skipped": 1,
+    "newSimulations": 3,
+    "lost": 0,
+    "qualified": 0,
+    "seconds": 3044
+  },
+  "next": "std::randomize fixed arrays and selected targets"
+}

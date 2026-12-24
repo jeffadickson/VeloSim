@@ -1,0 +1,58 @@
+[
+  {
+    "batch": "tenfinal-manifest",
+    "rawSha256": "608ed47f1f49a4010a68888525d28bcb39ac72072e08e9f00af604b13a3b515c",
+    "count": 29,
+    "compiler": "c8d001fbc9e99ebf57796312e305a55f311f55e058c0c68688e4837674af3dd3",
+    "tool": "d8d237e667167e25c5b91da73e75a0b916196ca47ee91ce3811a94d297514df2"
+  },
+  {
+    "batch": "tenfinal-supplemental",
+    "rawSha256": "88f2a8aacff3dfecd144445cbd0add5c0b6c0f287ec3ca6414a041111c5fdfac",
+    "count": 11,
+    "compiler": "c8d001fbc9e99ebf57796312e305a55f311f55e058c0c68688e4837674af3dd3",
+    "tool": "d8d237e667167e25c5b91da73e75a0b916196ca47ee91ce3811a94d297514df2"
+  },
+  {
+    "batch": "tenfinal-timing",
+    "rawSha256": "df31765fea1e2f18321f0d8cea98daedf6c61f3d4c469f9af1497594504c9139",
+    "count": 1,
+    "compiler": "c8d001fbc9e99ebf57796312e305a55f311f55e058c0c68688e4837674af3dd3",
+    "tool": "d8d237e667167e25c5b91da73e75a0b916196ca47ee91ce3811a94d297514df2"
+  },
+  {
+    "batch": "tenfinal-units",
+    "rawSha256": "84c9a0276db10745f5fcc8f52ee76ce1d014e1fa97edbaf7d5976443f7d45a64",
+    "count": 1,
+    "compiler": "c8d001fbc9e99ebf57796312e305a55f311f55e058c0c68688e4837674af3dd3",
+    "tool": "d8d237e667167e25c5b91da73e75a0b916196ca47ee91ce3811a94d297514df2"
+  },
+  {
+    "batch": "tenfinal-mixed",
+    "rawSha256": "b52e0d5f166136de62c0e895115356ae30fa9a7bc9d71c291c5fb6e7467658b3",
+    "count": 1,
+    "compiler": "c8d001fbc9e99ebf57796312e305a55f311f55e058c0c68688e4837674af3dd3",
+    "tool": "d8d237e667167e25c5b91da73e75a0b916196ca47ee91ce3811a94d297514df2"
+  },
+  {
+    "batch": "tenfinal-force",
+    "rawSha256": "55254cc25bd8008da951d4f8edf34904dc1640bf92e96f658f5f2771b0be4d0f",
+    "count": 1,
+    "compiler": "c8d001fbc9e99ebf57796312e305a55f311f55e058c0c68688e4837674af3dd3",
+    "tool": "d8d237e667167e25c5b91da73e75a0b916196ca47ee91ce3811a94d297514df2"
+  },
+  {
+    "batch": "tenfinal-replace",
+    "rawSha256": "ce4bccb45c9e8cfbc2c36efbd3b84c69e53dcf61fed4b5034485a0b939f79aed",
+    "count": 1,
+    "compiler": "c8d001fbc9e99ebf57796312e305a55f311f55e058c0c68688e4837674af3dd3",
+    "tool": "d8d237e667167e25c5b91da73e75a0b916196ca47ee91ce3811a94d297514df2"
+  },
+  {
+    "batch": "tenfinal-minimal",
+    "rawSha256": "a4dfaacf6ad8a0adfbecbad856e39b1ac4271dc5f6a4d57c1872088bbeef30b7",
+    "count": 1,
+    "compiler": "c8d001fbc9e99ebf57796312e305a55f311f55e058c0c68688e4837674af3dd3",
+    "tool": "d8d237e667167e25c5b91da73e75a0b916196ca47ee91ce3811a94d297514df2"
+  }
+]

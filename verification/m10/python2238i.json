@@ -1,0 +1,62 @@
+{
+  "selected": 2238,
+  "qualified": 0,
+  "driver_ok": 848,
+  "simulated": 1150,
+  "counts": {
+    "driver-failure": 80,
+    "driver-ok-golden": 16,
+    "driver-ok-negative": 3,
+    "driver-ok-other": 770,
+    "expectation-or-driver-failure": 47,
+    "generate-failure": 754,
+    "native-failure": 17,
+    "no-simulation": 59,
+    "simulate-failure": 250,
+    "skip": 1,
+    "timeout-or-kill": 4,
+    "unsupported-failure": 237
+  },
+  "hashes": {
+    "driver.py": "c97edacc50420ec67fb4ceebde7d3c52ba13db3cecb074088ad039a9be108a73",
+    "velosim_backend.py": "7de5100d70ec64adaf6631a0c7e40a72a0f1a87e9869548567d50c1d367c3d78",
+    "upstream_host.cpp": "2f4f26bbcb1d3b5ec21abfbcc95914c6dceffdf67a39775ecc3c973b19da22a6",
+    "velosim_cc": "9a3ef78ca6fef3c375c4468acba2d272b139309a7bba3e7adeab2e4015559c9d",
+    "velosim_driver.py": "fce0ef077e972f49c347c21657f8273c01fccc1d11ba8d0f8cd4183d9ecf3d8f",
+    "input.vc": "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00"
+  },
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "frontend": "458f7b40cf0df45d2160a47819b6567703349321",
+  "compiler": "9622e5e5214355066145c082a129bcf64b2962da",
+  "adapter": "8dd625dac1e1596e60bed631195297125756c7dc",
+  "driver_exit": 10,
+  "wall_seconds": 2444,
+  "failed": 1389,
+  "skipped": 1,
+  "missing": 0,
+  "simulated_driver_ok": 789,
+  "remaining_simulated_successes_unverified": 789,
+  "flaky_or_load_sensitive": [
+    "t_assoc",
+    "t_reloop_local",
+    "t_concat_string"
+  ],
+  "gained_raw": [
+    "t_dfg_push_sel",
+    "t_dfg_push_sel_off",
+    "t_interface_input_port_assign",
+    "t_oob_2state_array"
+  ],
+  "lost_raw": [
+    "t_concat_string"
+  ],
+  "first_run": true,
+  "mode": "two-state --verilator-compat --threads 1 --prefix Vt, clang++-19 -O3 -fvectorize -fslp-vectorize -pthread, -j 7",
+  "dependencies": "Z3 4.8.12 and jq 1.7, one clang-specific skip",
+  "source_check": "diff -qr --exclude=__pycache__ from pinned t/ clean",
+  "next": "Repair concurrent action handling and duplicate indexed updates",
+  "finish_race": [],
+  "native_crash": [
+    "t_concat_string"
+  ]
+}

@@ -1,0 +1,233 @@
+{
+  "requirements": [
+    "VFE-M10-CONSTRAINT-048",
+    "VSIM-M10-QUAL-103"
+  ],
+  "base": "b7b58c36d08e65f77a5e26b3c27567f4d383a972",
+  "frontend": "8edd12f024faacce2ed492a38aed2a5ccccbb00c",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "environment": "Ubuntu-24.04 WSL clang++-19 C++26 -O0 -march=native -DNDEBUG on instrumented compiler objects. Two-state compatibility. Original driver native models compiled -O3.",
+  "hashes": {
+    "cpp_codegen.cpp": "89c962f979ea0b0bdbabb460045891dc1f4b1c941d114204b3156471d2912dc6",
+    "cpp_codegen_random.inc": "d435bc4f57413609c63b556e14774fac02083293dbd1e6e42a3db4391d36e3c2",
+    "cpp_codegen_sequence_random.inc": "6c04c06e1b54448270bc7d627154401bc09963b122243da5c9b1543907ce23fb",
+    "elaborator.cpp": "0cb62518c548516a95fc37caa7f87a6edf1e9f195620fe09f0f315090de30ccc",
+    "cc": "aecbee9f35cbd656dd125b7d013475b63af8dd5f347255ccbbe9df5fc9acdb05"
+  },
+  "before": "Prior frontend 152 passed and occurrence_terms failed. Prior compiler rejected all five randomize calls at lines 32, 81, 115, 143, 171.",
+  "after": "153 frontend tests passed. Four focused object_random.cmake checks passed including 256 draws on seeds 2238 and 938, frozen arrays, locked target, insufficient cardinality, rollback and rejection of foreign binder, mismatched mask and unknown digits.",
+  "focused": {
+    "elapsed_seconds": 61,
+    "id": "t_constraint_array_sum_with",
+    "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "driver_ok": true,
+    "simulation_status": 0,
+    "qualified": 0,
+    "matchedPythonHashes": "AK",
+    "notes": "Two setup errors before the driver started. A post-run shell quoting error affected classification. Rechecked existing log and metadata with verify109, one completed campaign. exact109 gives the corrected standalone reproduction."
+  },
+  "observer": "Independent C++ checks in a disposable model verified 20 draws each for sum, product, AND, OR, XOR. Five separate mutations zeroed the corresponding array after validation. All five original SV checks stopped with exit 1 at lines 52, 98, 124, 152 and 180 respectively.",
+  "coverage": {
+    "scope": "LLVM 19 line/branch percentages on frontend suite and compiler generation of directed probes and original driver. No simulation coverage claim.",
+    "elaborator.cpp": [
+      75.64,
+      55.27
+    ],
+    "cpp_codegen.cpp": [
+      32.64,
+      21.31
+    ],
+    "cpp_codegen_random.inc": [
+      54.55,
+      41.99
+    ],
+    "cpp_codegen_sequence_random.inc": [
+      53.62,
+      30.98
+    ]
+  },
+  "fuzz": "4096 libFuzzer runs on the existing frontend array constraint harness, seed 2238 max_len 24. No targeted occurrence fuzz or sanitizer claim.",
+  "strictdoc": "Both HTML exports completed",
+  "parity": "https://github.com/jeffadickson/velosim-frontend/issues/33",
+  "limitations": "Fixed integral array with one independent scalar for positive exact counts. Limited uniqueness implication. Unsigned masks up to 31 bits. No conditional distribution or four-state claim.",
+  "replay": "From workspace run separate WSL Ubuntu-24.04 bash shells with r=/tmp/m10dev1212, iter108 instrumented objects and prior count01 release. Fresh count109 directory from red109. Execute redfe109, fe109, cg109, focus109, exact109, verify109, probe109 and cov109 in order. Release workflow separate and not included in these results.",
+  "commands": {
+    "red109": [
+      "test -d \"$r/count01/iter108\";test ! -e \"$r/count01/count109\";mkdir \"$r/count01/count109\";cd \"$r/count01/count109\";test -d ../../v5.050/test_regress/t",
+      "cp ../../v5.050/test_regress/t/t_constraint_array_sum_with.v deck.sv;tail -34 deck.sv",
+      "export LLVM_PROFILE_FILE=old.profraw;rc=0;timeout 25 ../iter108/cc --cc --top t --verilator-compat --Mdir old deck.sv >old.log 2>&1 || rc=$?;echo \"prior $rc\";head -12 old.log;date -u"
+    ],
+    "redfe109": [
+      "test -d velosim-frontend-development/cpp/tests;test -d \"$r/count01/count109\";cp velosim-frontend-development/cpp/tests/test_main.cpp \"$r/count01/count109/\";cd \"$r/count01/count109\";test -d \"$r/cpp/include\"",
+      "clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -I\"$r/cpp/include\" -c test_main.cpp -o tests.o >tests.log 2>&1 || { head -8 tests.log;exit 1; }",
+      "clang++-19 -fprofile-instr-generate tests.o ../iter108/fe.o ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o before",
+      "./before >before.log 2>&1 || { grep FAIL before.log|head;tail -2 before.log; }"
+    ],
+    "fe109": [
+      "test -d velosim-frontend-development/cpp/src/uhdm;test -d \"$r/count01/count109\";cp velosim-frontend-development/cpp/src/uhdm/elaborator.cpp \"$r/count01/count109/\";cd \"$r/count01/count109\";test -d \"$r/cpp/include\"",
+      "clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -I\"$r/cpp/include\" -fprofile-instr-generate -fcoverage-mapping -c elaborator.cpp -o fe.o >build.log 2>&1 || { head -8 build.log;exit 1; }",
+      "sha256sum elaborator.cpp",
+      "clang++-19 -fprofile-instr-generate tests.o fe.o ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o units",
+      "LLVM_PROFILE_FILE=fe.profraw ./units >units.log 2>&1 || { grep FAIL units.log;exit 1; };tail -2 units.log"
+    ],
+    "cg109": [
+      "test -d VeloSim-Development/native/compiler;test -d \"$r/count01/count109\";cp VeloSim-Development/native/compiler/{cpp_codegen.cpp,cpp_codegen_random.inc,cpp_codegen_sequence_random.inc,cpp_codegen_4state.inc} \"$r/count01/count109/\";cd \"$r/count01/count109\";test -d ../src/native/compiler;test -d \"$r/cpp/include\"",
+      "clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -DVFE_UHDM_FORK_CONTROLS=1 -DVFE_UHDM_FORK_JOIN_MODES=1 -DVFE_UHDM_METHOD_LOCAL_LIFETIME=1 -I../src/native/compiler -I\"$r/cpp/include\" -fprofile-instr-generate -fcoverage-mapping -c cpp_codegen.cpp -o cg.o >cg.log 2>&1 || { head -10 cg.log;exit 1; }",
+      "timeout 300 bash -c 'until test -s units.log;do sleep 5;done'",
+      "clang++-19 -fprofile-instr-generate ../build/CMakeFiles/velosim_cc.dir/native/compiler/main.cpp.o cg.o fe.o ../build/libvelosim_compiler.a ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o cc;export LLVM_PROFILE_FILE=both-%p.profraw;sha256sum cpp_codegen.cpp cpp_codegen_random.inc cpp_codegen_sequence_random.inc",
+      "rc=0;timeout 30 ./cc --cc --top t --verilator-compat --Mdir deck deck.sv >deck.log 2>&1 || rc=$?;echo \"deck $rc\";head -12 deck.log"
+    ],
+    "focus109": [
+      "test -d VeloSim-Development/tests/native;test -d \"$r/count01/count109\";cp VeloSim-Development/tests/native/object_random.cmake \"$r/count01/count109/\";cd \"$r/count01/count109\";export LLVM_PROFILE_FILE=ct-%p.profraw",
+      "timeout 360 bash -c 'until test -s deck.log; do sleep 5;done'",
+      "{ head -5 object_random.cmake; sed -n '/^function(simulate/,/^endfunction()/p; /^function(reject/,/^endfunction()/p; /^# Construct multiplicities/,$p' object_random.cmake; } >focus.cmake",
+      "grep -q '^simulate(occurrences ' focus.cmake",
+      "timeout 650 cmake -DCC_MODEL=\"$PWD/cc\" -DOUT=\"$PWD\" -DEXT= -P focus.cmake >ct.log 2>&1 || { tail -16 ct.log;exit 1; };echo occurrence_group_passed;date -u"
+    ],
+    "exact109": [
+      "test -d VeloSim-Development/tools/M10Qualification;src=\"$PWD/VeloSim-Development/tools/M10Qualification\"",
+      "test -d \"$r/v5.050/test_regress\";test ! -e \"$r/count109replay\";cp -a \"$r/v5.050\" \"$r/count109replay\"",
+      "cd \"$r/count109replay/test_regress\"",
+      "cp \"$src\"/{velosim_backend.py,velosim_results.py,upstream_host.cpp} .",
+      "cp \"$r/count01/count109/cc\" velosim_cc;export LLVM_PROFILE_FILE=\"$r/count01/count109/drivers-%p.profraw\"",
+      "export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" VERILATOR_BIN=/usr/bin/verilator_bin",
+      "ulimit -c 0",
+      "python3 velosim_backend.py;python3 -c 'import velosim_backend as b;b.require_gate_dependencies()'",
+      "cut -d, -f1 ../../python2238ak/drivers.csv |sort -u >../all",
+      "printf '%s\\n' t_constraint_array_sum_with |sort -u >../ids",
+      "grep -q '^t_constraint_array_sum_with$' ../ids",
+      "wc -l ../ids",
+      "mapfile -t drivers < <(sed 's|^|t/|;s|$|.py|' ../ids)",
+      "timeout -k 5 900 python3 -u velosim_driver.py --velosim -j 1 \"${drivers[@]}\" >../campaign.log 2>&1 || echo $? >../exit",
+      "tail -2 ../campaign.log",
+      "diff -qr --exclude=__pycache__ \"$r/v5.050/test_regress/t\" t",
+      "python3 - <<'PY'",
+      "import glob,json,velosim_results,collections",
+      "base={x['id']:x for x in map(json.loads,open('../../python2238ak/drivers.jsonl'))}",
+      "rows=[json.load(open(f)) for f in glob.glob('obj_velosim/*/velosim.json')]",
+      "assert {x['id'] for x in rows}==set(open('../ids').read().split())",
+      "for x in rows:",
+      " b=base[x['id']];assert b['driver_sha256']==x['driver_sha256'];x['kind']=velosim_results.classify(x)",
+      " if b['kind']!=x['kind']:print(x['id'],b['kind'],x['kind'])",
+      "print(sum(base[x['id']]['kind'].startswith('driver-ok') for x in rows));print(collections.Counter(x['kind'] for x in rows))",
+      "PY"
+    ],
+    "verify109": [
+      "test -d \"$r/count109replay/test_regress\";cd \"$r/count109replay/test_regress\";grep -c '^==TESTS DONE' ../campaign.log;sha256sum t/t_constraint_array_sum_with.py;diff -qr --exclude=__pycache__ \"$r/v5.050/test_regress/t\" t",
+      "python3 - <<'PY'",
+      "import glob,json,velosim_results,collections",
+      "base={x['id']:x for x in map(json.loads,open('../../python2238ak/drivers.jsonl'))}",
+      "rows=[json.load(open(f)) for f in glob.glob('obj_velosim/*/velosim.json')]",
+      "assert {x['id'] for x in rows}==set(open('../ids').read().split())",
+      "for x in rows:",
+      " b=base[x['id']];assert b['driver_sha256']==x['driver_sha256'];x['kind']=velosim_results.classify(x)",
+      " if b['kind']!=x['kind']:print(x['id'],b['kind'],x['kind'])",
+      "print(sum(base[x['id']]['kind'].startswith('driver-ok') for x in rows));print(collections.Counter(x['kind'] for x in rows))",
+      "PY",
+      "export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\"",
+      "jq -c '[.id,.driver_sha256,.events[-1].phase,.events[-1].status,.driver_ok]' obj_velosim/*/velosim.json;tail -10 obj_velosim/t_constraint_array_sum_with/vlt_sim.log;date -u"
+    ],
+    "probe109": [
+      "test -d \"$r/count109replay/test_regress\";cd \"$r/count109replay/test_regress\"",
+      "export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\"",
+      "src=obj_velosim/t_constraint_array_sum_with/build0;test -d \"$src\";dst=\"$r/count01/count109/oracle\";test ! -e \"$dst\";mkdir \"$dst\"",
+      "cat >\"$dst/check.hpp\" <<'CPP'",
+      "// Verify all five classes in the pinned aggregate driver immediately",
+      "// after publication. Inject faults after the independent check so the",
+      "// original SystemVerilog self-checks must detect each corruption.",
+      "#include <cstdio>",
+      "#include <cstdlib>",
+      "#include <cstdint>",
+      "template<class A>",
+      "void check_draw(unsigned group, A& a, unsigned repeated) {",
+      "    unsigned hits[256]{}, nonzero=0, prod=1, bits=0, all=255, parity=0;",
+      "    for (unsigned x : a) {",
+      "        ++hits[x];",
+      "        if (x) { ++nonzero; prod*=x; }",
+      "        bits|=x; all&=x; parity^=x;",
+      "    }",
+      "    bool ok=true;",
+      "    switch (group) {",
+      "    case 1:",
+      "        ok=hits[repeated]==3;",
+      "        for(unsigned i=0;i<256;++i) if(i!=repeated && hits[i]>1) ok=false;",
+      "        break;",
+      "    case 2: ok=nonzero>=2 && prod<=100; break;",
+      "    case 3: ok=(all&240)==80; break;",
+      "    case 4: ok=(bits&8)==8; break;",
+      "    case 5: ok=parity!=0 && nonzero>=2; break;",
+      "    default: std::exit(92);",
+      "    }",
+      "    if (!ok) std::exit(91);",
+      "    std::fprintf(stderr,\"verified %u\\n\",group);",
+      "    const auto* inject=std::getenv(\"CORRUPT_DRAW\");",
+      "    if (inject && std::atoi(inject)==static_cast<int>(group)) a.fill(0);",
+      "}",
+      "CPP",
+      "awk '{print} / = std::move\\(_next_f_array\\);/ {++n;print \"      check_draw(\" n \", f_array, \" (n==1?\"f_repeated_value\":\"0\") \");\"} END {if(n!=5)exit 1}' \"$src/Vt.h\" >\"$dst/Vt.h\"",
+      "mapfile -t flags < <(jq -r '.events[1].argv[9:13][]' \"$src/../velosim.json\")",
+      "test \"${#flags[@]}\" = 4",
+      "timeout 300 clang++-19 -std=c++20 -O1 -pthread -include \"$dst/check.hpp\" -I\"$dst\" -I\"$src\" \"${flags[@]}\" upstream_host.cpp -o \"$dst/Vt\" >\"$dst/build.log\" 2>&1 || { head -6 \"$dst/build.log\";exit 1; }",
+      "ulimit -c 0",
+      "timeout 12 \"$dst/Vt\" >\"$dst/good.log\" 2>&1 || { tail -6 \"$dst/good.log\";exit 1; };grep verified \"$dst/good.log\"|sort|uniq -c;test \"$(grep -c verified \"$dst/good.log\")\" = 100",
+      "for i in 1 2 3 4 5;do rc=0;CORRUPT_DRAW=$i timeout 12 \"$dst/Vt\" >\"$dst/mut$i.log\" 2>&1 || rc=$?;echo \"group $i rc=$rc\";grep -m1 -F '$stop' \"$dst/mut$i.log\" || :;done"
+    ],
+    "cov109": [
+      "test -d \"$r/count01/count109\";cd \"$r/count01/count109\";date -u;sha256sum cc;llvm-profdata-19 merge -sparse fe.profraw both-*.profraw drivers-*.profraw ct-*.profraw -o all.profdata;llvm-cov-19 report ./cc -instr-profile=all.profdata \"$PWD/elaborator.cpp\" \"$PWD/cpp_codegen.cpp\" \"$PWD/cpp_codegen_random.inc\" \"$PWD/cpp_codegen_sequence_random.inc\"|tail -7;tail -6 ../../count109replay/campaign.log|cut -c1-132;date -u"
+    ],
+    "fuzz109": [
+      "test -d velosim-frontend-development/cpp/tests;test -d \"$r/count01/count109\";cp velosim-frontend-development/cpp/tests/array_constraint_fuzz.cpp \"$r/count01/count109/\";cd \"$r/count01/count109\";test -d \"$r/cpp/include\";test ! -e corpus;mkdir corpus;printf '\\000\\011\\012\\006\\010' >corpus/simple;printf '\\015\\000\\001\\002\\003\\004\\005\\006\\007\\010' >corpus/set;printf '\\033\\012\\000\\024\\010' >corpus/fold",
+      "nice -n 12 clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -I\"$r/cpp/include\" -fsanitize=fuzzer -fprofile-instr-generate array_constraint_fuzz.cpp fe.o ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o fuzz >fuzzbuild.log 2>&1 || { head -10 fuzzbuild.log;exit 1; }",
+      "LLVM_PROFILE_FILE=fuzz.profraw timeout 150 ./fuzz -seed=2238 -runs=4096 -max_len=24 -timeout=8 corpus >fuzz.log 2>&1 || { tail -10 fuzz.log;exit 1; };tail -6 fuzz.log"
+    ],
+    "sd109": [
+      "test -d VeloSim-Development/docs;test -d velosim-frontend-development;test -d \"$r/count01/count109\";cp VeloSim-Development/docs/m10-requirements.sdoc velosim-frontend-development/M10-requirements.sdoc \"$r/count01/count109/\";cd \"$r/count01/count109\";test -d \"$HOME/.cache/trs-risc-strictdoc/bin\";for i in m10 M10;do \"$HOME/.cache/trs-risc-strictdoc/bin/strictdoc\" export \"$i-requirements.sdoc\" --formats html --output-dir \"$r/sdoc-count109-$i\" >\"$i.log\" 2>&1 || { tail -6 \"$i.log\";exit 1; };tail -1 \"$i.log\";grep -rl 'CONSTRAINT-048' \"$r/sdoc-count109-$i\"|head -1;done"
+    ],
+    "saferelease109": [
+      "test -d \"$r/count01/iter108\";test -d \"$r/count01/count109\"",
+      "timeout 7200 bash -c 'until grep -qs \"Total Test time\" \"$1/count01/iter108/ctest-final.log\"; do sleep 20;done' -- \"$r\"",
+      "cmp VeloSim-Development/native/compiler/cpp_codegen_sequence_random.inc \"$r/count01/count109/cpp_codegen_sequence_random.inc\"",
+      "cmp velosim-frontend-development/cpp/src/uhdm/elaborator.cpp \"$r/count01/count109/elaborator.cpp\"",
+      "cmp VeloSim-Development/tests/native/object_random.cmake \"$r/count01/count109/object_random.cmake\"",
+      "cmp velosim-frontend-development/cpp/tests/test_main.cpp \"$r/count01/count109/test_main.cpp\"",
+      "(",
+      "test -d VeloSim-Development/tests/native;test -d \"$r/count01/src/tests/native\";cp VeloSim-Development/tests/native/object_random.cmake \"$r/count01/src/tests/native/\"",
+      "test -d VeloSim-Development/native/compiler;test -d \"$r/count01/src/native/compiler\";test -d \"$r/count01/count109\"",
+      "cp VeloSim-Development/native/compiler/{cpp_codegen.cpp,cpp_codegen_random.inc,cpp_codegen_sequence_random.inc} \"$r/count01/src/native/compiler/\"",
+      "test -d velosim-frontend-development/cpp/src/uhdm;test -d \"$r/cpp/src/uhdm\";test -d \"$r/cpp/tests\";test -d \"$r/count01/count109\"",
+      "cp velosim-frontend-development/cpp/src/uhdm/elaborator.cpp \"$r/cpp/src/uhdm/\"",
+      "cp velosim-frontend-development/cpp/tests/test_main.cpp \"$r/cpp/tests/\"",
+      "cd \"$r/count01\";nice -n 12 cmake --build build -j 1 --target velosim_cc vfe_cpp_tests velosim_compiler_tests >count109/release.log 2>&1 || { tail -12 count109/release.log;exit 1; };sha256sum build/bin/velosim_cc;timeout 180 build/bin/vfe_cpp_tests >count109/release-units.log 2>&1 || { grep FAIL count109/release-units.log;exit 1; };tail -2 count109/release-units.log",
+      ")",
+      "(",
+      "test -d VeloSim-Development/tools/M10Qualification;src=\"$PWD/VeloSim-Development/tools/M10Qualification\"",
+      "test -d \"$r/v5.050/test_regress\";test ! -e \"$r/count109release\";cp -a \"$r/v5.050\" \"$r/count109release\"",
+      "cd \"$r/count109release/test_regress\"",
+      "cp \"$src\"/{velosim_backend.py,velosim_results.py,upstream_host.cpp} .",
+      "cp \"$r/count01/build/bin/velosim_cc\" .;sha256sum velosim_cc",
+      "export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" VERILATOR_BIN=/usr/bin/verilator_bin",
+      "ulimit -c 0",
+      "python3 velosim_backend.py;python3 -c 'import velosim_backend as b;b.require_gate_dependencies()'",
+      "cut -d, -f1 ../../python2238ak/drivers.csv |sort -u >../all",
+      "printf '%s\\n' t_constraint_array_index t_constraint_array_index_simple t_constraint_array_sum_with t_constraint_assoc_arr_basic t_constraint_assoc_arr_others t_randomize_assoc_size t_constraint_array_reduction_inherit t_constraint_dyn_array_reduction t_constraint_dyn_size_inline t_randomize_queue_size_element t_randomize_complex_queue t_queue_compare |sort -u >../ids",
+      "grep -q '^t_randomize_complex_queue$' ../ids",
+      "wc -l ../ids",
+      "mapfile -t drivers < <(sed 's|^|t/|;s|$|.py|' ../ids)",
+      "timeout -k 5 900 python3 -u velosim_driver.py --velosim -j 1 \"${drivers[@]}\" >../campaign.log 2>&1 || echo $? >../exit",
+      "tail -2 ../campaign.log",
+      "diff -qr --exclude=__pycache__ \"$r/v5.050/test_regress/t\" t",
+      "python3 - <<'PY'",
+      "import glob,json,velosim_results,collections",
+      "base={x['id']:x for x in map(json.loads,open('../../python2238ai/drivers.jsonl'))}",
+      "rows=[json.load(open(f)) for f in glob.glob('obj_velosim/*/velosim.json')]",
+      "assert {x['id'] for x in rows}==set(open('../ids').read().split())",
+      "for x in rows:",
+      " b=base[x['id']];assert b['driver_sha256']==x['driver_sha256'];x['kind']=velosim_results.classify(x)",
+      " if b['kind']!=x['kind']:print(x['id'],b['kind'],x['kind'])",
+      "print(sum(base[x['id']]['kind'].startswith('driver-ok') for x in rows));print(collections.Counter(x['kind'] for x in rows))",
+      "PY",
+      ")",
+      "test -d \"$r/count01/count109\";cd \"$r/count01\";ctest --test-dir build -j 1 -R '^compiler_(codegen|object_random|nested_sequences)$' --output-on-failure >count109/ctest-final.log 2>&1 || { tail -19 count109/ctest-final.log;exit 1; };tail -11 count109/ctest-final.log"
+    ]
+  }
+}

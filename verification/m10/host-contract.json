@@ -1,0 +1,84 @@
+{
+  "requirement": "VSIM-M10-QUAL-079",
+  "compiler": "45b3e3c63923ef05543851175170c35989c2caff",
+  "frontend": "faa768e66674b0d32958a85f8927968ade7adb2a",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "sha256": {
+    "backend": "fae2509680b64d05e2dace98ac326e69b6cd5fdcef397e83e2217216cd317067",
+    "contracts": "37997a749edd612674335d8d2af07ed560f7c113a9a3c01acf1e24a74124baf9"
+  },
+  "coverage": {
+    "scope": "Coverage.py 7.18.0 Python 3.12 contracts, backend covered/total",
+    "lines": [
+      131,
+      139
+    ],
+    "branches": [
+      58,
+      62
+    ]
+  },
+  "contracts": [
+    13,
+    13
+  ],
+  "mutation": "Removing the SystemC guard reproduced the pre-fix missing exception",
+  "focused": {
+    "baseline": "python2238w",
+    "drivers": 78,
+    "framework": 15,
+    "simulatorBefore": 13,
+    "simulatorAfter": 14,
+    "failed": 63,
+    "noSimulation": 1,
+    "automaticCredit": 0,
+    "gains": [
+      "t_net_delay_timing",
+      "t_timing_nested_assignment_on_lhs"
+    ],
+    "withdrawn": [
+      "t_trace_string_fst_sc",
+      "t_trace_scstruct (no simulation)"
+    ],
+    "reason": "explicit --sc cannot run on the C++ wrapper",
+    "seconds": 38
+  },
+  "commands": {
+    "ct80": [
+      "test -d VeloSim-Development/tools/M10Qualification;src=\"$PWD/VeloSim-Development/tools/M10Qualification\";test -d \"$r/v5.050/test_regress\";test ! -e \"$r/host80\";cp -a \"$r/v5.050\" \"$r/host80\"",
+      "cd \"$r/host80/test_regress\";cp \"$src\"/{velosim_backend.py,velosim_results.py,velosim_contracts.py} .;python3 velosim_backend.py;rc=0;python3 velosim_contracts.py Contracts.test_host_and_timescale_contract >red.log 2>&1 || rc=$?;tail -7 red.log;test \"$rc\" = 1"
+    ],
+    "cov80": [
+      "test -d VeloSim-Development/tools/M10Qualification;test -d \"$r/host80/test_regress\";cp VeloSim-Development/tools/M10Qualification/{velosim_backend.py,velosim_contracts.py} \"$r/host80/test_regress/\";export LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\";cd \"$r/host80/test_regress\";test -d /usr/lib/python3/dist-packages;export PYTHONPATH=/usr/lib/python3/dist-packages;test -d \"$r/cov2238/bin\";cov=\"$r/cov2238/bin/coverage\";\"$cov\" run --branch velosim_contracts.py >contracts.log 2>&1 || { tail -16 contracts.log;exit 1; };tail -4 contracts.log;\"$cov\" report velosim_backend.py velosim_results.py; \"$cov\" json -o cov.json; \"$r/tools2238/pkg/usr/bin/jq\" '.files|to_entries[]|select(.key==\"velosim_backend.py\" or .key==\"velosim_results.py\")|.value.summary' cov.json"
+    ],
+    "mut80": [
+      "cd \"$r/host80/test_regress\";test ! -e ../mut;mkdir ../mut;cp velosim_{backend,results,contracts}.py ../mut/;cd ../mut;sed -i 's/if \"--sc\" in options or \"-sc\" in options:/if False:/' velosim_backend.py;rc=0;python3 velosim_contracts.py Contracts.test_host_and_timescale_contract >log 2>&1 || rc=$?;grep 'AssertionError' log;test \"$rc\" = 1"
+    ],
+    "replay79": [
+      "test -d VeloSim-Development/tools/M10Qualification;src=\"$PWD/VeloSim-Development/tools/M10Qualification\"",
+      "test -d \"$r/v5.050/test_regress\";test ! -e \"$r/net79replay\";cp -a \"$r/v5.050\" \"$r/net79replay\"",
+      "cd \"$r/net79replay/test_regress\"",
+      "cp \"$src\"/{velosim_backend.py,velosim_results.py,upstream_host.cpp} .",
+      "cp \"$r/count01/build/bin/velosim_cc\" .",
+      "export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" VERILATOR_BIN=/usr/bin/verilator_bin",
+      "ulimit -c 0",
+      "python3 velosim_backend.py;python3 -c 'import velosim_backend as b;b.require_gate_dependencies()'",
+      "cut -d, -f1 ../../python2238w/drivers.csv|grep -E '^t_(delay|net_delay|timing_|initial_delay|order$|risefall_delay|specparam|property_s_eventually|multidriven_class|cover_line_sc$|sc_vl_assign_sbw$|trace_scstruct$|trace_string_fst_sc$|vpi_sc$|gate_basic_timing$|order_timing$|sys_delta_monitor$)'|sort -u >../ids",
+      "grep -q '^t_timing_wait1$' ../ids",
+      "mapfile -t drivers < <(sed 's|^|t/|;s|$|.py|' ../ids)",
+      "timeout -k 5 900 python3 -u velosim_driver.py --velosim -j 3 \"${drivers[@]}\" >../campaign.log 2>&1 || echo $? >../exit",
+      "tail -2 ../campaign.log",
+      "diff -qr --exclude=__pycache__ \"$r/v5.050/test_regress/t\" t",
+      "python3 - <<'PY'",
+      "import glob,json,velosim_results,collections",
+      "base={x['id']:x for x in map(json.loads,open('../../python2238w/drivers.jsonl'))}",
+      "rows=[json.load(open(f)) for f in glob.glob('obj_velosim/*/velosim.json')]",
+      "assert {x['id'] for x in rows}==set(open('../ids').read().split())",
+      "for x in rows:",
+      " b=base[x['id']];assert b['driver_sha256']==x['driver_sha256'];x['kind']=velosim_results.classify(x)",
+      " if b['kind']!=x['kind']:print(x['id'],b['kind'],x['kind'])",
+      "print(sum(base[x['id']]['kind'].startswith('driver-ok') for x in rows));print(collections.Counter(x['kind'] for x in rows))",
+      "PY"
+    ]
+  }
+}

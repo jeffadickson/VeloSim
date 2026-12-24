@@ -1,0 +1,156 @@
+{
+  "frontend": "7b98a34cc523f4867adfd7fd535b0939fae9e639",
+  "requirement": "VSIM-M10-QUAL-380",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux instrumented reader clang++-19 -O0 -march=native with Release reader support objects",
+  "readerSha256": "1c133ebf2e2ae0d31e15b330311ed94273b078beba22dcb7d9b1004347775184",
+  "eligible": 2238,
+  "run": "cs497pre",
+  "selected": 6,
+  "accepted": 5,
+  "failed": 1,
+  "acceptedSimulations": 5,
+  "qualified": 0,
+  "retries": 0,
+  "workers": 2,
+  "summary": "==TESTS DONE, FAILED: Passed 5  Failed 1  Time 0:53",
+  "columns": [
+    "driver",
+    "driver_sha256",
+    "phaseStatuses",
+    "seconds",
+    "driverAccepted"
+  ],
+  "cases": [
+    [
+      "t_array_method",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      30.079,
+      true
+    ],
+    [
+      "t_array_query_with",
+      "d46c4cb56385f74ef36b9b94e78ace97942996447d9517b47a862a01466ca259",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      14.561,
+      true
+    ],
+    [
+      "t_assoc",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      20.94,
+      true
+    ],
+    [
+      "t_assoc2",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      10.104,
+      true
+    ],
+    [
+      "t_func_automatic_clear",
+      "b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",
+      [
+        0,
+        0,
+        0,
+        1
+      ],
+      14.752,
+      false
+    ],
+    [
+      "t_with",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      12.464,
+      true
+    ]
+  ],
+  "replayColumns": [
+    "driver",
+    "status",
+    "output_match",
+    "identified",
+    "not_observed",
+    "header_sha256"
+  ],
+  "replays": [
+    [
+      "t_array_query_with",
+      "observed",
+      true,
+      6,
+      0,
+      "77d29333e7a57e19cbac301e02dfb8108e0070709b40ae1279ac566fbcad09c1"
+    ],
+    [
+      "t_array_method",
+      "observed",
+      true,
+      36,
+      0,
+      "8ff64e97eb1732d634c6a2da5a7735344f7fb9f4325ecf2edd8d6ea37811fa31"
+    ],
+    [
+      "t_with",
+      "observed",
+      true,
+      16,
+      0,
+      "9ee3c236ff10534c2a43290f833f145e664abb4c34536061918b9d4ac222db9a"
+    ],
+    [
+      "t_assoc",
+      "observed",
+      true,
+      61,
+      0,
+      "833d237e5f6787a7cb9b8b2be78632399c1ffac75fae90cb80aee46512aa1228"
+    ],
+    [
+      "t_assoc2",
+      "observed",
+      true,
+      2,
+      0,
+      "6433813948eb9934e5253dbd34c5f2d481d2249cb45c8d233c59231f9a33ce53"
+    ]
+  ],
+  "identified": 121,
+  "notObserved": 0,
+  "generatedCoveragePercent": {
+    "line": 66.04,
+    "branch": 42.86
+  },
+  "before": "55b180d0157f22b164465c78ebb19607c1c2e0da",
+  "vfeDllSha256": "f9d05509e45907ca549e879e5fe17d32adff397cbda05dcc3b8c34b8803367ff"
+}

@@ -6,6 +6,9 @@
 #if defined(VELOSIM_GPU_HAS_WGPU)
 #include <webgpu/webgpu.h>
 #include <webgpu/wgpu.h>
+#if defined(WGPU_STRLEN)
+#error "VeloSim.Gpu uses the wgpu-native v22 C API; this webgpu.h is from a later, incompatible release."
+#endif
 #endif
 
 namespace velosim::gpu {
@@ -40,6 +43,21 @@ GpuRunResult run_wgsl_batch_wgpu(const std::string& wgsl_source,
     res.wgpu_compiled = true;
     if (soa_buf.size() != layout.total_u32_elements()) {
         res.error = "SoA buffer size mismatch.";
+        return res;
+    }
+
+    // wgpu-native aborts the process on a validation error, so check the default WebGPU limits first.
+    constexpr uint64_t kMaxStorageBindingBytes = 128ull * 1024ull * 1024ull;
+    constexpr uint64_t kMaxWorkgroupsPerDimension = 65535ull;
+    const uint64_t workgroups = workgroup_size == 0u ? 0u
+        : (static_cast<uint64_t>(layout.num_instances) + workgroup_size - 1u) / workgroup_size;
+    if (workgroups == 0u || soa_buf.empty()) {
+        res.error = "Nothing to run: instances and workgroup size must be nonzero.";
+        return res;
+    }
+    if (workgroups > kMaxWorkgroupsPerDimension ||
+        static_cast<uint64_t>(soa_buf.size()) * sizeof(uint32_t) > kMaxStorageBindingBytes) {
+        res.error = "Batch exceeds WebGPU limits (65535 workgroups, 128 MiB of state). Use fewer instances.";
         return res;
     }
 
@@ -156,8 +174,7 @@ GpuRunResult run_wgsl_batch_wgpu(const std::string& wgsl_source,
     WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(encoder, &pass_desc);
     wgpuComputePassEncoderSetPipeline(pass, pipeline);
     wgpuComputePassEncoderSetBindGroup(pass, 0, bind_group, 0, nullptr);
-    const uint32_t wg_count = (layout.num_instances + workgroup_size - 1u) / workgroup_size;
-    wgpuComputePassEncoderDispatchWorkgroups(pass, wg_count, 1, 1);
+    wgpuComputePassEncoderDispatchWorkgroups(pass, static_cast<uint32_t>(workgroups), 1, 1);
     wgpuComputePassEncoderEnd(pass);
     wgpuComputePassEncoderRelease(pass);
 

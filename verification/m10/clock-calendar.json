@@ -1,0 +1,58 @@
+{
+  "requirement": "VSIM-M10-QUAL-059",
+  "parent": "f361366dc9c4ad5e0bdaae712fdb2b5b988466d2",
+  "source_sha256": "8d14b2cba92e0f0bdcf6ab340be39babeed0cfe20a8b17e613c514de22007341",
+  "compiler_sha256": "51e7b3c56117e712c11a3a2c39bc65867c5d2fb8f7aff981ed900c3b4d19c921",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "frontend": "e321424eb59f8f52018f35bff0864de9b0d00f1f",
+  "mode": "WSL Ubuntu-24.04 two-state single-thread Release clang++-19",
+  "build": "cmake --build build -j 4 --target velosim_compiler_tests velosim_cc",
+  "before": "3bc264d rejected calendar.sv with VSIM_UNSUPPORTED for oscillator and timed startup",
+  "reference": "Icarus 12.0 iverilog -g2012 -s t -o iv calendar.sv && vvp iv matched A through E, finish at 11",
+  "ctest": "--test-dir build -j 3 -R '^compiler_(codegen|clock_calendar|initial_edges|oscillators|child_delays|sva_actions|countbits_four|timescale)$' --timeout 300 --output-on-failure",
+  "passed": 8,
+  "failed": 0,
+  "additional": "Re-ran compiler_clock_calendar with API probe, passed. mt19937 seed 2238, ticks 0..3000 with 1..4 evals and missed slot negative.",
+  "coverage": {
+    "scope": "clang++-19 -O0 cpp_codegen.cpp with clock_calendar two SV models before API addition only",
+    "line_percent": 20,
+    "branch_percent": 12.95,
+    "commands": [
+      "flags=\"-I../src/native/compiler -I$r/cpp/include -std=c++26 -march=native -DNDEBUG -O0\"",
+      "$cxx $flags -fprofile-instr-generate -fcoverage-mapping -c cpp_codegen.cpp -o code.o >build.log 2>&1 || { tail -10 build.log;exit 1; }",
+      "$cxx -fprofile-instr-generate ../build/CMakeFiles/velosim_cc.dir/native/compiler/main.cpp.o code.o ../build/libvelosim_compiler.a ../build/vfe_cpp_build/libvfe_cpp.a -o cc",
+      "LLVM_PROFILE_FILE=test-%p.profraw cmake -DCC_MODEL=\"$PWD/cc\" -DOUT=\"$PWD/check\" -P clock_calendar.cmake",
+      "llvm-profdata-19 merge -sparse test-*.profraw -o test.profdata",
+      "llvm-cov-19 report ./cc -instr-profile=test.profdata \"$PWD/cpp_codegen.cpp\"|tail -2",
+      "llvm-cov-19 export ./cc -instr-profile=test.profdata \"$PWD/cpp_codegen.cpp\" -format=lcov >lines.info"
+    ]
+  },
+  "mutants": [
+    "Extra commit before slot changed B and C from 0 to 1 despite exit 0",
+    "t_uniqueif_else x NBA 1 to 0 stopped line 42 exit 1",
+    "t_nba_shared_flag_reuse last write 44444444 to 55555555 stopped line 40 exit 1"
+  ],
+  "selection": "{ grep -lE 'oscillator requires|timed startup with' ../../python2238k/test_regress/obj_velosim/*/vlt_compile.log|cut -d/ -f6;printf \"%s\\n\" t_case_priority_overlap t_assert_preponed_nba t_event_control_timing t_assert_bang_in_seq t_property_disable_iff_held t_interface_input_port_assign t_dfg_push_sel t_oob_2state_array t_delay_incr_timing; } |sort -u >../ids",
+  "command": "python3 -u velosim_driver.py --velosim -j 4 <sorted unique t/ID.py paths>",
+  "baseline": "python2238k",
+  "selected": 38,
+  "driver_ok_before": 6,
+  "driver_ok": 11,
+  "qualified": 0,
+  "gained_waits": [
+    "t_case_priority_overlap",
+    "t_assert_preponed_nba",
+    "t_event_control_timing"
+  ],
+  "gained_calendar": [
+    "t_uniqueif_else",
+    "t_nba_shared_flag_reuse"
+  ],
+  "lost": [],
+  "generate_failure": 26,
+  "expectation_or_driver_failure": [
+    "t_sys_monitor_changes"
+  ],
+  "source_check": "Pinned t/ diff excluding __pycache__ clean and driver SHA256 matched K",
+  "limitations": "No mixed delay and edge controls in one process, full event-region conformance, four-state timing or Windows runtime qualification. No new fuzz campaign."
+}

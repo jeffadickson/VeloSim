@@ -1,0 +1,15 @@
+{
+  "codegenSha256":"0328f8b7b3df65c35589333a60e214f698b4d288425d1278c646fa9c32f6a893",
+  "compilerSha256":"8603c923cc4f9920acd130e063dca54af452a5f86de4d3b1bd3d5b91c8782389",
+  "frontend":"985acc6160fc0a0efcfd9ae5b320605f37f97e5a",
+  "build":"WSL Ubuntu 24.04 Clang 19.1.1 Release -O3 -march=native",
+  "ctest":{"passed":16,"failed":0,"seconds":73.86},
+  "baseline":"release-5050.csv",
+  "before":"t_cast_class generated Vt.h line 142 UBSan member access within null pointer",
+  "directed":["alias=42,42","right=23","left=42","null","array=10,11"],
+  "mutant":"restoring nullptr for same-type cast terminated with fatal at line 19",
+  "sanitizedMarkerOnly":["t_cast_class","t_class_assign_cond","t_select_bound3","t_queue_class"],
+  "sanitizedStillFail":["t_class_hier_construction","t_class_imp2","t_class_new_this","t_class_new_typed","t_dynarray_cast_write","t_queue_output_func"],
+  "coverage":{"scope":"O0 LLVM 19 cpp_codegen.cpp, first four upstream generation calls plus initial directed fixture","linesPercent":35.22,"branchesPercent":24.93},
+  "historical":{"eligible":1112,"verified":0,"revision":null}
+}

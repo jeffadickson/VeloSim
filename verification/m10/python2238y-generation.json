@@ -1,0 +1,11 @@
+{
+  "source": "python2238y/drivers.csv and isolated vlt_compile.log",
+  "scope": "Only generation failures. Group first line by diagnostic template. Other includes uncategorized messages. Not causal attribution.",
+  "grouped": 418,
+  "other": 305,
+  "command": [
+    "cd \"$r/python2238y\";test -d test_regress/obj_velosim;test ! -e generation-normalized.tsv",
+    "awk -F, '$2==\"generate-failure\"{print $1}' drivers.csv|while read -r id;do f=test_regress/obj_velosim/$id/vlt_compile.log;msg=\"missing\";if test -s \"$f\";then msg=$(head -1 \"$f\");fi;printf '%s\\t%s\\n' \"$id\" \"$msg\";done|sed -E \"s@\\t.*:[0-9]+:[0-9]+ @\\t@;s/\\t(codegen|elaboration) error: /\\t/;s/'[^']*'/'NAME'/g;s/0x[0-9a-fA-F]+/ADDR/g\"|awk -F '\\t' 'BEGIN{OFS=\"\\t\"}{key=$2;if(key ~ /^(class randomization requires constraint solving|unresolved function call |member access |unresolved reference |procedural delay$|unsupported statement |unresolved assignment target |unknown module |fork child requires |unsupported SVA clocking event |initial wait requires |unresolved select base |top-level port |periodic process requires |nonliteral or overflowing procedural delay|timed startup with workers)/) print $1,key;else print $1,\"other\"}' >generation-normalized.tsv",
+    "wc -l generation-normalized.tsv;cut -f2 generation-normalized.tsv|sort|uniq -c|sort -nr|head -32"
+  ]
+}

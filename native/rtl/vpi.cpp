@@ -9,6 +9,9 @@
 #include <limits>
 #include <unordered_map>
 #if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #else
 #include <dlfcn.h>
@@ -105,6 +108,7 @@ void timeNow(Model& m,p_vpi_time t){if(!t||t->type!=vpiSimTime)throw std::runtim
 std::vector<Handle*> callbacks(Model& m){std::vector<Handle*> result;for(auto& [key,h]:handles)if(h->model==&m&&!h->life.expired()&&h->kind==vpiCallback&&h->active&&!h->released)result.push_back(h.get());
  // Handles are allocated in registration order; retain that order explicitly below.
  std::sort(result.begin(),result.end(),[](auto a,auto b){return a->id<b->id;});return result;}
+bool timed(const Handle& h){return h.cb.reason==cbAfterDelay||h.cb.reason==cbNextSimTime;}
 void invoke(Handle& h){if(!h.active||h.released)return;Activation active(*h.model);auto data=h.cb;if(data.time){h.callbackTime=h.cb.time->type==vpiSuppressTime?s_vpi_time{vpiSuppressTime,0,0,0}:s_vpi_time{vpiSimTime,uint32_t(h.model->time()>>32),uint32_t(h.model->time()),0};data.time=&h.callbackTime;}if(data.value&&data.obj){auto& obj=signal(data.obj);encode(h.model->get(obj.id),&h.callbackValue,h.stringValue,h.vectorValue,obj.model->signals()[obj.id].is_signed);data.value=&h.callbackValue;}data.cb_rtn(&data);}
 std::string jsonEscape(const std::string& input){
  std::string out;out.reserve(input.size()+4);
@@ -288,34 +292,74 @@ void Model::evalSlow(){
  try{
  state->requested=false;
  auto list=callbacks(*this);
- if(!state->started){state->started=true;state->dispatching=true;refreshFastFlags();for(auto h:list)if(h->cb.reason==cbStartOfSimulation){invoke(*h);h->active=false;}state->dispatching=false;refreshFastFlags();}
+ const auto setDispatching=[&](bool on){state->dispatching=on;refreshFastFlags();};
+ const auto takeChanged=[&]{
+  std::vector<Handle*> changed;
+  for(auto h:callbacks(*this))if(h->cb.reason==cbValueChange){auto w=get(signal(h->cb.obj).id);if(!exact(w,h->previous)){h->previous=w;changed.push_back(h);}}
+  return changed;
+ };
+ if(!state->started){state->started=true;setDispatching(true);for(auto h:list)if(h->active&&h->cb.reason==cbStartOfSimulation){invoke(*h);h->active=false;}setDispatching(false);}
  if(state->finishRequested){state->evaluating=false;refreshFastFlags();return;}
- // Fire ready cbAfterDelay callbacks whose target simulation time has been reached.
- state->dispatching=true;refreshFastFlags();
- for(auto h:callbacks(*this))if(h->active&&h->cb.reason==cbAfterDelay&&h->targetTime<=state->now){invoke(*h);h->active=false;}
- state->dispatching=false;refreshFastFlags();
+ // Fire timed callbacks whose target simulation time has been reached.
+ setDispatching(true);
+ for(auto h:callbacks(*this))if(h->active&&timed(*h)&&h->targetTime<=state->now){invoke(*h);h->active=false;}
+ setDispatching(false);
  if(state->finishRequested){state->evaluating=false;refreshFastFlags();return;}
- list=callbacks(*this); // Include value callbacks registered by simulation-start or delay callbacks.
- syncToBase();
- for(auto [id,w]:state->pending)if(!state->forced.count(id))s[id]=w;state->pending.clear();fast_dirty=false;
- for(const auto& [id,val]:state->forced)s[id]=val;
- syncFromBase();
- evaluate();
- syncToBase();
- for(const auto& [id,val]:state->forced)s[id]=val;
- if(!state->forced.empty())syncFromBase();
- state->recordToggles(s);
- // Snapshot changed values before any callback can queue a new drive.
- std::vector<Handle*> changed;for(auto h:list)if(h->active&&h->cb.reason==cbValueChange){auto w=get(signal(h->cb.obj).id);if(!exact(w,h->previous)){h->previous=w;changed.push_back(h);}}
- state->dispatching=true;refreshFastFlags();for(auto h:changed)invoke(*h);
- for(auto h:callbacks(*this))if(h->active&&h->cb.reason==cbReadWriteSynch){invoke(*h);h->active=false;}
- state->readOnly=true;refreshFastFlags();for(auto h:callbacks(*this))if(h->active&&h->cb.reason==cbReadOnlySynch){invoke(*h);h->active=false;}state->readOnly=false;state->dispatching=false;state->evaluating=false;
+ // Deposits made by callbacks settle within this evaluation, up to a bounded number of deltas.
+ for(int delta=0;delta<64&&!state->finishRequested;++delta){
+  syncToBase();
+  for(auto [id,w]:state->pending)if(!state->forced.count(id))s[id]=w;state->pending.clear();fast_dirty=false;
+  for(const auto& [id,val]:state->forced)s[id]=val;
+  syncFromBase();
+  // Input-driven value changes (such as a clock edge) are seen before the model reacts to them.
+  auto changed=takeChanged();
+  setDispatching(true);for(auto h:changed)invoke(*h);setDispatching(false);
+  if(state->finishRequested)break;
+  evaluate();
+  syncToBase();
+  for(const auto& [id,val]:state->forced)s[id]=val;
+  if(!state->forced.empty())syncFromBase();
+  state->recordToggles(s);
+  // Snapshot changed values before any callback can queue a new drive.
+  changed=takeChanged();
+  setDispatching(true);for(auto h:changed)invoke(*h);
+  for(auto h:callbacks(*this))if(h->active&&h->cb.reason==cbReadWriteSynch){invoke(*h);h->active=false;}
+  setDispatching(false);
+  if(state->pending.empty()&&!state->requested)break;
+  state->requested=false;
+ }
+ state->readOnly=true;setDispatching(true);for(auto h:callbacks(*this))if(h->active&&h->cb.reason==cbReadOnlySynch){invoke(*h);h->active=false;}state->readOnly=false;state->dispatching=false;state->evaluating=false;
  auto remaining=callbacks(*this);
  state->hasCallbacks=!remaining.empty();
  fast_dirty=!state->pending.empty()||state->requested;
- for(auto h:remaining)if(h->cb.reason==cbReadOnlySynch||h->cb.reason==cbReadWriteSynch||(h->cb.reason==cbAfterDelay&&h->targetTime<=state->now))fast_dirty=true;
+ for(auto h:remaining)if(h->cb.reason==cbReadOnlySynch||h->cb.reason==cbReadWriteSynch||(timed(*h)&&h->targetTime<=state->now))fast_dirty=true;
  refreshFastFlags();
  }catch(...){state->readOnly=false;state->dispatching=false;state->evaluating=false;fast_dirty=true;refreshFastFlags();throw;}
+}
+void Model::runVpi(uint64_t maxEvents){
+ checkThread();useVpi();
+ if(!started())eval();
+ const auto fireDue=[&](bool includeNextTime){
+  bool fired=false;
+  state->dispatching=true;refreshFastFlags();
+  try{
+   for(auto h:callbacks(*this))if(h->active&&(h->cb.reason==cbAfterDelay||(includeNextTime&&h->cb.reason==cbNextSimTime))&&h->targetTime<=state->now){invoke(*h);h->active=false;fired=true;}
+  }catch(...){state->dispatching=false;refreshFastFlags();throw;}
+  state->dispatching=false;refreshFastFlags();
+  return fired;
+ };
+ for(uint64_t ev=0;ev<maxEvents&&!gotFinish();++ev){
+  if(fireDue(false)){
+   if(evalNeeded()&&!gotFinish())eval();
+   continue;
+  }
+  bool hasNext=false;uint64_t nextT=0;
+  for(auto h:callbacks(*this))if(timed(*h)&&(!hasNext||h->targetTime<nextT)){hasNext=true;nextT=h->targetTime;}
+  if(!hasNext)break;
+  if(nextT>time())timeInc(nextT-time());
+  fireDue(true);
+  if(!gotFinish()&&(evalNeeded()||!callbacks(*this).empty()))eval();
+ }
 }
 void Model::final(){checkThread();if(fast_evaluating||state->evaluating)throw std::runtime_error("reentrant final()");if(state->finished)return;Activation active(*this);state->finished=true;state->evaluating=true;state->readOnly=true;refreshFastFlags();try{if(state->hasCallbacks)for(auto h:callbacks(*this))if(h->cb.reason==cbEndOfSimulation){invoke(*h);h->active=false;}state->vcd.close();state->evaluating=false;state->readOnly=false;refreshFastFlags();}catch(...){state->vcd.close();state->evaluating=false;state->readOnly=false;refreshFastFlags();throw;}}
 void Model::openVcd(const std::string& path,const std::string& timescale,const std::vector<std::string>& filter_prefixes){checkThread();state->vcd.open(path,state->name,state->signals,timescale,false,filter_prefixes);}
@@ -734,11 +778,12 @@ void Model::loadVpi(const std::string& path){
 }
 extern "C" {
 vpiHandle vpi_handle_by_name(PLI_BYTE8* name,vpiHandle scope){return api([&]()->vpiHandle{if(!name)throw std::runtime_error("null VPI name");Model* m=&selected();std::string n=name;if(scope){auto& h=handle(scope);if(h.kind!=vpiModule)throw std::runtime_error("module scope required");m=h.model;}std::string prefix=m->name()+".";if(n==m->name()||n=="TOP."+m->name())return make(*m,vpiModule);if(n.rfind("TOP.",0)==0)n.erase(0,4);if(n.rfind(prefix,0)==0)n.erase(0,prefix.size());else if(!scope)return nullptr;for(size_t i=0;i<m->signals().size();i++)if(n==m->signals()[i].name)return make(*m,vpiReg,i);return nullptr;},vpiHandle{});}
-vpiHandle vpi_handle(PLI_INT32 relation,vpiHandle object){return api([&]()->vpiHandle{auto& h=handle(object);if((relation==vpiScope||relation==vpiModule)&&(h.kind==vpiReg||h.kind==vpiPort||h.kind==vpiMemory||h.kind==vpiMemoryWord))return make(*h.model,vpiModule);if(relation==vpiScope&&h.kind==vpiModule)return nullptr;if(relation!=vpiLowConn||h.kind!=vpiPort)throw std::runtime_error("unsupported VPI relation");return make(*h.model,vpiReg,h.id);},vpiHandle{});}
+vpiHandle vpi_handle_by_index(vpiHandle object,PLI_INT32 index){(void)object;(void)index;return nullptr;}
+vpiHandle vpi_handle(PLI_INT32 relation,vpiHandle object){return api([&]()->vpiHandle{auto& h=handle(object);if((relation==vpiScope||relation==vpiModule)&&(h.kind==vpiReg||h.kind==vpiPort||h.kind==vpiMemory||h.kind==vpiMemoryWord))return make(*h.model,vpiModule);if(relation==vpiScope&&h.kind==vpiModule)return nullptr;if((relation==vpiLeftRange||relation==vpiRightRange)&&(h.kind==vpiReg||h.kind==vpiPort))return nullptr;if(relation!=vpiLowConn||h.kind!=vpiPort)throw std::runtime_error("unsupported VPI relation");return make(*h.model,vpiReg,h.id);},vpiHandle{});}
 vpiHandle vpi_iterate(PLI_INT32 kind,vpiHandle scope){return api([&]()->vpiHandle{
  Model* m=&selected();
  if(!scope){
-  if(kind!=vpiModule)throw std::runtime_error("only top-module iteration allowed without scope");
+  if(kind!=vpiModule)return nullptr;
   std::vector<size_t> items{0};
   auto key=make(*m,vpiIterator);auto& it=handle(key);it.items=std::move(items);it.itemKind=vpiModule;return key;
  }
@@ -750,7 +795,7 @@ vpiHandle vpi_iterate(PLI_INT32 kind,vpiHandle scope){return api([&]()->vpiHandl
   for(size_t i=0;i<depth;++i)items[i]=i;
   auto key=make(*m,vpiIterator);auto& it=handle(key);it.items=std::move(items);it.itemKind=vpiMemoryWord;it.parentId=h.id;return key;
  }
- if(h.kind!=vpiModule||(kind!=vpiReg&&kind!=vpiPort&&kind!=vpiMemory))throw std::runtime_error("unsupported VPI iterator");
+ if(h.kind!=vpiModule||(kind!=vpiReg&&kind!=vpiPort&&kind!=vpiMemory))return nullptr;
  std::vector<size_t> items;
  if(kind==vpiMemory){
   for(size_t i=0;i<m->memoryCount();++i)items.push_back(i);
@@ -764,6 +809,7 @@ vpiHandle vpi_scan(vpiHandle iterator){return api([&]()->vpiHandle{auto& h=handl
 PLI_INT32 vpi_free_object(vpiHandle object){return api([&](){auto& h=handle(object);h.released=true;h.active=false;return PLI_INT32(1);},PLI_INT32(0));}
 PLI_INT32 vpi_compare_objects(vpiHandle left,vpiHandle right){return api([&](){auto& a=handle(left);auto& b=handle(right);return PLI_INT32(a.model==b.model&&a.kind==b.kind&&((a.kind==vpiReg||a.kind==vpiPort||a.kind==vpiModule||a.kind==vpiMemory)?a.id==b.id:a.kind==vpiMemoryWord?(a.id==b.id&&a.memIndex==b.memIndex):left==right));},PLI_INT32(0));}
 PLI_INT32 vpi_get(PLI_INT32 property,vpiHandle object){return api([&](){
+ if(property==vpiTimePrecision&&!object)return PLI_INT32(-12);
  auto& h=handle(object);
  if(property==vpiType)return PLI_INT32(h.kind);
  if(property==vpiTopModule&&h.kind==vpiModule)return PLI_INT32(1);
@@ -798,6 +844,8 @@ PLI_BYTE8* vpi_get_str(PLI_INT32 property,vpiHandle object){return api([&]()->PL
  if(property==vpiName)resultString=local;
  else if(property==vpiFullName)resultString=h.kind==vpiModule?local:h.model->name()+"."+local;
  else if(property==vpiDefName&&h.kind==vpiModule)resultString=local;
+ else if(property==vpiType)resultString=h.kind==vpiModule?"vpiModule":"vpiReg";
+ else if(property==vpiFile||property==vpiDefFile)resultString="";
  else throw std::runtime_error("unsupported VPI string property");
  return resultString.data();
 },static_cast<PLI_BYTE8*>(nullptr));}
@@ -819,10 +867,10 @@ vpiHandle vpi_put_value(vpiHandle object,p_vpi_value value,p_vpi_time time,PLI_I
   h.model->releaseSignal(h.id);
   return nullptr;
  }
- if(flags!=vpiNoDelay&&flags!=vpiForceFlag)throw std::runtime_error("only immediate input deposits supported");
+ if(flags!=vpiNoDelay&&flags!=vpiInertialDelay&&flags!=vpiForceFlag)throw std::runtime_error("only immediate input deposits supported");
  if(!value)throw std::runtime_error("only immediate input deposits supported");
  if(raw.kind==vpiMemoryWord){
-  if(flags!=vpiNoDelay)throw std::runtime_error("force/release unsupported on memory words");
+  if(flags==vpiForceFlag)throw std::runtime_error("force/release unsupported on memory words");
   int width=raw.model->memoryWidth(raw.id);
   W w=decodeVpiValue(value,width);
   raw.model->writeMemoryWord(raw.id,raw.memIndex,w);
@@ -840,7 +888,7 @@ vpiHandle vpi_register_cb(p_cb_data data){return api([&]()->vpiHandle{
  if(!data||!data->cb_rtn)throw std::runtime_error("callback routine required");
  auto& m=selected();
  if(m.gotFinish())throw std::runtime_error("finished model");
- if(data->reason!=cbValueChange&&data->reason!=cbReadOnlySynch&&data->reason!=cbReadWriteSynch&&data->reason!=cbAfterDelay&&data->reason!=cbStartOfSimulation&&data->reason!=cbEndOfSimulation)
+ if(data->reason!=cbValueChange&&data->reason!=cbReadOnlySynch&&data->reason!=cbReadWriteSynch&&data->reason!=cbNextSimTime&&data->reason!=cbAfterDelay&&data->reason!=cbStartOfSimulation&&data->reason!=cbEndOfSimulation)
   throw std::runtime_error("unsupported callback reason");
  uint64_t targetTime=m.time();
  if(data->reason==cbAfterDelay){
@@ -849,6 +897,10 @@ vpiHandle vpi_register_cb(p_cb_data data){return api([&]()->vpiHandle{
   if(delay>UINT64_MAX-targetTime)throw std::runtime_error("cbAfterDelay time overflow");
   targetTime+=delay;
  }else{
+  if(data->reason==cbNextSimTime){
+   if(targetTime==UINT64_MAX)throw std::runtime_error("cbNextSimTime time overflow");
+   ++targetTime;
+  }
   if(data->time&&(data->time->type!=vpiSimTime&&data->time->type!=vpiSuppressTime||data->time->high||data->time->low))
    throw std::runtime_error("only zero-delay callbacks supported");
  }

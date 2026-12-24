@@ -1,0 +1,107 @@
+{
+  "requirements": [
+    "VSIM-M10-QUAL-092"
+  ],
+  "base": "33627bec40a26c48a6f206d4d894936712fdb6dd",
+  "frontend": "1f7a253f12783b83d9202806eae3c6ff3d39b766",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "environment": "Ubuntu 24.04 WSL, clang 19.1.1 -O3 -DNDEBUG -std=c++26 -march=native, two-state compatibility",
+  "compilerSha256": "55cbfaf1006364a0633dc1562239e22d11caae63a472f81376042500fa32ed5b",
+  "mainSha256": "ee507e7f8581d4f58d4ea2f3aab59c17e238be4cc36349b6510744e997c2268b",
+  "backendSha256": "727987d95ea9f01e04711cd3cc834a9f6bb43e95cf72a63c1ce3b2e5ff7bbffa",
+  "before": "deck build 1 error: +librescan: could not read file",
+  "after": "deck 42, exit 0. Six rejection checks passed. Both release and instrumented CLI.",
+  "mutation": "Reversed library search order in disposable test deck. Trace changed to deck 7 and fatal exit 1, CMake rejected.",
+  "properties": "24 distinct module/extension pairs accepted, 24 malformed suffix lists rejected without output. Deterministic sweep, no random fuzz campaign.",
+  "coverage": {
+    "llvm19": "library_deck.cmake only, instrumented CLI main.cpp 519/702 lines, 342/678 branches. LibraryDeck::resolve 70/70 lines 47/58 branches.",
+    "python": "14/14 velosim_contracts in staged upstream environment, coverage.py backend only 134/142 lines, 60/64 branches. Standalone missing driver, venv needed distro on PYTHONPATH."
+  },
+  "focused": {
+    "baseline": "AE",
+    "matchedDriverHashes": 40,
+    "successBefore": 11,
+    "successAfter": 15,
+    "losses": [],
+    "gains": [
+      "t_func_lib",
+      "t_inst_first",
+      "t_interface_find",
+      "t_math_wallace"
+    ],
+    "qualified": 0,
+    "results": {
+      "driver-ok-other": 15,
+      "driver-failure": 8,
+      "generate-failure": 8,
+      "simulate-failure": 5,
+      "unsupported-failure": 3,
+      "timeout-or-kill": 1
+    },
+    "limits": "No automatic semantic credit. t_func_lib prints a marker without checking results. t_math_synmul native timeout. t_case_write1 and 2 output differs. Four t_case_huge variants need stats. t_param_first and t_inst_v2k reach $stop. t_order and t_order_timing reject inertial delay."
+  },
+  "strictdoc": "HTML exported and UID located",
+  "commands": {
+    "red98": [
+      "test -d VeloSim-Development/tests/native;test ! -e \"$r/count01/deck98\";mkdir \"$r/count01/deck98\";cp VeloSim-Development/tests/native/library_deck.cmake \"$r/count01/deck98/\";cd \"$r/count01/deck98\";cmake -DCC_MODEL=\"$PWD/../build/bin/velosim_cc\" -DOUT=\"$PWD\" -P library_deck.cmake >red.log 2>&1 || head -10 red.log;tail -1 \"$r/python2238af/campaign.log\""
+    ],
+    "b98": [
+      "test -d VeloSim-Development/native/compiler;test -d \"$r/count01/src/native/compiler\";cp VeloSim-Development/native/compiler/main.cpp \"$r/count01/src/native/compiler/\";cd \"$r/count01/deck98\";cmake --build ../build -j 2 --target velosim_cc >build.log 2>&1 || { tail -20 build.log;exit 1; };cmake -DCC_MODEL=\"$PWD/../build/bin/velosim_cc\" -DOUT=\"$PWD\" -P library_deck.cmake"
+    ],
+    "cv98": [
+      "cd \"$r/count01/deck98\";test -d ../build/generated;test -d \"$r/cpp/include\";cp ../src/native/compiler/main.cpp .;clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -DVFE_UHDM_FORK_CONTROLS=1 -DVFE_UHDM_FORK_JOIN_MODES=1 -DVFE_UHDM_METHOD_LOCAL_LIFETIME=1 -I../build/generated -I../src/native/compiler -I\"$r/cpp/include\" -fprofile-instr-generate -fcoverage-mapping main.cpp ../build/libvelosim_compiler.a ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o cc;export LLVM_PROFILE_FILE=deck-%p.profraw;cmake -DCC_MODEL=\"$PWD/cc\" -DOUT=\"$PWD\" -P library_deck.cmake;llvm-profdata-19 merge -sparse deck-*.profraw -o deck.profdata;llvm-cov-19 report ./cc -instr-profile=deck.profdata \"$PWD/main.cpp\"|tail -1;llvm-cov-19 report ./cc -instr-profile=deck.profdata -show-functions \"$PWD/main.cpp\"|grep -E 'LibraryDeck|library_names' |cut -c1-45,270-;sha256sum main.cpp ../build/bin/velosim_cc"
+    ],
+    "replay98": [
+      "test -d VeloSim-Development/tools/M10Qualification;src=\"$PWD/VeloSim-Development/tools/M10Qualification\"",
+      "test -d \"$r/v5.050/test_regress\";test ! -e \"$r/deck98replay\";cp -a \"$r/v5.050\" \"$r/deck98replay\"",
+      "cd \"$r/deck98replay/test_regress\"",
+      "cp \"$src\"/{velosim_backend.py,velosim_results.py,upstream_host.cpp} .",
+      "cp \"$r/count01/build/bin/velosim_cc\" .",
+      "export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" VERILATOR_BIN=/usr/bin/verilator_bin",
+      "ulimit -c 0",
+      "python3 velosim_backend.py;python3 -c 'import velosim_backend as b;b.require_gate_dependencies()'",
+      "cut -d, -f1 ../../python2238ae/drivers.csv |sort -u >../all",
+      "{ grep 'unknown module' ../../python2238ae/drivers.jsonl | cut -d'\"' -f4;grep -E '^t_(inst_v2k|func_lib|interface1|order|param_first|inst_first|case_write|case_huge|math_wallace|math_synmul|interface_find|lib_|inst_lib|libext|alias_)' ../all; }|sort -u|comm -12 ../all - >../ids",
+      "grep -q '^t_interface_find$' ../ids",
+      "mapfile -t drivers < <(sed 's|^|t/|;s|$|.py|' ../ids)",
+      "timeout -k 5 900 python3 -u velosim_driver.py --velosim -j 2 \"${drivers[@]}\" >../campaign.log 2>&1 || echo $? >../exit",
+      "tail -2 ../campaign.log",
+      "diff -qr --exclude=__pycache__ \"$r/v5.050/test_regress/t\" t",
+      "python3 - <<'PY'",
+      "import glob,json,velosim_results,collections",
+      "base={x['id']:x for x in map(json.loads,open('../../python2238ae/drivers.jsonl'))}",
+      "rows=[json.load(open(f)) for f in glob.glob('obj_velosim/*/velosim.json')]",
+      "assert {x['id'] for x in rows}==set(open('../ids').read().split())",
+      "for x in rows:",
+      " b=base[x['id']];assert b['driver_sha256']==x['driver_sha256'];x['kind']=velosim_results.classify(x)",
+      " if b['kind']!=x['kind']:print(x['id'],b['kind'],x['kind'])",
+      "print(sum(base[x['id']]['kind'].startswith('driver-ok') for x in rows));print(collections.Counter(x['kind'] for x in rows))",
+      "PY"
+    ],
+    "pycv98": [
+      "cd \"$r/deck98replay/test_regress\";export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" VERILATOR_BIN=/usr/bin/verilator_bin;export PYTHONPATH=/usr/lib/python3/dist-packages;export COVERAGE_FILE=\"$r/count01/deck98/.coverage\";\"$r/cov2238/bin/coverage\" run --branch -m unittest velosim_contracts >../../count01/deck98/contracts.log 2>&1 || { tail -14 ../../count01/deck98/contracts.log;exit 1; }; \"$r/cov2238/bin/coverage\" report velosim_backend.py;\"$r/cov2238/bin/coverage\" json -o ../../count01/deck98/coverage.json velosim_backend.py;python3 -c 'import json;print(json.load(open(\"../../count01/deck98/coverage.json\"))[\"totals\"])';ls -d /tmp/*strict* /tmp/*venv* || true;grep '^==SUMMARY' ../campaign.log |tail -1;tail -3 ../../count01/deck98/test.log"
+    ],
+    "mut98": [
+      "test -d \"$r/count01/deck98\";cd \"$r/count01/deck98\"",
+      "test ! -e reverse.cmake",
+      "sed 's/-y first -y second/-y second -y first/' library_deck.cmake >reverse.cmake",
+      "rc=0;cmake -DCC_MODEL=\"$PWD/../build/bin/velosim_cc\" -DOUT=\"$PWD\" -P reverse.cmake >reverse.log 2>&1 || rc=$?",
+      "test \"$rc\" != 0;grep 'deck 7' reverse.log",
+      "test ! -e variants;mkdir variants;cd variants",
+      "set -o pipefail",
+      "for i in {1..24};do",
+      "  name=\"block_$i\";echo \"module t; $name u(); endmodule\" >top.sv",
+      "  echo \"module $name; endmodule\" >\"$name.test$i\"",
+      "  timeout 10 ../../build/bin/velosim_cc --cc -y . \"+libext+.test$i\" --Mdir \"ok$i\" top.sv >\"ok$i.log\" 2>&1",
+      "  test -f \"ok$i/Vt.h\"",
+      "  rc=0;timeout 10 ../../build/bin/velosim_cc --cc -y . \"+libext+.test$i++\" --Mdir \"bad$i\" top.sv >\"bad$i.log\" 2>&1 || rc=$?",
+      "  test \"$rc\" = 2;grep -q 'invalid library extension' \"bad$i.log\";test ! -e \"bad$i/Vt.h\"",
+      "done;echo variants-ok"
+    ],
+    "sd98": [
+      "test -d VeloSim-Development/docs;test -d \"$r/count01/deck98\";cp VeloSim-Development/docs/m10-requirements.sdoc \"$r/count01/deck98/\";cd \"$r/count01/deck98\";test -d \"$HOME/.cache/trs-risc-strictdoc/bin\";\"$HOME/.cache/trs-risc-strictdoc/bin/strictdoc\" export m10-requirements.sdoc --formats html --output-dir \"$r/sdoc-deck98\" >sdoc.log 2>&1 || { tail -8 sdoc.log;exit 1; };tail -3 sdoc.log;grep -rl 'VSIM-M10-QUAL-092' \"$r/sdoc-deck98\"|head -2"
+    ]
+  },
+  "compilerTests": "Full compiler CTest started during Gate AF. compiler_binary and compiler_patterns timed out. See next-session for pending reconciliation. No clean suite claim.",
+  "replay": "WSL bash from workspace with r=/tmp/m10dev1212, existing count01 build, pinned upstream and VFE. Commands consolidated for fresh paths. Copy velosim_contracts.py into staged test_regress before pycv98."
+}

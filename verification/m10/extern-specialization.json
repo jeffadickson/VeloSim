@@ -1,0 +1,195 @@
+{
+  "requirement": "VSIM-M10-QUAL-070",
+  "frontend_requirement": "VFE-M10-EXTERN-026",
+  "frontend": "a8db6beed7ef3924163da9982ea39fd9abfc4961",
+  "compiler_parent": "78f6f30",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "build": "Ubuntu 24.04 x86_64 Clang 19.1.1 CMake Ninja Release -O3 -march=native, two-state",
+  "sha256": {
+    "velosim_cc": "0928f9f6dcc8507b63198c366faa5b49625fa43491033f8bd9d1f43ad0b68294",
+    "cpp_codegen": "d5fe4bd48695918e0c7bb86fcf52e2f7667c8b5694cc72446be835f6077092a6",
+    "elaborator": "df74ac111da4e28b38fb1ecf9a520a4b3ffd13c805af7b70050b9b49930e8c73"
+  },
+  "frontend_tests": [
+    128,
+    128
+  ],
+  "before": "Gate T VFE_STATIC_TYPE box.sv:1, earlier S truncates both strings to tail",
+  "after": [
+    "Atail Btail 73",
+    "long-prefix-Atail Btail",
+    "1",
+    "2",
+    "1"
+  ],
+  "mutation": "Generated field assignment truncated to last four bytes. First two lines became tail tail 73 and tail tail.",
+  "property": {
+    "seed": 7001,
+    "framework": "F# Interactive SDK 11.0.101 System.Random",
+    "byte_values": 256,
+    "additional_aliases": 256,
+    "mismatches": 0,
+    "source_sha256": "393f277b1cfd9555d33eb0b4e262be9276a7009b1079cdee4ab5023740efc948",
+    "expected_lf_sha256": "e6c02abf24a7c4faf7512059c97f3c966a0a408c058315f09c3926420ad792d9"
+  },
+  "argument_screen": {
+    "generation_success": [
+      6,
+      7
+    ],
+    "no_header_VFE_STATIC_TYPE": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "no_header_parse_error": [
+      5
+    ]
+  },
+  "coverage": {
+    "scope": "LLVM 19 -O0 compiler_extern_specialization only, covered/total",
+    "cpp_codegen": {
+      "lines": [
+        1992,
+        7710
+      ],
+      "branches": [
+        1340,
+        8398
+      ]
+    },
+    "elaborator": {
+      "lines": [
+        1529,
+        12654
+      ],
+      "branches": [
+        1064,
+        9936
+      ]
+    }
+  },
+  "limitations": [
+    "No new four-state coverage claim, general parser fuzz or sanitizers",
+    "F# oracle not coverage instrumented",
+    "C# and Rust deferred to jeffadickson/velosim-frontend#21",
+    "No 5.020 extern reference due to its typedef internal error"
+  ],
+  "commands": {
+    "build70": [
+      "test -d velosim-frontend-development/cpp/src/uhdm;test -d velosim-frontend-development/cpp/tests;test -d \"$r/cpp/src/uhdm\";test -d \"$r/cpp/tests\";cp velosim-frontend-development/cpp/src/uhdm/elaborator.cpp \"$r/cpp/src/uhdm/\";cp velosim-frontend-development/cpp/tests/test_main.cpp \"$r/cpp/tests/\";cp velosim-frontend-development/cpp/CMakeLists.txt \"$r/cpp/\";test -d VeloSim-Development/native/compiler;test -d VeloSim-Development/tests/native;test -d \"$r/count01/src/native/compiler\";test -d \"$r/count01/src/tests/native\";cp VeloSim-Development/native/compiler/cpp_codegen.cpp \"$r/count01/src/native/compiler/\";cp VeloSim-Development/tests/native/extern_specialization.cmake \"$r/count01/src/tests/native/\";cp VeloSim-Development/CMakeLists.txt \"$r/count01/src/\";cd \"$r/count01\";cmake --build build -j 3 --target velosim_compiler_tests velosim_cc vfe_cpp_tests >ext70-build.log 2>&1 || { tail -12 ext70-build.log;exit 1; };build/bin/vfe_cpp_tests >ext70-fe.log 2>&1 || { grep FAIL ext70-fe.log; exit 1; };sha256sum build/bin/velosim_cc ../cpp/src/uhdm/elaborator.cpp src/native/compiler/cpp_codegen.cpp;tail -2 ext70-fe.log"
+    ],
+    "testnative70": [
+      "cd \"$r/count01\";ctest --test-dir build -j 3 -R '^compiler_' --timeout 300 --output-on-failure >ext70-test.log 2>&1 || { tail -25 ext70-test.log;exit 1; };tail -6 ext70-test.log"
+    ],
+    "test70cmd": [
+      "test -d VeloSim-Development/tests/native;test -d \"$r/count01/ext70\";cp VeloSim-Development/tests/native/extern_specialization.cmake \"$r/count01/ext70/\";cd \"$r/count01/ext70\";LLVM_PROFILE_FILE=box-%p.profraw cmake -DCC_MODEL=\"$PWD/cc\" -DOUT=\"$PWD/live\" -P extern_specialization.cmake"
+    ],
+    "red70": [
+      "cd \"$r/count01/ext70\";cc=\"$r/python2238t/test_regress/velosim_cc\"",
+      "rc=0;cmake -DCC_MODEL=\"$cc\" -DOUT=\"$PWD/red\" -P extern_specialization.cmake >red.log 2>&1 || rc=$?",
+      "test \"$rc\" -ne 0;grep -m2 VFE_STATIC_TYPE red.log;head -5 red.log"
+    ],
+    "cov70": [
+      "cd \"$r/count01/ext70\";llvm-profdata-19 merge -sparse box-*.profraw -o box.profdata;llvm-cov-19 report ./cc -instr-profile=box.profdata \"$PWD/cpp_codegen.cpp\" \"$PWD/elaborator.cpp\"|tail -4;sha256sum cpp_codegen.cpp elaborator.cpp;grep -n 'm_create\\|bump(' live/qDBS7UrlpYpk/build/Vt.h|cut -c1-116|head -14;tail -4 ../ext70-build.log|cut -c1-110"
+    ],
+    "mutation70": [
+      "cd \"$r/count01/ext70\";test ! -e mutant;cp -r live/qDBS7UrlpYpk/build mutant;cd mutant",
+      "sed -i 's/f_data = a0;/f_data = a0.substr(a0.size() > 4 ? a0.size()-4 : 0);/' Vt.h",
+      "grep -q 'f_data = a0.substr' Vt.h",
+      "timeout 90 clang++-19 -std=c++20 -pthread -O0 -I. Vt__main.cpp -o changed >build.log 2>&1 || { head -4 build.log;exit 1; }",
+      "timeout 5 ./Vt >original.out;timeout 5 ./changed >changed.out",
+      "if cmp -s original.out changed.out;then exit 1;fi;head -2 changed.out"
+    ],
+    "prop70cmd": [
+      "$target=\"\\\\wsl.localhost\\Ubuntu-24.04\\tmp\\m10dev1212\\count01\\ext70\";if(!(Test-Path -LiteralPath $target -PathType Container)){throw 'target'};dotnet fsi \"$z/byte-identity.fsx\" \"$target\";if($LASTEXITCODE){throw \"fsi\"};"
+    ],
+    "prop70bash": [
+      "cd \"$r/count01/ext70\";timeout 120 ./cc --binary --top t --Mdir banks banks.sv >banks.log 2>&1 || { head -6 banks.log|cut -c1-140;exit 1; };timeout 10 banks/Vt >banks.actual;tr -d '\\r' <banks.expected >banks.lf;diff -u banks.lf banks.actual |head -12;cmp banks.lf banks.actual;wc -l banks.actual"
+    ],
+    "bad70": [
+      "cd \"$r/count01/ext70\";test ! -e malformed;mkdir malformed;cd malformed",
+      "n=0",
+      "for arg in 'real' 'unknown' 'string,string' '.wrong(string)' 'string+' 'string' 'int unsigned';do",
+      "n=$((n+1));cat >case$n.sv <<SV",
+      "class Box #(type T=int unsigned);",
+      " static T item;",
+      "endclass",
+      "module t;",
+      " initial Box#($arg)::item = \"test\";",
+      "endmodule",
+      "SV",
+      "rc=0;timeout 15 ../../build/bin/velosim_cc --cc --top t --Mdir \"m$n\" \"case$n.sv\" >\"case$n.log\" 2>&1 || rc=$?",
+      "echo \"$arg $rc\";head -1 \"case$n.log\";if test \"$rc\" != 0;then test ! -e \"m$n/Vt.h\";fi;done"
+    ],
+    "replay70": [
+      "test -d VeloSim-Development/tools/M10Qualification;src=\"$PWD/VeloSim-Development/tools/M10Qualification\"",
+      "test -d \"$r/v5.050/test_regress\";test ! -e \"$r/ext70replay\";cp -a \"$r/v5.050\" \"$r/ext70replay\"",
+      "cd \"$r/ext70replay/test_regress\"",
+      "cp \"$src\"/{velosim_backend.py,velosim_results.py,upstream_host.cpp} .",
+      "cp \"$r/count01/build/bin/velosim_cc\" .",
+      "export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" VERILATOR_BIN=/usr/bin/verilator_bin",
+      "ulimit -c 0",
+      "python3 velosim_backend.py;python3 -c 'import velosim_backend as b;b.require_gate_dependencies()'",
+      "cut -d, -f1 ../../python2238t/drivers.csv |grep -E '^t_(class|display_class$|uvm_return_type[23]?$|foreach_class$|timing_wait[12]$)'|sort -u >../ids",
+      "grep -q '^t_timing_wait1$' ../ids",
+      "mapfile -t drivers < <(sed 's|^|t/|;s|$|.py|' ../ids)",
+      "timeout -k 5 900 python3 -u velosim_driver.py --velosim -j 3 \"${drivers[@]}\" >../campaign.log 2>&1 || echo $? >../exit",
+      "tail -2 ../campaign.log",
+      "diff -qr --exclude=__pycache__ \"$r/v5.050/test_regress/t\" t",
+      "python3 - <<'PY'",
+      "import glob,json,velosim_results,collections",
+      "base={x['id']:x for x in map(json.loads,open('../../python2238t/drivers.jsonl'))}",
+      "rows=[json.load(open(f)) for f in glob.glob('obj_velosim/*/velosim.json')]",
+      "assert {x['id'] for x in rows}==set(open('../ids').read().split())",
+      "for x in rows:",
+      " b=base[x['id']];assert b['driver_sha256']==x['driver_sha256'];x['kind']=velosim_results.classify(x)",
+      " if b['kind']!=x['kind']:print(x['id'],b['kind'],x['kind'])",
+      "print(sum(base[x['id']]['kind'].startswith('driver-ok') for x in rows));print(collections.Counter(x['kind'] for x in rows))",
+      "PY"
+    ]
+  },
+  "notes": "Bash fragments use r as the existing isolated Linux root. prop70cmd uses PowerShell with z set to verification/m10. Use the generated run directory in place of qDBS7UrlpYpk. Use the same instrumented build as static-identity.json with ext70 replacing stat69 and both source files updated.",
+  "compiler_tests": {
+    "passed": 29,
+    "total": 29,
+    "seconds": 332.7
+  },
+  "focused": {
+    "eligible": 131,
+    "matching_hashes": 131,
+    "baseline_raw": 80,
+    "raw": 84,
+    "failed": 47,
+    "qualified": 0,
+    "seconds": 389,
+    "counts": {
+      "other": 79,
+      "negative": 2,
+      "golden": 1,
+      "no_simulation": 2,
+      "generation": 26,
+      "simulation": 12,
+      "unsupported": 4,
+      "native": 4,
+      "expectation_or_driver": 1
+    },
+    "gains": [
+      "t_display_class",
+      "t_uvm_return_type",
+      "t_uvm_return_type2",
+      "t_uvm_return_type3",
+      "t_class_extern2",
+      "t_class_extends_param"
+    ],
+    "losses": [
+      "t_class_param_typedef_extends",
+      "t_class_new_noparen"
+    ],
+    "stage_changes": [
+      "t_class_param_unused_default now native",
+      "t_class_param_func_return and t_class_param_extends2 now generation"
+    ]
+  }
+}

@@ -1,0 +1,425 @@
+{
+  "frontend": "d883b7a050780e684127013a41db65b9ff007e1a",
+  "requirement": "VSIM-M10-QUAL-292",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize",
+  "readerSha256": "e0159e10db231ce53a8443654c657da74c259c5f5c00958a876f39bd7f21ee53",
+  "eligible": 2238,
+  "run": "cs398maps",
+  "selected": 20,
+  "accepted": 13,
+  "failed": 7,
+  "acceptedSimulations": 13,
+  "qualified": 0,
+  "retries": 0,
+  "workers": 3,
+  "summary": "==TESTS DONE, FAILED: Passed 13  Failed 7  Time 1:19",
+  "columns": [
+    "driver",
+    "driver_sha256",
+    "phaseStatuses",
+    "seconds",
+    "driverAccepted"
+  ],
+  "cases": [
+    [
+      "t_assoc",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      21.072,
+      true
+    ],
+    [
+      "t_assoc2",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      8.957,
+      true
+    ],
+    [
+      "t_assoc_compare",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      10.601,
+      true
+    ],
+    [
+      "t_assoc_enum",
+      "b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      11.227,
+      true
+    ],
+    [
+      "t_assoc_method",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      41.043,
+      true
+    ],
+    [
+      "t_assoc_ref_type",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      14.202,
+      true
+    ],
+    [
+      "t_assoc_wildcard",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      11.795,
+      true
+    ],
+    [
+      "t_assoc_wildcard_method",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      24.241,
+      true
+    ],
+    [
+      "t_constraint_assoc_arr_basic",
+      "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      14.812,
+      true
+    ],
+    [
+      "t_constraint_assoc_arr_others",
+      "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      12.327,
+      true
+    ],
+    [
+      "t_constraint_assoc_arr_wide",
+      "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      13.63,
+      true
+    ],
+    [
+      "t_constraint_global_cls_arr",
+      "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      [
+        0,
+        4
+      ],
+      1.106,
+      false
+    ],
+    [
+      "t_constraint_operators",
+      "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      [
+        0,
+        0,
+        0,
+        1
+      ],
+      12.194,
+      false
+    ],
+    [
+      "t_randomize_assoc_size",
+      "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      12.095,
+      true
+    ],
+    [
+      "t_randomize_inline_var_ctl_unsup_1",
+      "db43696442562ac42fbf4157ca3ef18bfaa3e5878abb9067aa5c2b70a140c707",
+      [],
+      0.003,
+      false
+    ],
+    [
+      "t_randomize_inline_var_ctl_unsup_2",
+      "db43696442562ac42fbf4157ca3ef18bfaa3e5878abb9067aa5c2b70a140c707",
+      [],
+      0.004,
+      false
+    ],
+    [
+      "t_randomize_method_types_unsup",
+      "37222ba47b901e37811fedf4886c6c199f0a5403f8e1872b35486a8adcdbcaf7",
+      [],
+      0.007,
+      false
+    ],
+    [
+      "t_randomize_null_unsup",
+      "2d338ecec76c30bdd836379573cd6b00cbe631545396444623d3f0a1b3d6be16",
+      [],
+      0.004,
+      false
+    ],
+    [
+      "t_randsequence_svtests",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        1
+      ],
+      1.147,
+      false
+    ],
+    [
+      "t_std_randomize_assoc",
+      "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      10.155,
+      true
+    ]
+  ],
+  "replayColumns": [
+    "driver",
+    "status",
+    "output_match",
+    "identified",
+    "not_observed",
+    "header_sha256"
+  ],
+  "replays": [
+    [
+      "t_assoc2",
+      "observed",
+      true,
+      2,
+      0,
+      "a6fa87ad44e1ffbf7ccf01567d4ceabb0f80573675d977a38a03b03de7623ed9"
+    ],
+    [
+      "t_assoc_compare",
+      "observed",
+      true,
+      20,
+      0,
+      "d784ba04e34f0fe4b3e951d82a70e4810ac87ef8710b37e2f00118f6bd7f761c"
+    ],
+    [
+      "t_assoc_enum",
+      "observed",
+      true,
+      2,
+      0,
+      "01c5f81a99b6bd12e0253adb04465c6873d735cf3742c1937c6634919944ce5f"
+    ],
+    [
+      "t_assoc",
+      "observed",
+      true,
+      61,
+      0,
+      "5d780ead5e44fe186702792e44c5e356bc1478f502cbe815a405301478117a71"
+    ],
+    [
+      "t_assoc_wildcard",
+      "observed",
+      true,
+      12,
+      0,
+      "b60e9a67a0e1d6302e9e2cec39582daada8d1ee7fb2ac4967f08a030efa1d859"
+    ],
+    [
+      "t_assoc_ref_type",
+      "observed",
+      true,
+      4,
+      0,
+      "f5571c10d9e1a92dfdbe330191d70f8f64182f44836ba99d2edac66fd622cd80"
+    ],
+    [
+      "t_constraint_assoc_arr_basic",
+      "observed",
+      true,
+      24,
+      2,
+      "10c16946bf99d746257cdaf7c884e4f5f6aefb61161ceda6643bf7aad2185fe9"
+    ],
+    [
+      "t_assoc_method",
+      "observed",
+      true,
+      101,
+      0,
+      "ce515401c421af22572680a8c1dbcfbb3f1fed3aee9f37ff6a2b6104bfa60514"
+    ],
+    [
+      "t_assoc_wildcard_method",
+      "observed",
+      true,
+      48,
+      0,
+      "1329b8b732d781b8ded03d66aaf4d4c68f43b5c4e7ca060130a8bae7edb9cf33"
+    ],
+    [
+      "t_constraint_assoc_arr_others",
+      "observed",
+      true,
+      6,
+      0,
+      "4fc690a009227379b2b0eefcb08d7eeba114c7a27989c0376b4258871f5745d8"
+    ],
+    [
+      "t_constraint_assoc_arr_wide",
+      "observed",
+      true,
+      12,
+      0,
+      "1e40923d22e9c665dfd9781b22201e8a1d39483a417995a18451492a56cfa367"
+    ],
+    [
+      "t_randomize_assoc_size",
+      "observed",
+      true,
+      4,
+      0,
+      "644cb11b78fcc20264e3101f867d37537f3bf91ec7cafcc3b367327b5ace53b8"
+    ],
+    [
+      "t_std_randomize_assoc",
+      "observed",
+      true,
+      4,
+      0,
+      "9daade14c06aa55aae0f7027ce34dedfacc150ad9054fea0d0e5976b185da4fc"
+    ]
+  ],
+  "identified": 300,
+  "notObserved": 2,
+  "velosim": "4271dc37b7f0ec0aae860f5c740ed2bc635e98c6",
+  "comparison": "All 20 driver IDs, hashes, phase status vectors and verdicts identical to csharp-associative-recheck.json. This comparison is focused. Full H and CTest 399 still in progress.",
+  "historical117": {
+    "source": "csharp-inventory-g.json",
+    "recovered": 110,
+    "simulated": 106,
+    "fullSetRerunHere": false
+  },
+  "focusedComparisons": [
+    {
+      "baseline": "cs393records",
+      "after": "cs394chains",
+      "matched": 22,
+      "gains": [
+        "t_lparam_dep_iface11",
+        "t_lparam_dep_iface12",
+        "t_lparam_dep_iface14",
+        "t_lparam_dep_iface15",
+        "t_lparam_dep_iface16",
+        "t_lparam_dep_iface2",
+        "t_lparam_dep_iface3",
+        "t_lparam_dep_iface5",
+        "t_lparam_dep_iface6",
+        "t_lparam_dep_iface8"
+      ],
+      "loss": []
+    },
+    {
+      "baseline": "cs394views",
+      "after": "cs396scope",
+      "matched": 13,
+      "gains": [
+        "t_interface_gen2",
+        "t_interface_gen2_noinl",
+        "t_interface_gen3",
+        "t_interface_gen3_noinl",
+        "t_interface_gen4",
+        "t_interface_gen4_noinl",
+        "t_interface_gen8",
+        "t_interface_gen8_noinl",
+        "t_interface_input_port_assign",
+        "t_interface_input_port_assign_noinl"
+      ],
+      "loss": []
+    },
+    {
+      "baseline": "cs394views",
+      "after": "cs397slices",
+      "matched": 1,
+      "gains": [
+        "t_array_in_struct"
+      ],
+      "loss": []
+    },
+    {
+      "baseline": "cs397slices",
+      "after": "cs398patterns",
+      "matched": 10,
+      "gains": [
+        "t_struct_packed_value_list",
+        "t_struct_pat_width"
+      ],
+      "loss": []
+    }
+  ],
+  "focusedComparisonScope": "Separate first executions in different groups. Join on driver ID and SHA256. Gains require a failed baseline event, a new accepted outcome and a matching Self PASSED log change. Loss counts only baseline four-phase successes. Not a single-run result or an inventory delta.",
+  "distinctFocusedGains": 23,
+  "qualifiedGateDelta": null
+}
