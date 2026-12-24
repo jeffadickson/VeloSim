@@ -12,8 +12,9 @@ import subprocess
 import time
 import traceback
 
-from velosim_differences import DIFFERENCES, ENDLESS, GOLDENS, OUTPUTS, REFUSALS, TRACES
-from velosim_internals import BUILD_ONLY, INTERNALS, internal_check, vacuous
+import velosim_builds
+from velosim_differences import DIFFERENCES, ENDLESS, GOLDENS, MESSAGES, OUTPUTS, REFUSALS, TOPS, TRACES
+from velosim_internals import APPLICATION_NAMES, BUILD_ONLY, INTERNALS, internal_check, vacuous
 try:
     import velosim_vpi
 except ImportError:  # A run directory without the module still runs every driver that needs no VPI.
@@ -225,7 +226,12 @@ def golden_aborts(path):
 # two-state mode cannot hold the result. They run with the reader's --four-state
 # option, and their status says so.
 FOUR_STATE = frozenset(("t_inside", "t_math_div", "t_math_signed5", "t_math_signed5_timing",
-                        "t_select_runtime_range", "t_var_types"))
+                        "t_select_runtime_range", "t_tri_assigndly_nba", "t_var_types"))
+
+# The results of these drivers depend on when `disable iff` is read. They expect Verilator's choice, before the
+# nonblocking updates of the clock tick, which is the reader's --early-disable-iff option. By default the reader
+# follows IEEE 1800-2023 16.12 and reads it after them.
+EARLY_DISABLE = frozenset(("t_assert_cover", "t_assert_cover_off", "t_sequence_intersect_varlen"))
 
 # Front end errors that say a source is illegal, each with the wording Verilator
 # uses for the same fault. Other front end errors mean "not supported" and can
@@ -372,7 +378,11 @@ def golden_difference(log, golden):
 
 
 def trace_changes(path):
-    """Each signal's (time, value) changes in a VCD file, by its full name."""
+    """Each signal's (time, value) changes in a VCD file, by its full name.
+
+    A vector may leave out leading zeros (IEEE 1800-2023 21.7.2.1), and Verilator writes the index of a
+    variable that it has split as (i) instead of [i]. Neither is a difference.
+    """
     names, scope, changes, time_now = {}, [], {}, 0
     for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
         words = line.split()
@@ -383,11 +393,14 @@ def trace_changes(path):
         elif words[0] == "$upscope":
             scope.pop()
         elif words[0] == "$var":
-            names.setdefault(words[3], []).append(".".join([*scope, *words[4:-1]]))
+            name = ".".join([*scope, *words[4:-1]])
+            names.setdefault(words[3], []).append(re.sub(r"\((-?\d+)\)", r"[\1]", name))
         elif words[0][0] == "#":
             time_now = int(words[0][1:])
         elif words[0][0] != "$":
             value, code = words if len(words) == 2 else (words[0][0], words[0][1:])
+            if value[0] == "b":
+                value = "b" + (value[1:].lstrip("0") or "0")
             for name in names[code]:
                 seen = changes.setdefault(name, [])
                 if not seen or seen[-1][1] != value:
@@ -400,6 +413,14 @@ def trace_difference(trace, golden):
     ours, theirs = trace_changes(trace), trace_changes(golden)
     return {name: tuple(ours.get(name, ())) for name in ours.keys() | theirs.keys()
             if ours.get(name) != theirs.get(name)}
+
+
+def recorded_trace(name, trace, golden):
+    """Whether the waveforms differ exactly as TRACES says. A long difference is recorded as a digest."""
+    found, known = trace_difference(trace, golden), TRACES[name]
+    if isinstance(known, str):
+        found = hashlib.sha256(repr(sorted(found.items())).encode()).hexdigest()
+    return found == known
 
 
 def install(namespace):
@@ -476,7 +497,7 @@ def install(namespace):
                 self.accepted.append(text)
                 return
             if (self.phase == "driver" and self.name in TRACES and text.startswith("VCD miscompares ")
-                    and trace_difference(self.trace_filename, self.golden_filename) == TRACES[self.name]):
+                    and recorded_trace(self.name, self.trace_filename, self.golden_filename)):
                 self.accepted.append(text)
                 return
             super().error(message)
@@ -485,12 +506,51 @@ def install(namespace):
             # A golden may differ in the recorded lines only.
             lines = GOLDENS.get(self.name)
             if lines and "VELOSIM_CSHARP_CLI" in os.environ and " miscompares; " in message:
-                found = golden_difference(self.run_log_filename, self.golden_filename)
+                # A coverage driver compares the annotated source instead of the log.
+                annotated = re.search(r" miscompares; (\S+/annotated/\S+) != (\S+)", message)
+                found = golden_difference(*(annotated.groups() if annotated else (self.run_log_filename, self.golden_filename)))
                 if found == lines:
                     self.accepted.append(message.strip())
                     return
                 message = f"VSIM_ORACLE: not the recorded difference: {message}"
             super().error_keep_going(message)
+
+        @staticmethod
+        def managed(dotnet, path):
+            """The path as the .NET host sees it."""
+            path = str(Path(path).resolve())
+            if dotnet.endswith(".exe"):
+                return subprocess.check_output(["wslpath", "-w", path], text=True, timeout=30).strip()
+            return path
+
+        def known_refusal(self, status, log, product):
+            """Whether the failed step refused illegal code with the recorded message and nothing else."""
+            refusal = REFUSALS.get(self.name)
+            if not refusal or self.velosim_status != status or product.exists():
+                return False
+            text = Path(log).read_text(encoding="utf-8", errors="replace")
+            # The reader starts with a line that counts what it has read.
+            if "\n".join(line for line in text.splitlines() if not line.startswith("classes=")).strip() != refusal:
+                return False
+            self.errors = None
+            self.phase = "driver"
+            self.events[-1]["known_difference"] = True
+            self.accepted.append(refusal)
+            self.refused = True
+            return True
+
+        def application_source(self, path):
+            """A C++ source of the driver, with VeloSim's own name where the source has one that Verilator made up."""
+            source, ours, theirs = APPLICATION_NAMES.get(self.name, (None, None, None))
+            if path != source:
+                return path
+            text = Path(path).read_text(encoding="utf-8")
+            if text.count(theirs) != 1:
+                self.error("VSIM_ORACLE: the name to replace is not in " + path)
+            copy = Path(self.obj_dir, Path(path).name)
+            copy.write_text(text.replace(theirs, ours), encoding="utf-8")
+            self.verilator_internals.append(f"{path} expects {theirs}")
+            return str(copy)
 
         def run_past_stops(self, tolerated):
             """Accept a failed run only if its recorded difference is all that is wrong.
@@ -564,6 +624,9 @@ def install(namespace):
                 return
             self.compile_args = kwargs
             p = {**vars(self), **kwargs}
+            p["v_flags2"] = velosim_builds.without_archives(self, p.get("v_flags2", []))
+            if self.name in MESSAGES and "VELOSIM_CSHARP_CLI" in os.environ:
+                p["expect_filename"] = None  # The front end's messages are compared below.
             self.binary = None
             self.vpi_linked = False
             self.refused = False
@@ -1179,6 +1242,8 @@ def install(namespace):
                         "-y", managed("t"), "+libext+.v",
                         # Verilator documents shortreal as an alias of real, and its tests rely on it.
                         "--shortreal-as-real"]
+                if self.name in TOPS:
+                    args.extend(["--top-module", TOPS[self.name]])
                 if top_module is not None:
                     args.extend(["--top-module", top_module])
                 if dpi_sources:
@@ -1391,14 +1456,7 @@ def install(namespace):
                     try:
                         self.step("elaborate", 300, args, str(log))
                     except Exception:
-                        refusal = REFUSALS.get(self.name)
-                        if (refusal and self.velosim_status == 1 and not graph.exists()
-                                and log.read_text(encoding="utf-8", errors="replace").strip() == refusal):
-                            self.errors = None
-                            self.phase = "driver"
-                            self.events[-1]["known_difference"] = True
-                            self.accepted.append(refusal)
-                            self.refused = True
+                        if self.known_refusal(1, log, graph):
                             return
                         if (not other or self.velosim_status != 1 or graph.exists() or refusal_mismatch(
                                 log.read_text(encoding="utf-8", errors="replace"), other)):
@@ -1408,6 +1466,11 @@ def install(namespace):
                         self.events[-1].update(diagnostic="illegal-source", golden_sha256=digest(golden))
                         self.refused = True
                         return
+                    if self.name in MESSAGES:
+                        text = log.read_text(encoding="utf-8", errors="replace").strip()
+                        if text != MESSAGES[self.name]:
+                            self.error("VSIM_ORACLE: not the recorded message: " + text[:300])
+                        self.accepted.append(text)
                 if range_preference:
                     self.events[-1]["range_policy"] = "verilator-only-preference"
                 if "-Wno-CONSTRAINTIGN" in options:
@@ -1419,6 +1482,9 @@ def install(namespace):
                 if self.name in FOUR_STATE:
                     generate.append("--four-state")
                     self.four_state = True
+                if self.name in EARLY_DISABLE:
+                    generate.append("--early-disable-iff")
+                    self.events[-1]["disable_iff"] = "before-updates"
                 if public_flat:
                     generate.append("--public-flat-rw")
                 if has_trace:
@@ -1452,7 +1518,9 @@ def install(namespace):
                 if x_initial_mode is not None:
                     generate.extend(["--x-initial", x_initial_mode])
                 dpi_header = out / (self.vm_prefix + "__Dpi.h")
-                if dpi_sources or unlinked:
+                # A driver can also look for the header of a design that brings no C code.
+                shows_header = '"__Dpi.h"' in Path(self.py_filename).read_text(encoding="utf-8")
+                if dpi_sources or unlinked or shows_header:
                     generate.extend(["--dpi-hdr", str(dpi_header)])
                 if keep_calls and not no_inline:
                     runtime.append("-fno-inline")
@@ -1476,7 +1544,12 @@ def install(namespace):
                         generate.extend([option, str(path)])
                 if savable:
                     generate.append("--savable")
-                self.step("generate", 300, generate, self.compile_log_filename)
+                try:
+                    self.step("generate", 300, generate, self.compile_log_filename)
+                except Exception:
+                    if self.known_refusal(4, self.compile_log_filename, out / "Vt.h"):
+                        return
+                    raise
                 if header_dir is not None:
                     header_dir.mkdir(parents=True, exist_ok=True)
                     shutil.copy(dpi_header, header_dir)
@@ -1484,7 +1557,7 @@ def install(namespace):
                 # A driver that stops before linking may import C functions it never defines.
                 headers_only = (unlinked and not dpi_sources and dpi_header.is_file()
                                 and "// Imports" in dpi_header.read_text(encoding="utf-8"))
-                if headers_only:
+                if headers_only or shows_header:
                     shutil.copy(dpi_header, self.obj_dir)
                 if "--split-initial" in generate:
                     part = Path(self.obj_dir) / startup
@@ -1552,6 +1625,8 @@ def install(namespace):
             self.binary = binary
 
         def run(self, **kwargs):
+            if "VELOSIM_CSHARP_CLI" in os.environ and velosim_builds.leave_out(self, kwargs["cmd"]):
+                return False
             # Drivers call Verilator's coverage tool by its path. VeloSim has its own.
             if kwargs.get("verilator_run") and kwargs["cmd"][0].endswith("/bin/verilator_coverage"):
                 tool = Path(os.environ.get("VELOSIM_CSHARP_READER", "")).with_name("velosim_coverage")

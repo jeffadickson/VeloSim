@@ -46,6 +46,10 @@ def escape(text):
     return text.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r")
 
 
+def unescape(text):
+    return re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t", "r": "\r"}.get(m[1], m[1]), text)
+
+
 def control_rules(path, formats=None):
     """Translate the visibility directives of a Verilator control file; refuse any other directive.
 
@@ -236,10 +240,19 @@ def compile(test, p):  # pylint: disable=redefined-builtin
     if own_main or request.binary:
         # A driver's main() does not ask the model whether it failed, so a failure has to end the process.
         common.append("-DVELOSIM_STOP_EXITS")
+    # Verilator puts the C++ after `systemc_implementation in a source file of the model.
+    blocks = [line.split("\t", 2)[2] for line in comments.read_text(encoding="utf-8").splitlines()
+              if line.startswith("block\timplementation\t")]
+    if blocks:
+        implementation = out / "implementation.cpp"
+        implementation.write_text('#include "Vt.h"\n' + "\n".join(map(unescape, blocks)), encoding="utf-8")
+        request.sources.append(str(implementation))
     objects = []
     for index, source in enumerate(request.sources):
         objects.append(str(out / f"app_{index}.o"))
-        test.step("application", 900, [*common, "-c", source, "-o", objects[-1]], str(out / f"app_{index}.log"))
+        source = test.application_source(source)
+        include = [] if Path(source).parent == Path("t") else ["-It"]
+        test.step("application", 900, [*common, *include, "-c", source, "-o", objects[-1]], str(out / f"app_{index}.log"))
     host = []
     if request.binary:
         host = ["-DVS_VPI_HOST=1", "upstream_host.cpp"]

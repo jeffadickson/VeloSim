@@ -1,4 +1,5 @@
 """Exercise registration, original contracts and deliberately corrupted evidence."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,8 +10,8 @@ import unittest
 from unittest.mock import patch
 
 import velosim_backend as backend
-from velosim_differences import DIFFERENCES, ENDLESS, FINISHED, GOLDENS, OUTPUTS, REFUSALS, TRACES
-from velosim_internals import BUILD_ONLY, INTERNALS, VACUOUS, internal_check
+from velosim_differences import DIFFERENCES, ENDLESS, FINISHED, GOLDENS, MESSAGES, OUTPUTS, REFUSALS, TOPS, TRACES
+from velosim_internals import APPLICATION_NAMES, BUILD_ONLY, INTERNALS, VACUOUS, internal_check
 from velosim_results import classify, inventory, reconcile, verdicts
 
 
@@ -285,7 +286,7 @@ class Contracts(unittest.TestCase):
         self.assertLessEqual(BUILD_ONLY, INTERNALS.keys())
         for name, (reason, patterns) in INTERNALS.items():
             with self.subTest(name=name):
-                self.assertTrue(reason and patterns)
+                self.assertTrue(reason and (patterns or name in backend.velosim_builds.BUILDS or name in APPLICATION_NAMES))
                 for text in ("", "Unexpected simulate status 1", "VSIM_ORACLE: %Error: x",
                              "File_grep: obj/vlt_sim.log: Regexp not found: x"):
                     self.assertFalse(internal_check(name, text))
@@ -326,9 +327,13 @@ class Contracts(unittest.TestCase):
         self.assertTrue(all(reason for reason, _ in DIFFERENCES.values()))
         tables = (OUTPUTS, GOLDENS, TRACES, REFUSALS)
         listed = [name for table in tables for name in table]
-        self.assertEqual(len(listed), len(set(listed)))
+        # A failed check of the design and a waveform can differ together.
+        self.assertEqual({name for name in listed if listed.count(name) > 1}, set(OUTPUTS) & set(TRACES))
         self.assertLessEqual(set(listed), DIFFERENCES.keys())
-        self.assertTrue(all(entry for table in tables for entry in table.values()))
+        self.assertTrue(all(entry for table in (*tables, MESSAGES) for entry in table.values()))
+        self.assertLessEqual(set(MESSAGES) | set(TOPS), DIFFERENCES.keys())
+        self.assertFalse(backend.EARLY_DISABLE & (DIFFERENCES.keys() | INTERNALS.keys()))
+        self.assertLessEqual(set(backend.velosim_builds.BUILDS) | set(APPLICATION_NAMES), INTERNALS.keys())
 
     def test_known_refusal(self):
         """Illegal code counts only while its own fault is the only message."""
@@ -356,6 +361,99 @@ class Contracts(unittest.TestCase):
                 with self.assertRaises(InterruptedError):
                     t.passes()
                 self.assertEqual(classify(self.row()), "intentional-difference")
+
+    def test_known_refusal_of_the_reader(self):
+        """The reader refuses with status 4, and a first line that counts its input is no message."""
+        t = self.test
+        t.name = "t_property_unsup"
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        for status, text, known in ((4, "classes=0\n" + REFUSALS[t.name], True), (139, REFUSALS[t.name], False),
+                                    (4, "another message", False)):
+
+            def run(**kwargs):
+                t.velosim_status = status if t.phase == "generate" else 0
+                Path(kwargs["logfile"]).write_text(text if t.phase == "generate" else "")
+                if t.phase == "elaborate":
+                    Path(t.obj_dir, "build0", "source.uhdm").write_bytes(b"graph")
+
+            shutil.rmtree(t.obj_dir)
+            Path(t.obj_dir).mkdir()
+            t.events, t.accepted = [], []
+            with (self.subTest(status=status, text=text), patch.dict(backend.os.environ, env), patch.object(t, "run", run)):
+                if not known:
+                    with self.assertRaises(RuntimeError):
+                        t.compile()
+                    continue
+                t.compile()
+                with self.assertRaises(InterruptedError):
+                    t.passes()
+                self.assertEqual(classify(self.row()), "intentional-difference")
+
+    def test_known_messages(self):
+        """Recorded messages of the front end replace the golden file, and any other text is an error."""
+        t = self.test
+        t.name = "t_assert_elab_p"
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        for text, known in ((MESSAGES[t.name] + "\n", True), (MESSAGES[t.name] + "\nmore", False)):
+
+            def run(**kwargs):
+                t.velosim_status = 0
+                Path(kwargs["logfile"]).write_text(text if t.phase == "elaborate" else "")
+
+            shutil.rmtree(t.obj_dir)
+            Path(t.obj_dir).mkdir()
+            t.events, t.accepted = [], []
+            with (self.subTest(known=known), patch.dict(backend.os.environ, env), patch.object(t, "run", run)):
+                if known:
+                    t.compile(expect_filename="t/none.out")
+                    self.assertEqual(t.accepted, [MESSAGES[t.name]])
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "not the recorded message"):
+                        t.compile(expect_filename="t/none.out")
+
+    def test_left_out_builds(self):
+        """Only the named build commands of a listed driver are left out, and only while the driver runs."""
+        builds, t = backend.velosim_builds, self.test
+        t.name = "t_hier_block_cmake"
+        command = [f'cd "{t.obj_dir}" && cmake ..']
+        with patch.object(builds.HierarchyWithCmake, "prepare") as prepare:
+            t.phase = "driver"
+            self.assertFalse(builds.leave_out(t, ["cat x"]))
+            self.assertTrue(builds.leave_out(t, command))
+            self.assertTrue(builds.leave_out(t, command))
+            prepare.assert_called_once()
+            t.phase = "simulate"
+            self.assertFalse(builds.leave_out(t, command))
+            t.name, t.phase = "t_queue_slice", "driver"
+            self.assertFalse(builds.leave_out(t, command))
+        self.assertEqual(builds.without_archives(t, ["a.cpp V__ALL.a"]), ["a.cpp V__ALL.a"])
+        t.name = "t_embed1"
+        self.assertEqual(builds.without_archives(t, ["a.cpp V__ALL.a"]), ["a.cpp"])
+
+    def test_application_names(self):
+        t = self.test
+        t.name = "t_vpi_escape"
+        source, ours, theirs = APPLICATION_NAMES[t.name]
+        self.assertEqual(t.application_source("t/other.cpp"), "t/other.cpp")
+        copy = t.application_source(source)
+        self.assertNotEqual(copy, source)
+        self.assertEqual(Path(copy).read_text(encoding="utf-8"), Path(source).read_text(encoding="utf-8").replace(theirs, ours))
+
+    def test_trace_spelling(self):
+        """Leading zeros and the brackets of a split variable's index are no difference."""
+        ours, theirs = self.root / "ours.vcd", self.root / "theirs.vcd"
+        ours.write_text("$scope module m $end\n$var wire 4 # x[-1] [3:0] $end\n$upscope $end\n#0\nb0010 #\n#5\nb0000 #\n")
+        theirs.write_text("$scope module m $end\n$var wire 4 # x(-1) [3:0] $end\n$upscope $end\n#0\nb10 #\n#5\nb0 #\n")
+        self.assertEqual(backend.trace_difference(ours, theirs), {})
+        theirs.write_text(theirs.read_text().replace("b10 ", "b11 "))
+        found = backend.trace_difference(ours, theirs)
+        self.assertEqual(list(found), ["m.x[-1].[3:0]"])
+        digest = hashlib.sha256(repr(sorted(found.items())).encode()).hexdigest()
+        for known, expected in ((digest, True), ("0" * 64, False), (found, True)):
+            with patch.dict(TRACES, m=known):
+                self.assertIs(backend.recorded_trace("m", ours, theirs), expected)
 
     def test_known_trace_difference(self):
         """Every signal has to match the golden or its own recorded changes."""
@@ -1166,6 +1264,10 @@ class VpiRequests(unittest.TestCase):
                 self.assertEqual(velosim_vpi.cpu_flags(), flags)
         with patch.dict(os.environ, {"VELOSIM_CPU": "-O0"}), self.assertRaises(SystemExit):
             velosim_vpi.cpu_flags()
+
+    def test_implementation_text(self):
+        import velosim_vpi
+        self.assertEqual(velosim_vpi.unescape(r"a\nb\\n\"c"), 'a\nb\\n"c')
 
     def test_control_file(self):
         import velosim_vpi
