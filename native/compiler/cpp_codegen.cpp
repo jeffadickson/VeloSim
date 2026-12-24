@@ -28838,16 +28838,33 @@ protected:
     }
 
     // The registers of one partition. The ones without a shadow come last.
+    // What one clock updates lies together, so a commit can skip the rest. Within that, so do registers with the same
+    // readers, which then share a comparison.
+    void sort_registers(std::vector<const Sig*>& sigs) const {
+        static const std::set<int> none;
+        const auto readers = [&](const Sig* s) -> const std::set<int>& {
+            const auto r = readers_.find(s->id);
+            return r == readers_.end() ? none : r->second;
+        };
+        std::stable_sort(sigs.begin(), sigs.end(), [&](const Sig* a, const Sig* b) {
+            const uint64_t x = scheduled_by(a->id), y = scheduled_by(b->id);
+            if (x != y) return x < y;
+            const auto &p = readers(a), &q = readers(b);
+            return p != q ? p < q : a->w > b->w;
+        });
+        // Turning every second group around puts registers of like sizes side by side, with less padding.
+        bool turn = false;
+        for (auto from = sigs.begin(); from != sigs.end(); turn = !turn) {
+            const auto to = std::find_if(from, sigs.end(), [&](const Sig* s) { return scheduled_by(s->id) != scheduled_by((*from)->id) || readers(s) != readers(*from); });
+            if (turn) std::reverse(from, to);
+            from = to;
+        }
+    }
     std::string register_storage(size_t k) const {
         const std::string K = std::to_string(k);
         std::string shadowed, direct;
         std::vector<const Sig*> sorted(parts_[k].nba_sigs.begin(), parts_[k].nba_sigs.end());
-        // What one clock updates lies together, so a commit can skip the rest.
-        if (skips_settle_)
-            std::stable_sort(sorted.begin(), sorted.end(), [&](const Sig* a, const Sig* b) {
-                const uint64_t x = scheduled_by(a->id), y = scheduled_by(b->id);
-                return x != y ? x < y : a->w > b->w;
-            });
+        if (skips_settle_) sort_registers(sorted);
         for (const Sig* s : sorted) {
             if (s->top_port) continue;
             const std::string base = s->cpp.substr(s->cpp.find('.') + 1);
@@ -29075,8 +29092,17 @@ protected:
         cell_of_.clear();
         auto& items = parts_[0].comb;
         items.clear();
+        // Neighbors in order often run together. A test of its own for a little logic is mostly a wrong branch guess,
+        // which costs as much as some fifty instructions.
+        constexpr size_t together = 5000;
+        std::vector<std::pair<size_t, std::vector<int>>> runs;
         for (int c : order()) {
-            auto& units = cells[static_cast<size_t>(c)].units;
+            const Cell& a = cells[static_cast<size_t>(c)];
+            if (runs.empty() || runs.back().first + a.size > together) runs.emplace_back();
+            runs.back().first += a.size;
+            runs.back().second.insert(runs.back().second.end(), a.units.begin(), a.units.end());
+        }
+        for (auto& [size, units] : runs) {
             std::sort(units.begin(), units.end());
             for (int u : units)
                 for (int i : settle_units_[static_cast<size_t>(u)]) {
@@ -29182,12 +29208,19 @@ protected:
         if (two_versions_) o.replace(o.find("if constexpr"), 12, "if");
         if (!tested.empty()) {
             std::string list, marks;
-            size_t count = 0;
+            size_t count = 0, first = 0;
+            sort_registers(tested);
+            const std::set<int>* last = nullptr;
             for (const Sig* s : tested) {
+                const std::set<int>& cells = readers_.at(s->id);
+                const bool shares = last && *last == cells;
+                last = &cells;
+                if (!shares) first = count;
                 const std::string base = "NbaRegs0::" + s->cpp.substr(s->cpp.find('.') + 1);
-                list += "      {offsetof(NbaRegs0, " + base.substr(10) + "), sizeof(" + base + "), " + std::to_string(count) + ", " + lit(scheduled_by(s->id)) + "},\n";
+                list += "      {offsetof(NbaRegs0, " + base.substr(10) + "), sizeof(" + base + "), " + std::to_string(first) + ", " + lit(scheduled_by(s->id)) + "},\n";
+                if (shares) continue;
                 std::map<int, uint64_t> words;
-                for (int c : readers_.at(s->id)) words[cell_bit_[static_cast<size_t>(c)].first] |= uint64_t{1} << cell_bit_[static_cast<size_t>(c)].second;
+                for (int c : cells) words[cell_bit_[static_cast<size_t>(c)].first] |= uint64_t{1} << cell_bit_[static_cast<size_t>(c)].second;
                 for (const auto& [word, bits] : words) marks += "      {" + std::to_string(word) + ", " + lit(bits) + "},\n";
                 count += words.size();
             }
@@ -29195,7 +29228,9 @@ protected:
                  "    static constexpr vsim_rt::ReaderMark _marks[] = {\n" + marks + "    };\n"
                  "    static constexpr auto _owner = vsim_rt::register_owners<sizeof(NbaRegs0)>(_regs);\n"
                  "    static constexpr auto _causes = vsim_rt::register_causes<sizeof(NbaRegs0)>(_regs);\n"
-                 "    vsim_rt::mark_changed(static_cast<const NbaRegs0&>(R0), N0, _fired, _causes, _owner, _regs, _marks, _run.data());\n";
+                 "    static constexpr auto _bytes = vsim_rt::register_bytes(_owner);\n"
+                 "    static constexpr auto _firsts = vsim_rt::first_marks(_regs, _marks);\n"
+                 "    vsim_rt::mark_changed(static_cast<const NbaRegs0&>(R0), N0, _fired, _causes, _owner, _bytes, _firsts, _marks, _run.data());\n";
         }
         for (const auto& [cause, cells] : always) o += wake_cells(cells, "    ", cause == ~uint64_t{0} ? "" : "_fired & " + lit(cause));
         for (const auto& [cause, list] : compares) {
