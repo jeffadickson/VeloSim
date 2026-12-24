@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cctype>
 #include <charconv>
 #include <cstdint>
@@ -28137,6 +28138,7 @@ protected:
     // the logic is still settled after it ran. A process that only drives clocks needs
     // just the clocked part of the logic.
     bool skips_settle_ = false;
+    std::string settle_note_;  // Why not
     std::vector<uint8_t> coro_touches_;  // VTouch of each launched process
     std::unordered_set<int> quiet_seqs_; // Edge-triggered items without such writes
 
@@ -28152,6 +28154,15 @@ protected:
     std::unordered_map<int, uint64_t> item_causes_;     // Causes that reach a combinational item
     std::vector<std::vector<int>> settle_units_;        // Items of each loop or single item, in order
     std::vector<std::set<int>> settle_after_;           // Units that must follow each unit
+
+    // Settled logic is cut into cells. A cell runs when something it reads has a new value,
+    // and compares what it wrote for others with the old value before it wakes them.
+    std::vector<std::vector<int>> cells_;               // Units of each cell, in order
+    std::unordered_map<int, int> cell_of_;              // Of each combinational item
+    std::unordered_map<int, std::set<int>> readers_;    // Cells that read a signal or array
+    std::map<uint64_t, std::set<int>> woken_;           // Cells to run after each cause
+    std::unordered_map<int, uint64_t> scheduled_by_;    // Causes that commit a register
+    std::vector<std::pair<int, int>> cell_bit_;         // Word and bit of each cell
 
     std::string settle_call() const { return skips_settle_ ? "_settle();" : "eval_comb0();"; }
 
@@ -28183,6 +28194,23 @@ protected:
         return false;
     }
 
+    // Whether generated code uses a part of the runtime. Names from the design, such as s12_randclk, don't count.
+    static bool uses(const std::string& text, std::string_view part) {
+        const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+        for (size_t p = text.find(part); p != std::string::npos; p = text.find(part, p + 1)) {
+            size_t begin = p;
+            while (begin && word(text[begin - 1])) --begin;
+            size_t end = begin;
+            while (end < p && std::islower(static_cast<unsigned char>(text[end]))) ++end;
+            const std::string_view kind(text.data() + begin, end - begin);
+            const size_t digits = end;
+            while (end < p && std::isdigit(static_cast<unsigned char>(text[end]))) ++end;
+            const bool numbered = end > digits && (kind == "s" || kind == "a" || kind == "fn" || kind == "ca");
+            if (end >= p || text[end] != '_' || !(numbered || (kind == "f" && end == digits))) return true;
+        }
+        return false;
+    }
+
     // Whether generated code can reach storage that the read and write sets don't list.
     static bool reaches_objects(const std::string& text) {
         for (size_t p = text.find("->"); p != std::string::npos; p = text.find("->", p + 2)) {
@@ -28193,7 +28221,7 @@ protected:
             if (!lambda_result && !from("_proc") && !from("_ctx")) return true;
         }
         for (const char* part : {"spawn(", "_events", "ScalarRef", "_dpi", "shared_ptr<", "_sva"})
-            if (text.find(part) != std::string::npos &&
+            if (uses(text, part) &&
                 !(part == std::string_view("shared_ptr<") && text.find(part) == text.find("shared_ptr<vsim_rt::VProc> _proc")))
                 return true;
         return false;
@@ -28221,19 +28249,27 @@ protected:
         quiet_seqs_.clear();
         seq_causes_.clear();
         item_causes_.clear();
+        settle_note_.clear();
+        const auto keep = [&](const char* why) { settle_note_ = why; };
         // Forces, compile-time delays and C code change signals in ways that aren't tracked here.
-        if (!compat() || opts_.threads != 1 || parts_.size() != 1 || cov_active_ || any_force_ || !force_links_.empty() ||
-            !force_exprs_.empty() || !force_slice_exprs_.empty() || !inertial_.empty() || wait_processes_ || delayed_edges_ ||
-            startup_edges_ || (!use_coro_ && (has_delay_ || !conditional_.empty())) || opts_.vpi_objects || opts_.root_access ||
-            has_dpi_ || !embedded_adapters_.empty()) return;
+        if (!compat()) return keep("not in compatibility mode");
+        if (opts_.threads != 1 || parts_.size() != 1) return keep("threads or partitions");
+        if (cov_active_) return keep("coverage");
+        if (any_force_ || !force_links_.empty() || !force_exprs_.empty() || !force_slice_exprs_.empty()) return keep("force or release");
+        if (!inertial_.empty() || wait_processes_ || delayed_edges_ || startup_edges_ ||
+            (!use_coro_ && (has_delay_ || !conditional_.empty()))) return keep("delays compiled into the model");
+        if (opts_.vpi_objects || opts_.root_access) return keep("VPI or root access");
+        if (has_dpi_ || !embedded_adapters_.empty()) return keep("DPI or embedded C code");
         std::set<int> used, made;
         for (int i : parts_[0].comb) {
             const Item& it = *items_[static_cast<size_t>(i)];
             used.insert(it.rw.reads.begin(), it.rw.reads.end());
             made.insert(it.rw.writes.begin(), it.rw.writes.end());
             const std::string code = reached_code(it.code);
-            if (reaches_objects(code) || code.find("rand") != std::string::npos) return;
-            item_causes_[i] = code.find("_ctx") != std::string::npos ? kTimePassed : 0;
+            if (reaches_objects(code)) return keep("combinational logic uses objects");
+            for (const char* part : {"rand", "dist_", "_rng", "sv_rng"})
+                if (uses(code, part)) return keep("combinational logic draws random numbers");
+            item_causes_[i] = uses(code, "_ctx") ? kTimePassed : 0;
         }
         used.insert(made.begin(), made.end());
         std::unordered_map<int, const Sig*> sigs;
@@ -28267,9 +28303,10 @@ protected:
         };
         for (const auto& osc : oscillators_) {
             const auto out = direct(*osc.item, osc.item->code);
-            if (reaches_objects(osc.item->code) || !drives_clocks(out)) return;
+            if (reaches_objects(osc.item->code) || !drives_clocks(out)) return keep("a clock generator that writes more than clocks");
             for (int w : out) causes[w] |= kClocksMoved;
         }
+        auto direct_causes = causes; // Without what waits for a commit
         process_causes_ = kProcessRan;
         for (const auto& [it, text] : coro_launch_items_) {
             const std::string code = reached_code(text);
@@ -28279,15 +28316,190 @@ protected:
                 const bool clock = it->k == IK::Periodic && drives_clocks(out);
                 touch = out.empty() ? 0 : clock ? 1 : 2;
                 for (int w : it->rw.writes) causes[w] |= touch == 1 && out.count(w) ? kClocksMoved : kProcessRan;
+                for (int w : out) direct_causes[w] |= touch == 1 ? kClocksMoved : kProcessRan;
             } else process_causes_ = ~uint64_t{0};
             coro_touches_.push_back(touch);
         }
         skips_settle_ = true;
         group_clocks(used);
+        std::set<int> timed;
+        for (const auto& [i, cause] : item_causes_)
+            if (cause) timed.insert(i);
         for (const auto& [i, cause] : seq_causes_)
             for (int w : items_[static_cast<size_t>(i)]->rw.writes) causes[w] |= cause;
         find_causes(causes);
-        order_by_cause();
+        plan_cells();
+        // Who wakes whom.
+        readers_.clear();
+        woken_.clear();
+        scheduled_by_.clear();
+        for (int i : parts_[0].comb)
+            for (int r : items_[static_cast<size_t>(i)]->rw.reads) readers_[r].insert(cell_of_.at(i));
+        const auto wake = [&](uint64_t cause, int id) {
+            if (const auto r = readers_.find(id); r != readers_.end()) woken_[cause].insert(r->second.begin(), r->second.end());
+        };
+        for (const auto& [id, cause] : direct_causes)
+            for (uint64_t bit : {kInputsMoved, kClocksMoved, kProcessRan})
+                if (cause & bit) wake(bit, id);
+        for (int i : timed) woken_[kTimePassed].insert(cell_of_.at(i));
+        for (const auto& [i, cause] : seq_causes_)
+            for (int w : items_[static_cast<size_t>(i)]->rw.writes) {
+                scheduled_by_[w] |= cause;
+                if (!quiet_seqs_.count(i)) wake(cause, w);
+            }
+        for (const auto& launch : coro_launch_items_)
+            for (int w : launch.first->rw.writes) scheduled_by_[w] |= kProcessRan;
+    }
+
+    // Groups the units of settled logic into cells and puts the cells in order.
+    void plan_cells() {
+        const size_t count = settle_units_.size();
+        std::vector<size_t> size(count, 0);
+        std::vector<int> all(count);
+        std::unordered_map<int, std::set<int>> next;
+        std::unordered_map<int, std::vector<int>> writers, readers;
+        for (size_t u = 0; u < count; ++u) {
+            all[u] = static_cast<int>(u);
+            next[all[u]] = settle_after_[u];
+            for (int i : settle_units_[u]) {
+                const Item& it = *items_[static_cast<size_t>(i)];
+                size[u] += it.code.size();
+                for (int w : it.rw.writes) if (auto& list = writers[w]; list.empty() || list.back() != all[u]) list.push_back(all[u]);
+                for (int r : it.rw.reads) if (auto& list = readers[r]; list.empty() || list.back() != all[u]) list.push_back(all[u]);
+            }
+        }
+        // One writer of a variable may override another, so they always run together.
+        for (const auto& [id, list] : writers) {
+            for (size_t n = 1; n < list.size(); ++n) {
+                next[list[n - 1]].insert(list[n]);
+                next[list[n]].insert(list[n - 1]);
+            }
+            if (const auto r = readers.find(id); r != readers.end())
+                for (int reader : r->second) if (reader != list.back()) next[list.back()].insert(reader);
+        }
+        std::unordered_map<int, int> group;
+        std::vector<std::vector<int>> members;
+        const auto contract = [&](const std::vector<int>& nodes) {
+            group.clear();
+            members.clear();
+            find_loops(nodes, next, group, members);
+        };
+        contract(all);
+        // Works on groups from here: weight, successors and what each one reads.
+        struct Cell { std::vector<int> units; size_t size = 0; std::set<int> to, from; std::set<int> sources; uint64_t causes = 0; bool gone = false; };
+        std::vector<Cell> cells(members.size());
+        std::vector<int> cell(count);
+        for (size_t g = 0; g < members.size(); ++g)
+            for (int u : members[g]) cell[static_cast<size_t>(u)] = static_cast<int>(g);
+        for (size_t u = 0; u < count; ++u) {
+            Cell& c = cells[static_cast<size_t>(cell[u])];
+            c.units.push_back(static_cast<int>(u));
+            c.size += size[u];
+            for (int v : next[static_cast<int>(u)])
+                if (cell[static_cast<size_t>(v)] != cell[u]) {
+                    c.to.insert(cell[static_cast<size_t>(v)]);
+                    cells[static_cast<size_t>(cell[static_cast<size_t>(v)])].from.insert(cell[u]);
+                }
+            for (int i : settle_units_[u]) {
+                c.causes |= item_causes_[i];
+                for (int r : items_[static_cast<size_t>(i)]->rw.reads)
+                    if (!writers.count(r)) c.sources.insert(r);
+            }
+        }
+        const auto order = [&] {
+            std::vector<int> sorted, waiting(cells.size(), 0);
+            for (size_t c = 0; c < cells.size(); ++c) waiting[c] = static_cast<int>(cells[c].from.size());
+            std::map<uint64_t, std::set<int>> ready; // By cause, so that idle clocks leave whole words of cells unread
+            for (size_t c = 0; c < cells.size(); ++c)
+                if (!cells[c].gone && !waiting[c]) ready[cells[c].causes].insert(static_cast<int>(c));
+            while (!ready.empty()) {
+                const auto most = std::max_element(ready.begin(), ready.end(),
+                                                   [](const auto& a, const auto& b) { return a.second.size() < b.second.size(); });
+                const uint64_t mask = most->first;
+                for (auto found = most; found != ready.end(); found = ready.find(mask)) {
+                    const int c = *found->second.begin();
+                    found->second.erase(found->second.begin());
+                    if (found->second.empty()) ready.erase(found);
+                    sorted.push_back(c);
+                    for (int v : cells[static_cast<size_t>(c)].to)
+                        if (--waiting[static_cast<size_t>(v)] == 0) ready[cells[static_cast<size_t>(v)].causes].insert(v);
+                }
+            }
+            return sorted;
+        };
+        const auto join = [&](int from, int into) {
+            Cell& a = cells[static_cast<size_t>(from)];
+            Cell& b = cells[static_cast<size_t>(into)];
+            b.units.insert(b.units.end(), a.units.begin(), a.units.end());
+            b.size += a.size;
+            b.sources.insert(a.sources.begin(), a.sources.end());
+            b.causes |= a.causes;
+            for (int v : a.to) {
+                cells[static_cast<size_t>(v)].from.erase(from);
+                if (v != into) { cells[static_cast<size_t>(v)].from.insert(into); b.to.insert(v); }
+            }
+            for (int v : a.from) {
+                cells[static_cast<size_t>(v)].to.erase(from);
+                if (v != into) { cells[static_cast<size_t>(v)].to.insert(into); b.from.insert(v); }
+            }
+            a = Cell{};
+            a.gone = true;
+        };
+        // In characters of generated code. Smaller cells skip more, but cost more checks and wrong branch guesses.
+        constexpr size_t cone = 8000, twin = 16384, tail = 3000;
+        for (int round = 0; round < 3; ++round) {
+            // Logic that feeds only one cell belongs to it.
+            auto sorted = order();
+            for (auto c = sorted.rbegin(); c != sorted.rend(); ++c) {
+                const Cell& a = cells[static_cast<size_t>(*c)];
+                if (a.to.size() == 1 && a.size + cells[static_cast<size_t>(*a.to.begin())].size <= cone) join(*c, *a.to.begin());
+            }
+            // Cells that wait for exactly the same things run at the same times.
+            std::map<std::pair<std::set<int>, std::set<int>>, int> alike;
+            for (int c : order()) {
+                const Cell& a = cells[static_cast<size_t>(c)];
+                const auto [same, fresh] = alike.emplace(std::make_pair(a.from, a.sources), c);
+                if (fresh) continue;
+                if (a.size + cells[static_cast<size_t>(same->second)].size <= twin) join(c, same->second);
+                else same->second = c;
+            }
+            // A little logic that only one cell feeds is not worth a check of its own.
+            for (int c : order()) {
+                const Cell& a = cells[static_cast<size_t>(c)];
+                if (a.from.size() == 1 && a.sources.empty() && a.size <= tail) join(c, *a.from.begin());
+            }
+        }
+        cells_.clear();
+        cell_of_.clear();
+        auto& items = parts_[0].comb;
+        items.clear();
+        for (int c : order()) {
+            auto& units = cells[static_cast<size_t>(c)].units;
+            std::sort(units.begin(), units.end());
+            for (int u : units)
+                for (int i : settle_units_[static_cast<size_t>(u)]) {
+                    items.push_back(i);
+                    cell_of_[i] = static_cast<int>(cells_.size());
+                }
+            cells_.push_back(units);
+        }
+    }
+
+    // Marks cells to run. With a condition, only when it holds.
+    std::string wake_cells(const std::set<int>& cells, const std::string& indent, const std::string& condition = {}) const {
+        std::map<int, uint64_t> words;
+        for (int c : cells) words[cell_bit_[static_cast<size_t>(c)].first] |= uint64_t{1} << cell_bit_[static_cast<size_t>(c)].second;
+        std::string marks;
+        for (const auto& [word, bits] : words) marks += " _run[" + std::to_string(word) + "] |= " + lit(bits) + ";";
+        if (marks.empty()) return {};
+        if (condition.empty()) return indent.substr(0, indent.size() - 1) + marks + "\n";
+        // Whether a value changed is hard to predict, so a few marks are cheaper than a branch.
+        if (words.size() <= 2) {
+            marks = indent + "{ const uint64_t _new = -static_cast<uint64_t>((" + condition + ") != 0);";
+            for (const auto& [word, bits] : words) marks += " _run[" + std::to_string(word) + "] |= _new & " + lit(bits) + ";";
+            return marks + " }\n";
+        }
+        return indent + "if (" + condition + ") {" + marks + " }\n";
     }
 
     // One bit for each set of clocks, by the amount of code behind it. The smallest share one.
@@ -28331,68 +28543,104 @@ protected:
         }
     }
 
-    // Keeps the dependencies, but puts items with the same causes next to each other.
-    void order_by_cause() {
-        auto after = settle_after_;
-        std::unordered_map<int, size_t> last_writer;
-        for (size_t u = 0; u < settle_units_.size(); ++u) // Writers of one variable keep their order
-            for (int i : settle_units_[u])
-                for (int w : items_[static_cast<size_t>(i)]->rw.writes)
-                    if (const auto [before, fresh] = last_writer.emplace(w, u); !fresh && before->second != u) {
-                        after[before->second].insert(static_cast<int>(u));
-                        before->second = u;
-                    }
-        std::vector<int> waiting(settle_units_.size(), 0);
-        for (const auto& list : after)
-            for (int u : list) ++waiting[static_cast<size_t>(u)];
-        std::map<uint64_t, std::set<int>> ready; // Units by cause
-        const auto cause = [&](int u) { return item_causes_[settle_units_[static_cast<size_t>(u)].front()]; };
-        for (size_t u = 0; u < settle_units_.size(); ++u)
-            if (!waiting[u]) ready[cause(static_cast<int>(u))].insert(static_cast<int>(u));
-        auto& order = parts_[0].comb;
-        order.clear();
-        while (!ready.empty()) {
-            // The group with the most work ready, until it runs dry.
-            auto group = std::max_element(ready.begin(), ready.end(),
-                                          [](const auto& a, const auto& b) { return a.second.size() < b.second.size(); });
-            const uint64_t mask = group->first;
-            for (auto found = group; found != ready.end(); found = ready.find(mask)) {
-                const int u = *found->second.begin();
-                found->second.erase(found->second.begin());
-                if (found->second.empty()) ready.erase(found);
-                order.insert(order.end(), settle_units_[static_cast<size_t>(u)].begin(), settle_units_[static_cast<size_t>(u)].end());
-                for (int next : after[static_cast<size_t>(u)])
-                    if (--waiting[static_cast<size_t>(next)] == 0) ready[cause(next)].insert(next);
+    // Before a commit: wakes the readers of each register that is about to change.
+    std::string wake_registers(const PartInfo& P) const {
+        std::map<uint64_t, std::map<std::set<int>, std::string>> compares; // By cause, then by readers
+        std::map<uint64_t, std::set<int>> always;
+        for (const Sig* s : P.nba_sigs) {
+            const auto r = readers_.find(s->id);
+            if (r == readers_.end()) continue;
+            const auto by = scheduled_by_.find(s->id);
+            const uint64_t cause = by == scheduled_by_.end() ? ~uint64_t{0} : by->second;
+            if (s->vkind != 0 || s->mixed || timed_masks_ || s->shadow.empty()) {
+                always[cause].insert(r->second.begin(), r->second.end());
+                continue;
             }
+            auto& condition = compares[cause][r->second];
+            condition += (condition.empty() ? "" : " | ") + ("!(" + s->cpp + " == " + s->shadow + ")");
         }
+        std::string o = "    const uint64_t _fired = _due;\n    _due = 0;\n    _woken = true;\n";
+        for (const auto& [cause, cells] : always) o += wake_cells(cells, "    ", cause == ~uint64_t{0} ? "" : "_fired & " + lit(cause));
+        for (const auto& [cause, list] : compares) {
+            if (cause != ~uint64_t{0}) o += "    if (_fired & " + lit(cause) + ") {\n";
+            for (const auto& [cells, condition] : list) o += wake_cells(cells, "      ", condition);
+            if (cause != ~uint64_t{0}) o += "    }\n";
+        }
+        for (const Arr* a : P.nba_arrs)
+            if (const auto r = readers_.find(a->id); r != readers_.end()) o += wake_cells(r->second, "    ", "!q_" + a->cpp + ".empty()");
+        return o;
     }
 
-    // The settled logic: runs of items behind the same causes, in functions of bounded size.
-    std::string settle_members(const std::vector<std::string>& bodies, const std::vector<int>& firsts) const {
-        constexpr size_t target = 32 * 1024;
-        std::vector<std::string> parts(1);
-        for (size_t j = 0; j < bodies.size();) {
-            const uint64_t mask = item_causes_.at(firsts[j]);
-            if (parts.back().size() >= target) parts.emplace_back();
-            std::string run;
-            for (; j < bodies.size() && item_causes_.at(firsts[j]) == mask && run.size() < target; ++j) run += bodies[j];
-            // Logic that nothing can change, such as a constant, only needs the first settling.
-            const std::string due = mask ? "_moved & " + lit(mask) : "_moved == ~0ULL";
-            if (!run.empty()) parts.back() += "    if (" + due + ") {\n" + run + "    }\n";
+    // The settled logic, one function for each word of cells.
+    std::string settle_members(const std::vector<std::string>& bodies, const std::vector<int>& firsts) {
+        constexpr size_t target = 64 * 1024;
+        std::vector<std::string> code(cells_.size());
+        for (size_t j = 0; j < bodies.size(); ++j) code[static_cast<size_t>(cell_of_.at(firsts[j]))] += bodies[j];
+        cell_bit_.clear();
+        std::vector<uint64_t> used; // Bits of each word
+        size_t bytes = 0;
+        for (const auto& text : code) {
+            if (used.empty() || used.back() == ~uint64_t{0} || bytes >= target) {
+                used.push_back(0);
+                bytes = 0;
+            }
+            bytes += text.size();
+            const int bit = std::countr_one(used.back());
+            cell_bit_.emplace_back(static_cast<int>(used.size()) - 1, bit);
+            used.back() |= uint64_t{1} << bit;
         }
-        std::string o = "  uint64_t _changed = ~0ULL;\n  uint64_t _due = 0;\n"
-                        "  uint64_t _seen_any = 0;\n  uint64_t _seen_clock = 0;\n";
+        std::unordered_map<int, const Sig*> sigs;
+        for (const auto& s : sigs_) sigs[s->id] = s.get();
+        std::vector<std::string> parts(used.size());
+        for (size_t c = 0; c < code.size(); ++c) {
+            const auto [word, bit] = cell_bit_[c];
+            std::set<int> written;
+            for (int u : cells_[c])
+                for (int i : settle_units_[static_cast<size_t>(u)]) {
+                    const auto& w = items_[static_cast<size_t>(i)]->rw.writes;
+                    written.insert(w.begin(), w.end());
+                }
+            std::string save;
+            std::map<std::set<int>, std::string> wakes; // Condition for each set of readers
+            std::set<int> always;
+            for (int w : written) {
+                const auto r = readers_.find(w);
+                if (r == readers_.end()) continue;
+                std::set<int> others = r->second;
+                others.erase(static_cast<int>(c));
+                if (others.empty()) continue;
+                const auto s = sigs.find(w);
+                if (s == sigs.end()) {
+                    always.insert(others.begin(), others.end());
+                    continue;
+                }
+                const std::string old = "_was" + std::to_string(w);
+                save += "    const auto " + old + " = " + s->second->cpp + ";\n";
+                auto& condition = wakes[others];
+                condition += (condition.empty() ? "" : " | ") + ("!(" + old + " == " + s->second->cpp + ")");
+            }
+            std::string& o = parts[static_cast<size_t>(word)];
+            o += "    if (_run[" + std::to_string(word) + "] & " + lit(uint64_t{1} << bit) + ") {\n" + save + code[c];
+            for (const auto& [others, condition] : wakes) o += wake_cells(others, "    ", condition);
+            o += wake_cells(always, "    ") + "    }\n";
+        }
+        std::string o = "  uint64_t _changed = ~0ULL;\n  uint64_t _due = 0;\n  bool _woken = false;\n"
+                        "  uint64_t _seen_any = 0;\n  uint64_t _seen_clock = 0;\n"
+                        "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size())) + "> _run{};\n";
         for (size_t n = 0; n < parts.size(); ++n)
-            o += "  void _settle_part" + std::to_string(n) + "([[maybe_unused]] const uint64_t _moved) {\n" + parts[n] + "  }\n";
-        o += "  void _settle_after(const uint64_t _moved) {\n    _changed = 0;\n"
-             "    _seen_any = vsim_rt::g_touches.any;\n    _seen_clock = vsim_rt::g_touches.clock;\n";
-        for (size_t n = 0; n < parts.size(); ++n) o += "    _settle_part" + std::to_string(n) + "(_moved);\n";
+            o += "  void _settle_part" + std::to_string(n) + "() {\n" + parts[n] + "    _run[" + std::to_string(n) + "] = 0;\n  }\n";
+        o += "  void _settle_after(const uint64_t _moved) {\n    _changed = 0;\n    _woken = false;\n"
+             "    _seen_any = vsim_rt::g_touches.any;\n    _seen_clock = vsim_rt::g_touches.clock;\n"
+             "    if (_moved == ~0ULL) {\n      _run.fill(~0ULL);\n    } else if (_moved) {\n";
+        for (const auto& [cause, cells] : woken_) o += wake_cells(cells, "      ", "_moved & " + lit(cause));
+        o += "    }\n";
+        for (size_t n = 0; n < parts.size(); ++n) o += "    if (_run[" + std::to_string(n) + "]) _settle_part" + std::to_string(n) + "();\n";
         o += "  }\n  void _settle() {\n    uint64_t _moved = _changed;\n";
         if (use_coro_)
             o += "    const auto& _t = vsim_rt::g_touches;\n"
                  "    if (_t.any != _seen_any || _t.running == vsim_rt::TOUCH_ANY) _moved |= " + lit(process_causes_) + ";\n"
                  "    if (_t.clock != _seen_clock || _t.running == vsim_rt::TOUCH_CLOCK) _moved |= " + lit(kClocksMoved) + ";\n";
-        o += "    if (_moved) _settle_after(_moved);\n";
+        o += "    if (_moved || _woken) _settle_after(_moved);\n";
         // Build with this defined to prove that skipped logic would have changed nothing.
         o += "#ifdef VELOSIM_CHECK_SETTLE\n    {\n";
         std::set<int> made;
@@ -30081,6 +30329,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             o += "  void _sva_observe() {\n" + std::string(sva_disable_.empty() ? "" : "    _sva_disable();\n") + sva_observe_ + "  }\n";
         o += "\n";
         plan_settle();
+        o += skips_settle_ ? "  // Recalculates only logic whose inputs changed.\n" : "  // Recalculates all logic after each change: " + settle_note_ + ".\n";
         // The scheduler owns ordering, edge snapshots and NBA commits.
         // Keep each instance's executable processes and port transfers
         // out of the caller, including resumed startup segments. Do this
@@ -30413,7 +30662,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 else if (s->top_port) o += "    " + s->shadow + " = " + s->cpp + ";\n";
             for (Arr* a : P.nba_arrs) o += "    q_" + a->cpp + ".clear();\n";
             o += "  }\n  void commit" + K + "() {\n";
-            if (skips_settle_) o += "    _changed |= _due;\n    _due = 0;\n";
+            if (skips_settle_) o += wake_registers(P);
             if (object_nba_ && k == 0) o += "    _nba_flush();\n";
             if (timed_masks_) {
                 for (Sig* s : P.nba_sigs) {
@@ -30463,7 +30712,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             }
             o += "  }\n";
             o += "  void eval_p" + K + (startup_edges_ ? "(bool active_slot = false)" : "()") +
-                 " {\n    if (pin_changed" + K + "()) eval_comb" + K + "();\n";
+                 " {\n    if (pin_changed" + K + "()) " + (skips_settle_ && !vpi() ? "{ _changed |= " + lit(kInputsMoved) + "; _settle(); }" : "eval_comb" + K + "();") + "\n";
             if (!P.edge_code.empty() || !P.chg_code.empty()) {
                 // IEEE 1800-2023 §4.4: settle blocking writes and blocking-derived
                 // edges in the Active region before committing queued NBAs.
