@@ -1579,6 +1579,7 @@ A model built with `--vpi` describes its visible scopes, variables and parameter
 - Not visible: class objects, dynamic arrays, queues, associative arrays, events and interface handles.
 - A whole unpacked struct has no value-change callback. A whole array has one, which reports the first element that changed.
 - Forcing an element of an unpacked array through VPI is refused.
+- A `tri` or wired net array whose elements are only used one at a time is seen by VPI as a vector, because the front end declares it as one to resolve its drivers.
 
 ### Custom C++ main programs (C# path)
 A driver whose own C++ holds `main()` is linked against the model without the qualification host. With `--root-access` the reader also emits the names of Verilator's root class, so the program can use `rootp->t__DOT__x`, `t__DOT__x__VforceEn` and `t__DOT__x__VforceVal` for declarations made public or forceable.
@@ -1633,6 +1634,7 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - Not tracked: `z` read through a virtual interface, elements of unpacked net arrays that are also used whole or sliced, `z` stored by a procedural assignment, `casez` with a floating selector, and `%b` or `%h` output, which print a zero.
 - An unpacked array of `tri`, `wand`, `wor` or similar nets is stored as a vector when its module only selects single elements. Drivers then resolve per element, and VPI and traces show one vector.
 - A subroutine that an interface declares `extern`, or that a modport exports with its full prototype, runs the body given in the exporting module. `extern forkjoin` is refused.
+- `force` and `release` with a variable index in the target are refused (IEEE 1800-2023 10.6.2), as in Verilator. Constant selects of a variable are accepted, which is an extension in both.
 - A net that also has a delayed driver keeps the older per-item lowering.
 
 ### Timing and suspension

@@ -175,6 +175,7 @@ ILLEGAL_SOURCE = {
     "VFE_STREAM_WIDTH": r"Stream target requires|is narrower than the stream",
     "VFE_NO_TIMING": r"requires? --timing",
     "VFE_COVERGROUP_METHOD": r"syntax error, unexpected function",
+    "VFE_FORCE_SELECT": r"must not have variable bit/part select|statement with complex select expression",
     "VFE_USER_FATAL": None,
     "VFE_USER_ERROR": None,
 }
@@ -188,6 +189,11 @@ LINT_SOURCE = {
     "STMTDLY": r"Ignoring (?:delay|timing control) on this \S+ due to --no-timing",
     "ASSIGNDLY": r"Ignoring (?:delay|timing control) on this \S+ due to --no-timing",
 }
+
+
+# Illegal code that Verilator reports only as something it does not support.
+# IEEE 1800-2023 10.6.2 does not allow a variable select there.
+ILLEGAL_ANYWAY = r"Unsupported: Force / release statement with complex select expression"
 
 
 # Plain errors in which Verilator meets legal code that it does not handle.
@@ -216,7 +222,8 @@ def golden_refusals(path):
     if any(kind == "Error" for kind, *_ in entries):
         entries = [entry for entry in entries if entry[0] == "Error"]
     limits = {where for _, code, where, message in entries
-              if code == "UNSUPPORTED" or re.search(VERILATOR_LIMIT, message)}
+              if (code == "UNSUPPORTED" and not re.search(ILLEGAL_ANYWAY, message))
+              or re.search(VERILATOR_LIMIT, message)}
     # A name whose declaration was dropped that way is also unknown where it is used.
     lost = {name for _, _, where, message in entries if where in limits
             for name in re.findall(r"Modport item not found: '(\w+)'", message)}
