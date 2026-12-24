@@ -104,8 +104,9 @@ def campaign_hashes(root, backend):
                       "csharp/runtime/velosim_vpi_decls.h", "csharp/runtime/velosim_verilated.hpp"))
     else:
         raise ValueError("unknown compiler backend")
-    # Only VPI drivers need these. A run without them refuses such drivers, and their absence shows in the summary.
-    files.extend(name for name in ("velosim_vpi.py", "csharp/runtime/velosim_vpi_objects.hpp") if (root / name).exists())
+    # Only VPI and SystemC drivers need these. A run without them refuses such drivers, and their absence shows in the summary.
+    files.extend(name for name in ("velosim_vpi.py", "csharp/runtime/velosim_vpi_objects.hpp",
+                                      "velosim_sc.py", "csharp/runtime/velosim_systemc.hpp") if (root / name).exists())
     return {name: digest(root / name) for name in files}
 
 
