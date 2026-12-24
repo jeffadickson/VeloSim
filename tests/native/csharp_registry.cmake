@@ -74,10 +74,14 @@ set(registered_probes
   typebase functionbounds functioncycle scopeset seeded badseed process
   forkstate detached badfork proctimed procfinal bitlimit coupled
   sequence ordered unsigned frontfix backfix impure stop quiescent
-  forcerelease badforce badprocstmt namedfork_sync baddisable
+  forcerelease badforce procassign badprocstmt namedfork_sync baddisable
   alias_live priorityb badargs coro_fork_disable coro_4state_reject
   realargs killedwait
+  rowargs dpimarshal
   wave227_2state wave227_4state uniqueif_fail wave230_2state wave230_4state
+  streamfit textcalls ifacehandles ifacesched genclass statictask classevents
+  pulls consolidated insidebounds_4state unique0_fail unique0_fail_4state
+  objectprint hiermembers eventorder portnets svaforms
 )
 
 function(check_probe_list variable)

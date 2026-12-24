@@ -143,7 +143,6 @@ int main(int argc, char** argv) {
     configure_assertions(context);
     if (context.gotError()) return 1; // Invalid reset options must not start simulation.
     vsim_rt::sv_srandom(0);
-    // Verilator's own main program leaves the model unnamed.
-    Vt model(&context, VS_SELF_DRIVEN ? "" : "top");
+    Vt model(&context);
     return exercise(model, context);
 }

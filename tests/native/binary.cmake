@@ -152,7 +152,14 @@ set(checks [=[initial begin
   $finish;
 end]=])
 build_model(checks "${checks}" --assert)
-run_model(checks 1 "%Error: Assertion failed\n")
+# The implied $stop ends the process, so "after" never prints.
+execute_process(COMMAND "${root}/checks/Vprobe${EXT}" TIMEOUT 120
+  RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
+string(REGEX REPLACE ": [^\n]*[/\\\\]checks\\.sv:" ": checks.sv:" out "${out}")
+if(NOT result STREQUAL "1" OR NOT err STREQUAL "" OR NOT out STREQUAL
+   "[0] %Error: checks.sv:6: Assertion failed in t: 'assert' failed.\n%Error: checks.sv:6: Verilog $stop\nAborting...\n")
+  message(FATAL_ERROR "checks unexpected result: ${result} [${out}] [${err}]")
+endif()
 build_model(disabled "${checks}" --no-assert)
 run_model(disabled 0 "after\n")
 execute_process(COMMAND "${CC_MODEL}" --main --top t --Mdir "${root}/emit" "${root}/timed.sv"

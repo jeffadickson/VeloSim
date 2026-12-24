@@ -30,7 +30,6 @@ struct VerilatedContext {
 struct Vt {
     VerilatedContext* c;
     bool _aborted = false;
-    explicit Vt(VerilatedContext* context, const char* = "TOP") : c(context) {}
 #ifdef CLOCK
     bool clk = true;
 #else
@@ -72,23 +71,32 @@ class Host(unittest.TestCase):
             self.assertEqual(result.stdout.strip(), expected)
 
     def test_finish_with_ready_peer(self):
-        # The marker cannot certify a check in another process that is
-        # still runnable at finish. A later deadline is not such a race.
-        for delay, status in ((1, 5), (2, 0)):
-            with tempfile.TemporaryDirectory() as tmp:
+        # The marker cannot certify a check in another process that is still
+        # runnable at finish. Peers without a $finish run first since wave 244,
+        # so their failures are seen. If both may finish, the race is reported.
+        # A later deadline is not such a race.
+        done = "*-* All Finished *-*"
+        stop = "%Error: {src}:3: Verilog $stop\nAborting..."
+        failed = "[1] %Error: race.sv:3: Assertion failed in top.t.u: 'assert' failed.\n" + stop
+        for check, output, status in (
+                ("#1 $stop;", stop, 1),
+                ("#1 assert (0);", failed, 1),
+                ("#1 if ($time == 0) $finish; else $stop;", done, 5),
+                ("#2 $stop;", done, 0)):
+            with self.subTest(check=check), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 source = root / "race.sv"
                 source.write_text(f"""
 module child;
-  initial #{delay} $stop;
+  initial {check}
 endmodule
 module t;
-  child u();
   initial begin
     #1;
     $display("*-* All Finished *-*");
     $finish;
   end
+  child u();
 endmodule
 """)
                 subprocess.run(["./velosim_cc", "--cc", "--verilator-compat", "--top", "t",
@@ -100,7 +108,7 @@ endmodule
                                 "-DVS_SIM_TIME=1100ULL", "-DVS_MULT=1ULL",
                                 "upstream_host.cpp", "-o", exe], check=True, timeout=90)
                 result = subprocess.run([exe], capture_output=True, text=True, timeout=5)
-                self.assertEqual(result.stdout.strip(), "*-* All Finished *-*")
+                self.assertEqual(result.stdout.strip(), output.replace("{src}", str(source)))
                 self.assertEqual(result.returncode, status, result.stderr)
                 self.assertEqual("VSIM_ORACLE" in result.stderr, status == 5)
 
