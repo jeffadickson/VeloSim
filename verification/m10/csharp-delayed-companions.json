@@ -1,0 +1,36 @@
+{
+  "requirement": "VSIM-M10-QUAL-253",
+  "frontend": "6fe138fcb963cff2b985c2982b4bf1ca128b8afc",
+  "velosim": "c0f65c21bc6b71e700e6c63db6c9e4ebea6c8ffe",
+  "readerSha256": "0b4147ad480f71ef9989f612e95b1d78424299f981b1c608443c1068fd15fc30",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "qualified": 0,
+  "description": "Separate C# two-state companion probes with #2 before completion. Upstream files unchanged. No retries or driver credit.",
+  "clockHost": "VS_TIMING_LOOP=0 returned NO_FINISH for delayed and unconditional stop on the no-clock models.",
+  "deadlineHost": "VS_TIMING_LOOP=1 finished all 12 delayed sources and stopped on all 12 wrong expectations.",
+  "columns": [
+    "id",
+    "delayed_sha256",
+    "clock_exit",
+    "forced_stop_sha256",
+    "clock_mutant_exit",
+    "delayed_sha256",
+    "deadline_exit",
+    "wrong_expectation_sha256",
+    "deadline_mutant_exit"
+  ],
+  "cases": [
+    ["t_interface_generic2","327d8378decdbf16cd1b8b9642772f82a7a854905c9ec44302a2426dc7831e43",3,"1e2f826438c0fe96230b220fe97753491eea0468897f0e98789b430a07c19833",3,"327d8378decdbf16cd1b8b9642772f82a7a854905c9ec44302a2426dc7831e43",0,"df9dfadf4d617db912f36dfff2e2d7781e614dd90d2e93cc84eb2d1daa80d86d",1],
+    ["t_interface_generic_function","feddb43c702955231b34d53233998b8b156450ef28e7d15beb04ee286d8370df",3,"acc945f848ad7d2521230677b6b19068334ca1a34a6203117c1e491e87829a6c",3,"feddb43c702955231b34d53233998b8b156450ef28e7d15beb04ee286d8370df",0,"3f27f792fe4ed2e22a05867e90c4ed6273cb9d4cba8abfec2a1f71501f391273",1],
+    ["t_interface_generic_iface_forward","736b41f7c25852feacedd6bfde57bc41e8eaf0654647b5d6d7ab91667994bb99",3,"95dd5a457490e3d0a8c128abc75134f3231c90a01a97e9badc987d1a18ced0a9",3,"736b41f7c25852feacedd6bfde57bc41e8eaf0654647b5d6d7ab91667994bb99",0,"6ee1cd6e73391b85f3fb73e4234c0404b4410a1d3b840cdbb3c071650afd015d",1],
+    ["t_interface_generic_iface_param","38f22379943eb1461c5d4b4155e817f3aa6fd3c00c874ccb9b8c1ff5cbe6ffa4",3,"ad731ff978e685eca38b39e4a6d70eec7c4a769fa5aa8be02eef9dd6c41dffbf",3,"38f22379943eb1461c5d4b4155e817f3aa6fd3c00c874ccb9b8c1ff5cbe6ffa4",0,"ffc6fd85d4175f54dc5bc796124bb6c9caf8d633db5d943a259a8dfca5ee2c7b",1],
+    ["t_interface_generic_mod_param","39a0eb8c4972083855d802afa96418e854ccc243ad937f1414c3628e298dc6fe",3,"f1430f8732e88569aa06cb3114a0dd8be0ba63b81d29d70a6b2977fc6461f4f4",3,"39a0eb8c4972083855d802afa96418e854ccc243ad937f1414c3628e298dc6fe",0,"57b860f97ca8dc5e17da5589c63e5db2a4976a89db230ecf4973c5ba4d8317f0",1],
+    ["t_interface_generic_modport","78312b9eafbdd4098d09a618c89ffc514b27c1e5372d020c63cb6b76358dc0b6",3,"1727132e241c367890b60e618ec95168cac2d5ac91b8932fe8f6bcb33af013d1",3,"78312b9eafbdd4098d09a618c89ffc514b27c1e5372d020c63cb6b76358dc0b6",0,"49f736a2704cc08ad8965e5ad17f5c8ecfa6b5426fee8570e8518241f114b737",1],
+    ["t_interface_generic_modport_function","a09a78e14049b4bfa9bc51c75873097a58f7653f33ee0bf0285b6db5c3a6b483",3,"107f34f342a458164f09e86bec89b52bbbee9293307b6e60c6a5913e22273e86",3,"a09a78e14049b4bfa9bc51c75873097a58f7653f33ee0bf0285b6db5c3a6b483",0,"1b10a638d11a017f8add6e3e1c09b39efa399c137f4b6f1443a45f56420f9aee",1],
+    ["t_interface_generic_modport_param","4aa94f6e4df429978e0655fb1591307998e3cc2299ffcf5279834e2750d06964",3,"e55fa7fb42b7e896ae08dc02a19373dd5153dc325056f3e534c6edad4e6c4586",3,"4aa94f6e4df429978e0655fb1591307998e3cc2299ffcf5279834e2750d06964",0,"7ca726c26c3b62f90209275ed619144dc68ade1fdc9a6a37cddd81b6efd30e2e",1],
+    ["t_interface_generic_modport_task2","591702239c448c884bc789a4ce58e7b65245b134ddc3ba3eb7bc37bed7e286eb",3,"4273068d6a01d85913f156a22b3c73a90030c30d22d28cda644aeb165bbd7fb7",3,"591702239c448c884bc789a4ce58e7b65245b134ddc3ba3eb7bc37bed7e286eb",0,"73152e1f5f14f9c0d6c223e1977ab57730c9a865813111eda73864e9b2e725e0",1],
+    ["t_interface_generic_normal","546101db8a102275480627ce9c79ce67082aa1e6b37c2f001118c41cc1ca099c",3,"38565da84d281126162cbea5b8e83beb8f0df8089827a4764cc126e4f0e58e2b",3,"546101db8a102275480627ce9c79ce67082aa1e6b37c2f001118c41cc1ca099c",0,"fd82a4cbf17ff0df7120414394b611a1a79f527ea2750c9b470598427809f15c",1],
+    ["t_interface_generic_positional","6d68e940375dfb720cb64fa0788b0e222d8d33df610c1f74af40bf9ae97ada9b",3,"2149ac9915771bc66b8b7ed48b763097d870da6cd6b5745e762ba9e9f6cb3dd7",3,"6d68e940375dfb720cb64fa0788b0e222d8d33df610c1f74af40bf9ae97ada9b",0,"d9ce803189029571b8ddfe9ab8565534dc1a30f5bb392ac900379a63cb2f802a",1],
+    ["t_interface_generic_task2","8707b5c8568f5ffb2712f1bd45224d2d089f906e3889be315a481ea2b9dbbde8",3,"fe69cad467ec772009513b4fa22b95a5e0fb107583423df5c5560035f05864a5",3,"8707b5c8568f5ffb2712f1bd45224d2d089f906e3889be315a481ea2b9dbbde8",0,"12b815da989cc95e1eb78214b177ba9dc6e20feb8a02c2a59a39786ccc27f246",1]
+  ]
+}

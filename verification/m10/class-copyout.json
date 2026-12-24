@@ -1,0 +1,14 @@
+{
+  "compilerSha256":"ce065029b2ebee20a03494c1b5ee828349220753c35e904b1d8e9766b9ccc597",
+  "codegenSha256":"4840461383a0eea9af9fe0fdb358c736db73b3376479030a6fc1dd86b36f38ef",
+  "frontend":"985acc6160fc0a0efcfd9ae5b320605f37f97e5a",
+  "build":"WSL Clang 19.1.1 Release Ninja -O3 -march=native",
+  "ctest":{"passed":16,"failed":0,"seconds":72.79},
+  "before":"queue size check fatal after task output assigned to temporary",
+  "after":"stored=13,13,57,57",
+  "badcast":{"exit":1,"diagnostic":"VSIM_CAST_FAILED","retained":57},
+  "mutation":"removing append caused fatal at first size check",
+  "sanitizedMarkerOnly":["t_dynarray_cast_write","t_queue_output_func"],
+  "coverage":{"scope":"LLVM 19 O0 cpp_codegen.cpp generation for these two and initial directed case before additional failed-task diagnostic","linesPercent":30.60,"branchesPercent":20.57},
+  "historical":{"eligible":1112,"verified":0,"revision":null}
+}

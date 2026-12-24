@@ -1,0 +1,62 @@
+{
+  "selected": 2238,
+  "qualified": 0,
+  "driver_ok": 861,
+  "simulated": 1160,
+  "counts": {
+    "driver-failure": 81,
+    "driver-ok-golden": 20,
+    "driver-ok-negative": 3,
+    "driver-ok-other": 779,
+    "expectation-or-driver-failure": 45,
+    "generate-failure": 748,
+    "native-failure": 14,
+    "no-simulation": 59,
+    "simulate-failure": 248,
+    "skip": 1,
+    "timeout-or-kill": 3,
+    "unsupported-failure": 237
+  },
+  "hashes": {
+    "driver.py": "c97edacc50420ec67fb4ceebde7d3c52ba13db3cecb074088ad039a9be108a73",
+    "velosim_backend.py": "899d55725dbf4dda55ecdedebb069a627f06629e5b4dad90ba98da19be3f7192",
+    "upstream_host.cpp": "2f4f26bbcb1d3b5ec21abfbcc95914c6dceffdf67a39775ecc3c973b19da22a6",
+    "velosim_cc": "0fccece2a90d55f3d0ba0896de2d8766c9b4409eebf7633047986a88b305fef9",
+    "velosim_driver.py": "ccce530f67d533d2434a981b016648a4f2775e77f313cfc0ced7982252ab84c4",
+    "input.vc": "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00"
+  },
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "frontend": "e321424eb59f8f52018f35bff0864de9b0d00f1f",
+  "compiler": "476e3a82d8462ab8ee162f10ebe4a3b2691eb307",
+  "adapter": "3bc264daff12309207e142b3e6942cf7bed06c70",
+  "driver_exit": 10,
+  "wall_seconds": 1967,
+  "failed": 1376,
+  "skipped": 1,
+  "missing": 0,
+  "simulated_driver_ok": 802,
+  "remaining_simulated_successes_unverified": 802,
+  "flaky_or_load_sensitive": [
+    "t_assoc",
+    "t_reloop_local",
+    "t_concat_string",
+    "t_gate_chained"
+  ],
+  "gained_raw": [
+    "t_sys_fmonitor",
+    "t_sys_monitor",
+    "t_sys_monitor_changes",
+    "t_sys_strobe"
+  ],
+  "lost_raw": [],
+  "first_run": true,
+  "mode": "two-state --verilator-compat --threads 1 --prefix Vt, clang++-19 -O3 -fvectorize -fslp-vectorize -pthread, -j 7",
+  "dependencies": "Z3 4.8.12 and jq 1.7 verified. One upstream clang skip.",
+  "source_check": "diff -qr --exclude=__pycache__ from pinned t/ clean",
+  "next": "Preserve fork join kinds and qualify bounded fork execution. No retries added.",
+  "finish_race": [],
+  "native_crash": [],
+  "infrastructure_skips": 0,
+  "baseline": "python2238l",
+  "driver_id_sha256_pairs": "a5cff5f5831b5b5ae91b7ff6b4d8cf3752f864754e8677009818bbf5911fdbcb"
+}

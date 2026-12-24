@@ -1,0 +1,1563 @@
+# Open qualification limits
+
+## Inventory W open defects and remaining failures (`QUAL-393`, `cs2238w511`)
+
+Across the 198 new positive simulations in Inventory W (`cs2238w511`, `pin511` `34f78ae` + `build451` `7fffa9f`), seven `driver-ok-other` runs exit `0` prematurely without reaching `*-* All Finished *-*` (`semanticFailureCount = 7`; masked because their upstream `.py` drivers do not set `check_finished=True`, vs. `0` in Inventory V): `t_assigndly_dynamic`, `t_delay_1step`, `t_event_array_fire`, `t_fork_join_none_any_nested`, `t_interface_array_parameter_aggregate`, `t_process_propagation`, and `t_virtual_interface_member_trigger_real`.
+
+In `rand|constr` (`159/165` accepted, `155` simulated) and historical `117` (`111/117`), `t_constraint_operators` passed without modifying the seed or weakening line 105 solely because coupled-component `_rng` call order shifted away from the `7/257` seeds hitting the `QUAL-236` upstream signedness discrepancy; `QUAL-236` remains open, alongside `t_constraint_global_cls_arr`, `t_randomize_inline_var_ctl_unsup_{1,2}`, `t_randomize_method_types_unsup`, `t_randomize_null_unsup`, and `t_randsequence_svtests`.
+
+Remaining Inventory W non-accepted distribution (`853` failures + `1` upstream skip `t_array_pattern_enum`): `534` `unsupported-failure`, `155` `simulate-failure`, `105` `generate-failure`, `20` `driver-failure`, `17` `expectation-or-driver-failure`, `15` `elaborate-failure`, and `7` `native-failure`.
+
+Conditional waits require frontend 5434d8d or newer and fresh elaboration.
+Earlier graphs can omit the entire wait and controlled statement. The
+two-state startup path handles finite straight-line conditional waits.
+Periodic clocks combined with this path, suspension inside control flow,
+zero or variable delays following a wait and mixed fork controls remain
+unsupported. Positive literal delays are relative to the wake time.
+Assignments and increment or decrement in predicates are rejected. This
+does not establish general event-region or four-state conformance.
+
+The checked coordinate contract requires frontend cfafed7 or newer.
+Rebuild the native frontend and compiler together. Other consumers
+and older serialized arithmetic do not retain per-axis information.
+Two-state dynamic coordinates wider than 64 bits are rejected.
+Partial multidimensional slices and nested initializer direction
+remain open. A length mismatch now exposes t_slice_init at generation.
+See [issue 14](https://github.com/jeffadickson/velosim-frontend/issues/14)
+for indexed patterns and [issue 15](https://github.com/jeffadickson/velosim-frontend/issues/15)
+for checked indexing in C# and Rust. The scoped pattern implementation
+covers direct named assignments. Recheck declaration initializers and
+constant-only contexts separately.
+
+At 232b6fe the counter, eight-element row and loop initializer
+defects below have directed coverage. Fixed result support targets
+matching one-dimensional integer arrays in module functions. Class
+methods, multidimensional returns, very large automatic arrays and
+general implicit lifetime semantics remain open. Port tracking is
+[issue 13](https://github.com/jeffadickson/velosim-frontend/issues/13).
+
+At 068a356, t_func_automatic_clear prints a marker despite incorrect
+fixed array shape and counter lifetime. Withhold credit. Nested maps,
+class map returns, mixed sequence conversions, full wildcard string
+conversion and structs containing strings or queues need independent
+qualification. Frontend C# and Rust follow-ups are
+[10](https://github.com/jeffadickson/velosim-frontend/issues/10),
+[11](https://github.com/jeffadickson/velosim-frontend/issues/11) and
+[12](https://github.com/jeffadickson/velosim-frontend/issues/12).
+
+No exact r56 Verilator Git tree, eligible list, per-test contracts, original
+drivers, classifier, feature CSV or raw runs were recovered. An unrelated
+older scratch classifier did not establish r56 identity. The audit importer
+requires explicit stable inputs. It cannot infer original pass IDs from 593.
+
+Randomization remains unsupported. Timing qualification covers only literal
+integer delays in straight-line top-level two-state startup. Dynamic delays,
+complex timed forces, worker partitions, VPI and edge processes combined with timing
+are outside this subset. Check mixed directives within a single file, explicit
+module time units, rounding, real formatting, delayed display, overflow of
+formatted values and the STB host before extending the claim. Top-level
+timescale metadata can lose earlier directives. Source defaults differing
+between trees are rejected for timed models. Simultaneous active processes
+can race. The directed observations avoid reliance on their relative order.
+
+The untimed two-state host-driven case now passes 65,536 input pairs.
+Acyclic variable chains settle in dependency order. Potential cycles are rejected even if the bindings would be active at different times.
+Timed force coverage is limited to whole integral targets through 64 bits
+and literal or equal-width variable sources at settling boundaries. Avoid
+inferring same-active-region ordering, cyclic binding support, multiple net drivers,
+general untimed force fidelity or four-state support. Direct replacement
+of a live binding by a literal is disputed across simulators. Keep both
+force_replace and force_min unqualified pending independent resolution.
+Four-state numeric output covers the directed binary, octal, hexadecimal
+and decimal cases. Unknown arguments for other conversions still fail
+explicitly. Arbitrary format flags, string tasks, all signed decimal
+padding rules and full four-state language semantics remain unqualified.
+Four-state completeness, delayed assignments, force dependencies, all
+termination contexts, concurrent assertions, STB failure propagation,
+class operations across simultaneous model instances and solver semantics
+remain unqualified. The class owner uses the existing global model pointer.
+The non-CLI structural emission API can still erase delays with its default
+options. Capability validation must eventually precede every lossy lowering.
+
+The runner executes one design at a time. It samples the direct child peak
+working set at 100 ms intervals. Missing counters remain null. A parent that
+exits before its children can leave descendants outside tree termination.
+The output deadline bounds inherited pipes. Group ownership, OS sleep,
+external interruption and reliable OOM attribution need platform evidence.
+Exit 137 alone cannot establish an OOM. The earlier blind campaign's timeout
+inputs need a deterministic frontend progress test. No claim of complete
+Windows native, managed solution, upstream, performance or IEEE coverage.
+
+## Release screen follow-up
+
+Four generated executables exited 139 in the paired checkpoint. The subsequent guard rejects these inputs at generation.
+Do not rely on class interface conversions or scoped constructor creation.
+The focused sanitizer failures include null method calls. Unchecked
+non-class casts, unresolved handle fallbacks, delayed writes and output
+binding at side-effecting indices require additional negative tests.
+The nested inheritance fix is C++ only. See
+[frontend issue 1](https://github.com/jeffadickson/velosim-frontend/issues/1).
+
+## Constructor scope
+
+The two-state C++ backend handles simple unique class names and positional
+literal defaults. Nonliteral defaults, unresolved types and excess or missing
+required actuals produce diagnostics. Named arguments and interior holes
+are rejected in the C++ frontend. See [frontend issue 2](https://github.com/jeffadickson/velosim-frontend/issues/2).
+Implicit base constructor chaining, interface dispatch, complex specialization
+and four-state class behavior remain unqualified.
+
+## Interface class scope
+
+The C++ two-state path covers defined, nonparameterized interface classes
+and explicit virtual implementations. Unresolved forward targets, array
+formals and an unrelated concrete base supplying a method without an
+interface forwarding override are outside this path. Signature checks
+are partial. Parameter names, defaults, all type distinctions and
+conflicting inherited prototypes still need independent qualification.
+Four-state dispatch and [C# and Rust elaboration](https://github.com/jeffadickson/velosim-frontend/issues/3)
+remain unverified.
+
+## Associative traversal scope
+
+The exercised two-state path uses scalar variable cursors and the existing
+int64_t or string key storage. Input strings passed by const reference,
+compound cursor lvalues and cursors wider than 64 bits are rejected.
+Arbitrary packed key types, unsigned 64-bit ordering, out-of-range folded
+indices, user-defined defaults and four-state traversal remain unqualified.
+t_assoc exposes a separate decimal versus hexadecimal key formatting
+difference in %p. Do not infer coverage of later assertions from that run.
+
+## Map comparison scope
+
+Two-state equality covers matching map representations. Class-key
+traversal, wide packed value comparison and mixed-domain equality remain
+unsupported. The frontend still collapses some integral key types to
+the same storage. No claim covers all incompatible source types.
+[Issue 4](https://github.com/jeffadickson/velosim-frontend/issues/4)
+tracks missing class-key lowering in C# and Rust.
+
+## Short-circuit follow-up
+
+Before f86b108 the four-state compatibility path set the abort flag for
+$fatal in lazy-trap.sv and exited 1 without text or location.
+Termination alone cannot qualify this case. The finite short-circuit
+checks do not establish ordering between side effects of two ambiguous
+arms. No portability or throughput claim follows from this run.
+
+Follow-up on 2a5dbfa with --binary --top t and optionally --4state
+used a single initial block printing entered, executing $stop or
+$error("check_error"), printing continued and calling $finish.
+Both $stop runs exited 1 before continued. Only two-state printed the
+located diagnostic. Four-state rejected $error at generation with
+VSIM_UNSUPPORTED at error.sv:1:46. Two-state printed check_error,
+continued and exited 1. These probes do not qualify error handling.
+
+## Diagnostic scope after VSIM-M10-QUAL-024 and VSIM-M10-QUAL-025
+
+The startup and clocked contracts cover four-state compatibility mode.
+Compact output, full diagnostic formatting, VPI callbacks, malformed
+finish numbers and two-state clocked host survival remain unqualified.
+An omitted argument after the comma in $fatal(1, ) generated only the
+location. Icarus 12.0 also rendered a blank message. No equivalence claim
+covers empty arguments. The 1,112 historical contracts are still missing.
+
+## Two-state clocked coverage
+
+The host survival limitation above was addressed for the six directed
+cases in c1a813d. Simultaneous failures from different workers, VPI
+callbacks, global class-owner state and races between processes still
+require qualification. The bounded stress loop is not a race detector.
+No performance claim follows from removing direct process exits.
+
+## Associative arrays
+
+The two-state probes cover declared packed keys in module storage.
+They do not establish wildcard, nested container, parameter passing,
+X/Z index conversion, four-state or all numeric foreach semantics.
+A wide map cursor of another width is explicitly unsupported. The
+C# and Rust frontend ports still need [default patterns](https://github.com/jeffadickson/velosim-frontend/issues/5),
+[string foreach](https://github.com/jeffadickson/velosim-frontend/issues/6)
+and [packed key metadata](https://github.com/jeffadickson/velosim-frontend/issues/7).
+No throughput claim follows from host-contended compile times.
+
+## Static declaration scope and differential results
+
+The associative models exercise two-state storage. Static
+declarations and procedural replacement share emission. Automatic
+sequential block maps have stack storage. Delays crossing those
+blocks and nonblocking writes to those maps are rejected. Function and class local
+map lifetimes, nested maps, struct iterators and arbitrary-width
+wildcard expressions need separate coverage. See [issue 8](https://github.com/jeffadickson/velosim-frontend/issues/8)
+for the declaration targets in the other ports.
+
+Verilator 5.020 refused assoc_init.sv with STATICVAR, reporting a
+conversion of the explicit static declaration to automatic. Its
+assoc_wide.sv output agreed on the numeric checks, but printed the
+signed map in unsigned order and added trailing spaces to patterns.
+VeloSim orders the signed 65-bit key with bit 64 set before positive
+one. Preserve the exact transcript and resolve the disagreement with
+a newer reference before claiming output parity.
+
+## Indexed reductions
+
+The tested two-state reduction uses queues, dynamic arrays and int
+map keys. Indexed sorting, fixed array indexed reductions and wider
+or nonintegral associative index domains remain unsupported. The fuzz
+target exercises the generated runtime through public ports. It does
+not fuzz SystemVerilog parsing or prove arbitrary reduction correctness.
+
+## Automatic maps
+
+Verilator 5.020 refused the static control inside the loop with
+STATICVAR. With the control moved to module scope it retained entries
+in the explicitly automatic uninitialized map across iterations.
+Keep that disagreement open for another independent reference.
+The directed scope excludes suspended activations, concurrent forks,
+implicit lifetime inference and four-state maps. See
+[issue 9](https://github.com/jeffadickson/velosim-frontend/issues/9)
+for C# and Rust.
+
+Only assignment-pattern initialization of automatic block maps is
+implemented here. Function-returned map initializers in
+t_func_automatic_clear now report unsupported behavior. This is one
+new generation rejection. The older model failed at line 107 on queue
+size before reaching those initializers.
+
+## Gate C
+
+The native host covers the default clock schedule. PLI, custom timing,
+library search and diagnostic equivalence remain incomplete. Driver
+success can coexist with ignored checks and missing functionality.
+The diagnostic guard catches two observed patterns and cannot establish
+assertion coverage. Only two-state compatibility was exercised across
+the full gate. Neither a performance lead nor full language conformance
+has been demonstrated.
+
+## Hierarchical startup
+
+Static two-state initial calendars do not implement arbitrary procedural
+delays, suspending calls, or a combined scheduler
+for timed startup with edge-triggered processes. The mixed-clock guard
+uses the available UHDM exponents. Explicit one-second units and absent
+fields both read as zero, and combined unit/precision declarations can
+lose precision metadata. These cases remain unqualified. Driver
+verilator_flags2 entries now inform --binary scheduling, but this does
+not establish that other Verilator-specific flags have equivalent effects.
+
+## Periodic clocks (VSIM-M10-QUAL-054)
+
+The two-state periodic subset supports positive bare integer delays,
+one-bit blocking self-inversions and existing edge consumers. Unsupported
+combinations include delayed startup with a periodic process, VPI or
+trace emission, multiple workers, forced clocks, clock NBAs, arbitrary
+timed bodies and four-state periodic execution. A free-running clock
+without termination needs a bounded host. The qualification adapter
+retains its wall timeout. Earlier startup-only descriptions are historical.
+
+## Reversed streaming scope
+
+A single packed identifier supports a short high group within 64 groups.
+Single-source reversals with unknown source widths, nonpositive constant
+sizes, over 64 groups or unsupported partial expressions now fail
+elaboration. Multiple operands, negative indices, nonconstant or unresolved
+slice sizes, unpacked and multidimensional storage, effectful expressions
+and four-state execution remain outside this qualification. Audit remaining
+fallbacks before accepting successes for those constructs.
+
+## Class specialization limits (VSIM-M10-QUAL-069)
+
+The two-state tests cover a subset of class-valued positional arguments
+and single signed 32-bit integral specialization. Primitive types such
+as string, extern method replay, recursive specialization, mixed formal
+lists, fully general inferred types and inherited parameter overrides
+remain open. Unsupported explicit static lookups can report VFE_STATIC_TYPE
+at the declaration. This does not establish that all unsupported class
+uses are diagnosed. The previous t_class_extern2 header stored "one"
+and "two" as packed integers in uint32_t fields, masking missing string
+specialization. Keep the loss visible. Test longer unequal strings with
+matching low bytes before restoring credit. Frontend C# and Rust follow-up
+is tracked in [issue 20](https://github.com/jeffadickson/velosim-frontend/issues/20).
+No four-state qualification is inferred.
+
+## Update for VSIM-M10-QUAL-070
+
+The specific scalar string factory and equal-suffix defect above now
+have passing directed coverage. General extern definition order, module
+captures, mixed parameter lists, other primitive type overrides and
+four-state evaluation remain open. A specialization created before the
+definition needs a deferred body binding pass. C# and Rust follow-up is
+[frontend issue 21](https://github.com/jeffadickson/velosim-frontend/issues/21).
+
+## Method output boundaries
+
+VSIM-M10-QUAL-071 covers direct string variables and selected handle
+destinations. A string field or indexed string destination can still
+be rejected. General ref aliasing, access control and destinations
+with side effects need independent testing. No four-state extension
+was exercised by this directed case.
+
+## Dependent defaults
+
+Scalar real and virtual interface arguments are supported as specialization
+keys only. Do not infer runtime field support. The interface key covers
+no parameters or one int with a constant actual or default. Named actuals,
+modports, more complex formal lists and general package extern signature
+validation remain open. C# and Rust work is tracked by
+[frontend issue 22](https://github.com/jeffadickson/velosim-frontend/issues/22).
+
+## Free-running clocks
+
+VSIM-M10-QUAL-073 covers the single-worker two-state timing path only.
+It does not cover clocks started after a wait, fractional periods,
+multiple loop statements, variable periods, nonblocking clock writes
+or suspension inside edge-triggered bodies. No new raw driver success
+is attributed to clock recognition alone.
+
+## Delayed edges
+
+Support is restricted to direct positive literal delays at the top
+level of an edge process with an internal periodic clock. Conditional
+suspension, retained block locals, zero delay and four-state scheduling
+are outside this slice. Three newly executable net delay drivers still
+fail. In particular, passing this scheduling probe does not demonstrate
+inertial net delay semantics.
+
+The negative-edge strong eventually reset probe cancels pending attempts
+when reset asserts. Pinned 5.050 retains a prior attempt in this probe.
+It also displays a final counter of 8 where VeloSim unwinds at $finish
+before committing the last NBA and displays 7. Keep both differences
+open. No claim for arbitrary temporal nesting, action ordering across
+properties, or four-state evaluation. Separately, 5.050 matched every
+numeric line of the delayed-edge probe that differed under 5.020.
+
+Inertial delays currently cover direct integral two-state compatibility
+assignments up to 64 bits with uniform precision and positive literal
+delays. Unpacked net declarations, four-state delays, unsupported port
+bindings and separate rise/fall delays remain open. The initialized
+driver plus direct assignment example matches the pinned trace. This
+does not establish general multi-driver or strength resolution.
+
+## Object randomness
+
+Only the single-thread two-state compatibility path supports these calls.
+The deterministic model seed sequence does not implement process RNG
+hierarchies or simulator-wide seed control. State text is toolchain-local.
+No matching Verilator bitstream or statistical distribution guarantee.
+Preflight conservatively rejects a whole family if any descendant has
+unsupported constraints or fields. Inline and named constraints, selected
+variables, randc, complex types and widths over 64 remain outside this
+path. The frontend retains opaque declarations for rejection, not solving.
+C# and Rust metadata parity remains open in frontend issue 23.
+
+## Interval exception to the object randomness limits
+
+Named hard blocks now support simple field comparisons against decimal
+0 through INT_MAX, joined by && or separate items. Constrained fields
+must be integral rand fields up to 32 bits. Overrides, soft constraints,
+coupled fields and constraint_mode remain unsupported. Object inline
+blocks now accept the same hard interval subset with no explicit field
+or scope list. Excluded forms include local:: references, signed negative
+bounds, distributions, std::randomize and inline arithmetic. Use only
+the paired frontend and backend in verification/m10/inline-intervals.json.
+The earlier backend did not interpret constraints on method calls.
+
+## Weighted statements
+
+Single-thread two-state compatibility only, integral weights through
+64 bits. No process-local random stability or bitstream parity claim.
+Four-state weights and randsequence remain unsupported. The upstream
+fork variant still fails generation on fork_stmt.
+
+## Constructor binding
+
+Only ordered arguments and trailing literal defaults are qualified in
+these probes. Named arguments, holes and super.new(default) are rejected
+to avoid lossy positional rebinding. Full default-expression scope,
+non-input formal directions and constructor argument evaluation order
+remain unqualified. See frontend issue 2 for port parity.
+
+## Generic interface qualification
+
+The current subset does not establish indirect modport write protection,
+implicit or wildcard connections, multidimensional interface arrays or
+general forwarded method calls. Ten upstream tests terminate before
+delayed checks. Use independent probes for those contracts. C# and Rust
+parity remains open in frontend issue 18.
+
+## Scalar forwarded methods
+
+Coverage is limited to ordered inputs and simple named imports.
+Do not infer support for suspending tasks, array receivers, default
+arguments or ref/output copyback. Named arguments are diagnosed.
+Frontend issue #18 tracks C# and Rust. Withhold the two generic function
+drivers listed in interface-calls.json because their checks never ran.
+
+## VFE_CLASS_BITS
+
+Simple fixed integral properties are covered. The diagnostic points to
+the handle declaration. Parameterized layouts, string properties and
+other unsupported property types require additional resolution. Nested
+member chains remain unverified. C# and Rust follow-up is on frontend
+issue #18. No four-state scope expansion.
+
+## Virtual interface scope
+
+Only immutable input bindings to scalar or constant-indexed concrete
+instances in ordinary input-only subroutines are demonstrated. Restricted
+views and parameterized definitions are rejected. Class-held handles,
+dynamic dispatch, runtime indices, mutable inputs and four-state virtual
+calls remain outside scope. Frontend #18 tracks C# and Rust parity.
+
+## Finite edge scope
+
+The new scheduling path covers scalar clocks from timed startup slots
+and direct bindings. It does not generalize to multiple blocking pulses
+within a slot, arbitrary expression clocks, inactive-region interactions,
+worker partitions, four-state scheduling or simultaneous external input
+driving. The existing bounded edge loop remains a limitation. Decimal
+runtime checks exercise widths 1 through 64. No Windows run this round.
+
+## Named events and finite suspensions
+
+VFE_UNSUPPORTED_EVENT_TRIGGER rejects -> and ->> including delayed forms.
+No event object storage, triggered lifetime, event arrays, handle aliasing
+or NBA trigger queue is claimed. C# and Rust follow-up is on frontend
+issue #18. Scalar initial waits do not implement arbitrary task suspension,
+loop reentry, fork cancellation or delays after the first event wait.
+The finite settling bound can reject longer legitimate dependency chains.
+
+## Constant membership scope
+
+VSIM-M10-QUAL-095 covers two-state object draws on supported integral
+fields up to 32 bits with nonnegative decimal bounds through INT32_MAX.
+It does not qualify weighted distributions, expressions as bounds,
+dependent fields, array constraints, four-state behavior or general SMT
+solving. The rank tests exercise finite support without proving statistical
+quality. C# and Rust parity is pending in velosim-frontend issue #26.
+
+## Singleton sequences
+
+VFE-M10-CONSTRAINT-042 preserves the outer sequence concatenation in
+the C++ frontend. [Frontend #27](https://github.com/jeffadickson/velosim-frontend/issues/27)
+tracks C# and Rust. The first replay exposed a second failure, skipped
+declaration initialization of class queues, in t_randomize_complex_queue.
+See verification/m10/singleton-sequence.json.
+
+The subsequent VSIM-M10-QUAL-097 change handles the declaration
+patterns in this driver. It does not establish support for arbitrary
+initializer expressions, fixed-array splices, nested sequence equality,
+or four-state queue comparisons. See verification/m10/sequence-values.json.
+
+## Two-state random arrays
+
+VSIM-M10-QUAL-098 covers one unbounded queue or dynamic axis per field
+with integral elements up to 32 bits, optionally sharing a scalar length
+with other fields. Selected same-width unsigned hexadecimal singleton
+sets preserve signed bit patterns. It excludes bounded queues, arbitrary
+symbolic indices, nested arrays, general dependent equations, reduction
+constraints and four-state solving. The supported offset relation needs
+an unrestricted 32-bit destination. Sampling legal values does not qualify
+a joint distribution. C# and Rust parity remains on [frontend #28](https://github.com/jeffadickson/velosim-frontend/issues/28).
+
+## Reduction subset superseding the earlier blanket exclusion
+
+VSIM-M10-QUAL-099 supports one unfiltered reduction per nonempty array.
+Array and result must be independent of other element or result predicates.
+OR inequality is restricted to a zero right-hand side. Avoid relying on
+conditional distribution quality for fixed-result products, AND or OR.
+Fixed axes support index-independent draws. General symbolic indices,
+with-clauses, multidimensional reductions, empty reduction constraints and
+four-state solving remain unqualified. [Issue 29](https://github.com/jeffadickson/velosim-frontend/issues/29)
+tracks the other ports.
+
+## Associative draws and traversal
+
+Supported draws preserve pre-existing integral and string keys. They do
+not infer a missing key set from size. Per-key predicates, arithmetic
+between keyed reads and map reductions remain unsupported. Scoped
+procedural foreach here covers named arrays. Nested maps, wildcard
+and class keys, arbitrary member expressions and four-state solving
+remain outside the demonstrated subset. C# and Rust traversal parity
+is tracked in [frontend #30](https://github.com/jeffadickson/velosim-frontend/issues/30).
+
+## Indexed with clauses
+
+One signed 32-bit index-dependent fold is supported per nonempty,
+zero-based array of known length in two-state compatibility mode.
+Arithmetic and conditional expressions are restricted. Item-only
+filters, dependent foreach bounds, paired folds and symbolic element
+access remain unsupported. Bounded rejection can exhaust on rare valid
+solutions. No distribution claim is made. [Frontend #31](https://github.com/jeffadickson/velosim-frontend/issues/31)
+tracks C# and Rust.
+
+## Coupled iterator subset superseding the single-fold restriction
+
+Comparisons between two projected folds require the same array.
+Signed int identity projections, signed decimal bounds, logical
+conditions, unary negation and multiple predicates are supported in
+the two-state subset. Scaled foreach domains require one zero-based
+fixed signed int array and a nonnegative decimal factor. Arbitrary
+captures, cross-array comparisons and combinations of scaled ranges
+with additional element filters remain unsupported. The 1,024-draw
+search can exhaust on rare feasible solutions. No distribution claim
+is made. [Frontend #32](https://github.com/jeffadickson/velosim-frontend/issues/32)
+tracks C# and Rust parity.
+
+## Aggregate constraints
+
+Exact positive occurrence counts require an independent random scalar
+of the same width and a fixed integral array. The unique-except
+implication is limited to the same iterator and target. Zero targets
+are legal values, but requesting zero occurrences is unsupported.
+Masked AND and OR use exact-width unsigned hexadecimal patterns up to
+31 bits. Arbitrary captures and general implications remain open.
+[Frontend #33](https://github.com/jeffadickson/velosim-frontend/issues/33)
+tracks C# and Rust. These checks cover two-state operation.
+
+## Symbolic indices
+
+Only a single selection per sequence with an independent scalar index
+is supported. The index domain must fit the existing storage. Resizing,
+shared indices, reversed solve order, signed sized ranges, multiple
+writers and arbitrary offsets need additional modeling. Sequence
+replication here covers a constant integral item and constant count
+greater than one. The frontend changes target C++ with parity tracked
+in velosim-frontend issues 34 and 35. No four-state qualification.
+
+## Busy-host evidence limits
+
+Changes to scheduling and deadlines confound cross-run timing comparisons.
+Keep timeout, signal, unsupported operation and simulation mismatch separate.
+The packed class fix covers explicit packed types in C++ only. It does
+not establish general type equivalence or UVM support. Frontend issues
+36 and 37 track procedural net diagnostics and class specialization parity.
+The differential comparison covers single-top ANSI logic port shapes.
+Slang supplies AST facts and Surelog supplies UHDM. Agreement on these
+facts cannot qualify arbitrary UHDM nodes or four-state execution.
+
+## AO exclusions
+
+Zero-only pattern output hid incorrect typing in t_real_out_of_bounds.
+The focused correction covers fixed real array elements in two-state
+mode. Four-state behavior, whole-array conversions and dynamic containers
+remain unverified. Prior delayed checks and t_math_cv_bitop remain withheld.
+
+## Wide sequence constraints
+
+The wide path supports indexed equalities to nonnegative decimal int
+constants and unconstrained elements. It does not solve size changes,
+arbitrary expressions, associative wide values or nonzero fixed lower
+bounds. Element widths 33 through 64 remain outside both sequence solvers.
+Fixed arrays and queues were exercised. Replacing q[$] with q[] in the
+wide_draw fixture passed 128 paired draws with the same seed and checks
+on the focused compiler. No four-state randomization claim.
+
+## Scalar distribution boundary
+
+Supports one distribution with disjoint intervals, a simple rand
+integral field or fixed-array foreach elements up to 32 bits, signed
+unsized decimal or non-random integral field bounds, and literal or
+non-random integral field weights. The loop must select its own array
+with its own index. No iterator-dependent weights, overlap semantics,
+random weight inputs, combined constraints, nested objects or four-state
+sampling. [Issue 44](https://github.com/jeffadickson/velosim-frontend/issues/44)
+tracks the distribution extension in C# and Rust. A negative live weight terminates with
+VSIM_INVALID_DIST_WEIGHT. All-zero weights follow the original v5.050
+compatibility fixture. This does not specify other language modes.
+C# and Rust parity is tracked in
+[frontend issue 43](https://github.com/jeffadickson/velosim-frontend/issues/43).
+
+## Indexed sequence scope
+
+The two-axis path supports integral leaves through 64 bits in dynamic
+arrays and queues. Fixed inner bounds, whole-row reassignment, nested
+associative storage, nonblocking nested writes and general ref alias
+semantics remain outside this evidence. New C++ frontend metadata
+allows explicit rejection of indexed writes to tagged bounded queues.
+It does not enforce capacity on all other operations. Older graphs
+lack the marker. Re-elaborate before testing.
+
+## Scope update for VSIM-M10-QUAL-134
+
+Rank-two fixed inner bounds and positional row replacement now have
+directed evidence. Randomization covers outer lengths on unbounded
+dynamic or queue fields with integral leaves through 32 bits. Nested
+per-element constraints, arrays of handles, associative indexed stores,
+general subarray copies and arbitrary hierarchical pattern targets remain
+open. No four-state extension or cross-port parity claim.
+
+## Iterator and observation limits
+
+VFE-M10-QUEUE-004 covers direct two-axis nested declarations with named
+indices. Sparse multidimensional maps, already flattened dimensions,
+omitted indices, mutation of the active range and nested solver iterators
+remain separate work. C# and Rust parity is open in issue 51.
+
+An absent graph can reflect elaboration or library resolution. The
+profile contains aggregate syntax and graph features, without source
+correspondence or execution frequency. The AX replay left ten generation
+inputs unobserved because file reads failed. Another 208 IDs had no
+generation command to replay. Keep all 2,238 IDs in the denominator.
+
+## Typed hard scalar literals
+
+Known 1 to 32 bit sized right operands in supported scalar comparisons
+are covered in two-state object randomization. This does not add sized
+range endpoints, symbolic operands, arithmetic constraint expressions,
+general std::randomize, or four-state solving. Re-elaborate older inputs.
+C# and Rust parity remains open in issue 52.
+
+## Enum operands
+
+Two-state scalar rand enums up to 32 bits only. Restrict named RHS
+operands to unqualified == and != with an unambiguous owner. Class-local
+labels exported as parameters can be conservatively rejected. Do not
+infer support for enum arrays, randc, four-state constraints, general
+constant expressions, local::, class specialization or compound implications.
+Some errors still use the generic unsupported inline constraint diagnostic.
+The C# and Rust lowering gap is [issue 53](https://github.com/jeffadickson/velosim-frontend/issues/53).
+
+## Explicit local:: inputs
+
+Only same-width equality to a supported 1–32 bit integral input formal
+in an inline object constraint was exercised. No claim for broader
+specializations, ref/output arguments, function results, global or class
+state, implicit capture, selectors, inequalities, local:: on the left,
+or a solve combining captures and array domains. C# and Rust still need
+[issue 54](https://github.com/jeffadickson/velosim-frontend/issues/54).
+The supported path requires single-thread two-state compatibility mode.
+
+## Scope calls, December 15 UTC
+
+Explicit std::randomize is limited to a single simple mutable 1–32 bit
+integral variable or an unbounded queue or dynamic array of such elements
+in single-thread two-state compatibility mode. No size changes, general
+joint solving, process RNG isolation, arbitrary lvalues or four-state
+support are established. Dynamic membership requires equal element and
+target widths. Unsupported four-state expressions can now surface as
+compilation errors where an earlier build emitted X. This is an intentional
+qualification change. [Frontend issue 55](https://github.com/jeffadickson/velosim-frontend/issues/55)
+tracks C# and Rust parity.
+
+## Selected draws, December 15 UTC
+
+QUAL-143 extends the single-target scope path to one inside predicate
+on simple selected storage. The C# and Rust tests establish selected
+call graph parity after serialization. General class elaboration,
+whole queue randomization and execution parity are still open.
+A separate probe exposed incorrect ordinary two-dimensional class array
+access where a second subscript becomes a packed bit. Keep that shape
+outside qualification until checked reads and writes agree.
+
+## Matrix correction, December 15 UTC
+
+QUAL-144 fixes the earlier matrix probe for complete coordinates on
+supported integral fixed members. Regenerate older serialized input to
+retain the original axes. Partial subarrays, arbitrary indexed receiver
+chains, four-state draws, mixed joint solving and general recursive
+class randomization remain outside the demonstrated subset.
+
+## Joint signed draws (QUAL-145)
+
+Only single-thread two-state compatibility mode has this lowering.
+The bounded relational path excludes nonlinear arithmetic, unresolved
+overflow, unsigned and wide tuples, indexed tuple destinations and
+conditional clauses. The supported RHS addition is target plus a
+nonnegative decimal literal. No statistical distribution claim. Three
+ports share packed graph fixtures, with simulation via C++ only. See
+frontend issue 55 for remaining parity gaps.
+
+## Guarded scope draws (QUAL-146)
+
+One hard conditional block, no else. Only a signed int target and signed
+comparisons with independent inputs are supported. Static members can
+be read through a pure indexed receiver. Arbitrary instance state,
+random-dependent guards, variable exclusions, soft terms, object-level
+implications and four-state draws remain outside this contract.
+
+## QUAL-150 input scope
+
+The new object path covers one hard scalar comparison. Module captures
+and receiver state inputs require equal 32-bit widths. No mutable caller
+snapshot across pre_randomize hooks. Nonrandom receiver state and
+explicit module input names have distinct bindings. Ambiguous, foreign
+or active random inputs remain unsupported. The packed graph tests
+exercise three writers. Only the C++ writer drove a simulation.
+
+## QUAL-151
+
+The active-child path assumes a non-null handle. A null probe failed
+with a null dereference diagnostic pointing to the first cached draw
+site. No claim of correct null semantics or random stream rollback.
+Exclude inheritance, callbacks, more than one active child, cross-object
+predicates and random arrays in this path. Conditional member predicates
+still block the upstream driver at this checkpoint.
+
+## QUAL-152
+
+Supports one if without else, decimal selector comparison, distinct
+32-bit scalar selector and target, and equality to a supported int input
+or literal. Reject dependent arrays, self guards, unsupported widths,
+distributions and solve order combinations. No probability distribution
+claim. C# and Rust coverage stops at packed graph reload. The simulator
+tests used the C++ frontend in two-state compatibility mode.
+
+## QUAL-154
+
+Bare caller fallback covers 32-bit int instance fields in methods.
+A shadowing formal, unsupported receiver type, static context or
+pre_randomize callback blocks this path. The existing explicitly
+bound local:: formal mechanism stays separate. No new support for
+nested handles or cross-object cyclic constraints.
+
+## QUAL-155
+
+One non-null layer of scalar objects in an existing dynamic array or
+unbounded queue, uniform hard member comparisons to decimal integers,
+single-thread two-state compatibility only. Null entries fail the draw.
+No guarantee of random stream rollback. Excludes callbacks, inheritance,
+multiple sequences, size solving, dependent elements and per-index
+restrictions. Packed reload checks cover the three writers. Runtime
+execution used only the C++ writer.
+
+## QUAL-160
+
+Only one writable integral instance property up to 32 bits with decimal
+integer comparisons is covered. More complex explicit lists including
+subobjects remain open. C# and Rust verified the external inline call
+after serialization. Full class lowering and implicit receivers in
+class methods depend on frontend issue 23.
+
+## QUAL-161
+
+Protected identifiers remain unsupported. The existing Python adapter
+ignored the protection options. The protected driver's simulator exited
+zero while its golden comparison failed at byte 93. Do not use the
+current adapter to produce protected output. Class method input captures
+in C# and Rust are tracked in frontend issue 56.
+
+## QUAL-162
+
+The adapter now rejects protection options in the driver flag lists.
+Protected output is still unavailable. Earlier gates up to BH use the
+prior adapter and must be interpreted accordingly.
+
+## QUAL-163
+
+Strict order does not cover non-rand state inputs, noncontiguous sets,
+mixed types, cyclic distributions, arbitrary arithmetic or joint uniform
+sampling. Verilator emits additional warnings on infeasible cases.
+Do not promote a checkpoint until Release tests pass.
+
+* QUAL-164 covers signed int endpoints and one signed int specialization parameter. Other parameter forms, four-state behavior and C# and Rust class declaration support remain unqualified. See frontend issue 57.
+
+* QUAL-165 accepts one independent scalar child without hooks. Multiple child declarations and recursive graphs are rejected. Verilator 5.050 failed code generation on the independent directed fixture. The differential result covers the original upstream design.
+
+* field_list.sv selects an object and explicitly names its disabled member. VeloSim activates that member transiently (mask 15). Verilator 5.050 with seed 2238 left it unchanged (mask 14). Retain this open differential. Lists reject constrained or hooked families, static members and multiple selected objects. Initializer timing follows VpiAutomatic metadata. No general reentrant or four-state qualification.
+
+## QUAL-168 | C# scope
+
+Only source elaboration through the C# CLI and packed graph reader has
+been exercised here. The graph reader is a qualification target using
+the shared native compiler. It does not run the original driver's flags,
+warning controls, protected identifiers or golden-file comparisons. Tests
+are single-thread and two-state. Four-state execution, general class
+templates, arbitrary method captures, all array constraints, conformance
+and speed relative to Verilator remain open. Generated inherited methods
+triggered Clang missing-override warnings. Other frontend parity is
+tracked in [issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58).
+
+## QUAL-169 | Capture limits
+
+The new path covers explicit caller instance int equality. Nested
+handles, method results and general local:: expressions remain open.
+The nine unchanged emitted headers were compared without rerunning
+their executables. No fresh Stryker score is available.
+
+### QUAL-171
+
+Object graph draws and power-of-two alignment are separate two-state subsets. No general modular equations, arbitrary alias graph callbacks, or four-state randomization claim. C++/Rust frontend parity tracked by frontend issue 58.
+
+### QUAL-172
+
+Wide fixed draws require a proven unsigned bound fitting 64 bits. The tuple path supports one signed-int or unsigned <=31-bit domain at a time. Loop variables now have unique storage but reentrant lifetime remains unverified. Inline function and nested state predicates remain open.
+
+### QUAL-173
+
+Direct getter projection is a compatibility subset, not full function constraint semantics. Additional virtual overrides, impure getter bodies, general class array initializers and multi-index queue predicates remain outside this slice.
+
+### QUAL-174
+
+The bounded solve-before projection covers one weighted variable and one bounded key. The unique group must cover the whole fixed vector. Only an adjacent exact soft/disable pair cancels. No general soft solver or probability guarantee.
+
+### QUAL-175
+
+C# passed the nowarn output comparison. The default warnings used incorrect source paths until QUAL-176. Identifier protection is unsupported. Do not infer general constraint solving, warning behavior, four-state results or frontend parity. Split class fragments are included in a single translation unit. Two generated virtual helpers lack explicit override specifiers.
+
+### QUAL-177
+
+Class templates inside modules, package class imports, arbitrary conditional support changes and overlapping bins remain open. In the 165-driver cohort the earlier t_randomize_prepost_super completion omitted both module classes. It now compiles both methods but executes neither hook.
+
+### QUAL-178
+
+Typed associative storage and keyed foreach remain unqualified. Count zero in a class is rejected. The pre-existing zero-count module convention still produces graph metadata for a compatibility test and is not evidence of runtime correctness. Replays measure generated guard lines on single-header cases only. Split classes and custom runtime arguments are excluded from that diagnostic.
+
+### QUAL-179
+
+Only a single typed map dimension is bound. Selected-key constraints, nested maps and full alias handling remain open. Free map draws require writable integral entries through 64 bits in single-thread two-state mode. No four-state or other frontend credit.
+
+### QUAL-180
+
+Tuple storage is restricted to complete literal pairs of declared unsigned bit widths. Rows may not escape. Selected equality requires equal widths. No general nested map, four-state or other frontend claim.
+
+### QUAL-181
+
+Mixed axes require full literal access. Fixed inner rows support at most 64 cells. General systems of map equations remain unsupported. No general nested map, four-state or other frontend claim.
+
+### QUAL-182 | Iterator projections and activation lifetime
+
+Signed int projections and selected explicit casts only. A bounded search failure remains distinct from an unsatisfiability result. No general iterator syntax or nested block lifetime claim.
+
+### QUAL-183 | Class arrays and queue construction
+
+Fixed, single-axis unpacked class aliases at compilation-unit scope and direct queue concatenation. Indexed and arbitrary computed receivers remain outside this check.
+
+### QUAL-184 | String state and seeded replay
+
+Engine checkpoint strings are toolchain-specific. Original t_randstate_func and t_randstate_obj omit their VERILATOR-only equality checks. Separate -D VERILATOR runs included those guards and passed. The permanent directed test also checks distinct draws and rejected state.
+
+### QUAL-185 | Package container aliases and membership
+
+Equal-width integral elements through 32 bits, one-dimensional aliases and unbounded dynamic storage. Static class methods and members, parameterized package classes and nested arrays need further work.
+
+### QUAL-186 | Weighted choices and production argument capture
+
+Weighted runtime choice uses the existing single-thread compatibility generator with integral weights through 64 bits. Production inputs here are explicit int formals, positional calls and trailing defaults. No recursion or named arguments.
+
+### QUAL-187 | Ordered joins and production control
+
+Two expression-block streams, eight blocks combined, literal bias in millionths. No general recursion or sequence-wide break. Replays measure guard reachability and separate order-sensitive probes challenge the upstream counter-only oracle.
+
+### QUAL-188 | Null object draws
+
+Only a null receiver on a built-in draw has this return behavior. Ordinary instance calls still abort. An explicit null argument is a different operation. No native-wide or four-state campaign.
+
+### QUAL-189 | Typed bounds and randomization hooks
+
+Exact supported unsigned endpoints only. An unrelated enum is rejected with a generic diagnostic. Nested child dispatch remains open.
+
+### QUAL-190 | Independent random child chains
+
+Single active child per level with concrete child types. Graph mutation inside callbacks, polymorphic children, sibling transactions and joint constraints are outside the qualified chain path. Callback side effects and RNG advancement are not rolled back.
+
+### QUAL-191 | Finite cyclic domains
+
+Unsigned scalar randc through 32 bits and finite enum labels through 62 bits with at most 65,536 legal values. Dynamic cyclic constraints, coupled solving, cyclic state replay and seed resets remain unsupported. Permutation coverage does not establish distribution equivalence.
+
+### QUAL-192 | Per-instance named constraint modes
+
+Concrete non-inherited classes with up to four named scalar constraints and no inline draws or activation lists. Cyclic mode changes require one rule and one random field. Static or whole-object mode settings remain outside this implementation.
+
+### QUAL-193 | Whole-sequence draws and dynamic rows
+
+One integral queue or dynamic array with simple element predicates and decimal interval membership. Rank-two dynamic class members are limited to uninitialized bit, logic and int through 64 bits. Joint randomization of nested sequences remains open.
+
+### QUAL-194 | Independent soft scalar preferences
+
+One scalar comparison or closed range per soft block in a non-inherited class. Cross-object preferences, compound soft expressions, coupled solves and soft inline clauses are outside the qualified subset.
+
+### QUAL-195 | Graph state and transactional array writes
+
+Signed int state one level below root. Independent root dynamic arrays and queues up to 32-bit elements. No cross-candidate length dependencies, graph inheritance or hooks in this path.
+
+### QUAL-196 | Class-qualified static references and implicit draws
+
+Directly declared statics through simple class qualifiers. Does not establish inherited static resolution or full process RNG support.
+
+### QUAL-197 | Bit-counting predicates and failure guard replay
+
+Up to 16 dense bits or single-field mandatory one-hot values up to 64 bits. No arbitrary user calls, inline clauses, activation lists, polymorphism or statistical qualification. Replay identifies recognized emitted guards only.
+
+### QUAL-198 | Process identity, stream ownership and shallow copies
+
+Immediate initial blocks with explicit process handles only. Timed self lookups and calls from inactive contexts fail. No general process scheduler, cross-tool stream equivalence or fork RNG qualification.
+
+### QUAL-199 | Seed writeback and model-driven binary schedules
+
+Only simple writable 32-bit random seed variables. No bit-identical RNG claim, custom host support or general fork timing. Unsupported source features retain their original eligibility.
+
+### QUAL-200 | Scoped literal membership conjunctions
+
+Literal scalar sets only. No general side-effecting endpoints, soft scoped constraints or four-state qualification.
+
+### QUAL-201 | Pure method calls in constraint bounds
+
+Single-level nonvirtual pure projections of integral inputs with optional constant AND/OR. Matching types and independent scalar intervals only. No implicit conversion or general call-graph solving.
+
+### QUAL-202 | Type specialization and inherited cyclic activation
+
+One type formal defaulting to int. Single-field independent integral activation only. Two upstream drivers have no failure guards. Supplemental generated copies separately checked one complete 16-bit cycle each.
+
+### QUAL-203 | Type and width forwarding with explicit caller captures
+
+One int-default type and one positive int width up to 64. Matching caller captures through 32 bits. No arbitrary expression actuals.
+
+### QUAL-204 | Positive lint-only contracts and empty scope draws
+
+Positive lint does not exercise the simulator. The two supplemental runs are separate. Unsupported expected diagnostics and custom harnesses remain rejected.
+
+### QUAL-205 | Validation-only instance randomization
+
+Validation covers matching integral member comparisons without inline constraints. Live cyclic lower bounds require unsigned matching widths through 16 bits. No general aggregate validation or four-state qualification.
+
+### QUAL-206 | Explicit array subsets and struct state reads
+
+One constant unique subset per fixed array with independent unrestricted integral elements up to 32 bits. State reads cover signed 32-bit direct members of non-random structures up to 64 bits. No arbitrary mixed groups, nested structures or randomized aggregate writes.
+
+### QUAL-207 | Inherited array lengths and iteration predicates
+
+One contiguous nonnegative numerator domain with a positive constant divisor. No coupled quotient domains, unrestricted intervals over 64-bit elements or arbitrary nested iteration expressions.
+
+### QUAL-208 | Seeded initialization of explicit X fills
+
+Explicit unbased X on scalar logic declarations through 64 bits in two-state compatibility mode. No claim about every X/Z expression, uninitialized storage, exact Verilator bit streams, procedural RNG seeding or four-state behavior.
+
+### QUAL-209 | Class constraint declarations and external bodies
+
+Compilation-unit class definitions, supported predicate shapes and argument-free external void functions only. Construction alone does not demonstrate solving. The compile-only driver has no finish contract.
+
+### QUAL-210 | Shared mode ownership and ordered neutral factors
+
+Two-state single-thread integral rand fields. Named modes remain restricted to supported independent interval rules on a single class. Shared randc invalidation, activation lists with callbacks and arbitrary joint predicates are unsupported. The three gains include the restored QUAL-209 regression.
+
+### QUAL-211 | Forked process scopes and deferred weighted branches
+
+Single-thread two-state startup only. Immediate process handles require non-suspending branches. A single direct for-loop fork site with a single weighted action and persistent scalar operands is supported. General suspended frames, cancellation, dynamic join_any and loop-local captures remain outside this scope.
+
+### QUAL-212 | Guarded pins and live module queue state
+
+Single scalar guarded pin on a non-polymorphic class with at most two one-bit selectors, simple state or module queue zero tests and a nonnegative decimal literal. Additional random fields and general conditional solvers remain unsupported.
+
+### QUAL-213 | Bounded integer powers and inverse draws
+
+One integral pair, positive decimal radix, cast matching an unsigned result up to 32 bits, at most 65,536 representable exponent choices. No general exponent solver or four-state claim.
+
+### QUAL-214 | Joint sampling for small nested interval graphs
+
+Small products up to 4096 tuples after propagation. Large ordered products still use constructive draws with possible bias. Signed int leaves, concrete classes and two-state only.
+
+### QUAL-215 | Total solve order with conditional membership
+
+Total orders spanning all rand bit fields, up to 16 bits combined. Partial orders, foreach solve targets, aggregates and signed fields are outside this contract. No four-state claim.
+
+### QUAL-216 | Qualified struct members and shared union storage
+
+One rand aggregate per class, fixed layouts, scalar membership, simple descending zero-based slices and non-overlapping domains. Complex nested arrays, enum-valued member draws, general intersections and four-state qualification remain open.
+
+### QUAL-217 | Whole-array uniqueness across inherited enum fields
+
+Fixed unsigned arrays through 32 bits per element and 4096 positions with equivalent interval bounds. No general distinct matching across unequal domains or four-state support.
+
+### QUAL-218 | Fixed handle array ordering and live queue bounds
+
+One fixed zero-based array through 4096 entries with a single unsigned bit field up to 32 bits, no child constraints or polymorphism, one range or complete forward order. Partial chains are unsupported. No four-state claim. State queues of int with strict comparisons and up to one bit selector. No nested iterators.
+
+### QUAL-219 | Dynamic shift limits and sibling identity
+
+One instance rule, one unsigned scalar through 64 bits and an unsigned int state count. Siblings require one concrete leaf type without callbacks or inherited state. C# two-state only.
+
+### QUAL-220 | Priorities across nested and inherited handles
+
+Up to 12 bit fields across paths, 64 total leaves, random unsigned int ranges and Boolean implications with a single bit consequent. No callbacks, mixed hard and soft rows in one block, constraint overrides or new fields in dynamic subclasses. Two-state only.
+
+### QUAL-221 | Fixed array recurrences and interface class construction
+
+Fixed one-dimensional int or bit elements through 32 bits and positive constant strides only. No guarded recurrence, four-state or unconstrained invalid index generalization. Interface parents use simple names and methods use pure virtual signatures. No new support for parameterized contracts.
+
+### QUAL-222 | Width parameters, wide cyclic draws and packed reductions
+
+One decimal int or implicit class parameter. Full unsigned bit cycles from 17 through 32 bits use a family of keyed permutations, without a claim that every order is equally likely. Only the 17-bit path was exhausted twice. Restricted cycles over 65536 values remain unsupported. Reduction equalities require a single unsigned bit source, distinct one-bit destinations and no other fields. No four-state result.
+
+### QUAL-223 | Virtual child draws and nested enum fields
+
+Only independently staged single-child chains and signed int joint graphs with empty ancestors. Unsupported sibling and direct recursive declarations retain diagnostics. Finite chains use the process stack. Whole integral structures require a complete unqualified layout, no constraints and enum leaves through 32 bits. No four-state claim.
+
+### QUAL-224 | Implication gates and independent weighted tables
+
+Requires hard singleton bit guards for implication trees. No general solution for correlated guards. Partially clipped shared-mass ranges remain unsupported. Bundles require independent signed int targets. Two-state results only.
+
+### QUAL-225 | Production exits and public flat access
+
+Direct tail calls only, without arguments, weights or multiple rules. No acceptance of duplicate productions. Flat VPI verified on a byte and its dependent combinational output. No four-state or general VPI qualification.
+
+### QUAL-226 | Inherited modes and signed equality choices
+
+Up to four instance rules per lineage. One equality disjunction over three distinct signed int fields with contiguous domains. Inline negative decimals with magnitude at most INT_MAX. Static switches stay on the separate existing path. No four-state qualification.
+
+### QUAL-227 | Joint queue sizing and retained handle arrays
+
+Two unbounded dynamic or queue axes only. One signed int lower bound per bounded size domain. Constant handle array lengths require concrete children without custom callbacks. Mixed fixed and runtime dimensions and general row-indexed constraints remain open.
+
+### QUAL-228 | Guarded predecessor constraints on fixed arrays
+
+Zero-based fixed axes of rank 2 through 8, one grid block per field, same-width nonwrapping bounds, unsigned elements up to 31 bits and at most four cells per connected component. Mixed dynamic grids and general cross-axis arithmetic remain open.
+
+### QUAL-229 | Compiled startup fragments and width-aware random draws
+
+Only direct two-state assignments from unseeded homogeneous $random concatenations are fused. Seeded and mixed operands remain on the general path. No separate fragment for delayed startup, lint, public-flat or split-class mode. Generated size measurements do not establish throughput.
+
+### QUAL-230 | Fixed-array reduction limit diagnostics
+
+Only supported direct projected sequence folds on a fixed rank-one field. The CLI fails closed without implementing lint suppression or treating a rejected fold as a solvable constraint. Negative compilation is not simulation.
+
+### QUAL-231 | Forward-bound finite sets and wide nonzero random fields
+
+Only same-target positive point unions and proven non-overflowing arithmetic on the packed-set path. Unsigned fields beyond 64 bits require an independent nonzero predicate. General wide inequalities, signed wide constraints and coupled models remain open.
+
+### QUAL-232 | Mixed row domains and complete iteration
+
+Only rank-one unbounded and supported two-axis signed int rows, ordered selectors, nonnegative affine coefficients and literal point restrictions. Missing required cells fail. Joint resizing, dynamic outer allocation of fixed rows, and general coupled systems remain unsupported.
+
+### QUAL-233 | Guarded implications and conditional soft cancellation
+
+This specialization accepts independent unsigned fields, literal restrictions, small fixed arrays and one guarded preference. Guard selector width through 31 bits, 32 regions and 1,024 expansion steps. No claim of uniform sampling across satisfying tuples or general mixed constraint solving.
+
+### QUAL-234 | Element and record solve order
+
+Fixed axes and supported bit records up to 32 bits. Conditional sampling supports one selector equality with point and range alternatives. General multi-variable conditional solve order remains open.
+
+### QUAL-235 | Sparse string tuples and aggregate arrays
+
+All-string maps of int with two to eight complete components, zero-free strings, no prefix maps or cross-map constraints. Restricted literal defaults and records up to 64 bits. Single fixed rand array member storage excludes general record copies. Multiple handle arrays require compatible unprojected draws.
+
+### QUAL-236 | Factored scalar predicates and signed literal provenance
+
+Single-thread two-state flat bit and int fields through 32 bits with supported constant power predicates. No inference of unsatisfiability from sample exhaustion. The uncast upstream guard can reject a valid assignment. Retain the original verdict.
+
+### QUAL-237 | Transactional retained handle projections
+
+One dynamic handle array or queue with a supported member projection. No growth by fabricating objects. The invalid upstream Foo >= int comparison remains a failure.
+
+### QUAL-238 | Arrays of records and nested containers
+
+Two-state class-local bit/int member projections through 32 bits. Bounded fixed owners of string maps (up to 64). Whole-record copies and arbitrary record constructors remain unsupported. The upstream dynamic constructor enters an empty foreach before its allocation, so the original replay did not visit source lines 320 and 321.
+
+### QUAL-239 | Keyed scalar class export and protected conflict diagnostics
+
+Qualified on scalar class probes and the original protected UNSATCONSTR driver. This provides source-name obfuscation only. User-visible data strings, tool paths and driver-selected filenames remain observable. Identifier protection for arbitrary SystemVerilog designs, netlists and protected libraries is unqualified.
+
+### QUAL-240 | Wildcard state and binary64 checks
+
+Two-state C# only. Limited to one-dimensional int wildcard members, at most 64 significant key bits and no wildcard random draws or traversal. Check-only receiver predicates remain restricted. Binary64 draws are unconstrained independent instance fields only. No binary32, numeric interval distribution or general real constraints. No claim of IEEE compliance.
+
+### QUAL-241 | Ragged dynamic sizes and live signed state
+
+C# two-state path only. Two dynamic dimensions, constant nonnegative row indices, bounded literal sizes and one strict signed int comparison against state plus a decimal int per state block. Joint draws require independent sequences. Active allocated recursive graph edges are unsupported. No large-domain uniformity or IEEE compliance claim.
+
+### QUAL-242 | Live recursive receivers and nested state windows
+
+C# two-state only. Local signed-int graph traversal excludes mutual recursion, cross-edge constraints, callbacks and recursive container storage. No automatic collection of shared ownership cycles was verified. Seven original rand|constr contracts remain open. The independent checks do not grant driver credit.
+
+### QUAL-243 | Handle keys, paired logic keys and prefix and postfix updates
+
+Known exact paired indices only, no row operations. Index sample replay has no first-run credit. t_array_index_increment advances past string updates, then stops at 84. The generated fixed array lacks declaration initialization. No four-state or cross-port result. The full C# inventory predates this change.
+
+### QUAL-244 | Typed aliases and non-mutating defaults
+
+Single associative alias dimension. No nested default rows or duplicate defaults. The reference tool inserts a missing element on the directed default lookup. Slang rejects the empty pattern. Keep the read-only check and mark the empty spelling as compatibility behavior.
+
+### QUAL-245 | Fixed module initializer placement
+
+Static module literal patterns and concatenations only. The focused 19-driver selection contains one of the 165 randomization cases. No fresh 165-only score belongs to this commit. Reversed array copy and general variable side-effect ordering remain unverified. Default read behavior differs from the Verilator reference as described under QUAL-244.
+
+### QUAL-246 | Direction-sensitive fixed array copies
+
+No new guarantees for whole-array NBA timing, element conversions, or multidimensional assignment. Other frontend ports have not been exercised. An exhaustive 512-case sweep covers three three-bit values and the tested bounds only.
+
+## QUAL-253 | Time-zero completion
+
+Twelve generic drivers print completion and finish before their delayed checks. Even a matching replay cannot establish that such a check worked. Generated guard discovery recognizes specific emitter shapes and cannot find a check absent from the emitted model. Separate delayed companion experiments are diagnostic only. Preserve the original driver timings. The full C inventory predates QUAL-252 and QUAL-253. The seven open randomization cases remain unresolved.
+
+## QUAL-258 | Scope and residual risk
+
+C# two-state only. Four-state semantics, throughput and all-port parity remain unqualified. Track frontend parity in [issue 58](https://github.com/jeffadickson/velosim-frontend/issues/58). No Stryker score was obtained. The mutation evidence is directed. VeloSim and Verilator differed on a missing wildcard read in the additional QUAL-254 companion. Retain that discrepancy separately from original driver acceptance.
+
+Unimplemented bounded associative output now reports VSIM_UNSUPPORTED. The overlay tests establish nonnegative sparse addresses and valid data, not general key-domain conversion or transactional handling of malformed input. An indirect or nested sequence receiver is outside the new foreach extent rule. Do not infer general IEEE semantics from the deletion extension. The three source conflicts and four diagnostic contracts at QUAL-239 still prevent claiming 117 recoveries.
+
+## QUAL-263 | Limits of the new evidence
+
+No full four-state, cross-port or performance result is implied. Equal-width integral map conversion is a two-state compatibility decision with a documented Slang disagreement. The unprojected locator scan covers flat integral values. More complex type queries can now fail explicitly. The signed minimum companion exposed a Verilator disagreement. Full declaration ordering and aggregate identity are still open. Some interface drivers finish before every check and the guard instrumentation does not cover every split model. Task failure output is verified on the tested scopes. No blanket claim about all time units, assertion switches or SystemVerilog compliance is made.
+
+## C# queues and enum storage through QUAL-268
+
+The new paths do not qualify arbitrary class, port, automatic or nested bounded storage, nonblocking slice stores, wide or heterogeneous slice elements, randomization of packed enum arrays, or general dynamic member queries. The generated interval helper was checked over a finite domain including signed extremes. No distribution guarantee or proof follows. Unobserved t_queue_class guards and unguarded drivers remain a qualification risk. See QUAL-264 and QUAL-267 for observed Verilator disagreements on insert, out-of-range endpoints and assignment to a bounded destination. Keep t_queue_slice as a failure. C++ and Rust producer parity is tracked under issue 58. Four-state execution and throughput remain unmeasured in these campaigns.
+
+QUAL-269. The direct named sequence query change does not resolve arbitrary hierarchical receivers or an inner dynamic axis. An independent Verilator 5.050 probe reported the live outer shape for dimension 2 of a dynamic array of packed nibbles. Retain the explicit [3:0] expectation and report that discrepancy. Fresh full regressions for the query change are outstanding.
+
+## QUAL-275
+
+Typed row work is limited to the tested two-state integral domains. General record copying, nested class and wide/string values, complex allocation conversions and four-state nested storage remain open. Array-valued constant calls cover named one-dimensional int return types with positional inputs and whole-element writes. A reference tool's constant-conversion failure did not determine the expected answer. Slang AST values and upstream guards supplied independent checks. Coverage and directed mutations are scoped per QUAL entry. No global mutation score or performance comparison was collected.
+
+## QUAL-279 | C# arrays and records
+
+Only unbounded homogeneous string record queues with positional construction and input forwarding are covered. Class %p support here requires a complete record-only layout. Mixed structs, keyed records and general object formatting remain open. t_queue_struct still fails. Fixed patterns cover bounded 1D/2D arrays of at most 4,096 elements, integral leaves up to 64 bits and blocking, side-effect-free assignments. No extension to four-state behavior.
+
+## QUAL-280 | Packed keys and function calls
+
+The packed lane subset covers bit and logic with explicit ranges up to 4096 bits. Type-keyed patterns, side effects in defaults and arbitrary unpacked call layouts are unqualified. A delay inside repeat remains unsupported. Keep the three cs382packed failures and all seven QUAL-239 contracts open.
+
+## QUAL-281 | Portless array constant functions
+
+No general non-ANSI argument binding, implicit function lifetime inference or comparison of arbitrary array types. No new evidence for other ports or four-state simulation. Active full runs must finish and reconcile separately.
+
+## QUAL-282 | Instance-specific int array parameters
+
+Typed strings, structs, multidimensional parameters and keyed array actuals are outside this checkpoint. Mixed-direction binding matches Slang on the recorded example and disagrees with Verilator.
+
+## QUAL-283 | Typed string, wide and packed record parameters
+
+Simple runtime string selectors are bounded to 1024 elements. Out-of-range string selection in the directed check disagrees with Verilator 5.050. Arbitrary string expressions, alternate record layouts and four-state behavior are unqualified.
+
+## QUAL-284 | Return fixed arrays by position
+
+Bounded pure constructor calls only. No generic aggregate call ABI or arbitrary control flow. Four-state not exercised. The packed pattern driver still misses 14 checks.
+
+## QUAL-285 | Bind interface aliases through actual receivers
+
+Direct instance type references follow the Verilator dialect. Slang rejects two in csharp_iftype.sv. Generic modport guard coverage remains incomplete. Array-valued struct fields and nested interface array wiring remain open.
+
+## QUAL-286 | Check multidimensional override shape
+
+No-stop t_interface_derived_type provides no value oracle. Verilator rejects the stronger selected constant expression. Slang agrees with the directed probe. The strict count path covers overrides only.
+
+## QUAL-287 | Inherit interface port headers and resolve concatenation widths
+
+Generic iface, mod and modport parameter drivers missed all five guards on replay. The direct q.N constant is a compatibility extension. t_interface_nested_port_type, nested_struct_param, param2 and parameter_access remain red at this pin.
+
+## QUAL-288 | Context-size integral masks and check delayed interface outcomes
+
+No guard counts in split no-inline outputs. The original generic parameter drivers finish at time zero before time-one checks. csharp_delayedif.sv provides a separate oracle. X and Z behavior remains outside this campaign.
+
+## Inventory G | Frozen QUAL-280, 2026-12-17 UTC
+
+The 117 historical failures now split into 106 recovered simulation contracts, four recovered non-simulation contracts and seven open contracts. Across all 2238 drivers semantic qualification and flaky counts remain unestablished.
+
+## QUAL-289 | Fixed array fields in constants and nested type aliases
+
+One fixed array dimension in supported constant integral record fields. This does not establish general variable record slices. A supplemental clock is outside a --binary driver. Separately, t_queue_slice:131 expects only five entries after an oversized copy to [$:5]. Pinned Verilator 5.050 reproduces that expectation with resize(N_MaxSize - 1) in verilated_types.h, while VeloSim preserves six. Keep open for reference adjudication.
+
+## QUAL-290 | Interface header nets, modport paths and generated consumers
+
+Explicit modport expression aliases are outside named storage views. Counter replay does not measure split classes or establish correctness of unguarded prints. The four-state target was not run.
+
+## QUAL-291 | Unpacked record slices and signed storage bounds
+
+Signed and dynamic subscript arithmetic beyond the tested cases remains open. t_array_pattern_packed stops in its initial block via $finish before 14 clock-dependent guards. Keep the original verdict separate from reach evidence.
+
+## QUAL-292 | Context-sized packed record assignments
+
+The new packed record path handles flat integral fields. Type keys, nested aggregates and variable initializers require additional work. t_struct_pat now diagnoses the unsupported type keys instead of reaching generation.
+
+## QUAL-293 | Constant declaration defaults in unpacked records
+
+The compatibility fallback for omitted named constants is rejected by Slang. t_struct_unpacked_init checks fields but not the aggregate formatting. Decimal %p output is insufficient. Nested default layouts, nonconstant expressions and four-state initialization are unqualified.
+
+## QUAL-294 | Specialized interface widths through nested receivers
+
+Hierarchical $bits compatibility extension. Slang rejects the fixture. Verilator 5.050 reports a default width for the nested signal localparam but a specialized inline width. Separate arrays bridged through an interface formal still encounter an unresolved assignment target. No four-state result.
+
+## QUAL-295 | Resolve integral record pattern type keys
+
+Record type keys cover integer atom types and aliases in the flat subset. Nested aggregate, real and vector type keys remain separate. The partial reach of t_array_pattern_packed excludes full semantic credit.
+
+## QUAL-296 | Place constant array keys and spliced ranges
+
+Only the Verilator-style splice in a one-dimensional constant pattern enumerates numeric source indices in ascending order. Slang rejects this extension. Mixed widths, multidimensional splicing and general array expressions are outside this result.
+
+## QUAL-297 | Resolve class member types in the selected specialization
+
+Dependent local type follows a single integer parameter. Literal use and aliased class types are supported in this slice. A declaration in the compilation unit may force a typedef-only body early. Method bodies and inheritance need separate work. Verilator 5.050 reuses the first width for a second specialization in csharp_schema.sv.
+
+## QUAL-298 | Canonicalize caller class arguments
+
+Single nonnegative integer literals and caller parameter identifiers only. The vector type argument extension targets a single scalar logic default and at most one packed dimension. Multi-parameter forwarding, general expressions and static calls are separate.
+
+## QUAL-299 | Keep full packed record values in class specialization identity
+
+A single required packed record on a typedef-only class accepts a named constant of the declared type. Same-time finish in t_mod_param_class_typedef7 preempts the actual comparison. Guard coverage is distinct from a driver pass. No evidence of general scheduler equivalence or four-state compatibility.
+
+## QUAL-300 | Bind static members to concrete class specializations
+
+Static class calls using direct value specializations and their aliases have focused coverage. Package and nested owners, unused defaults and static default arguments require separate checks.
+
+## QUAL-301 | Select the declaring class through nested scopes
+
+Direct class names in package and nested scopes are covered. This does not establish complete package-scoped class specialization or inherited static resolution.
+
+## QUAL-302 | Distinguish type template declarations from executable defaults
+
+Class root selection covers type templates. It relies on declaration edges in the packed graph. Purely textual references remain a risk. It does not suppress frontend diagnostics or defer syntax and type checks.
+
+## QUAL-303 | Required type parameters and concrete bases
+
+No general multiple type parameter inference. The directed 64-level recursion guard is an implementation limit. See csharp-required-bases.json for remaining driver failures.
+
+## QUAL-304 | Typed associative keys supplied as class type parameters
+
+Key conversion here concerns single-axis literal keys of int-valued maps. A pattern or constraint expression does not imply variable-width runtime axis support. No X/Z qualification in this two-state run.
+
+## QUAL-305 | Enum class identity, static map storage and inherited constants
+
+A graph-local ordinal is not an identity across builds. t_class_enum now reports a numeric handle instead of member formatting for %p. No four-state or dynamic receiver qualification.
+
+## QUAL-306 | Enum order and names across class specializations
+
+The default inner class still generates an uncalled method. Do not infer its coverage from the two executed specializations. Constant-function frames and value-dependent next, prev and name require independent qualification.
+
+## QUAL-307 | Enum navigation inside constant functions
+
+The upstream enum syntax in t_enum_const_methods was rejected by Slang. Use the portable enumframe fixture for reference values. Runtime receiver paths remain separate.
+
+## QUAL-308 | Runtime enum method chains and packed fields
+
+Runtime typed paths tested only in two-state mode up to 64 bits, on simple enum variables and direct packed fields. No four-state claim. Dynamic step rejected by the Verilator reference.
+
+## QUAL-309 | Queue and dynamic input defaults
+
+Integral one-dimensional inputs only. Class array covariance, bounded or nested formals and defaults needing declaration-time name resolution remain unsupported. t_queue_class missed two recognized guards.
+
+## QUAL-310 | Nominal literals and aggregate enum presentation
+
+Formatting covered directly bound literals up to 64 bits, flattened unpacked enum-only structs through 64 bits and plain enum-only class objects, including a 96-bit field. Mixed layouts, inheritance and four-state values need separate work.
+
+## QUAL-311 | Synchronous forever with a loop-local break
+
+A lexical break is necessary for the synchronous lowering, and cannot prove progress or termination. Keep the external simulation timeout. Timed generators use separate scheduling. No four-state qualification.
+
+## QUAL-313 | Bind explicit scalar modport views
+
+Explicit modport aliases support simple and nested signal paths. Computed expressions, arbitrary selected lvalues and remapping between different restricted views are unqualified. The array modport clock failures remain.
+
+## QUAL-314 | Arrayed interface connections and fixed-bit clock drivers
+
+Explicitly unsupported replicated shapes include computed expressions and shared output drivers. Only direct scalar port copies and constant one-bit slices propagate startup clock eligibility. No four-state change or qualification.
+
+## QUAL-315 | Instance arrays and whole unpacked words
+
+Module arrays requiring interface port specialization and replicated connections with partial packed selects still need support. t_inst_array_partial now diagnoses the unsupported width at elaboration instead of running incorrect wiring.
+
+## QUAL-316 | Packed slices and concatenated destinations
+
+Dynamic offsets and lanes split between separate concatenation operands remain unsupported. Success on matching overlapping drivers does not establish general net resolution.
+
+## QUAL-317 | Unpacked parameter slices in local constants and overrides
+
+Constant array slice copies cover a single axis with compatible elements. No general dynamic or strided slice support claimed. Fourteen t_array_pattern_packed guard sites need review.
+
+## QUAL-318 | Packed words in fixed unpacked arrays
+
+Literal concatenation initializers require known sized operands, bounded to 65536 bits and 64 nesting levels. t_struct_nest_uarray and t_struct_unpacked_array still fail. The upstream packed-pattern early finish leaves 14 checks unexecuted.
+
+## QUAL-319 | Rooted and enclosing module references
+
+Generated memory paths in t_var_dotted2 still fail. Explicit root resolution assumes the single selected top. No four-state campaign run.
+
+## QUAL-320 | Resolve array storage through generated hierarchy
+
+Only a unique named loop directly under an anonymous single-loop wrapper receives the short compatibility lookup. Slang rejects the short spelling. Ambiguous aliases are not used.
+
+## QUAL-321 | Restore scope randomization with enum targets
+
+Evidence covers a static enum queue, the empty unsatisfiable case, singleton membership and ordinary enum method dispatch. It does not establish sampling uniformity or four-state support.
+
+## QUAL-323 | Scoped integral class specializations and factory returns
+
+One integral parameter with supported literals, names or a packed record. No general multi-formal binding, dependent class constants or claim of four-state qualification. The first scoped factory pass cannot certify all specialization paths.
+
+## QUAL-324 | Resolve dependent class constants through concrete owners
+
+Static constant getters require a single return of an owned integral parameter and no arguments. Class actual arithmetic covers addition and subtraction of supported decimal literals. This does not resolve every fallback in general parameter evaluation.
+
+## QUAL-325 | Forward class layouts and render the dynamic integral object
+
+Dynamic class %p support is bounded to integral and enum instance fields across the family. Mixed layouts, static fields, interfaces, arrays and nested handles are outside this extension. Late class constants follow Verilator where Slang diagnoses use before declaration. Other frontend campaigns and four-state behavior were not tested.
+
+## QUAL-326 | Bind multiple class type ports in declaration order
+
+Multiple type formals share the supported single-type domain. Arbitrary mixed type and value lists remain open. Verilator rejected one spelling of a base assignment that Slang accepted. Graph identity tests cover equivalent reversed named arguments separately from the portable simulation.
+
+## QUAL-327 | Resolve bases supplied by a formal class type and inherited static slots
+
+t_class_param_extends3 instantiates a callback but does not invoke add. Do not infer execution of the queue access from its acceptance. Use csharp_formalbase.sv to verify dynamic instance values and inherited static storage.
+
+## QUAL-328 | Mixed and multiple integral class parameters
+
+String, real and arbitrary aggregate class arguments remain outside this binder. Verilator 5.050 distinguishes some equivalent named vs positional specializations in csharp_mixed.sv. This standalone disagreement is separate from the original gate.
+
+## QUAL-329 | Preserve associative aliases through class defaults, unit and package scopes
+
+Failure to equate Store#() and Store#(bit [7:0]) on standalone Verilator is a reference disagreement. The directed alias check is a separate contract. No four-state claim.
+
+## QUAL-330 | Executable reachability through class helper types
+
+The native unresolved reference diagnostic in livehelper lacks a source coordinate. Static graph reachability does not establish execution of all methods.
+
+## QUAL-331 | Qualified class specialization with caller arguments
+
+The module parameter case t_mod_param_class_typedef7 still exits 5. The standalone Verilator named order disagreement also affects nested package applications.
+
+## QUAL-332 | Abstract class methods with specialized signatures
+
+Require the paired VSIM-M10-QUAL-332 reader for VFE-M10-INTERVAL-172 signatures. Old readers may generate an ordinary method body. Aggregate returns, default arguments and complete SV override type equivalence remain unqualified.
+
+## QUAL-333 | Qualified bases in nested classes
+
+Nested classes declaring their own template ports remain unsupported. No general access-control or visibility conformance claim.
+
+## QUAL-334 | Nested classes extending a specialization
+
+Applied base support excludes nested classes with their own type parameter lists. The original t_class_class_extends now reaches generation. No scheduler or deferred method correction is implied.
+
+## QUAL-335 | Continuous constant unpacked arrays
+
+Whole parameter drivers currently cover one fixed unpacked dimension with up to 4096 matching integral cells and 32-bit indices. Neither compile-only result demonstrates execution. Four-state remains unmeasured.
+
+## QUAL-336 | Package method declaration order
+
+Class-method join_none remains unsupported by build420. t_class_class_extends does not call its guard method, so any future acceptance needs an additional runtime probe.
+
+## QUAL-337 | Detached class input handles
+
+Immediate startup only. No mixed direct forks, delayed children, captures of mutable activation state or nested child creation. Nested enqueue without an active parent is a runtime error. t_class_class_extends by itself tests construction only. Neither unobserved stop site earns semantic credit.
+
+## QUAL-338 | Inherited nested types and local enums
+
+Early module type binding applies to classes containing only data and typedefs without inheritance or parameters. Verilator 5.050 rejects the direct multiple-scope declaration in the probe. The alias-equivalent variant was checked separately.
+
+## QUAL-339 | Nested external functions and tasks
+
+Integral inputs with matching syntax only, without defaults or lifetime changes. External class type-parameter references, specialized return types and constructors require more work. Slang rejected the nested external definitions accepted by Verilator.
+
+## QUAL-340 | External constructor and result specialization
+
+Qualified direct type references work for the tested specialization forms. t_class_extern2 requires unsigned defaults and applied return types. No claim for general factories, every type qualifier or cross-port behavior.
+
+## QUAL-342 | Unsigned class keys and external factories
+
+Single positional self-type factory signatures only. Verilator 5.050 disagrees on signed associative key order in wordkey. The upstream wide-key self_check is never invoked by t_constraint_assoc_arr_basic.
+
+## QUAL-343 | Compilation-unit package types in modules
+
+Only direct package classes and typedefs in compilation-unit imports preceding modules. General symbol imports, package exports and other consumers remain unverified. Verilator 5.050 disagrees on same-name local and qualified class arguments.
+
+## QUAL-344 | Package bases and external methods
+
+Package external methods use the existing prototype rules. Package-scoped external constraints and complete package import/export semantics remain outside this check.
+
+## QUAL-345 | Typed allocation and extends inputs
+
+Named base arguments, argument holes and defaulted extends clauses remain unsupported. No claim for arbitrary constructor argument expressions.
+
+## QUAL-346 | External constructor defaults and real type arguments
+
+External constructor defaults in this path are integer or string literals. No general constant-expression equivalence, binary32 support or real arithmetic qualification inferred.
+
+## QUAL-348 | Mixed declaration axes in procedural foreach
+
+Mixed-axis support tested on fixed identifiers. Nested record members, constant-function execution, multi-axis break and strings still need separate evidence. CTest 425 does not include badtypednew. Do not credit the focused check to that snapshot.
+
+## QUAL-350 | Nested packed member foreach
+
+This member traversal covers fixed record selectors with simple indices. Side-effecting selectors, class receiver arrays and constant functions require separate checks.
+
+## QUAL-351 | Whole-loop breaks and string bounds
+
+This change does not unroll loops. Source inspection in the upstream driver still detects live indices. No four-state claim.
+
+## QUAL-352 | Constant function fixed foreach
+
+Nonlocal array shape queries are a Verilator extension. The VFE_CONST_FOREACH fallback guard covers direct module body parameter calls with top-level foreach. Indirect and compound expressions still require review.
+
+## QUAL-353 | String bounds and elaboration output
+
+Single signed 32-bit elaboration display only, checked through the CLI. No general formatting claim. Only literal local string lengths and literal reassignments exercised.
+
+## QUAL-354 | Constant nested packed record iteration
+
+This covers whole-array constant assignment to nested records and outer packed lane patterns. It does not establish arbitrary named or replicated record patterns, dynamic member indexing or four-state constant evaluation.
+
+## QUAL-355 | Class record matrix iteration
+
+Nonrandom class instance records of fixed int matrices only. Static fields, aggregate copies, randomization and side-effecting row selectors remain outside this result.
+
+## QUAL-357 | Unsigned sparse record owners
+
+Only module maps with one int-valued associative member and two unsigned int domains. Independent empty owners, deletion, key insertion during iteration, arbitrary side-effecting subscripts, standalone inner iteration and whole-row copies are outside the verified contract. Two-state only.
+
+## QUAL-358 | Constant string results and decimal formatting
+
+Only %s, %0s, %d, %0d and %% in the new constant formatter, decimal operands through 64 bits. String input formals remain open. VFE_CONST_STRING rejection covers direct unresolved string parameter calls. t_string_octal replay has null counts.
+
+## QUAL-359 | Independent sparse record member traversal
+
+Only one int-valued sparse member, both axes unsigned int. No missing-entry warning, whole owner deletion or storage for independently created empty owners. Original coverage-expression driver needs instrumentation and is outside the 17 selected drivers.
+
+## QUAL-360 | Fixed byte literals and integer atom signedness
+
+Literal conversion bounded at 65,536 fixed unpacked byte elements, one dimension and 8-bit characters. Covers module declarations and simple assignments. t_string_byte expects a leading zero unlike section 5.9 and t_string. No dialect switching.
+
+## QUAL-361 | Wide string casts in the C# consumer
+
+Only the C# two-state path was exercised. The runtime sweep checks the selected widths and generated bytes. Four-state compatibility remains unmeasured.
+
+## QUAL-362 | Separate literal and dynamic text widths
+
+Packed %s zero-byte spacing remains open. Distinctions for aliases, packages, compound string expressions and multibyte source text need more verification.
+
+## QUAL-364 | Packed fields and dynamic string formatting
+
+Format templates still use C strings. Live zero %0s behavior is a compatibility convention. t_string_byte and conditional enum formatting remain open.
+
+## QUAL-365 | Typed associative owner and member queries
+
+Only single-member unsigned int indexed module record maps with int cells. No independently empty rows or deletes. Missing value warnings and explicit navigation remain pending.
+
+## QUAL-366 | Typed sparse navigation and missing-value warnings
+
+Explicit sparse navigation requires writable int unsigned cursors. Generic map warnings, narrow cursors and owner lifetime after deletes remain open.
+
+## QUAL-367 | Typed map selection, enum values and format arguments
+
+Only canonical constant label selections are folded. Dynamic and ascending enum indexing, implicit overflow diagnostics, wide enum randomization, real time conversion and nondefault timescale combinations remain unqualified. Nonintegral string-format %t reports unsupported.
+
+## QUAL-369 | Text locators and pure sort keys
+
+Text locators cover sequence string values and string keys for integral maps. No general string sort, arbitrary side effects in comparisons or four-state qualification.
+
+## QUAL-370 | Local query initialization and iterator predicates
+
+No general scalar/container initialization interleaving or arbitrary side-effecting predicate support. Only tested automatic sequence and static function examples. Four-state not run.
+
+## QUAL-371 | Projected scalar casts and fixed-axis folds
+
+No mixed fold operators or side effects across nested axes. Integral sequence statement locators only. t_queue_method requires additional text, class, record and map operations.
+
+## QUAL-372 | Single evaluation of class membership subjects
+
+Handle find uses matching class types and a signed int no-argument method with decimal set or closed interval. No general class unique, sort, or mutable-source traversal claim.
+
+## QUAL-373 | Single evaluation of integral function membership
+
+Only no-argument integral functions up to 32 bits against decimal alternatives covered. Calls with arguments, nonliteral ranges, wider subjects and other impure expression shapes need separate evidence. Exclude the old t_inside_impure_unsized acceptance from semantic claims.
+
+## QUAL-374 | Text and unequal-width sequence membership
+
+Two-state plain sequences with integral elements up to 32 bits and subjects up to 64 bits or dynamic and queue strings. No equivalence claim for unknowns, nested sequences or other domains. Original Verilator v5.050 failed the independent narrowing probe.
+
+## QUAL-376 | Full text projection keys and integral iterator selections
+
+No arbitrary string operations in projections. Literal text sets limited to 32 members, static bit offsets only for implicit ranges. No four-state evidence.
+
+## QUAL-377 | Class key projection and index identity
+
+Only integral class fields in supported projections. Two t_queue_class sites not observed. No four-state measurement.
+
+## QUAL-378 | Nested packed record locators
+
+Scalar leaves through 64 bits, packed paths through 32 components and matching result types. Two-state verification only.
+
+## QUAL-379 | Typed associative results at automatic declarations
+
+Requires a matching recognized scalar value and key type or wildcard and a populated function signature. No broad static initialization or class method return guarantee.
+
+## QUAL-380 | Array result shape on loop entry
+
+No broad fixed-array assignment expansion. Pure table constructors keep their existing checks. Initializers require a matching resolved module function and supported one-dimensional type.
+
+## QUAL-381 | Automatic scalar re-entry and static locals
+
+Static result storage, named forks, static nested block locals and broader four-state initialization remain separate issues. t_class_static_order has no identified stop sites.
+
+## QUAL-382 | Explicit static function result identity
+
+The distinct-site test disagrees with both Verilator and Icarus. Default lifetime, explicit return statements updating persistent storage, class and container results and static constant contexts need separate verification.
+
+## QUAL-383 | Inventory U audit notes
+
+Confirmed false-positive acceptance paths in Inventory U: t_alias_simple accepted at cycle 0 because NetAliasSyntax is silently skipped during C# elaboration; t_disable_empty accepted because DisableStatementSyntax is silently lowered to NullStmt. Procedural force/release, event trigger (->/->>), wait_order, assign/deassign and MinTypMaxExpressionSyntax (defaulting to 0) are likewise missing explicit lowering/diagnostics in the C# elaborator at 7c8fa269c13551145aac33fded67935dfad4c6d6.
+
+## QUAL-384 | Force/release, MinTypMax and remaining limits
+
+At frontend b0b3e2f6b28dfc8b19fc31625230370e108362f6 / QUAL-384, procedural force/release and MinTypMaxExpressionSyntax.Typ are lowered and assign/deassign, event trigger (->/->>), wait_order and malformed force reject honestly at elaboration. Unsupported dynamic-RHS slice/expression live forces (such as t_force_struct_partial) and four-state force/release now reject honestly at codegen rather than silently snapshotting or substituting two-state mode. NetAliasSyntax (blocking t_force_release_net and responsible for t_alias_simple's cycle-0 pass) and DisableStatementSyntax remain to be lowered in Intervals 224-225; general expression/slice live-force re-evaluation and four-state force remain open.
+
+## QUAL-385 | Synchronous named forks/disables and open dynamic runtime limits
+
+`DisableStatementSyntax` is now lowered to `OT::Disable` and synchronous `NamedFork`/`ForkStmt`, block-level automatic vs `static` lifetimes, dotted `block.var` resolution, and synchronous `disable <block|task>` control flow are supported. Asynchronous/delayed `fork`/`join_any`/`join_none` child lifetime cancellation, cross-process `disable`, `disable fork`, and unrolled automatic-task fork frames (the 8 retained controls in `cs501fork`) continue to reject honestly with `FORK_FRAME` / `DISABLE_TARGET` until the coroutine/`VDynScope` cancellation runtime in Interval 226. Full 308-probe `compiler_csharp_packed` execution is scheduled in `QUAL-386`.
+
+## QUAL-386 | Priority B closure and remaining non-coroutine limits
+
+Priority B forward signatures, named/empty/dynamic-default calls, live `NetAliasSyntax` union-find equivalence, `supply0`/`supply1` drivers, `$unit` `VpiUnit` package globals/aliases, `for` comma-type inheritance, `$isunbounded`/`[$:hi]`/`[lo:$]`/`[$:$]`, expression `->`/`<->`, IEEE 1800 §11.6.1 `ConstEval` context widths, and the full 311-probe `compiler_csharp_packed` suite are now qualified, closing the `t_alias_simple` cycle-0 false positive. Remaining open items from `cs502prib` (`-Wno-INSIDETRUE` adapter option on `t_inside_unbounded_both`, event-control `@(d iff enable)` on `t_iff`, and 4-state `1'bx` checks in 2-state mode on `t_math_arith`) plus asynchronous/delayed `fork`/`join_any`/`join_none`/`disable`/`VDynScope` coroutine runtime cancellation carry forward into Interval 226 (`QUAL-387`).
+
+## QUAL-387 | Coroutine fork/disable closure and remaining limits
+
+Two-state asynchronous `fork`/`join`/`join_any`/`join_none`, `disable <named_block|task>`, `disable fork`, `wait fork`, and `VDynScope` dynamic lifetimes are now supported via the opt-in C++20 coroutine runtime (`EmitOptions::enable_coroutines`). Four-state coroutine lowering (`--four-state`) remains honestly rejected with exit 4 (`unsupported statement fork_stmt`, never substituting two-state mode), and disabling sequential `always @(posedge ...)` blocks remains honestly rejected (`csharp_baddisable.sv`). In `cs503coro`, `t_disable_fork2` and `t_disable_fork3` still report `NO_FINISH` (host exit 3 after printing `*-* All Finished *-*`) because those upstream tests omit `$finish`. Priority C families, silent-drop audit fixes (`LowerEventExpr` `iff`, multi-item streaming concat, `ParseEventTriggerStatement`, `LowerStmtCore` diagnostics), and four-state operator parity carry forward into Interval 227 (`QUAL-388`).
+
+## QUAL-388 | Inventory V remaining failure profile
+
+Across Inventory V (`1,068` failures remaining): `640` `unsupported-failure` (CLI flags/standalone-driver contracts, including `t_timing_long` which now passes build 1 simulation `*-* All Finished *-*` before hitting build 2's `--no-timing -Wno-STMTDLY` contract), `171` `generate-failure` (down `-76` vs U, including 7 `t_force*` drivers that shifted `simulate-failure -> generate-failure` after closing unsafe snapshot/unpacked force paths), `129` `simulate-failure` (down `-16` vs U), `85` `elaborate-failure` (`+28` newly caught honest elaboration diagnostics minus `2` fixed), `24` `expectation-or-driver-failure`, `13` `driver-failure`, and `6` `native-failure` (`t_c_this`, `t_event_control_expr`, `t_math_cond_huge`, plus 3 newly exposed coroutine class emission defects: `t_clocking_iff_class`, `t_scheduling_7`, `t_timing_at_class`).
+
+## QUAL-389 | Wave 227 open items and deferred full-suite re-runs
+
+Wave 227 resolved the 3 coroutine class `native-failure`s (`t_scheduling_7`, `t_clocking_iff_class`, `t_timing_at_class`), deep ternary bracket exhaustion (`t_math_cond_huge`), event `iff` (`t_iff`, `t_assert_iff_clk`), `unique`/`unique0`/`priority` `if` checks (`t_uniqueif`, `t_uniqueif_else`), IEEE 1800 direct streaming (`t_stream`, `t_stream2`, `t_stream3`), wildcard/impure `inside` (`t_inside_wild`, `t_inside_impure_unsized`), and 4-state `**`/wildcard/`inside`/inline-assign parity. Unpacked `bit_q_t` queue streaming (`t_stream_bitqueue` -> `VFE_STREAM_SLICE`), negative `fails=test.vlt_all` driver behavior (`t_uniqueif_fail1..4`), full 316-probe `compiler_csharp_packed`, `velosim_reach.py`, and all remaining Inventory V failure clusters carry into Wave 228+ (tests deferred per user instruction).
+
+
+## QUAL-459 | Waves 278–300 honest out-of-scope CLI/host buckets and IEEE-vs-Verilator divergences
+
+### Out-of-scope CLI / host / PLI buckets (remain honestly rejected)
+- Reporting/stats/coverage/debug: the `--coverage*`, `--debug*` and `--dump*` options not listed under "Ignored tool-only options" below.
+- Alternate backends/hosts: `--sc` / `-sc`, `--structs-packed`, `--public`, `--protect-lib`, `.vlt` config files with any directive not listed below, custom C++/PLI/SystemC hosts, and `compile-golden` expectations.
+- Fatal/semantic warning overrides: `-Werror-*`, `--Werror-*`, `-Wno-fatal`, `--Wno-fatal`, `-Wno-CONSTRAINTIGN`, `--Wno-CONSTRAINTIGN`.
+- Verilator-internal extensions: `$c(...)` inline C++ escapes and defining the `VERILATOR` preprocessor macro, except for drivers that compile their own DPI C sources. Those sources are already built with `-DVERILATOR`, so the SystemVerilog side must agree with them.
+
+### DPI-C arguments (C# path)
+Every IEEE 1800-2023 Annex H argument type is passed: C numbers, `chandle`, `string`, packed vectors of any width, fixed arrays with any number of dimensions, and open arrays. `--dpi-hdr` writes the matching C prototypes.
+- An exported task returns `void`, as Verilator's does. IEEE gives it an `int` disable status. Imported tasks do return `int`.
+- An open array accepts one dynamic dimension, which must be the outermost.
+- `t_dpi_qw` still fails: a continuous assignment read right after an import in the same `initial` block has not settled yet.
+- `t_dpi_display` still fails: it needs Verilator's `/*verilator sformat*/` extension.
+
+### Ignored tool-only options (C# path)
+The adapter drops options that only tune, report on or debug Verilator, instead of rejecting the driver. `TOOL_FLAGS`, `TOOL_OPERANDS` and `VLT_DIRECTIVES` in `velosim_backend.py` are the complete list. Each drop is recorded as `ignored_options` in the driver's `velosim.json`.
+- An ignored option is not an implemented one. `--coverage*` produces no coverage data and `--trace-fst` writes no FST file. Drivers that inspect such output still fail their own check.
+- Options that can change simulation results, such as `--converge-limit`, are still rejected.
+- Compile goldens are still rejected. They mostly record code Verilator must refuse, and accepting them would create false passes.
+- When a run golden ends in `Aborting...`, the run must match that golden and exit with status 1, even though `test.vlt_all` is false here. A driver whose own golden records such a stop fails if that check never runs.
+
+### IEEE 1800 vs. Verilator divergences preserved intentionally
+- `t_math_shortreal.v:85`: IEEE 32-bit `shortreal` precision preserved.
+- `t_select_plus.v:65`: IEEE 1800 §11.5.1 partial out-of-bounds write yields `80'h0f` (Verilator produces `80'h0e`).
+- `t_math_signed5.v:150-152`: two-state mode evaluates `0/0 == 0` (`4'he`) without fabricating X; four-state mode produces `4'bxxxx`.
+- `t_process`: `'{m_process:process}` vs `'{}` representation difference.
+- `t_queue_slice.v:131`: IEEE 1800-2023 §7.10.1 defines `int qi[$:5]` as max index `5` = **6** elements (`VsimBoundedQueue<..., 6>`), whereas Verilator truncates to size `5`.
+- `t_multidriven_simple`: reads the output of a combinational process immediately after a blocking write to its input, with no delay in between. IEEE 1800-2023 4.5 lets that process run only once the writer suspends. Verilator passes because it inlines the logic.
+- `t_var_types`: `--x-assign 1` / strict 2-state vs 4-state mode distinction preserved (never silently substituted).
+- `t_tri_struct_packed`: a child driving one struct member through an `inout` port must reach the parent. Verilator records its own failure to do so (its issue 4925) as the expected `$stop`; VeloSim passes the test's check, so the driver reports a failure.
+- `t_tri_assigndly_nba`: two `always` blocks assign one variable, and Verilator resolves those assignments like the drivers of a net. Under §10.4.2 the last nonblocking update wins.
+
+### High impedance in the two-state backend
+`cpp_codegen_nets.inc` resolves every net that has a pull, a strength, a wired type or a driver that can release it. A net with bits that can float has a second signal, `<net>__en`, holding a one for each driven bit. `===`, `!==` and exact `case` read it; other operators see a floating bit as zero.
+- As in Verilator, comparing a top-level input with a `z` literal adds a public `<port>__en` member. It starts at zero, so a host that drives the pin must set it.
+- Not tracked: `z` read through a virtual interface, elements of unpacked net arrays, `z` stored by a procedural assignment, `casez` with a floating selector, and `%b` or `%h` output, which print a zero.
+- A net that also has a delayed driver keeps the older per-item lowering.
+
+### Timing and suspension
+- Two-state models whose delays do not fit the static calendar are generated again with every process as a coroutine. Results are the same but such models run slower. Four-state models and `--no-timing` have no fallback.
+- `$finish` ends its own process. Processes already resumed at that time, nonblocking updates and combinational logic still complete the step. No waiting process, forked child or later time starts. This follows Verilator. IEEE 1800-2023 does not define the order.
+- A value-change process such as `always @(x)` runs once at time zero, as in Verilator. IEEE 1800-2023 9.4.2 requires a change first. This reverses the earlier divergence recorded for `t_interface_virtual_sched_nba` and `t_interface_virtual_timing`, which now pass. `t_timing_intra_assign` depends on it.
+- A function may start a class task that consumes time. The task runs up to its first wait and continues as its own process. Tasks with output or reference arguments are rejected.
+- With `--no-timing`, a mailbox or semaphore is accepted only when nothing in the design can wait on it.
+- A block initializer of a `static` fixed array keeps zeros when it is a replicated pattern. An indexed array pattern such as `'{0: 7, default: 2}` loses its keys in an assignment.
+
+### Deferred verification
+All Waves 278–300 (`INTERVAL-273..295` / `QUAL-437..459`) are compile-verified only per user direction (`dotnet build -c Release --no-restore`, `build452` Clang Release, `py_compile`). Unit test suites, fuzzing, CTests, Python contracts, and the full 2,238-driver Inventory Y campaign remain deferred until requested.

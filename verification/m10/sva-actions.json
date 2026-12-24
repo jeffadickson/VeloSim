@@ -1,0 +1,87 @@
+{
+  "requirement": "VSIM-M10-QUAL-056",
+  "base": "9d2d69a012c1ce0079ae4ed43daa5f61710dc242",
+  "frontend": "e321424eb59f8f52018f35bff0864de9b0d00f1f",
+  "codegen_git_blob": "5e6ed5b03d59d849cfef91be89db74a73f1612fc",
+  "test_git_blob": "ab7c8b6fc4fdb7b4ce5c1a0aa5586d2f7ef678c0",
+  "compiler_sha256": "a9ec06c0083ef97e6ba03f20e17aece585fa01d5fb2ec7f308f6c3bb2c9b9632",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "baseline": "python2238i.json",
+  "scope": "Focused original drivers --velosim -j 4, two-state --verilator-compat, clang++-19 -O3 -fvectorize -fslp-vectorize -pthread",
+  "drivers": [
+    "t_assert_bang_in_seq",
+    "t_property_disable_iff_held",
+    "t_property_disable_iff_midreset",
+    "t_property_imply_delay",
+    "t_property_negated",
+    "t_assert_assert",
+    "t_assert_basic",
+    "t_assert_basic_cover",
+    "t_assert_basic_off",
+    "t_assert_casez",
+    "t_assert_disable_count",
+    "t_assert_elab",
+    "t_assert_enabled_bad",
+    "t_assert_implication",
+    "t_assert_implication_bad",
+    "t_assert_past",
+    "t_assert_question",
+    "t_assert_synth",
+    "t_assert_basic_fail",
+    "t_assert_sampled"
+  ],
+  "driver_hashes_match_baseline": true,
+  "source_diff": "clean excluding __pycache__",
+  "elapsed_seconds": 55,
+  "previous_driver_ok": 16,
+  "driver_ok": 18,
+  "gained_raw": [
+    "t_assert_bang_in_seq",
+    "t_property_disable_iff_held"
+  ],
+  "lost_raw": [],
+  "simulate_failure": [
+    "t_assert_basic_fail",
+    "t_assert_sampled"
+  ],
+  "qualified": 0,
+  "tests": {
+    "intermediate_ctest": "17/17 compiler tests before final worker epilogue correction",
+    "final": "compiler_codegen and all three compiler_sva_actions cases passed with Release and the three action cases with instrumented compiler",
+    "seed": 2238,
+    "randomized_edges_per_model": 900,
+    "models": [
+      "design",
+      "workers"
+    ],
+    "negative_controls": [
+      "malformed action rejected",
+      "--no-assert omits reactive batch"
+    ],
+    "mutations": [
+      "Moving reactive batch before design failed on edge 0",
+      "Omitting n_ctrl_cover update failed t_property_disable_iff_held line 52 got 0 expected 26",
+      "Omitting count_fail1 update failed t_assert_bang_in_seq line 69 got 0 expected 66"
+    ]
+  },
+  "coverage": {
+    "scope": "Clang 19 -O0 cpp_codegen.cpp, three action models, --no-assert and malformed input",
+    "lines": [
+      1380,
+      7225
+    ],
+    "branches": [
+      1063,
+      8044
+    ],
+    "directed_discovery_lines": [
+      11,
+      11
+    ],
+    "directed_discovery_branches": [
+      7,
+      10
+    ]
+  },
+  "limits": "No qualification of --coverage output, all SVA regions, four-state actions or full upstream contracts. See docs/m10-qualification.md."
+}

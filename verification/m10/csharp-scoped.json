@@ -1,0 +1,276 @@
+{
+  "requirement": "VSIM-M10-QUAL-173",
+  "frontendRequirement": "VFE-M10-INTERVAL-022",
+  "velosim": "7e7d98c744ea4ae3f21f4fc8cf9cc0636034e7d6",
+  "frontend": "bba6bec74cd6df51ec69049208ba34d6576f9824",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# net11 Release packed graph, WSL Clang 19 Release single-thread two-state -O3, CMake as QUAL-168. Four-state untested.",
+  "readerSha256": "2eb6f1c02f02367642c25cc47082a35c54967a12e2b3f40738ee657b43cf3825",
+  "eligible": 2238,
+  "gateRun": false,
+  "qualificationCredit": 0,
+  "focusedDrivers": [
+    {
+      "id": "t_constraint_foreach_classref",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 8.43,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.555
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.031
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 7.767
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.01
+        }
+      ]
+    },
+    {
+      "id": "t_constraint_global_nested_member",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 7.753,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.534
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.01
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 7.134
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.011
+        }
+      ]
+    },
+    {
+      "id": "t_constraint_global_random",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 7.685,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.55
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.015
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 7.026
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.011
+        }
+      ]
+    },
+    {
+      "id": "t_constraint_shift_width",
+      "driver_sha256": "9a3661b2a6ba1586b858435858096ab3fe5b81a4306a465cb91e218f5e6198ce",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 7.037,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.554
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.012
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 6.392
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.011
+        }
+      ]
+    },
+    {
+      "id": "t_randomize_method_with_scoping",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 7.259,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.511
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.014
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 6.697
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.011
+        }
+      ]
+    },
+    {
+      "id": "t_std_randomize",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "forced": false,
+      "skip": null,
+      "qualified": false,
+      "seconds": 7.654,
+      "events": [
+        {
+          "phase": "elaborate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.56
+        },
+        {
+          "phase": "generate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.015
+        },
+        {
+          "phase": "native",
+          "status": 0,
+          "signal": null,
+          "seconds": 7.042
+        },
+        {
+          "phase": "simulate",
+          "status": 0,
+          "signal": null,
+          "seconds": 0.009
+        }
+      ]
+    }
+  ],
+  "originalCohort": {
+    "ids": 18,
+    "elaborationRejected": 2,
+    "uniqueCompletedAcrossCheckpoints": 14,
+    "priorHeadersByteIdentical": 13,
+    "sharedSourceContractsUnverified": 2
+  },
+  "checks": {
+    "frontend": "118/118",
+    "strictdoc": "both exports passed",
+    "ctest": "1/1 compiler_csharp_packed 58.72 s",
+    "t_randomize_method_with_scoping": {
+      "drawsVisited": 17,
+      "stopGuardsVisited": 13,
+      "queueInitializers": 2
+    },
+    "negative": "impure getter rejected exit 4 at line 13",
+    "mutation": "caller changed to receiver detected at line 42 exit 1"
+  },
+  "coveragePercent": {
+    "Vfe": [
+      51.13,
+      34.95
+    ],
+    "scopedPredicateCs": [
+      [
+        100,
+        74.41
+      ],
+      [
+        83.6,
+        72.22
+      ]
+    ],
+    "cppScopedEquality": [
+      100,
+      58.14
+    ],
+    "scope": "line, branch. Coverlet on Vfe.Tests, llvm-cov on instrumented generator during scoped graph replay. CTest host and Python unmeasured."
+  },
+  "priorNativeBH": {
+    "idsAndHashesMatched": 2238,
+    "simulated": 1039,
+    "frameworkPassed": 1097,
+    "failed": 1140,
+    "skipped": 1,
+    "newSimulations": 3,
+    "lost": 0,
+    "qualified": 0,
+    "seconds": 3044
+  },
+  "next": "t_randomize and t_randomize_method_with"
+}

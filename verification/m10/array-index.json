@@ -1,0 +1,227 @@
+{
+  "requirement": "VSIM-M10-QUAL-032",
+  "compiler": "28232018aef08baae137f982c22ec6ce6981f3d7",
+  "frontend": "acd100c47aa34ce71535b17da2af7447c9db255c",
+  "compilerBinarySha256": "313489ee558da4a1538285cc5ce12b503f1f6e25c796d241e1d4316579d013e1",
+  "build": "WSL Ubuntu 24.04, Ninja Release Clang 19.1.1 -O3 -march=native, VELOSIM_CXX=clang++-19",
+  "regressionRevision": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "eligibleSuite": {
+    "eligible": 1112,
+    "cleanFirstRunPasses": null,
+    "unverified": 1112,
+    "semanticFailures": null,
+    "unsupported": null,
+    "regressions": null,
+    "infrastructureFailures": null,
+    "flaky": null,
+    "reason": "Historical contracts and IDs unavailable"
+  },
+  "change": "Retain index and value bindings regardless of first reference. Use sequence position or actual integral key for indexed reductions.",
+  "directed": {
+    "source": "tests/native/array_index.sv",
+    "before": [
+      "21 0",
+      "34",
+      "15 0"
+    ],
+    "after": [
+      "3 19",
+      "20",
+      "11 65"
+    ],
+    "reference": "Debian Verilator 5.020-1 --binary --top t --Mdir ref -j 1 pos.sv. All three rows equal, separate $finish banner.",
+    "negative": "VSIM_UNSUPPORTED negative.sv:4:13 unsupported index domain for array method with clause, exit 1",
+    "metamorphic": {
+      "src": "module t;\n  int q[$], m[int];\n  int i, value, a, b, c, d;\n  initial begin\n    for (i=0;i<32;i++) begin\n      value=(i*17+5)%31;\n      q.push_back(value);\n      m[i*3-47]=value;\n    end\n    a=q.sum() with (item.index * item);\n    b=q.sum() with (item * item.index);\n    c=m.sum() with (item.index * item);\n    d=m.sum() with (item * item.index);\n    $display(\"%0d %0d %0d %0d\",a,b,c,d);\n    $finish;\n  end\nendmodule",
+      "expected": "7347 7347 -49 -49"
+    },
+    "observed": "7347 7347 -49 -49",
+    "mutation": "Replace sequence and map index arguments with 0ULL in generated Vt.h. All three rows changed, one mutant detected.",
+    "coverage": {
+      "scope": "Clang 19 -O0 instrumented cpp_codegen.cpp for array_index and t_array_type_methods",
+      "linePct": 26.42,
+      "branchPct": 17.3
+    }
+  },
+  "fuzz": {
+    "seed": 531032,
+    "maxLen": 128,
+    "runsPerBuild": 20000,
+    "campaigns": 2,
+    "findings": 0,
+    "fixture": "tests/native/array_index_clock.sv",
+    "harness": "tests/native/array_index_fuzz.cpp",
+    "instrumentation": "Clang 19 libFuzzer ASan UBSan -O1, second campaign also LLVM coverage. Same seed, no claim of disjoint inputs.",
+    "headerSha256": "fc455c999b24ea9cae85418e54bcf236da2466090f7a75d86d5aeca7b40804bf",
+    "coverage": {
+      "generatedHeader": {
+        "linePct": 72.64,
+        "branchPct": 73.33
+      },
+      "harness": {
+        "linePct": 100,
+        "branchPct": 62.5
+      }
+    }
+  },
+  "screen": {
+    "cases": 758,
+    "generated": 618,
+    "rejected": 140,
+    "exitCsvSha256": "820b4d81568e52875f273afd32587f342a6f1c082f470c8eb8440fdb960420fb",
+    "changedGenerationOutcomesSince": "none since 5b0bc29",
+    "models": [
+      "t_array_type_methods",
+      "t_assoc",
+      "t_assoc_wildcard"
+    ],
+    "host": "Clang 19 -O0 -std=c++20 -pthread, all three exit zero with completion marker and empty stderr",
+    "credit": 0
+  },
+  "limitations": "Indexed sorting, fixed array indexed reductions and unsupported key domains are diagnosed. No exhaustive arithmetic or scheduling claim. Historical eligibility contracts remain unavailable.",
+  "next": "Resolve automatic map initialization and wildcard formatting, then recheck t_assoc_wildcard_method.",
+  "replay": {
+    "total": 46,
+    "confirmedPass": 25,
+    "expectedNegative": 9,
+    "confirmedOtherFailure": 9,
+    "infrastructureFailure": 1,
+    "referenceDisagreement": 2,
+    "changedInputsOrVerdicts": [],
+    "comparedTo": "compat-attempts.jsonl",
+    "eligibleCredit": 0
+  },
+  "native": {
+    "frontendCpp": 100,
+    "ctestPassed": 17,
+    "total": 17,
+    "wallSeconds": 118.2,
+    "compiler_binary": 82.06,
+    "compiler_patterns": 46.07,
+    "strictdocExport": true
+  },
+  "performance": {
+    "reference": "Verilator 5.020 Debian 5.020-1",
+    "flags": "clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread, one model thread, default ISA for model binaries",
+    "cycles": 2000000,
+    "comparison": "Ratio of median wall seconds per simulator for five samples in each order. Every cycle checked. Shared WSL host with concurrent jobs during initial order. No general speed claim. Costs in seconds and peak KiB. Stage time 0.00 below timer resolution.",
+    "feedback": {
+      "checksum": "3ff86aa5",
+      "throughput": {
+        "velosimSeconds": [
+          0.009463893,
+          0.010415502,
+          0.008097079,
+          0.008481583,
+          0.008391183
+        ],
+        "referenceSeconds": [
+          0.148120654,
+          0.141429388,
+          0.125158328,
+          0.149253065,
+          0.15387451
+        ],
+        "medianRatio": 17.464
+      },
+      "reverse": {
+        "velosimSeconds": [
+          0.008871094,
+          0.009331999,
+          0.009958905,
+          0.010342209,
+          0.008410989
+        ],
+        "referenceSeconds": [
+          0.138018061,
+          0.133262911,
+          0.121249683,
+          0.119714766,
+          0.117847047
+        ],
+        "medianRatio": 12.993
+      },
+      "costs": [
+        [
+          "generate-vsim",
+          "0.00",
+          "8256"
+        ],
+        [
+          "generate-reference",
+          "0.07",
+          "13124"
+        ],
+        [
+          "build-vsim",
+          "4.56",
+          "216584"
+        ],
+        [
+          "build-reference",
+          "26.03",
+          "198388"
+        ]
+      ]
+    },
+    "pipeline": {
+      "checksum": "ba6921a4",
+      "throughput": {
+        "velosimSeconds": [
+          0.035973315,
+          0.035055601,
+          0.040622081,
+          0.05036982,
+          0.040972086
+        ],
+        "referenceSeconds": [
+          0.145480381,
+          0.146873001,
+          0.163221635,
+          0.159930187,
+          0.167331892
+        ],
+        "medianRatio": 3.937
+      },
+      "reverse": {
+        "velosimSeconds": [
+          0.030193319,
+          0.030332621,
+          0.036205183,
+          0.035636677,
+          0.035319173
+        ],
+        "referenceSeconds": [
+          0.121153682,
+          0.111282978,
+          0.120138871,
+          0.132252399,
+          0.124448916
+        ],
+        "medianRatio": 3.43
+      },
+      "costs": [
+        [
+          "generate-vsim",
+          "0.00",
+          "8432"
+        ],
+        [
+          "generate-reference",
+          "0.08",
+          "13152"
+        ],
+        [
+          "build-vsim",
+          "5.01",
+          "217692"
+        ],
+        [
+          "build-reference",
+          "26.40",
+          "198212"
+        ]
+      ]
+    }
+  }
+}

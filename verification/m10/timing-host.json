@@ -1,0 +1,116 @@
+{
+  "baseline": "764ef90743531c3afc66a25fb372eca1fdce66ae",
+  "frontend": "cda67ed6e42d0104ef399dab41353abb2257ebc8",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "requirement": "VSIM-M10-QUAL-052",
+  "mode": "two-state --verilator-compat",
+  "sha256": {
+    "velosim_cc": "3c72abc417e7e909aae643a896330f9a17a5475971b40cc1646539a6b012617b",
+    "upstream_host_cpp": "b1d908f6ea70d2391be57857e2e0f58fb41e8fbcb13dc84326226cccafe3f18a",
+    "velosim_backend_py": "ff2af4830887ef656e0ff4f7988ee8fb8bb6409fd0a856ea42513fcfcb166dca"
+  },
+  "selection": "Gate D unsupported-failure plus four controls",
+  "controls": [
+    "t_class_name",
+    "t_dynarray_concat",
+    "t_inst_tree_inl0_pub1",
+    "t_EXAMPLE"
+  ],
+  "new_driver_ok": [
+    "t_gate_tree",
+    "t_gate_ormux",
+    "t_property_imply_delay",
+    "t_property_disable_iff_midreset"
+  ],
+  "qualified": 0,
+  "counts": {
+    "drivers": 310,
+    "driver_ok_other": 8,
+    "unsupported": 237,
+    "generate_failure": 54,
+    "simulate_failure": 10,
+    "driver_failure": 1
+  },
+  "seconds": 65,
+  "workers": 6,
+  "tests": {
+    "before": "test_timing_contract rejected by old adapter",
+    "contracts_passed": 7,
+    "malformed_seed": 2238,
+    "host_traces_passed": 7,
+    "mutation": "edge <= next changed to edge < next, clock mismatch at time 10 detected"
+  },
+  "coverage": {
+    "backend": {
+      "lines": [
+        92,
+        100
+      ],
+      "branches": [
+        32,
+        36
+      ]
+    },
+    "host": "LLVM 19 per trace, in host_contracts.py order. Separate macro variants, no merged claim.",
+    "lines": [
+      [
+        31,
+        49
+      ],
+      [
+        24,
+        38
+      ],
+      [
+        32,
+        49
+      ],
+      [
+        27,
+        38
+      ],
+      [
+        24,
+        38
+      ],
+      [
+        31,
+        34
+      ],
+      [
+        31,
+        34
+      ]
+    ],
+    "branches": [
+      [
+        12,
+        30
+      ],
+      [
+        9,
+        24
+      ],
+      [
+        15,
+        30
+      ],
+      [
+        11,
+        24
+      ],
+      [
+        7,
+        24
+      ],
+      [
+        11,
+        14
+      ],
+      [
+        11,
+        14
+      ]
+    ]
+  }
+}

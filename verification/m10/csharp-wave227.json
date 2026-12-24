@@ -1,0 +1,150 @@
+{
+  "frontend": "4b1ac4f1d414b503facebfecc513c0090a28fdc3",
+  "requirement": "VSIM-M10-QUAL-389",
+  "interval": "VFE-M10-INTERVAL-227",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state + four-state native parity, .NET 11.0.101 Release (pin504), Linux Clang 19.1.1 Release (build451)",
+  "vfeDllSha256": "e9781a3011c8c1c1daa2b0d4663be9d67a9dda9e1422dab913da04817732c774",
+  "vfeCsDllSha256": "8cecb7ade8293c531297251cfa944810399622adf9697398d71066cbe7cb2ef2",
+  "railwayForgeDllSha256": "3a5e6d71d41915188c5ef47af76250fd30ce58692d38414f8ff67f538f6eff1b",
+  "readerSha256BeforeUnique0TextFix": "efeae4bd5e58e83358cf404b11618f0f2281869424c0b22a6552dad07f55df8b",
+  "readerSha256AfterUnique0TextFix": "c6afcf72fd3a57c0c1ed645c73b54dd7c2550f45f84ebc6f795165e41b702699",
+  "verilatedHppSha256": "6cf423d530fc647aac90e361f8ae278523a04dd0d215815d50336e8a42cafba8",
+  "lvHppSha256": "d5521615239e7207200ee5a0562cf25c12a3dede8fdb74bb1ec0bce3fd438efb",
+  "frontendVerification": {
+    "vfeTestsPassed": 335,
+    "vfeTestsFailed": 0,
+    "fuzzFilter": "PartialStreamTests|ClassConstraintTests",
+    "fuzzTestsPassed": 205,
+    "fuzzTestsFailed": 0,
+    "fuzzIter": 256,
+    "newFuzzSeed": "PCG(1,578001)",
+    "coverletMergedVfe": {
+      "linePct": 61.27,
+      "branchPct": 49.98,
+      "methodPct": 72.39
+    },
+    "compiledMutantsKilled": 2,
+    "compiledMutantsTotal": 2
+  },
+  "nativeVerification": {
+    "buildWarningsCodegen": 0,
+    "nonPausedCTestsPassed": 57,
+    "nonPausedCTestsTotal": 57,
+    "scopeConstraintsUpdate": "Updated tests/native/scope_constraints.cmake:367 from obsolete x ** x to replication_four + sysfunc_four after VpiPowerOp (**) landed in --4state; compiler_scope_constraints passed 1/1 in 26.37 s alongside 56/57 remaining non-paused CTests in task-4477 (409.09 s).",
+    "coroRuntimeTestsPassed": true,
+    "fourStateTestsPassed": true,
+    "hostContractsPassed": 3,
+    "hostContractsTotal": 3,
+    "hostContractsDurationSec": 9.515,
+    "focusedPackedProbesPassed": 10,
+    "focusedPackedProbesTotal": 10,
+    "focusedPackedProbes": [
+      "wave227_2state",
+      "wave227_4state",
+      "uniqueif_fail",
+      "coro_fork_disable",
+      "coro_4state_reject",
+      "priorityb",
+      "namedfork_sync",
+      "forcerelease",
+      "alias_live",
+      "stop"
+    ],
+    "asanUbsan": {
+      "status": "clean",
+      "coroRuntimeTests": "CORO_RUNTIME_TESTS_OK",
+      "fourStateTests": "FOUR_STATE_TESTS_OK (rc=0)",
+      "wave227_2state": "WAVE227_2STATE_OK",
+      "wave227_4state": "WAVE227_4STATE_OK",
+      "uniqueifFail": "rc=1 with BEFORE_FAIL and Assertion failed in top.t: 'unique if' statement violated; 0 sanitizer/leak errors",
+      "llvmCov": {
+        "cppCodegen": {
+          "linePct": 33.83,
+          "branchPct": 18.31,
+          "functionPct": 49.74,
+          "regionPct": 22.67
+        },
+        "cppCodegen4State": {
+          "linePct": 51.25,
+          "branchPct": 43.20,
+          "functionPct": 72.50,
+          "regionPct": 44.82
+        },
+        "velosimLvHpp": {
+          "linePct": 95.82,
+          "branchPct": 81.97,
+          "functionPct": 97.96,
+          "regionPct": 90.30
+        },
+        "velosimVerilatedHpp": {
+          "linePct": 14.00,
+          "branchPct": 68.52,
+          "functionPct": 19.06,
+          "regionPct": 49.78
+        },
+        "total": {
+          "linePct": 23.71,
+          "branchPct": 13.19,
+          "functionPct": 34.48,
+          "regionPct": 17.10
+        }
+      }
+    },
+    "deferredRuns": [
+      "velosim_reach.py across 13 positive cs504w227 drivers (deferred per user request to implement all remaining gaps before running tests)",
+      "Full 316-probe compiler_csharp_packed CTest (deferred per user request; focused 10/10 probes passed)",
+      "Post-campaign build-only update to cpp_codegen.cpp:8358 changing unique0 runtime diagnostic label from 'unique0 if' to 'unique if' matching Verilator V3Assert.cpp (compiled cleanly to reader c6afcf72fd3a57c0c1ed645c73b54dd7c2550f45f84ebc6f795165e41b702699; runtime re-test deferred)"
+    ]
+  },
+  "run": "cs504w227",
+  "selected": 18,
+  "accepted": 13,
+  "simulated": 17,
+  "failed": 5,
+  "retries": 0,
+  "workers": 2,
+  "summary": "==TESTS DONE, FAILED: Passed 13  Failed 5  Time 0:54",
+  "driverOkOther": [
+    "t_assert_iff_clk",
+    "t_clocking_iff_class",
+    "t_iff",
+    "t_inside_impure_unsized",
+    "t_inside_wild",
+    "t_math_cond_huge",
+    "t_scheduling_7",
+    "t_stream",
+    "t_stream2",
+    "t_stream3",
+    "t_timing_at_class",
+    "t_uniqueif",
+    "t_uniqueif_else"
+  ],
+  "remainingFailures": [
+    {
+      "id": "t_stream_bitqueue",
+      "kind": "elaborate-failure",
+      "detail": "Honest elaboration error VFE_STREAM_SLICE t/t_stream_bitqueue.v:95 unknown packed source width (unpacked bit_q_t queue casts not yet supported in C# frontend)"
+    },
+    {
+      "id": "t_uniqueif_fail1",
+      "kind": "simulate-failure",
+      "detail": "Simulated and aborted at [10] %Error: t_uniqueif.v:56: Assertion failed in top.t: 'unique0 if' statement violated + $stop; marked failed because upstream driver specifies fails=test.vlt_all (False under --velosim) and t_uniqueif_fail1.out expects 'unique if' (fixed at compile level post-run in cpp_codegen.cpp:8358)"
+    },
+    {
+      "id": "t_uniqueif_fail2",
+      "kind": "simulate-failure",
+      "detail": "Simulated and aborted at [10] %Error: t_uniqueif.v:62: Assertion failed in top.t: 'unique if' statement violated + $stop; marked failed because upstream driver specifies fails=test.vlt_all (False under --velosim)"
+    },
+    {
+      "id": "t_uniqueif_fail3",
+      "kind": "simulate-failure",
+      "detail": "Simulated and aborted at [10] %Error: t_uniqueif.v:68: Assertion failed in top.t: 'unique if' statement violated + $stop; marked failed because upstream driver specifies fails=test.vlt_all (False under --velosim)"
+    },
+    {
+      "id": "t_uniqueif_fail4",
+      "kind": "simulate-failure",
+      "detail": "Simulated and aborted at [10] %Error: t_uniqueif.v:78: Assertion failed in top.t: 'unique if' statement violated + $stop; marked failed because upstream driver specifies fails=test.vlt_all (False under --velosim)"
+    }
+  ]
+}

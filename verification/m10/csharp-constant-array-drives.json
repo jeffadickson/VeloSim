@@ -1,0 +1,408 @@
+{
+  "frontend": "f3add0155df70e8f2831097f1c494cea8d5adfce",
+  "requirement": "VSIM-M10-QUAL-335",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize",
+  "readerSha256": "f5b03a903b1c0fd061dce9e6e7a3ea6aa5e64d603c92f0c311206c0e54f30352",
+  "eligible": 2238,
+  "run": "cs451arraydrive",
+  "selected": 16,
+  "accepted": 16,
+  "failed": 0,
+  "acceptedSimulations": 16,
+  "qualified": 0,
+  "retries": 0,
+  "workers": 3,
+  "summary": "==TESTS DONE, PASSED: Passed 16  Failed 0  Time 1:28",
+  "columns": [
+    "driver",
+    "driver_sha256",
+    "phaseStatuses",
+    "seconds",
+    "driverAccepted"
+  ],
+  "cases": [
+    [
+      "t_array_compare",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      13.614,
+      true
+    ],
+    [
+      "t_array_method",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      23.28,
+      true
+    ],
+    [
+      "t_array_pattern_2d",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      11.084,
+      true
+    ],
+    [
+      "t_array_pattern_concat",
+      "52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      11.481,
+      true
+    ],
+    [
+      "t_array_pattern_default_recursive",
+      "52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      12.502,
+      true
+    ],
+    [
+      "t_array_pattern_unpacked",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      11.551,
+      true
+    ],
+    [
+      "t_array_query",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      14.369,
+      true
+    ],
+    [
+      "t_array_rev",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      13.799,
+      true
+    ],
+    [
+      "t_param_array",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      14.347,
+      true
+    ],
+    [
+      "t_param_array2",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      12.593,
+      true
+    ],
+    [
+      "t_param_array3",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      12.255,
+      true
+    ],
+    [
+      "t_param_array4",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      14.168,
+      true
+    ],
+    [
+      "t_param_array5",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      14.222,
+      true
+    ],
+    [
+      "t_param_array6",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      14.621,
+      true
+    ],
+    [
+      "t_param_array7",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      11.822,
+      true
+    ],
+    [
+      "t_param_array8",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      10.55,
+      true
+    ]
+  ],
+  "replayColumns": [
+    "driver",
+    "status",
+    "output_match",
+    "identified",
+    "not_observed",
+    "header_sha256"
+  ],
+  "replays": [
+    [
+      "t_param_array3",
+      "observed",
+      true,
+      5,
+      0,
+      "72ae215ca8918f73bae6d3b75abbd01ed8c2221e176268cff485389c51dcb42d"
+    ],
+    [
+      "t_param_array2",
+      "observed",
+      true,
+      4,
+      0,
+      "2326e07e2eef267362678c5aa9a4992e121c9604e4f0bdce26552dc9c89d2c10"
+    ],
+    [
+      "t_param_array",
+      "observed",
+      true,
+      7,
+      0,
+      "2ac95927c06079e3df85c9daa2b96c4cdf1281c1fc05ab0669a60e3de09db344"
+    ],
+    [
+      "t_param_array4",
+      "observed",
+      true,
+      12,
+      0,
+      "6ba727331a3878bfd0ad58dc961cadb775d08d938f2410b44bd881319e2e87d0"
+    ],
+    [
+      "t_param_array5",
+      "observed",
+      true,
+      9,
+      0,
+      "d4b7217632d1acba59224c2224ba0135d49b5cd001950425e51d7a9e565d506f"
+    ],
+    [
+      "t_param_array6",
+      "observed",
+      true,
+      1,
+      0,
+      "dabba2570b1d54401735e6b968864eb6604fa04f4b455e6cf9826e4c1af2d9f6"
+    ],
+    [
+      "t_param_array8",
+      "observed",
+      true,
+      4,
+      0,
+      "fd1f3e081e9f9dcd0d727379ab4c891ae9863dd4737e51add5c892a2adedfd3a"
+    ],
+    [
+      "t_param_array7",
+      "observed",
+      true,
+      16,
+      0,
+      "b4cdec0ad91d1ce1c967982463f8eba84fe0a47e23221efdda6da2b462063d5b"
+    ],
+    [
+      "t_array_pattern_2d",
+      "observed",
+      true,
+      11,
+      0,
+      "acf698ff444e201b90d7dd69be760fed45f237b5c443e12116c8bb0ef62d0c4a"
+    ],
+    [
+      "t_array_pattern_concat",
+      "observed",
+      true,
+      61,
+      0,
+      "f8c3cc6fb482b94870a620e60e0d685b4fe9d087935d26370345636c8675de17"
+    ],
+    [
+      "t_array_pattern_default_recursive",
+      "observed",
+      true,
+      8,
+      0,
+      "1582dd9b635b276b1d5cb820cac2c8e696ec6f5f6f4fde8992504c664ea8a026"
+    ],
+    [
+      "t_array_pattern_unpacked",
+      "observed",
+      true,
+      9,
+      0,
+      "70731c51633285dc6a997038e218cd0bee7d51d678a6331d14be473ef7e70e85"
+    ],
+    [
+      "t_array_rev",
+      "observed",
+      true,
+      6,
+      0,
+      "9b0372ead76dd6ced1af495320540f7df800a65a90928b1b095605c63dbbcb90"
+    ],
+    [
+      "t_array_compare",
+      "observed",
+      true,
+      4,
+      0,
+      "baff63a3a6caece14970cf87063d659c1b7f378e5c8a1884d6ecf38f4bb33166"
+    ],
+    [
+      "t_array_query",
+      "observed",
+      true,
+      2,
+      0,
+      "3cc90951c5138654e503a3615e665a64816c29bdaf2b942dcfc0b8c218860705"
+    ],
+    [
+      "t_array_method",
+      "observed",
+      true,
+      36,
+      0,
+      "f3a35ed243bddf8fd3bcf4a90386ab1e1d5827bc552322fe78b1e63fe1bf51a8"
+    ]
+  ],
+  "identified": 195,
+  "notObserved": 0,
+  "generatedCoveragePercent": {
+    "line": 83.04,
+    "branch": 52
+  },
+  "before": "0dd8401073ba2bb58c0d62753c60140cffea20d2",
+  "readerCommit": "cf4912990880c98353085291007d54c42e230e61",
+  "dll": "1e42b3790b1137e0606002779732b3ef75013aa185a272677f4bcf6c396f00ba",
+  "separateCompileOnly": {
+    "run": "cs451compileonly",
+    "cases": [
+      [
+        "t_initarray_nonarray",
+        "30141b8fb6a07987473d52c2580a53718b4df685eb49425aa655c7fe6bf5d39c",
+        [
+          0,
+          0,
+          0
+        ],
+        12.532,
+        true
+      ],
+      [
+        "t_param_array9",
+        "6d45412fcb75529207ba8af21fef6af09de4f9bb8fa5953205c2105816de718d",
+        [
+          0,
+          0,
+          0
+        ],
+        13.147,
+        true
+      ]
+    ]
+  },
+  "earlierPacked": [
+    {
+      "build": 420,
+      "pin": 448,
+      "seconds": 1380.74,
+      "exit": 0,
+      "log": "5b7421a950543781edf2c87bed15042fc5f5201cb904185249895f9597e52d66"
+    },
+    {
+      "build": 421,
+      "pin": 450,
+      "seconds": 1346.95,
+      "exit": 0,
+      "log": "9ba1480d26640c6ba8e2b20d63dc50d3466d9d06f1ed26482a3631e3ec2a0647"
+    }
+  ]
+}

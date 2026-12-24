@@ -1,0 +1,173 @@
+{
+  "requirement": "VSIM-M10-QUAL-053",
+  "base": "fdd5ba5a92fd97a2bc1f53fcef30906118277273",
+  "frontend": "cda67ed6e42d0104ef399dab41353abb2257ebc8",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "two-state --verilator-compat --threads 1, clang++-19 -O3 -fvectorize -fslp-vectorize -pthread",
+  "sha256": {
+    "velosim_cc": "0f5a80f9634199ec088ed3c7bd3007c370afa5612a562aa232874f6a85c6d2da",
+    "upstream_host_cpp": "2f4f26bbcb1d3b5ec21abfbcc95914c6dceffdf67a39775ecc3c973b19da22a6",
+    "velosim_backend_py": "7de5100d70ec64adaf6631a0c7e40a72a0f1a87e9869548567d50c1d367c3d78"
+  },
+  "red": [
+    "child_delays rejected at children.sv:4:5 before hierarchical lowering",
+    "test_self_driven_binary missing --timing",
+    "binary model received artificial edge at tick 10",
+    "same-tick ready child returned status 0 before guard"
+  ],
+  "before_guard": {
+    "drivers": 172,
+    "raw": 37,
+    "simulated_ok": 35,
+    "failed": 135,
+    "seconds": 118,
+    "race": "t_mod_param_class_typedef7 emits finish before child's unconditional mismatch at tick 1"
+  },
+  "native": [
+    "compiler_codegen",
+    "compiler_child_delays"
+  ],
+  "related_before_guard": [
+    "compiler_binary",
+    "compiler_timescale",
+    "compiler_class_handle",
+    "compiler_nested_sequences",
+    "compiler_display_scope",
+    "compiler_countbits_four"
+  ],
+  "differential": "Icarus 12.0 -g2012 -s t. Data lines '2 7 13' and '4 8 14' matched before guard. Icarus also announced $finish at 4.",
+  "coverage": {
+    "format": "[covered lines,total lines,covered branches,total branches]",
+    "llvm19": {
+      "walk_scope": [
+        84,
+        84,
+        86,
+        118
+      ],
+      "gen_all": [
+        50,
+        53,
+        46,
+        52
+      ],
+      "gen_item": [
+        37,
+        41,
+        20,
+        24
+      ],
+      "lower_startup": [
+        28,
+        28,
+        8,
+        10
+      ],
+      "append": [
+        21,
+        21,
+        11,
+        12
+      ],
+      "startup_members": [
+        40,
+        41,
+        25,
+        28
+      ]
+    },
+    "backend": [
+      96,
+      104,
+      34,
+      38
+    ],
+    "host_per_case": [
+      [
+        30,
+        44,
+        11,
+        28
+      ],
+      [
+        27,
+        44,
+        11,
+        28
+      ],
+      [
+        31,
+        49,
+        12,
+        30
+      ],
+      [
+        24,
+        38,
+        9,
+        24
+      ],
+      [
+        25,
+        45,
+        9,
+        26
+      ],
+      [
+        32,
+        49,
+        15,
+        30
+      ],
+      [
+        27,
+        38,
+        11,
+        24
+      ],
+      [
+        24,
+        38,
+        7,
+        24
+      ],
+      [
+        31,
+        34,
+        11,
+        14
+      ],
+      [
+        31,
+        34,
+        11,
+        14
+      ]
+    ]
+  },
+  "qualified": 0,
+  "host": "Two real generated race fixtures followed by eight model traces, all passed. No merge across variants.",
+  "mutation": "Disabling peer guard returned 0 rather than 5. Injecting binary clock toggle changed tick 10 trace.",
+  "adapter": "8/8 contract tests including malformed evidence seed 2238",
+  "after_guard": {
+    "drivers": 172,
+    "raw": 36,
+    "simulated_ok": 34,
+    "compile_only": 2,
+    "failed": 136,
+    "generate_failure": 106,
+    "simulate_failure": 29,
+    "driver_failure": 1,
+    "seconds": 124,
+    "provisional_gains": [
+      "t_split_var_xref",
+      "t_math_cv_format",
+      "t_interface_gen14"
+    ],
+    "lost_vs_E": [],
+    "guard_rejected": [
+      "t_mod_param_class_typedef7"
+    ],
+    "unchanged_upstream": true
+  }
+}

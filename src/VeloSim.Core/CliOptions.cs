@@ -33,9 +33,9 @@ internal sealed class CliOptions
         ["regression"] = new("output-dir surelog normalizer"),
         ["suite"] = new("output-dir surelog normalizer include exclude shard-index shard-count"),
         ["inspect-report"] = new(""), ["replay"] = new("output-dir"),
-        ["differential"] = new("top output-dir surelog normalizer seed cycles threads build-jobs engines", Sources: true),
+        ["differential"] = new("top output-dir surelog normalizer seed cycles threads build-jobs engines frontend vfe", Sources: true),
         ["validate-ir"] = new(""), ["lower"] = new("output"),
-        ["compile"] = new("top output-dir surelog normalizer threads", Sources: true),
+        ["compile"] = new("top output-dir surelog normalizer threads frontend vfe", Sources: true),
         ["simulate"] = new("cycles threads", "release-reset"),
         ["benchmark"] = new("processes cycles width workers repeat warmup report")
     };

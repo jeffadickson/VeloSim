@@ -1,0 +1,185 @@
+{
+  "identicalIdsAndHashes": 2238,
+  "qualified": 0,
+  "beforeSimulated": 1026,
+  "afterSimulated": 1032,
+  "newSimulations": 6,
+  "lostSimulations": 0,
+  "phaseLimits": {
+    "generate": [
+      300
+    ],
+    "native": [
+      900
+    ],
+    "simulate": [
+      120
+    ]
+  },
+  "transitions": [
+    [
+      "driver-failure",
+      "driver-failure",
+      89
+    ],
+    [
+      "driver-ok-golden",
+      "driver-ok-golden",
+      36
+    ],
+    [
+      "driver-ok-negative",
+      "driver-ok-negative",
+      3
+    ],
+    [
+      "driver-ok-other",
+      "driver-ok-other",
+      987
+    ],
+    [
+      "expectation-or-driver-failure",
+      "expectation-or-driver-failure",
+      29
+    ],
+    [
+      "generate-failure",
+      "driver-ok-other",
+      6
+    ],
+    [
+      "generate-failure",
+      "generate-failure",
+      608
+    ],
+    [
+      "native-failure",
+      "native-failure",
+      10
+    ],
+    [
+      "no-simulation",
+      "no-simulation",
+      58
+    ],
+    [
+      "simulate-failure",
+      "simulate-failure",
+      205
+    ],
+    [
+      "skip",
+      "skip",
+      1
+    ],
+    [
+      "unsupported-failure",
+      "unsupported-failure",
+      206
+    ]
+  ],
+  "changes": [
+    {
+      "id": "t_randomize_inline_funclocal",
+      "before": "generate-failure",
+      "after": "driver-ok-other",
+      "framework": 1,
+      "simulated": 1
+    },
+    {
+      "id": "t_randomize_inside_cond",
+      "before": "generate-failure",
+      "after": "driver-ok-other",
+      "framework": 1,
+      "simulated": 1
+    },
+    {
+      "id": "t_randomize_std_inside_queue",
+      "before": "generate-failure",
+      "after": "driver-ok-other",
+      "framework": 1,
+      "simulated": 1
+    },
+    {
+      "id": "t_randomize_std_param_extends",
+      "before": "generate-failure",
+      "after": "driver-ok-other",
+      "framework": 1,
+      "simulated": 1
+    },
+    {
+      "id": "t_randomize_std_static",
+      "before": "generate-failure",
+      "after": "driver-ok-other",
+      "framework": 1,
+      "simulated": 1
+    },
+    {
+      "id": "t_std_randomize_queue",
+      "before": "generate-failure",
+      "after": "driver-ok-other",
+      "framework": 1,
+      "simulated": 1
+    }
+  ],
+  "baseline": {
+    "summary": {
+      "selected": 2238,
+      "qualified": 0,
+      "driver_ok": 1084,
+      "simulated": 1333,
+      "counts": {
+        "driver-failure": 89,
+        "driver-ok-golden": 36,
+        "driver-ok-negative": 3,
+        "driver-ok-other": 987,
+        "expectation-or-driver-failure": 29,
+        "generate-failure": 614,
+        "native-failure": 10,
+        "no-simulation": 58,
+        "simulate-failure": 205,
+        "skip": 1,
+        "unsupported-failure": 206
+      },
+      "hashes": {
+        "driver.py": "c97edacc50420ec67fb4ceebde7d3c52ba13db3cecb074088ad039a9be108a73",
+        "velosim_backend.py": "8c4e7970d2ecd890431d2b4b5f2fff1cfc84c35919d1fd8b05e9d6588d4bf8cb",
+        "upstream_host.cpp": "2f4f26bbcb1d3b5ec21abfbcc95914c6dceffdf67a39775ecc3c973b19da22a6",
+        "velosim_cc": "a65865fd734ea9cead247d4bb08c4bb5d733641f66c64cfab272ae78acfaae77",
+        "velosim_driver.py": "2061f4f44605a84802b72be714a4d70d7238bf459aba4b1660f846235cf10d4c",
+        "input.vc": "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00"
+      }
+    },
+    "ledger": "1ae742f0e4b3cdc64017e7538ce6a2cdeacebedf1cd6a69703eb6ddc48c7a1f6"
+  },
+  "current": {
+    "summary": {
+      "selected": 2238,
+      "qualified": 0,
+      "driver_ok": 1090,
+      "simulated": 1339,
+      "counts": {
+        "driver-failure": 89,
+        "driver-ok-golden": 36,
+        "driver-ok-negative": 3,
+        "driver-ok-other": 993,
+        "expectation-or-driver-failure": 29,
+        "generate-failure": 608,
+        "native-failure": 10,
+        "no-simulation": 58,
+        "simulate-failure": 205,
+        "skip": 1,
+        "unsupported-failure": 206
+      },
+      "hashes": {
+        "driver.py": "c97edacc50420ec67fb4ceebde7d3c52ba13db3cecb074088ad039a9be108a73",
+        "velosim_backend.py": "8c4e7970d2ecd890431d2b4b5f2fff1cfc84c35919d1fd8b05e9d6588d4bf8cb",
+        "upstream_host.cpp": "2f4f26bbcb1d3b5ec21abfbcc95914c6dceffdf67a39775ecc3c973b19da22a6",
+        "velosim_cc": "959de5b31d6fe89e4ac7f855c7fbb8fabc4a4260a9c15be524bb31abbbbe27ab",
+        "velosim_driver.py": "2061f4f44605a84802b72be714a4d70d7238bf459aba4b1660f846235cf10d4c",
+        "input.vc": "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00"
+      }
+    },
+    "ledger": "d51bbdbb5be86dc2cdb325d00cd379f9460c6ef97f597c3b9f1f34c4eb0078b0"
+  }
+}

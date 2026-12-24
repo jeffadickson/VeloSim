@@ -1,0 +1,366 @@
+{
+  "requirement": "VSIM-M10-QUAL-069",
+  "frontend_requirement": "VFE-M10-STATIC-025",
+  "parent": "28468ddcb003bc1999c4b76c32d87e8b59890835",
+  "frontend_parent": "2079bf3ad908e8980c1445a40b59c84bd4f389ac",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "build": "Ubuntu 24.04 x86_64 Clang 19.1.1 CMake Ninja Release -O3 -march=native, two-state",
+  "sha256": {
+    "cpp_codegen": "17a4e6a8cebb495bd549ca1d520534bb3b5860848f6d01dcf8ba92314c0101ac",
+    "elaborator": "4bd86de2ff652f5d3caf1ce25e2eb935490486854171703a4726e0ce0682e8f5",
+    "velosim_cc": "8f2e422d234f2c9ee5ad6a35d5ddf6fe9bc93648b8daca28eb5b4511af3b3f2b"
+  },
+  "before": {
+    "spec": [
+      1,
+      2,
+      3
+    ],
+    "chain": "unresolved assignment target",
+    "type": "generation failed",
+    "frontend": "specializations share a declaration"
+  },
+  "differential": {
+    "reference": "Verilator 5.020 --binary with explicit finish",
+    "numeric_match": {
+      "spec": [
+        1,
+        1,
+        2
+      ],
+      "chain": [
+        13,
+        22
+      ],
+      "type": [
+        12,
+        27,
+        45,
+        27
+      ]
+    }
+  },
+  "property": {
+    "seed": 6901,
+    "engine": "std::mt19937",
+    "observations": 4096,
+    "models": 2,
+    "banks": 2,
+    "errors": 0
+  },
+  "mutation": {
+    "change": "cs1_count -> cs0_count in generated bank header",
+    "exit": 1,
+    "step": 3,
+    "expected": 103154,
+    "actual": 105154
+  },
+  "negative": {
+    "instance_access": "located VFE_STATIC_TYPE, no header",
+    "inferred_argument_probes": {
+      "generation_success": [
+        4,
+        5
+      ],
+      "VFE_STATIC_TYPE": [
+        1,
+        2,
+        3,
+        7,
+        8,
+        9
+      ],
+      "parser_rejection": [
+        6
+      ]
+    }
+  },
+  "coverage": {
+    "scope": "LLVM 19 -O0, compiler_static_identity only, covered/total",
+    "cpp_codegen": {
+      "lines": [
+        2210,
+        7709
+      ],
+      "branches": [
+        1515,
+        8396
+      ]
+    },
+    "elaborator": {
+      "lines": [
+        1861,
+        12601
+      ],
+      "branches": [
+        1287,
+        9888
+      ]
+    }
+  },
+  "limitations": [
+    "No independent four-state claim, sanitizer run or parser fuzz campaign for this change",
+    "Primitive type and extern specialization unresolved",
+    "C# and Rust parity tracked in jeffadickson/velosim-frontend#20"
+  ],
+  "replay": "Bash fragments from workspace with r pointing to the isolated configured Linux build root. Run baseline probes before updating build sources. Scratch names assume a fresh directory. For the final mutation use the unique live/<run> from link69.",
+  "commands": {
+    "red69": [
+      "cd \"$r/count01\";test ! -e stat69;mkdir stat69;cd stat69",
+      "cat >chain.sv <<'SV'",
+      "class Box;",
+      " int value;",
+      " function new(int x); value=x; endfunction",
+      "endclass",
+      "class Base;",
+      " static Base owner;",
+      " static Box box;",
+      "endclass",
+      "class Derived extends Base;",
+      "endclass",
+      "module t;",
+      " Box b;",
+      " initial begin",
+      "   Base::box = new(13);",
+      "   b = Derived::owner.box;",
+      "   $display(\"%0d\", b.value);",
+      "   Derived::owner.box.value = 22;",
+      "   $display(\"%0d\", Base::box.value);",
+      " end",
+      "endmodule",
+      "SV",
+      "cat >spec.sv <<'SV'",
+      "class Bank #(int N=1);",
+      " static int count;",
+      " static function int inc(); return ++count; endfunction",
+      "endclass",
+      "module t;",
+      " initial begin",
+      "   $display(\"%0d\", Bank#(1)::inc());",
+      "   $display(\"%0d\", Bank#(2)::inc());",
+      "   $display(\"%0d\", Bank#(1)::inc());",
+      " end",
+      "endmodule",
+      "SV",
+      "for i in chain spec;do ../build/bin/velosim_cc --binary --top t --Mdir \"$i-old\" \"$i.sv\" >\"$i-old.log\" 2>&1 && timeout 5 \"$i-old/Vt\" || head -8 \"$i-old.log\";done"
+    ],
+    "redtype69": [
+      "cd \"$r/count01/stat69\"",
+      "cat >type.sv <<'SV'",
+      "package p;",
+      "  class A; endclass",
+      "  class B; endclass",
+      "  class Cell;",
+      "    int value;",
+      "    function new(int v); value = v; endfunction",
+      "  endclass",
+      "  class Root #(type Key=A);",
+      "    typedef Root#(Key) self_t;",
+      "    static self_t owner;",
+      "    static Cell item;",
+      "  endclass",
+      "  class Bank #(type Key=A, type Extra=B) extends Root#(Key);",
+      "    static function int get();",
+      "      Cell c;",
+      "      c = Bank#(Key, Extra)::owner.item;",
+      "      return c.value;",
+      "    endfunction",
+      "  endclass",
+      "endpackage",
+      "module t;",
+      " import p::*;",
+      " initial begin",
+      "   Root#(A)::item = new(12);",
+      "   Root#(B)::item = new(27);",
+      "   $display(\"%0d\", Bank#(A, B)::get());",
+      "   $display(\"%0d\", Bank#(B, A)::get());",
+      "   Bank#(A, A)::item = new(45);",
+      "   $display(\"%0d\", Bank#(A, B)::get());",
+      "   $display(\"%0d\", Bank#(B, A)::get());",
+      " end",
+      "endmodule",
+      "SV",
+      "../build/bin/velosim_cc --cc --top t --Mdir type-old type.sv || true;./cc --cc --top t --Mdir type-pre type.sv || true"
+    ],
+    "redfe69": [
+      "test -d velosim-frontend-development/cpp/tests;test -d \"$r/count01/stat69\";cp velosim-frontend-development/cpp/tests/test_main.cpp \"$r/count01/stat69/\";cd \"$r/count01/stat69\";clang++-19 -std=c++26 -O0 -march=native -DNDEBUG -DVFE_UHDM_FORK_CONTROLS=1 -DVFE_UHDM_FORK_JOIN_MODES=1 -I\"$r/cpp/include\" test_main.cpp ../build/vfe_cpp_build/libvfe_cpp.a -o red >build.log 2>&1 || { tail -7 build.log;exit 1; };./red >red.log 2>&1 || grep -A1 FAIL red.log"
+    ],
+    "build69b": [
+      "test -d velosim-frontend-development/cpp/src/uhdm;test -d velosim-frontend-development/cpp/tests;test -d \"$r/cpp/src/uhdm\";test -d \"$r/cpp/tests\";cp velosim-frontend-development/cpp/src/uhdm/elaborator.cpp \"$r/cpp/src/uhdm/\";cp velosim-frontend-development/cpp/tests/test_main.cpp \"$r/cpp/tests/\";cp velosim-frontend-development/cpp/CMakeLists.txt \"$r/cpp/\";test -d VeloSim-Development/native/compiler;test -d VeloSim-Development/tests/native;test -d \"$r/count01/src/native/compiler\";test -d \"$r/count01/src/tests/native\";cp VeloSim-Development/native/compiler/cpp_codegen.cpp \"$r/count01/src/native/compiler/\";cp VeloSim-Development/tests/native/static_identity.cmake \"$r/count01/src/tests/native/\";cp VeloSim-Development/CMakeLists.txt \"$r/count01/src/\";cd \"$r/count01\";cmake --build build -j 3 --target velosim_compiler_tests velosim_cc vfe_cpp_tests >stat69b-build.log 2>&1 || { tail -12 stat69b-build.log;exit 1; };build/bin/vfe_cpp_tests >stat69b-fe.log 2>&1 || { grep FAIL stat69b-fe.log; exit 1; };sha256sum build/bin/velosim_cc ../cpp/src/uhdm/elaborator.cpp src/native/compiler/cpp_codegen.cpp;tail -2 stat69b-fe.log"
+    ],
+    "test69b": [
+      "cd \"$r/count01\";ctest --test-dir build -j 3 -R '^compiler_' --timeout 300 --output-on-failure >stat69b-test.log 2>&1 || { tail -25 stat69b-test.log;exit 1; };tail -6 stat69b-test.log"
+    ],
+    "feprobe69": [
+      "test -d velosim-frontend-development/cpp/src/uhdm;test -d velosim-frontend-development/cpp/tests;test -d \"$r/count01/stat69\";cp velosim-frontend-development/cpp/src/uhdm/elaborator.cpp velosim-frontend-development/cpp/tests/test_main.cpp \"$r/count01/stat69/\";cd \"$r/count01/stat69\"",
+      "flags=\"-I$r/cpp/include -std=c++26 -DNDEBUG -O0 -march=native -DVFE_UHDM_FORK_CONTROLS=1 -DVFE_UHDM_FORK_JOIN_MODES=1\"",
+      "clang++-19 $flags -fprofile-instr-generate -fcoverage-mapping -c elaborator.cpp -o fe.o >fe.log 2>&1 || { head -16 fe.log;exit 1; }",
+      "clang++-19 $flags -fprofile-instr-generate test_main.cpp fe.o ../build/vfe_cpp_build/libvfe_cpp.a -o test >test-build.log 2>&1 || { head -12 test-build.log;exit 1; }",
+      "LLVM_PROFILE_FILE=fe.profraw ./test >test.log 2>&1 || { grep FAIL test.log|head;exit 1; };tail -2 test.log"
+    ],
+    "quick69test": [
+      "test -d VeloSim-Development/native/compiler;test -d \"$r/count01/stat69\";cp VeloSim-Development/native/compiler/cpp_codegen.cpp \"$r/count01/stat69/\";cd \"$r/count01/stat69\"",
+      "flags=\"-I$r/cpp/include -I../src/native/compiler -std=c++26 -DNDEBUG -O0 -march=native -DVFE_UHDM_FORK_CONTROLS=1 -DVFE_UHDM_FORK_JOIN_MODES=1 -DVFE_UHDM_METHOD_LOCAL_LIFETIME=1\"",
+      "clang++-19 $flags -fprofile-instr-generate -fcoverage-mapping -c cpp_codegen.cpp -o cg.o >cg.log 2>&1 || { head -10 cg.log;exit 1; }",
+      "clang++-19 -fprofile-instr-generate ../build/CMakeFiles/velosim_cc.dir/native/compiler/main.cpp.o cg.o ../build/libvelosim_compiler.a fe.o ../build/vfe_cpp_build/libvfe_cpp.a -o cc",
+      "test -d ../src/tests/native;LLVM_PROFILE_FILE=live-%p.profraw cmake -DCC_MODEL=\"$PWD/cc\" -DOUT=\"$PWD/live\" -P ../src/tests/native/static_identity.cmake"
+    ],
+    "link69": [
+      "cd \"$r/count01/stat69\";clang++-19 -fprofile-instr-generate ../build/CMakeFiles/velosim_cc.dir/native/compiler/main.cpp.o cg.o ../build/libvelosim_compiler.a fe.o ../build/vfe_cpp_build/libvfe_cpp.a -o cc",
+      "test -d ../src/tests/native;LLVM_PROFILE_FILE=final-%p.profraw cmake -DCC_MODEL=\"$PWD/cc\" -DOUT=\"$PWD/live\" -P ../src/tests/native/static_identity.cmake"
+    ],
+    "cov69b": [
+      "cd \"$r/count01/stat69\";llvm-profdata-19 merge -sparse final-*.profraw -o live.profdata",
+      "llvm-cov-19 report ./cc -instr-profile=live.profdata \"$PWD/cpp_codegen.cpp\" \"$PWD/elaborator.cpp\"|tail -4",
+      "llvm-cov-19 export ./cc -instr-profile=live.profdata \"$PWD/elaborator.cpp\" -format=lcov >fe.info",
+      "awk -F'[:,]' '$2>=5748 && $2<=5861{if($1==\"DA\"){l++;h+=($3>0)}if($1==\"BRDA\"){b++;c+=($5>0)}}END{print h,l,c,b}' fe.info"
+    ],
+    "verified69": [
+      "cd \"$r/count01/stat69\";for i in spec type chain;do",
+      "sed '/^ end$/i\\   $finish;' \"$i.sv\" >\"$i-done.sv\"",
+      "test \"$(grep -Fc '$finish' \"$i-done.sv\")\" = 1",
+      "timeout -k 3 120 verilator --binary --top-module t --Mdir \"done-$i\" --build-jobs 2 \"$i-done.sv\" >\"done-$i.log\" 2>&1 || { head -5 \"done-$i.log\";exit 1; }",
+      "timeout 5 \"done-$i/Vt\" >\"done-$i.out\"",
+      "timeout 60 ./cc --binary --top t --Mdir \"ours-$i\" \"$i-done.sv\" >\"ours-$i.log\" 2>&1",
+      "timeout 5 \"ours-$i/Vt\" >\"ours-$i.out\"",
+      "grep -E '^[0-9]+$' \"done-$i.out\" >\"$i-numeric\";cmp \"$i-numeric\" \"ours-$i.out\";echo \"$i\";cat \"$i-numeric\";done"
+    ],
+    "final69check": [
+      "cd \"$r/count01/stat69\";for i in spec type chain; do timeout 75 ./cc --binary --top t --Mdir \"final-$i\" \"$i-done.sv\" >\"final-$i.log\" 2>&1;timeout 5 \"final-$i/Vt\" >\"final-$i.out\";cmp \"$i-numeric\" \"final-$i.out\";cat \"final-$i.out\";done",
+      "cd \"$r/count01/stat69\";test ! -e mutantb;cp -r live/<run>/banks mutantb;cp live/<run>/banks.cpp mutantb/;cd mutantb",
+      "grep -q '_g_top->cs1_count' Vbanks.h",
+      "sed -i 's/_g_top->cs1_count/_g_top->cs0_count/g' Vbanks.h",
+      "timeout 90 clang++-19 -std=c++20 -pthread -O0 -I. banks.cpp -o mutantb >build.log 2>&1 || { tail -4 build.log;exit 1; }",
+      "rc=0;timeout 10 ./mutantb || rc=$?;echo \"mutantb=$rc\";test $rc = 1"
+    ],
+    "neg69b": [
+      "cd \"$r/count01/stat69\";test ! -e errorsb;mkdir errorsb;cd errorsb",
+      "for i in 'Bank#(.Other(2))' 'Bank#(1,2)' 'Bank#(unknown)' 'Bank#(2)' 'Bank#(.N(2))' 'Bank#(2+' 'Bank#(2147483648)' \"Bank#(8'd2)\" \"Bank#(32'd2)\";do",
+      "n=$((${n:-0}+1))",
+      "cat >case$n.sv <<SV",
+      "class Bank #(parameter N=1);",
+      "  static int x;",
+      "  static function int f(); return N; endfunction",
+      "endclass",
+      "module t;",
+      " initial begin",
+      "   $i::x = 7;",
+      "   \\$display(\"%0d %0d\", $i::x, $i::f());",
+      " end",
+      "endmodule",
+      "SV",
+      "rc=0;timeout 10 ../cc --cc --top t --Mdir \"m$n\" \"case$n.sv\" >\"case$n.log\" 2>&1 || rc=$?;echo \"$i $rc\";head -1 \"case$n.log\";done"
+    ],
+    "replay69b": [
+      "test -d VeloSim-Development/tools/M10Qualification;src=\"$PWD/VeloSim-Development/tools/M10Qualification\"",
+      "test -d \"$r/v5.050/test_regress\";test ! -e \"$r/stat69breplay\";cp -a \"$r/v5.050\" \"$r/stat69breplay\"",
+      "cd \"$r/stat69breplay/test_regress\"",
+      "cp \"$src\"/{velosim_backend.py,velosim_results.py,upstream_host.cpp} .",
+      "cp \"$r/count01/build/bin/velosim_cc\" .",
+      "export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" VERILATOR_BIN=/usr/bin/verilator_bin",
+      "ulimit -c 0",
+      "python3 velosim_backend.py;python3 -c 'import velosim_backend as b;b.require_gate_dependencies()'",
+      "cut -d, -f1 ../../python2238s/drivers.csv |grep -E '^t_(class|foreach_class$|timing_wait[12]$)'|sort -u >../ids",
+      "grep -q '^t_timing_wait1$' ../ids",
+      "mapfile -t drivers < <(sed 's|^|t/|;s|$|.py|' ../ids)",
+      "timeout -k 5 900 python3 -u velosim_driver.py --velosim -j 3 \"${drivers[@]}\" >../campaign.log 2>&1 || echo $? >../exit",
+      "tail -2 ../campaign.log",
+      "diff -qr --exclude=__pycache__ \"$r/v5.050/test_regress/t\" t",
+      "python3 - <<'PY'",
+      "import glob,json,velosim_results,collections",
+      "base={x['id']:x for x in map(json.loads,open('../../python2238s/drivers.jsonl'))}",
+      "rows=[json.load(open(f)) for f in glob.glob('obj_velosim/*/velosim.json')]",
+      "assert {x['id'] for x in rows}==set(open('../ids').read().split())",
+      "for x in rows:",
+      " b=base[x['id']];assert b['driver_sha256']==x['driver_sha256'];x['kind']=velosim_results.classify(x)",
+      " if b['kind']!=x['kind']:print(x['id'],b['kind'],x['kind'])",
+      "print(sum(base[x['id']]['kind'].startswith('driver-ok') for x in rows));print(collections.Counter(x['kind'] for x in rows))",
+      "PY"
+    ],
+    "string69": [
+      "cd \"$r/count01/stat69\";test ! -e string-probe;mkdir string-probe;cd string-probe",
+      "# A fresh directed case using an extern method, independent of upstream tests.",
+      "cat >long.sv <<'SV'",
+      "class Box #(type T=int unsigned);",
+      "  T data;",
+      "  extern static function Box#(T) create(T value);",
+      "endclass",
+      "function Box#(Box::T) Box::create(T value);",
+      "  Box#(T) b=new();",
+      "  b.data=value;",
+      "  return b;",
+      "endfunction",
+      "module t;",
+      " initial begin",
+      "   Box#(string) a;",
+      "   Box#(string) b;",
+      "   a=Box#(string)::create(\"Atail\");",
+      "   b=Box#(string)::create(\"Btail\");",
+      "   if (a.data==b.data) $fatal(1,\"aliased\");",
+      "   $display(\"distinct\");",
+      "   $finish;",
+      " end",
+      "endmodule",
+      "SV",
+      "for version in python2238s stat69breplay; do",
+      "cc=\"$r/$version/test_regress/velosim_cc\";test -x \"$cc\"",
+      "timeout 90 \"$cc\" --binary --top t --Mdir \"$version\" long.sv >\"$version.log\" 2>&1 && { timeout 5 \"./$version/Vt\" || echo \"status=$?\"; } || head -4 \"$version.log\";done",
+      "timeout 120 verilator --binary --top-module t --Mdir ref --build-jobs 1 long.sv >ref.log 2>&1 || { head -4 ref.log;exit 1; }",
+      "timeout 5 ./ref/Vt"
+    ],
+    "inline69": [
+      "cd \"$r/count01/stat69/string-probe\";test ! -f inline.sv",
+      "sed -e 's/extern static/static/' -e '4,5d' -e '/^endfunction/a endclass' long.sv >inline.sv",
+      "timeout 120 verilator --binary --top-module t --Mdir ref2 --build-jobs 1 inline.sv >ref2.log 2>&1 || { head -5 ref2.log;exit 1; };timeout 5 ./ref2/Vt"
+    ]
+  },
+  "frontend": "61720efd721a9cbbd4a8dbd4083cd178295ceb6f",
+  "extern_string": {
+    "S": "Atail == Btail after narrowing, exit 1",
+    "current": "VFE_STATIC_TYPE at long.sv:1",
+    "verilator_5_020": "extern typedef internal error, inline body prints distinct"
+  },
+  "tests": {
+    "frontend": [
+      127,
+      127
+    ],
+    "compiler": [
+      28,
+      28
+    ],
+    "compiler_seconds": 269.55
+  },
+  "focused": {
+    "eligible": 127,
+    "hash_matches": 127,
+    "raw_S": 75,
+    "raw": 80,
+    "failed": 47,
+    "qualified": 0,
+    "seconds": 295,
+    "counts": {
+      "other": 75,
+      "negative": 2,
+      "golden": 1,
+      "no_simulation": 2,
+      "generation": 25,
+      "simulation": 14,
+      "unsupported": 4,
+      "native": 3,
+      "expectation_or_driver": 1
+    },
+    "gains": [
+      "t_class_static",
+      "t_class_eq",
+      "t_class_const",
+      "t_class_uses_this",
+      "t_class_nested",
+      "t_class_param_extends3"
+    ],
+    "losses": [
+      "t_class_extern2"
+    ],
+    "changed_failure": "t_class_type_param_upcast_all now emits incomplete void variable"
+  }
+}

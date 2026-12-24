@@ -2,3 +2,7 @@
 *.cs text eol=lf
 *.csproj text eol=lf
 *.slnx text eol=lf
+
+# Preserve the exact bytes recorded in verification/m10/shrink.json.
+tools/M10Qualification/probes/shrink-*.sv text eol=lf
+verification/m10/reduced-*.sv text eol=lf

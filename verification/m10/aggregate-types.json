@@ -1,0 +1,477 @@
+{
+  "prior": "AN",
+  "cases": 77,
+  "compiler": "09bb7e60e50fbd178a176669ec545934fd870ed74b02c6612d750fffdbe31e0b",
+  "adapter": "8c4e7970d2ecd890431d2b4b5f2fff1cfc84c35919d1fd8b05e9d6588d4bf8cb",
+  "counts": {
+    "simulate-failure": 31,
+    "generate-failure": 30,
+    "no-simulation": 7,
+    "expectation-or-driver-failure": 2,
+    "driver-ok-other": 7
+  },
+  "byId": {
+    "t_array_in_struct": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_class_param_typedef": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_class_param_typedef2": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_class_param_typedef5": [
+      "4de08cc4637e6265f40772e0c5927aa1253920d23c5cb3388692fdc6761b756e",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_class_param_typedef8": [
+      "214d8e5b3952712e213fd38fcbcd8a553da8f915704054554acc940f207786e2",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_enum_const_methods": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_enum_huge_methods": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_enum_large_methods": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_enum_name3": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_enum_param_class2": [
+      "b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_enum_type_methods": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_enum_type_pins": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_gen_class": [
+      "ccb7fd69301c9350fca75120946782ac612e01b6e8d6b6600f914459340cffa3",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_gen_for": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_gen_genblk": [
+      "9f6441fb41eb3738d7ff516721f463fb22975d89fb7067d6e0995403598d34c6",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_gen_genblk_noinl": [
+      "ec43f07ee1dbb87f20d7a6a3f933f1fa1c10dfeffad41504b81da7c4ae7bda39",
+      "unsupported-failure",
+      "generate-failure",
+      0
+    ],
+    "t_gen_inc": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_gen_index": [
+      "30141b8fb6a07987473d52c2580a53718b4df685eb49425aa655c7fe6bf5d39c",
+      "no-simulation",
+      "no-simulation",
+      0
+    ],
+    "t_gen_intdot2": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_gen_self_return": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_gen_upscope": [
+      "a80a8469c3ffa547b265a6bc38ef153f20aa59817eddad2fbfb9b05459bb11fa",
+      "expectation-or-driver-failure",
+      "expectation-or-driver-failure",
+      1
+    ],
+    "t_param_array2": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_param_array3": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_param_array5": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_param_array7": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_param_array8": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_param_array9": [
+      "6d45412fcb75529207ba8af21fef6af09de4f9bb8fa5953205c2105816de718d",
+      "no-simulation",
+      "no-simulation",
+      0
+    ],
+    "t_param_avec": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_param_ceil": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_param_default_override": [
+      "aa3bbcfcaf5aa967e0268abe806afbb49e48c1475ed07be855e12d4879590ed0",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_param_first": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_param_func": [
+      "30141b8fb6a07987473d52c2580a53718b4df685eb49425aa655c7fe6bf5d39c",
+      "no-simulation",
+      "no-simulation",
+      0
+    ],
+    "t_param_func2": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_param_implicit_string": [
+      "b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_param_in_func": [
+      "00d5337f06d87e8dfe9521fa3206ef1ee8dc800a2317ba0e61640b5113dabd65",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_param_in_func_noinline": [
+      "883d204c936059cedf184afbe8bfbaf4f9a7a61a897594c35101c47c7ddfd8ac",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_param_mem_attr": [
+      "86485b07f1e77c9ae3bd0fba9f5b3e5155981414310132f2f86158b5554a9adc",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_param_mintypmax": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_param_order": [
+      "52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_param_passed_to_port": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_param_pattern2": [
+      "b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_param_pattern_init": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_param_resolve_args": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_param_type2": [
+      "c9bc1b4ba95742b8e5655af9b8801f1ddd7a344aefd2cc3e6a91e9e14751f484",
+      "no-simulation",
+      "no-simulation",
+      0
+    ],
+    "t_param_type3": [
+      "c9bc1b4ba95742b8e5655af9b8801f1ddd7a344aefd2cc3e6a91e9e14751f484",
+      "no-simulation",
+      "no-simulation",
+      0
+    ],
+    "t_param_type5": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_param_type6": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_param_type_bit": [
+      "30141b8fb6a07987473d52c2580a53718b4df685eb49425aa655c7fe6bf5d39c",
+      "no-simulation",
+      "no-simulation",
+      0
+    ],
+    "t_param_typedef2": [
+      "b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_param_value": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_param_wide_io": [
+      "c9bc1b4ba95742b8e5655af9b8801f1ddd7a344aefd2cc3e6a91e9e14751f484",
+      "no-simulation",
+      "no-simulation",
+      0
+    ],
+    "t_struct_assign": [
+      "a80a8469c3ffa547b265a6bc38ef153f20aa59817eddad2fbfb9b05459bb11fa",
+      "expectation-or-driver-failure",
+      "expectation-or-driver-failure",
+      1
+    ],
+    "t_struct_cons_cast": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_struct_init": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_struct_init_trace": [
+      "ef3961efe30bbdc941d1ebab93b32ff7597b7b50add08e147ec74dc60844cdd1",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_struct_initial_assign": [
+      "51fcdc2fa7a914ae4addf03199c30efcc69bc506e9dfeb4a2978a8b4bc2e46b4",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_struct_initial_assign_public": [
+      "ddd10fed3e59b3a5380cb0b5b2891b35c7f904c538210fda9c53023c094b25a6",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_struct_nest_uarray": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_struct_packed_value_list": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_struct_pat": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_struct_pat_width": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_struct_unpacked": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_struct_unpacked_init": [
+      "52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_struct_unpacked_init_param": [
+      "52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_type_array": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_type_compare": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_type_param": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_type_param_collision": [
+      "bb6597b2d93c60b6389928bac6c86d614ffc23b8d96893c8125af9b2fc442ad5",
+      "simulate-failure",
+      "simulate-failure",
+      1
+    ],
+    "t_typedef_array": [
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "simulate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_typedef_fwd_nested": [
+      "6d6032a1e843b40e0d29bffa1e9f42deb5605477b5c7e6f9182dbd58f80b65b4",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_typedef_iface_typedef": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_typedef_iface_typedef2": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_typedef_iface_typedef3": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "generate-failure",
+      "generate-failure",
+      0
+    ],
+    "t_typedef_iface_typedef4": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_typedef_iface_typedef5": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_typedef_iface_typedef6": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_typedef_iface_typedef7": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ]
+  }
+}

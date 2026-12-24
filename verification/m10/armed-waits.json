@@ -1,0 +1,270 @@
+{
+  "requirements": [
+    "VSIM-M10-QUAL-091",
+    "VFE-M10-EVENT-038"
+  ],
+  "frontend": "1f7a253f12783b83d9202806eae3c6ff3d39b766",
+  "beforeFrontend": "236df26feea065c51a9cbcf58821a9decca64307",
+  "base": "14cb954258d06cbdde98e40b77da39c117ebd35b",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "adapter": "78eda4eaf3211b8d2e036f8659e3d35d4494c44a",
+  "environment": "Ubuntu 24.04 WSL, clang 19.1.1 -O3 -DNDEBUG -std=c++26 -march=native, two-state compatibility",
+  "compilerSha256": "921080f180d5926456ee895e6150561cb4a11619225d7a9501c546b87e67d52d",
+  "cpp_codegenSha256": "4a2f3ba3879b1d7da38759eefc8b9f2c456fe572fef4ce88bc68ef559960334d",
+  "elaboratorSha256": "0145e894f1e268628230179902eaf1ec1961a22f6072c8e97847e3bc45ffe26d",
+  "before": "unsupported statement event_control; lost.sv generated a binary exiting 0 despite a nonblocking event with a waiting stop",
+  "after": "observed 1 7 in directed and combined case matching Verilator 5.050; lost.sv rejected with VFE_UNSUPPORTED_EVENT_TRIGGER at 1:58. No claim of named event functionality.",
+  "negatives": "7/7 rejected without headers including malformed sensitivity, dynamic and true fork loop conditions, timed task, post-wait delay, distinct edge signals and zero delay prefix.",
+  "frontendTests": 142,
+  "coverage": {
+    "tool": "LLVM 19 -O0",
+    "cpp_codegen_cpp": {
+      "scope": "initial_edges.cmake",
+      "lines": [
+        2247,
+        8377
+      ],
+      "branches": [
+        1584,
+        9106
+      ],
+      "split_initial_waits_excluding_lambda": {
+        "lines": [
+          75,
+          76
+        ],
+        "branches": [
+          54,
+          80
+        ]
+      }
+    },
+    "elaborator_cpp": {
+      "scope": "142 frontend tests",
+      "lines": [
+        9653,
+        13151
+      ],
+      "branches": [
+        5560,
+        10350
+      ]
+    }
+  },
+  "mutations": [
+    "Deleted trigger diagnostic cases: only named_event_trigger_diagnostic failed",
+    "Replaced first wait baseline with zero: stop line 21",
+    "Deleted detached mark call: stop line 15"
+  ],
+  "properties": "Existing initial_edges host mt19937 seed 2238, 32 trials x 256 samples with repeated eval. Additional 16 rising and 16 falling handoffs within one tick, identical result on Icarus 12.0 and VeloSim.",
+  "focused": {
+    "idsAndHashes": 148,
+    "sourceDiff": false,
+    "seconds": 120,
+    "baselineFramework": 27,
+    "framework": 30,
+    "simulatedSuccess": 30,
+    "noSimulation": 0,
+    "generateFailure": 95,
+    "simulateFailure": 10,
+    "unsupported": 12,
+    "nativeFailure": 1,
+    "losses": [],
+    "gainsWithMutationResults": {
+      "t_fork_cfunc_finish": "deleted task call, host NO_FINISH exit 3",
+      "t_fork_join_none_stmt": "deleted child write, stop line 32",
+      "t_scheduling_different_edges": "deleted response body, stop line 26"
+    },
+    "phaseChange": "t_wait_order driver-failure to generate-failure",
+    "namedTriggerRejections": [
+      "t_array_event",
+      "t_assert_pre",
+      "t_assigndly_dynamic",
+      "t_class_trigger_null",
+      "t_disable_task_by_name",
+      "t_event",
+      "t_event_array_fire",
+      "t_event_class_fire",
+      "t_event_control_double_excessive",
+      "t_event_control_double_lost",
+      "t_event_copy",
+      "t_event_dynamic_wait",
+      "t_force_assign_comb",
+      "t_fork_join_none_any_nested",
+      "t_fork_join_none_class_cap",
+      "t_fork_join_none_virtual",
+      "t_fork_join_none_wait_ev",
+      "t_fork_join_none_waiters",
+      "t_process_propagation",
+      "t_property_sexpr_cov",
+      "t_timing_fork_join",
+      "t_timing_fork_join_forkproc",
+      "t_timing_intra_assign",
+      "t_timing_intra_assign_nolocalize",
+      "t_timing_localevent",
+      "t_timing_off",
+      "t_timing_pong",
+      "t_timing_reentry",
+      "t_timing_strobe",
+      "t_var_in_fork",
+      "t_virtual_interface_method_sched",
+      "t_wait_order"
+    ]
+  },
+  "limits": "No automatic gate credit. No four-state, Windows, general coroutines, dynamic event storage, cancellation or C#/Rust parity. Frontend issue #18 comment 7699335196. No general parser fuzz campaign.",
+  "replay": "Separate Bash blocks from workspace with set -eu, r=/tmp/m10dev1212. Stage AE clean outputs. Run before97, lost97, events97 against AE first. Switch sources and build frontend, then release and instrumented tests. Run diag97, ping97 and mut97 after cov97. Run drop97 after replay97.",
+  "commands": {
+    "before97": [
+      "test -d \"$r/count01\";cd \"$r/count01\";test ! -e waits97;mkdir waits97;cd waits97;cat > waits.sv <<'SV'",
+      "module t;",
+      "  bit line;",
+      "  int readbacks, ack;",
+      "  initial #1 begin",
+      "    line=1;",
+      "    @(line);",
+      "    if (line || ack!=7) $stop;",
+      "    readbacks++;",
+      "  end",
+      "  initial @(posedge line) begin",
+      "    line=0;",
+      "    ack=7;",
+      "    @(edge line);",
+      "    $stop;",
+      "  end",
+      "  initial begin",
+      "    #4;",
+      "    if (readbacks!=1 || ack!=7) $stop;",
+      "    $display(\"observed %0d %0d\",readbacks,ack);",
+      "    $finish;",
+      "  end",
+      "endmodule",
+      "SV",
+      "rc=0;timeout 10 ../build/bin/velosim_cc --cc --timing --verilator-compat --top t --Mdir before waits.sv || rc=$?;echo \"rc=$rc\""
+    ],
+    "lost97": [
+      "test -d \"$r/count01/waits97\";cd \"$r/count01/waits97\";echo 'module t; event done; initial @done $stop; initial begin ->> done; end endmodule' >lost.sv",
+      "../build/bin/velosim_cc --cc --timing --top t --verilator-compat --Mdir pre_lost lost.sv",
+      "timeout 90 ../build/bin/velosim_cc --binary --timing --top t --verilator-compat --Mdir lost lost.sv;timeout 5 lost/Vt;echo \"status=$?\""
+    ],
+    "events97": [
+      "test -d \"$r/count01/waits97\";cd \"$r/count01/waits97\";for i in immediate nba;do op='->';if [[ $i = nba ]];then op='->>';fi",
+      "echo \"module t; event done; initial begin $op done; \\$display(\\\"unobserved\\\"); \\$finish; end endmodule\" >\"$i.sv\"",
+      "rc=0;timeout 10 ../build/bin/velosim_cc --cc --timing --top t --verilator-compat --Mdir \"pre_$i\" \"$i.sv\" || rc=$?;echo \"$i rc=$rc\";test ! -f \"pre_$i/Vt.h\" || grep -nE 'done|unobserved' \"pre_$i/Vt.h\"|cut -c1-140;done"
+    ],
+    "pin97": [
+      "test -d \"$r/count01/waits97\";cd \"$r/count01/waits97\";test -d \"$r/ref5050\";export VERILATOR_ROOT=\"$r/ref5050\";unset VERILATOR_BIN;export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\";timeout 180 \"$VERILATOR_ROOT/bin/verilator\" --binary --timing --assert --top-module t --Mdir pinned --build-jobs 2 waits.sv >pin.log 2>&1 || { head -12 pin.log|cut -c1-160;exit 1; };ulimit -c 0;timeout 40 pinned/Vt >pin.out 2>&1 || { tail -8 pin.out;exit 1; };tail -5 pin.out"
+    ],
+    "fe97": [
+      "test -d \"$r/count01\";test -d \"$r/count01/waits97\";test -d velosim-frontend-development/cpp/tests;test -d \"$r/cpp/src/uhdm\";test -d \"$r/cpp/tests\";cp velosim-frontend-development/cpp/src/uhdm/elaborator.cpp \"$r/cpp/src/uhdm/\";cp velosim-frontend-development/cpp/tests/test_main.cpp \"$r/cpp/tests/\";cd \"$r/count01\";cmake --build build -j 2 --target vfe_cpp_tests >waits97/fe.log 2>&1 || { grep 'error:' waits97/fe.log|head;exit 1; };timeout 180 build/bin/vfe_cpp_tests >waits97/fet.log 2>&1 || { grep -i 'fail' waits97/fet.log|tail;exit 1; };tail -3 waits97/fet.log"
+    ],
+    "fecov97": [
+      "cd \"$r/count01/waits97\";test -d \"$r/cpp/src/uhdm\";cp \"$r/cpp/src/uhdm/elaborator.cpp\" .;clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -I\"$r/cpp/include\" -fprofile-instr-generate -fcoverage-mapping -c elaborator.cpp -o fe.o >covfe.log 2>&1 || { head -5 covfe.log;exit 1; };obj=../build/vfe_cpp_build/CMakeFiles/vfe_cpp_tests.dir/tests/test_main.cpp.o;test -f \"$obj\";clang++-19 -fprofile-instr-generate \"$obj\" fe.o ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o ftest;LLVM_PROFILE_FILE=fe.profraw timeout 180 ./ftest >feout 2>&1;tail -2 feout;llvm-profdata-19 merge -sparse fe.profraw -o fe.profdata;llvm-cov-19 report ./ftest -instr-profile=fe.profdata \"$PWD/elaborator.cpp\"|tail -5"
+    ],
+    "fmut97": [
+      "test -d \"$r/count01/waits97\";cd \"$r/count01/waits97\";test ! -e mutant.cpp",
+      "sed '/case SyntaxKind::BlockingEventTriggerStatement:/,/^            }$/d' elaborator.cpp >mutant.cpp",
+      "if cmp -s mutant.cpp elaborator.cpp;then exit 1;fi",
+      "clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -I\"$r/cpp/include\" -c mutant.cpp -o mutant.o >mutbuild.log 2>&1",
+      "clang++-19 ../build/vfe_cpp_build/CMakeFiles/vfe_cpp_tests.dir/tests/test_main.cpp.o mutant.o ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o mutant",
+      "rc=0;timeout 90 ./mutant >mutant.log 2>&1 || rc=$?;echo \"$rc\";test \"$rc\" != 0;grep -E 'FAIL|Summary:' mutant.log|head"
+    ],
+    "build97": [
+      "test -d \"$r/count01/src/tests/native\";test -d VeloSim-Development/tests/native;cp VeloSim-Development/tests/native/{initial_edges.cmake,armed_waits.sv} \"$r/count01/src/tests/native/\";test -d \"$r/count01/src/native/compiler\";test -d VeloSim-Development/native/compiler;cp VeloSim-Development/native/compiler/cpp_codegen.cpp \"$r/count01/src/native/compiler/\";cd \"$r/count01\";cmp build/bin/velosim_cc \"$r/python2238ae/test_regress/velosim_cc\";cmake --build build -j 3 --target velosim_compiler_tests velosim_cc >waits97-build.log 2>&1;sha256sum build/bin/velosim_cc src/tests/native/initial_edges.cmake;ctest --test-dir build -j 3 -R '^compiler_' --timeout 300 --output-on-failure >waits97-test.log 2>&1 || { grep -A8 Failed waits97-test.log|head -16;exit 1; };tail -5 waits97-test.log"
+    ],
+    "cov97": [
+      "test -d VeloSim-Development/native/compiler;test -d \"$r/count01/waits97\";cp VeloSim-Development/native/compiler/cpp_codegen.cpp \"$r/count01/waits97/\";cd \"$r/count01/waits97\";test -d ../src/native/compiler;test -d \"$r/cpp/include\"",
+      "clang++-19 -std=c++26 -O0 -DNDEBUG -march=native -DVFE_UHDM_FORK_CONTROLS=1 -DVFE_UHDM_FORK_JOIN_MODES=1 -DVFE_UHDM_METHOD_LOCAL_LIFETIME=1 -I../src/native/compiler -I\"$r/cpp/include\" -fprofile-instr-generate -fcoverage-mapping -c cpp_codegen.cpp -o cg.o >cg.log 2>&1 || { head -10 cg.log;exit 1; }",
+      "clang++-19 -fprofile-instr-generate ../build/CMakeFiles/velosim_cc.dir/native/compiler/main.cpp.o cg.o ../build/libvelosim_compiler.a ../build/vfe_cpp_build/libvfe_cpp.a -pthread -o cc;test -d \"$r/count01/waits97\";cd \"$r/count01/waits97\";export LLVM_PROFILE_FILE=final-%p.profraw;test -d ../src/tests/native",
+      "cmake -DCC_MODEL=\"$PWD/cc\" -DOUT=\"$PWD\" -P ../src/tests/native/initial_edges.cmake >cov.log 2>&1 || { tail -8 cov.log;exit 1; }",
+      "llvm-profdata-19 merge -sparse final-*.profraw -o cg.profdata;llvm-cov-19 report ./cc -instr-profile=cg.profdata \"$PWD/cpp_codegen.cpp\"|tail -1;llvm-cov-19 report ./cc -instr-profile=cg.profdata -show-functions \"$PWD/cpp_codegen.cpp\"|grep -E 'split_initial_waits|arm_wait' |awk '{print $(NF-8),$(NF-7),$(NF-6),$(NF-5),$(NF-4),$(NF-3),$(NF-2),$(NF-1),$NF}'|head -3;sha256sum cpp_codegen.cpp ../../cpp/src/uhdm/elaborator.cpp"
+    ],
+    "pinfinal97": [
+      "test -d \"$r/count01/waits97\";cd \"$r/count01/waits97\";test -d \"$r/ref5050\";export VERILATOR_ROOT=\"$r/ref5050\";unset VERILATOR_BIN;export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\";timeout 180 \"$VERILATOR_ROOT/bin/verilator\" --binary --timing --assert --top-module t --Mdir reference --build-jobs 2 ../src/tests/native/armed_waits.sv >ref.log 2>&1 || { head -12 ref.log|cut -c1-160;exit 1; };ulimit -c 0;timeout 40 reference/Vt >ref.out 2>&1 || { tail -8 ref.out;exit 1; };tail -5 ref.out"
+    ],
+    "diag97": [
+      "test -d \"$r/count01/waits97\";cd \"$r/count01/waits97\";export LLVM_PROFILE_FILE=diag-%p.profraw",
+      "for i in lost immediate nba t_array_event t_event_control_double_lost;do f=\"$i.sv\";if [[ $i = t_* ]];then f=\"$r/v5.050/test_regress/t/$i.v\";fi;rc=0;timeout 10 ./cc --cc --timing --verilator-compat --prefix Vt --Mdir \"diag_$i\" \"$f\" >\"$i.log\" 2>&1 || rc=$?;echo \"$i rc=$rc\";head -2 \"$i.log\"|cut -c1-165;test \"$rc\" = 1;grep -q 'VFE_UNSUPPORTED_EVENT_TRIGGER' \"$i.log\";test ! -e \"diag_$i/Vt.h\";done"
+    ],
+    "ping97": [
+      "test -d \"$r/count01/waits97\";cd \"$r/count01/waits97\";test ! -e ping.sv",
+      "{",
+      "echo 'module t; bit line; int rises, falls; initial begin #1;'",
+      "for i in {1..16};do echo 'line=1; @(negedge line); falls++;';done",
+      "echo 'end initial begin'",
+      "for i in {1..16};do echo '@(posedge line); rises++; line=0;';done",
+      "echo 'end initial begin #2; if (rises!=16 || falls!=16 || line) $stop; $display(\"ping %0d %0d\",rises,falls); $finish; end endmodule'",
+      "} >ping.sv",
+      "export LLVM_PROFILE_FILE=ping-%p.profraw;timeout 90 ./cc --binary --timing --verilator-compat --top t --Mdir ping ping.sv;timeout 5 ping/Vt;iverilog -g2012 -s t -o ivping ping.sv;timeout 5 vvp -N ivping"
+    ],
+    "mut97": [
+      "test -d \"$r/count01/waits97\";cd \"$r/count01/waits97\";src=$(dirname \"$(find . -path '*/armed/Vt.h' -print -quit)\");test -f \"$src/Vt__main.cpp\"",
+      "for variant in rearm task;do",
+      "test ! -e \"$variant\";mkdir \"$variant\";cp \"$src/Vt__main.cpp\" \"$variant/\"",
+      "if [[ $variant = rearm ]];then sed 's/_wait_last0 = (static_cast<uint64_t>(s0_line) .*;/_wait_last0 = 0;/' \"$src/Vt.h\" >\"$variant/Vt.h\"",
+      "else sed '/^        fn[0-9]*_mark();/d' \"$src/Vt.h\" >\"$variant/Vt.h\";fi",
+      "if cmp -s \"$src/Vt.h\" \"$variant/Vt.h\";then exit 1;fi",
+      "clang++-19 -std=c++20 -O0 -pthread -I\"$variant\" -I\"$src\" \"$variant/Vt__main.cpp\" -o \"$variant/changed\"",
+      "rc=0;timeout 5 \"$variant/changed\" >\"$variant/log\" 2>&1 || rc=$?;head -1 \"$variant/log\";echo \"$variant rc=$rc\";test \"$rc\" = 1;done"
+    ],
+    "neg97": [
+      "test -d \"$r/count01/waits97\";cd \"$r/count01/waits97\";test ! -e rejects;mkdir rejects;cd rejects",
+      "cases=('initial #0 @(a);' 'initial #1 @(posedge a or negedge b);' 'initial begin @(posedge a); #1 b=1; end' 'initial fork do b=1; while(1); join' 'initial fork do b=1; while(a); join' 'task pause_task; #1 a=1; endtask initial fork pause_task(); join' 'initial begin @(posedge ); end')",
+      "i=0;for code in \"${cases[@]}\";do i=$((i+1));echo \"module t; bit a,b; $code endmodule\" >\"bad$i.sv\";rc=0;timeout 5 ../../build/bin/velosim_cc --cc --timing --verilator-compat --top t --Mdir \"b$i\" \"bad$i.sv\" >\"bad$i.log\" 2>&1 || rc=$?;echo \"$i rc=$rc $(head -1 bad$i.log)\"|cut -c1-155;test \"$rc\" = 1;test ! -e \"b$i/Vt.h\";done"
+    ],
+    "replay97": [
+      "test -d VeloSim-Development/tools/M10Qualification;src=\"$PWD/VeloSim-Development/tools/M10Qualification\"",
+      "test -d \"$r/v5.050/test_regress\";test ! -e \"$r/waits97replay\";cp -a \"$r/v5.050\" \"$r/waits97replay\"",
+      "cd \"$r/waits97replay/test_regress\"",
+      "cp \"$src\"/{velosim_backend.py,velosim_results.py,upstream_host.cpp} .",
+      "cp \"$r/count01/build/bin/velosim_cc\" .",
+      "export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" VERILATOR_BIN=/usr/bin/verilator_bin",
+      "ulimit -c 0",
+      "python3 velosim_backend.py;python3 -c 'import velosim_backend as b;b.require_gate_dependencies()'",
+      "cut -d, -f1 ../../python2238ae/drivers.csv |sort -u >../all",
+      "{ grep -E '^t_(scheduling|math_cv|initial|timing|fork|disable_fork|event_|nba|array_event|interface_array3|func_ref_arg_default|static_task_args|struct_array_assignment_delayed|paramgraph_paramtype_default)' ../all;grep -lE -- '^[[:space:]]*->>?' t/t_*.v |sed 's|^t/||;s|\\.v$||'; } |sort -u|comm -12 ../all - >../ids",
+      "grep -q '^t_scheduling_initial_event$' ../ids",
+      "mapfile -t drivers < <(sed 's|^|t/|;s|$|.py|' ../ids)",
+      "timeout -k 5 900 python3 -u velosim_driver.py --velosim -j 3 \"${drivers[@]}\" >../campaign.log 2>&1 || echo $? >../exit",
+      "tail -2 ../campaign.log",
+      "diff -qr --exclude=__pycache__ \"$r/v5.050/test_regress/t\" t",
+      "python3 - <<'PY'",
+      "import glob,json,velosim_results,collections",
+      "base={x['id']:x for x in map(json.loads,open('../../python2238ae/drivers.jsonl'))}",
+      "rows=[json.load(open(f)) for f in glob.glob('obj_velosim/*/velosim.json')]",
+      "assert {x['id'] for x in rows}==set(open('../ids').read().split())",
+      "for x in rows:",
+      " b=base[x['id']];assert b['driver_sha256']==x['driver_sha256'];x['kind']=velosim_results.classify(x)",
+      " if b['kind']!=x['kind']:print(x['id'],b['kind'],x['kind'])",
+      "print(sum(base[x['id']]['kind'].startswith('driver-ok') for x in rows));print(collections.Counter(x['kind'] for x in rows))",
+      "PY"
+    ],
+    "drop97": [
+      "test -d \"$r/waits97replay/test_regress\";cd \"$r/waits97replay/test_regress\";export PATH=\"$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\"",
+      "export out=\"$r/count01/waits97/drop\";test ! -e \"$out\";mkdir \"$out\"",
+      "jq -r 'select(.driver_ok==true)|.id' obj_velosim/t_{fork_join_none_stmt,fork_cfunc_finish,scheduling_different_edges}/velosim.json |xargs -n1 -P2 bash -c '",
+      "set -eu",
+      "id=$1;src=\"obj_velosim/$id/build0\";test -d \"$src\";dst=\"$out/$id\";mkdir \"$dst\"",
+      "case \"$id\" in",
+      "t_fork_join_none_stmt) sed \"/^      s1_proc1 = static_cast<uint8_t>(0x1ULL);/d\" \"$src/Vt.h\" >\"$dst/Vt.h\";;",
+      "t_fork_cfunc_finish) sed \"/^        fn0_cfunc_finish();/d\" \"$src/Vt.h\" >\"$dst/Vt.h\";;",
+      "t_scheduling_different_edges) sed \"/^  void seq1() {/a\\\\      return;\" \"$src/Vt.h\" >\"$dst/Vt.h\";;",
+      "esac",
+      "if cmp -s \"$src/Vt.h\" \"$dst/Vt.h\";then exit 1;fi",
+      "mapfile -t flags < <(jq -r \".events[1].argv[9:13][]\" \"obj_velosim/$id/velosim.json\")",
+      "test \"${#flags[@]}\" = 4",
+      "timeout -k 3 90 env TMPDIR=\"$dst\" clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread -I\"$dst\" -I\"$src\" \"${flags[@]}\" upstream_host.cpp -o \"$dst/Vt\" >\"$dst/build.log\" 2>&1",
+      "rc=0;timeout 10 \"$dst/Vt\" >\"$dst/log\" 2>&1 || rc=$?",
+      "if test \"$rc\" = 1 && grep -Fq \"Verilog \\$stop\" \"$dst/log\";then echo \"$id killed\";elif test \"$rc\" = 0;then echo \"$id exit0\";else echo \"$id status $rc\";fi",
+      "' _ >\"$out/results\"",
+      "sort \"$out/results\""
+    ],
+    "release_lost": [
+      "test -d \"$r/count01/waits97\";cd \"$r/count01/waits97\";rc=0;timeout 10 ../build/bin/velosim_cc --cc --timing --top t --verilator-compat --Mdir release_lost lost.sv || rc=$?;test \"$rc\" = 1;test ! -e release_lost/Vt.h"
+    ]
+  },
+  "compilerTests": {
+    "passed": 36,
+    "failed": 0,
+    "seconds": 226.76
+  }
+}

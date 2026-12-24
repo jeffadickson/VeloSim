@@ -1,0 +1,63 @@
+{
+  "requirement": "VSIM-M10-CS-SNAPSHOT-001",
+  "backend": "csharp",
+  "mode": "single-thread two-state",
+  "frontend": "72a2eff19523db27a6e2d3b0cdcffc3f1c24d4af",
+  "velosim": "14d6074aae73f74a3d722d17d144cbd1848a84d6",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "eligible": 2238,
+  "run": "cs2238a343",
+  "startedUtc": "2026-12-16T16:24:47Z",
+  "scope": "Startup manifest and preflight only. No full campaign verdict in this record.",
+  "gateCredit": false,
+  "hashes": {
+    "csharp/cli/RailwayForge.dll": "7eb0e90cb3b04bfdc9465f04eaf6fa1032e0e635538296bae9b6ca065bc1d3d2",
+    "csharp/cli/Vfe.dll": "9536739526896c9717d83156a13e57e087a436cf736382e6166a39fb6ea4094b",
+    "csharp/cli/vfe-cs.deps.json": "4f826fc9e016a0a1495c65341cb5572d31a89b02f046c33b72a731469ee8e632",
+    "csharp/cli/vfe-cs.dll": "4f6167131f0bb7ea279cd4ce45d5585e6350d29e6cc784e146b73002a5fc84d3",
+    "csharp/cli/vfe-cs.runtimeconfig.json": "7baaa10dc21f2a7cf009e76de09f1a2f706cdfb2139af15629791d7d2cb7fd4f",
+    "csharp/reader": "aed5aa548da63f948c53598566865a60d22c798a6f90872ee610f843b6c830af",
+    "csharp/runtime/velosim_lv.hpp": "42117cadf15b3d1028279f32888422de59a44561acae7a823ffd464b7d3bba00",
+    "csharp/runtime/velosim_verilated.hpp": "7a73b7b13fa2139e87e70312dc2e750ef0da129f32ddb973117dd8cdff1145fc",
+    "csharp/runtime/velosim_vpi_decls.h": "cc92a4de65a0588098d3fd8b513109e66d03e7a00800d3d3a2af8a1e283cb3f6",
+    "driver.py": "c97edacc50420ec67fb4ceebde7d3c52ba13db3cecb074088ad039a9be108a73",
+    "input.vc": "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00",
+    "upstream_host.cpp": "7b689250e6fef705f290fcce9e0a7731b509c26f51172295554fbc5539863152",
+    "velosim_backend.py": "5d8637147306b8fef5f54ebf58c2104a860c58e8856944f532538d823524793b",
+    "velosim_driver.py": "2061f4f44605a84802b72be714a4d70d7238bf459aba4b1660f846235cf10d4c"
+  },
+  "contracts": {
+    "passed": 37,
+    "failed": 0,
+    "coverageVersion": "7.18.0",
+    "coverageColumns": [
+      "coveredLines",
+      "lines",
+      "coveredBranches",
+      "branches"
+    ],
+    "velosim_results": [
+      74,
+      90,
+      40,
+      48
+    ],
+    "velosim_compare": [
+      49,
+      64,
+      24,
+      32
+    ],
+    "malformedSeed": 2238,
+    "mutation": "Omitting velosim_vpi_decls.h was detected"
+  },
+  "preflight": {
+    "run": "cs2238pre343",
+    "seconds": 9,
+    "passed": 3,
+    "simulated": 2,
+    "negativeCompile": 1,
+    "partialReconciliationStatus": 1,
+    "missingRows": 2235
+  }
+}

@@ -1,0 +1,155 @@
+{
+  "prior": "AN",
+  "cases": 24,
+  "compiler": "ab5ddcc29253049bdd61d3b64ededca7546a05e43d43b31a0235cf15f8407efb",
+  "adapter": "8c4e7970d2ecd890431d2b4b5f2fff1cfc84c35919d1fd8b05e9d6588d4bf8cb",
+  "counts": {
+    "driver-ok-other": 24
+  },
+  "byId": {
+    "t_lparam_assign_iface_array_typedef": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_lparam_assign_iface_array_typedef2": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_lparam_assign_iface_const": [
+      "214d8e5b3952712e213fd38fcbcd8a553da8f915704054554acc940f207786e2",
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_lparam_assign_iface_typedef": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_lparam_assign_iface_typedef2": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_lparam_assign_iface_typedef3": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_lparam_assign_iface_typedef4": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_lparam_assign_iface_typedef_nested": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_lparam_assign_iface_typedef_nested2": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_lparam_assign_iface_typedef_nested3": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_lparam_assign_iface_typedef_nested4": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_lparam_assign_iface_typedef_nested5": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_lparam_assign_iface_typedef_nested6": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_lparam_assign_iface_typedef_nested_mod1": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_lparam_assign_iface_typedef_nested_mod2": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_lparam_assign_iface_typedef_nested_mod3": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_lparam_assign_iface_typedef_nested_mpkg1": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_lparam_assign_iface_typedef_nested_mpkg2": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_lparam_assign_iface_typedef_nested_mpkg3": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "driver-ok-other",
+      "driver-ok-other",
+      1
+    ],
+    "t_lparam_assign_iface_typedef_nested_mpkg4": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_lparam_assign_iface_typedef_nested_mpkg5": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_lparam_assign_iface_typedef_nested_pkg": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_lparam_assign_iface_typedef_nested_pkg2": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ],
+    "t_lparam_assign_iface_typedef_nested_pkg3": [
+      "83d754ebf6fe35c3dab674d5614043fb5ade844605ab547ed6c83a719ee70570",
+      "generate-failure",
+      "driver-ok-other",
+      1
+    ]
+  }
+}

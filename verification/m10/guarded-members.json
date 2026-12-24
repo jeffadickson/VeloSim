@@ -1,0 +1,496 @@
+{
+  "requirement": "VSIM-M10-QUAL-152",
+  "frontend_requirement": "VFE-M10-INTERVAL-008",
+  "base": "790185be7dc55a4d1530cd6241911319579de144",
+  "frontend": "56698d6df8370e26aea000c59bbbf2f70b89a64b",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "--verilator-compat two-state, Clang 19 instrumented codegen and elaborator, build231 Release support libraries",
+  "sha256": {
+    "velosim_cc": "527e40687e02fa1c3bcc0c017db9b7fc5b1e9f7e38ce5a6010f4d97034c289aa",
+    "random": "b2403c7013a915841fe5a56fda6ee5065d5e08fa7201c539f4207bc1bf4ca556",
+    "elaborator": "3e46ce32569b2afb67bf8bb2fe50b1beb61d02794f1f995f5a01a42846885620",
+    "cmake": "8ae42bccf98a55c88e7c08f177d2166de40fb4f0ab89d689173a6fdf79587487",
+    "guarded": "80b9707fb1d1f17eac9dfc8f4d37b8f18eed9d5d44bb3b03070c69ea2cd26c1a"
+  },
+  "red": [
+    "object_path_inputs failed in all three writers",
+    "GUARDED_FIELD VFE_UNSUPPORTED_INLINE_CONSTRAINT before lowering",
+    "GUARDED_FIELD VSIM_UNSUPPORTED object-paths.sv:46:11 with new writer and prior backend"
+  ],
+  "frontendPassed": {
+    "cpp": 178,
+    "csharp": 101,
+    "rust": 104
+  },
+  "object_paths": {
+    "passed": [
+      "CHILD_QUALIFIED",
+      "CHILD_RELATIVE",
+      "CALLER_INPUT",
+      "RECEIVER_INPUT",
+      "FIELD_LITERAL",
+      "ACTIVE_CHILD",
+      "GUARDED_FIELD"
+    ]
+  },
+  "negative": [
+    "guard_foreign",
+    "guard_self",
+    "guard_unknown",
+    "guard_else",
+    "guard_width"
+  ],
+  "oracle": {
+    "command": "verilator --binary --timing -j 1 --top-module t --Mdir refpair guarded.sv && ./refpair/Vt",
+    "version": "Verilator 5.050 with Z3 4.8.12",
+    "velosimExit": 0,
+    "referenceExit": 0,
+    "referenceWarnings": [
+      "UNSATCONSTR"
+    ],
+    "exhaustiveCases": 360,
+    "additionalDraws": 128,
+    "stateChecks": 2,
+    "marker": "guard cases checked"
+  },
+  "mutations": [
+    {
+      "oldSelector": "$stop at 25",
+      "exit": 1
+    },
+    {
+      "wrongScope": "$stop at 30",
+      "exit": 1
+    },
+    {
+      "alwaysPin": "$stop at 25",
+      "exit": 1
+    }
+  ],
+  "fuzz": {
+    "tool": "C++ inline_constraint_fuzz libFuzzer",
+    "runs": 4096,
+    "seed": 2238
+  },
+  "coveragePercent": {
+    "scope": "focused compiler and per-port test suites, separate scopes",
+    "llvm19Random": {
+      "line": 72.56,
+      "branch": 53.09
+    },
+    "cppElaborator": {
+      "line": 77.98,
+      "branch": 56.92
+    },
+    "csharpVfe": {
+      "line": 49.53,
+      "branch": 32.76
+    },
+    "rustElaborator": {
+      "line": 67.18,
+      "branch": null
+    }
+  },
+  "cohort": {
+    "compared": "active-child.json",
+    "matched": 41,
+    "simulated": 21,
+    "generateFailures": 20,
+    "gains": [
+      "t_randomize_member_select"
+    ],
+    "losses": [],
+    "seconds": 95,
+    "qualificationCredit": 0,
+    "firstError": {
+      "VFE_UNSUPPORTED_INLINE_CONSTRAINT": 17,
+      "VFE_UNSUPPORTED_SCOPE_RANDOMIZE": 1,
+      "VSIM_UNSUPPORTED": 2
+    }
+  },
+  "replay": {
+    "id": "t_randomize_member_select",
+    "header": "3f586f01cfa5a6fa6f3d32593bc8d7e2a3a23f362eeab4070386722273326f36",
+    "guards": [
+      [
+        373,
+        372
+      ],
+      [
+        378,
+        377
+      ],
+      [
+        383,
+        382
+      ],
+      [
+        388,
+        387
+      ],
+      [
+        393,
+        392
+      ],
+      [
+        398,
+        397
+      ]
+    ],
+    "hits": [
+      120,
+      120,
+      120,
+      120,
+      120,
+      120
+    ],
+    "output_match": true,
+    "branches": [
+      {
+        "line": 235,
+        "input": "receiver",
+        "true": 33,
+        "false": 87
+      },
+      {
+        "line": 263,
+        "input": "caller",
+        "true": 40,
+        "false": 80
+      }
+    ]
+  },
+  "gate": "BD remains last reconciled, 2238",
+  "limitations": "No full-suite delta or four-state result. C# and Rust packed graph parity only.",
+  "drivers": [
+    {
+      "id": "t_constraint_dyn_size_inline",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_constraint_foreach_classref",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_constraint_global_nested_member",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_constraint_global_random",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_constraint_implication_set",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_constraint_inheritance_with",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_constraint_inside_typedef_array",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_constraint_shift_width",
+      "driver_sha256": "9a3661b2a6ba1586b858435858096ab3fe5b81a4306a465cb91e218f5e6198ce",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_constraint_unsat",
+      "driver_sha256": "67ea72a568bbf1db16a8caa2ed5b42cd57de8f515d8e47b926e15527b747093e",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_constraint_unsat_nowarn",
+      "driver_sha256": "fcf4d00039ae1c74155efef7bf67a5c0c7ac7b68be5cede91e5b2d0e3635c6e9",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_constraint_unsat_protect_ids",
+      "driver_sha256": "4d7146fbcfdd5ba13edfab6751ffdd35326f6306e541bafe42e7640a10864a36",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_array_elem_with",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_arraysel_membersel",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_complex",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_complex_arrays",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_complex_associative_arrays",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_complex_dynamic_arrays",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_complex_queue",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_complex_typedef",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_from_randomized_class",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_inline_var_ctl",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_inside_cond",
+      "driver_sha256": "2b06a8edb8e9a90a3cce997fcf749b225526092fc265a94983c1dc71efac7758",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_local_paramed",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_member_select",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_method_with",
+      "driver_sha256": "981b92d022a8f60e641eb1f121fa771be71931d6f62df4f497d0e3619ef017fa",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_method_with_scoping",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_param_with",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_prepost",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_prepost_with_baseref",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_rand_mode_constr",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_std_inside_queue",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_std_param_extends",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_std_static",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_this_inline",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_with_constraint",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_within_func",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_std_randomize",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_std_randomize_queue",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_std_randomize_static_member",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_std_randomize_with",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    }
+  ]
+}

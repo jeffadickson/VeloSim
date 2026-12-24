@@ -1,0 +1,53 @@
+{
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "driver_id_sha256_pairs": "a5cff5f5831b5b5ae91b7ff6b4d8cf3752f864754e8677009818bbf5911fdbcb",
+  "next": "Inherited constructor order",
+  "driver_exit": 10,
+  "source_check": "diff -qr --exclude=__pycache__ from pinned t/ clean",
+  "baseline": "python2238y",
+  "hashes": {
+    "driver.py": "c97edacc50420ec67fb4ceebde7d3c52ba13db3cecb074088ad039a9be108a73",
+    "velosim_backend.py": "fae2509680b64d05e2dace98ac326e69b6cd5fdcef397e83e2217216cd317067",
+    "upstream_host.cpp": "2f4f26bbcb1d3b5ec21abfbcc95914c6dceffdf67a39775ecc3c973b19da22a6",
+    "velosim_cc": "753abb033df4c29593e74ef532508a0f5918ea89b1ce58859d14f18ff31daeb5",
+    "velosim_driver.py": "2061f4f44605a84802b72be714a4d70d7238bf459aba4b1660f846235cf10d4c",
+    "input.vc": "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00"
+  },
+  "driver_ok": 892,
+  "selected": 2238,
+  "failed": 1345,
+  "simulated": 1176,
+  "adapter": "78eda4eaf3211b8d2e036f8659e3d35d4494c44a",
+  "simulated_driver_ok": 834,
+  "gained_raw": [
+    "t_class_new_copy_polymorphism",
+    "t_constraint",
+    "t_randcase"
+  ],
+  "lost_raw": [
+    "t_timing_func_fork"
+  ],
+  "remaining_simulated_successes_unverified": 834,
+  "counts": {
+    "driver-failure": 80,
+    "driver-ok-golden": 22,
+    "driver-ok-negative": 3,
+    "driver-ok-other": 809,
+    "expectation-or-driver-failure": 44,
+    "generate-failure": 727,
+    "native-failure": 10,
+    "no-simulation": 58,
+    "simulate-failure": 233,
+    "skip": 1,
+    "timeout-or-kill": 1,
+    "unsupported-failure": 250
+  },
+  "compiler": "1305de09f38938c2acbbe2ccb81fcccbb65154e3",
+  "first_run": true,
+  "missing": 0,
+  "wall_seconds": 1235,
+  "mode": "two-state --verilator-compat --threads 1 --prefix Vt, clang++-19 -O3 -fvectorize -fslp-vectorize -pthread, -j 7",
+  "skipped": 1,
+  "frontend": "0cea6c7b51642081129748c8744dece517746cf2",
+  "qualified": 0
+}

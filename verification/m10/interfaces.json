@@ -1,0 +1,180 @@
+{
+  "requirement": "VSIM-M10-QUAL-019",
+  "compiler": "e57c5366baaefc2dd590f36a763bf18a270598a8",
+  "frontend": "2f757da4fc8104ce440ad973e9af3c07bde7e53f",
+  "regressionRevision": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "compilerBinarySha256": "9306cb6ebb71b9aaed0d9752ab1a0fe256235aebca6d05bc97ec78e6b60b4069",
+  "build": "Ubuntu 24.04 WSL Clang 19.1.1 Release Ninja -O3 -march=native",
+  "eligibleSuite": {
+    "infrastructureFailures": null,
+    "semanticFailures": null,
+    "regressions": null,
+    "eligible": 1112,
+    "flaky": null,
+    "unsupported": null,
+    "unverified": 1112,
+    "cleanFirstRunPasses": null,
+    "reason": "Original IDs and contracts unavailable"
+  },
+  "native": {
+    "ctestPassed": 16,
+    "ctestTotal": 16,
+    "frontendCpp": 93,
+    "parityIssue": 3,
+    "frontendRust": null,
+    "frontendCSharp": null,
+    "seconds": 147.41
+  },
+  "before": "be98889 rejected C to K and K to J. Three blocked interface inputs.",
+  "after": "interface_dispatch printed 13 7 13. A diamond alias sweep checked 256 updates and printed shared 255 255.",
+  "upstream": {
+    "timeouts": 0,
+    "changed": [
+      {
+        "id": "t_class_hier_construction",
+        "exit": "0"
+      },
+      {
+        "id": "t_class_imp2",
+        "exit": "0"
+      },
+      {
+        "id": "t_class_new_this",
+        "exit": "0"
+      }
+    ],
+    "generated": 617,
+    "rejected": 141,
+    "replays": [
+      {
+        "id": "t_array_type_methods",
+        "phase": "execute",
+        "exit": "0"
+      },
+      {
+        "id": "t_cast_class",
+        "phase": "execute",
+        "exit": "0"
+      },
+      {
+        "id": "t_class_assign_cond",
+        "phase": "execute",
+        "exit": "0"
+      },
+      {
+        "id": "t_class_extends_this",
+        "phase": "execute",
+        "exit": "0"
+      },
+      {
+        "id": "t_class_hier_construction",
+        "phase": "execute",
+        "exit": "0"
+      },
+      {
+        "id": "t_class_imp2",
+        "phase": "execute",
+        "exit": "0"
+      },
+      {
+        "id": "t_class_new_this",
+        "phase": "execute",
+        "exit": "0"
+      },
+      {
+        "id": "t_class_new_typed",
+        "phase": "execute",
+        "exit": "0"
+      },
+      {
+        "id": "t_class_virtual",
+        "phase": "execute",
+        "exit": "0"
+      },
+      {
+        "id": "t_dynarray_cast_write",
+        "phase": "execute",
+        "exit": "0"
+      },
+      {
+        "id": "t_implements_collision",
+        "phase": "execute",
+        "exit": "0"
+      },
+      {
+        "id": "t_queue_class",
+        "phase": "execute",
+        "exit": "0"
+      },
+      {
+        "id": "t_queue_output_func",
+        "phase": "execute",
+        "exit": "0"
+      },
+      {
+        "id": "t_select_bound3",
+        "phase": "execute",
+        "exit": "0"
+      }
+    ],
+    "qualificationCredit": 0,
+    "generationBaseline": "constructor.json",
+    "mode": "two-state --verilator-compat",
+    "markers": 13
+  },
+  "sanitizer": {
+    "stderrBytes": 0,
+    "mutation": "dispatch override +9 to +2",
+    "hierarchy": "moo:          42",
+    "stdoutMatchesRelease": true,
+    "mutantOutput": "6 7 6",
+    "allExitZero": true,
+    "expected": "13 7 13",
+    "delivery": "fast delivery",
+    "ids": [
+      "t_class_hier_construction",
+      "t_class_imp2",
+      "t_class_new_this"
+    ],
+    "compiler": "LLVM coverage build -O0 of paired sources. Host -O1 -fsanitize=address,undefined -fno-sanitize-recover=all"
+  },
+  "directed": {
+    "toolSha256": "3c909ac7aa7f0c37d840859ad1e28fbbca5ccf0dd4641dc6136d97dab17120ab",
+    "unchangedInputAndVerdict": 46,
+    "baseline": "compat-attempts.jsonl",
+    "counts": [
+      {
+        "Name": "confirmed-other-failure",
+        "Count": 9
+      },
+      {
+        "Name": "confirmed-pass",
+        "Count": 25
+      },
+      {
+        "Name": "expected-negative",
+        "Count": 9
+      },
+      {
+        "Name": "infrastructure-failure",
+        "Count": 1
+      },
+      {
+        "Name": "reference-disagreement",
+        "Count": 2
+      }
+    ]
+  },
+  "coverage": {
+    "elaborator": {
+      "linePct": 68.43,
+      "branchPct": 48.16
+    },
+    "cpp_codegen": {
+      "linePct": 31.05,
+      "branchPct": 22.23
+    },
+    "scope": "Clang 19 -O0 llvm-cov, 93 frontend tests plus four positive and five negative generation cases. No new randomized fuzz or C# or Rust coverage."
+  },
+  "next": "Associative array traversal and non-inserting reads. Interface port parity in frontend issue 3."
+}

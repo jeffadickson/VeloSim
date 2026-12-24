@@ -1,0 +1,136 @@
+{
+  "requirements": [
+    "VSIM-M10-QUAL-108",
+    "VFE-M10-RS-001",
+    "VFE-M10-CLASS-SCALAR-001"
+  ],
+  "base": "78795a12ce8524dd93516d4fbd9ad1cd8300014c",
+  "frontend": "b91d890e430d8788803052f949173be93b1371ec",
+  "backend": "01d170d native compiler library, instrumented C++ frontend, single-thread compatibility mode",
+  "suite": "cbdc38b61af0cfb86d8f572c41d60ebc7eb1d8e8",
+  "gate": {
+    "revision": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+    "eligible": 2238,
+    "credit": 0,
+    "status": "AM in progress on earlier build"
+  },
+  "baseline": {
+    "frontend": "7e152d3",
+    "casesPerPort": 831,
+    "chapter18": {
+      "casesPerPort": 134,
+      "cppAccepted": 39,
+      "cppRejected": 80,
+      "cppRejectedReview": 7,
+      "cppMissedNegative": 8,
+      "positiveRejectedByCppOnly": {
+        "uvm": 63,
+        "standaloneSequence": 12,
+        "standaloneInline": 5
+      }
+    },
+    "limits": "mixed historical limits. No inference about simulation from acceptance."
+  },
+  "hashes": {
+    "cpp": "428048ac3b100b2810b129fbf30442bf2036e26ee0e9afea8501ed3f1fde63d7",
+    "compiler": "cce67c9818d0ecac2fb6a41276505771c91ade9934034d2ea2b209fe973cbe5f",
+    "VfeDll": "6cdbb7bee9e9d27909ae0c934a38c8a24789bcd20190598a7497f5f79be77659",
+    "cliDll": "8c735a004b7d2f98d69228a8f628e7fcc97fe1dfbdf5e5d5791f978c8c5f61cb",
+    "rust": "43d22606b71c66ea69f5888d9d8095796da7635caf23ebb81c2780f55ecff3a7"
+  },
+  "direct": {
+    "allPorts": true,
+    "scope": "18.17 direct CLI plus C++ upstream runner",
+    "exitAgreement": 16,
+    "positiveAccepted": 6,
+    "positiveUnsupported": 6,
+    "negativeGuard": 2,
+    "negativeRejectedReview": 2,
+    "sequenceGraph": {
+      "assignments": 8,
+      "repeat": 1,
+      "conditional": 1,
+      "weightedChoice": 1
+    },
+    "before": "C++ unsupported. C# and Rust wrote one assignment and accepted a cycle.",
+    "after": "All reject cycle, duplicate production and undefined calls. Removed final inc produced seven assignments, detected on all ports.",
+    "unsupported": [
+      "case production",
+      "rand join (2)",
+      "break and return (2)",
+      "parameter passing"
+    ],
+    "uvm": "18.10 still fails including 18 recursive specializations of uvm_callback. No remaining uvm_resource_db.svh:66 errors in this replay.",
+    "scalarResolvedCalls": {
+      "cpp": 10,
+      "cs": 0,
+      "rs": 0,
+      "issue": 38
+    },
+    "matrix": "rand116 scalar-only intermediate and rand118 final queued in sequence. Reconcile both separately."
+  },
+  "execution": {
+    "launchError": "First script used Vt instead of Vtop on all six. Launcher rc 127. Corrected without rebuilding. No first-run gate credit.",
+    "VtopExitZero": 6,
+    "observationByFixture": {
+      "18.17_0": "6 == 6",
+      "18.17_2": "no stop, accepts either -2 or 2",
+      "18.17.1_0": "2 == 2",
+      "18.17.2_0": "no stop, checks 10",
+      "18.17.2_2": "10 == 10",
+      "18.17.4_0": "10 == 10"
+    },
+    "directed": [
+      "sequence actions 10",
+      "scalar identity 10"
+    ],
+    "scope": "C++ only. No RNG distribution claim, no independent four-state evidence.",
+    "icarus": "12.0 and VeloSim sv112 printed packed axes 256 on packed_axes.sv. No Icarus randsequence comparison."
+  },
+  "checks": {
+    "cppUnits": [
+      156,
+      156
+    ],
+    "strictdoc": "two successful exports",
+    "coverage": {
+      "cppElaboratorUnitPercent": [
+        75.35,
+        54.36
+      ],
+      "csStatementFileCoverlet10_1_0SingleDeck": {
+        "lines": [
+          152,
+          510
+        ],
+        "branches": [
+          143,
+          504
+        ]
+      },
+      "rust": null,
+      "readerPercent": {
+        "sequence": [
+          100,
+          53.12
+        ],
+        "scalar": [
+          86.36,
+          83.33
+        ],
+        "warning": "llvm-cov reported mismatched functions on combined reader profiles"
+      }
+    },
+    "limitations": "No fresh Rust or C# full unit suites, property fuzz or Stryker campaign. Initial C# build incomplete, rebuilt in fresh output with two logical workers and one MSBuild node."
+  },
+  "environment": "Ubuntu-24.04 Bash from sv111 with w=workspace r=run root. Local intermediate paths identify earlier builds. Use frontend scripts/svtests/README.md for fresh builds. Original model launch command below corrected to Vtop.",
+  "commands": {
+    "parity118": "test -d ../rand118;cd ../rand118;test -d ../rand117;test -d \"$HOME/.dotnet\";export DOTNET_ROOT=\"$HOME/.dotnet\" PATH=\"$HOME/.dotnet:$PATH\" LLVM_PROFILE_FILE=\"check-%p.profraw\";cs=csharp/src/Vfe.Cli/bin/Release/net11.0/vfe-cs;rs=rust/target/debug/vfe-rs\ntest -e built.ok;grep -q 'Build succeeded' cs.log;test -x \"$rs\";test -d ../sv111/sv-tests/tests/chapter-18;test ! -e parity;mkdir parity\nfor p in cpp cs rs;do exe=./vfe-cpp;if test \"$p\" = cs;then exe=\"$cs\";elif test \"$p\" = rs;then exe=\"$rs\";fi\nfor f in sequence_actions.sv sequence_cycle.sv ../sv111/sv-tests/tests/chapter-18/18.17*.sv ../rand116/scalar_identity.sv;do id=\"parity/$p-${f##*/}\";rc=0;timeout 300 \"$exe\" --single-unit --no-skip-identical --uhdm \"$id.uhdm\" \"$f\" >\"$id.log\" 2>&1 || rc=$?;echo \"$p ${f##*/} $rc\" >>parity/results;if test \"$rc\" = 0;then case \"$f\" in sequence_actions.sv) ../rand117/graph \"$id.uhdm\" || echo \"mismatch $p\";;*scalar_identity*) ../rand116/probe \"$id.uhdm\" || echo \"scalar mismatch $p\";;esac;fi;done;done\npaste <(grep '^cpp ' parity/results) <(grep '^cs ' parity/results|cut -d' ' -f3) <(grep '^rs ' parity/results|cut -d' ' -f3);grep -h 'VFE_RS_GUARD' parity/*fail*log|head -6\nllvm-profdata-19 merge -sparse check-*.profraw -o check.profdata;for bin in ../rand117/graph ../rand116/probe;do llvm-cov-19 report \"$bin\" -instr-profile=check.profdata |grep -E 'sequence_graph.cpp|scalar_identity.cpp';done",
+    "focus118": "test -d ../rand118;test -d ../rand116/plugin;export OUT_DIR=\"$r/rand118/focus\" CONF_DIR=\"$PWD/sv-tests/conf\" TESTS_DIR=\"$PWD/sv-tests/tests\" RUNNERS_DIR=\"$r/rand116/plugin\" THIRD_PARTY_DIR=\"$PWD/sv-tests/third_party\" VFE_PORT=cpp VFE_EXE=\"$r/rand118/vfe-cpp\" LLVM_PROFILE_FILE=\"$r/rand118/focus-%p.profraw\" PYTHONDONTWRITEBYTECODE=1\ntest ! -e \"$OUT_DIR\";mkdir \"$OUT_DIR\";for f in sv-tests/tests/chapter-18/{18.10--*,18.17*}.sv;do id=${f##*/};cov/bin/python sv-tests/tools/runner -q -r Vfe -t \"chapter-18/$id\" -o \"$OUT_DIR/$id.log\";echo \"$id $(grep '^rc:' \"$OUT_DIR/$id.log\")\";done\ngrep 'error:' \"$OUT_DIR\"/18.10*.log|sed -E 's@^.*/@@'|sort|uniq -c|sort -rn|head -12",
+    "coverage118": "test -d ../rand118;cd ../rand118;test -d \"$HOME/.dotnet\";export DOTNET_ROOT=\"$HOME/.dotnet\" PATH=\"$HOME/.dotnet:$r/tools2238/pkg/usr/bin:$PATH\" LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" DOTNET_ROLL_FORWARD=Major;test -d csharp/src/Vfe.Cli/bin/Release/net11.0;test ! -e covcs;cp -a csharp/src/Vfe.Cli/bin/Release/net11.0 covcs;cv=\"$HOME/.nuget/packages/coverlet.console/10.1.0/tools/net10.0/any/coverlet.console.dll\";test -f \"$cv\"\ntimeout 1200 dotnet \"$cv\" covcs/vfe-cs.dll --target \"$PWD/covcs/vfe-cs\" --targetargs \"--single-unit --no-skip-identical --uhdm covcs/test.uhdm sequence_actions.sv\" --include '[Vfe]*' --format json --output covcs/output.json >covcs/run.log 2>&1 || { tail -12 covcs/run.log;exit 1; };tail -9 covcs/run.log\njq '[.[]|to_entries[]|select(.key|endswith(\"UhdmElaborator.Statements.cs\"))|.value[][]] | {lines:([.[].Lines[]]|length),hit:([.[].Lines[]|select(.>0)]|length),branches:([.[].Branches[]]|length),covered:([.[].Branches[]|select(.Hits>0)]|length)}' covcs/output.json",
+    "matrix118": "test -d ../rand118;test -d ../rand116/plugin;test -d \"$HOME/.dotnet\";export DOTNET_ROOT=\"$HOME/.dotnet\" PATH=\"$HOME/.dotnet:$PATH\" LLVM_PROFILE_FILE=\"$r/rand118/matrix-%p.profraw\";cs=../rand118/csharp/src/Vfe.Cli/bin/Release/net11.0/vfe-cs;rs=../rand118/rust/target/debug/vfe-rs\ntest -e ../rand118/built.ok;grep -q 'Build succeeded' ../rand118/cs.log;test -x \"$rs\";test ! -e ../rand118/chapter\ntimeout -k 15 18000 cov/bin/python ../rand116/plugin/matrix.py sv-tests ../rand118/chapter --chapter 18 --jobs 2 --cpp ../rand118/vfe-cpp --cs \"$cs\" --rs \"$rs\" >../rand118/matrix.log 2>&1 || { tail -8 ../rand118/matrix.log;exit 1; };tail -1 ../rand118/matrix.log",
+    "original": "test -d ../rand118;test -d sv-tests/tests/chapter-18;src=$PWD/sv-tests/tests/chapter-18;cd ../rand118;test ! -e original;mkdir original;export LLVM_PROFILE_FILE=\"$PWD/orig-%p.profraw\";for f in \"$src\"/18.17*.sv;do name=${f##*/};grep -q '^rc: 0$' \"focus/$name.log\" || continue\nrc=0;timeout -k 10 1200 ./velosim_cc --binary --top top --Mdir \"original/$name.dir\" --verilator-compat \"$f\" >\"original/$name.build\" 2>&1 || rc=$?\necho \"$name build $rc\" |tee -a original/summary;if test \"$rc\" = 0;then timeout 120 \"original/$name.dir/Vtop\" >\"original/$name.out\" 2>&1 || rc=$?;echo \"$name runtime $rc $(head -c 125 \"original/$name.out\")\"|tee -a original/summary;else head -3 \"original/$name.build\"|cut -c1-190;fi;done",
+    "icarus": "iverilog -g2012 -o ref packed_axes.sv && timeout 120 vvp -N ref",
+    "model": "timeout 1200 ./velosim_cc --binary --top t --Mdir model --verilator-compat sequence_actions.sv && timeout 120 model/Vt"
+  }
+}

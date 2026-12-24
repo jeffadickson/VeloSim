@@ -1,0 +1,450 @@
+{
+  "requirements": [
+    "VSIM-M10-QUAL-143",
+    "VFE-M10-SCOPE-002"
+  ],
+  "date_utc": "2026-12-15",
+  "base": "4c8cf86c08817ed3fa2ec839df9868250c64eefe",
+  "frontend": "52321fdbb3286afd244f29a338b5c3e84005c32b",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "eligible": 2238,
+  "qualified": false,
+  "mode": "--verilator-compat two-state, threads=1. Negative four-state checks separate.",
+  "build": "WSL Ubuntu 24.04 Clang 19.1.1 -std=c++26 -march=native -O0 -fprofile-instr-generate -fcoverage-mapping on elaborator and codegen with build221 Release library and main. Adapter models -O3 -fvectorize -fslp-vectorize.",
+  "sha256": {
+    "velosim_cc": "ad58e5b7f0a6a479121998d36fd1615841ed6890d90cf98cf69dac2237f26c0e",
+    "elaborator": "202149257ff78ec4d850b2409b80fb62c4d16e166c17c567f85321ec08926415",
+    "codegen": "f751bb755f9cd67ce827ed53dc1e86af2defa15cb9eda33447cd8c8b9b2af3ae",
+    "scope": "98ae728d36a6a718c455860b9b32fdc9e416928cddb36ddff6442c1e1c1690ff",
+    "four": "d1256a624933a5dfc5de32390703171a2b22fee105184d588de90c4ee71d05cd",
+    "test": "1b3f80479c761c25b27dd87803b23f4cbc662e22fe14c726114beef9c0f140fc"
+  },
+  "baseline": "scope-constraints.json",
+  "matched": 41,
+  "previous": 16,
+  "current": 17,
+  "losses": 0,
+  "seconds": 87,
+  "changed": [
+    "t_constraint_inside_typedef_array"
+  ],
+  "directed": "compiler_scope_constraints passed including neighboring elements, invalid index, empty source, failure preservation, unsupported mode and rank",
+  "mutation": "Redirect all generated _base[_pos0] writes to _base[0]. clang++-19 -std=c++20 -O0 -pthread -I../selected Vt__main.cpp -o changed. Exit 1 at selection.sv:23.",
+  "coveragePercent": {
+    "scope": "57 generator profiles including directed tests, focused drivers and probes",
+    "scope_emitter": {
+      "lines": 91.75,
+      "branches": 64.69
+    },
+    "codegen": {
+      "lines": 37.35,
+      "branches": 25.37
+    },
+    "four": {
+      "lines": 23.07,
+      "branches": 22.18
+    }
+  },
+  "reference": {
+    "version": "Verilator 5.050, Z3 4.8.12",
+    "command": "verilator --binary --timing -j 1 --top-module t --Mdir ref-$n ../scope220run/test_regress/t/$n.v && ./ref-$n/Vt",
+    "finish": [
+      "t_constraint_inside_typedef_array",
+      "t_randomize_arraysel_membersel",
+      "t_std_randomize_with"
+    ]
+  },
+  "ports": {
+    "cpp": 174,
+    "csharp": 97,
+    "rust": 100,
+    "scope": "selected_scope_draws, packed reload and four negatives, see frontend M10-qualification.md. Only C++ exercised in simulator."
+  },
+  "commands": [
+    "cmake -DCC_MODEL=\"$PWD/velosim_cc\" -DOUT=\"$PWD/check\" -P scope_constraints.cmake",
+    "python3 -u velosim_driver.py --velosim -j 2 t/<id>.py ...",
+    "python3 velosim_reach.py <replay> <gains>"
+  ],
+  "replay": [
+    {
+      "id": "t_constraint_inside_typedef_array",
+      "header": "8ad37d07cc43c84bb9fe4032ad6f3913fe3ee2a3c16f6714254e2dccab337c1e",
+      "guards": [
+        [
+          232,
+          227
+        ],
+        [
+          244,
+          239
+        ],
+        [
+          269,
+          264
+        ],
+        [
+          281,
+          276
+        ],
+        [
+          306,
+          301
+        ],
+        [
+          318,
+          313
+        ],
+        [
+          343,
+          338
+        ],
+        [
+          355,
+          350
+        ]
+      ],
+      "hits": [
+        "20",
+        "20",
+        "20",
+        "20",
+        "20",
+        "20",
+        "20",
+        "20"
+      ],
+      "output_match": true,
+      "status": "observed"
+    }
+  ],
+  "drivers": [
+    {
+      "id": "t_constraint_dyn_size_inline",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_constraint_foreach_classref",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_constraint_global_nested_member",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_constraint_global_random",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_constraint_implication_set",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_constraint_inheritance_with",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_constraint_inside_typedef_array",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_constraint_shift_width",
+      "driver_sha256": "9a3661b2a6ba1586b858435858096ab3fe5b81a4306a465cb91e218f5e6198ce",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_constraint_unsat",
+      "driver_sha256": "67ea72a568bbf1db16a8caa2ed5b42cd57de8f515d8e47b926e15527b747093e",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_constraint_unsat_nowarn",
+      "driver_sha256": "fcf4d00039ae1c74155efef7bf67a5c0c7ac7b68be5cede91e5b2d0e3635c6e9",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_constraint_unsat_protect_ids",
+      "driver_sha256": "4d7146fbcfdd5ba13edfab6751ffdd35326f6306e541bafe42e7640a10864a36",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_array_elem_with",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_arraysel_membersel",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_complex",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_complex_arrays",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_complex_associative_arrays",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_complex_dynamic_arrays",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_complex_queue",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_complex_typedef",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_from_randomized_class",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_inline_var_ctl",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_inside_cond",
+      "driver_sha256": "2b06a8edb8e9a90a3cce997fcf749b225526092fc265a94983c1dc71efac7758",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_local_paramed",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_member_select",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_method_with",
+      "driver_sha256": "981b92d022a8f60e641eb1f121fa771be71931d6f62df4f497d0e3619ef017fa",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_method_with_scoping",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_param_with",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_prepost",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_prepost_with_baseref",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_rand_mode_constr",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_std_inside_queue",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_std_param_extends",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_std_static",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_randomize_this_inline",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_with_constraint",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_randomize_within_func",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_std_randomize",
+      "driver_sha256": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_std_randomize_queue",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": true,
+      "phase": "driver",
+      "qualified": false,
+      "simulated": true
+    },
+    {
+      "id": "t_std_randomize_static_member",
+      "driver_sha256": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    },
+    {
+      "id": "t_std_randomize_with",
+      "driver_sha256": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+      "driver_ok": false,
+      "phase": "generate",
+      "qualified": false,
+      "simulated": false
+    }
+  ]
+}

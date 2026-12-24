@@ -1,0 +1,73 @@
+{
+  "requirement": "VSIM-M10-QUAL-063",
+  "compiler": "dbe3a042f4199511df8129a45ee593bf4243bbf2",
+  "frontend": "5434d8d45578d7387a01b486275b0bd01c2f124a",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "binary_sha256": "427d51dc6b346671d89adf8e96a8d61bc99a2aaaa262393d3cfecc951cd8a35c",
+  "source_sha256": "77848997484e158e86daad308b2967f9ea00b56a9279a1f32b67e9a379b901f7",
+  "mode": "Ubuntu-24.04 Clang 19 Release -O3 -march=native single-thread two-state",
+  "commands": [
+    "cmake --build build -j 3 --target velosim_compiler_tests velosim_cc vfe_cpp_tests >cond63final-build.log 2>&1 || { tail -12 cond63final-build.log;exit 1; }",
+    "build/bin/vfe_cpp_tests >cond63final-fe.log 2>&1 || { tail -8 cond63final-fe.log;exit 1; }",
+    "ctest --test-dir build -j 3 -R '^compiler_(conditional_wait|fork_join|monitor|codegen|clock_calendar|initial_edges|oscillators|child_delays|sva_actions|countbits_four|timescale)$' --timeout 420 --output-on-failure >cond63final-test.log 2>&1 || { tail -35 cond63final-test.log;exit 1; }",
+    "{ grep -lE '^[[:space:]]*wait[[:space:]]*\\(' t/*.v|sed 's|^t/||;s|.v$||'|grep -Fxf <(cut -d, -f1 ../../python2238n/drivers.csv);printf \"%s\\n\" t_assert_preponed_nba t_fork_delay t_sys_monitor_changes t_event_control_timing t_case_priority_overlap; } |sort -u >../ids",
+    "timeout -k 5 900 python3 -u velosim_driver.py --velosim -j 3 \"${drivers[@]}\" >../campaign.log 2>&1 || echo $? >../exit"
+  ],
+  "frontend_tests_passed": 122,
+  "ctest_passed": 11,
+  "ctest_failed": 0,
+  "ctest_seconds": 129.64,
+  "prior_release": "Before pin correction: 10/11 passed, conditional_wait failed pin transition 2",
+  "baseline": "python2238n",
+  "selected": 23,
+  "raw_driver_ok": 7,
+  "simulated_driver_ok": 6,
+  "no_simulation": 1,
+  "generation_failure": 15,
+  "unsupported_failure": 1,
+  "gained": [],
+  "lost": [],
+  "qualified": 0,
+  "source_integrity": "IDs and driver hashes matched N, original t/ diff excluding __pycache__ clean",
+  "changed_failure_stage": [
+    "t_timing_wait2 now explicitly rejects array predicate",
+    "t_event_class_fire now explicitly rejects non-startup wait"
+  ],
+  "test": "t_timing_wait1",
+  "previous_log_bytes": 0,
+  "corrected_output": "*-* All Finished *-*",
+  "trace_ticks": [
+    3,
+    4,
+    4,
+    5,
+    7,
+    9,
+    10,
+    10,
+    10,
+    10
+  ],
+  "mutant_ticks": [
+    3,
+    4,
+    4,
+    5,
+    7,
+    9,
+    10
+  ],
+  "mutant_exit": 1,
+  "mutant_stop_line": 61,
+  "trace_and_mutation_commands": [
+    "cd \"$r/wait63replay/test_regress\";test -d obj_velosim/t_timing_wait1/build0;test ! -e ../proof;cp -a obj_velosim/t_timing_wait1/build0 ../proof",
+    "sed -i '/++_condition_pc0; advanced/i\\      std::fprintf(stderr, \"%llu \", (unsigned long long)_ctx->time());' ../proof/Vt.h",
+    "for mode in trace broken;do",
+    " if [ \"$mode\" = broken ];then sed -i '/a3_q.push_back/d' ../proof/Vt.h;fi",
+    " clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread -I../proof -DVS_TIMING_LOOP=1 -DVS_SELF_DRIVEN=1 -DVS_SIM_TIME=1100ULL -DVS_MULT=1ULL upstream_host.cpp -o ../proof/$mode",
+    " rc=0;timeout 5 ../proof/$mode >../proof/$mode.out 2>../proof/$mode.times || rc=$?;cat ../proof/$mode.out ../proof/$mode.times;echo \"exit=$rc\"",
+    " if [ \"$mode\" = trace ];then test $rc = 0;test \"$(cat ../proof/$mode.times)\" = \"3 4 4 5 7 9 10 10 10 10 \";else test $rc = 1;grep -q 'Verilog $stop' ../proof/$mode.out;fi",
+    "done"
+  ],
+  "limits": "Observed on generated header copies. Coverage and directed evidence in conditional-wait.json. No full-gate or four-state claim."
+}

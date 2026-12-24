@@ -850,8 +850,8 @@ public sealed partial class RtlDesign
         sb.AppendLine("        switch (id) {");
         for (int i = 0; i < Signals.Count; ++i)
             sb.AppendLine(twoState
-                ? $"            case {i}: return s{i}_.v[lane];"
-                : $"            case {i}: return s{i}_.a.v[lane] & ~s{i}_.b.v[lane];");
+                ? $"            case {i}: return s{i}_.get(lane);"
+                : $"            case {i}: return s{i}_.a.get(lane) & ~s{i}_.b.get(lane);");
         sb.AppendLine("            default: throw std::out_of_range(\"invalid signal id\");");
         sb.AppendLine("        }");
         sb.AppendLine("    }");
@@ -863,9 +863,9 @@ public sealed partial class RtlDesign
         {
             string m = lang.MaskHex(Signals[i].Width);
             if (twoState)
-                sb.AppendLine($"            case {i}: s{i}_.v[lane] = value & {m};{cppCombDirty} break;");
+                sb.AppendLine($"            case {i}: s{i}_.set(lane, value & {m});{cppCombDirty} break;");
             else
-                sb.AppendLine($"            case {i}: s{i}_.a.v[lane] = value & {m}; s{i}_.b.v[lane] = 0ULL;{cppCombDirty} break;");
+                sb.AppendLine($"            case {i}: s{i}_.a.set(lane, value & {m}); s{i}_.b.set(lane, 0ULL);{cppCombDirty} break;");
         }
         sb.AppendLine("            default: throw std::out_of_range(\"invalid signal id\");");
         sb.AppendLine("        }");
@@ -879,9 +879,9 @@ public sealed partial class RtlDesign
         for (int i = 0; i < Signals.Count; ++i)
         {
             if (twoState)
-                sb.AppendLine($"            case {i}: s{i}_.v[lane] ^= bm;{cppCombDirty} break;");
+                sb.AppendLine($"            case {i}: s{i}_.set(lane, s{i}_.get(lane) ^ bm);{cppCombDirty} break;");
             else
-                sb.AppendLine($"            case {i}: s{i}_.a.v[lane] ^= ~s{i}_.b.v[lane] & bm;{cppCombDirty} break;");
+                sb.AppendLine($"            case {i}: s{i}_.a.set(lane, s{i}_.a.get(lane) ^ (~s{i}_.b.get(lane) & bm));{cppCombDirty} break;");
         }
         sb.AppendLine("            default: throw std::out_of_range(\"invalid signal id\");");
         sb.AppendLine("        }");
@@ -1840,7 +1840,12 @@ impl SimdMemLog4 {
 #elif __has_include(<experimental/simd>)
 #include <experimental/simd>
 #define VELOSIM_SIMD_USE_STD_SIMD 0
+// libc++ ships this header without a usable implementation; only the feature macro says it is complete.
+#if defined(__cpp_lib_experimental_parallel_simd)
 #define VELOSIM_SIMD_USE_EXP_SIMD 1
+#else
+#define VELOSIM_SIMD_USE_EXP_SIMD 0
+#endif
 #else
 #define VELOSIM_SIMD_USE_STD_SIMD 0
 #define VELOSIM_SIMD_USE_EXP_SIMD 0

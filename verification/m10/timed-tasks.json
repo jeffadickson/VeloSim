@@ -1,0 +1,175 @@
+{
+  "baseline": "AU",
+  "frontend": "eeea16c1846bdd3af80375338aaddb6476fad31c",
+  "compiler": "20e75239b6df1065ea5bdbf8ef26cdb621b705e7ddda52f0954a8fc36dc87c3e",
+  "backend": "f70d4fd0305fceb1a9fc44260f3a66edbde7eeacc6fc4ade5829cd050ebb1921",
+  "elaborator": "cc041856b94d86cf24e7fff70be1231ef2e07167e05998f5fed638df4bba5b14",
+  "qualified": false,
+  "mutation": "join at 7100 instead of 8000 ticks rejected",
+  "observations": {
+    "t_timing_delay_callstack": {
+      "id": "t_timing_delay_callstack",
+      "header": "e211deefc2b93cbb4bf7f414b0ebe021febd2ef3d130e3aad33fd7699808cf8c",
+      "guards": [
+        [
+          190,
+          189
+        ],
+        [
+          197,
+          196
+        ]
+      ],
+      "hits": [
+        "1",
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    "t_timing_finish3": {
+      "id": "t_timing_finish3",
+      "header": "7467956a2faf88484e9906479306416186394e0455fe30d1117ee6d5847aaf31",
+      "guards": [
+        [
+          174,
+          169
+        ]
+      ],
+      "hits": [
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    "t_timing_fork_taskcall": {
+      "id": "t_timing_fork_taskcall",
+      "header": "72536e59fd6ee088af580e9ca7a2b695e8013fde970e34254383913d8c033de1",
+      "guards": [
+        [
+          103,
+          102
+        ],
+        [
+          111,
+          110
+        ],
+        [
+          119,
+          118
+        ],
+        [
+          129,
+          128
+        ],
+        [
+          137,
+          136
+        ],
+        [
+          145,
+          144
+        ],
+        [
+          155,
+          154
+        ],
+        [
+          163,
+          162
+        ],
+        [
+          171,
+          170
+        ]
+      ],
+      "hits": [
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    }
+  },
+  "results": {
+    "t_assign_deassign_concat": "generate-failure",
+    "t_assigndly_deep_ref": "generate-failure",
+    "t_assigndly_deep_ref_array": "generate-failure",
+    "t_clocking_inout": "generate-failure",
+    "t_clocking_out_on_change": "generate-failure",
+    "t_clocking_xref": "generate-failure",
+    "t_coroutine_lambda": "generate-failure",
+    "t_delay": "generate-failure",
+    "t_delay_timing": "generate-failure",
+    "t_disable_empty_outside": "generate-failure",
+    "t_disable_fork_nested": "generate-failure",
+    "t_disable_inside": "generate-failure",
+    "t_disable_outside": "generate-failure",
+    "t_disable_outside2": "generate-failure",
+    "t_disable_outside3": "generate-failure",
+    "t_disable_outside4": "generate-failure",
+    "t_disable_task_join": "generate-failure",
+    "t_disable_task_simple": "generate-failure",
+    "t_fork_block_item_declaration": "generate-failure",
+    "t_fork_dynscope": "generate-failure",
+    "t_fork_dynscope_out": "generate-failure",
+    "t_fork_repeat_reset": "generate-failure",
+    "t_fork_write_after_timing": "generate-failure",
+    "t_func_ref_arg_default": "generate-failure",
+    "t_func_ref_arg_default_noinl": "generate-failure",
+    "t_initial_delay_assign": "generate-failure",
+    "t_interface_typedef": "generate-failure",
+    "t_interface_virtual_controlflow": "generate-failure",
+    "t_interface_virtual_do_while": "generate-failure",
+    "t_interface_virtual_func_wait": "generate-failure",
+    "t_interface_virtual_sched_act": "generate-failure",
+    "t_interface_virtual_sched_nba": "generate-failure",
+    "t_mailbox_class": "generate-failure",
+    "t_mailbox_concurrent": "generate-failure",
+    "t_nba_hier": "generate-failure",
+    "t_process_fork": "generate-failure",
+    "t_queue_persistence_inl": "generate-failure",
+    "t_queue_persistence_noinl": "generate-failure",
+    "t_scheduling_7": "generate-failure",
+    "t_scheduling_beforeTrig_life_opt": "generate-failure",
+    "t_scope_cxx_equal_to": "generate-failure",
+    "t_select_bound_timing_intra": "generate-failure",
+    "t_semaphore_class": "generate-failure",
+    "t_semaphore_class_nested": "generate-failure",
+    "t_semaphore_concurrent": "generate-failure",
+    "t_semaphore_fair": "generate-failure",
+    "t_stream5": "driver-ok-other",
+    "t_stream_queue": "generate-failure",
+    "t_stream_queue_interface": "generate-failure",
+    "t_sys_delta_monitor": "generate-failure",
+    "t_time_param": "generate-failure",
+    "t_timing_always": "generate-failure",
+    "t_timing_clkgen1": "generate-failure",
+    "t_timing_delay_callstack": "driver-ok-other",
+    "t_timing_dynscope": "generate-failure",
+    "t_timing_finish3": "driver-ok-other",
+    "t_timing_fork_taskcall": "driver-ok-other",
+    "t_timing_initial_always": "generate-failure",
+    "t_timing_long": "generate-failure",
+    "t_timing_sched_if": "generate-failure",
+    "t_timing_timescale": "generate-failure",
+    "t_timing_wait_long": "generate-failure",
+    "t_timing_zerodly": "generate-failure",
+    "t_trace_ub_misaligned_address": "generate-failure",
+    "t_unroll_automatic_task_fork": "generate-failure",
+    "t_unroll_delay": "generate-failure",
+    "t_var_extern_method_lifetime": "generate-failure",
+    "t_virtual_interface_delayed": "generate-failure",
+    "t_virtual_interface_member_trigger": "generate-failure",
+    "t_virtual_interface_member_trigger_real": "generate-failure",
+    "t_virtual_interface_only_with_assignw": "generate-failure",
+    "t_wait_iface_vif": "generate-failure"
+  }
+}

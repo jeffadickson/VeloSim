@@ -1,0 +1,53 @@
+{
+  "baseline": "python2238o",
+  "compiler": "dbe3a042f4199511df8129a45ee593bf4243bbf2",
+  "frontend": "5434d8d45578d7387a01b486275b0bd01c2f124a",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "scope": "Copied Gate O generated headers and original qualification host, separate scratch outputs under WSL. Serial compiler invocations on a shared machine during other build work. No simulations, retries or qualification credit.",
+  "commands": [
+    "test -d \"$r/python2238o/test_regress\";test ! -e \"$r/compile64\";mkdir \"$r/compile64\";cd \"$r/compile64\";cp ../python2238o/test_regress/upstream_host.cpp .",
+    "for i in t_reloop_local t_stream3 t_gate_chained;do",
+    " test -d \"../python2238o/test_regress/obj_velosim/$i/build0\";cp -a \"../python2238o/test_regress/obj_velosim/$i/build0\" \"$i\"",
+    " echo \"$i\";wc -lc \"$i/Vt.h\"",
+    " rc=0; start=$(date +%s);timeout -k 3 90 env TMPDIR=\"$PWD/$i\" clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -ftime-trace=\"$PWD/$i/profile.json\" -pthread -I\"$i\" -DVS_TIMING_LOOP=0 -DVS_SELF_DRIVEN=0 -DVS_SIM_TIME=1100ULL -DVS_MULT=1ULL upstream_host.cpp -o \"$i/probe\" >\"$i/log\" 2>&1 || rc=$?",
+    " echo \"status=$rc time=$(($(date +%s)-start))\"",
+    " if test -f \"$i/profile.json\";then LD_LIBRARY_PATH=\"$r/tools2238/pkg/usr/lib/x86_64-linux-gnu\" \"$r/tools2238/pkg/usr/bin/jq\" -r '[.traceEvents[]|select(.name|startswith(\"Total \"))]|sort_by(-.dur)|.[:8][]|[.name,.dur]|@tsv' \"$i/profile.json\";else tail -4 \"$i/log\";fi",
+    "done"
+  ],
+  "results": [
+    {
+      "id": "t_reloop_local",
+      "bytes": 469267,
+      "lines": 11078,
+      "eval_comb0_line": 4352,
+      "next_method_line": 11043,
+      "exit": 124,
+      "elapsed_s": 90
+    },
+    {
+      "id": "t_stream3",
+      "bytes": 571025,
+      "lines": 9155,
+      "eval_comb0_line": 937,
+      "next_method_line": 9119,
+      "exit": 0,
+      "elapsed_s": 69,
+      "clang_trace_us": {
+        "ExecuteCompiler": 68016048,
+        "Optimizer": 50431129,
+        "eval_comb0_GVNPass": 31674180,
+        "eval_comb0_OptFunction": 6049767
+      }
+    },
+    {
+      "id": "t_gate_chained",
+      "bytes": 1743814,
+      "lines": 18139,
+      "eval_comb0_line": 9084,
+      "next_method_line": 18106,
+      "exit": 124,
+      "elapsed_s": 90
+    }
+  ],
+  "interpretation": "Nested intervals overlap. Do not add. Only t_stream3 produced a complete trace. Test function partitioning at combinational item boundaries, preserving cyclic settle loop and order. No claim that splitting is beneficial yet."
+}

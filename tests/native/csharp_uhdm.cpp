@@ -1,0 +1,255 @@
+// Qualification adapter for externally produced packed VFE graphs.
+// No source parser or elaborator fallback is linked into the call path.
+#include "cpp_codegen.hpp"
+#include "vfe/uhdm/uhdm_graph.hpp"
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace {
+
+std::optional<int> parse_time_token(std::string_view token) {
+    int mag_exp = -1;
+    std::string_view unit;
+    if (token.starts_with("100")) { mag_exp = 2; unit = token.substr(3); }
+    else if (token.starts_with("10")) { mag_exp = 1; unit = token.substr(2); }
+    else if (token.starts_with("1")) { mag_exp = 0; unit = token.substr(1); }
+    else return std::nullopt;
+    int unit_exp = 0;
+    if (unit == "s") unit_exp = 0;
+    else if (unit == "ms") unit_exp = -3;
+    else if (unit == "us") unit_exp = -6;
+    else if (unit == "ns") unit_exp = -9;
+    else if (unit == "ps") unit_exp = -12;
+    else if (unit == "fs") unit_exp = -15;
+    else return std::nullopt;
+    return unit_exp + mag_exp;
+}
+
+bool parse_timescale_arg(std::string_view spec, int& unit_exp, int& prec_exp) {
+    const auto slash = spec.find('/');
+    if (slash == std::string_view::npos) return false;
+    auto u = parse_time_token(spec.substr(0, slash));
+    auto p = parse_time_token(spec.substr(slash + 1));
+    if (!u || !p || *p > *u) return false;
+    unit_exp = *u;
+    prec_exp = *p;
+    return true;
+}
+
+int usage() {
+    std::cerr << "usage: velosim_csharp_uhdm graph.uhdm fresh-output.h "
+                 "[--no-inline prefix existing-class-dir] [--public-flat-rw] [--four-state] "
+                 "[--split-initial basename existing-dir] [--trace] [--no-timing] [--timescale spec] "
+                 "[--timescale-override spec] [--no-assert-case] [--x-assign mode] [--x-initial mode] [--autoflush] [--self-driven]\n";
+    return 2;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    using namespace vfe::uhdm;
+    if (argc < 3) return usage();
+    velosim::compiler::EmitOptions opts;
+    opts.class_name = "Vt";
+    opts.verilator_compat = true;
+    opts.enable_coroutines = true;
+    opts.require_executable_timing = true;
+    opts.threads = 1;
+    std::string split_dir;
+    std::string startup_dir;
+    bool seen_no_inline = false;
+    bool seen_split_initial = false;
+    bool seen_public_flat = false;
+    bool seen_four_state = false;
+    bool seen_trace = false;
+    bool seen_no_timing = false;
+    bool seen_timescale = false;
+    bool seen_timescale_override = false;
+    bool seen_no_assert_case = false;
+    bool seen_x_assign = false;
+    bool seen_x_initial = false;
+    bool seen_dpi_hdr = false;
+    std::string dpi_hdr_path;
+    int ts_unit = -9, ts_prec = -12;
+    int tso_unit = -9, tso_prec = -12;
+    for (int i = 3; i < argc; ) {
+        const std::string_view arg = argv[i];
+        if (arg == "--dpi-hdr") {
+            if (seen_dpi_hdr || i + 1 >= argc || !argv[i + 1][0]) return usage();
+            seen_dpi_hdr = true;
+            dpi_hdr_path = argv[i + 1];
+            opts.dpi_header_filename = std::filesystem::path(dpi_hdr_path).filename().string();
+            i += 2;
+        } else if (arg == "--no-inline") {
+            if (seen_no_inline || seen_split_initial || i + 2 >= argc || !argv[i + 1][0] || !argv[i + 2][0]) return usage();
+            seen_no_inline = true;
+            opts.inline_processes = false;
+            opts.class_source_prefix = argv[i + 1];
+            split_dir = argv[i + 2];
+            if (!std::filesystem::is_directory(split_dir)) return usage();
+            i += 3;
+        } else if (arg == "--split-initial") {
+            if (seen_split_initial || seen_no_inline || i + 2 >= argc || !argv[i + 1][0] || !argv[i + 2][0]) return usage();
+            seen_split_initial = true;
+            opts.initial_source_filename = argv[i + 1];
+            startup_dir = argv[i + 2];
+            if (!std::filesystem::is_directory(startup_dir)) return usage();
+            i += 3;
+        } else if (arg == "--public-flat-rw") {
+            if (seen_public_flat) return usage();
+            seen_public_flat = true;
+            opts.emit_vpi = true;
+            ++i;
+        } else if (arg == "--four-state") {
+            if (seen_four_state) return usage();
+            seen_four_state = true;
+            opts.four_state = true;
+            opts.enable_coroutines = false;
+            ++i;
+        } else if (arg == "--trace") {
+            if (seen_trace) return usage();
+            seen_trace = true;
+            opts.emit_trace = true;
+            ++i;
+        } else if (arg == "--no-timing") {
+            if (seen_no_timing) return usage();
+            seen_no_timing = true;
+            opts.allow_delays = false;
+            opts.require_executable_timing = false;
+            ++i;
+        } else if (arg == "--timescale") {
+            if (seen_timescale || i + 1 >= argc) return usage();
+            seen_timescale = true;
+            if (!parse_timescale_arg(argv[i + 1], ts_unit, ts_prec)) return usage();
+            i += 2;
+        } else if (arg == "--timescale-override") {
+            if (seen_timescale_override || i + 1 >= argc) return usage();
+            seen_timescale_override = true;
+            opts.timescale_override = true;
+            if (!parse_timescale_arg(argv[i + 1], tso_unit, tso_prec)) return usage();
+            i += 2;
+        } else if (arg == "--no-assert-case") {
+            if (seen_no_assert_case) return usage();
+            seen_no_assert_case = true;
+            opts.assert_case = false;
+            ++i;
+        } else if (arg == "--assert-case") {
+            opts.assert_case = true;
+            ++i;
+        } else if (arg == "--no-assert") {
+            opts.assertions = false;
+            ++i;
+        } else if (arg == "--no-stop-fail") {
+            opts.stop_fail = false;
+            ++i;
+        } else if (arg == "--autoflush") {
+            opts.autoflush = true;
+            ++i;
+        } else if (arg == "--self-driven") {
+            // A model that owns its main has no name above the top module.
+            opts.scope_root.clear();
+            ++i;
+        } else if (arg == "--x-assign") {
+            if (seen_x_assign || i + 1 >= argc) return usage();
+            seen_x_assign = true;
+            const std::string_view m = argv[i + 1];
+            if (m == "0" || m == "fast") opts.x_assign_mode = 0;
+            else if (m == "1") opts.x_assign_mode = 1;
+            else if (m == "unique") opts.x_assign_mode = 2;
+            else return usage();
+            i += 2;
+        } else if (arg == "--x-initial") {
+            if (seen_x_initial || i + 1 >= argc) return usage();
+            seen_x_initial = true;
+            const std::string_view m = argv[i + 1];
+            if (m == "0" || m == "fast") opts.x_initial_mode = 0;
+            else if (m == "unique") opts.x_initial_mode = 1;
+            else return usage();
+            i += 2;
+        } else if (arg == "--x-initial-edge") {
+            opts.x_initial_edge = true;
+            ++i;
+        } else {
+            return usage();
+        }
+    }
+    if (seen_timescale_override) {
+        opts.time_unit_exponent = tso_unit;
+        opts.time_precision_exponent = tso_prec;
+    } else if (seen_timescale) {
+        opts.time_unit_exponent = ts_unit;
+        opts.time_precision_exponent = ts_prec;
+    } else if (!seen_four_state) {
+        // Match Verilator compat / main.cpp reference_time default (1ps/1ps).
+        opts.time_unit_exponent = -12;
+        opts.time_precision_exponent = -12;
+    }
+    try {
+        auto db = UhdmDatabase::load(std::string(argv[1]));
+        if (db.designs().size() != 1 || !db.elaboration_errors().empty() ||
+            !db.designs().front()->get_field_bool("VpiElaborated") ||
+            (db.designs().front()->get_field_list("TopModules").empty() &&
+             db.designs().front()->get_field_list("AllClasses").empty())) {
+            std::cerr << "VSIM_INVALID_INPUT_GRAPH expected one elaborated design with at least one top and no errors\n";
+            return 3;
+        }
+        std::cerr << "classes=" << db.get_factory(UhdmObjectType::ClassDefn).size()
+                  << " calls=" << db.get_factory(UhdmObjectType::MethodFuncCall).size()
+                  << " tasks=" << db.get_factory(UhdmObjectType::MethodTaskCall).size() << '\n';
+        auto model = velosim::compiler::emit_cpp26_model(db, opts);
+        for (const auto& e : model.errors) std::cerr << e << '\n';
+        if (!model.ok()) return 4;
+        if (seen_dpi_hdr) {
+            std::ofstream dpih(dpi_hdr_path, std::ios::binary | std::ios::noreplace);
+            if (!dpih) {
+                std::cerr << "VSIM_OUTPUT_REQUIRES_NEW_FILE " << dpi_hdr_path << '\n';
+                return 5;
+            }
+            dpih << (model.dpi_header_source.empty() ? std::string("#pragma once\n#include \"svdpi.h\"\n") : model.dpi_header_source);
+            dpih.close();
+            if (!dpih) return 5;
+        }
+        // A previous model must never satisfy a new generation request.
+        if (seen_split_initial && !model.initial_source.empty()) {
+            if (std::filesystem::exists(argv[2])) return 5;
+            auto path = std::filesystem::path(startup_dir) / opts.initial_source_filename;
+            std::ofstream part(path, std::ios::binary | std::ios::noreplace);
+            if (!part) {
+                std::cerr << "VSIM_OUTPUT_REQUIRES_NEW_FILE " << path << '\n';
+                return 5;
+            }
+            part << model.initial_source;
+            part.close();
+            if (!part) return 5;
+        }
+        if (seen_no_inline) {
+            if (std::filesystem::exists(argv[2])) return 5;
+            for (const auto& file : model.class_sources) {
+                auto path = std::filesystem::path(split_dir) / file.filename;
+                std::ofstream part(path, std::ios::binary | std::ios::noreplace);
+                if (!part) {
+                    std::cerr << "VSIM_OUTPUT_REQUIRES_NEW_FILE " << path << '\n';
+                    return 5;
+                }
+                part << file.source;
+                part.close();
+                if (!part) return 5;
+            }
+        }
+        std::ofstream out(argv[2], std::ios::binary | std::ios::noreplace);
+        if (!out) {
+            std::cerr << "VSIM_OUTPUT_REQUIRES_NEW_FILE " << argv[2] << '\n';
+            return 5;
+        }
+        out << model.header_source;
+        out.close();
+        return out ? 0 : 5;
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        return 6;
+    }
+}

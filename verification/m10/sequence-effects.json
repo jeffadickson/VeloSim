@@ -1,0 +1,88 @@
+{
+  "velosim": "068a35629cd90c0d2159d3b0592ef31607172352",
+  "frontend": "cd61573f8c6dcffe36a273523ea57c0f23e35683",
+  "regressionRevision": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "build": "WSL Ubuntu 24.04, Ninja Release Clang 19.1.1 -O3 -march=native, VELOSIM_CXX=clang++-19",
+  "compilerSha256": "11312e86b34eb61769ee7ed4e17bcb94a0f9515377ed01552d0b4ab26c491c63",
+  "eligibleSuite": {
+    "eligible": 1112,
+    "cleanFirstRunPasses": null,
+    "unverified": 1112,
+    "semanticFailures": null,
+    "unsupported": null,
+    "regressions": null,
+    "infrastructureFailures": null,
+    "flaky": null,
+    "reason": "Historical contracts and IDs unavailable"
+  },
+  "replay": {
+    "total": 46,
+    "confirmedPass": 25,
+    "expectedNegative": 9,
+    "confirmedOtherFailure": 9,
+    "infrastructureFailure": 1,
+    "referenceDisagreement": 2,
+    "changedInputsOrVerdicts": [],
+    "comparedTo": "compat-attempts.jsonl",
+    "eligibleCredit": 0
+  },
+  "native": {
+    "ctest": 17,
+    "failed": 0,
+    "seconds": 91.27,
+    "frontendPass": 104,
+    "frontendFail": 0
+  },
+  "screen": {
+    "sources": 758,
+    "generated": 619,
+    "rejected": 139,
+    "exitCsvSha256": "d51f8c0b3009c1915e302c4cac09cb92d907c23cf618dc7389369a2f79970042",
+    "newlyRejected": [
+      "t_queue_struct:21 unresolved method push_back previously discarded by folding"
+    ],
+    "focusExitZeroAndMarker": [
+      "t_assoc_wildcard_method",
+      "t_assoc",
+      "t_assoc_wildcard",
+      "t_array_type_methods"
+    ],
+    "withheld": "t_func_automatic_clear exits zero with marker but scalarizes a fixed array, resets static counters and hoists a dynamic initializer",
+    "stops": {
+      "t_unpacked_str_pair": 42
+    },
+    "eligibleCredit": 0
+  },
+  "requirements": [
+    "VSIM-M10-QUAL-037",
+    "VSIM-M10-QUAL-038",
+    "VFE-M10-INDEX-010"
+  ],
+  "before": [
+    "0 0 7 without output effect",
+    "3 empty strings and 3 zero elements"
+  ],
+  "after": [
+    "1 -1 effect 7",
+    "5 two one three one one",
+    "8 2 3 1 2 3 4 2 3"
+  ],
+  "negative": "concat_domain.sv:4 unsupported unpacked concatenation domain, exit 1",
+  "instrumentation": {
+    "clang19_asan_ubsan": "function_effects, sequence_concat, t_func_automatic_clear generated models",
+    "mutation": "replacing inserts with emplace_back() reproduced both incorrect sequence output lines",
+    "llvmCov19Percent": {
+      "cpp_codegen": {
+        "lines": 35.62,
+        "branches": 24.25,
+        "scope": "three models above plus incompatible domain generation"
+      },
+      "elaborator": {
+        "lines": 68.08,
+        "branches": 48.57,
+        "scope": "104 C++ tests"
+      }
+    }
+  },
+  "next": "static counters and fixed array return shape"
+}

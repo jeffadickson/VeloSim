@@ -1,0 +1,156 @@
+{
+  "frontend": "f1055e201b83cb315e7ee4546229c20750f70128",
+  "velosim": "5ca1d9504aa71da1c7e35d8c5ca04efca7f4897c",
+  "requirement": "VSIM-M10-QUAL-275",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize",
+  "readerSha256": "36f66e2c8a69e7b5d0eab709fde2e3103699b9ce102c87ee3b160e39a41ebb65",
+  "eligible": 2238,
+  "run": "cs377fold",
+  "selected": 8,
+  "accepted": 8,
+  "failed": 0,
+  "acceptedSimulations": 8,
+  "qualified": 0,
+  "retries": 0,
+  "workers": 3,
+  "columns": [
+    "driver",
+    "driver_sha256",
+    "phaseStatuses",
+    "seconds",
+    "driverAccepted",
+    "simulationAttempted"
+  ],
+  "cases": [
+    ["t_dynarray","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],16.131,true,true],
+    ["t_dynarray_cast_write","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],8.671,true,true],
+    ["t_dynarray_concat","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],15.723,true,true],
+    ["t_dynarray_init","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],11.667,true,true],
+    ["t_dynarray_method","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],28.231,true,true],
+    ["t_dynarray_multid","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],21.151,true,true],
+    ["t_dynarray_param","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],11.373,true,true],
+    ["t_dynarray_unpacked","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],9.228,true,true]
+  ],
+  "replays": [
+    {
+      "id": "t_dynarray",
+      "header": "75a399a1a4a3029c34b7a0ced879becd756c50d2e8035aeefe1139ae5f1fdf51",
+      "status": "observed",
+      "output_match": true,
+      "identified": 56,
+      "notObserved": 0
+    },
+    {
+      "id": "t_dynarray_cast_write",
+      "header": "4fcf2055c2105e6df62ee03030f9741a46176f7b661ca547d6cf0f7ff7dd04a1",
+      "status": "observed",
+      "output_match": true,
+      "identified": 4,
+      "notObserved": 0
+    },
+    {
+      "id": "t_dynarray_concat",
+      "header": "39382735cdfbde74cc5fcd22a453fb1685cfef6f80d8c6ac67cf1a7131dbedcc",
+      "status": "no-stop-sites",
+      "output_match": null,
+      "identified": 0,
+      "notObserved": 0
+    },
+    {
+      "id": "t_dynarray_init",
+      "header": "3d9f3fb0f19a69c8711696e32ccc5d53dd728aa9d79cc087a6c725f5b79dfcc7",
+      "status": "observed",
+      "output_match": true,
+      "identified": 11,
+      "notObserved": 0
+    },
+    {
+      "id": "t_dynarray_method",
+      "header": "90d337013f2c509bbea383c20b6f1513a964f3bd3c8fc763af6940b38aef83eb",
+      "status": "observed",
+      "output_match": true,
+      "identified": 60,
+      "notObserved": 0
+    },
+    {
+      "id": "t_dynarray_multid",
+      "header": "b1deb42adca12564eb556d98a82d108e81c1c61b7ce6da463c2b2650077bd78b",
+      "status": "observed",
+      "output_match": true,
+      "identified": 103,
+      "notObserved": 0
+    },
+    {
+      "id": "t_dynarray_param",
+      "header": "5f2dacd75dd79e6ffcf7d0b91b076f4d91aaa85a8525fd172ad7573e930facd9",
+      "status": "observed",
+      "output_match": true,
+      "identified": 12,
+      "notObserved": 0
+    },
+    {
+      "id": "t_dynarray_unpacked",
+      "header": "69828ec3833c4f5970c0ad5ec65762c03c373687a2c776cd4203fb963cf9d391",
+      "status": "observed",
+      "output_match": true,
+      "identified": 6,
+      "notObserved": 0
+    }
+  ],
+  "checks": {
+    "units": 224,
+    "properties": 99,
+    "iterations": 256,
+    "seed": "PCG(1,445001)",
+    "mutationSeed": "c-kMtpzoKNj1",
+    "vfeLineBranch": [
+      57.53,
+      44.36
+    ],
+    "generatedLineBranch": [
+      43.82,
+      25
+    ],
+    "sanitizers": [
+      "address",
+      "undefined"
+    ],
+    "probes": "arrayfold badalloc realloc rowvalues aliasrows tuplemap rowshapes livequery",
+    "driverSeconds": 45,
+    "slang": "12.2.0+1130e4d42",
+    "slangResultsInDeclarationOrder": {
+      "fixed_sums": [
+        50,
+        42,
+        29
+      ],
+      "dynamic_sums": [
+        50,
+        21,
+        8
+      ],
+      "SUMS_ARRAY": [
+        10,
+        9,
+        7,
+        4
+      ],
+      "SUMS_DYN": [
+        10,
+        6,
+        3,
+        1
+      ]
+    }
+  },
+  "frameworkDeltaFromD": [
+    ["t_dynarray",true],
+    ["t_dynarray_cast_write",true],
+    ["t_dynarray_concat",true],
+    ["t_dynarray_init",true],
+    ["t_dynarray_multid",true],
+    ["t_dynarray_param",true],
+    ["t_dynarray_unpacked",true]
+  ]
+}

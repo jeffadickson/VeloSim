@@ -1,0 +1,101 @@
+{
+  "requirement": "VSIM-M10-QUAL-010",
+  "parent": "3445c2e07cc1dc819b18a6805ae89d48acc80acb",
+  "frontend": "985acc6160fc0a0efcfd9ae5b320605f37f97e5a",
+  "sourceSha256": "4E394C2A87B0DC7955843886A5E15B7B873749918A38E3EF282FB760693327B1",
+  "build": "Ubuntu 24.04 WSL2 x86_64 Clang 19.1.1 Release Ninja -O3 -march=native, generated models C++20 -O3 -fvectorize -fslp-vectorize -pthread",
+  "eligibleSuite": {
+    "revision": null,
+    "eligible": 1112,
+    "historicalFirst": 593,
+    "historicalAdjusted": 595,
+    "checked": 0,
+    "unverified": 1112,
+    "firstRunPasses": null,
+    "semanticFailures": null,
+    "unsupported": null,
+    "regressions": null,
+    "infrastructureFailures": null,
+    "flaky": null
+  },
+  "before": "VSIM_UNSUPPORTED chain.sv:1:29 chained live force",
+  "after": [
+    42,
+    201,
+    201,
+    8
+  ],
+  "icarus12": [
+    42,
+    201,
+    201,
+    8
+  ],
+  "reversedOrderMutant": [
+    42,
+    42,
+    201,
+    8
+  ],
+  "ctest": {
+    "passed": 14,
+    "failed": 0,
+    "seconds": 16.31
+  },
+  "unitCoverage": {
+    "linesPercent": 71.19,
+    "branchesPercent": 52.7,
+    "scope": "cpp_codegen.cpp compiler_codegen unit driver Clang 19 O0"
+  },
+  "focused": [
+    {
+      "Id": "nba",
+      "InputHash": "3db9c214b3cd6d9ecc8e5ff0941ed168956e5aa1bb0c16a9b6f3c5e8f00829af",
+      "CompilerHash": "4dca586982b0f49d08f38bf4254fd488728098919b2bd3f0eebed7c6ddc62615",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "delay_zero",
+      "InputHash": "263962535042ac78dcbf737d54dee11ebf79f0241dc12f8b3968983033b19e0f",
+      "CompilerHash": "4dca586982b0f49d08f38bf4254fd488728098919b2bd3f0eebed7c6ddc62615",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "force_var",
+      "InputHash": "13ffc26a14e74a819c6d3fede7bb72b8c6bf57e8f44356a735fe8887b8b04771",
+      "CompilerHash": "4dca586982b0f49d08f38bf4254fd488728098919b2bd3f0eebed7c6ddc62615",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "force_dynamic",
+      "InputHash": "220e32409113d111e02915cce0458491941cfb77ea789ba77865cfc28800498d",
+      "CompilerHash": "4dca586982b0f49d08f38bf4254fd488728098919b2bd3f0eebed7c6ddc62615",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "mixed_nba",
+      "InputHash": "cb96f14e5da590618112f3bbbd0bf851f84e2ee0a0eca7e8474968a2303cee42",
+      "CompilerHash": "4dca586982b0f49d08f38bf4254fd488728098919b2bd3f0eebed7c6ddc62615",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "force_rebind",
+      "InputHash": "aca20d69117adadc888960233e1f9f70363e6ebdc79b16b1d2737324bfb5e94c",
+      "CompilerHash": "4dca586982b0f49d08f38bf4254fd488728098919b2bd3f0eebed7c6ddc62615",
+      "Verdict": "confirmed-pass"
+    },
+    {
+      "Id": "force_replace",
+      "InputHash": "216d077e80e019cda892691a0b4ac4771ded66df374c4ae539a46ba2f48ce9a4",
+      "CompilerHash": "4dca586982b0f49d08f38bf4254fd488728098919b2bd3f0eebed7c6ddc62615",
+      "Verdict": "reference-disagreement"
+    },
+    {
+      "Id": "force_min",
+      "InputHash": "e00c14a6b4876469e26d6d3e3fcdc9650a91be9417c5dd1371c621bd9974eb52",
+      "CompilerHash": "4dca586982b0f49d08f38bf4254fd488728098919b2bd3f0eebed7c6ddc62615",
+      "Verdict": "reference-disagreement"
+    }
+  ],
+  "next": "Independent reference for constant force replacement"
+}

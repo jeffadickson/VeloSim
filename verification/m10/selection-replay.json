@@ -1,0 +1,291 @@
+{
+  "requirement": "VSIM-M10-QUAL-147",
+  "date_utc": "2026-12-15",
+  "source": "guarded-constraints.json",
+  "velosim": "4f8589fbbe491a4124c60ddbdcea045732ef774a",
+  "frontend": "f2cca9f06ef517d43576d22826d492b3f219e334",
+  "qualified": false,
+  "tests": 25,
+  "seed": 2238,
+  "draw_shapes": 100,
+  "malformed": 100,
+  "mutations_killed": [
+    "attribute to closing line",
+    "terminate on inner lambda"
+  ],
+  "sha256_reach": "be742e9c04e64d5412d049893511bef3b5088623d7a8d90c0c2e6cf1ea51fb94",
+  "sha256_contracts": "3f31b516186e485eea3c94755da41f0789eb3ad1b2ec510fd4c87d6fb82aa5cb",
+  "coverage_reach_py": {
+    "covered_lines": 101,
+    "num_statements": 108,
+    "percent_covered": 91.9753086419753,
+    "percent_covered_display": "92",
+    "missing_lines": 7,
+    "excluded_lines": 0,
+    "percent_statements_covered": 93.51851851851852,
+    "percent_statements_covered_display": "94",
+    "num_branches": 54,
+    "num_partial_branches": 6,
+    "covered_branches": 48,
+    "missing_branches": 6,
+    "percent_branches_covered": 88.88888888888889,
+    "percent_branches_covered_display": "89"
+  },
+  "replays": [
+    {
+      "id": "t_constraint_inside_typedef_array",
+      "header": "8ad37d07cc43c84bb9fe4032ad6f3913fe3ee2a3c16f6714254e2dccab337c1e",
+      "guards": [
+        [
+          232,
+          227
+        ],
+        [
+          244,
+          239
+        ],
+        [
+          269,
+          264
+        ],
+        [
+          281,
+          276
+        ],
+        [
+          306,
+          301
+        ],
+        [
+          318,
+          313
+        ],
+        [
+          343,
+          338
+        ],
+        [
+          355,
+          350
+        ]
+      ],
+      "hits": [
+        "20",
+        "20",
+        "20",
+        "20",
+        "20",
+        "20",
+        "20",
+        "20"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_randomize_arraysel_membersel",
+      "header": "ce9650419a14117e25f685d47c81657363c2a907c88273247341e70f9c9bec49",
+      "guards": [
+        [
+          226,
+          218
+        ],
+        [
+          231,
+          230
+        ],
+        [
+          247,
+          239
+        ],
+        [
+          252,
+          251
+        ],
+        [
+          268,
+          260
+        ],
+        [
+          273,
+          272
+        ],
+        [
+          289,
+          281
+        ],
+        [
+          294,
+          293
+        ],
+        [
+          310,
+          302
+        ],
+        [
+          315,
+          314
+        ],
+        [
+          329,
+          323
+        ],
+        [
+          334,
+          333
+        ],
+        [
+          350,
+          342
+        ],
+        [
+          355,
+          354
+        ],
+        [
+          371,
+          363
+        ],
+        [
+          376,
+          375
+        ],
+        [
+          392,
+          384
+        ],
+        [
+          397,
+          396
+        ],
+        [
+          411,
+          405
+        ],
+        [
+          416,
+          415
+        ],
+        [
+          429,
+          424
+        ],
+        [
+          434,
+          433
+        ]
+      ],
+      "hits": [
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5",
+        "5"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_std_randomize_with",
+      "header": "5338d2b8549db4b92c814dced486673bc0dea1f7fcafbef1a4c1c9b9b276b974",
+      "guards": [
+        [
+          250,
+          217
+        ],
+        [
+          255,
+          254
+        ],
+        [
+          298,
+          263
+        ],
+        [
+          303,
+          302
+        ],
+        [
+          339,
+          310
+        ],
+        [
+          344,
+          343
+        ],
+        [
+          386,
+          352
+        ],
+        [
+          391,
+          390
+        ],
+        [
+          439,
+          398
+        ],
+        [
+          444,
+          443
+        ],
+        [
+          469,
+          468
+        ]
+      ],
+      "hits": [
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_std_randomize_static_member",
+      "header": "50c0e6c79a48dac3ab5d15d528e957483b3ae939b5d21c7627f5e7d02996447f",
+      "guards": [
+        [
+          201,
+          183
+        ],
+        [
+          281,
+          280
+        ]
+      ],
+      "hits": [
+        "42",
+        "20"
+      ],
+      "output_match": true,
+      "status": "observed"
+    }
+  ]
+}

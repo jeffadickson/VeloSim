@@ -1,0 +1,262 @@
+{
+  "velosim": "08e918b4add4f0a34f5cbc74799afa064fb02420",
+  "frontend": "cfafed7066fd3534fcd399896c9260d23ea6a380",
+  "regressionRevision": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "build": "WSL Ubuntu 24.04, Ninja Release Clang 19.1.1 -O3 -march=native, VELOSIM_CXX=clang++-19",
+  "compilerSha256": "1c0b1305dc1a5a90d6a3c10823003f895e1ad40b9e5f8ddc565057d8af81a4ce",
+  "eligibleSuite": {
+    "eligible": 1112,
+    "cleanFirstRunPasses": null,
+    "unverified": 1112,
+    "semanticFailures": null,
+    "unsupported": null,
+    "regressions": null,
+    "infrastructureFailures": null,
+    "flaky": null,
+    "reason": "Historical contracts and IDs unavailable"
+  },
+  "requirements": [
+    "VSIM-M10-QUAL-042",
+    "VFE-M10-INDEX-014",
+    "VSIM-M10-QUAL-043"
+  ],
+  "screen": {
+    "sources": 758,
+    "generated": 616,
+    "rejected": 142,
+    "exitCsvSha256": "b948e57c978e44f98caebd750a032a8a81a891da41967f3631d28144f2b3102d",
+    "inventory": "generation-08e918b.csv",
+    "changedFromChecked": [],
+    "credit": 0
+  },
+  "paired": {
+    "idsFrom": "interfaces.json",
+    "models": 14,
+    "exitZero": 14,
+    "emptyStderr": 14,
+    "markers": 13,
+    "nonMarker": "t_class_hier_construction printed moo:          42",
+    "hostSha256": "b341910fe166ace452a1cf66506da37a668d14a438368229c3895ec86c2bd56f",
+    "compile": "clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread -Igen -c",
+    "credit": 0
+  },
+  "comparison": {
+    "before": "d3571f1 + 562596f",
+    "checked": "f3aa4c3 + cfafed7",
+    "folded": "08e918b + cfafed7",
+    "source": "all ten f3aa4c3 generated headers containing _axis =",
+    "models": {
+      "t_array_index_increment": {
+        "before": {
+          "headerBytes": 18945,
+          "outcome": "run-0-marker"
+        },
+        "checked": {
+          "headerBytes": 23273,
+          "outcome": "run-0-marker"
+        },
+        "folded": {
+          "headerBytes": 19703,
+          "outcome": "run-0-marker"
+        }
+      },
+      "t_math_cmp": {
+        "before": {
+          "headerBytes": 117336,
+          "outcome": "run-0-marker"
+        },
+        "checked": {
+          "headerBytes": 191039,
+          "outcome": "run-0-marker"
+        },
+        "folded": {
+          "headerBytes": 115544,
+          "outcome": "run-0-marker"
+        }
+      },
+      "t_mem_banks": {
+        "before": {
+          "headerBytes": 11818,
+          "outcome": "run-0-marker"
+        },
+        "checked": {
+          "headerBytes": 12907,
+          "outcome": "run-0-marker"
+        },
+        "folded": {
+          "headerBytes": 12907,
+          "outcome": "run-0-marker"
+        }
+      },
+      "t_mem_multidim": {
+        "before": {
+          "headerBytes": 32406,
+          "outcome": "run-1"
+        },
+        "checked": {
+          "headerBytes": 37216,
+          "outcome": "run-0-marker"
+        },
+        "folded": {
+          "headerBytes": 36026,
+          "outcome": "run-0-marker"
+        }
+      },
+      "t_mem_multiwire": {
+        "before": {
+          "headerBytes": 24940,
+          "outcome": "run-0-marker"
+        },
+        "checked": {
+          "headerBytes": 30316,
+          "outcome": "run-0-marker"
+        },
+        "folded": {
+          "headerBytes": 29884,
+          "outcome": "run-0-marker"
+        }
+      },
+      "t_mem_packed": {
+        "before": {
+          "headerBytes": 45236,
+          "outcome": "run-0-marker"
+        },
+        "checked": {
+          "headerBytes": 54190,
+          "outcome": "run-0-marker"
+        },
+        "folded": {
+          "headerBytes": 44686,
+          "outcome": "run-0-marker"
+        }
+      },
+      "t_order_2d": {
+        "before": {
+          "headerBytes": 11337,
+          "outcome": "run-0-marker"
+        },
+        "checked": {
+          "headerBytes": 14593,
+          "outcome": "run-0-marker"
+        },
+        "folded": {
+          "headerBytes": 11137,
+          "outcome": "run-0-marker"
+        }
+      },
+      "t_param_array": {
+        "before": {
+          "headerBytes": 8463,
+          "outcome": "run-0-marker"
+        },
+        "checked": {
+          "headerBytes": 8870,
+          "outcome": "run-0-marker"
+        },
+        "folded": {
+          "headerBytes": 8438,
+          "outcome": "run-0-marker"
+        }
+      },
+      "t_select_lhs_oob": {
+        "before": {
+          "headerBytes": 19146,
+          "outcome": "run-0-marker"
+        },
+        "checked": {
+          "headerBytes": 19844,
+          "outcome": "run-0-marker"
+        },
+        "folded": {
+          "headerBytes": 19844,
+          "outcome": "run-0-marker"
+        }
+      },
+      "t_unpacked_init": {
+        "before": {
+          "headerBytes": 15589,
+          "outcome": "run-0-marker"
+        },
+        "checked": {
+          "headerBytes": 20473,
+          "outcome": "run-0-marker"
+        },
+        "folded": {
+          "headerBytes": 15289,
+          "outcome": "run-0-marker"
+        }
+      }
+    },
+    "foldedReleaseHeadersMatchInstrumented": true,
+    "headerBytes": [
+      305216,
+      412721,
+      313458
+    ],
+    "scope": "two-state diagnostic host -O0, not a speed measurement",
+    "reference": "Verilator 5.020 and folded t_mem_multidim both printed [1000] cyc==99 crc=65e3bddcd9bc2750 nar=ca wide=4edafed31ba6873f73 then the finish marker. Earlier stop at 90."
+  },
+  "directed": {
+    "before": "literal offset emission assertion failed",
+    "after": "compiler_codegen passed; checked_index transcripts matched checked-indices.json. literal_axis printed 33 xx xx.",
+    "checkedIndexHeaderBytes": {
+      "two": 9253,
+      "four": 6632
+    }
+  },
+  "instrumentation": {
+    "clang19_asan_ubsan": "both checked_index models, unknown, selector effects and literal axis",
+    "libFuzzer": {
+      "target": "checked_index_fuzz.cpp",
+      "runs": 20000,
+      "seed": 531042,
+      "maxLen": 128,
+      "findings": 0
+    },
+    "mutation": "First folded slot 4 changed to 3. Output x xx xx.",
+    "llvmCov19Percent": {
+      "cpp_codegen": {
+        "lines": 69.66,
+        "branches": 51.25,
+        "scope": "native compiler unit executable plus five sanitizer generations"
+      },
+      "cpp_codegen_4state": {
+        "lines": 49.18,
+        "branches": 47.19,
+        "scope": "same"
+      },
+      "elaborator": {
+        "lines": 68.19,
+        "branches": 48.81,
+        "scope": "109 C++ tests"
+      },
+      "checked_index_fuzz": {
+        "lines": 95.83,
+        "branches": 81.82
+      },
+      "generatedVtHeader": {
+        "lines": 73.79,
+        "branches": 76.47
+      }
+    }
+  },
+  "next": "restore nested array pattern dimensions and partial row writes",
+  "native": {
+    "ctest": 17,
+    "failed": 0,
+    "seconds": 239.06,
+    "frontendPass": 109,
+    "frontendFail": 0
+  },
+  "replay": {
+    "total": 46,
+    "confirmedPass": 25,
+    "expectedNegative": 9,
+    "confirmedOtherFailure": 9,
+    "infrastructureFailure": 1,
+    "referenceDisagreement": 2,
+    "changedInputsOrVerdicts": [],
+    "comparedTo": "compat-attempts.jsonl",
+    "eligibleCredit": 0
+  }
+}

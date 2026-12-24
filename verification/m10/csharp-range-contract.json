@@ -1,0 +1,907 @@
+{
+  "requirement": "VSIM-M10-QUAL-253",
+  "frontend": "6fe138fcb963cff2b985c2982b4bf1ca128b8afc",
+  "velosim": "c0f65c21bc6b71e700e6c63db6c9e4ebea6c8ffe",
+  "readerSha256": "0b4147ad480f71ef9989f612e95b1d78424299f981b1c608443c1068fd15fc30",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize",
+  "backendSha256": "96fd77ddd981587a0e578fdcd8c4e06bd8f1109edd90b0480be6e3f6a45db4ad",
+  "eligible": 2238,
+  "qualified": 0,
+  "baseline": "cs354views",
+  "run": "cs355ranges",
+  "workers": 3,
+  "seconds": 74,
+  "driverExit": 0,
+  "selected": 32,
+  "simulatedSuccess": 32,
+  "retries": 0,
+  "gains": [
+    "t_iface_array_multidim_ranges"
+  ],
+  "columns": [
+    "driver",
+    "driver_sha256",
+    "cs354views",
+    "result",
+    "statusVector",
+    "seconds"
+  ],
+  "cases": [
+    ["t_iface_array_multidim","214d8e5b3952712e213fd38fcbcd8a553da8f915704054554acc940f207786e2","pass","pass",[0,0,0,0],7.496],
+    ["t_iface_array_multidim_3d","214d8e5b3952712e213fd38fcbcd8a553da8f915704054554acc940f207786e2","pass","pass",[0,0,0,0],7.44],
+    ["t_iface_array_multidim_3d_port","214d8e5b3952712e213fd38fcbcd8a553da8f915704054554acc940f207786e2","pass","pass",[0,0,0,0],7.688],
+    ["t_iface_array_multidim_hier","214d8e5b3952712e213fd38fcbcd8a553da8f915704054554acc940f207786e2","pass","pass",[0,0,0,0],8.538],
+    ["t_iface_array_multidim_modport","214d8e5b3952712e213fd38fcbcd8a553da8f915704054554acc940f207786e2","pass","pass",[0,0,0,0],8.261],
+    ["t_iface_array_multidim_multi_inst","214d8e5b3952712e213fd38fcbcd8a553da8f915704054554acc940f207786e2","pass","pass",[0,0,0,0],9.201],
+    ["t_iface_array_multidim_nested","214d8e5b3952712e213fd38fcbcd8a553da8f915704054554acc940f207786e2","pass","pass",[0,0,0,0],6.387],
+    ["t_iface_array_multidim_nested_port","214d8e5b3952712e213fd38fcbcd8a553da8f915704054554acc940f207786e2","pass","pass",[0,0,0,0],6.591],
+    ["t_iface_array_multidim_port","214d8e5b3952712e213fd38fcbcd8a553da8f915704054554acc940f207786e2","pass","pass",[0,0,0,0],6.212],
+    ["t_iface_array_multidim_port_write","214d8e5b3952712e213fd38fcbcd8a553da8f915704054554acc940f207786e2","pass","pass",[0,0,0,0],6.305],
+    ["t_iface_array_multidim_ranges","8a820b7f9ccc1b13e58fbfbb94b3de25cc4c0af4a9602df9693eb8d1ce10a2ad","unsupported","pass",[0,0,0,0],7.106],
+    ["t_iface_array_multidim_xref","214d8e5b3952712e213fd38fcbcd8a553da8f915704054554acc940f207786e2","pass","pass",[0,0,0,0],6.036],
+    ["t_interface_generic","ccb7fd69301c9350fca75120946782ac612e01b6e8d6b6600f914459340cffa3","pass","pass",[0,0,0,0],5.775],
+    ["t_interface_generic2","dba30a399c3bfbc83d0ea4d4435b394227a12980d0cb78c4700385391f7873f3","pass","pass",[0,0,0,0],5.849],
+    ["t_interface_generic_array","ccb7fd69301c9350fca75120946782ac612e01b6e8d6b6600f914459340cffa3","pass","pass",[0,0,0,0],6.027],
+    ["t_interface_generic_array2","2cdb48476188962fbf550d8a6e3631b435b0cd4f9ef3a103075a44bc14e8bc4a","pass","pass",[0,0,0,0],6.643],
+    ["t_interface_generic_function","dba30a399c3bfbc83d0ea4d4435b394227a12980d0cb78c4700385391f7873f3","pass","pass",[0,0,0,0],6.189],
+    ["t_interface_generic_iface_forward","a4389692e3d64fd4ac94a5955bb48ab45b69dab3fa81f9a64c08cd9cacaa16ce","pass","pass",[0,0,0,0],6.127],
+    ["t_interface_generic_iface_param","dba30a399c3bfbc83d0ea4d4435b394227a12980d0cb78c4700385391f7873f3","pass","pass",[0,0,0,0],6.634],
+    ["t_interface_generic_mod_param","dba30a399c3bfbc83d0ea4d4435b394227a12980d0cb78c4700385391f7873f3","pass","pass",[0,0,0,0],6.686],
+    ["t_interface_generic_modport","dba30a399c3bfbc83d0ea4d4435b394227a12980d0cb78c4700385391f7873f3","pass","pass",[0,0,0,0],6.561],
+    ["t_interface_generic_modport2","25b122b3c198e0c054bc4010ba7efccedd5e2fb2c3ac676e1f712415bc109a95","pass","pass",[0,0,0,0],6.125],
+    ["t_interface_generic_modport_function","dba30a399c3bfbc83d0ea4d4435b394227a12980d0cb78c4700385391f7873f3","pass","pass",[0,0,0,0],5.993],
+    ["t_interface_generic_modport_function2","25b122b3c198e0c054bc4010ba7efccedd5e2fb2c3ac676e1f712415bc109a95","pass","pass",[0,0,0,0],6.126],
+    ["t_interface_generic_modport_param","dba30a399c3bfbc83d0ea4d4435b394227a12980d0cb78c4700385391f7873f3","pass","pass",[0,0,0,0],5.907],
+    ["t_interface_generic_modport_task","25b122b3c198e0c054bc4010ba7efccedd5e2fb2c3ac676e1f712415bc109a95","pass","pass",[0,0,0,0],5.773],
+    ["t_interface_generic_modport_task2","dba30a399c3bfbc83d0ea4d4435b394227a12980d0cb78c4700385391f7873f3","pass","pass",[0,0,0,0],5.771],
+    ["t_interface_generic_normal","dba30a399c3bfbc83d0ea4d4435b394227a12980d0cb78c4700385391f7873f3","pass","pass",[0,0,0,0],6.664],
+    ["t_interface_generic_positional","dba30a399c3bfbc83d0ea4d4435b394227a12980d0cb78c4700385391f7873f3","pass","pass",[0,0,0,0],6.602],
+    ["t_interface_generic_submod_param","25b122b3c198e0c054bc4010ba7efccedd5e2fb2c3ac676e1f712415bc109a95","pass","pass",[0,0,0,0],6.598],
+    ["t_interface_generic_task","25b122b3c198e0c054bc4010ba7efccedd5e2fb2c3ac676e1f712415bc109a95","pass","pass",[0,0,0,0],5.44],
+    ["t_interface_generic_task2","dba30a399c3bfbc83d0ea4d4435b394227a12980d0cb78c4700385391f7873f3","pass","pass",[0,0,0,0],5.414]
+  ],
+  "contracts": {
+    "passed": 38,
+    "tool": "coverage.py 7.18.0",
+    "backend": {
+      "lines": [
+        248,
+        267
+      ],
+      "branches": [
+        138,
+        148
+      ]
+    },
+    "tests": {
+      "lines": [
+        653,
+        653
+      ],
+      "branches": [
+        97,
+        98
+      ]
+    },
+    "mutation": "inverted binary condition detected"
+  },
+  "replay": {
+    "instrumentation": "LLVM 19 -O0",
+    "matched": 32,
+    "guardSites": 95,
+    "reached": 75,
+    "zeroReach": [
+      "t_interface_generic2",
+      "t_interface_generic_function",
+      "t_interface_generic_iface_forward",
+      "t_interface_generic_iface_param",
+      "t_interface_generic_mod_param",
+      "t_interface_generic_modport",
+      "t_interface_generic_modport_function",
+      "t_interface_generic_modport_param",
+      "t_interface_generic_modport_task2",
+      "t_interface_generic_normal",
+      "t_interface_generic_positional",
+      "t_interface_generic_task2"
+    ],
+    "scope": "Instrumented replay of generated failure guards only. Cannot detect omitted checks. No additional acceptance."
+  },
+  "reachability": [
+    {
+      "id": "t_iface_array_multidim",
+      "header": "6448202f1543cd01782d569df74c6b41e163f67b19eb24ec105a3abd5bec394d",
+      "guards": [
+        [
+          190,
+          185
+        ]
+      ],
+      "hits": [
+        "6"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_iface_array_multidim_3d",
+      "header": "e045a856610ab4ef544da455fc08c3f1a86d07d695c1f3c2ab6f36547cded08b",
+      "guards": [
+        [
+          251,
+          246
+        ]
+      ],
+      "hits": [
+        "12"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_iface_array_multidim_3d_port",
+      "header": "9a6f9625dadd33551e7883fe96d5a7cef38c485297eccc1b60ad95b22c97311e",
+      "guards": [
+        [
+          251,
+          246
+        ]
+      ],
+      "hits": [
+        "12"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_iface_array_multidim_hier",
+      "header": "b9bf47cbd8a02444909a5c51eb21959ec2b2f6b48407b3344c25a4f6647911c1",
+      "guards": [
+        [
+          190,
+          185
+        ]
+      ],
+      "hits": [
+        "6"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_iface_array_multidim_modport",
+      "header": "6c60e4f2f7b5d329f19e1d12a68597acefb7270cb7eaa0aaac3c5dffa367bcca",
+      "guards": [
+        [
+          166,
+          161
+        ]
+      ],
+      "hits": [
+        "6"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_iface_array_multidim_multi_inst",
+      "header": "a7ff396110c3a6ef8fc4c7f608bfbeb09c692b1002567796514436d0c7a6a6a8",
+      "guards": [
+        [
+          214,
+          209
+        ],
+        [
+          228,
+          223
+        ],
+        [
+          242,
+          237
+        ],
+        [
+          256,
+          251
+        ],
+        [
+          270,
+          265
+        ],
+        [
+          284,
+          279
+        ],
+        [
+          298,
+          293
+        ],
+        [
+          312,
+          307
+        ],
+        [
+          326,
+          321
+        ],
+        [
+          340,
+          335
+        ],
+        [
+          354,
+          349
+        ],
+        [
+          368,
+          363
+        ]
+      ],
+      "hits": [
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_iface_array_multidim_nested",
+      "header": "13197a6f6a86360bb08df996cec62718df8e1c5e677dc00df325e9d4046e710c",
+      "guards": [
+        [
+          197,
+          192
+        ],
+        [
+          207,
+          202
+        ]
+      ],
+      "hits": [
+        "4",
+        "4"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_iface_array_multidim_nested_port",
+      "header": "5d1098bba3c56537b163d7743f295e2f85838bc3e544cce7d472d909d2791a90",
+      "guards": [
+        [
+          197,
+          192
+        ],
+        [
+          207,
+          202
+        ]
+      ],
+      "hits": [
+        "4",
+        "4"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_iface_array_multidim_port",
+      "header": "af1d4b8ab62c23169e9ca7f9f5530153650349c73752db78a9436cedc2adb13f",
+      "guards": [
+        [
+          190,
+          185
+        ]
+      ],
+      "hits": [
+        "6"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_iface_array_multidim_port_write",
+      "header": "248b9f8a72a7940b11cf6ea50dd21998e1874f224041f776bb4f319b5f8ee496",
+      "guards": [
+        [
+          152,
+          147
+        ],
+        [
+          166,
+          161
+        ],
+        [
+          180,
+          175
+        ],
+        [
+          194,
+          189
+        ],
+        [
+          208,
+          203
+        ],
+        [
+          222,
+          217
+        ]
+      ],
+      "hits": [
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_iface_array_multidim_ranges",
+      "header": "11a1c088062e524b84ebd15f79ba95eff2459dac8a5f71d1c011e961256682d7",
+      "guards": [
+        [
+          251,
+          246
+        ],
+        [
+          265,
+          260
+        ],
+        [
+          279,
+          274
+        ],
+        [
+          293,
+          288
+        ],
+        [
+          307,
+          302
+        ],
+        [
+          321,
+          316
+        ],
+        [
+          335,
+          330
+        ],
+        [
+          349,
+          344
+        ],
+        [
+          363,
+          358
+        ],
+        [
+          377,
+          372
+        ],
+        [
+          391,
+          386
+        ],
+        [
+          405,
+          400
+        ],
+        [
+          419,
+          414
+        ],
+        [
+          433,
+          428
+        ],
+        [
+          447,
+          442
+        ],
+        [
+          461,
+          456
+        ],
+        [
+          475,
+          470
+        ],
+        [
+          489,
+          484
+        ],
+        [
+          503,
+          498
+        ],
+        [
+          517,
+          512
+        ],
+        [
+          531,
+          526
+        ]
+      ],
+      "hits": [
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_iface_array_multidim_xref",
+      "header": "1761e33bfcc80d0d57d347da4817ab014ac6790d7bd8b34670c2f4797179c3a1",
+      "guards": [
+        [
+          175,
+          170
+        ],
+        [
+          187,
+          182
+        ],
+        [
+          199,
+          194
+        ],
+        [
+          211,
+          206
+        ],
+        [
+          223,
+          218
+        ],
+        [
+          235,
+          230
+        ]
+      ],
+      "hits": [
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_interface_generic",
+      "header": "f44434e5e83eb67acafa61d971503071f771dcb3a5e38f3486d887e701f3fe8e",
+      "guards": [
+        [
+          127,
+          126
+        ],
+        [
+          140,
+          139
+        ]
+      ],
+      "hits": [
+        "1",
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_interface_generic2",
+      "header": "0a4b24fe4441a143e07f1600c2f9998d8c4ed038de130de45327c4ccd8a0a4f5",
+      "guards": [
+        [
+          138,
+          137
+        ],
+        [
+          145,
+          144
+        ],
+        [
+          152,
+          151
+        ],
+        [
+          159,
+          158
+        ]
+      ],
+      "hits": [
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_interface_generic_array",
+      "header": "f972c6418592a30ca060e81600b720c3ed3b55397a03db2db1eb94b9b8c4eaea",
+      "guards": [
+        [
+          128,
+          127
+        ],
+        [
+          141,
+          140
+        ]
+      ],
+      "hits": [
+        "1",
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_interface_generic_array2",
+      "header": "fad3561764d1d6d58d7efacba30ef46bd06dc95949efef247c00fd57d7132cc2",
+      "guards": [
+        [
+          141,
+          140
+        ],
+        [
+          148,
+          147
+        ],
+        [
+          164,
+          163
+        ],
+        [
+          171,
+          170
+        ],
+        [
+          195,
+          194
+        ],
+        [
+          205,
+          204
+        ],
+        [
+          218,
+          217
+        ],
+        [
+          225,
+          224
+        ],
+        [
+          249,
+          248
+        ],
+        [
+          256,
+          255
+        ],
+        [
+          269,
+          268
+        ]
+      ],
+      "hits": [
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_interface_generic_function",
+      "header": "fb3727d75bc282a458c7b94b4ac8ecd956354d250df211de4c202b940cbce33a",
+      "guards": [
+        [
+          130,
+          129
+        ]
+      ],
+      "hits": [
+        "0"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_interface_generic_iface_forward",
+      "header": "ab471b08d8a9385e0ab7b09b30ea3dd01e9e67c3f63bd6445fe1bc3e10c4382f",
+      "guards": [
+        [
+          137,
+          132
+        ],
+        [
+          151,
+          146
+        ]
+      ],
+      "hits": [
+        "0",
+        "0"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_interface_generic_iface_param",
+      "header": "f33d2654c24d2a9723dcc9fb1f5d0db6aa5e0d3c8346c51c4d9f85cb253b2141",
+      "guards": [
+        [
+          130,
+          129
+        ],
+        [
+          137,
+          136
+        ]
+      ],
+      "hits": [
+        "0",
+        "0"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_interface_generic_mod_param",
+      "header": "39becadae78a1b2e3a276c0340191b842406a2c3ae6935a6802c170a588638af",
+      "guards": [
+        [
+          130,
+          129
+        ]
+      ],
+      "hits": [
+        "0"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_interface_generic_modport",
+      "header": "cee8f10f5bd8666bc5b339bbbd2743625cb1baf15a16bf2583687dbae901270d",
+      "guards": [
+        [
+          130,
+          129
+        ]
+      ],
+      "hits": [
+        "0"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_interface_generic_modport2",
+      "header": "322e7fb573d57364a5f742bfd60d1bbf4240c6959030a458e6b5149bc6b57e3e",
+      "guards": [
+        [
+          122,
+          121
+        ]
+      ],
+      "hits": [
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_interface_generic_modport_function",
+      "header": "078f21b7d3c81de542c6cf8d9f1a0064fa0f7b3d343a0f231eb17313bb914c4a",
+      "guards": [
+        [
+          130,
+          129
+        ]
+      ],
+      "hits": [
+        "0"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_interface_generic_modport_function2",
+      "header": "825c12aa23e8cede3ace2a5c3a6838f96a32e7e700f6b7df0490e91adb024270",
+      "guards": [
+        [
+          122,
+          121
+        ]
+      ],
+      "hits": [
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_interface_generic_modport_param",
+      "header": "a945fe8e3613564eed1b21b518db55467faca0608757d25c1b488c35de708922",
+      "guards": [
+        [
+          130,
+          129
+        ],
+        [
+          137,
+          136
+        ]
+      ],
+      "hits": [
+        "0",
+        "0"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_interface_generic_modport_task",
+      "header": "d5c6c5334b3bebdebd8275d90e51a3b1332b3d44fcc6964c727285266dea8307",
+      "guards": [
+        [
+          124,
+          123
+        ]
+      ],
+      "hits": [
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_interface_generic_modport_task2",
+      "header": "4738fb4778108a754db33fc4da49a3f8f945911a4547e85aec82934c7f4e21c6",
+      "guards": [
+        [
+          128,
+          127
+        ]
+      ],
+      "hits": [
+        "0"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_interface_generic_normal",
+      "header": "6296b80ddae494e05e6c7414433b46608d5c99821576b2f6291298cf1ee34d58",
+      "guards": [
+        [
+          142,
+          141
+        ],
+        [
+          149,
+          148
+        ],
+        [
+          156,
+          155
+        ]
+      ],
+      "hits": [
+        "0",
+        "0",
+        "0"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_interface_generic_positional",
+      "header": "b1489c3884854977a559128a50e2fada3a8001ca6ac1471930d54636fb579e06",
+      "guards": [
+        [
+          132,
+          131
+        ]
+      ],
+      "hits": [
+        "0"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_interface_generic_submod_param",
+      "header": "28b1809d0a9f7ebeb952c2cb2bdedca518985ffb168562e469d6e0025cab260f",
+      "guards": [
+        [
+          216,
+          215
+        ]
+      ],
+      "hits": [
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_interface_generic_task",
+      "header": "efa1cef3d8de2f971ae1ac823f9d14565bfe93cc36dd44a2fa21deda9828eacc",
+      "guards": [
+        [
+          124,
+          123
+        ]
+      ],
+      "hits": [
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    },
+    {
+      "id": "t_interface_generic_task2",
+      "header": "709544c71b1fbea29077d7550abc38a2e0aa3079341c04d97302b362d0066032",
+      "guards": [
+        [
+          128,
+          127
+        ]
+      ],
+      "hits": [
+        "0"
+      ],
+      "output_match": true,
+      "status": "observed"
+    }
+  ]
+}

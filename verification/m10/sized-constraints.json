@@ -1,0 +1,196 @@
+{
+  "baseline": "AX",
+  "frontend": "2fcafb7d0af9dbf112d23256bffa07d00a1b680d",
+  "compiler": "58cc6486892e55f32d569716a15ec2b21888e0f15e5e5e45d4c7618927c6f135",
+  "backend": "737ac1537577046a70ae8ce5754ae11223b86d5f9caa262ddf2b8d7f98947583",
+  "elaborator": "1c2ca494dd1ca3adbf69c4a479e4a752d92a1b3ffed14c02ef8ebca5f2f0016f",
+  "qualified": false,
+  "sequence": "1e8df6e441630fce9f0b802a14815aa75e8a7cf26a0364c5f5efb11b948bc82f",
+  "seed": 2238,
+  "mutation": "mutate signed -1 sampler to 0, stop sized.sv:19",
+  "requirement": "VSIM-M10-QUAL-136",
+  "coveragePercent": {
+    "scope": "typed probe, sized_constraints.cmake and 41 drivers, llvm-cov-19 O0",
+    "cpp_codegen_random.inc": {
+      "lines": 63.44,
+      "branches": 44.2
+    },
+    "cpp_codegen_sequence_random.inc": {
+      "lines": 25.03,
+      "branches": 13.84
+    }
+  },
+  "driverHashes": {
+    "t_constraint_foreach_classref": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_constraint_global_nested_member": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+    "t_constraint_global_random": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+    "t_constraint_implication_set": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_constraint_inheritance_with": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_constraint_inside_typedef_array": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_constraint_shift_width": "9a3661b2a6ba1586b858435858096ab3fe5b81a4306a465cb91e218f5e6198ce",
+    "t_constraint_unsat": "67ea72a568bbf1db16a8caa2ed5b42cd57de8f515d8e47b926e15527b747093e",
+    "t_constraint_unsat_nowarn": "fcf4d00039ae1c74155efef7bf67a5c0c7ac7b68be5cede91e5b2d0e3635c6e9",
+    "t_constraint_unsat_protect_ids": "4d7146fbcfdd5ba13edfab6751ffdd35326f6306e541bafe42e7640a10864a36",
+    "t_randomize": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_randomize_arraysel_membersel": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+    "t_randomize_from_randomized_class": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+    "t_randomize_inline_var_ctl": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_randomize_inside_cond": "2b06a8edb8e9a90a3cce997fcf749b225526092fc265a94983c1dc71efac7758",
+    "t_randomize_local_paramed": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_randomize_member_select": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+    "t_randomize_method_with": "981b92d022a8f60e641eb1f121fa771be71931d6f62df4f497d0e3619ef017fa",
+    "t_randomize_method_with_scoping": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_randomize_param_with": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_randomize_prepost": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_randomize_prepost_with_baseref": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_randomize_rand_mode_constr": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_randomize_std_inside_queue": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_randomize_std_param_extends": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_randomize_std_static": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_randomize_this_inline": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_randomize_with_constraint": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+    "t_randomize_within_func": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+    "t_std_randomize": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+    "t_std_randomize_queue": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_std_randomize_static_member": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_std_randomize_with": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_constraint_dyn_size_inline": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_randomize_array_elem_with": "c6f9ae5913a2e2bb00b8569d85080008a3c85d460415fa4769e054502423c548",
+    "t_randomize_complex": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa",
+    "t_randomize_complex_arrays": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_randomize_complex_associative_arrays": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_randomize_complex_dynamic_arrays": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_randomize_complex_queue": "3256b4bdbc7592f6a6f07d8953d82b2ea449e067900a933b0614ed67606d28e4",
+    "t_randomize_complex_typedef": "3992c8e322b05019bd63d4deb72b85e6985dff2c6bf663a21a0cf64197ee51aa"
+  },
+  "observations": {
+    "t_randomize_prepost_with_baseref": {
+      "id": "t_randomize_prepost_with_baseref",
+      "header": "0aeeb82dea9261d686fcf864ace958bba407517af1e00045ffa0083966801799",
+      "guards": [
+        [
+          236,
+          231
+        ],
+        [
+          253,
+          248
+        ],
+        [
+          434,
+          429
+        ],
+        [
+          446,
+          441
+        ],
+        [
+          458,
+          453
+        ],
+        [
+          473,
+          468
+        ],
+        [
+          485,
+          480
+        ],
+        [
+          497,
+          492
+        ],
+        [
+          509,
+          504
+        ],
+        [
+          524,
+          519
+        ],
+        [
+          536,
+          531
+        ],
+        [
+          548,
+          543
+        ],
+        [
+          560,
+          555
+        ],
+        [
+          572,
+          567
+        ],
+        [
+          584,
+          579
+        ]
+      ],
+      "hits": [
+        "2",
+        "2",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1"
+      ],
+      "output_match": true,
+      "status": "observed"
+    }
+  },
+  "results": {
+    "t_constraint_foreach_classref": "generate-failure",
+    "t_constraint_global_nested_member": "generate-failure",
+    "t_constraint_global_random": "generate-failure",
+    "t_constraint_implication_set": "generate-failure",
+    "t_constraint_inheritance_with": "generate-failure",
+    "t_constraint_inside_typedef_array": "generate-failure",
+    "t_constraint_shift_width": "generate-failure",
+    "t_constraint_unsat": "generate-failure",
+    "t_constraint_unsat_nowarn": "generate-failure",
+    "t_constraint_unsat_protect_ids": "generate-failure",
+    "t_randomize": "generate-failure",
+    "t_randomize_arraysel_membersel": "generate-failure",
+    "t_randomize_from_randomized_class": "generate-failure",
+    "t_randomize_inline_var_ctl": "generate-failure",
+    "t_randomize_inside_cond": "generate-failure",
+    "t_randomize_local_paramed": "generate-failure",
+    "t_randomize_member_select": "generate-failure",
+    "t_randomize_method_with": "generate-failure",
+    "t_randomize_method_with_scoping": "generate-failure",
+    "t_randomize_param_with": "generate-failure",
+    "t_randomize_prepost": "generate-failure",
+    "t_randomize_prepost_with_baseref": "driver-ok-other",
+    "t_randomize_rand_mode_constr": "generate-failure",
+    "t_randomize_std_inside_queue": "generate-failure",
+    "t_randomize_std_param_extends": "generate-failure",
+    "t_randomize_std_static": "generate-failure",
+    "t_randomize_this_inline": "generate-failure",
+    "t_randomize_with_constraint": "generate-failure",
+    "t_randomize_within_func": "generate-failure",
+    "t_std_randomize": "generate-failure",
+    "t_std_randomize_queue": "generate-failure",
+    "t_std_randomize_static_member": "generate-failure",
+    "t_std_randomize_with": "generate-failure",
+    "t_constraint_dyn_size_inline": "driver-ok-other",
+    "t_randomize_array_elem_with": "driver-ok-other",
+    "t_randomize_complex": "driver-ok-other",
+    "t_randomize_complex_arrays": "driver-ok-other",
+    "t_randomize_complex_associative_arrays": "driver-ok-other",
+    "t_randomize_complex_dynamic_arrays": "driver-ok-other",
+    "t_randomize_complex_queue": "driver-ok-other",
+    "t_randomize_complex_typedef": "driver-ok-other"
+  }
+}

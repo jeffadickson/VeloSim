@@ -1,0 +1,63 @@
+{
+  "selected": 2238,
+  "qualified": 0,
+  "driver_ok": 868,
+  "simulated": 1163,
+  "counts": {
+    "driver-failure": 80,
+    "driver-ok-golden": 21,
+    "driver-ok-negative": 3,
+    "driver-ok-other": 784,
+    "expectation-or-driver-failure": 44,
+    "generate-failure": 745,
+    "native-failure": 14,
+    "no-simulation": 60,
+    "simulate-failure": 246,
+    "skip": 1,
+    "timeout-or-kill": 3,
+    "unsupported-failure": 237
+  },
+  "hashes": {
+    "driver.py": "c97edacc50420ec67fb4ceebde7d3c52ba13db3cecb074088ad039a9be108a73",
+    "velosim_backend.py": "899d55725dbf4dda55ecdedebb069a627f06629e5b4dad90ba98da19be3f7192",
+    "upstream_host.cpp": "2f4f26bbcb1d3b5ec21abfbcc95914c6dceffdf67a39775ecc3c973b19da22a6",
+    "velosim_cc": "bc40d2c6224c66d7cae3a7e8795777ac6473b2ece9300fa0ac69d8bbbb623dfe",
+    "velosim_driver.py": "ccce530f67d533d2434a981b016648a4f2775e77f313cfc0ced7982252ab84c4",
+    "input.vc": "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00"
+  },
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "frontend": "69f0994fd138d377f80ad83a2fb664ca7c01cd6c",
+  "compiler": "8422c89361a752e3e595f55843444fb90495be0d",
+  "adapter": "3bc264daff12309207e142b3e6942cf7bed06c70",
+  "driver_exit": 10,
+  "wall_seconds": 1560,
+  "failed": 1369,
+  "skipped": 1,
+  "missing": 0,
+  "simulated_driver_ok": 808,
+  "remaining_simulated_successes_unverified": 808,
+  "flaky_or_load_sensitive": [
+    "t_assoc",
+    "t_reloop_local",
+    "t_concat_string",
+    "t_gate_chained"
+  ],
+  "gained_raw": [
+    "t_stream2",
+    "t_stream3"
+  ],
+  "lost_raw": [],
+  "first_run": true,
+  "mode": "two-state --verilator-compat --threads 1 --prefix Vt, clang++-19 -O3 -fvectorize -fslp-vectorize -pthread, -j 7",
+  "dependencies": "Z3 4.8.12 and jq 1.7 verified. One upstream clang skip.",
+  "source_check": "diff -qr --exclude=__pycache__ from pinned t/ clean",
+  "next": "Resolve constructor target types. No retries added.",
+  "finish_race": [],
+  "native_crash": [],
+  "infrastructure_skips": 0,
+  "baseline": "python2238q",
+  "driver_id_sha256_pairs": "a5cff5f5831b5b5ae91b7ff6b4d8cf3752f864754e8677009818bbf5911fdbcb",
+  "confirmed_false_acceptance": [],
+  "native_timeouts": [],
+  "wait_evidence": "t_timing_wait1 emits the expected line. t_timing_wait2 matches upstream t/t_timing_wait2.out byte for byte. See relative-wait.json."
+}

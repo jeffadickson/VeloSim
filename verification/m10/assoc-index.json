@@ -1,0 +1,117 @@
+{
+  "requirement": "VSIM-M10-QUAL-029",
+  "compiler": "8ba215dae7787f3a7a2b9823fe31e967f538d13f",
+  "frontend": "9928b561f511c00040a0aa53196759d0d2c3c992",
+  "regressionRevision": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "build": "WSL Ubuntu 24.04, Ninja Release Clang 19.1.1 -O3 -march=native, VELOSIM_CXX=clang++-19",
+  "eligibleSuite": {
+    "eligible": 1112,
+    "cleanFirstRunPasses": null,
+    "unverified": 1112,
+    "semanticFailures": null,
+    "unsupported": null,
+    "regressions": null,
+    "infrastructureFailures": null,
+    "flaky": null,
+    "reason": "Historical contracts and IDs unavailable"
+  },
+  "change": "Use the declared packed index domain for two-state associative operations and a loop-local string cursor for foreach.",
+  "frontendInstrumented": {
+    "before": "a5ec569 with new packed_map_index_roundtrip, 98 pass and 1 failure",
+    "after": "99 passed",
+    "coverage": {
+      "file": "elaborator.cpp",
+      "linePct": 67.48,
+      "branchPct": 47.56
+    }
+  },
+  "directed": {
+    "before": "With 790de23 and 866a3e6 keys 1 and 2^64+1 collapsed to a single entry. Observed 1 20 20.",
+    "wide": [
+      "2 10 20",
+      "'{'h1:'ha, 'h10000000000000001:'h14}",
+      "10 20",
+      "1 1",
+      "1 10000000000000001",
+      "'{'h10000000000000001:'h2, 'h1:'h1}",
+      "1 0 1"
+    ],
+    "foreach": [
+      "empty=0",
+      "a 2",
+      "c 4",
+      "first=a",
+      "outer=42"
+    ],
+    "sweep": [
+      "size=512",
+      "left=256 bad=0"
+    ],
+    "negative": "exit 1, VSIM_UNSUPPORTED bad_cursor.sv:4:18 associative first requires one writable matching key variable",
+    "mutation": "Replacing wide signed comparison with unsigned reversed the sixth line of assoc_wide. One mutant detected.",
+    "method": "Clang 19 instrumentation -O0 on generator and elaborator, generated models built with clang++-19 -std=c++20 -O0 -pthread and the screen host.",
+    "generationCoverage": {
+      "file": "cpp_codegen.cpp",
+      "linePct": 32.4,
+      "branchPct": 21.23,
+      "inputs": [
+        "assoc_wide",
+        "assoc_foreach",
+        "t_assoc"
+      ]
+    }
+  },
+  "upstream": {
+    "id": "t_assoc",
+    "exit": 0,
+    "stdout": "*-* All Finished *-*",
+    "credit": 0,
+    "scope": "Plain two-state screen host only. Same-key readback missed the original alias."
+  },
+  "strictdocExport": true,
+  "limitations": "No random fuzz run, no full RTL compliance or speed claim. Matching wide cursors only. Port follow-ups 5, 6 and 7. No four-state storage change.",
+  "next": "Resolve remaining timeout evidence and recover historical eligibility contracts. Preserve constraints before accepting any randomization results.",
+  "compilerBinarySha256": "5c02221b683399ac8288cd434ebe8313ce22c0703a1f115822498a7820f80763",
+  "native": {
+    "frontendCpp": 99,
+    "firstRun": {
+      "ctestPassed": 16,
+      "total": 17,
+      "wallSeconds": 396.43,
+      "timeout": "compiler_binary at 240 seconds",
+      "compiler_patterns": 134.94,
+      "compiler_context": 110.33,
+      "compiler_codegen": 2.76
+    }
+  },
+  "replay": {
+    "total": 46,
+    "confirmedPass": 25,
+    "expectedNegative": 9,
+    "confirmedOtherFailure": 9,
+    "infrastructureFailure": 1,
+    "referenceDisagreement": 2,
+    "changedInputsOrVerdicts": [],
+    "comparedTo": "compat-attempts.jsonl",
+    "eligibleCredit": 0
+  },
+  "screen": {
+    "cases": 758,
+    "generated": 618,
+    "rejected": 140,
+    "exitCsvSha256": "1950674c94566c9e5af59b39735cd0a46f4a99286dfd3ed712838a19193fd147",
+    "change": "t_assoc_wildcard input.v:43:9 rejected instead of implicit narrowing. No execution credit.",
+    "eligibleCredit": 0
+  },
+  "headerComparison": "Release and instrumented builds produced byte-identical Vt.h for assoc_wide, assoc_foreach, assoc_sweep, t_assoc and the narrow probe.",
+  "narrow": {
+    "probe": "module t;\n  int s[bit signed [3:0]], u[bit [3:0]];\n  int i, status;\n  initial begin\n    s[15]=5; s[0]=4; s[1]=3;\n    u[15]=5; u[0]=4; u[1]=3;\n    $display(\"%p\",s);\n    $display(\"%p\",u);\n    $display(\"%0d %0d\",s[-1],u[31]);\n    status=s.first(i);\n    $display(\"%0d %0d\",status,i);\n    status=s.next(i);\n    $display(\"%0d %0d\",status,i);\n    $finish;\n  end\nendmodule",
+    "output": [
+      "'{'hf:'h5, 'h0:'h4, 'h1:'h3}",
+      "'{'h0:'h4, 'h1:'h3, 'hf:'h5}",
+      "5 5",
+      "1 -1",
+      "1 0"
+    ]
+  }
+}

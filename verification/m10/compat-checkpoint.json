@@ -1,0 +1,64 @@
+{
+  "compiler": "76addffdea1000d25c68ba1b7c56a8208c0c0212",
+  "frontend": "985acc6160fc0a0efcfd9ae5b320605f37f97e5a",
+  "compilerSha256": "c8d001fbc9e99ebf57796312e305a55f311f55e058c0c68688e4837674af3dd3",
+  "baseline": "e8c03bfffceca766c580ff410b3e00d5abd90449",
+  "build": "Ubuntu 24.04 WSL2 x86_64 Clang 19.1.1 Release Ninja -O3 -march=native, generated models C++20 -O3 -fvectorize -fslp-vectorize -pthread",
+  "eligibleSuite": {
+    "revision": null,
+    "eligible": 1112,
+    "historicalFirst": 593,
+    "historicalAdjusted": 595,
+    "checked": 0,
+    "unverified": 1112,
+    "firstRunPasses": null,
+    "semanticFailures": null,
+    "unsupported": null,
+    "regressions": null,
+    "infrastructureFailures": null,
+    "flaky": null
+  },
+  "ctest": {
+    "failed": 0,
+    "seconds": 12.19,
+    "passed": 14
+  },
+  "directed": {
+    "timeoutWithinControls": 1,
+    "changedOutcomesFromForceBatch": 0,
+    "unsupported": 6,
+    "positive": 25,
+    "flakinessAssessed": false,
+    "referenceDisagreement": [
+      "force_min",
+      "force_replace"
+    ],
+    "attempts": 46,
+    "expectedNegative": 9,
+    "deliberateControls": 4
+  },
+  "mutantsDetected": [
+    "signed division overflow returning zero",
+    "disconnected live force source"
+  ],
+  "coverage": {
+    "branchPercent": 52.6,
+    "scope": "compiler_codegen unit driver, cpp_codegen.cpp only, Clang 19 O0",
+    "linePercent": 71.07
+  },
+  "feedback": {
+    "checksum": "3ff86aa5",
+    "runsPerModel": 6,
+    "cyclesPerRun": 2000000,
+    "reference": "Verilator 5.020-1",
+    "generatedHeaderBytes": 5419,
+    "medianSeconds": {
+      "model": 0.0074841605,
+      "reference": 0.110126726,
+      "prior-model": 0.0074044595
+    },
+    "mode": "two-state --cc --threads 1"
+  },
+  "changes": "Self-running hosts, error and assertion handling, signed division, array bounds, live force, explicit time compatibility and fresh builds.",
+  "next": "Resolve the two force replacement discrepancies independently and expand checked two-state benchmarks."
+}

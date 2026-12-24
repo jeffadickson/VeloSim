@@ -1,0 +1,5 @@
+stage,seconds,max_rss_kib
+generate-vsim,0.00,8052
+generate-reference,0.08,13104
+build-vsim,4.34,216636
+build-reference,22.65,198408

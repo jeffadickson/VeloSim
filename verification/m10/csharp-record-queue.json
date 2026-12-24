@@ -1,0 +1,25 @@
+{
+  "requirement": "VSIM-M10-QUAL-277",
+  "frontend": "5b14ed403901410679908ec4c5f92eb3665b21b6",
+  "integrationFrontend": "ba0471a081a37ab6a71e1b1732686ac8fb6e160a",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "run": "cs380records",
+  "readerSha256": "a4a47febeed684a50b8a03f11d4350fa13f8172c64a7cb9be49fb01634ad469a",
+  "caseDetails": "csharp-eight-targets.json",
+  "driver": "t_queue_arg",
+  "guardSites": 6,
+  "reached": 6,
+  "compared": "First two application output lines from standalone Verilator v5.050 and VeloSim",
+  "sha256": "d7ba2ae6057f4fa8232f165c7029efbb5379e30e30973ffda8de33599b3f56c4",
+  "exact": true,
+  "negativeReaderRejections": 5,
+  "negativeExit": 4,
+  "readerCoverage": {
+    "tool": "llvm-cov-19",
+    "file": "cpp_codegen_string_records.inc",
+    "linesPercent": 92.55,
+    "branchesPercent": 64.04
+  },
+  "qualified": 0
+}

@@ -1,0 +1,110 @@
+{
+  "requirement": "VSIM-M10-QUAL-031",
+  "compiler": "5b0bc294cebda7b8f6b6c12768f8c1929f429a52",
+  "frontend": "acd100c47aa34ce71535b17da2af7447c9db255c",
+  "compilerBinarySha256": "68e7ee59b8b0a27059d17a2819d1e0f7f047b29e87e435b75239e2890c12ea0d",
+  "build": "WSL Ubuntu 24.04, Ninja Release Clang 19.1.1 -O3 -march=native, VELOSIM_CXX=clang++-19",
+  "regressionRevision": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "eligibleSuite": {
+    "eligible": 1112,
+    "cleanFirstRunPasses": null,
+    "unverified": 1112,
+    "semanticFailures": null,
+    "unsupported": null,
+    "regressions": null,
+    "infrastructureFailures": null,
+    "flaky": null,
+    "reason": "Historical contracts and IDs unavailable"
+  },
+  "change": "Retain associative declaration operands in frontend and run static map patterns once in the declaration scope. Reject unsupported automatic lifetimes.",
+  "directed": {
+    "file": "tests/native/assoc_init.sv",
+    "before": "544a06e and 9928b56 returned empty values. The first compiler-only change exposed three scalar RHS diagnostics.",
+    "beforeRows": [
+      "  0",
+      "new  1",
+      "  0",
+      "0 0 0"
+    ],
+    "afterRows": [
+      "letters empty 1",
+      "new empty 1",
+      "first missing 1",
+      "123 45 1"
+    ],
+    "negative": "auto.sv:3:19 VSIM_UNSUPPORTED automatic associative declaration initializer, exit 1",
+    "frontendRed": "99 passed and 1 failed on 9928b56 using the new test",
+    "frontendGreen": 100,
+    "coverage": {
+      "scope": "LLVM 19 instrumented -O0 generator and elaborator objects. Generator on assoc_init and t_assoc_wildcard only. Frontend on C++ test suite.",
+      "cpp_codegen": {
+        "linePct": 29.02,
+        "branchPct": 18.01
+      },
+      "elaborator": {
+        "linePct": 67.53,
+        "branchPct": 47.61
+      }
+    },
+    "sanitizers": "Clang 19 -O1 -fsanitize=address,undefined -fno-sanitize-recover=all on generated initializer model. Exit zero with unchanged output.",
+    "mutation": "Removing all three staged map commits from Vt.h changed every row back to the original failure. One mutant detected.",
+    "randomized": null
+  },
+  "reference": {
+    "version": "Verilator 5.020 Debian 5.020-1",
+    "flags": "--binary --top t --Mdir <fresh> -j 1",
+    "init": "Exit 1 STATICVAR converting static in loop to automatic. No comparison.",
+    "wide": "Exit 0. Both models store two entries and agree on all numeric reads, cursor values and deletion. Signed pattern order differs. Reference prints key 1 before 2^64+1 and adds trailing spaces to both patterns. No exact-match credit."
+  },
+  "screen": {
+    "cases": 758,
+    "generated": 618,
+    "rejected": 140,
+    "timeout": 0,
+    "exitCsvSha256": "820b4d81568e52875f273afd32587f342a6f1c082f470c8eb8440fdb960420fb",
+    "vsHostExit": "Only t_assoc_wildcard_method changed from generated to explicit unsupported automatic initializer at input.v:23:21",
+    "vsIndex": "t_assoc_wildcard generated again. t_assoc_wildcard_method now rejects.",
+    "models": [
+      "t_assoc",
+      "t_assoc_wildcard"
+    ],
+    "diagnosticRuns": "Both exit 0, empty stderr, completion marker. Release generator, Clang 19 -O0 -std=c++20 -pthread and plain upstream host.",
+    "credit": 0,
+    "priorRejectionCheck": "Replayed t_assoc_wildcard_method using 8ba215d generated header. Exit 1 at line 31, numeric keys printed instead of quoted strings. Earlier generated output had no initializer for points_q."
+  },
+  "limitations": "No recovery of historical IDs, no new fuzz campaign. C# and Rust ports tracked by frontend issues 5 through 8. Two-state associative probes only.",
+  "next": "Implement automatic associative initialization with per-activation storage and typed struct elements. Recheck signed ordering using a current independent reference.",
+  "native": {
+    "frontendCpp": 100,
+    "strictdocExport": true,
+    "ctestPassed": 17,
+    "total": 17,
+    "wallSeconds": 150.65,
+    "compiler_binary": 150.65,
+    "compiler_patterns": 59.17,
+    "extendedPatterns": "Separate cmake -P patterns.cmake with automatic rejection passed, seven models and four located rejections."
+  },
+  "replay": {
+    "total": 46,
+    "confirmedPass": 25,
+    "expectedNegative": 9,
+    "confirmedOtherFailure": 9,
+    "infrastructureFailure": 1,
+    "referenceDisagreement": 2,
+    "changedInputsOrVerdicts": [],
+    "comparedTo": "compat-attempts.jsonl",
+    "eligibleCredit": 0
+  },
+  "focused": {
+    "idsFrom": "interfaces.json",
+    "models": 14,
+    "stage": "execute",
+    "exitZero": 14,
+    "emptyStderr": 14,
+    "markers": 13,
+    "nonMarker": "t_class_hier_construction printed moo:          42",
+    "compile": "clang++-19 -std=c++20 -O3 -fvectorize -fslp-vectorize -pthread -Igen -c",
+    "hostSha256": "b341910fe166ace452a1cf66506da37a668d14a438368229c3895ec86c2bd56f",
+    "credit": 0
+  }
+}

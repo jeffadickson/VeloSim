@@ -1,0 +1,50 @@
+{
+  "requirement": "VFE-M10-TYPE-016",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "velosim": "6f9e614b5b791265f9f8a95aafb5ab797598debd",
+  "frontend": "b17dbc80b20e737e24d04a7194e84afa4d5375d0",
+  "compiler_sha256": "e57f8221fb9d1da8c074faeb089b635ab81acfc4b37f76404f2995353d9bbe23",
+  "mode": "two-state --verilator-compat --threads 1, clang++-19 -O3 -fvectorize -fslp-vectorize -pthread",
+  "gate": "focused against F",
+  "drivers": 50,
+  "jobs": 6,
+  "seconds": 140,
+  "first_run_for_revision": true,
+  "driver_ok": 28,
+  "driver_ok_other": 27,
+  "no_simulation": 1,
+  "simulate_failure": 17,
+  "generate_failure": 5,
+  "qualified": 0,
+  "previous_raw": 20,
+  "provisional_type_gains": [
+    "t_class_param_typedef6",
+    "t_mod_param_class_typedef1",
+    "t_mod_param_class_typedef2",
+    "t_mod_param_class_typedef3",
+    "t_mod_param_class_typedef4",
+    "t_mod_param_class_typedef5",
+    "t_mod_param_class_typedef6"
+  ],
+  "recovered_native_crash": [
+    "t_concat_string"
+  ],
+  "lost_raw": [],
+  "still_failing": "t_mod_param_class_typedef7 now rejects a parameter outside the signed 32-bit subset before the prior finish race",
+  "tests": {
+    "frontend_release": 115,
+    "frontend_instrumented": 115,
+    "adapter_contracts": 8,
+    "ctest": [
+      "compiler_codegen",
+      "compiler_child_delays",
+      "compiler_display_scope",
+      "compiler_class_handle"
+    ],
+    "mutation": "Forced first instance table. Expected 16, observed 10.",
+    "seed": 2238,
+    "property_cases": 24,
+    "coverage": "LLVM 19 elaborator.cpp 8559/12301 lines, 4784/9550 branches. See frontend M10-qualification.md."
+  },
+  "ports": "https://github.com/jeffadickson/velosim-frontend/issues/17"
+}

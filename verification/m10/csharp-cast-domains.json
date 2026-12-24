@@ -1,0 +1,186 @@
+{
+  "frontend": "99804f4eb0fd94bd74cf1c5c0ede0ab1f73ca042",
+  "velosim": "1cdd525fd32c2de92e06a4c0eaa4f42099587ed4",
+  "requirement": "VSIM-M10-QUAL-261",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release, Linux clang++-19 -O3 -fvectorize -fslp-vectorize",
+  "readerSha256": "a1a3a7132afbecf563189f514f4c1c485470784e567273b46853d28daff2953b",
+  "eligible": 2238,
+  "run": "cs363casts",
+  "selected": 20,
+  "accepted": 14,
+  "failed": 6,
+  "acceptedSimulations": 13,
+  "qualified": 0,
+  "retries": 0,
+  "workers": 3,
+  "columns": [
+    "driver",
+    "driver_sha256",
+    "phaseStatuses",
+    "seconds",
+    "driverAccepted",
+    "simulationAttempted"
+  ],
+  "cases": [
+    ["t_assoc","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],17.643,true,true],
+    ["t_assoc2","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],7.872,true,true],
+    ["t_assoc_compare","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],9.633,true,true],
+    ["t_assoc_enum","b901c44db45cdcdd003851837bc1394094b324d7bc783ea3b2ca5c32bfeb6d43",[0,0,0,0],9.555,true,true],
+    ["t_assoc_method","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],33.638,true,true],
+    ["t_assoc_ref_type","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],10.656,true,true],
+    ["t_assoc_wildcard","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],9.909,true,true],
+    ["t_assoc_wildcard_method","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],17.894,true,true],
+    ["t_cast","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],8.159,true,true],
+    ["t_cast_class","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,4],0.883,false,false],
+    ["t_cast_param_type","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],8.334,true,true],
+    ["t_cast_signed","4c7f9951b31741541f72b84f8ad12b63b040022d5c69ad6a758e0b08b46c7d12",[0,0,0,0],7.912,true,true],
+    ["t_cast_stream","6d45412fcb75529207ba8af21fef6af09de4f9bb8fa5953205c2105816de718d",[0,0,0],8.089,true,false],
+    ["t_cast_string","52a66fa82cab80232539c7cb9cbab0b1f8805702dfe5b4fd6bf3890fec664429",[0,4],0.761,false,false],
+    ["t_cast_types","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],9.136,true,true],
+    ["t_castdyn","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,4],0.768,false,false],
+    ["t_castdyn_enum","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,0],8.145,true,true],
+    ["t_castdyn_run_bad","905a02a1a196c6ba80d5ed3056ffd0e4b36bce3334ff419f960eb71bf5cf1ce5",[0,0,0,1],16.945,false,true],
+    ["t_typename","3f9391d1ae0b1eadb4707fd7052a11e61164106cb73cf343e079a0ccb3c17b10",[1],0.79,false,false],
+    ["t_typename_min","9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",[0,0,0,1],11.681,false,true]
+  ],
+  "replays": [
+    {
+      "id": "t_assoc",
+      "header": "2d0ffc29e522fccf5c1c0609595c0e346e443563d82dbd5609ec608ef7c269e1",
+      "status": "observed",
+      "output_match": true,
+      "identified": 61,
+      "notObserved": 0
+    },
+    {
+      "id": "t_assoc2",
+      "header": "8e0f6b0e61271037ddbec4d0935e97d875f1f18cd011b657d00639a9dde0546b",
+      "status": "observed",
+      "output_match": true,
+      "identified": 2,
+      "notObserved": 0
+    },
+    {
+      "id": "t_assoc_compare",
+      "header": "8d23f827f666016845ddc760ca76d3052d6e56065342e18646aa0f0fada766d4",
+      "status": "observed",
+      "output_match": true,
+      "identified": 20,
+      "notObserved": 0
+    },
+    {
+      "id": "t_assoc_enum",
+      "header": "ce1a434a71f5fa27b95b2e74727cb096ab186506fc72fcd3a5be6c69b08e0872",
+      "status": "observed",
+      "output_match": true,
+      "identified": 2,
+      "notObserved": 0
+    },
+    {
+      "id": "t_assoc_method",
+      "header": "7fee56363b761201754a663e00f05a7a73e6a50f520d2de2360828036f9f83b8",
+      "status": "observed",
+      "output_match": true,
+      "identified": 101,
+      "notObserved": 0
+    },
+    {
+      "id": "t_assoc_ref_type",
+      "header": "1b3eadf09534e40136e06fe77bd9d482004f3c10ec7a305e7b73f9cae4400c94",
+      "status": "observed",
+      "output_match": true,
+      "identified": 4,
+      "notObserved": 0
+    },
+    {
+      "id": "t_assoc_wildcard",
+      "header": "190b1984e719d5a05be6e85a0d4c7ac976b86c86f6bbb631b5f8b64bffa74649",
+      "status": "observed",
+      "output_match": true,
+      "identified": 12,
+      "notObserved": 0
+    },
+    {
+      "id": "t_assoc_wildcard_method",
+      "header": "f715f06b1f45af6985d2df1be0da1c52967639dd3ccd2da195be0ec0daf424db",
+      "status": "observed",
+      "output_match": true,
+      "identified": 48,
+      "notObserved": 0
+    },
+    {
+      "id": "t_cast",
+      "header": "2806c57bc8c8fb62c395c8f85e478951473b5a37c50e16ee7d53997d0bdb8272",
+      "status": "observed",
+      "output_match": true,
+      "identified": 34,
+      "notObserved": 0
+    },
+    {
+      "id": "t_cast_param_type",
+      "header": "e4a37751cf83ffab8d330d98109f7c1a9274beecebd91349db645c39653455cc",
+      "status": "observed",
+      "output_match": true,
+      "identified": 2,
+      "notObserved": 0
+    },
+    {
+      "id": "t_cast_signed",
+      "header": "6a7c47a791812281cd7d47c6a81b54d321f6d7ba85d132a6bc859eaddc538337",
+      "status": "observed",
+      "output_match": true,
+      "identified": 1,
+      "notObserved": 0
+    },
+    {
+      "id": "t_cast_types",
+      "header": "a937574729e4ac1941b8c800eee016c025bda6d63203302ea4f4ecfb718900ad",
+      "status": "observed",
+      "output_match": true,
+      "identified": 6,
+      "notObserved": 0
+    },
+    {
+      "id": "t_castdyn_enum",
+      "header": "3fb7c82ece3ef5dd7cc39ef8c147d4e5ea62a92df92ae36532e4b4a7f3b5ec6d",
+      "status": "observed",
+      "output_match": true,
+      "identified": 14,
+      "notObserved": 0
+    }
+  ],
+  "checks": {
+    "seconds": 72,
+    "unitPassed": 208,
+    "propertyTestsPassed": 85,
+    "iterations": 256,
+    "seed": "PCG(1,429001)",
+    "mutation": "Default target detected at (2,True), seed 9zyJ2fQzhu01",
+    "vfeCoverageLineBranch": [
+      57.04,
+      43.42
+    ],
+    "typesImplLineBranch": [
+      87.85,
+      81.75
+    ],
+    "constEvalImplLineBranch": [
+      62.46,
+      50.78
+    ],
+    "generatorLineBranch": [
+      30.02,
+      18.52
+    ],
+    "castModelLineBranch": [
+      46.41,
+      36.11
+    ],
+    "rekeyModelLineBranch": [
+      52.85,
+      42.65
+    ],
+    "sanitizers": "ASan and UBSan passed CAST_DOMAINS_OK and INDEX_COPY_OK. Negative VSIM_UNSUPPORTED line 8 column 10 exit 4, no model."
+  }
+}

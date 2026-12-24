@@ -1,0 +1,628 @@
+{
+  "frontend": "a76cb5d35f82712dc83ec76b5ceebdd64288423a",
+  "requirement": "VSIM-M10-QUAL-385",
+  "interval": "VFE-M10-INTERVAL-224",
+  "upstream": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "mode": "C# two-state, .NET 11.0.101 Release (pin501), Linux Clang 19.1.1 Release (build448)",
+  "vfeDllSha256": "3fd76446b6126d17367150004f711e6ca121599b3068eaf93383fffc212cd5c4",
+  "vfeCsDllSha256": "936b10f204317d026ee6614bdfdf8ebaadedacf6f5f40dc4b65f923cb19b4af5",
+  "readerSha256": "20e61b48c58abe3fe03986461205755311b4b84ab7621256bcbf485e30317bcc",
+  "frontendVerification": {
+    "vfeTestsPassed": 328,
+    "vfeTestsFailed": 0,
+    "classConstraintTestsPassed": 199,
+    "classConstraintTestsFailed": 0,
+    "fuzzIter": 256,
+    "newFuzzSeed": "PCG(1,575001)",
+    "coverletMergedVfe": {
+      "linePct": 60.86,
+      "branchPct": 49.56,
+      "methodPct": 72.14
+    },
+    "compiledMutantsKilled": 3,
+    "compiledMutantsTotal": 3
+  },
+  "nativeVerification": {
+    "nonPausedCTestsPassed": 56,
+    "nonPausedCTestsTotal": 56,
+    "preExistingVfeCppFailures": [
+      "compiler_codegen",
+      "compiler_object_random"
+    ],
+    "focusedPackedProbesPassed": 9,
+    "focusedPackedProbesTotal": 9,
+    "focusedProbes": [
+      "badfork",
+      "badmethodfork",
+      "namedfork_sync",
+      "baddisable",
+      "forcerelease",
+      "badforce",
+      "badprocstmt",
+      "functionbounds",
+      "functioncycle"
+    ],
+    "fullPackedSuiteDeferredTo": "VSIM-M10-QUAL-386",
+    "asanUbsanVtH": {
+      "status": "clean",
+      "stdout": "NAMEDFORK_SYNC_OK",
+      "linePct": 61.15,
+      "regionPct": 36.97,
+      "branchPct": 34.0
+    },
+    "asanUbsanReaderCppCodegen": {
+      "status": "clean",
+      "probes": [
+        "namedfork_sync",
+        "baddisable (exit 4)"
+      ],
+      "linePct": 24.75,
+      "functionPct": 42.68,
+      "regionPct": 18.88,
+      "branchPct": 15.12
+    }
+  },
+  "run": "cs501fork",
+  "selected": 15,
+  "accepted": 7,
+  "failed": 8,
+  "retries": 0,
+  "workers": 2,
+  "summary": "==TESTS DONE, FAILED: Passed 7  Failed 8  Time 0:32",
+  "genuineGains": [
+    "t_disable_empty",
+    "t_disable_genfor2",
+    "t_for_break",
+    "t_for_disable_dot",
+    "t_fork_label_timing",
+    "t_func_recurse_param",
+    "t_var_init_static_automatic"
+  ],
+  "honestAsyncControlsRejected": [
+    "t_disable",
+    "t_disable_empty_outside",
+    "t_disable_inside",
+    "t_disable_outside",
+    "t_disable_outside2",
+    "t_disable_outside3",
+    "t_disable_task_simple",
+    "t_unroll_automatic_task_fork"
+  ],
+  "reachability": {
+    "targetsChecked": 7,
+    "observedTargets": 5,
+    "noStopSiteTargets": [
+      "t_disable_empty",
+      "t_fork_label_timing"
+    ],
+    "details": [
+      {
+        "id": "t_disable_empty",
+        "header": "69ea11dbd651b93b0ddd31ba2b5cfb4b86996254da52e638e1c05ca44d5bc268",
+        "guards": [],
+        "initial": "48df234b234998c83febaecdbf3c3ccfcae14b1427b98573bf54540fb45839ea",
+        "sources": [],
+        "status": "no-stop-sites"
+      },
+      {
+        "id": "t_disable_genfor2",
+        "header": "f10f886de976485df462a972643cf399f6a6128e32b8227f1fb263938116eef4",
+        "guards": [
+          [
+            137,
+            136
+          ],
+          [
+            165,
+            164
+          ],
+          [
+            193,
+            192
+          ]
+        ],
+        "hits": [
+          "1",
+          "1",
+          "1"
+        ],
+        "output_match": true,
+        "status": "observed"
+      },
+      {
+        "id": "t_for_break",
+        "header": "8e244e88cbffd257eb2443e0c7c1e4ba32c6e4d598478eb665418305cdcf9467",
+        "guards": [
+          [
+            267,
+            266
+          ],
+          [
+            272,
+            271
+          ],
+          [
+            277,
+            276
+          ],
+          [
+            289,
+            288
+          ],
+          [
+            294,
+            293
+          ]
+        ],
+        "hits": [
+          "80",
+          "80",
+          "80",
+          "1",
+          "1"
+        ],
+        "output_match": true,
+        "status": "observed"
+      },
+      {
+        "id": "t_for_disable_dot",
+        "header": "6d0277c49001e6f683e3cf4ccc3903934a793179c8438b700dcca82e51ee377f",
+        "guards": [
+          [
+            22,
+            21
+          ]
+        ],
+        "initial": "071029129e3f33ae033b5a70b4a53743ec97acd17c2fca9caaf73ac2eebf86cc",
+        "sources": [
+          "Vt_for_disable_dot___024root__build0__Slow.cpp"
+        ],
+        "hits": [
+          "1"
+        ],
+        "output_match": true,
+        "status": "observed"
+      },
+      {
+        "id": "t_fork_label_timing",
+        "header": "2b9612d814269314502f344e0a3aadddf75dd189fbf2c1c53594832da37fc5f4",
+        "guards": [],
+        "initial": "24d0346f8a4299195912b5ef72ffa789bd179329f6129b2902b74b15968668b9",
+        "sources": [],
+        "status": "no-stop-sites"
+      },
+      {
+        "id": "t_func_recurse_param",
+        "header": "f1f21c233eab9b64256be22fa8b10ba739155c0c0380c7a58bcf9176387bee0d",
+        "guards": [
+          [
+            9,
+            4
+          ],
+          [
+            21,
+            16
+          ],
+          [
+            33,
+            28
+          ]
+        ],
+        "initial": "c61f8b99006ebd960ae5421c0e1d8aaadece87666571deb285cd4e214938b6f0",
+        "sources": [
+          "Vt_func_recurse_param___024root__build0__Slow.cpp",
+          "Vt_func_recurse_param___024root__build0__Slow.cpp",
+          "Vt_func_recurse_param___024root__build0__Slow.cpp"
+        ],
+        "hits": [
+          "1",
+          "1",
+          "1"
+        ],
+        "output_match": true,
+        "status": "observed"
+      },
+      {
+        "id": "t_var_init_static_automatic",
+        "header": "00886d50616d1840c0e1ae51b5c3b53dd72d9bdc8f2314858e595356d4b6fefc",
+        "guards": [
+          [
+            246,
+            241
+          ],
+          [
+            257,
+            252
+          ],
+          [
+            267,
+            262
+          ],
+          [
+            278,
+            273
+          ],
+          [
+            288,
+            283
+          ],
+          [
+            299,
+            294
+          ],
+          [
+            310,
+            305
+          ],
+          [
+            321,
+            316
+          ],
+          [
+            332,
+            327
+          ],
+          [
+            343,
+            338
+          ],
+          [
+            438,
+            433
+          ],
+          [
+            449,
+            444
+          ],
+          [
+            459,
+            454
+          ],
+          [
+            470,
+            465
+          ],
+          [
+            480,
+            475
+          ],
+          [
+            491,
+            486
+          ],
+          [
+            502,
+            497
+          ],
+          [
+            513,
+            508
+          ],
+          [
+            524,
+            519
+          ],
+          [
+            535,
+            530
+          ],
+          [
+            554,
+            549
+          ],
+          [
+            589,
+            584
+          ],
+          [
+            600,
+            595
+          ],
+          [
+            610,
+            605
+          ],
+          [
+            621,
+            616
+          ],
+          [
+            631,
+            626
+          ],
+          [
+            642,
+            637
+          ],
+          [
+            653,
+            648
+          ],
+          [
+            664,
+            659
+          ],
+          [
+            675,
+            670
+          ],
+          [
+            686,
+            681
+          ],
+          [
+            10,
+            5
+          ],
+          [
+            35,
+            30
+          ],
+          [
+            45,
+            40
+          ],
+          [
+            56,
+            51
+          ],
+          [
+            66,
+            61
+          ],
+          [
+            77,
+            72
+          ],
+          [
+            87,
+            82
+          ],
+          [
+            98,
+            93
+          ],
+          [
+            109,
+            104
+          ],
+          [
+            120,
+            115
+          ],
+          [
+            131,
+            126
+          ],
+          [
+            142,
+            137
+          ]
+        ],
+        "initial": "2effcf21a65e67387a4022a9f566a45eaf07e552e3f252e3d581c8f3ae56b42f",
+        "sources": [
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt.h",
+          "Vt_var_init_static_automatic___024root__build0__Slow.cpp",
+          "Vt_var_init_static_automatic___024root__build0__Slow.cpp",
+          "Vt_var_init_static_automatic___024root__build0__Slow.cpp",
+          "Vt_var_init_static_automatic___024root__build0__Slow.cpp",
+          "Vt_var_init_static_automatic___024root__build0__Slow.cpp",
+          "Vt_var_init_static_automatic___024root__build0__Slow.cpp",
+          "Vt_var_init_static_automatic___024root__build0__Slow.cpp",
+          "Vt_var_init_static_automatic___024root__build0__Slow.cpp",
+          "Vt_var_init_static_automatic___024root__build0__Slow.cpp",
+          "Vt_var_init_static_automatic___024root__build0__Slow.cpp",
+          "Vt_var_init_static_automatic___024root__build0__Slow.cpp",
+          "Vt_var_init_static_automatic___024root__build0__Slow.cpp"
+        ],
+        "hits": [
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "1",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "1",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3"
+        ],
+        "output_match": true,
+        "status": "observed"
+      }
+    ]
+  },
+  "columns": [
+    "driver",
+    "driver_sha256",
+    "kind",
+    "phaseStatuses",
+    "seconds",
+    "qualified"
+  ],
+  "cases": [
+    [
+      "t_disable",
+      "9a40ce01bd4c94ace374217a897917aac5a3c2f4ad7e5bc54a4aa6f45ed9b987",
+      "generate-failure",
+      null,
+      0.39,
+      false
+    ],
+    [
+      "t_disable_empty",
+      "4de08cc4637e6265f40772e0c5927aa1253920d23c5cb3388692fdc6761b756e",
+      "driver-ok-other",
+      null,
+      6.826,
+      false
+    ],
+    [
+      "t_disable_empty_outside",
+      "9a40ce01bd4c94ace374217a897917aac5a3c2f4ad7e5bc54a4aa6f45ed9b987",
+      "generate-failure",
+      null,
+      0.615,
+      false
+    ],
+    [
+      "t_disable_genfor2",
+      "4de08cc4637e6265f40772e0c5927aa1253920d23c5cb3388692fdc6761b756e",
+      "driver-ok-other",
+      null,
+      7.76,
+      false
+    ],
+    [
+      "t_disable_inside",
+      "9a40ce01bd4c94ace374217a897917aac5a3c2f4ad7e5bc54a4aa6f45ed9b987",
+      "generate-failure",
+      null,
+      0.477,
+      false
+    ],
+    [
+      "t_disable_outside",
+      "9a40ce01bd4c94ace374217a897917aac5a3c2f4ad7e5bc54a4aa6f45ed9b987",
+      "generate-failure",
+      null,
+      0.515,
+      false
+    ],
+    [
+      "t_disable_outside2",
+      "9a40ce01bd4c94ace374217a897917aac5a3c2f4ad7e5bc54a4aa6f45ed9b987",
+      "generate-failure",
+      null,
+      0.6,
+      false
+    ],
+    [
+      "t_disable_outside3",
+      "9a40ce01bd4c94ace374217a897917aac5a3c2f4ad7e5bc54a4aa6f45ed9b987",
+      "generate-failure",
+      null,
+      0.586,
+      false
+    ],
+    [
+      "t_disable_task_simple",
+      "9a40ce01bd4c94ace374217a897917aac5a3c2f4ad7e5bc54a4aa6f45ed9b987",
+      "generate-failure",
+      null,
+      0.576,
+      false
+    ],
+    [
+      "t_for_break",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "driver-ok-other",
+      null,
+      7.857,
+      false
+    ],
+    [
+      "t_for_disable_dot",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "driver-ok-other",
+      null,
+      7.513,
+      false
+    ],
+    [
+      "t_fork_label_timing",
+      "24c6f211fba54118c5c38753568c2b1b3a09d74688c7b5b250d6d381b6da14a1",
+      "driver-ok-other",
+      null,
+      7.668,
+      false
+    ],
+    [
+      "t_func_recurse_param",
+      "9132d5d5a1c7bfc54a6997473948b42ab134a7b25fdbdb8a0c87568082f9a4b8",
+      "driver-ok-other",
+      null,
+      6.5,
+      false
+    ],
+    [
+      "t_unroll_automatic_task_fork",
+      "37659dec94f9c8083f2c778c7980b70e5fa1a93501c0b9eea637a4ec0ebcc162",
+      "generate-failure",
+      null,
+      0.601,
+      false
+    ],
+    [
+      "t_var_init_static_automatic",
+      "e16548989f2baeb98d7aec9dac127005632e1f4b6704563eaa41fc4ea65b7fef",
+      "driver-ok-other",
+      null,
+      11.287,
+      false
+    ]
+  ]
+}

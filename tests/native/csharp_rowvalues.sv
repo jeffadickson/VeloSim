@@ -1,0 +1,61 @@
+// Copy versus alias, replication, non-inserting queries and row lifetime.
+module t;
+  integer keyed[string][];
+  integer wildmap[*][];
+  integer fixed_rows[2][];
+  integer dyn[][] = '{3{'{4,5}}};
+  integer copy[][];
+  integer src[]='{11,12};
+  integer q[$][];
+  struct {integer i; integer a[];} rec,other;
+  byte narrow[][]='{'{120,10}};
+  int step;
+  initial begin
+    if ($dimensions(fixed_rows)!=3 || $unpacked_dimensions(keyed)!=2 ||
+        $dimensions(wildmap)!=3 || $dimensions(dyn)!=3) $stop;
+    if (dyn.size()!=3 || dyn[0][0]!=4 || dyn[2][1]!=5) $stop;
+    copy=dyn;
+    dyn[0][0]=77;
+    if (copy[0][0]!=4 || dyn[2][0]!=4 || dyn[0][0]!=77) $stop;
+    copy='{2{src}};
+    src[0]=21;
+    if (copy[0][0]!=11 || copy[1][0]!=11) $stop;
+    copy[1][0]=9;
+    if (copy[0][0]!=11 || copy[1].sum!=21) $stop;
+    if ($size(copy[0])!=2 || $right(copy[1])!=1) $stop;
+    step=0;
+    if ($size(copy[step++])!=2 || step!=1) $stop;
+    copy[0].delete();
+    if ($high(copy[0])!=-1 || copy[1].size()!=2 || copy.size()!=2) $stop;
+    copy='{2{'{}}};
+    if (copy.size()!=2 || copy[0].size()!=0 || copy[1].size()!=0) $stop;
+    copy.delete();
+    if (copy.size()!=0) $stop;
+    keyed["a"]=new[3];
+    wildmap[5]=new[4];
+    if (keyed["a"].size!=3 || wildmap[5].size()!=4) $stop;
+    keyed["a"].delete();
+    wildmap[5].delete();
+    if (keyed.num()!=1 || wildmap.num()!=1 || keyed["a"].size()!=0 || wildmap[5].size()!=0) $stop;
+    fixed_rows[1]=new[2];
+    if ($size(fixed_rows[1])!=2 || $right(fixed_rows[0])!=-1) $stop;
+    q.push_back(src);
+    src[1]=0;
+    if (q.size()!=1 || q[0][1]!=12) $stop;
+    q.push_back('{7});
+    q[$-1].delete();
+    if (q.size()!=2 || q[0].size()!=0 || q[1].size()!=1) $stop;
+    q.delete();
+    if (q.size()!=0) $stop;
+    rec.i=7;
+    rec.a=new[3];
+    rec.a[1]=11;
+    other.a=new[4];
+    if (rec.i!=7 || rec.a.size!=3 || rec.a[1]!=11 || other.a.size()!=4) $stop;
+    rec.a.delete;
+    if (rec.a.size!=0 || rec.i!=7 || other.a.size()!=4) $stop;
+    if (narrow[0].sum!=-126) $stop;
+    $display("ROW_VALUES_OK");
+    $finish;
+  end
+endmodule

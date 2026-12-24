@@ -1,0 +1,52 @@
+{
+  "requirement": "VSIM-M10-QUAL-064",
+  "parent": "89e08ade1338351091f2c308fd563d1dc0c66c94",
+  "frontend": "5434d8d45578d7387a01b486275b0bd01c2f124a",
+  "suite": "848d926ebd4addacacd294dc84e35d9d4ae8078c",
+  "source_sha256": "6c2f0801c6f0f1721acb1997f7dc67dcbe86b2daf18d3e0b35e264568001ee6d",
+  "compiler_sha256": "20867fad24ba24b59abbd828f7387e8efb1fadcab915d684dc348606e3ca63e0",
+  "configuration": "WSL Ubuntu-24.04 clang++-19 Release -O3 -march=native two-state single-thread",
+  "build": "cmake --build build -j 3 --target velosim_compiler_tests velosim_cc",
+  "ctest": "ctest --test-dir build -j 3 -R '^compiler_(relative_wait|conditional_wait|fork_join|monitor|codegen|clock_calendar|initial_edges|oscillators|child_delays|sva_actions|countbits_four|timescale)$' --timeout 300 --output-on-failure",
+  "ctest_passed": 12,
+  "ctest_failed": 0,
+  "ctest_seconds": 127.17,
+  "before": "O rejected relative.sv lines 6 and 10. Pre-guard build emitted an increment for flags[i++] on each predicate poll.",
+  "expected": [
+    "B 6 0",
+    "C 7 1",
+    "A 9 1"
+  ],
+  "reference": "Icarus 12.0 iverilog -g2012 -o ref relative.sv && vvp ref asserted in vvp_fun_anyedge_sa for the unpacked array. Replacing bit flags[3:0] with bit [3:0] flags in a separate scratch copy produced the expected trace. Original VeloSim test retains unpacked storage.",
+  "api": "mt19937 seed 2238, 256 arm ticks with repeated evaluations plus missed deadline and sentinel overflow errors.",
+  "negative": [
+    "post-wait zero and nonliteral delays",
+    "postincrement index",
+    "assignment predicate",
+    "$urandom predicate",
+    "nested wait"
+  ],
+  "mutation": "Before side effect guard, changed generated 3000ULL to 4000ULL in first relative deadline. Rebuilt clang++-19 -std=c++20 -pthread -O0 Vt__main.cpp. C became 7 0 and A became 10 1 despite exit 0.",
+  "coverage": {
+    "scope": "cpp_codegen.cpp only, compiler_conditional_wait and compiler_relative_wait, LLVM 19 -O0 -fprofile-instr-generate -fcoverage-mapping",
+    "line_percent": 24.82,
+    "branch_percent": 15.6
+  },
+  "baseline": "python2238o",
+  "selection": "{ grep -lE '^[[:space:]]*wait[[:space:]]*\\(' t/*.v|sed 's|^t/||;s|.v$||'|grep -Fxf <(cut -d, -f1 ../../python2238o/drivers.csv);printf \"%s\\n\" t_assert_preponed_nba t_fork_delay t_sys_monitor_changes t_event_control_timing t_case_priority_overlap; } |sort -u >../ids",
+  "command": "python3 -u velosim_driver.py --velosim -j 3 <sorted unique t/ID.py paths>",
+  "selected": 23,
+  "driver_ok_before": 7,
+  "driver_ok": 8,
+  "simulated_driver_ok": 7,
+  "no_simulation": 1,
+  "generate_failure": 14,
+  "unsupported_failure": 1,
+  "gained": [
+    "t_timing_wait2"
+  ],
+  "lost": [],
+  "qualified": 0,
+  "oracle": "cmp t/t_timing_wait2.out obj_velosim/t_timing_wait2/vlt_sim.log identical. Original t/ diff excluding __pycache__ clean. IDs and driver SHA256 matched O.",
+  "limits": "Finite two-state startup processes only. No new fuzz campaign, native Windows or four-state wait validation."
+}

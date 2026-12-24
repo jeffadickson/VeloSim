@@ -1,0 +1,130 @@
+# VSIM-M10-QUAL-349. Keep omissions visible before compiling any model.
+# Use cmake -P on this file alone to validate registration and selection.
+cmake_minimum_required(VERSION 3.22)
+set(registered_probes
+  returnstorage
+  looplifetime
+  arrayinitcall
+  mapinitcall
+  recordfind
+  objectkey
+  textfold
+  sequenceset
+  callset
+  handlefind
+  projectfold
+  queryinit
+  textlocator
+  enumbits
+  enummapfmt
+  sparsecursor
+  sparsequery
+  fmtzero
+  textwidth
+  widestringcast
+  atomsign
+  byteliteral
+  sparseseek
+  constformat
+  sparserows
+  classmatrix
+  constrecord
+  consttext
+  constaxes
+  foreachflow
+  memberaxis
+  filtered caller graph alignment tuple scoped associative
+  widemap entries iterator handles state corrupt sets
+  choices joins nulldraw nullmethod callbacks wrongenum nested
+  edges cyclic badcycle dynamiccycle modes badmode sharedmode
+  badshared guardedpin badpin powers badpower mixedgraph chain
+  badchain members badmembers wholeunique badunique objectarray badobjectarray
+  queuebounds badqueuebounds shiftlimit badshiftlimit objectpins badobjectpins previous
+  badprevious contractclass badcontractclass widecycle largecycle reductions badfold
+  dispatch baddispatch family childcycle structvalue distguard badgate
+  disttables badtable tailseq publicflat equalchoice badchoice queuegrowth
+  ragged rowstate rowsize rowrecursion livestate baddefault missingqueue
+  forevernested mixedforeach badtypednew externdefault typednew pkgextern unitimports
+  wordkey externfactory externtype externmethod inheritedtype methodexit methodfork
+  badmethodfork forwardstatic arraydrive appliedbase nestedbase puredispatch purewidth
+  qualifiedports classreach livehelper scopemap aliaskey mixed formalbase
+  classpair classpattern classforward classconst factory enumdraw genbank
+  rootscope badroot wordinit paramslice instanceparts modulelanes ifacelanes
+  ifacesplit modportalias foreverexit enumpattern queueinput enumpath enumframe
+  enumorder enumlabel enumkey keycasts keyparam forwardtype concreteclasses
+  qualifiedstatic staticowner classconfig classactuals schema placement typekeys
+  ifacebits recordinit packedrecord badextent recordslice ifacescope ifaceview
+  typechain recordarray delayedif castmask inheritedif rowbind iftype
+  aliasreturn typedparams arrayslots staticrows packedclock packedfields fixedpatterns
+  eighttargets recordqueue badrecordqueue fixedrows arrayfold badalloc realloc
+  rowvalues aliasrows tuplemap rowshapes livequery liverows slices
+  enumlanes enumdependency bounded nullcast badcasttask locator rekey
+  baddomain castdomains overlay badoverlay shrink rowslice portslice
+  paircall handlemap widemapops recordmap enummap wildkeys nestedif
+  labels hierarray ifshape generic projection poscopy fixedinit
+  tristate
+  mapalias typedmap aliasstate crosslink badgrowth grid badgrid
+  packedset badpackedset rowdomain badrowdomain guardtree badguardtree elementorder
+  badelementorder tuples shapes words wordbudget wordcast retained
+  badretained columns protected stream each rows soft
+  graphstate methods bits pure badpure externals resetx
+  generalsched arraydelay finishstep firstevent dottedcalls functask arraylocals untimedmailbox
+  latetarget
+  quotient badquotient uniqslots badslot memberread statecheck badcheck
+  wildstate badwild wildsweep binary64 badrealkey empty forwarded
+  typebase functionbounds functioncycle scopeset seeded badseed process
+  forkstate detached badfork proctimed procfinal bitlimit coupled
+  sequence ordered unsigned frontfix backfix impure stop quiescent
+  forcerelease badforce procassign badprocstmt namedfork_sync baddisable
+  alias_live priorityb badargs coro_fork_disable coro_4state_reject
+  realargs killedwait
+  rowargs dpimarshal
+  wave227_2state wave227_4state uniqueif_fail wave230_2state wave230_4state
+  streamfit textcalls ifacehandles ifacesched genclass statictask classevents
+  pulls consolidated insidebounds_4state unique0_fail unique0_fail_4state
+  objectprint hiermembers eventorder portnets svaforms
+)
+
+function(check_probe_list variable)
+  set(seen)
+  foreach(name IN LISTS ${variable})
+    if(NOT name MATCHES "^[A-Za-z0-9_]+$" OR name IN_LIST seen)
+      message(FATAL_ERROR "Duplicate or invalid probe '${name}' in ${variable}")
+    endif()
+    if(NOT name IN_LIST registered_probes)
+      message(FATAL_ERROR "Unregistered probe '${name}'")
+    endif()
+    if(NOT EXISTS "${CMAKE_CURRENT_LIST_DIR}/csharp_${name}.sv")
+      message(FATAL_ERROR "Missing source for probe '${name}'")
+    endif()
+    list(APPEND seen "${name}")
+  endforeach()
+  list(LENGTH seen count)
+  if(count EQUAL 0)
+    message(FATAL_ERROR "Empty probe selection in ${variable}")
+  endif()
+endfunction()
+
+check_probe_list(registered_probes)
+file(GLOB sources RELATIVE "${CMAKE_CURRENT_LIST_DIR}" "${CMAKE_CURRENT_LIST_DIR}/csharp_*.sv")
+# This is a separate Icarus oracle, never a packed VeloSim probe.
+list(REMOVE_ITEM sources csharp_power_reference.sv)
+foreach(source IN LISTS sources)
+  string(REGEX REPLACE "^csharp_(.+)[.]sv$" "\\1" name "${source}")
+  if(NOT name IN_LIST registered_probes)
+    message(FATAL_ERROR "Unregistered source '${source}'")
+  endif()
+endforeach()
+
+# CTest supplies no selection. Focused invocations still validate the full
+# registry before selecting their subset, and identify it in the log.
+set(selected_probes ${registered_probes})
+list(LENGTH registered_probes total)
+if(DEFINED VELOSIM_CSHARP_PROBES)
+  check_probe_list(VELOSIM_CSHARP_PROBES)
+  set(selected_probes ${VELOSIM_CSHARP_PROBES})
+  list(LENGTH selected_probes count)
+  message(STATUS "Focused C# selection ${count}/${total} probes")
+else()
+  message(STATUS "Full C# selection ${total} probes")
+endif()
