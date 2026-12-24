@@ -3707,7 +3707,7 @@ protected:
                 continue;
             }
             if (!opts_.allow_delays || opts_.threads != 1) {
-                unsupported(control, "initial edge wait requires single-thread timing");
+                calendar_limit(control, "initial edge wait requires single-thread timing");
                 return true;
             }
             auto seq = std::make_unique<Item>();
@@ -3725,7 +3725,7 @@ protected:
                     (cv.sgn && (cv.v() >> (cv.w - 1))) ||
                     std::any_of(cv.b4.begin(), cv.b4.end(), [](uint64_t x) { return x != 0; }) ||
                     (action && action->object_type() != OT::NullStmt)) {
-                    unsupported(control, "repeat wait requires a positive constant and empty action");
+                    calendar_limit(control, "repeat wait requires a positive constant and empty action");
                     return true;
                 }
                 seq->wait_count = cv.v();
@@ -3742,7 +3742,7 @@ protected:
                         (!seq->edges.back().second || seq->edges.back().second->object_type() != OT::RefObj ||
                          seq->edges.front().first == seq->edges.back().first ||
                          seq->edges.front().second->name() != seq->edges.back().second->name()))) {
-                unsupported(control, "initial wait requires one direct scalar edge");
+                calendar_limit(control, "initial wait requires one direct scalar edge");
                 return true;
             }
             current->arm_signal = seq->edges.front().second;
@@ -6713,7 +6713,8 @@ protected:
         if (value->object_type() == OT::FuncCall && value->name() == "__new_array__") {
             if (args.empty() || args.size() > 2) return false;
             if (args.size() == 2 && !emit_record_sequence(element, args[1], scope, o, I)) return false;
-            o += I + "_rs.resize(static_cast<size_t>(std::max<int64_t>(0, " + as_i64(args[0]) + ")));\n";
+            o += I + "_rs.resize(static_cast<size_t>(std::max<int64_t>(0, " + as_i64(args[0]) + "))" +
+                 (args.size() == 2 && fills_new_array(args[1]) ? ", std::remove_cvref_t<decltype(_rs.front())>(_rs.front())" : "") + ");\n";
             return true;
         }
         const std::string type = record_storage_type(element);
@@ -10403,7 +10404,7 @@ protected:
                 ConstVal l = parse_const(ref1(n, "Left_range"));
                 ConstVal r = parse_const(ref1(n, "Right_range"));
                 if (!l.ok || !r.ok) {
-                    err("non-constant part-select bounds");
+                    unsupported(n, "non-constant part-select bounds");
                     return {1, false};
                 }
                 int64_t a = const_s64(l), b = const_s64(r);
@@ -10416,7 +10417,7 @@ protected:
             case OT::IndexedPartSelect: {
                 ConstVal w = parse_const(ref1(n, "Width_expr"));
                 if (!w.ok) {
-                    err("non-constant indexed part-select width");
+                    unsupported(n, "non-constant indexed part-select width");
                     return {1, false};
                 }
                 // The packed C# graph marks a signed level through its typespec.
@@ -10490,7 +10491,8 @@ protected:
                     SW a = self(args[0]);
                     return {a.w, nm == "$signed"};
                 }
-                if (nm == "$time" || nm == "$stime" || nm == "$realtime") return {64, false};
+                if (nm == "$stime") return {32, false};
+                if (nm == "$time" || nm == "$realtime") return {64, false};
                 if (nm == "$test$plusargs" || nm == "$value$plusargs") return {32, false};
                 if (nm == "$rising_gclk" || nm == "$falling_gclk" || nm == "$changing_gclk" || nm == "$steady_gclk" || nm == "$stable_gclk" || nm == "$changed_gclk" || nm == "$rose_gclk" || nm == "$fell_gclk" || nm == "$inferred_disable") return {1, false};
                 if ((nm == "$past_gclk" || nm == "$future_gclk") && !args.empty()) { SW a = self(args[0]); return {a.w, false}; }
@@ -10613,7 +10615,7 @@ protected:
             case V::VpiMultiConcatOp: {
                 ConstVal c = parse_const(op(0));
                 if (!c.ok) {
-                    err("non-constant replication count");
+                    unsupported(n, "non-constant replication count");
                     return {1, false};
                 }
                 uint32_t bw = self_concat_w(op(1));
@@ -11042,7 +11044,8 @@ protected:
         const std::string scale = std::to_string(scope_ticks_per_unit()) + "ULL";
         if (fnm == "$realtime")
             return "std::bit_cast<uint64_t>(static_cast<double>(" + ticks + ") / " + scale + ")";
-        return "vsim_rt::sv_time_units(" + ticks + ", " + scale + ")";
+        const std::string units = "vsim_rt::sv_time_units(" + ticks + ", " + scale + ")";
+        return fnm == "$stime" ? "(" + units + " & 0xffffffffULL)" : units;
     }
     // `n` as a C++ double expression (integral operands convert by value, signed-aware).
     std::string gen_real(Node* n) {
@@ -15511,6 +15514,12 @@ protected:
     // new[N] creates fresh default elements even if N has not changed.
     // Evaluate a positional source against the old destination and commit
     // only after truncation or padding. An unrecognized source is an error.
+    // The single item of new[n]('{default: value}) is the value of every element.
+    static bool fills_new_array(Node* source) {
+        const auto tags = lst(source, "Attributes");
+        return tags.size() == 1 && tags.front()->name() == "vfe.pattern.default.1";
+    }
+
     void emit_dynamic_allocation(Arr* dst, Node* call, const std::string& ac,
                                  std::string& o, const std::string& I) {
         const auto args=lst(call,"Tf_call_args");
@@ -15540,7 +15549,8 @@ protected:
         if (!(args[1]->object_type()==OT::FuncCall && args[1]->name()=="__empty_queue__") &&
             !emit_sequence_pattern(dst,args[1],"_fresh",o,I+"  "))
             unsupported(call,"expected a compatible array or positional new[] source");
-        o+=I+"  _fresh.resize(_count); "+ac+" = std::move(_fresh); }\n";
+        o+=I+(fills_new_array(args[1]) ? "  _fresh.resize(_count, std::remove_cvref_t<decltype(_fresh.front())>(_fresh.front())); "
+                                       : "  _fresh.resize(_count); ")+ac+" = std::move(_fresh); }\n";
     }
 
     // Shared by assignments and static and automatic sequence initializers.
@@ -31667,6 +31677,12 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         if (startup_edges_) {
             for (size_t i = 0; i < parts_[0].chg_code.size(); ++i)
                 o += "    prev_c0_" + std::to_string(i) + " = " + parts_[0].chg_code[i] + ";\n";
+        }
+        else if (use_coro_ && !opts_.x_initial_edge) {
+            // A declaration initializer comes before every process, so a clock declared as 1 has no edge at time 0.
+            for (size_t k = 0; k < parts_.size(); ++k)
+                for (size_t i = 0; i < parts_[k].edge_code.size(); ++i)
+                    o += "    prev_e" + std::to_string(k) + "_" + std::to_string(i) + " = " + parts_[k].edge_code[i] + ";\n";
         }
         const bool sync_initial_nba = !use_coro_ && !has_delay_ &&
             std::any_of(items_.begin(), items_.end(), [](const auto& it) { return it->k == IK::Initial; });
