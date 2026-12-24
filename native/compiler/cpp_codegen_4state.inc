@@ -1594,8 +1594,8 @@ private:
                 StartupSlot slot{};
                 auto append = [&](Node* stmt) {
                     while (stmt && stmt->object_type() == OT::DelayControl) {
-                        // Without timing support a delay does not suspend, as in two-state mode.
-                        if (!opts_.allow_delays) {
+                        // With --no-timing a delay does not suspend, as in two-state mode.
+                        if (!opts_.allow_delays && !opts_.require_executable_timing) {
                             stmt = ref1(stmt, "Stmt");
                             continue;
                         }
