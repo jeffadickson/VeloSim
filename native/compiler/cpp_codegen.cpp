@@ -28487,6 +28487,7 @@ protected:
 
     // Whether outside code may store into a signal at any time, or look at it before a commit.
     bool host_writes(const Sig* s) const { return opts_.emit_vpi || vpi_visible_.contains(s); }
+    bool host_writes(const Arr* a) const { return opts_.emit_vpi || vpi_visible_arrs_.contains(a); }
     // A register that only scheduled updates change equals its shadow after each commit. Then one copy at the start is enough.
     bool keeps_shadows() const { return skips_settle_ && !any_force_ && !timed_masks_ && !opts_.savable && !object_nba_; }
 

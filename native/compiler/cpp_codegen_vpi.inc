@@ -88,15 +88,18 @@
                         any_force_ = true;
                         continue;
                     }
+                    // A port may also carry its comment elsewhere in the module.
+                    const VpiAccess any = vpi_access(n, def, depth, false, scope);
+                    const bool shown = any.read || any.write || any.force;
+                    if (const auto arr = arr_by_node_.find(n); shown && arr != arr_by_node_.end()) vpi_visible_arrs_.insert(arr->second);
                     const auto it = sig_by_node_.find(n);
                     if (it == sig_by_node_.end()) continue;
                     const VpiAccess access = vpi_access(n, def, depth, false);
                     Sig* s = it->second;
-                    // A port may also carry its comment elsewhere in the module.
-                    if (const VpiAccess any = vpi_access(n, def, depth, false, scope); any.read || any.write || any.force) {
-                        const Sig* shown = s;
-                        while (shown->alias_of) shown = shown->alias_of;
-                        vpi_visible_.insert(shown);
+                    if (shown) {
+                        const Sig* stored = s;
+                        while (stored->alias_of) stored = stored->alias_of;
+                        vpi_visible_.insert(stored);
                     }
                     if (opts_.root_access && access.write && !access.force && !s->local && !s->mixed_record && s->vkind <= 1) host_writes_.insert(s);
                     if (!access.force) continue;
@@ -109,6 +112,7 @@
     }
     std::unordered_set<const Sig*> vpi_forceable_;
     std::unordered_set<const Sig*> vpi_visible_; // Need a value of their own that is always up to date
+    std::unordered_set<const Arr*> vpi_visible_arrs_;
 
     // ---------------- Saved models (EmitOptions::savable) ----------------
     // Every data member of the finished class is archived, whatever part of the generator declared it. A declaration
