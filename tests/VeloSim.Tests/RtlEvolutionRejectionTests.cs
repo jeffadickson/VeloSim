@@ -6,7 +6,7 @@ namespace VeloSim.Tests;
 [NonParallelizable]
 public class RtlEvolutionRejectionTests
 {
-    [TestCase("stock-union","union tag provenance"),TestCase("racy","multiple initial blocks"),TestCase("input","Initialization cannot access"),TestCase("timing","unsupported statement type"),TestCase("mixed","mixed two/four-state"),TestCase("unpacked","only bounded packed"),TestCase("tagged","tag-aware storage"),TestCase("rank5","fixed arrays require"),TestCase("dynamic","initializer must"),TestCase("queue","container-lifetime"),TestCase("associative","container-lifetime")]
+    [TestCase("stock-union","union tag provenance"),TestCase("racy","explicit timeunit/timeprecision metadata"),TestCase("input","Initialization cannot access"),TestCase("timing","explicit timeunit/timeprecision metadata"),TestCase("mixed","mixed two/four-state"),TestCase("unpacked","only bounded packed"),TestCase("tagged","tag-aware storage"),TestCase("rank5","fixed arrays require"),TestCase("dynamic","initializer must"),TestCase("queue","dynamic arrays require one unpacked dimension"),TestCase("associative","multidimensional packed keys unsupported")]
     public async Task UnsupportedFormsAreRejectedByTheActualPipeline(string form,string marker)
     {
         if(Environment.GetEnvironmentVariable("VELOSIM_REAL_FIFO")!="1")Assert.Ignore("Requires pinned Surelog/UHDM");
@@ -20,8 +20,8 @@ public class RtlEvolutionRejectionTests
             "tagged"=>"typedef union tagged packed{logic[7:0]b;logic[7:0]c;}s_t;s_t s;assign q=0;",
             "rank5"=>"logic[7:0]m[0:0][0:0][0:0][0:0][0:0];assign q=0;",
             "dynamic"=>"logic[7:0]m[],other[];initial m=new[2](other);assign q=0;",
-            "queue"=>"logic[7:0]m[$];assign q=0;",
-            _=>"logic[7:0]m[int];assign q=0;"};
+            "queue"=>"logic[7:0]m[$][$];assign q=0;",
+            _=>"typedef logic[1:0][3:0] k_t;logic[7:0]m[k_t];assign q=0;"};
         string source=$"module dut(input logic[7:0]a,output logic[7:0]q);{body}endmodule";
         string root=Root(),path=Path.Combine(Environment.GetEnvironmentVariable("VELOSIM_RTL_EVIDENCE_ROOT")??Path.Combine(root,"artifacts"),"rejection-"+form+"-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(path);string file=Path.Combine(path,"design.sv");File.WriteAllText(file,source);
         var runner=new RecordingProcessRunner(new ProcessRunner());var elaboration=await new SurelogFrontend(runner).ElaborateAsync([file],Path.Combine(path,"surelog"),"dut",executable:form=="stock-union"?"/opt/velosim/bin/surelog":null,workers:4);
