@@ -262,12 +262,14 @@
         const auto state = std::make_tuple(settle_item_, cur_item_, cur_rw_, cur_scope_, cur_fn_, cur_part_, cur_root_stmt_, track_);
         auto labels = std::move(loop_labels_);
         std::string flag = std::move(chg_);
+        const auto wanted = std::exchange(part_of_, std::nullopt);
         folding_ = &driver;
         track_ = false;
         gen_item(driver);
         saved = state;
         loop_labels_ = std::move(labels);
         chg_ = std::move(flag);
+        part_of_ = wanted;
         const std::string code = std::move(driver.code);
         const RW rw = std::move(driver.rw);
         driver.code.clear();

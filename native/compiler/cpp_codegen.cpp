@@ -5,6 +5,7 @@
 #include "vfe/numeric/time.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <array>
 #include <bit>
 #include <cctype>
@@ -152,9 +153,11 @@ struct Arr {
     Node* init = nullptr;
 };
 
+#include "cpp_codegen_pieces.inc"
+
 struct RW {
-    std::set<int> reads;
-    std::set<int> writes;
+    Access reads;
+    Access writes;
 };
 
 struct Fn {
@@ -317,6 +320,7 @@ struct Item {
     int part = 0; // partition index, -1 = epilogue
     int grp = -1;  // statements split from one always_comb share a group
     int gidx = 0;
+    std::unordered_set<const Node*> left_out; // statements that another copy of this item runs
     std::vector<std::pair<int, bool>> edge_use;
     std::vector<int> chg_use;
     // Straight-line initial segments share one process counter per instance.
@@ -837,6 +841,10 @@ protected:
     Fn* cur_fn_ = nullptr;
     Item* cur_item_ = nullptr;
     RW* cur_rw_ = nullptr;
+    struct ReadPiece { const Sig* sig; int64_t lo; uint32_t w; };
+    std::optional<ReadPiece> read_piece_; // the constant bits a select is about to read
+    struct PartOf { const Node* select; int64_t lo; uint32_t w; };
+    std::optional<PartOf> part_of_; // the bits of an inner select that the select around it wants
     bool track_ = false;
     bool in_force_ = false;
     bool any_force_ = false;
@@ -854,6 +862,7 @@ protected:
 #include "cpp_codegen_nets.inc"
 #include "cpp_codegen_coverage.inc"
 #include "cpp_codegen_fold.inc"
+#include "cpp_codegen_split.inc"
 
     int next_force_expr_id_ = 1000000;
     std::vector<int> force_order_;
@@ -10677,7 +10686,10 @@ protected:
     }
 
     std::string rd_raw(Sig* s) {
-        if (!s->local && cur_rw_) cur_rw_->reads.insert(s->id);
+        if (!s->local && cur_rw_) {
+            if (read_piece_ && read_piece_->sig == s) cur_rw_->reads.insert_bits(s->id, read_piece_->lo, read_piece_->w);
+            else cur_rw_->reads.insert(s->id);
+        }
         return (cur_cls_ && !s->local) ? ("_g_top->" + s->cpp) : s->cpp;
     }
 
@@ -13293,7 +13305,7 @@ protected:
                         return const_expr(cv, sw.w, false);
                     }
                     case RK::SigSlice:
-                        return slice_read(rd(rp.sl.sig), rp.sl.sig->w, std::to_string(rp.sl.lo), rp.sl.w);
+                        return slice_read(rd_piece(rp.sl.sig, n, std::to_string(rp.sl.lo), rp.sl.w), rp.sl.sig->w, std::to_string(rp.sl.lo), rp.sl.w);
                     case RK::ArrElemSlice:
                         return slice_read(gen(rp.sel, rp.arr->ew, false), rp.arr->ew, std::to_string(rp.sl.lo), rp.sl.w);
                     default:
@@ -13351,7 +13363,7 @@ protected:
                         "; const auto _j="+row_offset(a,idx)+"; return _row ? vsim_seq_rd(*_row,_j) : 0; }()";
                 }
                 if (b.arr) {
-                    if (cur_rw_) cur_rw_->reads.insert(b.arr->id);
+                    if (cur_rw_) note_element(cur_rw_->reads, b.arr, b.arr->akind == 0 && b.arr->axes.empty() ? arr_index_i64(b.arr, idx, n) : "");
                     if (!b.arr->axes.empty()) {
                         unsupported(n, "nested sequence indexed read");
                         return "0ULL";
@@ -13384,8 +13396,8 @@ protected:
                 if (b.sig && b.sig->vkind == 2)  // s[i] on a string: byte at index i
                     return "static_cast<uint64_t>(vsim_rt::sv_str_getc_s(" + rd_raw(b.sig) + ", " + as_i64(idx) + "))";
                 SW bw;
-                std::string base = gen_base_value(b, n, bw);
                 const std::string ixm = map_idx(b, as_sel_i64(idx));
+                std::string base = gen_base_value(b, n, bw, ixm, 1);
                 if (bw.w > 64) return "(" + base + ").bit(" + ixm + ")";
                 if (!range_remap(b) && idx && idx->object_type() == OT::Constant) {
                     ConstVal ci = parse_const(idx);
@@ -13399,13 +13411,12 @@ protected:
                 ConstVal r = parse_const(ref1(n, "Right_range"));
                 int64_t lo = map_part_lo(b, const_s64(l), const_s64(r));
                 SW bw;
-                std::string base = gen_base_value(b, n, bw);
+                std::string base = gen_base_value(b, n, bw, std::to_string(lo), sw.w);
                 return slice_read(base, bw.w, std::to_string(lo), sw.w);
             }
             case OT::IndexedPartSelect: {
                 Ref b = base_of(n);
                 SW bw;
-                std::string base = gen_base_value(b, n, bw);
                 int64_t type = n->get_field_int("VpiIndexedPartSelectType");
                 std::string bx = as_sel_i64(ref1(n, "Base_expr"));
                 const bool neg = (type == V::VpiNegIndexed);
@@ -13420,6 +13431,7 @@ protected:
                 } else {
                     lo = neg ? "(" + bx + " - " + std::to_string(sw.w - 1) + ")" : bx;
                 }
+                std::string base = gen_base_value(b, n, bw, lo, sw.w);
                 return slice_read(base, bw.w, lo, sw.w);
             }
             case OT::MethodFuncCall:
@@ -13838,14 +13850,38 @@ protected:
         return and_mask("vsim_slice_shr(" + base + ", static_cast<int64_t>(" + lo + "))", width);
     }
 
-    std::string gen_base_value(const Ref& b, Node* sel, SW& bw) {
+    // Reads bits LO, a C++ expression, to LO + W - 1 of a signal. A constant position leaves
+    // the other bits of the signal out of the item's reads.
+    // SEL is the select itself. If only a part of it is wanted, only that part counts.
+    std::string rd_piece(Sig* s, const Node* sel, const std::string& lo, uint32_t w) {
+        const auto at = select_piece(sel, lo, w);
+        const auto outer = std::exchange(read_piece_, at ? std::optional<ReadPiece>({s, at->first, at->second}) : std::nullopt);
+        std::string value = rd(s);
+        read_piece_ = outer;
+        return value;
+    }
+
+    // The constant bits that select SEL takes from its base, narrowed to what the select around it wants.
+    std::optional<std::pair<int64_t, uint32_t>> select_piece(const Node* sel, const std::string& lo, uint32_t w) {
+        const auto at = constant_index(lo);
+        const auto wanted = part_of_ && part_of_->select == sel ? std::exchange(part_of_, std::nullopt) : std::nullopt;
+        if (!at) return std::nullopt;
+        if (!wanted || wanted->lo < 0 || wanted->lo + wanted->w > w) return std::pair(*at, w);
+        return std::pair(*at + wanted->lo, wanted->w);
+    }
+
+    std::string gen_base_value(const Ref& b, Node* sel, SW& bw, const std::string& lo = {}, uint32_t w = 0) {
         if (b.sig) {
             bw = {b.sig->w, b.sig->sgn};
-            return rd(b.sig);
+            return lo.empty() ? rd(b.sig) : rd_piece(b.sig, sel, lo, w);
         }
         if (b.expr) {
             bw = self(b.expr);
-            return gen(b.expr, bw.w, false);
+            const auto at = lo.empty() ? std::nullopt : select_piece(sel, lo, w);
+            const auto outer = std::exchange(part_of_, at ? std::optional<PartOf>({b.expr, at->first, at->second}) : std::nullopt);
+            std::string value = gen(b.expr, bw.w, false);
+            part_of_ = outer;
+            return value;
         }
         if (b.param) {
             ConstVal cv = parse_const(b.param);
@@ -15046,6 +15082,18 @@ protected:
     void note_write(int id) {
         if (cur_rw_) cur_rw_->writes.insert(id);
     }
+    // An element of an unpacked array at a constant index. Positions count elements here, not bits.
+    static void note_element(Access& access, const Arr* a, const std::string& index) {
+        const auto at = a->akind == 0 && !index.empty() ? constant_index(index) : std::nullopt;
+        if (at) access.insert_bits(a->id, *at, 1);
+        else access.insert(a->id);
+    }
+    void note_store(const LV& lv) {
+        if (!cur_rw_) return;
+        const auto at = lv.slice ? constant_index(lv.lo) : std::nullopt;
+        if (at) cur_rw_->writes.insert_bits(lv.sig->id, *at, lv.w);
+        else cur_rw_->writes.insert(lv.sig->id);
+    }
 
     void note_force_sources(Node* rhs, int depth = 0) {
         if (!rhs || depth > 64) return;
@@ -15184,7 +15232,7 @@ protected:
                 }
                 return;
             }
-            if (!s->local) note_write(s->id);
+            if (!s->local) note_store(lv);
             if (nba && !s->local && !comb) s->nba = true;
             const bool shadow = nba && !s->local && !comb;
             if (!s->local && !comb) {
@@ -15307,7 +15355,7 @@ protected:
         const std::string I = ind_s(in);
         if (lv.arr) {
             Arr* a = lv.arr;
-            note_write(a->id);
+            if (cur_rw_) note_element(cur_rw_->writes, a, lv.idx);
             const std::string T = stype(a->ew);
             if (a->akind == 3) {
                 const std::string kexpr = lv.idx_node ? array_key(a, lv.idx_node) : lv.idx;
@@ -19035,6 +19083,7 @@ protected:
     }
 
     void gen_stmt(Node* s, std::string& o, int in, bool comb) {
+        if (cur_item_ && cur_item_->left_out.contains(s)) return;
         const auto generate = [&](std::string& out) {
             cov_statement(s, out, in, [&] { gen_plain_stmt(s, out, in, comb); });
         };
@@ -29250,13 +29299,14 @@ protected:
     // A read of a shared copy is a read of its source.
     void use_sources(RW& rw) const {
         if (copies_.empty()) return;
-        for (auto* ids : {&rw.reads, &rw.writes})
-            for (auto it = ids->begin(); it != ids->end();) {
-                const auto copy = copies_.find(*it);
-                if (copy == copies_.end()) { ++it; continue; }
-                it = ids->erase(it);
-                ids->insert(storage(copy->second)->id);
-            }
+        for (auto* ids : {&rw.reads, &rw.writes}) {
+            const Access before = *ids;
+            for (int id : before)
+                if (const auto copy = copies_.find(id); copy != copies_.end()) {
+                    ids->erase(id);
+                    ids->join(before, id, storage(copy->second)->id);
+                }
+        }
     }
 
     // Port connections and assignments that only rename a signal need no storage and no
@@ -29357,15 +29407,12 @@ protected:
             }
         }
         std::unordered_map<int, std::vector<int>> writers;
-        std::map<std::pair<int, int>, int> first_grp_write;
+        std::map<std::pair<int, int>, std::vector<const Item*>> grp_writers;
         for (int i : comb) {
             const Item& it = *items_[static_cast<size_t>(i)];
             for (int w : it.rw.writes) {
                 writers[w].push_back(i);
-                if (it.grp >= 0) {
-                    auto [fgw, inserted] = first_grp_write.emplace(std::make_pair(it.grp, w), it.gidx);
-                    if (!inserted && it.gidx < fgw->second) fgw->second = it.gidx;
-                }
+                if (it.grp >= 0) grp_writers[{it.grp, w}].push_back(&it);
             }
         }
         std::unordered_map<int, std::set<int>> succ;
@@ -29375,6 +29422,7 @@ protected:
                 if (it == writers.end()) continue;
                 for (int i : it->second) {
                     if (i == j) continue;
+                    if (!items_[static_cast<size_t>(i)]->rw.writes.overlaps(items_[static_cast<size_t>(j)]->rw.reads, r)) continue;
                     {
                         // Inside one split always_comb/always block, a later statement
                         // only fails to feed an earlier one when that signal was already
@@ -29383,8 +29431,10 @@ protected:
                         const Item& wi = *items_[static_cast<size_t>(i)];
                         const Item& rj = *items_[static_cast<size_t>(j)];
                         if (wi.grp >= 0 && wi.grp == rj.grp && wi.gidx > rj.gidx) {
-                            auto fgw = first_grp_write.find({wi.grp, r});
-                            if (fgw != first_grp_write.end() && fgw->second < rj.gidx) continue;
+                            const auto& block = grp_writers[{wi.grp, r}];
+                            if (std::any_of(block.begin(), block.end(), [&](const Item* earlier) {
+                                    return earlier->gidx < rj.gidx && earlier->rw.writes.overlaps(rj.rw.reads, r);
+                                })) continue;
                             if (Node* variable = scalar_node(r); variable && rj.rw.writes.count(r)) {
                                 Assigned known = follow_assignments(variable, r);
                                 if (assigns_before_reading(rj.body, known)) continue;
@@ -32144,6 +32194,7 @@ EmitResult Gen::run() {
     share_copies();
     fold_wires();
     topo_order();
+    split_loops();
     res_.stats.comb_cyclic = cyclic_;
     partition_items();
     track_ = cyclic_;
