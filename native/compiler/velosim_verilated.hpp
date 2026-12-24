@@ -323,6 +323,7 @@ public:
         return (*reset_rng_)() & mask;
     }
     void debug(int) {}
+    void threads(unsigned) {} // The number of threads is chosen when the model is generated.
     void calcUnusedSigs(bool) {}
     // The standalone API retains recoverable task errors. A driver
     // implementing Verilator's default assertion policy opts into a
@@ -461,6 +462,26 @@ struct Verilated {
     static void scopesDump(); // Lists the DPI scopes on stdout.
     static void internalsDump() { scopesDump(); }
 };
+
+// ---- small utilities that applications written for Verilator use ----
+#ifndef VL_PRINTF
+#define VL_PRINTF std::printf
+#define VL_SNPRINTF std::snprintf
+#define VL_VPRINTF std::vprintf
+#define VL_STRINGIFY(x) VL_STRINGIFY2(x)
+#define VL_STRINGIFY2(x) #x
+#define VL_LIKELY(x) __builtin_expect(!!(x), 1)
+#define VL_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#define VL_DO_DANGLING(statement, pointer) do { do { statement; } while (0); (pointer) = nullptr; } while (0)
+#endif
+inline uint64_t vl_time_stamp64() { return Verilated::time(); }
+[[noreturn]] inline void vl_fatal(const char* file, int line, const char*, const char* message) {
+    std::printf("%%Error: %s%s%d: %s\n", file ? file : "", file && *file ? ":" : "", line, message);
+    std::printf("Aborting...\n");
+    std::fflush(nullptr);
+    std::_Exit(1);
+}
+[[noreturn]] inline void vl_stop(const char* file, int line, const char* scope) { vl_fatal(file, line, scope, "Verilog $stop"); }
 
 // ---------------------------------------------------------------------------------------------------------------
 // Signal registry (live model memory)

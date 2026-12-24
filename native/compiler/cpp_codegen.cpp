@@ -28116,6 +28116,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
     }
 
 #include "cpp_codegen_vpi.inc"
+#include "cpp_codegen_systemc.inc"
 
     // Read-only tracing shares VPI registration. Only active VPI can drive timed signals.
     bool registry() const { return opts_.emit_vpi || opts_.emit_trace; }
@@ -28145,6 +28146,12 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         }
         o += "  void eval_step() { eval(); }\n  void eval_end_step() {}\n";
         if (opts_.vpi_objects) o += vpi_description(cls);
+        if (!opts_.systemc_name.empty()) {
+            // Only scalar inputs have a stored copy to compare with.
+            o += "  void _inputs_changed() {";
+            for (size_t k = 0; k < parts_.size(); ++k) o += " _dirty" + std::to_string(k) + " = true;";
+            o += " }\n";
+        }
         if (!registry()) return o;
         o += "  void trace(VerilatedVcdC* tfp, int = 99) { if (tfp) tfp->attach(&vsim_rt::Runtime::instance()); }\n";
         o += "  void _register_vpi() {\n    auto& rt = vsim_rt::Runtime::instance();\n";
@@ -28551,10 +28558,16 @@ EmitResult Gen::run() {
         const int64_t pd = port->get_field_int("VpiDirection");
         if (r.sig) {
             reg_top_port(r.sig, port->name(), pd);
+            sc_ports_.push_back({port->name(), pd == V::VpiInput ? 1 : pd == V::VpiOutput ? 2 : 3, r.sig, nullptr});
             continue;
         }
         if (r.arr) {
+            sc_ports_.push_back({port->name(), pd == V::VpiInput ? 1 : pd == V::VpiOutput ? 2 : 3, nullptr, r.arr});
             res_.stats.ports++;
+            continue;
+        }
+        if (!opts_.systemc_name.empty()) {
+            err("VSIM_SYSTEMC_PORT port '" + port->name() + "' has no SystemC pin type");
             continue;
         }
         const std::string pfx = port->name() + ".";
@@ -28770,6 +28783,7 @@ EmitResult Gen::run() {
     gen_sva();
     count_statistics();
     if (res_.ok()) res_.header_source = assemble(cls);
+    if (res_.ok() && !opts_.systemc_name.empty()) res_.systemc_source = systemc_module(cls);
     return std::move(res_);
 }
 

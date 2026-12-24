@@ -1469,21 +1469,3 @@ struct VerilatedVpi {
     static void selfTest() {}
     static void dumpCbs() {}
 };
-
-// ---- small utilities that applications written for Verilator use ----
-#ifndef VL_PRINTF
-#define VL_PRINTF std::printf
-#define VL_SNPRINTF std::snprintf
-#define VL_VPRINTF std::vprintf
-#define VL_STRINGIFY(x) VL_STRINGIFY2(x)
-#define VL_STRINGIFY2(x) #x
-#define VL_LIKELY(x) __builtin_expect(!!(x), 1)
-#define VL_UNLIKELY(x) __builtin_expect(!!(x), 0)
-#define VL_DO_DANGLING(statement, pointer) do { do { statement; } while (0); (pointer) = nullptr; } while (0)
-#endif
-inline uint64_t vl_time_stamp64() { return Verilated::time(); }
-[[noreturn]] inline void vl_fatal(const char* file, int line, const char*, const char* message) {
-    std::printf("%%Error: %s%s%d: %s\n", file ? file : "", file && *file ? ":" : "", line, message);
-    vsim_vpi::Design::abort();
-}
-[[noreturn]] inline void vl_stop(const char* file, int line, const char* scope) { vl_fatal(file, line, scope, "Verilog $stop"); }
