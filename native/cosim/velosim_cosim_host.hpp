@@ -297,6 +297,8 @@ inline void unloadLibrary(void* library) noexcept {
  * Catches synchronous hardware/abort faults inside a cosim plugin call and maps
  * them to VS_COSIM_ERR_CRASH with exact device/phase/time attribution. As with
  * siglongjmp, the plugin's own frames are abandoned without running destructors.
+ * On Windows, abort() is caught only if the plugin and the host share the C runtime DLL
+ * (/MD, -fms-runtime-lib=dll); an isolated worker contains it either way.
  */
 struct FaultContext {
 #if defined(_WIN32)
