@@ -213,7 +213,7 @@ if(NOT rc STREQUAL "0" OR NOT out STREQUAL "child checked\n")
   message(FATAL_ERROR "leaf trace ${rc} [${out}]")
 endif()
 
-# Exclude graphs for which independent leaf commits could expose partial writes.
+# A handle is no number.
 function(reject_graph name child parent pattern)
   file(WRITE "${root}/${name}.sv" "class Leaf; rand int x; ${child} endclass
 class Parent; rand Leaf child; ${parent} endclass
@@ -224,10 +224,46 @@ module t; Parent p; initial begin p=new; if (p.randomize()) $stop; end endmodule
     message(FATAL_ERROR "missing graph rejection ${name} [${rc}] ${err}")
   endif()
 endfunction()
-reject_graph(siblings "" "rand Leaf second;" "RAND_CHILD_GRAPH")
-reject_graph(recursive "rand Leaf next_child;" "" "RAND_CHILD_GRAPH")
-reject_graph(hook "function void post_randomize(); endfunction" "" "RAND_CHILD_GRAPH")
 reject_graph(handle_scalar "" "constraint bad { child==1; }" "VSIM_UNSUPPORTED")
+
+# Several children, a chain of them, and callbacks are drawn together, and all of it or nothing changes.
+file(WRITE "${root}/graphs.sv" [=[
+class Leaf; rand int x; endclass
+class Siblings; rand Leaf child, second; constraint c { child.x==5; } endclass
+class Link; rand int x; rand Link next_child; endclass
+class Hooked; rand int x; int posts; function void post_randomize(); posts++; endfunction endclass
+class Parent; rand Hooked child; endclass
+module t;
+  Siblings s; Link l; Parent p; int seen, last;
+  initial begin
+    s=new; s.child=new; s.second=new;
+    l=new; l.next_child=new; l.next_child.next_child=new;
+    p=new; p.child=new;
+    repeat (16) begin
+      if (!s.randomize() || s.child.x!=5) $stop;
+      if (!l.randomize() || !p.randomize()) $stop;
+      seen|=s.second.x; last|=l.next_child.next_child.x;
+    end
+    if (seen==0 || last==0 || p.child.posts!=16) $stop;
+    seen=s.second.x;
+    s.child.x=6; s.child.x.rand_mode(0);
+    if (s.randomize()) $stop;
+    if (s.child.x!=6 || s.second.x!=seen) $stop;
+    $display("graphs checked");
+    $finish;
+  end
+endmodule
+]=])
+execute_process(COMMAND "${CC_MODEL}" --binary --verilator-compat --top t --Mdir "${root}/graphs"
+  "${root}/graphs.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 1200)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "graphs build ${rc} ${err}")
+endif()
+execute_process(COMMAND "${root}/graphs/Vt${EXT}" +verilator+wno+unsatconstr+1 RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 120)
+string(REPLACE "\r" "" out "${out}")
+if(NOT rc STREQUAL "0" OR NOT out MATCHES "graphs checked\n$")
+  message(FATAL_ERROR "graphs trace ${rc} [${out}]")
+endif()
 
 # QUAL-152. Independently enumerate feasibility, then challenge both arms.
 file(WRITE "${root}/guarded.sv" [=[

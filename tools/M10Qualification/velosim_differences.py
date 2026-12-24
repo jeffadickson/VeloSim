@@ -31,7 +31,6 @@ FOURSTATE = "expects a message that Verilator's own --fourstate option is unfini
 
 # driver: (reason, messages of the driver's own checks to set aside)
 DIFFERENCES = {
-    "t_constraint_non_base2_pow_unsup": (UNSUPPORTED + "a constant other than 2 raised to a random power in a constraint", ()),
     "t_disable_genfor_unsup": (UNSUPPORTED + "disable of a block in a generate loop", ()),
     "t_disable_within_task_unsup": (UNSUPPORTED + "disable of a fork from inside a task", ()),
     "t_force_readwrite_unsup": (UNSUPPORTED + "force of a variable that is also passed by reference", ()),
@@ -41,7 +40,6 @@ DIFFERENCES = {
                          (r"File_grep: \S+/vlt_compile\.log: Regexp not found: %Warning-UNOPTFLAT: .*",)),
     "t_property_s_eventually_unsup": (UNSUPPORTED + "a cycle delay inside s_eventually", ()),
     "t_module_reserved_keyword": (UNSUPPORTED + "a module called interrupt, which is a word of its C++ compiler", ()),
-    "t_randomize_method_with_bad": (UNSUPPORTED + "a function of the module inside a with clause (18.7)", ()),
     "t_timing_unset1": (TIMING, ()),
     "t_timing_unset2": (TIMING, ()),
     "t_timing_unset3": (TIMING, ()),
@@ -50,8 +48,7 @@ DIFFERENCES = {
 # These designs have no $finish or can't end well, so a clean build is all there is to check.
 # t_property_s_eventually_unsup finishes while strong properties are open, which then fail (16.12.2).
 # t_timing_unset1 waits for a value that nothing assigns, until its own $stop.
-ENDLESS = frozenset(("t_module_reserved_keyword", "t_order_wireloop", "t_property_s_eventually_unsup", "t_randomize_method_with_bad",
-                     "t_timing_unset1", "t_timing_unset3"))
+ENDLESS = frozenset(("t_module_reserved_keyword", "t_order_wireloop", "t_property_s_eventually_unsup", "t_timing_unset1", "t_timing_unset3"))
 
 # Each driver from here on has an entry in OUTPUTS, GOLDENS, TRACES or REFUSALS, except
 # for the two iteration limits, which velosim_backend.py runs to its own time limit.

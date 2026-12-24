@@ -818,6 +818,10 @@
         }
         std::vector<EnumLeaf> leaves;
         if (f->enum_vals.empty()) enum_leaves(ref1(v,"Typespec"),0,leaves);
+        // Two names of an enumeration cannot share a value (6.19).
+        std::unordered_set<uint64_t> values;
+        for (const auto& [value,label]:f->enum_vals)
+            if (!values.insert(value & maskv(f->w)).second) { general_reject(v,"RAND_ENUM_VALUE: the names of an enumeration repeat a value"); return false; }
         if (f->w>64) {
             if (cyclic) { general_reject(v,"randc variable wider than 64 bits"); return false; }
             fields+="      if ("+on+") _s.fill([&_f = "+name+", "+(object.empty() ? "this" : "&")+"] { for (auto& _word : _f.w) _word = 0; for (unsigned _k = 0; _k < "+
