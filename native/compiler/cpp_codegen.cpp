@@ -28355,7 +28355,7 @@ protected:
         if (any_force_ || !force_links_.empty() || !force_exprs_.empty() || !force_slice_exprs_.empty()) return keep("force or release");
         if (!inertial_.empty() || wait_processes_ || delayed_edges_ || startup_edges_ ||
             (!use_coro_ && (has_delay_ || !conditional_.empty()))) return keep("delays compiled into the model");
-        if (opts_.vpi_objects || opts_.root_access) return keep("VPI or root access");
+        if (opts_.root_access) return keep("root access"); // A plain C++ write leaves no trace
         if (has_dpi_ || !embedded_adapters_.empty()) return keep("DPI or embedded C code");
         // A system task may store into a variable without listing it. Whatever a process names but doesn't list, it may write.
         std::unordered_map<std::string_view, int> ids;
@@ -28734,7 +28734,7 @@ protected:
             o += wake_cells(always, "    ") + "    }\n";
         }
         std::string o = "  uint64_t _changed = ~0ULL;\n  uint64_t _due = 0;\n  bool _woken = false;\n"
-                        "  uint64_t _seen_any = 0;\n  uint64_t _seen_clock = 0;\n"
+                        "  uint64_t _seen_any = 0;\n  uint64_t _seen_clock = 0;\n" + std::string(vpi() ? "  uint64_t _seen_writes = 0;\n" : "") +
                         "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size())) + "> _run{};\n";
         for (size_t n = 0; n < parts.size(); ++n)
             o += "  void _settle_part" + std::to_string(n) + "() {\n" + parts[n] + "    _run[" + std::to_string(n) + "] = 0;\n  }\n";
@@ -28745,6 +28745,8 @@ protected:
         o += "    }\n";
         for (size_t n = 0; n < parts.size(); ++n) o += "    if (_run[" + std::to_string(n) + "]) _settle_part" + std::to_string(n) + "();\n";
         o += "  }\n  void _settle() {\n    uint64_t _moved = _changed;\n";
+        // A write through VPI can change any visible signal, also in the middle of an evaluation.
+        if (vpi()) o += "    if (vsim_rt::g_host_writes != _seen_writes) {\n      _seen_writes = vsim_rt::g_host_writes;\n      _moved = ~0ULL;\n    }\n";
         if (use_coro_)
             o += "    const auto& _t = vsim_rt::g_touches;\n"
                  "    if (_t.any != _seen_any || _t.running == vsim_rt::TOUCH_ANY) _moved |= " + lit(process_causes_) + ";\n"
@@ -29197,7 +29199,7 @@ protected:
 
     void share_copies() {
         // Outside code can write a copy itself, and coverage counts its toggles.
-        if (opts_.four_state || opts_.threads != 1 || cov_active_ || opts_.emit_vpi || opts_.vpi_objects || opts_.root_access ||
+        if (opts_.four_state || opts_.threads != 1 || cov_active_ || opts_.emit_vpi || opts_.root_access ||
             any_force_ || has_dpi_ || !classes_.empty() || !used_vif_defs_.empty() || !embedded_adapters_.empty() ||
             !opts_.systemc_name.empty()) return;
         std::unordered_map<int, Sig*> sigs;
@@ -29248,7 +29250,7 @@ protected:
             Sig* copy = whole(it->lhs, it->rw.writes);
             Sig* source = whole(it->rhs, it->rw.reads);
             if (!copy || !source || !plain(copy) || !plain(source) || copy->w != source->w) continue;
-            if (copy->top_port || copy->nba || copy->init || writers[copy->id] != 1) continue;
+            if (copy->top_port || copy->nba || copy->init || writers[copy->id] != 1 || vpi_visible_.contains(copy)) continue;
             source = storage(source);
             if (source == copy || read_by_writer(source->id, copy->id) ||
                 ((source->blk_process || source->blk_initial) && written.count(source->id) && read.count(copy->id))) continue;
@@ -29580,8 +29582,8 @@ protected:
                 for (int w : it->rw.writes) written.insert(w);
             std::unordered_map<int, Sig*> by_id;
             for (auto& s : sigs_)
-                // With VPI/trace enabled, any never-written (externally driven) non-local signal behaves as an input.
-                if (s->top_port || (vpi() && !s->local && !s->sv_name.empty() && !written.count(s->id))) by_id[s->id] = s.get();
+                // C++ code may write any signal by name, which then behaves as an input. A write through VPI is counted instead.
+                if (s->top_port || (opts_.root_access && !s->local && !s->sv_name.empty() && !written.count(s->id))) by_id[s->id] = s.get();
             for (auto& p : parts_) {
                 std::set<int> seen;
                 for (int i : p.comb)
@@ -31168,7 +31170,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             }
             o += "  }\n";
             o += "  void eval_p" + K + (startup_edges_ ? "(bool active_slot = false)" : "()") +
-                 " {\n    if (pin_changed" + K + "()) " + (skips_settle_ && !vpi() ? "{ _changed |= " + lit(kInputsMoved) + "; _settle(); }" : "eval_comb" + K + "();") + "\n";
+                 " {\n    if (pin_changed" + K + "()) " + (skips_settle_ ? "{ _changed |= " + lit(kInputsMoved) + "; _settle(); }" : "eval_comb" + K + "();") + "\n";
             if (!P.edge_code.empty() || !P.chg_code.empty()) {
                 // IEEE 1800-2023 §4.4: settle blocking writes and blocking-derived
                 // edges in the Active region before committing queued NBAs.
@@ -31306,7 +31308,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             o += "  }\n";
         }
         if (vpi()) {
-            o += "  void _vpi_sync() {\n    if (vsim_rt::g_dirty) {\n      vsim_rt::g_dirty = false;\n";
+            o += "  uint64_t _synced_writes = 0;\n  void _vpi_sync() {\n    if (vsim_rt::g_host_writes != _synced_writes) {\n      _synced_writes = vsim_rt::g_host_writes;\n";
             for (size_t k = 0; k < parts_.size(); ++k) o += "      _dirty" + std::to_string(k) + " = true;\n";
             o += "    }\n  }\n";
         }
@@ -31342,7 +31344,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             if (use_coro_) {
                 const std::string wake = drains_finish() ? "!_finishing && " : "";
                 if (skips_settle_) o += "_changed |= " + lit(kTimePassed) + ";\n      if (pin_changed0()) _changed |= " +
-                                        lit(vpi() ? ~uint64_t{0} : kInputsMoved) + ";\n      ";
+                                        lit(kInputsMoved) + ";\n      ";
                 o += "const uint64_t _now = _coro_now();\n      _coro_check_triggers();\n"
                      "      if (!_finished) { " + std::string(coro_has_nba_ ? "snap0(); " : "") + "_coro_sched.resume_timed(_now); _coro_settle(); }\n"
                      "      if (!_finished) eval_p0();\n"

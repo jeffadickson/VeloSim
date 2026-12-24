@@ -797,7 +797,7 @@ public:
         write_words(o.var->base, o.bit, width, w);
         changed();
     }
-    void changed() { vsim_rt::g_dirty = true; eval_needed_ = true; }
+    void changed() { ++vsim_rt::g_host_writes; eval_needed_ = true; }
     void inertial() {
         auto queue = std::move(pending_);
         pending_.clear();
