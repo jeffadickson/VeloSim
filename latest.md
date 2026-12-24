@@ -11,5 +11,3 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - **FIR-direct**: compile: /usr/lib/gcc/x86_64-linux-gnu/14/../../../../include/c++/14/coroutine:132:43: error: use of undeclared identifier '__builtin_coro_done'
 - **RV32I**: compile: /usr/lib/gcc/x86_64-linux-gnu/14/../../../../include/c++/14/coroutine:132:43: error: use of undeclared identifier '__builtin_coro_done'
 - **PicoRV32**: compile: /usr/lib/gcc/x86_64-linux-gnu/14/../../../../include/c++/14/coroutine:132:43: error: use of undeclared identifier '__builtin_coro_done'
-
-The run was still going when this was written.
