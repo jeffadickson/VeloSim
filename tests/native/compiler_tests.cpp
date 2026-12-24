@@ -213,7 +213,7 @@ void verilator_compat_and_vpi() {
     CHECK(contains(r.header_source, "VerilatedContext* ctx"), "VerilatedContext constructor");
     CHECK(contains(r.header_source, "VerilatedContext* contextp() const"), "contextp() accessor");
     CHECK(contains(r.header_source, "bool eventsPending() const") && contains(r.header_source, "nextTimeSlot() const"), "eventsPending/nextTimeSlot");
-    CHECK(contains(r.header_source, "void _register_vpi()"), "VPI registration emitted");
+    CHECK(contains(r.header_source, "void _register_vpi("), "VPI registration emitted");
     CHECK(contains(r.header_source, "rt.add_scope(\"top\"") && contains(r.header_source, "rt.add_scope(\"u\""), "hierarchical scopes registered");
     CHECK(contains(r.header_source, "\"w\", static_cast<void*>(&w), 200, 1"), "200-bit input port registered with direction");
     CHECK(contains(r.header_source, "rt.add_arr("), "array registered");
@@ -6926,7 +6926,7 @@ void wave251_regressions() {
         auto opts = mk_opts();
         opts.emit_vpi = true;
         auto r = velosim::compiler::emit_cpp26_model(db, opts);
-        CHECK(r.ok() && contains(r.header_source, "_register_vpi()") && contains(r.header_source, "_coro_sched"),
+        CHECK(r.ok() && contains(r.header_source, "_register_vpi(") && contains(r.header_source, "_coro_sched"),
               "W251-5: emit_vpi=true coexists with coroutine initial edge wait inside loop");
     });
 }
