@@ -24,7 +24,9 @@ public sealed partial class RtlDesign
 
 use std::alloc::{alloc, dealloc, Layout};
 use std::collections::HashMap;
-use std::ffi::{c_char, c_int, c_void, CStr, CString};
+#[cfg(unix)]
+use std::ffi::c_int;
+use std::ffi::{c_char, c_void, CStr, CString};
 use std::fmt;
 use std::ptr;
 
@@ -52,6 +54,50 @@ extern "C" {
 const RTLD_NOW_LOCAL: c_int = 0x0002; // RTLD_NOW | RTLD_LOCAL
 #[cfg(target_os = "macos")]
 const RTLD_NOW_LOCAL: c_int = 0x0002 | 0x0004; // RTLD_NOW | RTLD_LOCAL
+
+#[cfg(unix)]
+unsafe fn load_library(path: &CStr) -> Result<*mut c_void, String> {
+    let handle = dlopen(path.as_ptr(), RTLD_NOW_LOCAL);
+    if !handle.is_null() { return Ok(handle); }
+    let e = dlerror();
+    Err(if e.is_null() { "dlopen failed".to_string() } else { CStr::from_ptr(e).to_string_lossy().into_owned() })
+}
+
+#[cfg(unix)]
+unsafe fn find_symbol(library: *mut c_void, name: &CStr) -> *mut c_void { dlsym(library, name.as_ptr()) }
+
+#[cfg(unix)]
+unsafe fn unload_library(library: *mut c_void) { dlclose(library); }
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn LoadLibraryExW(filename: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
+    fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
+    fn FreeLibrary(module: *mut c_void) -> i32;
+}
+
+/// Loads a DLL by UTF-8 path; a path with a folder also finds DLLs next to the plugin.
+#[cfg(windows)]
+unsafe fn load_library(path: &CStr) -> Result<*mut c_void, String> {
+    const LOAD_WITH_ALTERED_SEARCH_PATH: u32 = 0x0008;
+    let text = path.to_string_lossy().into_owned();
+    let mut full = std::ffi::OsString::from(&text);
+    let mut flags = 0;
+    if text.contains(['/', '\\']) {
+        full = std::path::absolute(&text).map_err(|e| format!("{}: {}", text, e))?.into_os_string();
+        flags = LOAD_WITH_ALTERED_SEARCH_PATH;
+    }
+    let wide: Vec<u16> = std::os::windows::ffi::OsStrExt::encode_wide(full.as_os_str()).chain(std::iter::once(0)).collect();
+    let handle = LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), flags);
+    if handle.is_null() { Err(format!("{}: {}", text, std::io::Error::last_os_error())) } else { Ok(handle) }
+}
+
+#[cfg(windows)]
+unsafe fn find_symbol(library: *mut c_void, name: &CStr) -> *mut c_void { GetProcAddress(library, name.as_ptr()) }
+
+#[cfg(windows)]
+unsafe fn unload_library(library: *mut c_void) { FreeLibrary(library); }
 
 #[repr(i32)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -327,24 +373,17 @@ impl GuardedCosimDevice {
             sim_time: 0,
             detail: "interior NUL in plugin path".to_string(),
         })?;
-        let dl_handle = unsafe { dlopen(c_path.as_ptr(), RTLD_NOW_LOCAL) };
-        if dl_handle.is_null() {
-            let msg = unsafe {
-                let e = dlerror();
-                if e.is_null() { "dlopen failed".to_string() } else { CStr::from_ptr(e).to_string_lossy().into_owned() }
-            };
-            return Err(CosimFault {
-                status: CosimStatus::ErrInvalidArg,
-                device: instance_name.to_string(),
-                phase: "dlopen".to_string(),
-                sim_time: 0,
-                detail: msg,
-            });
-        }
+        let dl_handle = unsafe { load_library(&c_path) }.map_err(|msg| CosimFault {
+            status: CosimStatus::ErrInvalidArg,
+            device: instance_name.to_string(),
+            phase: "dlopen".to_string(),
+            sim_time: 0,
+            detail: msg,
+        })?;
         let sym_name = CString::new("velosim_cosim_get_vtable").unwrap();
-        let sym = unsafe { dlsym(dl_handle, sym_name.as_ptr()) };
+        let sym = unsafe { find_symbol(dl_handle, &sym_name) };
         if sym.is_null() {
-            unsafe { dlclose(dl_handle); }
+            unsafe { unload_library(dl_handle); }
             return Err(CosimFault {
                 status: CosimStatus::ErrAbiMismatch,
                 device: instance_name.to_string(),
@@ -356,7 +395,7 @@ impl GuardedCosimDevice {
         let getter: extern "C" fn() -> *const NativeVtable = unsafe { std::mem::transmute(sym) };
         let vt = getter();
         if vt.is_null() || unsafe { (*vt).abi_version != EXPECTED_ABI_VERSION || (*vt).magic != EXPECTED_MAGIC } {
-            unsafe { dlclose(dl_handle); }
+            unsafe { unload_library(dl_handle); }
             return Err(CosimFault {
                 status: CosimStatus::ErrAbiMismatch,
                 device: instance_name.to_string(),
@@ -372,7 +411,7 @@ impl GuardedCosimDevice {
         let mut layout = NativeLayout::default();
         let qst = CosimStatus::from_i32(unsafe { ((*vt).query_layout)(cfg_ptr, &mut layout) });
         if qst != CosimStatus::Ok {
-            unsafe { dlclose(dl_handle); }
+            unsafe { unload_library(dl_handle); }
             return Err(CosimFault {
                 status: qst,
                 device: instance_name.to_string(),
@@ -382,7 +421,7 @@ impl GuardedCosimDevice {
             });
         }
         if layout.abi_version != EXPECTED_ABI_VERSION || layout.state_bytes == 0 || !layout.state_align.is_power_of_two() {
-            unsafe { dlclose(dl_handle); }
+            unsafe { unload_library(dl_handle); }
             return Err(CosimFault {
                 status: CosimStatus::ErrAlignment,
                 device: instance_name.to_string(),
@@ -398,7 +437,7 @@ impl GuardedCosimDevice {
             ((*vt).describe_ports)(cfg_ptr, in_raw.as_mut_ptr(), layout.in_port_count, out_raw.as_mut_ptr(), layout.out_port_count)
         });
         if dst != CosimStatus::Ok {
-            unsafe { dlclose(dl_handle); }
+            unsafe { unload_library(dl_handle); }
             return Err(CosimFault {
                 status: dst,
                 device: instance_name.to_string(),
@@ -425,7 +464,7 @@ impl GuardedCosimDevice {
         let slab_layout = Layout::from_size_align(total, align).unwrap();
         let slab_raw = unsafe { alloc(slab_layout) };
         if slab_raw.is_null() {
-            unsafe { dlclose(dl_handle); }
+            unsafe { unload_library(dl_handle); }
             return Err(CosimFault {
                 status: CosimStatus::ErrOom,
                 device: instance_name.to_string(),
@@ -464,7 +503,7 @@ impl GuardedCosimDevice {
             let detail = Self::read_error_raw(vt, state_ptr, ist);
             unsafe {
                 dealloc(slab_raw, slab_layout);
-                dlclose(dl_handle);
+                unload_library(dl_handle);
             }
             return Err(CosimFault {
                 status: ist,
@@ -725,7 +764,7 @@ impl GuardedCosimDevice {
         self.trail_guard = ptr::null_mut();
         self.vt = ptr::null();
         if !self.dl_handle.is_null() {
-            unsafe { dlclose(self.dl_handle); }
+            unsafe { unload_library(self.dl_handle); }
             self.dl_handle = ptr::null_mut();
         }
     }

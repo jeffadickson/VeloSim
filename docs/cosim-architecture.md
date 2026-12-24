@@ -15,7 +15,7 @@ VeloSim provides a single, high-speed, **static-allocation-first** cosimulation 
    - **Leading & trailing 64-byte guard canaries** bracket the aligned static slab and catch buffer underruns/overruns (`VS_COSIM_ERR_CANARY_CORRUPTED`).
    - **Tracked host allocator** (opt-in `allow_heap = true` for sparse multi-GB models) enforces a hard `max_heap_bytes` ceiling (`VS_COSIM_ERR_OOM`), per-block head/tail canaries, and deterministic zero-leak verification on teardown (`VS_COSIM_ERR_MEMORY_LEAK`).
    - **Structured error codes & slab-resident diagnostics:** C++ exceptions are trapped at the `extern "C"` boundary (`VS_COSIM_ERR_EXCEPTION`) and returned with non-allocating `last_error()` messages.
-   - **Optional POSIX signal fault guard** (`CosimOptions::guard_signals = true` on C++ host) traps `SIGSEGV`/`SIGBUS`/`SIGFPE`/`SIGILL`/`SIGABRT` and reports `VS_COSIM_ERR_CRASH` with exact device name, phase, and simulation timestamp.
+   - **Optional POSIX signal fault guard** (`CosimOptions::guard_signals = true` on C++ host) traps `SIGSEGV`/`SIGBUS`/`SIGFPE`/`SIGILL`/`SIGABRT` and reports `VS_COSIM_ERR_CRASH` with exact device name, phase, and simulation timestamp. On Windows the same option traps the matching exceptions (access violation, illegal instruction, divide by zero, ...) and `abort()`; `abort()` is trapped only if host and plugin share the C runtime DLL (`/MD`, `-fms-runtime-lib=dll`).
    - **CI Sanitizer Qualification:** `velosim_cosim_tests` runs under `-DVELOSIM_SANITIZERS=ON` (ASan + UBSan + LSan).
 
 ## 2. Static-Allocated Mock Model Library (`native/cosim/models/`)
@@ -31,15 +31,22 @@ All shipped mock models are **100% static-slab allocated** (`VS_COSIM_CAP_STATIC
 
 ## 3. Isolated Worker-Process Execution (`velosim_cosim_worker` + `libvelosim_cosim_isolated`)
 
-For untrusted, WIP, or safety-critical C++ cosim plugins (especially when driving from a C# GUI or long-running testbench), any `velosim_cosim.h` plugin can run in a **separate OS child process** over anonymous unlinked POSIX shared memory (`velosim_cosim_shm.h`):
+For untrusted, WIP, or safety-critical C++ cosim plugins (especially when driving from a C# GUI or long-running testbench), any `velosim_cosim.h` plugin can run in a **separate OS child process** over anonymous shared memory (`velosim_cosim_shm.h`; unlinked POSIX memory, or an unnamed section on Windows):
 
-- **Zero untrusted code in the parent address space:** the parent never calls `dlopen()` on the target plugin (even port discovery runs via `velosim_cosim_worker --describe`).
-- **Crash survival:** a real `SIGSEGV`/`SIGBUS`/`SIGFPE`/`SIGILL`/`SIGABRT` terminates only the child worker; the parent C++, C#, or Rust host stays 100% alive, captures stderr + signal details, and receives `VS_COSIM_ERR_CRASH`.
-- **Hang protection:** infinite loops are killed via `SIGKILL` after `timeout_ms` and reaped cleanly with zero zombie processes.
+- **Zero untrusted code in the parent address space:** the parent never loads the target plugin (even port discovery runs via `velosim_cosim_worker --describe`).
+- **Crash survival:** a real `SIGSEGV`/`SIGBUS`/`SIGFPE`/`SIGILL`/`SIGABRT` terminates only the child worker; the parent C++, C#, or Rust host stays 100% alive, captures stderr + signal (or Windows exception) details, and receives `VS_COSIM_ERR_CRASH`.
+- **Hang protection:** infinite loops are killed (`SIGKILL` / `TerminateProcess`) after `timeout_ms` and reaped cleanly with zero zombie processes. Starting the worker and loading the plugin file has a separate 30-second limit, since a program's first launch can be slow.
+- **No orphans on Windows:** a job object ends the worker if the host process dies.
 - **One-liner across all three targets:**
   - C++: `session.attachIsolatedPlugin("dram0", isolatedProxy, workerExe, dramLib, "dram_", config, opts, timeoutMs)`
   - C#: `session.AttachIsolatedPlugin("dram0", isolatedProxy, workerExe, dramLib, "dram_", config, opts, timeoutMs)`
   - Rust: `session.attach_isolated_plugin("dram0", isolatedProxy, workerExe, dramLib, "dram_", config, opts, timeoutMs)`
+
+### Windows notes
+
+- Plugins are DLLs: `velosim_dram.dll`, `velosim_uart.dll`, and so on, with `velosim_cosim_isolated.dll` and `velosim_cosim_worker.exe`. Build them with `tools\build-windows.ps1`; no WSL is needed.
+- Paths are UTF-8. A plugin given with a folder may keep the DLLs it depends on next to it.
+- `velosim_cosim_host.hpp` includes `<windows.h>`, whose `IN` and `OUT` macros can clash with HDL port names, so include the generated model header first.
 
 ## 4. Exporting & Running Across Targets (`--cosim`)
 

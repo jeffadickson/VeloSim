@@ -71,6 +71,8 @@ set(registered_probes
   graphstate methods bits pure badpure externals resetx
   generalsched arraydelay finishstep firstevent dottedcalls functask arraylocals untimedmailbox recordhandle modportexport disablegenerate
   settleloop
+  settleskip
+  sharedcopies
   latetarget
   quotient badquotient uniqslots badslot memberread statecheck badcheck
   wildstate badwild wildsweep binary64 badrealkey empty forwarded
@@ -91,7 +93,7 @@ set(registered_probes
   recordindex rowslices observedclock recordtext recordrows streambits sampledclock
   mixedwrites modelstats wavescope objectnba
   mathformats storedtwo_4state strongdelays
-  libstrings libclasses libarrays librandom libresults
+  libstrings libclasses libarrays librandom libresults libforks softbases
 )
 
 function(check_probe_list variable)

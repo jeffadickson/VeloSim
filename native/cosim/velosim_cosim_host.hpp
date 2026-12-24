@@ -5,11 +5,14 @@
  * Features:
  *   - Caller-owned aligned static slab with 64-byte leading/trailing guard canaries
  *   - Optional tracked allocator with hard byte cap, per-block canaries, and leak check
- *   - Optional POSIX signal fault guard (SIGSEGV/SIGBUS/SIGFPE/SIGILL/SIGABRT) with
- *     exact device/phase/sim_time attribution
+ *   - Optional fault guard (POSIX signals SIGSEGV/SIGBUS/SIGFPE/SIGILL/SIGABRT, or the
+ *     matching Windows exceptions and abort()) with exact device/phase/sim_time attribution
  *   - Zero-string-lookup pre-bound flat W4 pin stepping
  *   - Unified C++20 Session & Listener API (onStart/onCycle/onValueChange/onReadOnly/onEnd)
  *   - Atomic DUT + CosimDevice snapshot()/restore()
+ *
+ * On Windows this header includes <windows.h>, whose macros (IN, OUT, ...) can clash with
+ * HDL port names, so include the generated model header first.
  */
 
 #include "velosim_cosim.h"
@@ -28,9 +31,17 @@
 #include <utility>
 #include <vector>
 
-#if !defined(_WIN32)
+#include <setjmp.h>
+#if defined(_WIN32)
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <windows.h>
+#else
 #  include <dlfcn.h>
-#  include <setjmp.h>
 #endif
 
 namespace vsrtl::cosim {
@@ -71,7 +82,7 @@ private:
 struct CosimOptions {
     bool allow_heap = false;       /* false => strict static mode (alloc == nullptr) */
     size_t max_heap_bytes = 64ULL * 1024ULL * 1024ULL;
-    bool guard_signals = false;    /* true => trap SIGSEGV/SIGBUS/SIGFPE/SIGILL/SIGABRT */
+    bool guard_signals = false;    /* true => trap SIGSEGV/SIGBUS/SIGFPE/SIGILL/SIGABRT (or the Windows equivalents) */
     bool check_canaries_each_step = false;
 };
 
@@ -200,19 +211,103 @@ private:
     }
 };
 
-/*
- * Optional POSIX signal fault guard.
- * Catches synchronous hardware/abort faults inside a cosim plugin call and maps
- * them to VS_COSIM_ERR_CRASH with exact device/phase/time attribution.
- */
 namespace detail {
 
+/*
+ * Shared-library loading. Paths are UTF-8; on Windows, text that is not valid UTF-8 is
+ * read in the active code page, which is what a narrow main() receives in argv.
+ */
+#if defined(_WIN32)
+inline std::wstring widen(const std::string& text) {
+    if (text.empty()) return {};
+    const int len = static_cast<int>(text.size());
+    UINT cp = CP_UTF8;
+    int n = MultiByteToWideChar(cp, MB_ERR_INVALID_CHARS, text.data(), len, nullptr, 0);
+    if (n <= 0) {
+        cp = CP_ACP;
+        n = MultiByteToWideChar(cp, 0, text.data(), len, nullptr, 0);
+    }
+    if (n <= 0) return {};
+    std::wstring out(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(cp, 0, text.data(), len, out.data(), n);
+    return out;
+}
+
+inline std::string windowsError(DWORD code) {
+    char buf[256]{};
+    DWORD n = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, code, 0,
+                             buf, static_cast<DWORD>(sizeof(buf)), nullptr);
+    while (n > 0 && (buf[n - 1] == '\r' || buf[n - 1] == '\n' || buf[n - 1] == ' ')) --n;
+    std::string out(buf, n);
+    if (!out.empty()) out += ' ';
+    return out + "(Windows error " + std::to_string(code) + ")";
+}
+#endif
+
+inline void* loadLibrary(const std::string& path, std::string& error) {
+#if defined(_WIN32)
+    std::wstring wide = widen(path);
+    DWORD flags = 0;
+    if (wide.find_first_of(L"/\\") != std::wstring::npos) {
+        /* Resolve to a full path so DLLs next to the plugin are found too. */
+        const DWORD n = GetFullPathNameW(wide.c_str(), 0, nullptr, nullptr);
+        std::wstring full(n, L'\0');
+        const DWORD used = n ? GetFullPathNameW(wide.c_str(), n, full.data(), nullptr) : 0;
+        if (used > 0 && used < n) {
+            full.resize(used);
+            wide = std::move(full);
+            flags = LOAD_WITH_ALTERED_SEARCH_PATH;
+        }
+    }
+    DWORD old_mode = 0;
+    SetThreadErrorMode(SEM_FAILCRITICALERRORS, &old_mode); /* report a bad DLL here, not in a dialog box */
+    HMODULE module = LoadLibraryExW(wide.c_str(), nullptr, flags);
+    const DWORD code = module ? 0 : GetLastError();
+    SetThreadErrorMode(old_mode, nullptr);
+    if (!module) error = path + ": " + windowsError(code);
+    return reinterpret_cast<void*>(module);
+#else
+    void* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!handle) {
+        const char* err = dlerror();
+        error = err ? err : "failed to load cosim plugin";
+    }
+    return handle;
+#endif
+}
+
+inline void* findSymbol(void* library, const char* name) noexcept {
+#if defined(_WIN32)
+    return reinterpret_cast<void*>(GetProcAddress(static_cast<HMODULE>(library), name));
+#else
+    return dlsym(library, name);
+#endif
+}
+
+inline void unloadLibrary(void* library) noexcept {
+#if defined(_WIN32)
+    FreeLibrary(static_cast<HMODULE>(library));
+#else
+    dlclose(library);
+#endif
+}
+
+/*
+ * Optional fault guard.
+ * Catches synchronous hardware/abort faults inside a cosim plugin call and maps
+ * them to VS_COSIM_ERR_CRASH with exact device/phase/time attribution. As with
+ * siglongjmp, the plugin's own frames are abandoned without running destructors.
+ * On Windows, abort() is caught only if the plugin and the host share the C runtime DLL
+ * (/MD, -fms-runtime-lib=dll); an isolated worker contains it either way.
+ */
 struct FaultContext {
-#if !defined(_WIN32)
+#if defined(_WIN32)
+    jmp_buf env{};
+#else
     sigjmp_buf env{};
 #endif
     volatile sig_atomic_t active = 0;
-    volatile sig_atomic_t caught_sig = 0;
+    volatile sig_atomic_t caught_sig = 0; /* signal number; on Windows an exception code, or SIGABRT */
     const char* device = "";
     const char* phase = "";
     uint64_t sim_time = 0;
@@ -220,7 +315,86 @@ struct FaultContext {
 
 inline thread_local FaultContext g_fault_ctx{};
 
-#if !defined(_WIN32)
+#if defined(_WIN32)
+inline const char* exceptionName(DWORD code) noexcept {
+    switch (code) {
+        case EXCEPTION_ACCESS_VIOLATION:         return "access violation";
+        case EXCEPTION_IN_PAGE_ERROR:            return "in-page error";
+        case EXCEPTION_DATATYPE_MISALIGNMENT:    return "misaligned access";
+        case EXCEPTION_ARRAY_BOUNDS_EXCEEDED:    return "array bounds exceeded";
+        case EXCEPTION_ILLEGAL_INSTRUCTION:      return "illegal instruction";
+        case EXCEPTION_PRIV_INSTRUCTION:         return "privileged instruction";
+        case EXCEPTION_INT_DIVIDE_BY_ZERO:       return "integer divide by zero";
+        case EXCEPTION_INT_OVERFLOW:             return "integer overflow";
+        case EXCEPTION_FLT_DIVIDE_BY_ZERO:       return "floating-point divide by zero";
+        case EXCEPTION_FLT_INVALID_OPERATION:    return "invalid floating-point operation";
+        case EXCEPTION_FLT_OVERFLOW:             return "floating-point overflow";
+        case EXCEPTION_STACK_OVERFLOW:           return "stack overflow";
+        case 0xC0000409u:                        return "fail-fast abort"; /* STATUS_STACK_BUFFER_OVERRUN */
+        case 0xC0000374u:                        return "heap corruption"; /* STATUS_HEAP_CORRUPTION */
+        default:                                 return nullptr;
+    }
+}
+
+inline std::string describeFault(int sig) {
+    if (sig == SIGABRT) return "trapped abort()";
+    const DWORD code = static_cast<DWORD>(sig);
+    const char* name = exceptionName(code);
+    char hex[16];
+    std::snprintf(hex, sizeof(hex), "0x%08lX", static_cast<unsigned long>(code));
+    return std::string("trapped fatal exception ") + (name ? name : "unknown") + " (" + hex + ")";
+}
+
+[[noreturn]] inline void cosimFaultLanding() { longjmp(g_fault_ctx.env, 1); }
+
+/* Runs before any handler in the plugin's frames, so a noexcept plugin entry point cannot
+ * turn the fault into std::terminate. longjmp must not be called from inside exception
+ * dispatch, so resume the thread at cosimFaultLanding instead. */
+inline LONG CALLBACK cosimExceptionHandler(EXCEPTION_POINTERS* info) {
+    if (!g_fault_ctx.active) return EXCEPTION_CONTINUE_SEARCH;
+    const DWORD code = info->ExceptionRecord->ExceptionCode;
+    switch (code) {
+        case EXCEPTION_ACCESS_VIOLATION:
+        case EXCEPTION_IN_PAGE_ERROR:
+        case EXCEPTION_DATATYPE_MISALIGNMENT:
+        case EXCEPTION_ARRAY_BOUNDS_EXCEEDED:
+        case EXCEPTION_ILLEGAL_INSTRUCTION:
+        case EXCEPTION_PRIV_INSTRUCTION:
+        case EXCEPTION_INT_DIVIDE_BY_ZERO:
+        case EXCEPTION_INT_OVERFLOW:
+        case EXCEPTION_FLT_DIVIDE_BY_ZERO:
+        case EXCEPTION_FLT_INVALID_OPERATION:
+        case EXCEPTION_FLT_OVERFLOW:
+            break;
+        default: /* C++ exceptions, breakpoints, stack overflow (no stack left to recover on) */
+            return EXCEPTION_CONTINUE_SEARCH;
+    }
+    g_fault_ctx.caught_sig = static_cast<sig_atomic_t>(code);
+    g_fault_ctx.active = 0;
+    CONTEXT* ctx = info->ContextRecord;
+#  if defined(_M_X64) || defined(__x86_64__)
+    ctx->Rsp = (ctx->Rsp & ~DWORD64{15}) - 64 - 8; /* home space, aligned as after a call */
+    ctx->Rip = reinterpret_cast<DWORD64>(&cosimFaultLanding);
+#  elif defined(_M_ARM64) || defined(__aarch64__)
+    ctx->Sp = (ctx->Sp & ~DWORD64{15}) - 64;
+    ctx->Pc = reinterpret_cast<DWORD64>(&cosimFaultLanding);
+#  else
+#    error "cosim fault guard supports x64 and ARM64 Windows only"
+#  endif
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+/* abort() raises SIGABRT as an ordinary call on the aborting thread. */
+inline void cosimAbortHandler(int sig) {
+    if (g_fault_ctx.active) {
+        g_fault_ctx.caught_sig = sig;
+        g_fault_ctx.active = 0;
+        longjmp(g_fault_ctx.env, 1);
+    }
+    std::signal(sig, SIG_DFL);
+    std::raise(sig);
+}
+#else
 inline void cosimSignalHandler(int sig) {
     if (g_fault_ctx.active) {
         g_fault_ctx.caught_sig = sig;
@@ -241,6 +415,10 @@ inline const char* signalName(int sig) noexcept {
         default:      return "SIGNAL";
     }
 }
+
+inline std::string describeFault(int sig) {
+    return std::string("trapped fatal signal ") + signalName(sig) + " (" + std::to_string(sig) + ")";
+}
 #endif
 
 template <class Fn>
@@ -250,10 +428,28 @@ inline vs_cosim_status invokeGuarded(bool guard_signals, const char* dev, const 
     g_fault_ctx.device = dev;
     g_fault_ctx.phase = phase;
     g_fault_ctx.sim_time = sim_time;
-#if !defined(_WIN32)
     if (!guard_signals) {
         return fn();
     }
+#if defined(_WIN32)
+    void* const handler = AddVectoredExceptionHandler(1, &cosimExceptionHandler);
+    const auto prev_abort = std::signal(SIGABRT, &cosimAbortHandler);
+    g_fault_ctx.caught_sig = 0;
+    vs_cosim_status st = VS_COSIM_OK;
+    if (setjmp(g_fault_ctx.env) == 0) {
+        /* A zero frame makes longjmp restore registers without unwinding the plugin's frames. */
+        reinterpret_cast<_JUMP_BUFFER*>(&g_fault_ctx.env)->Frame = 0;
+        g_fault_ctx.active = 1;
+        st = fn();
+        g_fault_ctx.active = 0;
+    } else {
+        out_signal = static_cast<int>(g_fault_ctx.caught_sig);
+        st = VS_COSIM_ERR_CRASH;
+    }
+    std::signal(SIGABRT, prev_abort);
+    if (handler) RemoveVectoredExceptionHandler(handler);
+    return st;
+#else
     constexpr int kSigs[5] = {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT};
     struct sigaction prev[5]{};
     struct sigaction sa{};
@@ -274,9 +470,6 @@ inline vs_cosim_status invokeGuarded(bool guard_signals, const char* dev, const 
     }
     for (int i = 0; i < 5; ++i) sigaction(kSigs[i], &prev[i], nullptr);
     return st;
-#else
-    (void)guard_signals;
-    return fn();
 #endif
 }
 
@@ -298,7 +491,7 @@ struct alignas(Align) StaticSlab {
  * Enforces:
  *   - 64-byte leading and trailing guard canaries around the aligned state slab
  *   - Strict static mode (alloc == nullptr) or tracked-allocator leak checking
- *   - Optional POSIX crash trapping
+ *   - Optional crash trapping
  *   - Structured CosimFault diagnostics on every error
  */
 class GuardedDevice {
@@ -322,21 +515,15 @@ public:
     void openPlugin(std::string instance_name, const std::string& plugin_path,
                     const std::string& config = "", CosimOptions opts = {},
                     uint8_t* external_slab = nullptr, size_t external_slab_bytes = 0) {
-#if defined(_WIN32)
-        (void)instance_name; (void)plugin_path; (void)config; (void)opts;
-        (void)external_slab; (void)external_slab_bytes;
-        throw CosimFault(VS_COSIM_ERR_UNSUPPORTED, "plugin", "openPlugin", 0, "dlopen not implemented on Win32");
-#else
         close(false);
-        void* handle = dlopen(plugin_path.c_str(), RTLD_NOW | RTLD_LOCAL);
+        std::string load_error;
+        void* handle = detail::loadLibrary(plugin_path, load_error);
         if (!handle) {
-            const char* err = dlerror();
-            throw CosimFault(VS_COSIM_ERR_INVALID_ARG, instance_name, "dlopen", 0,
-                             err ? err : "failed to load cosim plugin");
+            throw CosimFault(VS_COSIM_ERR_INVALID_ARG, instance_name, "dlopen", 0, load_error);
         }
-        auto getter = reinterpret_cast<vs_cosim_get_vtable_fn>(dlsym(handle, VS_COSIM_ENTRY_SYMBOL));
+        auto getter = reinterpret_cast<vs_cosim_get_vtable_fn>(detail::findSymbol(handle, VS_COSIM_ENTRY_SYMBOL));
         if (!getter) {
-            dlclose(handle);
+            detail::unloadLibrary(handle);
             throw CosimFault(VS_COSIM_ERR_ABI_MISMATCH, instance_name, "dlsym", 0,
                              "missing symbol " VS_COSIM_ENTRY_SYMBOL);
         }
@@ -345,11 +532,10 @@ public:
         try {
             openVtable(std::move(instance_name), vt, config, opts, external_slab, external_slab_bytes);
         } catch (...) {
-            dlclose(dl_handle_);
+            detail::unloadLibrary(dl_handle_);
             dl_handle_ = nullptr;
             throw;
         }
-#endif
     }
 
     /* Bind directly to an in-process vtable (zero dlopen). */
@@ -529,12 +715,10 @@ public:
         tracked_alloc_.reset();
         owned_slab_.clear();
         vt_ = nullptr;
-#if !defined(_WIN32)
         if (dl_handle_) {
-            dlclose(dl_handle_);
+            detail::unloadLibrary(dl_handle_);
             dl_handle_ = nullptr;
         }
-#endif
         if (throw_on_fault && first_err != VS_COSIM_OK) {
             throw CosimFault(first_err, name_, "destroy", 0, first_msg);
         }
@@ -624,9 +808,7 @@ private:
     uint8_t* trail_guard_ = nullptr;
     std::unique_ptr<TrackedAllocator> tracked_alloc_;
     bool initialized_ = false;
-#if !defined(_WIN32)
     void* dl_handle_ = nullptr;
-#endif
 
     void requireInitialized(const char* phase, uint64_t t) const {
         if (!initialized_ || !vt_ || !state_ptr_) {
@@ -636,12 +818,7 @@ private:
 
     std::string formatFailure(vs_cosim_status st, int sig) const {
         if (st == VS_COSIM_ERR_CRASH && sig != 0) {
-#if !defined(_WIN32)
-            return std::string("trapped fatal signal ") + detail::signalName(sig) +
-                   " (" + std::to_string(sig) + ")";
-#else
-            return "trapped fatal crash";
-#endif
+            return detail::describeFault(sig);
         }
         if (vt_ && vt_->last_error && state_ptr_) {
             const char* err = vt_->last_error(state_ptr_);
@@ -739,7 +916,7 @@ public:
         return dev;
     }
 
-    /* Load and attach a compiled cosim plugin (.so/.dylib) owned by this session. */
+    /* Load and attach a compiled cosim plugin (.so/.dylib/.dll) owned by this session. */
     GuardedDevice& attachPlugin(const std::string& instance_name, const std::string& plugin_path,
                                 const std::string& dut_prefix = "", const std::string& config = "",
                                 CosimOptions opts = {},
