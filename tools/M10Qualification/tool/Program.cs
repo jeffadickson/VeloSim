@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -85,8 +86,28 @@ internal static class Files
 
 internal static class Processes
 {
+    // The largest limit VeloSim's own ProcessRunner accepts.
+    internal const int MaxCharactersPerStream = 64 * 1024 * 1024;
+
+    // Null means the stream passed the limit.
+    private static async Task<StringBuilder?> ReadBounded(StreamReader reader, int maximum, CancellationTokenSource stop, CancellationToken cancellationToken)
+    {
+        var text = new StringBuilder();
+        var buffer = new char[4096];
+        int count;
+        while ((count = await reader.ReadAsync(buffer, cancellationToken)) != 0)
+        {
+            if (count > maximum - text.Length) { stop.Cancel(); return null; }
+            text.Append(buffer, 0, count);
+        }
+        return text;
+    }
+
     // Await redirected streams concurrently to avoid deadlocks. Only this child tree can be killed.
-    internal static async Task<Phase> Run(string name, string executable, IEnumerable<string> arguments, string cwd, int seconds = 60, string? transcriptDirectory = null)
+    // A child that prints without end is stopped like one that runs without end: every
+    // caller already refuses a phase marked Timeout. The transcript names the real cause.
+    internal static async Task<Phase> Run(string name, string executable, IEnumerable<string> arguments, string cwd, int seconds = 60, string? transcriptDirectory = null,
+        int maxCharactersPerStream = MaxCharactersPerStream)
     {
         if (!Directory.Exists(cwd)) throw new DirectoryNotFoundException(cwd);
         var args = arguments.ToArray();
@@ -96,8 +117,8 @@ internal static class Processes
         using var process = Process.Start(info) ?? throw new InvalidOperationException("Process not started");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
         using var drain = new CancellationTokenSource();
-        var stdout = process.StandardOutput.ReadToEndAsync(drain.Token);
-        var stderr = process.StandardError.ReadToEndAsync(drain.Token);
+        var stdout = ReadBounded(process.StandardOutput, maxCharactersPerStream, deadline, drain.Token);
+        var stderr = ReadBounded(process.StandardError, maxCharactersPerStream, deadline, drain.Token);
         bool timeout = false;
         long? peak = null;
         try
@@ -121,6 +142,7 @@ internal static class Processes
                 catch (System.ComponentModel.Win32Exception) { /* OS counter unavailable. */ }
             }
             await completed;
+            if (await stdout is null || await stderr is null) throw new OperationCanceledException();
         }
         catch (OperationCanceledException)
         {
@@ -134,14 +156,17 @@ internal static class Processes
         var ep = name + ".stderr";
         // A cancelled stream cannot supply a complete transcript. Never accept
         // a partial record as a successful run.
-        async Task<string> Transcript(Task<string> stream)
+        async Task Transcript(Task<StringBuilder?> stream, string path)
         {
-            try { return await stream.WaitAsync(drain.Token); }
-            catch (OperationCanceledException) when (timeout) { return "INCOMPLETE_PIPE_CAPTURE\n"; }
+            StringBuilder text;
+            try { text = await stream.WaitAsync(drain.Token) ?? new("OUTPUT_LIMIT_EXCEEDED\n"); }
+            catch (OperationCanceledException) when (timeout) { text = new("INCOMPLETE_PIPE_CAPTURE\n"); }
+            await using var file = new StreamWriter(path);
+            foreach (var chunk in text.GetChunks()) await file.WriteAsync(chunk);
         }
         cwd = transcriptDirectory ?? cwd;
-        await File.WriteAllTextAsync(Path.Combine(cwd, op), await Transcript(stdout));
-        await File.WriteAllTextAsync(Path.Combine(cwd, ep), await Transcript(stderr));
+        await Transcript(stdout, Path.Combine(cwd, op));
+        await Transcript(stderr, Path.Combine(cwd, ep));
         return new(name, [executable, .. args], sw.Elapsed.TotalMilliseconds, process.ExitCode, timeout, op, ep,
             Files.Hash(Path.Combine(cwd, op)), Files.Hash(Path.Combine(cwd, ep)), peak);
     }

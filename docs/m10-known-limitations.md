@@ -1578,7 +1578,9 @@ VeloSim runs the driver suite in two-state mode. `FOUR_STATE` in `tools/M10Quali
 - Verilator evaluates an operand with side effects, such as `$dist_uniform(seed, ...)`, again for its expression points. VeloSim evaluates it once (`t_cover_sys_line_expr`).
 - State machines whose reset is a direct active-low signal are reported too. Verilator leaves them out.
 - `t_cover_line_expr_cc` expects `randomize()` to fail. `t_cover_fsm_sel_assign` depends on the order of two processes that race.
-- `t_cover_line_cc`, `t_cover_line_cc_vlt` and `t_cover_line_trace` run a task through inline C++ (`$c`), which is out of scope. `t_cover_line_trace` also needs trace counters for covered lines (`--trace-coverage`), which are not written.
+- `t_cover_line_cc`, `t_cover_line_cc_vlt` and `t_cover_line_trace` run a task through inline C++ (`$c`), which is out of scope.
+- `--trace-coverage` records the counters of line, expression and cover points in the waveform. `t_cover_line_trace` also expects names that Verilator makes up for its own variables, such as `get_arr__Vstatic__arr`.
+- `t_cover_trace_always` expects one expression to count 3 times while the block around it counts once. VeloSim runs that block once and counts 1 for both.
 - `t_fsm_register_wrapper_noinline` expects a reset that an `initial` block raises at time 0 to clock the register once more, but only in modules that Verilator did not inline. The same design inlined expects no such event, and VeloSim gives that result for both.
 
 ### Mixed blocking and nonblocking writes
@@ -1616,7 +1618,7 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - `t_array_mda`: an out-of-range row of a two-state array reads 0 (7.4.5); Verilator reads row 0.
 - `t_emit_constw`: the in-range bits of a partly out-of-range `data[i +: 8]` are kept (11.5.1); Verilator returns different ones.
 - `t_param_avec`: an array assigned between `[0:7]` and `[7:0]` pairs elements left to right (7.6); Verilator pairs equal indices there.
-- `t_stream_queue`: a 128-bit stream stored in a queue of 129-bit elements is left-justified and zero-filled on the right (11.4.14.3); Verilator right-justifies it.
+- `t_stream_queue`: a 128-bit stream stored in a queue of 129-bit elements is left-justified and zero-filled on the right (11.4.14.3); Verilator right-justifies it. A stream over a queue, dynamic array or string has its full run-time width when it is printed, compared for equality or measured with `$bits`. Other operators read it at the width of their context, or 64 bits without one; 11.4.14 asks for a cast there.
 - `t_interface_virtual_controlflow` and `t_interface_virtual_sched_act`: `always @(x)` does not run at time 0 without an event (9.4.2). Verilator prints one extra line there.
 - `t_opt_expand_keep_widths`: `$monitor` prints once for a time step (21.2.3); Verilator's golden has the line twice.
 - `t_constraint_global_cls_arr`: a class handle compared with an integer is refused (8.4).
@@ -1631,7 +1633,7 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - `t_param_in_func`, `t_param_in_func_noinline`: `4'(8)` of a signed constant is -8 (6.24.1), so the index is out of range; Verilator reads element 8.
 - `t_select_plus.v:65`: IEEE 1800 §11.5.1 partial out-of-bounds write yields `80'h0f` (Verilator produces `80'h0e`).
 - `t_queue_slice.v:131`: IEEE 1800-2023 §7.10.1 defines `int qi[$:5]` as max index `5` = **6** elements (`VsimBoundedQueue<..., 6>`), whereas Verilator truncates to size `5`.
-- `t_multidriven_simple`: reads the output of a combinational process immediately after a blocking write to its input, with no delay in between. IEEE 1800-2023 4.5 lets that process run only once the writer suspends. Verilator passes because it inlines the logic.
+- `t_multidriven_simple`: reads the output of combinational logic right after changing its input, with no delay in between. IEEE 1800-2023 4.7 allows either value there. By default the reader sees the old one, as in most simulators. Verilator inlines the logic and sees the new one; `velosim_csharp_uhdm --settle-reads`, which the test adapter passes, does the same for `initial` processes in the single-threaded two-state backends.
 - `t_var_types`: `--x-assign 1` / strict 2-state vs 4-state mode distinction preserved (never silently substituted).
 - `t_tri_struct_packed`: a child driving one struct member through an `inout` port must reach the parent. Verilator records its own failure to do so (its issue 4925) as the expected `$stop`. `VERILATOR_BUG_GOLDENS` in `velosim_backend.py` lists such drivers. They pass only when the design's own checks hold and it finishes.
 - `t_tri_assigndly_nba`: two `always` blocks assign one variable, and Verilator resolves those assignments like the drivers of a net. Under §10.4.2 the last nonblocking update wins.

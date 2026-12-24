@@ -23,7 +23,7 @@ struct CoverageOptions {
     bool expr = false;       ///< Operand values that decide each one-bit logical expression.
     bool fsm = false;        ///< States and transitions of recognized state machines.
     bool underscore = false; ///< Toggle coverage of names that start with an underscore.
-    bool trace = false;      ///< Publish the counters of line and expression points to the tracer.
+    bool trace = false;      ///< Publish the counters of line, expression and cover points to the tracer.
     bool keep_modules = false; ///< Report state machines under their own module rather than the merged design.
     uint32_t expr_max = 32;   ///< Give up on an expression that needs more points than this.
     uint32_t max_width = 256; ///< Skip toggle coverage of signals with more bits than this.

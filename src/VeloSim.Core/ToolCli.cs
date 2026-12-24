@@ -818,12 +818,13 @@ var options = CliOptions.Parse(args, 2);
             if (!design.Signals.Any(s => s.Name == "clk" && s.Initial.Width == 1)) throw new ArgumentException("Simulation command requires scalar clk.");
             if (release && !design.Signals.Any(s => s.Name == "rst_n" && s.Initial.Width == 1)) throw new ArgumentException("Release reset requires scalar rst_n.");
             using var sim = new Simulation(design);
-            if (release) sim.Drive(new Dictionary<string, FourStateWord> { ["rst_n"] = new(1) }, workers);
+            uint clock = sim.SignalId("clk"), reset = release ? sim.SignalId("rst_n") : 0;
+            if (release) sim.Drive([(reset, new(1))], workers);
             for (int cycle = 0; cycle < cycles; cycle++)
             {
-                if (release && cycle == 1) sim.Drive(new Dictionary<string, FourStateWord> { ["rst_n"] = new(1, 1) }, workers);
-                sim.Drive(new Dictionary<string, FourStateWord> { ["clk"] = new(1) }, workers);
-                sim.Drive(new Dictionary<string, FourStateWord> { ["clk"] = new(1, 1) }, workers);
+                if (release && cycle == 1) sim.Drive([(reset, new(1, 1))], workers);
+                sim.Drive([(clock, new(1))], workers);
+                sim.Drive([(clock, new(1, 1))], workers);
                 output.Write("cycle " + (cycle + 1).ToString(CultureInfo.InvariantCulture));
                 foreach (var s in design.Signals.Where(s => s.Name != "clk")) { var word = sim.Read(s.Name); output.Write($" {s.Name}=({word.Width},{word.Value},{word.XMask},{word.ZMask})"); }
                 output.WriteLine();
