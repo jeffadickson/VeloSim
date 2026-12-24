@@ -91,6 +91,9 @@ DIFFERENCES.update({
     "t_split_var_0": ("an index outside the array has no element (7.4.5) and reads 0 in two-state mode; "
                       "Verilator returns a neighbor",
                       (figure("SplitVar,"),)),
+    "t_stream_queue": ("a stream shorter than its queue elements is left-justified (11.4.14.3); Verilator "
+                       "right-justifies it",
+                       ()),
     "t_string_byte": ("a string shorter than its byte array is left-justified (5.9); Verilator right-justifies it",
                       ()),
     "t_timing_osc": ("a <= #delay b takes b when the statement runs (9.4.5); Verilator takes it after the delay", ()),
@@ -228,6 +231,12 @@ OUTPUTS = {
         "in:10001110 shift:7 expc:00011101",
         "Missmatch out[          3]:00000000",
         "stopped at line 512",
+        FINISHED,
+    ),
+    "t_stream_queue": (
+        "%Error: t/t_stream_queue.v:291:  got='0000000180000000a0000005400000016' exp='00000000c000000050000002a0000000b'",
+        "%Error: t/t_stream_queue.v:362:  got='000000000000000c000000050000002a0000000b0000000c000000050000002a' exp='0000000c000000050000002a0000000b0000000c000000050000002a00000000'",
+        "%Error: t/t_stream_queue.v:363:  got='0000000c000000050000002a0000000b0000000c000000050000002a00000000' exp='000000000000000c000000050000002a0000000b0000000c000000050000002a'",
         FINISHED,
     ),
     "t_string_byte": (
