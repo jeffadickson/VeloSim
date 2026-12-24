@@ -101,6 +101,28 @@ class Contracts(unittest.TestCase):
             self.assertEqual(req["flags"][:2], ["-f", "input.vc"])
             self.assertEqual(t.events, [])
 
+    def test_coverage_options(self):
+        """Coverage options choose what the reader counts, and never reach another phase."""
+        rules = self.root / "rules.vlt"
+        rules.write_text("`verilator_config\ncoverage_off -file \"*.v\" -lines 3\n")
+        split = backend.split_coverage_options
+        every = ["--coverage-" + kind for kind in backend.COVERAGE_KINDS]
+        for words, expected in {
+            "": ([], [], False),
+            "-O3 --coverage-line": (["-O3"], ["--coverage-line"], False),
+            "--coverage --no-coverage-toggle": ([], [k for k in every if "toggle" not in k], False),
+            "--coverage --coverage-per-instance": ([], every, True),
+            "--coverage-expr --coverage-expr-max 8": ([], ["--coverage-expr", "--coverage-expr-max", "8"], False),
+            "--coverage-toggle --coverage-max-width=4": ([], ["--coverage-toggle", "--coverage-max-width", "4"], False),
+            "--coverage-fsm -fno-inline": (["-fno-inline"], ["--coverage-fsm", "--coverage-keep-modules"], False),
+            f"--coverage-user {rules}": ([], ["--coverage-user", "--coverage-rules", str(rules)], False),
+        }.items():
+            with self.subTest(words=words):
+                self.assertEqual(split(words.split()), expected)
+        # A file with any other directive is not ours to drop.
+        rules.write_text("`verilator_config\ncoverage_off -file \"*.v\"\nforceable -module \"t\" -var \"v\"\n")
+        self.assertEqual(split(["--coverage-line", str(rules)]), ([str(rules)], ["--coverage-line"], False))
+
     def test_tool_only_options(self):
         """Dropping a tool option must never hide one that affects results."""
         env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
