@@ -969,6 +969,7 @@ protected:
         std::string decl_code;
         std::string sample_init_code;
         std::string check_code;
+        bool observed = false;
     };
     bool use_coro_ = false;
     bool coro_has_wait_ = false;
@@ -5860,7 +5861,13 @@ protected:
         return a->akind == 0 && !a->function_local && !a->block_array && a->cpp.rfind("f_", 0) != 0;
     }
 
-    MixedRecAccess resolve_mixed_record_hier(Node* hp, std::span<Node* const> trailing_indices = {}) {
+    // How a selected record element is used. An assignment can append to a queue or add a key,
+    // a method receiver can only add a key, and a read never changes the container.
+    enum class ElementUse { read, assign, receiver };
+
+    // With class_end, the walk also stops at a class handle inside the path and reports where.
+    MixedRecAccess resolve_mixed_record_hier(Node* hp, std::span<Node* const> trailing_indices = {},
+                                             ElementUse use = ElementUse::read, size_t* class_end = nullptr) {
         MixedRecAccess ma;
         if (!hp || hp->object_type() != OT::HierPath) return ma;
         auto elems = path_elems(hp);
@@ -5881,11 +5888,16 @@ protected:
             Node* idx = ref1(elems[0], "VpiIndex");
             if (!idx) return ma;
             std::string ix = array_key(b.arr, idx);
-            if (b.arr->akind == 0) ix = "(" + ix + ") - (" + std::to_string(b.arr->lo) + "LL)";
             start_i = 1;
             ma.root_sig = nullptr;
             ma.stable = model_array(b.arr);
-            ma.expr = b.arr->akind == 3 ? acc_arr(b.arr) + "[" + ix + "]" : "vsim_at(" + acc_arr(b.arr) + ", " + ix + ")";
+            if (b.arr->akind == 3) {
+                ma.expr = use == ElementUse::read ? "vsim_rt::record_entry(" + acc_arr(b.arr) + ", " + ix + ")"
+                                                  : acc_arr(b.arr) + "[" + ix + "]";
+            } else {
+                if (b.arr->akind == 0) ix = "(" + ix + ") - (" + std::to_string(b.arr->lo) + "LL)";
+                ma.expr = record_element_ref(acc_arr(b.arr), ix, b.arr->akind == 2 && use == ElementUse::assign);
+            }
             cur_ts = b.arr->elem_mixed_rec;
         } else {
             Ref root = hierarchy_root(elems, start_i);
@@ -5979,7 +5991,7 @@ protected:
                         return ma;
                     }
                     if (elem_idxs.size() != 1) return {};
-                    ma.expr = "vsim_at(" + ma.expr + ", " + as_i64(elem_idxs[0]) + ")";
+                    ma.expr = record_element_ref(ma.expr, as_i64(elem_idxs[0]), found->seq_akind == 2 && use == ElementUse::assign);
                     ma.stable = false;
                     cur_ts = found->elem_ts;
                 } else if (!found->arr_dims.empty()) {
@@ -5989,11 +6001,8 @@ protected:
                     for (size_t di = 0; di < found->arr_dims.size(); ++di) {
                         const auto [dl, dr] = found->arr_dims[di];
                         const std::string ix = as_i64(elem_idxs[di]);
-                        if (dl <= dr) {
-                            ma.expr = "vsim_at(" + ma.expr + ", (" + ix + ") - (" + std::to_string(dl) + "LL))";
-                        } else {
-                            ma.expr = "vsim_at(" + ma.expr + ", (" + std::to_string(dl) + "LL) - (" + ix + "))";
-                        }
+                        ma.expr = record_element_ref(ma.expr, dl <= dr ? "(" + ix + ") - (" + std::to_string(dl) + "LL)"
+                                                                       : "(" + std::to_string(dl) + "LL) - (" + ix + ")", false);
                     }
                     cur_ts = found->elem_ts;
                 } else {
@@ -6001,6 +6010,34 @@ protected:
                         return {};
                     }
                     cur_ts = found->ts;
+                }
+                if (found->cls && i + 1 < elems.size()) {
+                    if (class_end) {
+                        *class_end = i + 1;
+                        ma.cls = found->cls;
+                        ma.ok = true;
+                        return ma;
+                    }
+                    // Follow the handles to a record inside the object. Other members of
+                    // the object are resolved from class_end by the caller.
+                    Cls* c = found->cls;
+                    cur_ts = nullptr;
+                    while (c && !cur_ts && ++i < elems.size()) {
+                        Sig* f = c->find_field(elems[i]->name());
+                        if (!f || f->parr || elems[i]->object_type() == OT::BitSelect) return {};
+                        ma.expr = f->static_prop ? rd_raw(f) : checked_instance(hp, ma.expr) + "->" + f->cpp;
+                        cur_ts = f->mixed_record;
+                        c = f->vkind == 3 ? f->cls : nullptr;
+                    }
+                    if (!cur_ts) return {};
+                    if (i + 1 == elems.size()) {
+                        if (!trailing_indices.empty()) return {};
+                        ma.leaf_ts = ma.nested_rec = cur_ts;
+                        ma.w = 64;
+                        ma.ok = true;
+                        return ma;
+                    }
+                    continue;
                 }
                 if (i + 1 == elems.size()) {
                     ma.leaf_ts = cur_ts;
@@ -6044,7 +6081,11 @@ protected:
         return ma;
     }
 
-    MixedRecAccess resolve_mixed_rec_access(Node* n) {
+    static std::string record_element_ref(const std::string& container, const std::string& offset, bool append) {
+        return "vsim_rt::record_element(" + container + ", " + offset + (append ? ", true)" : ")");
+    }
+
+    MixedRecAccess resolve_mixed_rec_access(Node* n, ElementUse use = ElementUse::read) {
         if (!n) return {};
         std::vector<Node*> rev_idxs;
         Node* cur = n;
@@ -6057,7 +6098,7 @@ protected:
         if (!cur || cur->object_type() != OT::HierPath) return {};
         std::vector<Node*> outer_idxs(rev_idxs.rbegin(), rev_idxs.rend());
         const size_t nerr = res_.errors.size();
-        MixedRecAccess ma = resolve_mixed_record_hier(cur, outer_idxs);
+        MixedRecAccess ma = resolve_mixed_record_hier(cur, outer_idxs, use);
         if (!ma.ok) {
             while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
         }
@@ -6347,6 +6388,7 @@ protected:
         Cls* type = nullptr;
         Sig* storage = nullptr;
         size_t next = 1;
+        std::string expr = {}; // Set for a handle that is a member of a record.
     };
 
     ClassRoot class_root(std::span<Node* const> elems) {
@@ -6354,6 +6396,20 @@ protected:
         size_t next;
         auto* sig = hierarchy_root(elems, next).sig;
         if (sig && sig->vkind == 3 && next > 1) return {sig->cls, sig, next};
+        return {};
+    }
+
+    // The handle can also be inside a structure or an array of structures, as in s.item[1].count.
+    ClassRoot class_root(Node* path, std::span<Node* const> elems) {
+        if (auto root = class_root(elems); root.type) return root;
+        size_t end = 0;
+        const size_t nerr = res_.errors.size();
+        auto member = resolve_mixed_record_hier(path, {}, ElementUse::read, &end);
+        if (member.ok && member.cls && end && end < elems.size()) {
+            if (member.root_sig && !member.root_sig->local && cur_rw_) cur_rw_->reads.insert(member.root_sig->id);
+            return {member.cls, nullptr, end, member.expr};
+        }
+        while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
         return {};
     }
 
@@ -6377,7 +6433,7 @@ protected:
                 if (MixedRecAccess ma = resolve_mixed_rec_access(n); ma.ok && ma.cls) return ma.cls;
                 auto elems = path_elems(n);
                 if (elems.size() < 2) return nullptr;
-                const auto root = class_root(elems);
+                const auto root = class_root(n, elems);
                 Cls* c = root.type;
                 for (size_t i = root.next; c && i < elems.size(); ++i) {
                     Sig* f = c->find_field(elems[i]->name());
@@ -6747,11 +6803,11 @@ protected:
                 }
             }
         }
-        const auto root = class_root(elems);
+        const auto root = class_root(n, elems);
         Cls* c = root.type;
         if (!c) return out;
         bool is_super = (elems[0]->object_type() == OT::RefObj && elems[0]->name() == "super");
-        std::string acc = root.storage ? rd_raw(root.storage) : gen_cls_expr(elems[0]);
+        std::string acc = root.storage ? rd_raw(root.storage) : !root.expr.empty() ? root.expr : gen_cls_expr(elems[0]);
         std::string raw_acc = acc;
         std::string null_guard;
         if (root.next == elems.size()) {
@@ -6836,7 +6892,7 @@ protected:
     // Reads of indexed handles return copies, so a read expression cannot
     // be used as an lvalue. Evaluate a selected index and RHS just once.
     std::string class_store(Node* lhs, const std::string& value) {
-        if (MixedRecAccess ma = resolve_mixed_rec_access(lhs); ma.ok && ma.cls) {
+        if (MixedRecAccess ma = resolve_mixed_rec_access(lhs, ElementUse::assign); ma.ok && ma.cls) {
             if (ma.root_sig && !ma.root_sig->local && cur_rw_) cur_rw_->writes.insert(ma.root_sig->id);
             return ma.expr + " = " + value + "; ";
         }
@@ -7741,9 +7797,48 @@ protected:
         std::vector<Node*> indices;
         std::span<const std::pair<int64_t, int64_t>> rem_bounds;
         int64_t sub_depth = 0;
+        int64_t offset = 0; // First element of a slice, counted in elements.
+        std::shared_ptr<const std::vector<std::pair<int64_t, int64_t>>> slice_bounds = {}; // Storage for the bounds of a slice.
     };
 
+    // A slice with constant bounds is a smaller array whose first axis has the bounds of the slice.
+    std::optional<FixedSubarray> constant_slice(Node* n) {
+        if (!n || n->object_type() != OT::PartSelect) return {};
+        if (Node* base = ref1(n, "Actual_group"); base && base->object_type() == OT::BitSelect) return {};
+        Arr* a = unpacked_arr_slice(n);
+        if (!a || a->akind != 0) return {};
+        const ConstVal lv = parse_const(ref1(n, "Left_range")), rv = parse_const(ref1(n, "Right_range"));
+        if (!lv.ok || !rv.ok) return {};
+        auto bounds = std::make_shared<std::vector<std::pair<int64_t, int64_t>>>(a->fixed_bounds);
+        if (bounds->empty()) bounds->emplace_back(a->left, a->right);
+        const auto [left, right] = bounds->front();
+        const int64_t l = const_s64(lv), r = const_s64(rv);
+        const int64_t low = std::min(left, right), high = std::max(left, right);
+        if (std::min(l, r) < low || std::max(l, r) > high || (l != r && (l < r) != (left < right))) return {};
+        const int64_t row = a->depth / (high - low + 1);
+        bounds->front() = left <= right ? std::pair{std::min(l, r), std::max(l, r)} : std::pair{std::max(l, r), std::min(l, r)};
+        return FixedSubarray{a, {}, *bounds, row * (std::llabs(l - r) + 1), row * (std::min(l, r) - low), bounds};
+    }
+
+    // A whole array whose axes do not all run the same way as those of the target. Its elements
+    // have the same left-to-right order but not the same storage order.
+    std::optional<FixedSubarray> mirrored_array(Node* n, const Arr* target) {
+        Arr* a = n && n->object_type() == OT::RefObj ? resolve_ref(n).arr : nullptr;
+        if (!a || !target || a->akind != 0 || target->akind != 0 || !a->axes.empty() || a->fixed_bounds.size() < 2 ||
+            a->fixed_bounds.size() != target->fixed_bounds.size() || a->elem_mixed_rec || !a->elem_vif_def.empty()) return {};
+        bool mirrored = false;
+        for (size_t d = 0; d < a->fixed_bounds.size(); ++d) {
+            const auto [al, ar] = a->fixed_bounds[d];
+            const auto [tl, tr] = target->fixed_bounds[d];
+            if (std::llabs(al - ar) != std::llabs(tl - tr)) return {};
+            mirrored |= al != ar && (al < ar) != (tl < tr);
+        }
+        if (!mirrored) return {};
+        return FixedSubarray{a, {}, a->fixed_bounds, a->depth};
+    }
+
     std::optional<FixedSubarray> resolve_fixed_subarray(Node* n) {
+        if (auto slice = constant_slice(n)) return slice;
         if (!n || n->object_type() != OT::BitSelect) return {};
         const std::string tag = n->get_field_string("VpiDecompile");
         if (tag.rfind("vfe.subarray:", 0) != 0) return {};
@@ -7780,7 +7875,7 @@ protected:
         for (size_t d = fb.size(); d-- > 1;)
             strides[d - 1] = strides[d] * (std::llabs(fb[d].first - fb[d].second) + 1);
         o += ind + "bool " + pfx + "_ok = true;\n";
-        o += ind + "int64_t " + pfx + "_base = 0;\n";
+        o += ind + "int64_t " + pfx + "_base = " + std::to_string(sub.offset) + ";\n";
         for (size_t d = 0; d < sub.indices.size(); ++d) {
             const int64_t low = std::min(fb[d].first, fb[d].second);
             const int64_t len = std::llabs(fb[d].first - fb[d].second) + 1;
@@ -8397,7 +8492,7 @@ protected:
             cur_rw_->reads.insert(sub.arr->id);
             if (dir != 1) cur_rw_->writes.insert(sub.arr->id);
         }
-        std::string base = "0", dims;
+        std::string base = std::to_string(sub.offset), dims;
         if (!sub.indices.empty()) {
             const std::string pfx = "_fa_" + std::to_string(next_name_++);
             base = "[&]() -> int64_t {\n";
@@ -9182,7 +9277,7 @@ protected:
         }
         // 1b. Queue / dynamic array member inside an unpacked mixed record (`bar.b.push_back(i)`)
         if (pfx && !ref1(n, "With")) {
-            if (MixedRecAccess ma = resolve_mixed_rec_access(pfx); ma.ok && ma.seq_akind != 0) {
+            if (MixedRecAccess ma = resolve_mixed_rec_access(pfx, mname == "size" ? ElementUse::read : ElementUse::receiver); ma.ok && ma.seq_akind != 0) {
                 if (ma.root_sig && !ma.root_sig->local && cur_rw_) cur_rw_->reads.insert(ma.root_sig->id);
                 if (mname == "size" && args.empty())
                     return "static_cast<uint64_t>(" + ma.expr + ".size())";
@@ -9630,7 +9725,7 @@ protected:
                 if (nm == "$itor") return {64, true};
                 if (nm == "$left" || nm == "$right" || nm == "$low" || nm == "$high" || nm == "$size" || nm == "$dimensions" || nm == "$unpacked_dimensions" || nm == "$increment") return {32, true};
                 if (nm == "$sampled" && !args.empty()) return self(args[0]);
-                if (nm == "$realtobits" || nm == "$bitstoreal" || nm == "$sformatf" || nm == "$psprintf" || nm == "$typename") return {64, false};
+                if (nm == "$realtobits" || nm == "$bitstoreal" || nm == "$sformatf" || nm == "$psprintf" || nm == "$typename" || nm == "$stacktrace") return {64, false};
                 if (nm == "$c" || nm == "$cpure") return {32, false};
                 if (nm == "$isunbounded") return {1, false};
                 if (nm.size() > 2 && nm[1] == 'c' && std::all_of(nm.begin() + 2, nm.end(), [](char ch) { return std::isdigit(static_cast<unsigned char>(ch)); }))
@@ -10295,7 +10390,7 @@ protected:
             }
             case OT::SysFuncCall: {
                 std::string nm = n->name();
-                return nm == "$sformatf" || nm == "$psprintf" || nm == "$typename";
+                return nm == "$sformatf" || nm == "$psprintf" || nm == "$typename" || nm == "$stacktrace";
             }
             case OT::MethodFuncCall: {
                 Node* pfx = ref1(n, "Prefix");
@@ -10360,14 +10455,22 @@ protected:
     // %m denotes the definition's elaborated hierarchy, not the caller's
     // stack. Keep the immutable path with the format so deferred output and
     // concurrent model evaluations do not depend on global scope changes.
-    std::string format_scope() const {
+    // The content is up to the implementation (IEEE 1800-2023 20.17). It names the scope and line of the call.
+    std::string stack_trace_text(Node* call) const {
+        const std::string at = call ? call->file + ":" + std::to_string(call->line_no) + ": " : std::string();
+        return "std::string(\"" + cstr(at + "in " + format_scope()) + "\\n\")";
+    }
+
+    std::string format_scope() const { return scope_path(cur_scope_, named_block_stack_); }
+
+    std::string scope_path(Node* scope, const std::vector<std::string>& open_blocks) const {
         std::string suffix;
         bool rooted = false;
         std::vector<std::string> scope_blocks;
-        for (Node* p = cur_scope_; p; p = p->parent) {
+        for (Node* p = scope; p; p = p->parent) {
             const auto type = p->object_type();
             if (type == OT::Design) break;
-            if (type == OT::ModuleInst || type == OT::Package) rooted = true;
+            if (type == OT::ModuleInst || type == OT::InterfaceInst || type == OT::Package) rooted = true;
             else if (type == OT::NamedBegin || type == OT::NamedFork) {
                 auto bname = tail_name(p->name());
                 if (bname.empty() || bname == "$vfe$randsequence") continue;
@@ -10380,7 +10483,7 @@ protected:
             if (const auto sep = name.rfind("::"); sep != std::string::npos) name = name.substr(sep + 2);
             if (!name.empty()) suffix = "." + name + suffix;
         }
-        for (const auto& bname : named_block_stack_) {
+        for (const auto& bname : open_blocks) {
             if (bname.empty() || bname == "$vfe$randsequence") continue;
             if (std::find(scope_blocks.begin(), scope_blocks.end(), bname) == scope_blocks.end())
                 suffix += "." + bname;
@@ -11199,7 +11302,7 @@ protected:
             for (auto* field:candidate->fields) {
                 if (field->static_prop) continue;
                 if (field->mixed_record) return {};
-                if (field->vkind==1 || field->vkind==2) {
+                if (field->vkind==1 || field->vkind==2 || field->vkind==6) {
                     reads.push_back(field);
                     continue;
                 }
@@ -11239,6 +11342,8 @@ protected:
         std::string code="    virtual void __sv_pattern(std::string& _out) const";
         if (cls->base) code+=" override";
         code+=" {\n";
+        // IEEE 1800-2023 21.2.1.7 leaves the text for a handle to the tool. Use Verilator's for a process.
+        if (cls->is_process) return code+"      _out+=\"m_process:process\";\n    }\n";
         std::unordered_set<std::string> emitted;
         auto emit_scalar = [&](Sig* field) {
             if (!field || field->static_prop) return;
@@ -11254,7 +11359,7 @@ protected:
             } else if (field->vkind==3) {
                 code+="      _out+=\""+cstr(field->sv_name)+":\"+("+access+" ? std::string("+access+"->__sv_type_label()) : std::string(\"null\"));\n";
             } else if (field->vkind==6) {
-                code+="      _out+=\""+cstr(field->sv_name)+":\"+(("+access+") ? std::string(\"virtual interface\") : std::string(\"null\"));\n";
+                code+="      _out+=\""+cstr(field->sv_name)+":\"+std::string("+access+"._path);\n";
             } else {
                 const std::string payload=field->w>64 ? "wide("+access+".w" : "u64("+access;
                 code+="      _out+=\""+cstr(field->sv_name)+":\"+vsim_rt::pattern_hex(vsim_rt::FmtArg::"+payload+","+std::to_string(field->w)+",false));\n";
@@ -11272,7 +11377,7 @@ protected:
                 : "static_cast<size_t>(_i)";
             const std::string elem = access+"["+slot+"]";
             if (!af->elem_vif_def.empty()) {
-                code+="        _out+=(("+elem+") ? std::string(\"virtual interface\") : std::string(\"null\"));\n";
+                code+="        _out+=std::string("+elem+"._path);\n";
             } else {
                 const std::string payload = af->ew>64 ? ("wide("+elem+".w") : ("u64("+elem);
                 code+="        _out+=vsim_rt::pattern_hex(vsim_rt::FmtArg::"+payload+","+std::to_string(af->ew)+",false));\n";
@@ -11478,6 +11583,10 @@ protected:
                     continue;
                 }
             }
+            if (a->object_type() != OT::Constant && !infer_vif(a).empty()) {
+                list += "vsim_rt::FmtArg::raw_str(" + gen_vif_expr(a) + "._path)";
+                continue;
+            }
             if (is_str_expr(a)) {
                 list += "vsim_rt::FmtArg::string_value(" + gen_str_expr(a) + ")";
                 continue;
@@ -11588,6 +11697,7 @@ protected:
             }
         }
         if (n->object_type() == OT::SysFuncCall && n->name() == "$typename") return type_name_expr(n);
+        if (n->object_type() == OT::SysFuncCall && n->name() == "$stacktrace") return stack_trace_text(n);
         if (n->object_type() == OT::SysFuncCall && compat()) {
             std::string fnm = n->name();
             if (fnm == "$sformatf" || fnm == "$psprintf") {
@@ -12795,6 +12905,7 @@ protected:
                         return "vsim_rt::sv_sformatf_u64({" + gen_fmt_list(args, 0) + "}, " + ctx_t + ")";
                     }
                     if (fnm == "$typename") return "vsim_rt::sv_str_to_u64(" + type_name_expr(n) + ")";
+                    if (fnm == "$stacktrace") return "vsim_rt::sv_str_to_u64(" + stack_trace_text(n) + ")";
                     if (fnm == "$sformatf" || fnm == "$psprintf") {
                         return "0ULL";
                     }
@@ -13893,7 +14004,7 @@ protected:
                 return lv;
             }
             case OT::HierPath: {
-                if (MixedRecAccess ma = resolve_mixed_rec_access(n); ma.ok && !ma.seq_akind && !ma.is_str && !ma.nested_rec) {
+                if (MixedRecAccess ma = resolve_mixed_rec_access(n, ElementUse::assign); ma.ok && !ma.seq_akind && !ma.is_str && !ma.nested_rec) {
                     lv.mixed_lval = ma.expr;
                     lv.mixed_root = ma.root_sig;
                     lv.mixed_field_w = ma.w;
@@ -13935,7 +14046,7 @@ protected:
                 return lv;
             }
             case OT::BitSelect: {
-                if (MixedRecAccess ma = resolve_mixed_rec_access(n); ma.ok && !ma.seq_akind && !ma.is_str && !ma.nested_rec) {
+                if (MixedRecAccess ma = resolve_mixed_rec_access(n, ElementUse::assign); ma.ok && !ma.seq_akind && !ma.is_str && !ma.nested_rec) {
                     lv.mixed_lval = ma.expr;
                     lv.mixed_root = ma.root_sig;
                     lv.mixed_field_w = ma.w;
@@ -15647,7 +15758,8 @@ protected:
             }
         }
         // 0c. Unpacked fixed or dynamic array slice assignment (`a[L:R] = rhs`, `a[B+:W] = rhs`)
-        if (Arr* da = unpacked_arr_slice(lhs)) {
+        // A slice of rows with constant bounds goes through the row copy below, which maps every axis.
+        if (Arr* da = unpacked_arr_slice(lhs); da && (da->fixed_bounds.size() < 2 || !constant_slice(lhs))) {
             const bool nba_ok = !opts_.four_state && da->akind == 0 && !da->function_local &&
                 !da->block_array && da->cpp.rfind("f_", 0) != 0 && da->cpp.find("::") == std::string::npos &&
                 !da->elem_is_str && !da->elem_is_real && !da->elem_cls && da->elem_vif_def.empty() && da->axes.empty();
@@ -15976,7 +16088,7 @@ protected:
         }
         // 2. Class member field or mixed record assignment (`c.x = v`, `this.x = v`, `stct.a = "x"`, `s.arr[i][j] = v`)
         if (lhs && (lhs->object_type() == OT::HierPath || lhs->object_type() == OT::BitSelect)) {
-            if (MixedRecAccess ma = resolve_mixed_rec_access(lhs); ma.ok) {
+            if (MixedRecAccess ma = resolve_mixed_rec_access(lhs, ElementUse::assign); ma.ok) {
                 if (ma.root_sig && !ma.root_sig->local && cur_rw_) cur_rw_->writes.insert(ma.root_sig->id);
                 if (ma.seq_akind != 0) {
                     emit_mixed_record_member_store(ma.expr, ma.seq_mf, rhs, rscope, o, I);
@@ -16287,7 +16399,9 @@ protected:
                     cur_scope_ = save;
                     return;
                 }
-                if (auto rsub = resolve_fixed_subarray(rhs)) {
+                auto rsub = resolve_fixed_subarray(rhs);
+                if (!rsub) rsub = mirrored_array(rhs, la);
+                if (rsub) {
                     const bool nba_ok = !opts_.four_state && !la->function_local && !la->block_array &&
                         la->cpp.rfind("f_", 0) != 0 && la->cpp.find("::") == std::string::npos &&
                         !la->elem_is_str && !la->elem_is_real && !la->elem_cls && la->elem_vif_def.empty();
@@ -17058,6 +17172,17 @@ protected:
                     if (has_local_break(ref1(item,"Stmt"),depth+1)) return true;
                 return false;
             default: return false;
+        }
+    }
+
+    // A static task writes its formals in place, so every way out copies them back.
+    void copy_static_outputs(std::string& o, const std::string& I) const {
+        if (cur_fn_->static_formal_decls.empty()) return;
+        for (size_t i = 0; i < cur_fn_->params.size(); ++i) {
+            const Sig* p = cur_fn_->params[i];
+            const int dir = i < cur_fn_->param_dirs.size() ? cur_fn_->param_dirs[i] : 1;
+            if (p && p->is_static_formal && dir != 1)
+                o += I + "_arg_" + std::to_string(i) + " = " + p->cpp + ";\n";
         }
     }
 
@@ -18198,6 +18323,9 @@ protected:
                     return;
                 }
                 if (target && cur_fn_ && cur_fn_->is_task && target == cur_fn_->node) {
+                    // IEEE 1800-2023 9.6.2 leaves the outputs of a disabled task open.
+                    // Keep what the task wrote, as Verilator does.
+                    copy_static_outputs(o, I);
                     o += I + "return;\n";
                     return;
                 }
@@ -18230,14 +18358,7 @@ protected:
                     return;
                 }
                 if (cur_fn_->is_task) {
-                    if (!cur_fn_->static_formal_decls.empty()) {
-                        for (size_t i = 0; i < cur_fn_->params.size(); ++i) {
-                            Sig* p = cur_fn_->params[i];
-                            const int dir = i < cur_fn_->param_dirs.size() ? cur_fn_->param_dirs[i] : 1;
-                            if (p && p->is_static_formal && dir != 1)
-                                o += I + "_arg_" + std::to_string(i) + " = " + p->cpp + ";\n";
-                        }
-                    }
+                    copy_static_outputs(o, I);
                     o += I + "return;\n";
                     return;
                 }
@@ -19328,6 +19449,7 @@ protected:
             if (have(3)) body += " _t.minw = static_cast<int>(" + as_i64(args[3]) + ");";
             return blk(body);
         }
+        if (fnm == "$stacktrace") return blk("vsim_rt::sv_print(false, 'd', {vsim_rt::FmtArg::raw_str(" + stack_trace_text(call_node) + ")});");
         if (fnm == "$printtimescale") {
             // Resolve in the declaring scope. Reject other explicit paths until
             // they can be bound to a specific instance.
@@ -20585,6 +20707,8 @@ protected:
         Node* save_scope = cur_scope_;
         auto save_labels = std::move(loop_labels_);
         loop_labels_.clear();
+        // A callee's %m names its own blocks, not those of the caller.
+        auto save_blocks = std::exchange(named_block_stack_, {});
         cur_fn_ = f;
         cur_cls_ = f->owner_cls;
         cur_rw_ = f->owner_cls ? nullptr : &f->rwset;
@@ -20723,6 +20847,7 @@ protected:
         if (!pure) f->code = std::move(c);
         f->generated = true;
         f->in_progress = false;
+        named_block_stack_ = std::move(save_blocks);
         cur_fn_ = save_fn;
         cur_cls_ = save_cls;
         cur_rw_ = save_rw;
@@ -23705,7 +23830,9 @@ protected:
         cur_scope_ = saved_sc;
     }
 
-    int add_coro_trig(Node* cond, Node* scope, Node* auto_stmt = nullptr) {
+    // An observed trigger is the event of a clocking block. It wakes its processes in the Observed
+    // region, after nonblocking updates and sampling (IEEE 1800-2023 14.13).
+    int add_coro_trig(Node* cond, Node* scope, Node* auto_stmt = nullptr, bool observed = false) {
         if (cond) std::tie(cond, scope) = resolve_clocking_event(cond, scope);
         if (!cond && !auto_stmt) {
             unsupported(top_node_, "empty event control in coroutine");
@@ -23753,7 +23880,7 @@ protected:
         cur_rw_ = nullptr;
         cur_scope_ = scope;
 
-        std::string key;
+        std::string key = observed ? "O:" : "";
         if (!cond && auto_stmt) key = "AUTO:" + std::to_string(reinterpret_cast<uintptr_t>(auto_stmt)) + ";";
         std::vector<std::string> edge_exprs;
         for (auto& [pos, en] : edges) {
@@ -23847,6 +23974,7 @@ protected:
         tr.level_types = std::move(lvl_types);
         tr.iff = iff;
         tr.key = key;
+        tr.observed = observed;
 
         const std::string I = std::to_string(tr.id);
         tr.decl_code = "  vsim_rt::VTriggerSched _ctrig_" + I + ";\n";
@@ -23876,8 +24004,10 @@ protected:
             tr.check_code += "      if (!(" + cv + " == " + pv + ")) _hit = true;\n";
             tr.check_code += "      " + pv + " = " + cv + ";\n";
         }
-        if (!iff_expr.empty()) tr.check_code += "      if (_hit && (" + iff_expr + ")) _ctrig_" + I + ".fire(_coro_now());\n    }\n";
-        else tr.check_code += "      if (_hit) _ctrig_" + I + ".fire(_coro_now());\n    }\n";
+        const std::string fire = observed ? "_cobs_" + I + " = true;" : "_ctrig_" + I + ".fire(_coro_now());";
+        if (observed) tr.decl_code += "  bool _cobs_" + I + " = false;\n";
+        if (!iff_expr.empty()) tr.check_code += "      if (_hit && (" + iff_expr + ")) " + fire + "\n    }\n";
+        else tr.check_code += "      if (_hit) " + fire + "\n    }\n";
 
         int tid = tr.id;
         coro_trig_map_[key] = tid;
@@ -24745,7 +24875,7 @@ protected:
                     gen_coro_stmt(body_st, o, in);
                     return;
                 }
-                int tid = add_coro_trig(cond, ev_scope, body_st);
+                int tid = add_coro_trig(cond, ev_scope, body_st, raw_cond && cond != raw_cond);
                 cur_scope_ = save_sc;
                 if (tid < 0) return;
                 o += I + top + "_coro_check_triggers();\n";
@@ -25444,7 +25574,7 @@ protected:
                     } else if (cond && is_event_expr(cond)) {
                         dst += WI + "co_await (" + gen_event_expr(cond) + ").await_trigger(_proc, &" + top + "_coro_sched);\n";
                     } else if (!emit_coro_dyn_poll(cond, dst, wi)) {
-                        int tid = add_coro_trig(cond, ev_scope);
+                        int tid = add_coro_trig(cond, ev_scope, nullptr, raw_cond && cond != raw_cond);
                         if (tid < 0) {
                             cur_scope_ = save_sc;
                             unsupported(ec, "intra-assignment event control in coroutine");
@@ -25838,6 +25968,8 @@ protected:
         Node* save_root = cur_root_stmt_;
         loop_labels_.clear();
         active_dyn_scopes_.clear();
+        // A callee's %m names its own blocks, not those of the caller.
+        auto save_blocks = std::exchange(named_block_stack_, {});
         cur_fn_ = f;
         cur_cls_ = f->owner_cls;
         cur_rw_ = f->owner_cls ? nullptr : &f->rwset;
@@ -25887,7 +26019,7 @@ protected:
             f->code = sig + ") = 0;\n";
             f->generated = true;
             f->in_progress = false;
-            cur_fn_ = save_fn; cur_cls_ = save_cls; cur_rw_ = save_rw; cur_scope_ = save_scope;
+            cur_fn_ = save_fn; cur_cls_ = save_cls; cur_rw_ = save_rw; cur_scope_ = save_scope; named_block_stack_ = std::move(save_blocks);
             cur_root_stmt_ = save_root; loop_labels_ = std::move(save_labels);
             active_dyn_scopes_ = std::move(save_dyn);
             return;
@@ -25985,6 +26117,7 @@ protected:
         f->code = std::move(c);
         f->generated = true;
         f->in_progress = false;
+        named_block_stack_ = std::move(save_blocks);
         cur_fn_ = save_fn;
         cur_cls_ = save_cls;
         cur_rw_ = save_rw;
@@ -26295,6 +26428,13 @@ protected:
             o += "      if (_coro_sched.resume_nba_events()) continue;\n";
         }
         o += cb_obs;
+        std::string observed_fire;
+        for (const auto& tr : coro_trigs_) {
+            const std::string id = std::to_string(tr.id);
+            if (tr.observed) observed_fire += "        if (_cobs_" + id + ") { _cobs_" + id + " = false; _ctrig_" + id + ".fire(_coro_now()); }\n";
+        }
+        if (!observed_fire.empty())
+            o += "      if (!_finished) {\n" + observed_fire + "        if (" + wake + "_coro_resume_triggers()) continue;\n      }\n";
         if (!sva_observe_.empty()) o += "      if (!_finished) _sva_observe();\n";
         if (!sva_actions_.empty()) o += "      if (!_finished && _sva_pending) { _sva_react(); continue; }\n";
         o += "      break;\n";
@@ -26869,6 +27009,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             o += "  struct " + vs + " {\n";
             o += "    " + cls + "* _top = nullptr;\n";
             o += "    int _inst = -1;\n";
+            o += "    const char* _path = \"null\";\n";
             for (const auto& ms : lay.sigs) {
                 const std::string st = vif_sig_cpp_ty(ms.vkind, ms.w, ms.cls, {});
                 const std::string sn = sanitize(ms.name);
@@ -26934,7 +27075,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 Node* inst = it->second[i];
                 if (!inst) continue;
                 const std::string slot = vname + "[" + std::to_string(i) + "]";
-                o += "    " + slot + "._top = this; " + slot + "._inst = " + std::to_string(static_cast<int>(i)) + ";\n";
+                o += "    " + slot + "._top = this; " + slot + "._inst = " + std::to_string(static_cast<int>(i)) + "; "
+                    + slot + "._path = \"" + cstr(scope_path(inst, {})) + "\";\n";
                 auto nit = scope_names_.find(inst);
                 if (nit != scope_names_.end()) {
                     for (const auto& ms : lay.sigs) {

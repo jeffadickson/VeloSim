@@ -11,6 +11,7 @@ import subprocess
 import time
 import traceback
 
+from velosim_differences import DIFFERENCES, ENDLESS
 from velosim_internals import BUILD_ONLY, INTERNALS, internal_check, vacuous
 
 
@@ -41,6 +42,7 @@ TOOL_FLAGS = frozenset((
     "-fno-const-bit-op-tree", "-fno-dedup", "-fno-dfg-peephole", "-fno-dfg-push-down-sels",
     "-fno-inline-cfuncs", "-fno-life-post", "-fno-reloop", "-fno-subst", "-fno-subst-const",
     "-fno-table", "-fno-assemble", "--runtime-debug", "--no-decoration", "-no-l2name", "-no-dump-tree",
+    "-fno-dfg", "--report-unoptflat",
     "+access+rwc",  # another simulator's debug visibility, given to every simulator but Verilator
 ))
 TOOL_OPERANDS = {
@@ -48,6 +50,7 @@ TOOL_OPERANDS = {
     "-LDFLAGS": r"-ggdb|-rdynamic", "--expand-limit": r"[0-9]{1,10}",
     "--output-split": r"[0-9]{1,10}", "--output-split-cfuncs": r"[0-9]{1,10}",
     "--reloop-limit": r"[0-9]{1,10}", "--fslice-element-limit": r"[0-9]{1,10}",
+    "--dumpi-V3SchedAcyclic": r"[0-9]",
     "--public": r"--private",  # the second one cancels the first
 }
 # Reports that VeloSim writes itself. They hold only what VeloSim really counts,
@@ -171,6 +174,14 @@ def pinned_environment(text):
     return words if placed else None
 
 
+# Run goldens that record a stop caused by a bug in Verilator itself. The design
+# checks its own result, so these drivers pass only if every check in it holds
+# and it reaches its finish message. A stop as in the golden is a failure.
+VERILATOR_BUG_GOLDENS = {
+    "t_tri_struct_packed": "issue 4925: a value driven through an inout struct member is lost",
+}
+
+
 def golden_aborts(path):
     """Report whether an upstream golden ends in Verilator's fatal-stop banner."""
     try:
@@ -190,9 +201,24 @@ ILLEGAL_SOURCE = {
     "VFE_INVALID_CALL_ARGUMENT": r"Too many arguments in call",
     "VFE_STREAM_WIDTH": r"Stream target requires|is narrower than the stream",
     "VFE_NO_TIMING": r"requires? --timing",
+    "VFE_COVERGROUP_METHOD": r"syntax error, unexpected function",
     "VFE_USER_FATAL": None,
     "VFE_USER_ERROR": None,
 }
+
+
+# Warnings that the front end gives with --lint, paired in the same way. Verilator
+# stops at any warning, and so does --lint.
+LINT_SOURCE = {
+    "IMPLICITSTATIC": r"lifetime implicitly set to static",
+    "UNOPTFLAT": r"Signal unoptimizable: Circular combinational logic",
+    "STMTDLY": r"Ignoring (?:delay|timing control) on this \S+ due to --no-timing",
+    "ASSIGNDLY": r"Ignoring (?:delay|timing control) on this \S+ due to --no-timing",
+}
+
+
+# Plain errors in which Verilator meets legal code that it does not handle.
+VERILATOR_LIMIT = r"can't convert a CMETHODHARD '\w+' to constant|Expecting a data type, not DOT: "
 
 
 def golden_refusals(path):
@@ -216,10 +242,15 @@ def golden_refusals(path):
     # Warnings stop Verilator only when nothing worse was found.
     if any(kind == "Error" for kind, *_ in entries):
         entries = [entry for entry in entries if entry[0] == "Error"]
-    limits = {where for _, code, where, _ in entries if code == "UNSUPPORTED"}
+    limits = {where for _, code, where, message in entries
+              if code == "UNSUPPORTED" or re.search(VERILATOR_LIMIT, message)}
+    # A name whose declaration was dropped that way is also unknown where it is used.
+    lost = {name for _, _, where, message in entries if where in limits
+            for name in re.findall(r"Modport item not found: '(\w+)'", message)}
     faults = {}
     for _, _, where, message in entries:
-        if where not in limits:
+        unknown = re.match(r"Can't find definition of '(\w+)' in dotted variable/method", message)
+        if where not in limits and not (unknown and unknown[1] in lost):
             faults.setdefault(where, []).append(message)
     return faults
 
@@ -233,9 +264,14 @@ def golden_limit(path):
     # An internal error ends the run at once, without the closing error count.
     if re.search(r"^%Error: Internal Error: ", text, re.M):
         return not re.search(r"^%Error(?!-UNSUPPORTED)(-\w+)?: (?!Internal Error: |Exiting due to)", text, re.M)
-    return (re.search(r"^%Error: Exiting due to", text, re.M) is not None
-            and re.search(r"^%Error-UNSUPPORTED: ", text, re.M) is not None
-            and not golden_refusals(path))
+    if not re.search(r"^%Error: Exiting due to", text, re.M):
+        return False
+    # UNOPTFLAT says that Verilator would simulate the code slowly, not wrongly.
+    codes = re.findall(r"^%(?:Error|Warning)(?:-(\w+))?: (?!Exiting due to)", text, re.M)
+    if codes and all(code == "UNOPTFLAT" for code in codes):
+        return True
+    limit = "UNSUPPORTED" in codes or re.search(VERILATOR_LIMIT, text)
+    return bool(limit) and not golden_refusals(path)
 
 
 def refusal_mismatch(log, faults):
@@ -244,22 +280,32 @@ def refusal_mismatch(log, faults):
     With golden faults, both sides must name the same source lines for the same
     reason. Without a golden, every error must at least say the source is illegal.
     """
+    wording = {**ILLEGAL_SOURCE, **LINT_SOURCE}
     errors = []
     for line in log.splitlines():
-        if "error:" not in line:
+        if "error:" not in line and not line.startswith("%Warning-"):
             continue
-        match = re.match(r"elaboration error: (VFE_\w+) ([^\s:]+):(\d+) ", line)
-        if not match or match[1] not in ILLEGAL_SOURCE:
+        # A $fatal is reported a second time in Verilator's form.
+        if line.startswith("%Warning-USERFATAL: "):
+            continue
+        match = (re.match(r"elaboration error: (VFE_\w+) ([^\s:]+):(\d+) ", line)
+                 or re.match(r"%Warning-(\w+): ([^\s:]+):(\d+): ", line))
+        if not match or match[1] not in wording:
             return "unrelated error: " + line[:200]
         errors.append((match[1], (match[2], int(match[3]))))
     if not errors:
         return "source was accepted"
     if faults is None:
         return None
+    # Verilator stops reading a file at a syntax error and reports nothing after it.
+    stops = {key[0]: key[1] for key, messages in sorted(faults.items(), key=str)
+             if key and any(m.startswith("syntax error") for m in messages)}
     explained = set()
     for code, where in errors:
+        if where[1] > stops.get(where[0], where[1]):
+            continue
         for key in (where, None):
-            if ILLEGAL_SOURCE[code] and any(re.search(ILLEGAL_SOURCE[code], m) for m in faults.get(key, [])):
+            if wording[code] and any(re.search(wording[code], m) for m in faults.get(key, [])):
                 explained.add(key)
                 break
         else:
@@ -281,6 +327,8 @@ def install(namespace):
             self.ignored_options = []
             self.verilator_internals = []
             self.not_applicable = False
+            self.accepted = []
+            self.differs = False
             self.limit_golden = None
             self.trace_format = "vcd-c"
             self.binary = None
@@ -306,6 +354,10 @@ def install(namespace):
                 row["verilator_internals"] = self.verilator_internals
             if self.not_applicable:
                 row["not_applicable"] = INTERNALS[self.name][0]
+            if self.accepted:
+                row["accepted_against_verilator"] = self.accepted
+            if self.differs:
+                row["intentional_difference"] = DIFFERENCES[self.name][0]
             if self.limit_golden:
                 row["verilator_limit_golden_sha256"] = self.limit_golden
             Path(self.obj_dir, "velosim.json").write_text(json.dumps(row) + "\n")
@@ -317,6 +369,10 @@ def install(namespace):
             text = message.strip()
             if self.phase == "driver" and internal_check(self.name, text):
                 self.verilator_internals.append(text)
+                return
+            if self.phase == "driver" and any(re.fullmatch(pattern, text)
+                                              for pattern in DIFFERENCES.get(self.name, ((), ()))[1]):
+                self.accepted.append(text)
                 return
             super().error(message)
 
@@ -357,6 +413,11 @@ def install(namespace):
 
         def compile(self, **kwargs):
             self.standalone_rejection = None
+            if self.name in DIFFERENCES and kwargs.get("fails"):
+                # Build the design instead of expecting Verilator's refusal.
+                self.accepted.append(f"no refusal like {kwargs.get('expect_filename')}")
+                self.compile(verilator_flags2=["--binary"])
+                return
             p = {**vars(self), **kwargs}
             self.binary = None
             self.refused = False
@@ -624,10 +685,12 @@ def install(namespace):
             if has_exe and not has_main:
                 rejected_opts.append("--exe")
                 model_main_ok = False
-            if has_main and not has_exe:
+            # Upstream's CMake flow links the generated main without --exe.
+            cmake = csharp and bool(p.get("verilator_make_cmake"))
+            if has_main and not has_exe and not cmake:
                 rejected_opts.append("--main")
                 model_main_ok = False
-            exe_main = has_exe and has_main
+            exe_main = has_main and (has_exe or cmake)
             # --binary or --exe --main without a harness requests a model-driven clock.
             # Never substitute this path for external mains, PLI, or unsupported flags.
             model_main = (("--binary" in options) or exe_main) and model_main_ok and not rejected_opts
@@ -900,12 +963,17 @@ def install(namespace):
                 graph = out / "source.uhdm"
                 args = [dotnet, managed(os.environ["VELOSIM_CSHARP_CLI"]),
                         "--no-skip-identical", "--uhdm", managed(graph), "-I", managed("t"),
-                        "-y", managed("t"), "+libext+.v"]
+                        "-y", managed("t"), "+libext+.v",
+                        # Verilator documents shortreal as an alias of real, and its tests rely on it.
+                        "--shortreal-as-real"]
                 if top_module is not None:
                     args.extend(["--top-module", top_module])
                 if dpi_sources:
                     # The C half is compiled with -DVERILATOR. Both halves must take the same branch.
                     args.extend(["-D", "VERILATOR", "-D", "verilator"])
+                if "--timing" in options:
+                    # Verilator defines this for an explicit --timing. It says only that delays run, as they do here.
+                    args.extend(["-D", "VERILATOR_TIMING"])
                 no_inline = any(flag in ("-fno-inline", "--fno-inline") for flag in flags[2:])
                 rest = [*extra_frontend_flags, *flags[2:]]
                 idx = 0
@@ -1062,6 +1130,9 @@ def install(namespace):
                     # The wording differs from Verilator's, so compare which
                     # lines are refused and why instead of the golden's text.
                     log = self.compile_log_filename
+                    if faults and all(any(re.search(text, m) for text in LINT_SOURCE.values())
+                                      for messages in faults.values() for m in messages):
+                        args.append("--lint")
                     self.step("diagnostic", 300, args, log, fails=True)
                     reason = refusal_mismatch(Path(log).read_text(encoding="utf-8", errors="replace"), faults)
                     if reason or graph.exists():
@@ -1099,7 +1170,22 @@ def install(namespace):
                             else:
                                 os.environ[name] = old
                 else:
-                    self.step("elaborate", 300, args, str(out / "elaborate.log"))
+                    # Some drivers give their golden to Verilator alone and only build
+                    # the source elsewhere. Refusing what that golden refuses is a match.
+                    golden = getattr(self, "golden_filename", None)
+                    other = {} if p.get("expect_filename") or self.limit_golden else golden_refusals(golden)
+                    log = out / "elaborate.log"
+                    try:
+                        self.step("elaborate", 300, args, str(log))
+                    except Exception:
+                        if (not other or self.velosim_status != 1 or graph.exists() or refusal_mismatch(
+                                log.read_text(encoding="utf-8", errors="replace"), other)):
+                            raise
+                        self.errors = None
+                        self.phase = "driver"
+                        self.events[-1].update(diagnostic="illegal-source", golden_sha256=digest(golden))
+                        self.refused = True
+                        return
                 if range_preference:
                     self.events[-1]["range_policy"] = "verilator-only-preference"
                 if "-Wno-CONSTRAINTIGN" in options:
@@ -1242,6 +1328,10 @@ def install(namespace):
             # from the golden: the exact log and exit status 1 are both required.
             expected_stop = ("VELOSIM_CSHARP_CLI" in os.environ and not fails
                              and golden_aborts(p.get("expect_filename")))
+            bug = VERILATOR_BUG_GOLDENS.get(self.name) if expected_stop else None
+            if bug:
+                expected_stop = False
+                p.update(expect_filename=None, check_finished=True)
             fails = fails or expected_stop
             check = p.get("check_finished", False)
             self.step("simulate", 120, [*placement, self.binary, *flags], p.get("logfile", self.run_log_filename),
@@ -1250,6 +1340,8 @@ def install(namespace):
                       aslr_off=p.get("aslr_off", False), tee=p.get("tee", True))
             if expected_stop:
                 self.events[-1]["expected_stop"] = "golden"
+            if bug:
+                self.events[-1]["verilator_bug_golden"] = bug
 
         def passes(self, *args, **kwargs):
             # Some drivers run their failing check only when test.vlt_all is
@@ -1257,20 +1349,25 @@ def install(namespace):
             golden = getattr(self, "golden_filename", None)
             if ("VELOSIM_CSHARP_CLI" in os.environ and golden_aborts(golden)
                     and not any(event["checks"].get("expect_filename") == golden
+                                or event.get("verilator_bug_golden")
                                 for event in self.events)):
                 self.error("VSIM_ORACLE: expected fatal stop was never simulated")
                 return
-            if self.verilator_internals or vacuous(self.name):
+            internal = self.verilator_internals or vacuous(self.name)
+            if internal or self.accepted:
                 # Upstream records a golden mismatch here without raising.
                 if getattr(self, "errors_keep_going", None):
                     self.error(self.errors_keep_going)
                 if not self.binary:
                     self.error("VSIM_ORACLE: no model behind the skipped check")
-                if (self.name not in BUILD_ONLY
+                if (self.name not in BUILD_ONLY | ENDLESS
                         and not any(event["phase"] == "simulate" for event in self.events)):
                     self.execute()
-                self.not_applicable = True
-                self.skip("Not applicable: " + INTERNALS[self.name][0])
+                if internal:
+                    self.not_applicable = True
+                    self.skip("Not applicable: " + INTERNALS[self.name][0])
+                self.differs = True
+                self.skip("Differs on purpose: " + DIFFERENCES[self.name][0])
             super().passes(*args, **kwargs)
 
     namespace["VlTest"] = Simulator
