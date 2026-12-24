@@ -393,6 +393,9 @@ def share_signals(first: Path, second: Path) -> tuple:
 FILE_NUMBERS = re.compile(r" 10{22}[01]{9} != 10{22}[01]{9}$")  # Each simulator numbers the files it opens in its own way.
 
 
+DUPLICATES = re.compile(r"^Duplicate values in (.*): (\d+)$", re.MULTILINE)
+
+
 def judge(tool: Path, first: Path, second: Path) -> tuple:
     """What one wavediff says about two waveforms, and the start of what it printed."""
     start = time.perf_counter()
@@ -695,6 +698,9 @@ class Bench:
         for name, tool in self.options.wavediffs.items():
             tools[name], texts[name] = judge(tool, traces["velosim"], traces["verilator"])
             (self.work / design.name / f"wavediff-{name}.txt").write_text(texts[name])
+            if name == "WaveForge":  # Values that a file writes twice at the same time. Files without any aren't named.
+                found = {file: int(count) for file, count in DUPLICATES.findall(texts[name])}
+                tools[name]["duplicates"] = {side: found.get(str(file), 0) for side, file in traces.items()}
         verdicts = {t["verdict"] for t in tools.values()}
         agree = len(verdicts) == 1
         speaks = next((t for t in tools.values() if t["verdict"] != "same"), None)
@@ -891,6 +897,8 @@ def report(night: dict, earlier: list) -> str:
             size = d["waves"]["bytes"] / 1e6
             tools.append(f"- {name} ({size:.1f} MB): " + ", ".join(
                 f"{tool} {t['verdict']} in {t['seconds']:.2f} s" for tool, t in found.items()))
+            if twice := found.get("WaveForge", {}).get("duplicates"):
+                tools[-1] += f". Values written twice at one time: VeloSim {twice['velosim']}, Verilator {twice['verilator']}"
     machine = night["machine"]
     text = [f"# Speed run {night['date']}", "",
             *(["**Nothing was measured: every design failed. The reasons are below.**", ""]

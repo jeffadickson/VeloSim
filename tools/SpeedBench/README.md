@@ -37,7 +37,8 @@ It needs clang-19, cmake, ninja, make, git, Python 3 with PyYAML, the .NET 11 SD
   cycles. Its speed is not reported.
 - The waveform check uses separate models, after the timed runs. It covers the signals that both simulators record,
   except the numbers of opened files, which each simulator chooses itself.
-- Both waveform tools check every pair, which is a test of WaveForge's as well. The report has each verdict and time. If
+- Both waveform tools check every pair, which is a test of WaveForge's as well. The report has each verdict and time,
+  and WaveForge's count of values that a file writes twice at one time. Those are not differences. If
   they disagree, the two waveforms stay in `ROOT/disagreements/DATE/DESIGN` for five nights.
 
 One difference is expected: on `XuanTie-E902`, `sout_flop` starts at 1 in VeloSim and at 0 in Verilator. Its clock is a
