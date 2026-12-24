@@ -3379,8 +3379,8 @@ struct VTouches {
 };
 inline thread_local VTouches g_touches;
 
-// Where a register lies in its struct, and the first of its reader marks.
-struct RegisterAt { uint32_t at, size, first; };
+// Where a register lies in its struct, the first of its reader marks and what can update it.
+struct RegisterAt { uint32_t at, size, first; uint64_t causes; };
 struct ReaderMark { uint32_t word; uint64_t bits; };
 
 // The register that each byte belongs to.
@@ -3390,6 +3390,14 @@ template<size_t Bytes, size_t Count> constexpr std::array<uint16_t, Bytes> regis
     for (size_t r = 0; r + 1 < Count; ++r)
         for (uint32_t b = 0; b < regs[r].size; ++b) owner[regs[r].at + b] = static_cast<uint16_t>(r);
     return owner;
+}
+
+// What can update a register in each block of 64 bytes.
+template<size_t Bytes, size_t Count> constexpr std::array<uint64_t, (Bytes + 63) / 64> register_causes(const RegisterAt (&regs)[Count]) {
+    std::array<uint64_t, (Bytes + 63) / 64> causes{};
+    for (size_t r = 0; r + 1 < Count; ++r)
+        for (size_t block = regs[r].at / 64; block * 64 < regs[r].at + regs[r].size; ++block) causes[block] |= regs[r].causes;
+    return causes;
 }
 
 // One bit for each of up to 64 bytes that differ.
@@ -3425,11 +3433,13 @@ inline uint64_t differing_bytes(const unsigned char* a, const unsigned char* b, 
 
 // Marks the readers of every register that differs between two structs.
 template<typename Regs, size_t Count, size_t Marks>
-inline void mark_changed(const Regs& old_values, const Regs& new_values, const std::array<uint16_t, sizeof(Regs)>& owner,
+inline void mark_changed(const Regs& old_values, const Regs& new_values, uint64_t fired,
+                         const std::array<uint64_t, (sizeof(Regs) + 63) / 64>& causes, const std::array<uint16_t, sizeof(Regs)>& owner,
                          const RegisterAt (&regs)[Count], const ReaderMark (&marks)[Marks], uint64_t* run) {
     const auto* a = reinterpret_cast<const unsigned char*>(&old_values);
     const auto* b = reinterpret_cast<const unsigned char*>(&new_values);
     for (size_t at = 0; at < sizeof(Regs); at += 64) {
+        if (!(fired & causes[at / 64])) continue;
         for (uint64_t bits = differing_bytes(a + at, b + at, std::min<size_t>(64, sizeof(Regs) - at)); bits;) {
             const uint16_t r = owner[at + static_cast<size_t>(std::countr_zero(bits))];
             if (r == 0xffff) {
@@ -3438,7 +3448,11 @@ inline void mark_changed(const Regs& old_values, const Regs& new_values, const s
             }
             const size_t end = regs[r].at + regs[r].size - at;
             bits = end >= 64 ? 0 : bits & (~uint64_t{0} << end);
-            for (uint32_t m = regs[r].first; m < regs[r + 1].first; ++m) run[marks[m].word] |= marks[m].bits;
+            // Most registers have readers in one or two words.
+            uint32_t m = regs[r].first;
+            const uint32_t last = regs[r + 1].first;
+            do run[marks[m].word] |= marks[m].bits;
+            while (++m != last);
         }
     }
 }

@@ -28575,7 +28575,14 @@ protected:
     std::string register_storage(size_t k) const {
         const std::string K = std::to_string(k);
         std::string shadowed, direct;
-        for (const Sig* s : parts_[k].nba_sigs) {
+        std::vector<const Sig*> sorted(parts_[k].nba_sigs.begin(), parts_[k].nba_sigs.end());
+        // What one clock updates lies together, so a commit can skip the rest.
+        if (skips_settle_)
+            std::stable_sort(sorted.begin(), sorted.end(), [&](const Sig* a, const Sig* b) {
+                const uint64_t x = scheduled_by(a->id), y = scheduled_by(b->id);
+                return x != y ? x < y : a->w > b->w;
+            });
+        for (const Sig* s : sorted) {
             if (s->top_port) continue;
             const std::string base = s->cpp.substr(s->cpp.find('.') + 1);
             std::string& o = k == 0 && direct_regs_.count(s->id) ? direct : shadowed;
@@ -28872,6 +28879,11 @@ protected:
         }
     }
 
+    uint64_t scheduled_by(int id) const {
+        const auto by = scheduled_by_.find(id);
+        return by == scheduled_by_.end() ? ~uint64_t{0} : by->second;
+    }
+
     // Before a commit: wakes the readers of each register that is about to change.
     std::string wake_registers(const PartInfo& P) const {
         std::map<uint64_t, std::map<std::set<int>, std::string>> compares; // By cause, then by readers
@@ -28881,13 +28893,12 @@ protected:
         const bool plain = std::all_of(P.nba_sigs.begin(), P.nba_sigs.end(), [](const Sig* s) { return s->top_port || s->vkind == 0; });
         for (const Sig* s : P.nba_sigs)
             if (plain && readers_.count(s->id) && !direct_regs_.count(s->id) && !s->top_port && !s->mixed && !timed_masks_ && !s->shadow.empty()) tested.push_back(s);
-        if (tested.size() < 32 || tested.size() > 32 * 1024) tested.clear();
+        if (tested.size() < 256 || tested.size() > 32 * 1024) tested.clear();
         const std::unordered_set<const Sig*> blocks(tested.begin(), tested.end());
         for (const Sig* s : P.nba_sigs) {
             const auto r = readers_.find(s->id);
             if (r == readers_.end() || direct_regs_.count(s->id) || blocks.count(s)) continue;
-            const auto by = scheduled_by_.find(s->id);
-            const uint64_t cause = by == scheduled_by_.end() ? ~uint64_t{0} : by->second;
+            const uint64_t cause = scheduled_by(s->id);
             if (s->vkind != 0 || s->mixed || timed_masks_ || s->shadow.empty()) {
                 always[cause].insert(r->second.begin(), r->second.end());
                 continue;
@@ -28898,7 +28909,7 @@ protected:
         std::string o = "    const uint64_t _fired = _due;\n    _due = 0;\n";
         if (two_versions_) {
             size_t cost = 0;
-            for (const Sig* s : P.nba_sigs) cost += !readers_.count(s->id) ? 0 : blocks.count(s) ? 1 : 7;
+            for (const Sig* s : P.nba_sigs) cost += !readers_.count(s->id) ? 0 : blocks.count(s) ? 4 : 7;
             o += "    _reached |= _fired;\n    if (_steps >= _next_sample) _cost_checked += " + std::to_string(cost) + ";\n";
         }
         o += "    if constexpr (!_checks) {\n      _changed |= _fired;\n    } else {\n    _woken = true;\n";
@@ -28908,16 +28919,17 @@ protected:
             size_t count = 0;
             for (const Sig* s : tested) {
                 const std::string base = "NbaRegs0::" + s->cpp.substr(s->cpp.find('.') + 1);
-                list += "      {offsetof(NbaRegs0, " + base.substr(10) + "), sizeof(" + base + "), " + std::to_string(count) + "},\n";
+                list += "      {offsetof(NbaRegs0, " + base.substr(10) + "), sizeof(" + base + "), " + std::to_string(count) + ", " + lit(scheduled_by(s->id)) + "},\n";
                 std::map<int, uint64_t> words;
                 for (int c : readers_.at(s->id)) words[cell_bit_[static_cast<size_t>(c)].first] |= uint64_t{1} << cell_bit_[static_cast<size_t>(c)].second;
                 for (const auto& [word, bits] : words) marks += "      {" + std::to_string(word) + ", " + lit(bits) + "},\n";
                 count += words.size();
             }
-            o += "    static constexpr vsim_rt::RegisterAt _regs[] = {\n" + list + "      {sizeof(NbaRegs0), 0, " + std::to_string(count) + "}};\n"
+            o += "    static constexpr vsim_rt::RegisterAt _regs[] = {\n" + list + "      {sizeof(NbaRegs0), 0, " + std::to_string(count) + ", 0}};\n"
                  "    static constexpr vsim_rt::ReaderMark _marks[] = {\n" + marks + "    };\n"
                  "    static constexpr auto _owner = vsim_rt::register_owners<sizeof(NbaRegs0)>(_regs);\n"
-                 "    vsim_rt::mark_changed(static_cast<const NbaRegs0&>(R0), N0, _owner, _regs, _marks, _run.data());\n";
+                 "    static constexpr auto _causes = vsim_rt::register_causes<sizeof(NbaRegs0)>(_regs);\n"
+                 "    vsim_rt::mark_changed(static_cast<const NbaRegs0&>(R0), N0, _fired, _causes, _owner, _regs, _marks, _run.data());\n";
         }
         for (const auto& [cause, cells] : always) o += wake_cells(cells, "    ", cause == ~uint64_t{0} ? "" : "_fired & " + lit(cause));
         for (const auto& [cause, list] : compares) {
@@ -29509,6 +29521,69 @@ protected:
             if (const auto found = ids.find(std::string_view(code).substr(begin, p - begin)); found != ids.end()) out.insert(found->second);
         }
     }
+
+    // Removes logic whose results nothing reads, such as the text for a waveform viewer that many cores compute.
+    // What prints, stops, draws a random number or has another effect stays, with all that it depends on.
+    void drop_unread() {
+        // Waveforms, outside code and coverage can read any signal, and assertions are generated later.
+        if (!compat() || opts_.four_state || opts_.emit_trace || cov_active_ || opts_.emit_vpi || opts_.vpi_objects || opts_.root_access ||
+            has_dpi_export_ || !classes_.empty() || !used_vif_defs_.empty() || !embedded_adapters_.empty() || !opts_.systemc_name.empty() ||
+            !sva_items_.empty() || !proc_sva_items_.empty() || !clocking_blocks_.empty() || any_force_) return;
+        std::unordered_map<std::string_view, int> ids;
+        std::set<int> outside;
+        for (const auto& s : sigs_) {
+            ids.emplace(s->cpp, s->id);
+            if (s->top_port || s->vkind != 0 || s->alias_of || s->is_scalar_ref) outside.insert(s->id);
+        }
+        for (const auto& a : arrs_) ids.emplace(a->cpp, a->id);
+        std::unordered_map<int, std::vector<size_t>> writers;
+        std::vector<char> live(items_.size(), 0);
+        std::vector<size_t> open;
+        const auto keep = [&](size_t i) {
+            if (!live[i]) open.push_back(i);
+            live[i] = 1;
+        };
+        for (size_t i = 0; i < items_.size(); ++i) {
+            const Item& it = *items_[i];
+            for (int w : it.rw.writes) writers[w].push_back(i);
+            const bool logic = it.k == IK::Cont || it.k == IK::Bind || it.k == IK::Comb || it.k == IK::Seq;
+            if (!logic || it.rw.writes.empty() || it.prim || it.net >= 0 || it.is_inout_bind || it.is_event_init || it.delayed_edge >= 0 ||
+                it.wait_process >= 0 || !it.seq_hists.empty() || !it.extra_drivers.empty() || !it.extra_prims.empty() ||
+                (it.continuous && ref1(it.continuous, "Delay")) || intersects(it.rw.writes, outside) || !only_computes(reached_code(it.code))) keep(i);
+        }
+        std::unordered_set<int> needed;
+        const auto need = [&](int id) {
+            if (!needed.insert(id).second) return;
+            if (const auto by = writers.find(id); by != writers.end())
+                for (size_t i : by->second) keep(i);
+        };
+        const auto need_named = [&](const std::string& code) {
+            std::set<int> named;
+            named_storage(code, ids, named);
+            for (int id : named) need(id);
+        };
+        for (const auto& [it, text] : coro_launch_items_) need_named(reached_code(text));
+        for (const auto& tr : coro_trigs_) need_named(tr.check_code + tr.sample_init_code);
+        while (!open.empty()) {
+            const Item& it = *items_[open.back()];
+            open.pop_back();
+            for (int r : it.rw.reads) need(r);
+            for (int w : it.rw.writes) need(w); // Other statements may write the rest of it
+            need_named(reached_code(it.code));
+            for (const auto& [edge, rising] : it.edge_use) need_named(parts_[0].edge_code[static_cast<size_t>(edge)]);
+            for (int change : it.chg_use) need_named(parts_[0].chg_code[static_cast<size_t>(change)]);
+        }
+        size_t kept = 0;
+        for (size_t i = 0; i < items_.size(); ++i)
+            if (live[i]) {
+                if (kept != i) items_[kept] = std::move(items_[i]);
+                items_[kept]->idx_or_id = static_cast<int>(kept);
+                ++kept;
+            }
+        dropped_ = items_.size() - kept;
+        items_.resize(kept);
+    }
+    size_t dropped_ = 0; // Items whose results nothing reads
 
     void share_copies() {
         // Outside code can write a copy itself, and coverage counts its toggles.
@@ -32467,6 +32542,7 @@ EmitResult Gen::run() {
     for (const auto& c : classes_)
         for (const Fn* m : c->methods) note_net_writes(m->rwset, false);
     discover_sva_writes();
+    drop_unread();
     share_copies();
     topo_order();
     res_.stats.comb_cyclic = cyclic_;
