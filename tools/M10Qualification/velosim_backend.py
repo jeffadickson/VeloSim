@@ -13,11 +13,14 @@ import traceback
 
 from velosim_differences import DIFFERENCES, ENDLESS
 from velosim_internals import BUILD_ONLY, INTERNALS, internal_check, vacuous
-
 try:
     import velosim_vpi
 except ImportError:  # A run directory without the module still runs every driver that needs no VPI.
     velosim_vpi = None
+try:
+    import velosim_sc
+except ImportError:  # Likewise for SystemC.
+    velosim_sc = None
 
 
 def require_gate_dependencies():
@@ -348,6 +351,8 @@ def install(namespace):
     """Register a simulator in both the scheduler and its forkserver workers."""
     namespace["All_Scenarios"]["velosim"] = ["simulator", "simulator_st"]
     base = namespace["VlTest"]
+    if velosim_sc and "VELOSIM_CSHARP_CLI" in os.environ:
+        velosim_sc.announce()
 
     class Simulator(base):
         def _read(self):
@@ -458,6 +463,9 @@ def install(namespace):
             # Only the dedicated scalar C# export accepts the complete keyed
             # pair. Refuse ambiguous channels before creating any outputs.
             csharp = "VELOSIM_CSHARP_CLI" in os.environ
+            if csharp and velosim_sc and velosim_sc.wanted(p):
+                velosim_sc.compile(self, p)
+                return
             if csharp and velosim_vpi and velosim_vpi.wanted(p):
                 velosim_vpi.compile(self, p)
                 return

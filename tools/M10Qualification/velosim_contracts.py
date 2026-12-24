@@ -165,7 +165,7 @@ class Contracts(unittest.TestCase):
                 path = self.root / f"unsafe{index}.vlt"
                 path.write_text(text)
                 unsafe.append(str(path))
-            for option in ("--converge-limit 5", "--sc", "-Werror-WIDTH", "-Wno-fatal", "--structs-packed",
+            for option in ("--converge-limit 5", "--sc --savable", "-Werror-WIDTH", "-Wno-fatal", "--structs-packed",
                            "--compiler other", "--compiler", "--output-split -1", "-CFLAGS -DX=1", "-LDFLAGS -lother",
                            "--stats --unknown", str(self.root / "missing.vlt"), *unsafe):
                 for group in ("verilator_flags2", "v_flags2"):
@@ -1043,6 +1043,45 @@ class VpiRequests(unittest.TestCase):
                 velosim_vpi.control_rules(path)
 
 
+class SystemCRequests(unittest.TestCase):
+    """velosim_sc adds SystemC's options to the closed list, and nothing else."""
+
+    def request(self, *flags):
+        import velosim_sc
+        return velosim_sc.Request(dict(make_flags=[], v_flags=["-f input.vc"], verilator_flags2=list(flags),
+                                       v_flags2=[], v_other_filenames=[]))
+
+    def test_selection(self):
+        import velosim_sc
+        self.assertTrue(velosim_sc.wanted(dict(verilator_flags2=["--vpi --sc"], v_flags2=[])))
+        self.assertTrue(velosim_sc.wanted(dict(verilator_flags2=[], v_flags2=["-sc"])))
+        self.assertFalse(velosim_sc.wanted(dict(verilator_flags2=["+define+sc --binary"], v_flags2=[])))
+
+    def test_options(self):
+        made = self.request("--sc --pins-bv 2 --timescale=10ps/1ps", "--trace-vcd -notrace --vpi --stats")
+        self.assertEqual(made.reader, ["--pins-bv", "2", "--timescale", "10ps/1ps"])
+        self.assertEqual((made.trace, made.vpi, made.stats, made.exe), (False, True, True, False))
+
+    def test_refusals(self):
+        from velosim_vpi import Refused
+        for flags in ("--sc --binary", "--sc --prefix A", "--sc --pins-bv", "--sc --coverage-line", "--sc --savable",
+                      "--sc --pins-inout-enables", "--sc -Wno-fatal"):
+            with self.subTest(flags), self.assertRaises(Refused):
+                self.request(flags)
+
+    def test_library(self):
+        import velosim_sc
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "include").mkdir()
+            (root / "lib").mkdir()
+            (root / "include" / "systemc").write_text("")
+            (root / "lib" / "libsystemc.a").write_bytes(b"\0_ZN7sc_core30sc_api_version_2_3_4_cxx201402L\0")
+            found = velosim_sc.Library(dict(SYSTEMC=tmp))
+            self.assertEqual(found.path, root / "lib" / "libsystemc.a")
+            self.assertEqual(found.defines, ["-DSC_CPLUSPLUS=201402L"])
+
+
 class Comparison(unittest.TestCase):
     """Probe campaign accounting with one driver and deliberately stale evidence."""
 
@@ -1052,8 +1091,8 @@ class Comparison(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             root = base / "test_regress"
-            files = ("driver.py", "input.vc", "velosim_backend.py", "velosim_driver.py", "velosim_vpi.py",
-                     "csharp/runtime/velosim_vpi_objects.hpp", "upstream_host.cpp", "csharp/reader", "csharp/cli/Vfe.dll",
+            files = ("driver.py", "input.vc", "velosim_backend.py", "velosim_driver.py", "velosim_vpi.py", "velosim_sc.py",
+                     "csharp/runtime/velosim_vpi_objects.hpp", "csharp/runtime/velosim_systemc.hpp", "upstream_host.cpp", "csharp/reader", "csharp/cli/Vfe.dll",
                      "csharp/cli/RailwayForge.dll", "csharp/cli/vfe-cs.dll",
                      "csharp/cli/vfe-cs.deps.json", "csharp/cli/vfe-cs.runtimeconfig.json",
                      "csharp/runtime/velosim_lv.hpp", "csharp/runtime/velosim_vpi_decls.h", "csharp/runtime/velosim_verilated.hpp")

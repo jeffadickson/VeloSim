@@ -1516,7 +1516,7 @@ Wave 227 resolved the 3 coroutine class `native-failure`s (`t_scheduling_7`, `t_
 
 ### Out-of-scope CLI / host / PLI buckets (remain honestly rejected)
 - Reporting/debug: the `--debug*` and `--dump*` options not listed under "Ignored tool-only options" below.
-- Alternate backends/hosts: `--sc` / `-sc`, `--structs-packed`, `--public`, `--protect-lib`, `.vlt` config files with any directive not listed below, custom C++/PLI/SystemC hosts, and `compile-golden` expectations other than the two kinds described below.
+- Alternate backends/hosts: `--structs-packed`, `--public`, `--protect-lib`, `.vlt` config files with any directive not listed below, custom C++/PLI hosts, and `compile-golden` expectations other than the two kinds described below.
 - Fatal/semantic warning overrides: `-Werror-*`, `--Werror-*`, `-Wno-fatal`, `--Wno-fatal`, `-Wno-CONSTRAINTIGN`, `--Wno-CONSTRAINTIGN`.
 - Verilator-internal extensions: `$c(...)` inline C++ escapes and defining the `VERILATOR` preprocessor macro, except for drivers that compile their own DPI C sources. Those sources are already built with `-DVERILATOR`, so the SystemVerilog side must agree with them.
 
@@ -1614,6 +1614,7 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - `t_param_type5`: the expected `$typename` text is Verilator's own spelling, not the one in 20.6.1.
 - `t_math_shortreal`: `shortreal` has 32 bits (6.12). Verilator documents that it reads `shortreal` as `real`. `vfe-cs --shortreal-as-real` does the same, and the test adapter passes it. The default keeps 32 bits.
 - `t_typename`: 6.6 and 20.6.1 leave the spelling of enum and class names to the tool; the golden has Verilator's.
+- `t_to_string_emitted`: the golden prints a class that adds no property of its own as `'{derived4_a:'h0, }`. VeloSim leaves out the comma after the last member, as 21.2.1.7 shows it. The driver also counts Verilator's `to_string()` functions.
 - `t_split_var_0`, `t_split_var_2_trace`: both read element 1 of an array declared `[-1:0]`. That index is out of range and gives X (7.4.5), or 0 in two-state mode; Verilator returns a neighbouring element.
 - `t_param_in_func`, `t_param_in_func_noinline`: `4'(8)` of a signed constant is -8 (6.24.1), so the index is out of range; Verilator reads element 8.
 - `t_select_plus.v:65`: IEEE 1800 §11.5.1 partial out-of-bounds write yields `80'h0f` (Verilator produces `80'h0e`).
@@ -1657,3 +1658,19 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 
 ### Deferred verification
 All Waves 278–300 (`INTERVAL-273..295` / `QUAL-437..459`) are compile-verified only per user direction (`dotnet build -c Release --no-restore`, `build452` Clang Release, `py_compile`). Unit test suites, fuzzing, CTests, Python contracts, and the full 2,238-driver Inventory Y campaign remain deferred until requested.
+
+## SystemC modules
+
+`velosim_csharp_uhdm --systemc <class> <file>` writes an `sc_module` around the generated model, with
+`--pins-bv`, `--pins-sc-uint`, `--pins-sc-uint-bool`, `--pins-sc-biguint` and `--pins-uint8` as in Verilator.
+`native/compiler/velosim_systemc.hpp` is its runtime; it needs SystemC 2.3.1 or newer, found by the qualification
+adapter through `SYSTEMC_INCLUDE` and `SYSTEMC_LIBDIR` or in `/usr`. Without the library SystemC drivers stay unsupported.
+
+- The design starts with the simulation. Before `sc_start()` nothing runs, and `trace()` is an error.
+- Unlike Verilator's module, an input change is seen while a delay is pending.
+- `t_opt_slice` and `t_opt_slice_no` build, and count as not applicable: they look for a figure of Verilator's slice pass.
+- `t_cover_line_sc` needs line coverage.
+- Ports without a pin type stop generation with `VSIM_SYSTEMC_PORT`: strings, classes, interfaces, unpacked structures,
+  queues and escaped names. `--pins-inout-enables`, FST and SAIF output, saved models and `velosim_cc --sc` are missing.
+- `%m` starts with `top` whatever the module instance is called, unless the model is generated with `--vpi`.
+- Tested on Linux with SystemC 2.3.4 only.
