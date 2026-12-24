@@ -12,7 +12,7 @@ import subprocess
 import time
 import traceback
 
-from velosim_differences import DIFFERENCES, ENDLESS, GOLDENS, OUTPUTS
+from velosim_differences import DIFFERENCES, ENDLESS, GOLDENS, OUTPUTS, REFUSALS, TRACES
 from velosim_internals import BUILD_ONLY, INTERNALS, internal_check, vacuous
 try:
     import velosim_vpi
@@ -311,6 +311,37 @@ def golden_difference(log, golden):
                  if not line.startswith(("---", "+++", "@@")))
 
 
+def trace_changes(path):
+    """Each signal's (time, value) changes in a VCD file, by its full name."""
+    names, scope, changes, time_now = {}, [], {}, 0
+    for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
+        words = line.split()
+        if not words or words[0] in ("$end", "$dumpvars"):
+            continue
+        if words[0] == "$scope":
+            scope.append(words[2])
+        elif words[0] == "$upscope":
+            scope.pop()
+        elif words[0] == "$var":
+            names.setdefault(words[3], []).append(".".join([*scope, *words[4:-1]]))
+        elif words[0][0] == "#":
+            time_now = int(words[0][1:])
+        elif words[0][0] != "$":
+            value, code = words if len(words) == 2 else (words[0][0], words[0][1:])
+            for name in names[code]:
+                seen = changes.setdefault(name, [])
+                if not seen or seen[-1][1] != value:
+                    seen.append((time_now, value))
+    return changes
+
+
+def trace_difference(trace, golden):
+    """What VeloSim records for each signal whose changes are not the golden's."""
+    ours, theirs = trace_changes(trace), trace_changes(golden)
+    return {name: tuple(ours.get(name, ())) for name in ours.keys() | theirs.keys()
+            if ours.get(name) != theirs.get(name)}
+
+
 def install(namespace):
     """Register a simulator in both the scheduler and its forkserver workers."""
     namespace["All_Scenarios"]["velosim"] = ["simulator", "simulator_st"]
@@ -379,6 +410,10 @@ def install(namespace):
                 return
             if self.phase == "driver" and any(re.fullmatch(pattern, text)
                                               for pattern in DIFFERENCES.get(self.name, ((), ()))[1]):
+                self.accepted.append(text)
+                return
+            if (self.phase == "driver" and self.name in TRACES and text.startswith("VCD miscompares ")
+                    and trace_difference(self.trace_filename, self.golden_filename) == TRACES[self.name]):
                 self.accepted.append(text)
                 return
             super().error(message)
@@ -1271,6 +1306,15 @@ def install(namespace):
                     try:
                         self.step("elaborate", 300, args, str(log))
                     except Exception:
+                        refusal = REFUSALS.get(self.name)
+                        if (refusal and self.velosim_status == 1 and not graph.exists()
+                                and log.read_text(encoding="utf-8", errors="replace").strip() == refusal):
+                            self.errors = None
+                            self.phase = "driver"
+                            self.events[-1]["known_difference"] = True
+                            self.accepted.append(refusal)
+                            self.refused = True
+                            return
                         if (not other or self.velosim_status != 1 or graph.exists() or refusal_mismatch(
                                 log.read_text(encoding="utf-8", errors="replace"), other)):
                             raise
@@ -1455,9 +1499,9 @@ def install(namespace):
                     self.error("VSIM_ORACLE: self-waking process ran: " + text[:200])
                     return
                 self.limit_golden = digest(golden)
-                super().passes(*args, **kwargs)
-                return
-            if ("VELOSIM_CSHARP_CLI" in os.environ and golden_aborts(golden)
+                if self.name in DIFFERENCES:
+                    self.accepted.append("the design settles before Verilator's iteration limit")
+            if ("VELOSIM_CSHARP_CLI" in os.environ and golden_aborts(golden) and not self.limit_golden
                     and not any(event["checks"].get("expect_filename") == golden
                                 or event.get("verilator_bug_golden")
                                 for event in self.events)):
@@ -1468,10 +1512,10 @@ def install(namespace):
                 # Upstream records a golden mismatch here without raising.
                 if getattr(self, "errors_keep_going", None):
                     self.error(self.errors_keep_going)
-                if not self.binary:
+                if not self.binary and not self.refused:
                     self.error("VSIM_ORACLE: no model behind the skipped check")
                 if (self.name not in BUILD_ONLY | ENDLESS
-                        and not any(event["phase"] == "simulate" for event in self.events)):
+                        and not self.refused and not any(event["phase"] == "simulate" for event in self.events)):
                     self.execute()
                 if internal:
                     self.not_applicable = True

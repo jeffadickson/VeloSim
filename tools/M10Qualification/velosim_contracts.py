@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import velosim_backend as backend
-from velosim_differences import DIFFERENCES, ENDLESS, FINISHED, GOLDENS, OUTPUTS
+from velosim_differences import DIFFERENCES, ENDLESS, FINISHED, GOLDENS, OUTPUTS, REFUSALS, TRACES
 from velosim_internals import BUILD_ONLY, INTERNALS, VACUOUS, internal_check
 from velosim_results import classify, inventory, reconcile, verdicts
 
@@ -297,9 +297,54 @@ class Contracts(unittest.TestCase):
         self.assertLessEqual(ENDLESS, DIFFERENCES.keys())
         self.assertFalse(DIFFERENCES.keys() & INTERNALS.keys())
         self.assertTrue(all(reason for reason, _ in DIFFERENCES.values()))
-        self.assertFalse(OUTPUTS.keys() & GOLDENS.keys())
-        self.assertLessEqual(OUTPUTS.keys() | GOLDENS.keys(), DIFFERENCES.keys())
-        self.assertTrue(all(OUTPUTS.values()) and all(GOLDENS.values()))
+        tables = (OUTPUTS, GOLDENS, TRACES, REFUSALS)
+        listed = [name for table in tables for name in table]
+        self.assertEqual(len(listed), len(set(listed)))
+        self.assertLessEqual(set(listed), DIFFERENCES.keys())
+        self.assertTrue(all(entry for table in tables for entry in table.values()))
+
+    def test_known_refusal(self):
+        """Illegal code counts only while its own fault is the only message."""
+        t = self.test
+        t.name = "t_infinite_recursion"
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        fault = REFUSALS[t.name]
+        for status, text in ((2, fault), (1, fault + "\nelaboration error: more"), (1, ""), (1, fault + "\n")):
+
+            def run(**kwargs):
+                t.velosim_status = status
+                Path(kwargs["logfile"]).write_text(text)
+
+            shutil.rmtree(t.obj_dir)
+            Path(t.obj_dir).mkdir()
+            t.events, t.accepted = [], []
+            with (self.subTest(status=status, text=text), patch.dict(backend.os.environ, env),
+                  patch.object(t, "run", run)):
+                if (status, text) != (1, fault + "\n"):
+                    with self.assertRaises(RuntimeError):
+                        t.compile()
+                    continue
+                t.compile()
+                with self.assertRaises(InterruptedError):
+                    t.passes()
+                self.assertEqual(classify(self.row()), "intentional-difference")
+
+    def test_known_trace_difference(self):
+        """Every signal has to match the golden or its own recorded changes."""
+        t = self.test
+        t.name = "t_timing_osc"
+        t.trace_filename, t.golden_filename = str(self.root / "a.vcd"), str(self.root / "b.vcd")
+        vcd = "$scope module m $end\n$var wire 1 # x $end\n$var wire 8 $ y [7:0] $end\n$upscope $end\n"
+        Path(t.golden_filename).write_text(vcd + "#0\n0#\nb1 $\n#5\n1#\n")
+        with patch.dict(TRACES, t_timing_osc={"m.x": ((0, "0"), (7, "1"))}):
+            Path(t.trace_filename).write_text(vcd + "#0\nb1 $\n0#\n#7\n1#\n")
+            t.error("VCD miscompares a.vcd b.vcd")
+            self.assertEqual(len(t.accepted), 1)
+            for changes in ("#0\nb1 $\n0#\n#8\n1#\n", "#0\nb0 $\n0#\n#7\n1#\n", "#0\n0#\n#7\n1#\n"):
+                Path(t.trace_filename).write_text(vcd + changes)
+                with self.subTest(changes=changes), self.assertRaisesRegex(RuntimeError, "miscompares"):
+                    t.error("VCD miscompares a.vcd b.vcd")
 
     def past_stops(self, printed, codes, first="%Error: t/t_queue_slice.v:131: x\n"):
         """Run t_queue_slice with these exit codes for its own design and for the copy."""

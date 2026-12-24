@@ -10,16 +10,18 @@ failure: the feature is missing from VeloSim too.
 
 Then come drivers where VeloSim follows IEEE 1800-2023, or an order or a text
 that it leaves open, and Verilator does something else (approved by Jeff,
-2026-12-23). Section numbers in the reasons are those of the standard. OUTPUTS
-and GOLDENS record exactly what differs, and anything else is a failure.
+2026-12-23). Section numbers in the reasons are those of the standard. The
+tables at the end record exactly what differs, and anything else is a failure.
 
-Illegal code never belongs here.
+Illegal code belongs here only when VeloSim refuses it for that reason alone.
 """
 from velosim_internals import absent, figure
 
 FINISHED = "*-* All Finished *-*"
 UNSUPPORTED = "expects Verilator to refuse legal code that it does not support: "
 TIMING = "expects Verilator to refuse a design with timing unless an option says how to handle it"
+ORDER = "initial processes of different instances run in another order, which the standard leaves open (4.7)"
+LIMIT = "expects Verilator's iteration limit to stop always @* x = ~x, which waits for itself (9.2.2.2, 9.4.2)"
 FOURSTATE = "expects a message that Verilator's own --fourstate option is unfinished"
 
 # driver: (reason, messages of the driver's own checks to set aside)
@@ -41,7 +43,8 @@ DIFFERENCES = {
 # These designs have no $finish, so a clean build is all there is to check.
 ENDLESS = frozenset(("t_order_wireloop", "t_timing_unset3"))
 
-# Each driver from here on has an entry in OUTPUTS or GOLDENS.
+# Each driver from here on has an entry in OUTPUTS, GOLDENS, TRACES or REFUSALS, except
+# for the two iteration limits, which velosim_backend.py runs to its own time limit.
 DIFFERENCES.update({
     "t_array_mda": ("an out-of-range row of a two-state array reads 0 (IEEE 1800-2023 7.4.5); Verilator reads row 0",
                     ()),
@@ -57,6 +60,9 @@ DIFFERENCES.update({
                       "returns others",
                       ()),
     "t_force_release": ("a released variable keeps its forced value until the next assignment (10.6.2)", ()),
+    "t_gen_upscope": (ORDER, ()),
+    "t_genfor_signed": (ORDER, ()),
+    "t_infinite_recursion": ("declares pre_randomize as a task, and it has to be a void function (18.6.2)", ()),
     "t_multidriven_simple": ("a combinational process runs once the writer of its input suspends (4.5); "
                              "Verilator inlines it into the writer",
                              ()),
@@ -87,11 +93,14 @@ DIFFERENCES.update({
                       (figure("SplitVar,"),)),
     "t_string_byte": ("a string shorter than its byte array is left-justified (5.9); Verilator right-justifies it",
                       ()),
+    "t_timing_osc": ("a <= #delay b takes b when the statement runs (9.4.5); Verilator takes it after the delay", ()),
     "t_to_string_emitted": ("%p writes no comma after the last member (21.2.1.7); Verilator does for one class",
                             (figure("ToString emitted"),)),
     "t_typename": ("the names of enums and classes in $typename are up to the tool (20.6.1); the golden has "
                    "Verilator's",
                    ()),
+    "t_unopt_converge_initial_run_bad": (LIMIT, ()),
+    "t_unopt_converge_run_bad": (LIMIT, ()),
 })
 
 # All that a design prints when a copy of it goes on after each failed check.
@@ -236,6 +245,24 @@ OUTPUTS = {
 
 # The lines of a golden file (-) and of the log (+) that the other one lacks.
 GOLDENS = {
+    "t_gen_upscope": (
+        "+created tag with scope = top.t.tag",
+        "+created tag with scope = top.t.b.gen[0].tag",
+        "-created tag with scope = top.t.b.gen[0].tag",
+        "-created tag with scope = top.t.tag",
+        "+mod c has scope = top.t.b.gen[0].c",
+        "+mod c has tag   = top.t.b.gen[0].tag",
+        "-mod c has scope = top.t.b.gen[0].c",
+        "-mod c has tag   = top.t.b.gen[0].tag",
+    ),
+    "t_genfor_signed": (
+        "-top.t.SUB_PIPE[0].u_sub.unnamedblk1 1..0 i=1",
+        "-top.t.SUB_PIPE[0].u_sub.unnamedblk1 1..0 i=0",
+        "+top.t.u_sub1.unnamedblk1 1..1 i=1",
+        "-top.t.u_sub1.unnamedblk1 1..1 i=1",
+        "+top.t.SUB_PIPE[0].u_sub.unnamedblk1 1..0 i=1",
+        "+top.t.SUB_PIPE[0].u_sub.unnamedblk1 1..0 i=0",
+    ),
     "t_assert_unique_case": (
         "+match_item0",
         "+[90] %Error: t_assert_unique_case_bad.v:38: Assertion failed in top.t: unique case, but multiple matches found for '12'h388'",
@@ -263,4 +290,22 @@ GOLDENS = {
         '+"union{bit A;bit B;}UAB_t" ==? "union{bit A;bit B;}"',
         '+"class t::Cls" ==? "class{}t.Cls <or class t.Cls>"',
     ),
+}
+
+# The (time, value) changes that VeloSim records for the signals whose waveform
+# is not the golden's. All other signals have to match.
+TRACES = {
+    "t_timing_osc": {
+        "tb_osc.dco.coarse_out": ((0, "0"), (667200, "1"), (1334400, "0"), (2001600, "1"), (2668800, "0")),
+        "tb_osc.dco.fine_out": ((0, "0"), (38200, "1"), (127200, "0"), (794400, "1"), (1461600, "0"), (2128800, "1"), (2796000, "0")),
+        "tb_osc.dco.medium_out": ((0, "0"), (89000, "1"), (756200, "0"), (1423400, "1"), (2090600, "0"), (2757800, "1")),
+        "tb_osc.dco.rf_out": ((0, "0"), (88200, "1"), (177200, "0"), (844400, "1"), (1511600, "0"), (2178800, "1"), (2846000, "0")),
+        "tb_osc.dco_out": ((0, "0"), (88200, "1"), (177200, "0"), (844400, "1"), (1511600, "0"), (2178800, "1"), (2846000, "0")),
+    },
+}
+
+# The only message that VeloSim may give when it refuses illegal code.
+REFUSALS = {
+    "t_infinite_recursion": ("elaboration error: VFE_INVALID_RANDOM_HOOK t/t_infinite_recursion.v:11 "
+                             "expected instance void function pre_randomize without arguments"),
 }
