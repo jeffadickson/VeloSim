@@ -477,8 +477,9 @@
             forget();
             o.resize(text);
             emit();
-            return;
+            if (res_.errors.size() == errors) return;
         }
+        // Neither attempt covers the statement. The first one names what the source says.
         forget();
         for (const auto& message : first) err(message);
     }
