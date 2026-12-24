@@ -81,7 +81,7 @@ public class RtlOperatorTests
         Assert.That(design.Body.GetProperty("items").EnumerateArray().Select(s => s.GetProperty("target").GetProperty("name").GetString()), Is.EquivalentTo(expectedSignals.Where(s => s.Direction == "output").Select(s => s.Name)), "Every requested operator output must have its NBA writer.");
         File.WriteAllText(Path.Combine(path, "design.cpp"), design.EmitCpp());
         File.Copy(Path.Combine(root, "native/rtl/runtime.h"), Path.Combine(path, "runtime.h"));
-        File.WriteAllText(Path.Combine(path, "CMakeLists.txt"), "cmake_minimum_required(VERSION 3.20)\nproject(operators LANGUAGES CXX)\nset(CMAKE_CXX_STANDARD 20)\nadd_executable(operators design.cpp)\n");
+        File.WriteAllText(Path.Combine(path, "CMakeLists.txt"), $"cmake_minimum_required(VERSION 3.25)\nproject(operators LANGUAGES CXX)\n{RtlExternalSdk.CMakeCpp26StandardBlock}\nadd_executable(operators design.cpp)\n");
         var inputs = design.Signals.Where(s => s.Direction == "input" && s.Name != design.Clock).ToArray();
         var outputs = design.Signals.Where(s => s.Direction == "output").ToArray();
         var vectors = new List<Dictionary<string, string>>();

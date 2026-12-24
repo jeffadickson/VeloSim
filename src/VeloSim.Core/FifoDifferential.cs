@@ -97,16 +97,27 @@ public sealed class FifoDifferential(IProcessRunner? runner = null)
     {
         if (!RtlDesign.Identifier(top) || jobs is < 1 or > 256 || workers.Count is < 1 or > 16 || workers.Distinct().Count() != workers.Count || workers.Any(w => w is < 1 or > 256) || randomCycles is < 0 or > 10000) throw new ArgumentException("Invalid FIFO workflow arguments.");
         cancellationToken.ThrowIfCancellationRequested(); var output = WordEvidenceLimits.FreshOutput(outputDirectory); Directory.CreateDirectory(output); source = Path.GetFullPath(source);
-        exporter = ArtifactMetadata.ResolveExecutable(exporter ?? Environment.GetEnvironmentVariable("VELOSIM_UHDM_RTL") ?? "velosim-uhdm-rtl", Environment.CurrentDirectory) ?? exporter;
+        string? explicitExporter = exporter;
+        string? envExporter = Environment.GetEnvironmentVariable("VELOSIM_UHDM_RTL");
+        string requestedExporter = exporter ?? envExporter ?? "velosim-uhdm-rtl";
+        exporter = DesignPipeline.IsBuiltinUhdmTool(requestedExporter)
+            ? "builtin"
+            : ArtifactMetadata.ResolveExecutable(requestedExporter, Environment.CurrentDirectory) ?? exporter;
         if (surelog is not null) surelog = ArtifactMetadata.ResolveExecutable(surelog, Environment.CurrentDirectory) ?? surelog;
         var recording = new RecordingProcessRunner(runner ?? new ProcessRunner()); var sourceHashes = ArtifactMetadata.SourceClosure([source]);
         async Task<ProcessResult> Run(string exe, IReadOnlyList<string> args, string cwd) { var result = await recording.RunAsync(exe, args, cwd, Deadline, cancellationToken).ConfigureAwait(false); if (result.ExitCode != 0) throw new IOException($"{exe} failed ({result.ExitCode}): {result.StandardError}"); return result; }
         var elaboration = await new SurelogFrontend(recording).ElaborateAsync([source], Path.Combine(output, "surelog"), top, surelog, jobs, cancellationToken: cancellationToken).ConfigureAwait(false);
-        var irPath = Path.Combine(output, "design.rtl.json"); await Run(exporter ?? Environment.GetEnvironmentVariable("VELOSIM_UHDM_RTL") ?? "velosim-uhdm-rtl", [elaboration.UhdmPath, irPath, top], output).ConfigureAwait(false);
+        var irPath = Path.Combine(output, "design.rtl.json");
+        bool useBuiltin = DesignPipeline.IsBuiltinUhdmTool(exporter)
+            || (runner is null && explicitExporter is null && envExporter is null && ArtifactMetadata.ResolveExecutable(requestedExporter, output) is null);
+        if (useBuiltin)
+            Uhdm.UhdmRtlLowerer.LowerFileTo(elaboration.UhdmPath, irPath, top);
+        else
+            await Run(exporter ?? requestedExporter, [elaboration.UhdmPath, irPath, top], output).ConfigureAwait(false);
         var design = RtlDesign.Parse(await File.ReadAllTextAsync(irPath, cancellationToken).ConfigureAwait(false)); ValidateInterface(design); int width = design.Signals[design.SignalId("din")].Width, depth = design.Memories[0].Depth;
         var drives = FifoStimulus.Generate(width, depth, seed, randomCycles); var nativeDir = Path.Combine(output, "native"); Directory.CreateDirectory(nativeDir);
         var runtime = FindRuntime(); File.Copy(runtime, Path.Combine(nativeDir, "runtime.h")); await File.WriteAllTextAsync(Path.Combine(nativeDir, "design.cpp"), design.EmitCpp(), cancellationToken).ConfigureAwait(false);
-        await File.WriteAllTextAsync(Path.Combine(nativeDir, "CMakeLists.txt"), "cmake_minimum_required(VERSION 3.20)\nproject(VeloSimRtl LANGUAGES CXX)\nset(CMAKE_CXX_STANDARD 20)\nadd_executable(velosim_rtl design.cpp)\n", cancellationToken).ConfigureAwait(false);
+        await File.WriteAllTextAsync(Path.Combine(nativeDir, "CMakeLists.txt"), $"cmake_minimum_required(VERSION 3.25)\nproject(VeloSimRtl LANGUAGES CXX)\n{RtlExternalSdk.CMakeCpp26StandardBlock}\nadd_executable(velosim_rtl design.cpp)\n", cancellationToken).ConfigureAwait(false);
         var compiledInputs = new[] { "runtime.h", "design.cpp", "CMakeLists.txt" }.Select(name => ArtifactMetadata.Fingerprint(Path.Combine(nativeDir, name))).ToArray();
         var stimulus = Path.Combine(output, "stimulus.txt");
         string Value(FifoDrive drive, string name) => name switch { "rst_n" => drive.ResetN ? "1" : "0", "push" => drive.Push ? "1" : "0", "pop" => drive.Pop ? "1" : "0", "din" => FourStateCodec.FormatBinary(drive.Data), _ => throw new IrValidationException("Unsupported input.") };
@@ -138,17 +149,22 @@ public sealed class FifoDifferential(IProcessRunner? runner = null)
         var artifacts = new List<FileFingerprint>(sourceHashes) { ArtifactMetadata.Fingerprint(elaboration.UhdmPath), ArtifactMetadata.Fingerprint(irPath), ArtifactMetadata.Fingerprint(stimulus), ArtifactMetadata.Fingerprint(tb) }; artifacts.AddRange(compiledInputs);
         foreach (var file in new[] { compiled, Path.Combine(nativeDir, "build", "velosim_rtl") }) if (File.Exists(file)) artifacts.Add(ArtifactMetadata.Fingerprint(file));
         var tools = recording.Commands.Select(c => ArtifactMetadata.ResolveExecutable(c.Executable, c.WorkingDirectory)).OfType<string>().Distinct().Select(ArtifactMetadata.Fingerprint).Concat(compilerTools).DistinctBy(f => f.Path).ToArray();
-        var report = Path.Combine(output, "fifo-report.json"); using var stream = new MemoryStream(); using (var w = new Utf8JsonWriter(stream, new() { Indented = true }))
+        var report = Path.Combine(output, "fifo-report.json");
+        using (var file = new FileStream(report, FileMode.Create, FileAccess.Write))
         {
-            w.WriteStartObject(); w.WriteString("schema", "velosim.fifo.differential.v1"); w.WriteString("status", status); w.WriteString("source_mode", "actual_RTL_Surelog_UHDM_structural_IR_native_Cpp_compilation"); w.WriteString("execution_scope", "one_posedge_process_NBA_unpacked_memory_acyclic_continuous_logic"); w.WriteNumber("effective_sequential_processes", 1); w.WriteString("worker_scope", "requested_configurations_single_process_executes_serially_no_parallel_speedup_claim"); w.WriteNumber("width", width); w.WriteNumber("depth", depth); w.WriteNumber("cycles", drives.Count); w.WriteNumber("seed", seed); w.WriteNumber("build_jobs", jobs);
-            w.WriteStartObject("scenario_coverage"); foreach (var (scenario, count) in FifoStimulus.Coverage(drives, depth)) w.WriteNumber(scenario, count); w.WriteEndObject();
-            w.WriteStartArray("stimulus"); foreach (var d in drives) { w.WriteStartObject(); w.WriteBoolean("rst_n", d.ResetN); w.WriteBoolean("push", d.Push); w.WriteBoolean("pop", d.Pop); w.WriteString("din", FourStateCodec.FormatBinary(d.Data)); w.WriteString("phase", d.Phase); w.WriteEndObject(); } w.WriteEndArray();
-            w.WriteStartObject("traces"); foreach (var (engine, trace) in traces) { w.WriteStartArray(engine); foreach (var row in trace) { w.WriteStartObject(); foreach (var (signal, value) in row) w.WriteString(signal, value); w.WriteEndObject(); } w.WriteEndArray(); } w.WriteEndObject();
-            w.WriteStartObject("errors"); foreach (var (engine, message) in errors) w.WriteString(engine, message); w.WriteEndObject();
-            w.WriteStartArray("differences"); foreach (var d in differences.Take(1000)) { w.WriteStartObject(); w.WriteString("engine", d.Engine); w.WriteNumber("cycle", d.Cycle); w.WriteString("signal", d.Signal); w.WriteString("expected", d.Expected); w.WriteString("actual", d.Actual); w.WriteEndObject(); } w.WriteEndArray(); w.WriteNumber("total_differences", differences.Count);
-            new ArtifactMetadata(artifacts, null, recording.Commands.ToArray(), versions, tools).Write(w); w.WriteEndObject();
+            using (var w = new Utf8JsonWriter(file, new() { Indented = true }))
+            {
+                w.WriteStartObject(); w.WriteString("schema", "velosim.fifo.differential.v1"); w.WriteString("status", status); w.WriteString("source_mode", "actual_RTL_Surelog_UHDM_structural_IR_native_Cpp_compilation"); w.WriteString("execution_scope", "one_posedge_process_NBA_unpacked_memory_acyclic_continuous_logic"); w.WriteNumber("effective_sequential_processes", 1); w.WriteString("worker_scope", "requested_configurations_single_process_executes_serially_no_parallel_speedup_claim"); w.WriteNumber("width", width); w.WriteNumber("depth", depth); w.WriteNumber("cycles", drives.Count); w.WriteNumber("seed", seed); w.WriteNumber("build_jobs", jobs);
+                w.WriteStartObject("scenario_coverage"); foreach (var (scenario, count) in FifoStimulus.Coverage(drives, depth)) w.WriteNumber(scenario, count); w.WriteEndObject();
+                w.WriteStartArray("stimulus"); foreach (var d in drives) { w.WriteStartObject(); w.WriteBoolean("rst_n", d.ResetN); w.WriteBoolean("push", d.Push); w.WriteBoolean("pop", d.Pop); w.WriteString("din", FourStateCodec.FormatBinary(d.Data)); w.WriteString("phase", d.Phase); w.WriteEndObject(); } w.WriteEndArray();
+                w.WriteStartObject("traces"); foreach (var (engine, trace) in traces) { w.WriteStartArray(engine); foreach (var row in trace) { w.WriteStartObject(); foreach (var (signal, value) in row) w.WriteString(signal, value); w.WriteEndObject(); } w.WriteEndArray(); } w.WriteEndObject();
+                w.WriteStartObject("errors"); foreach (var (engine, message) in errors) w.WriteString(engine, message); w.WriteEndObject();
+                w.WriteStartArray("differences"); foreach (var d in differences.Take(1000)) { w.WriteStartObject(); w.WriteString("engine", d.Engine); w.WriteNumber("cycle", d.Cycle); w.WriteString("signal", d.Signal); w.WriteString("expected", d.Expected); w.WriteString("actual", d.Actual); w.WriteEndObject(); } w.WriteEndArray(); w.WriteNumber("total_differences", differences.Count);
+                new ArtifactMetadata(artifacts, null, recording.Commands.ToArray(), versions, tools).Write(w); w.WriteEndObject();
+            }
+            file.WriteByte((byte)'\n');
         }
-        await File.WriteAllTextAsync(report, Encoding.UTF8.GetString(stream.ToArray()) + "\n", cancellationToken).ConfigureAwait(false); return new(status, report, drives.Count, width, depth);
+        return new(status, report, drives.Count, width, depth);
     }
     private static string FindRuntime()
     {

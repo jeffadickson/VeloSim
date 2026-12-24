@@ -1,0 +1,1925 @@
+[DOCUMENT]
+TITLE: VeloSim bounded RTL requirements
+UID: VS-SRS
+
+[REQUIREMENT]
+UID: VS-RTL-BLOCK-001
+STATUS: Active
+TITLE: Selected blocking word assignment
+STATEMENT: >>>
+The simulator shall apply supported bit, fixed-part and indexed-part blocking writes to writable 1..128-bit words, preserving untouched bits and making the result visible to later statements in the same process. Unknown indices shall suppress writes; partially out-of-range selections shall modify only in-range bits. Known selected-write bases above INT32_MAX shall raise the existing qualified-range error.
+<<<
+COMMENT: >>>
+Implementation: RtlDesign.Statement, WordWrite and ProcessStatement; runtime deposit_indexed; UHDM expr lowering of logic_var declarations behind selections. Verification: RequirementIteration001..080 and 161..168, the minimized UhdmLogicVariableBlockingSelectionMatchesIcarus regression, plus seeded robustness tests. Evidence: ``artifacts/requirements-200/test-*.log`` and per-case manifest.json/commands.log. Acceptance status and final regression/coverage gates are recorded in docs/requirements-200.md.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlDesign.cs
+- TYPE: File
+  VALUE: native/rtl/runtime.h
+- TYPE: File
+  VALUE: native/uhdm/rtl.cpp
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlRequirements200Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-BLOCK-002
+STATUS: Active
+TITLE: Concatenated blocking destinations
+STATEMENT: >>>
+The simulator shall support concatenated blocking assignments to distinct writable signal words or supported selections with a combined width of at most 128 bits. It shall sample the RHS and all target index expressions before publishing any destination's local blocking result.
+<<<
+COMMENT: >>>
+Implementation: RtlDesign.Statement and TargetLeaves. Verification: RequirementIteration081..100 and 169..172. Case 100 independently checks that a destination used as another destination's index retains its pre-assignment value for that index. Evidence: artifacts/requirements-200/ and docs/requirements-200.md.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlDesign.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlRequirements200Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-BLOCK-003
+STATUS: Active
+TITLE: Fixed-memory blocking assignment
+STATEMENT: >>>
+The simulator shall support blocking writes to whole elements of supported fixed one-dimensional four-state memories. Later statements in the same process shall read the updated element. Invalid or unknown memory indices shall retain the existing unknown-read/ignored-write policy and other elements shall persist.
+<<<
+COMMENT: >>>
+Implementation: RtlDesign.Statement, MemoryIndex, ProcessStatement and runtime read/write. Verification: RequirementIteration101..120 and 173..176, with nonzero bounds, persistence and unknown/out-of-range indices. Selected memory-element writes, two-state memories and memory elements inside concatenation targets are outside this contract. Evidence: artifacts/requirements-200/.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlDesign.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlRequirements200Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-BLOCK-004
+STATUS: Active
+TITLE: Blocking ownership and race rejection
+STATEMENT: >>>
+The validator shall reject mixed blocking/nonblocking writes to the same parent word or whole memory and shall reject blocking storage read by another process or continuous logic. Ownership and isolation shall hold independently of declaration order and target selection shape. Memory dependencies shall include the memory identity and its index expressions.
+<<<
+COMMENT: >>>
+Implementation: RtlDesign.References, TargetOwner and ValidateBlockingIsolation. Verification: RequirementIteration121..160 and reproducible malformed-input/property tests. Mutation probes shall remove relevant guards and establish that focused tests detect the changed behavior. Evidence and limitations: docs/requirements-200.md and artifacts/requirements-200/.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlDesign.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlRequirements200Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-BLOCK-005
+STATUS: Active
+TITLE: Two-state blocking storage
+STATEMENT: >>>
+The simulator shall coerce X/Z bits to zero at writes to two-state signal storage, including selected blocking writes. Later same-process reads shall observe the coerced result; untouched bits shall preserve their two-state value.
+<<<
+COMMENT: >>>
+Implementation: RtlDesign.StoreWord, WordWrite and Statement. Verification: RequirementIteration181..200, existing signed two-state integration tests and final coverage. Evidence: artifacts/requirements-200/ and docs/requirements-200.md.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlDesign.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlRequirements200Tests.cs
+
+[REQUIREMENT]
+UID: VS-QUAL-001
+STATUS: Active
+TITLE: Reproducible qualification evidence
+STATEMENT: >>>
+Qualification shall retain stable case IDs, implementation/input/executable fingerprints, command results, reproducible randomized seeds, mutation outcomes and malformed-input results. Mutation acceptance shall require a passing control and distinguish semantic assertion failures from build, timeout and infrastructure failures. Coverage reports shall distinguish line and branch measurements, measured object scope and tooling limitations. Coverage shall not substitute for behavioral comparisons.
+<<<
+COMMENT: >>>
+Verification ledger: docs/requirements-200.md; native execution evidence: ``artifacts/requirements-200/native/<run>/NNN/manifest.json``, status.json and commands.log. Same-source HDL evidence uses unique ``rtl-indexed-requirements-NNN-*`` directories under checkout artifacts or the configured VELOSIM_RTL_EVIDENCE_ROOT. Final coverage, mirror and source/binary evidence paths are recorded in the ledger after completion. AI reviews occur at 15-case boundaries and before the final commit. The full suite has a bounded 240-minute budget; individual fixture tool deadlines remain shorter. CI allows packaging headroom and measures the Linux test run once through coverage.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlRequirements200Tests.cs
+- TYPE: File
+  VALUE: tools/VeloSim.Build/Program.cs
+- TYPE: File
+  VALUE: tools/BlockingMutationProbe.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlBlockingRobustnessTests.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlIndexedConformanceTests.cs
+- TYPE: File
+  VALUE: tools/VeloSim.Build/SourceEvidence.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/CoverageEvidenceTests.cs
+- TYPE: File
+  VALUE: .github/workflows/ci.yml
+
+[REQUIREMENT]
+UID: VS-RTL-EVENT-001
+STATUS: Active
+TITLE: Bounded independent input-edge processes
+STATEMENT: >>>
+The simulator shall support up to 256 independently triggered processes, each with 1..16 distinct scalar top-input rising/falling edge controls. Each triggered process shall start from pre-commit state while observing its own isolated blocking updates in later statements. Nonblocking updates from the sampled input batch shall commit together. Auxiliary four-state inputs shall retain the scalar 0/1/X/Z edge table; the primary clock shall start known zero.
+<<<
+COMMENT: >>>
+Baseline implementation and evidence: RtlDesign.EventEvaluation; runtime edge_event; docs/open-items-100.md, numbered cases 001..040 and primary-negedge startup regression. This requirement excludes generated clocks, arbitrary event expressions and general timed scheduling. Final regression rechecks baseline behavior after this batch.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlDesign.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlOpenItems100Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-HIER-001
+STATUS: Active
+TITLE: Bounded elaborated hierarchy
+STATEMENT: The frontend shall normalize supported module instances and elaborated generate scopes, preserving source paths and sizing whole-word input/output connections with source expression signedness.
+COMMENT: Baseline evidence: docs/open-items-100.md, cases 071..080 and hierarchical falling-clock alias integration. Inout, open and selected output connections remain outside this contract.
+RELATIONS:
+- TYPE: File
+  VALUE: native/uhdm/rtl_flatten.h
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlHierarchyTests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-WORD-001
+STATUS: Active
+TITLE: Bounded signed and two-state words
+STATEMENT: The simulator shall support its normalized signed/unsigned logic and bit word operators for widths 1..128, preserving four-state masks and coercing two-state storage at assignment boundaries.
+COMMENT: Baseline qualification: docs/open-items-100.md; RtlSignedWideTests, RtlOperatorTests and two-state cases 061..070. This requirement covers the operator subset accepted by validation, not every SystemVerilog expression or type.
+RELATIONS:
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlDesign.cs
+- TYPE: File
+  VALUE: native/rtl/runtime.h
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlSignedWideTests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-REPEAT-001
+STATUS: Active
+TITLE: Constant bounded repetition
+STATEMENT: The simulator shall support literal repeat counts 0..256 and reject expanded nested execution above its 20000-statement budget.
+COMMENT: Baseline evidence: docs/open-items-100.md, cases 041..050 and nested-repeat budget regression. Runtime-controlled for/while loops remain open.
+RELATIONS:
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlDesign.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlOpenItems100Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-MEM-001
+STATUS: Active
+TITLE: Fixed one-dimensional four-state memories
+STATEMENT: The simulator shall support 1..256-word fixed four-state memories with nonnegative declared bounds through INT32_MAX, in either direction, with unknown reads and ignored writes for invalid or X/Z indices.
+COMMENT: Baseline evidence: docs/open-items-100.md, cases 081..090 and runtime memory_index guards. VS-RTL-BLOCK-003 extends the assignment kinds supported by this storage contract.
+RELATIONS:
+- TYPE: File
+  VALUE: native/uhdm/rtl_flatten.h
+- TYPE: File
+  VALUE: native/rtl/runtime.h
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlOpenItems100Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-TIME-001
+STATUS: Draft
+TITLE: General event and delay scheduling
+STATEMENT: The simulator shall support a general timed event queue, arbitrary event expressions and delay scheduling.
+COMMENT: Open backlog; this batch does not implement or verify this general requirement. Existing scalar top-input edge processing remains a bounded subset.
+
+[REQUIREMENT]
+UID: VS-RTL-COMB-001
+STATUS: Draft
+TITLE: General combinational processes
+STATEMENT: The simulator shall support always_comb processes with language-defined sensitivity and scheduling.
+COMMENT: Open backlog; the existing continuous-assignment DAG is a separate bounded contract.
+
+[REQUIREMENT]
+UID: VS-RTL-PROC-001
+STATUS: Draft
+TITLE: General procedural constructs
+STATEMENT: The simulator shall support initialization, runtime-controlled loops, functions and tasks.
+COMMENT: Open backlog; constant repeat and supported sequential statements do not close this requirement.
+
+[REQUIREMENT]
+UID: VS-RTL-TYPE-001
+STATUS: Draft
+TITLE: Composite and broader scalar types
+STATEMENT: The simulator shall support structures, unions, enums and additional scalar integer types.
+COMMENT: Open backlog; supported signed/unsigned logic/bit words remain bounded to 128 bits.
+
+[REQUIREMENT]
+UID: VS-RTL-ARRAY-001
+STATUS: Draft
+TITLE: General array and container operations
+STATEMENT: The simulator shall support multidimensional, queue, dynamic and associative array operations.
+COMMENT: Open backlog; this batch only extends blocking writes to whole elements of existing fixed one-dimensional memories.
+
+[REQUIREMENT]
+UID: VS-RTL-COMB-002
+STATUS: Active
+TITLE: Acyclic fully assigned combinational blocks
+STATEMENT: >>>
+The simulator shall settle bounded always_comb blocks together with continuous assignments in dependency order before sequential sampling and after the nonblocking commit. Within each block it shall preserve blocking statement order and procedural four-state conditions. Assignments may concatenate distinct whole-word parents up to 128 combined bits. Every whole-word destination shall have one owner and be assigned on every path before it is read. Feedback, read-before-write, latches, combinational memory writes, selected combinational writes and event-input-dependent combinational logic shall be rejected.
+<<<
+COMMENT: >>>
+Qualified by batch combinational-subroutines-200, 831 executed full-regression passes and coverage gate 20261025-042139-8795316: RtlCombinational200Tests cases 001..040 and CombinationalRepeatSettlesBeforeEdge; external SDK first evaluation, no-edge input changes, repeated eval, pre-edge sampling and post-commit settling; RtlCombinationalRobustnessTests including aggregate budget rejection. The clockless extension is specified by VS-RTL-CLOCKLESS-001. VS-RTL-COMB-001 remains the broader backlog.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCombinational.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlDesign.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlExternalSdk.cs
+- TYPE: File
+  VALUE: native/uhdm/rtl_flatten.h
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlCombinational200Tests.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlCombinationalRobustnessTests.cs
+- TYPE: File
+  VALUE: tools/CombinationalQualification.cs
+- TYPE: File
+  VALUE: tools/CombinationalMutationProbe.cs
+
+[REQUIREMENT]
+UID: VS-RTL-FUNC-001
+STATUS: Active
+TITLE: Pure bounded automatic functions
+STATEMENT: >>>
+The frontend shall inline nonrecursive automatic packed-word functions with positional input formals, whole-local blocking assignments, block and if statements, and function-name return assignment on every path. Every argument, local assignment and result shall retain its declared width, signedness and two-state conversion. Captured mutable globals, global writes, timing, selected local writes and persistent-state reads shall be rejected. Extensions for constant captures and explicit returns are specified by VS-RTL-PARAM-001 and VS-RTL-FLOW-001. Calls shall have bounded depth, argument/local counts and symbolic expansion.
+<<<
+COMMENT: Qualified by batch combinational-subroutines-200, 831 executed full-regression passes and coverage gate 20261025-042139-8795316: cases 041..080 and 161..180, same original source through Surelog/UHDM and Icarus, standalone and SDK. General functions remain part of VS-RTL-PROC-001.
+RELATIONS:
+- TYPE: File
+  VALUE: native/uhdm/rtl_subroutines.h
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlConversion.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlCombinational200Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-TASK-001
+STATUS: Active
+TITLE: Pure zero-time automatic tasks
+STATEMENT: >>>
+The frontend shall inline automatic zero-time tasks with positional input and whole-word output arguments, pure local blocking computation and definite assignment of every output. Output copy-out shall sample all results before changing destination words. Inout/ref, aliased output parents, selected output actuals, timing, captured globals and nested task calls shall be rejected. Combined outputs shall be bounded to 128 bits.
+<<<
+COMMENT: Qualified by batch combinational-subroutines-200, 831 executed full-regression passes and coverage gate 20261025-042139-8795316: cases 081..120 and negative cases 181..200. Blocking-isolation rules continue to apply to calls in sequential processes. General tasks remain part of VS-RTL-PROC-001.
+RELATIONS:
+- TYPE: File
+  VALUE: native/uhdm/rtl_subroutines.h
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlCombinational200Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-CLOCKLESS-001
+STATUS: Active
+TITLE: Combinational-only structural models
+STATEMENT: >>>
+The frontend and both generated interfaces shall support acyclic, fully assigned combinational-only modules without inventing a clock port. The IR shall represent the absent clock explicitly as null and require a canonical empty sequential body. Initial eval and subsequent input changes shall settle the graph; every actual input, including one named clk, shall retain its declared width and four-state value.
+<<<
+COMMENT: Qualified by functions-100, 959 executed full-regression passes and coverage gate 20261025-063443-6553218: RtlFunctions100Tests cases001..020, ConstantOnlyFirstEval and native clocklessInterfaceTests. Existing ownership, definite-assignment, feedback and resource bounds remain applicable.
+RELATIONS:
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlDesign.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlExternalSdk.cs
+- TYPE: File
+  VALUE: native/uhdm/rtl_flatten.h
+- TYPE: File
+  VALUE: native/rtl/vpi.cpp
+- TYPE: File
+  VALUE: tests/native/external_tests.cpp
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlFunctions100Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-FLOW-001
+STATUS: Active
+TITLE: Explicit pure-function returns and bounded loops
+STATEMENT: >>>
+Pure automatic functions shall support explicit return expressions with declared conversion and path termination. Supported repeat loops shall sample a known nonnegative count once, bounded to256. Supported for loops shall use a known local counter up to32bits, typed arithmetic and comparisons, a single initializer and increment, and a statically proven trip count up to256. Conditions and increments may read only the counter and immutable constants. The body, including every nested loop initializer and increment, shall not mutate the enclosing counter. Early returns shall skip later statements and enclosing loop increments. Shared node, expression, depth and expansion budgets shall reject unsupported or excessive control flow.
+<<<
+COMMENT: Qualified by functions-100, 959 executed full-regression passes and coverage gate 20261025-063443-6553218: RtlFunctions100Tests cases021..060 and091..100, TypedLoopControl, ExplicitReturnKeepsAssignedValue, BoundedParityReadsFormalBits and RtlNestedLoopSafetyTests. General while/do loops, break/continue and runtime-dependent trip counts remain outside this bounded contract.
+RELATIONS:
+- TYPE: File
+  VALUE: native/uhdm/rtl_subroutines.h
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlFunctions100Tests.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlNestedLoopSafetyTests.cs
+- TYPE: File
+  VALUE: tools/FunctionMutationProbe.cs
+
+[REQUIREMENT]
+UID: VS-RTL-PARAM-001
+STATUS: Active
+TITLE: Immutable parameter captures by elaborated declaration
+STATEMENT: >>>
+Pure automatic calls shall resolve known literal or unary-literal int and packed logic/bit parameter or localparam values by canonical typed declaration and visible elaborated instance identity. Exact source coordinates and original lexical scope binding may repair malformed elaborated references only when unambiguous, honoring variable/formal shadowing. Captures shall preserve declared width and signedness, local shadowing and distinct instance overrides. Caller spelling shall never substitute for declaration binding. Parameter selections and compound constant expressions shall be rejected rather than trusting lossy elaboration folding. Conflicting duplicate values, unknown or unmaterialized values, unsupported types and unresolved or ambiguous bindings shall be rejected.
+<<<
+COMMENT: Qualified by functions-100, 959 executed full-regression passes and coverage gate 20261025-063443-6553218: RtlFunctions100Tests cases061..080, SignedWideParameter and SubroutineLocalParameterCaptureResolvesOwnDeclaration. Mutable globals, hierarchical function calls and general constant-expression evaluation remain outside this contract.
+RELATIONS:
+- TYPE: File
+  VALUE: native/uhdm/rtl_subroutines.h
+- TYPE: File
+  VALUE: native/uhdm/rtl.cpp
+- TYPE: File
+  VALUE: native/uhdm/rtl_flatten.h
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlFunctions100Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-INIT-001
+STATUS: Active
+TITLE: Ordered startup
+STATEMENT: >>>
+The simulator shall execute bounded, untimed blocking initialization once before event evaluation, with constant declaration initializers preceding at most one procedural initial block. Input-dependent or combinational-destination startup, concurrent initial blocks and timed startup shall fail explicitly.
+<<<
+COMMENT: Qualified by full run 20261025-151434-5000821 (1024 executed passes), native and sanitizer suites, same-input HDL comparisons, properties/fuzzing and selected mutations. Current source/binary and retained-file checks passed. See docs/procedural-types-arrays.md for scopes, uncovered branches and the qualified LLVM mapping warning. Broad procedural, type and container requirements remain open.
+RELATIONS:
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlInitialization.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlProceduralEvolutionTests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-RUNTIME-LOOP-001
+STATUS: Active
+TITLE: Runtime-controlled procedural loops
+STATEMENT: >>>
+The simulator shall execute supported while, do, repeat and for loops using runtime conditions and snapshotted repeat counts under a shared 20000-step evaluation budget. Failure shall restore model storage and edge history. Pure-function general runtime loops and event/delay suspension remain outside this contract.
+<<<
+COMMENT: Qualified by full run 20261025-151434-5000821 (1024 executed passes), native and sanitizer suites, same-input HDL comparisons, properties/fuzzing and selected mutations. Current source/binary and retained-file checks passed. See docs/procedural-types-arrays.md for scopes, uncovered branches and the qualified LLVM mapping warning. Broad procedural, type and container requirements remain open.
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/runtime.h
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlProceduralEvolutionTests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-INTEGER-001
+STATUS: Active
+TITLE: Additional integral types
+STATEMENT: >>>
+The simulator shall preserve declared widths, signedness and two-state versus four-state storage for supported byte, shortint, int, longint, integer, time and integral enum declarations. Unsupported enum forms shall fail explicitly.
+<<<
+COMMENT: Qualified by full run 20261025-151434-5000821 (1024 executed passes), native and sanitizer suites, same-input HDL comparisons, properties/fuzzing and selected mutations. Current source/binary and retained-file checks passed. See docs/procedural-types-arrays.md for scopes, uncovered branches and the qualified LLVM mapping warning. Broad procedural, type and container requirements remain open.
+RELATIONS:
+- TYPE: File
+  VALUE: native/uhdm/rtl.cpp
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlTypeArrayEvolutionTests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-PACKED-001
+STATUS: Active
+TITLE: Bounded packed aggregates
+STATEMENT: >>>
+The simulator shall lower uniformly two-state or four-state packed structures and equal-width untagged unions up to 256 bits using typed UHDM member layout. Tagged, unpacked and mixed-state aggregate forms shall fail explicitly. Union acceptance requires corrected frontend tag provenance. Each packed-type query shall bound recursive entries and member-edge traversal to 20000 work steps, including shared aliases, and reset safely after rejection.
+<<<
+COMMENT: Qualified by full run 20261025-151434-5000821 (1024 executed passes), native and sanitizer suites, same-input HDL comparisons, properties/fuzzing and selected mutations. Current source/binary and retained-file checks passed. See docs/procedural-types-arrays.md for scopes, uncovered branches and the qualified LLVM mapping warning. Broad procedural, type and container requirements remain open.
+RELATIONS:
+- TYPE: File
+  VALUE: native/uhdm/rtl_types.h
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlTypeArrayEvolutionTests.cs
+- TYPE: File
+  VALUE: tests/native/uhdm_type_budget_tests.cpp
+
+[REQUIREMENT]
+UID: VS-RTL-WORD-256-001
+STATUS: Active
+TITLE: Four-limb RTL words
+STATEMENT: >>>
+The RTL runtime and external model interface shall support one through 256 bits, preserving four-state values and modular arithmetic. Word ABI version 2 shall prevent binding incompatible previously compiled hosts. The independent IR scheduler word type remains limited to 64 bits.
+<<<
+COMMENT: Qualified by full run 20261025-151434-5000821 (1024 executed passes), native and sanitizer suites, same-input HDL comparisons, properties/fuzzing and selected mutations. Current source/binary and retained-file checks passed. See docs/procedural-types-arrays.md for scopes, uncovered branches and the qualified LLVM mapping warning. Broad procedural, type and container requirements remain open.
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/runtime.h
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlWide256Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-ARRAY-SHAPE-001
+STATUS: Active
+TITLE: Fixed multidimensional arrays
+STATEMENT: >>>
+The simulator shall support rank one through four fixed arrays with nonnegative bounds and at most 256 elements, checking every coordinate before linearization. Address expressions shall satisfy the existing unsigned-index contract, with explicit casts for signed values. Unknown or invalid coordinates yield unknown reads and ignored writes. Dynamic arrays, associative arrays and queues require separate lifetime support.
+<<<
+COMMENT: Qualified by full run 20261025-151434-5000821 (1024 executed passes), native and sanitizer suites, same-input HDL comparisons, properties/fuzzing and selected mutations. Current source/binary and retained-file checks passed. See docs/procedural-types-arrays.md for scopes, uncovered branches and the qualified LLVM mapping warning. Broad procedural, type and container requirements remain open.
+RELATIONS:
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlArrays.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlTypeArrayEvolutionTests.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlArrayMutationRegressionTests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-CONTAINER-STORAGE-001
+STATUS: Active
+TITLE: Bounded native container storage primitives
+STATEMENT: >>>
+Internal native storage shall provide owned copyable dynamic arrays, double-ended queues and unsigned integral-key associative arrays with 1 through 256-bit elements and at most 256 cells. Allocation shall optionally preserve the existing prefix. Invalid reads shall return the element default and invalid writes shall be ignored. Two-state storage shall coerce X/Z to zero. Resource rejection shall preserve existing contents. HDL lowering, bounded-queue truncation and associative traversal remain outside this contract.
+<<<
+COMMENT: Focused native verification and limitations are recorded in docs/container-events.md. Broad array requirements remain Draft; this requirement does not establish HDL acceptance.
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/containers.h
+- TYPE: File
+  VALUE: tests/native/container_event_tests.cpp
+- TYPE: File
+  VALUE: tools/ContainerEventMutationProbe.cs
+
+[REQUIREMENT]
+UID: VS-RTL-EVENT-TRANSPORT-001
+STATUS: Active
+TITLE: Bounded native timed-event transport
+STATEMENT: >>>
+An internal timed-event queue shall order opaque process IDs by unsigned tick, delta, active/inactive/NBA region and insertion order. Zero-delay scheduling into an earlier region shall advance the delta. Future ticks shall start at delta zero. Time overflow, pending-capacity overflow and a lifetime execution budget shall be checked before modifying queue state. This primitive does not implement suspended HDL processes or the complete SystemVerilog scheduling algorithm.
+<<<
+COMMENT: Focused native verification and limitations are recorded in docs/container-events.md. General timed HDL scheduling remains open.
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/timed_events.h
+- TYPE: File
+  VALUE: tests/native/container_event_tests.cpp
+- TYPE: File
+  VALUE: tools/ContainerEventMutationProbe.cs
+
+[REQUIREMENT]
+UID: VS-RTL-DYNAMIC-ARRAY-001
+STATUS: Active
+TITLE: Bounded dynamic array allocation through HDL
+STATEMENT: >>>
+The simulator shall lower typed module-scope one-dimensional dynamic arrays into owning native storage and execute blocking new[count], self-preserving new[count](same_array), indexed reads/writes, zero-argument size and delete. Elements shall preserve supported word width, signedness and two/four-state defaults. Counts shall be sampled once and known, nonnegative and at most 256. Dynamic storage shall start empty, preserve the common prefix only for self-preserving allocation, initialize new cells and reject conflicting process ownership. SDK evaluation failure shall restore storage and edge history. Queue/associative methods, cross-array copies and general timed scheduling remain outside this bounded contract.
+<<<
+COMMENT: User-requested bounded slice:21 focused tests pass against original HDL/Icarus, independent traces, standalone and SDK models, including failure recovery after a truncating allocation. Selected regression, malformed-input properties, native semantic mutations, Stryker.NET and coverage evidence are documented in docs/dynamic-arrays.md. The Icarus two-state invalid-read limitation is recorded separately from native default-value checks.
+RELATIONS:
+- TYPE: File
+  VALUE: native/uhdm/rtl.cpp
+- TYPE: File
+  VALUE: native/uhdm/rtl_flatten.h
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlArrays.cs
+- TYPE: File
+  VALUE: native/rtl/runtime.h
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlDynamicArrayTests.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlArrayMutationRegressionTests.cs
+- TYPE: File
+  VALUE: examples/dynamic_array.sv
+
+[REQUIREMENT]
+UID: VS-RTL-QUEUE-001
+STATUS: Draft
+TITLE: Bounded HDL queue lifetimes
+STATEMENT: >>>
+The simulator shall lower module-scope one-dimensional integral queues into initially empty owning storage and support push_front, push_back, pop_front, pop_back, size, whole or indexed delete, and blocking indexed access. A write at the current size shall append. Empty pops and invalid reads shall return the declared element default. Unknown or invalid deletion indices and farther out-of-range writes shall leave storage unchanged. A 256-cell resource limit shall reject overflow before the failing operation changes storage. Pops shall be explicit ordered statements with discarded results or blocking whole-word destinations. Mutating queues shall be isolated from other processes and combinational readers. SDK evaluation failure shall restore queue contents, outputs and edge history. Bounded queue declarations, nested/aggregate queues, queue ports, nested side-effect expressions and general timed scheduling are outside this slice.
+<<<
+COMMENT: Implemented bounded slice under focused qualification only, as requested by the user. Broad regression acceptance has not been rerun; retain Draft. See docs/queues.md and the current handoff for actual scoped verification evidence.
+RELATIONS:
+- TYPE: File
+  VALUE: native/uhdm/rtl.cpp
+- TYPE: File
+  VALUE: native/uhdm/rtl_flatten.h
+- TYPE: File
+  VALUE: native/rtl/runtime.h
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlArrays.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlQueues.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlQueueTests.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/VerilatorQueueConformanceTests.cs
+- TYPE: File
+  VALUE: tests/native/rtl_queue_tests.cpp
+- TYPE: File
+  VALUE: examples/queue_demo.sv
+
+[REQUIREMENT]
+UID: VS-VERIFY-NATIVE-FUZZ-001
+STATUS: Active
+TITLE: Reproducible bounded native fuzz campaigns
+STATEMENT: >>>
+The optional native fuzz controller shall compile frozen source snapshots with four isolated LLVM libFuzzer domains, bounded execution time, sanitizer checking, independent reference checks and retained corpora, crash inputs, seeds, commands and source/binary fingerprints. Successful corpora shall support separate line/branch coverage replay. Scheduled launch, completed execution and passing results shall be reported distinctly.
+<<<
+COMMENT: Short campaign evidence and scope limitations are documented in docs/runtime-fuzz.md. Scheduling an overnight run is not completed execution evidence. The controller's NativeAOT instructions and error-path coverage remain unmeasured.
+RELATIONS:
+- TYPE: File
+  VALUE: tools/RuntimeFuzzCampaign.cs
+- TYPE: File
+  VALUE: tools/fuzz/runtime_fuzz.cpp
+- TYPE: File
+  VALUE: tools/fuzz/CMakeLists.txt
+
+[REQUIREMENT]
+UID: VS-VERIFY-REMOTE-001
+STATUS: Draft
+TITLE: Standalone Windows test campaigns and resumable results publication
+STATEMENT: >>>
+A standalone PowerShell workflow shall check directories and tools, reuse compatible installed dependencies, obtain a frozen Git source revision, run bounded native and managed mutation campaigns in WSL with isolated outputs, retain actual results and provenance, and prepare a small results commit on a new branch. Commit or authentication failure shall preserve results and local commits, pause for user action, and permit publication-only resume without rerunning tests. Unknown work shall not be discarded or pushed. Successful publication shall verify the remote SHA.
+<<<
+COMMENT: Implemented with local PowerShell/Git recovery tests and Linux worker smoke verification. Clean-machine installation, a live expired GitHub credential and12-hour completion remain unmeasured; broad acceptance remains Draft. See docs/remote-windows-campaign.md.
+RELATIONS:
+- TYPE: File
+  VALUE: tools/remote/Start-VeloSimCampaign.ps1
+- TYPE: File
+  VALUE: tools/remote/Remote.Common.ps1
+- TYPE: File
+  VALUE: tools/remote/Run-LinuxCampaign.ps1
+- TYPE: File
+  VALUE: tools/remote/Publish-RemoteResults.ps1
+- TYPE: File
+  VALUE: tests/remote/RemoteCampaign.Tests.ps1
+
+[REQUIREMENT]
+UID: VS-RTL-ASSOCIATIVE-001
+STATUS: Draft
+TITLE: Bounded integral associative arrays
+STATEMENT: >>>
+The simulator shall lower module-scope associative arrays with integral keys and packed elements of 1 through 256 bits into owning ordered native storage. At most 256 populated entries shall be supported, while updates to existing entries remain permitted at capacity. Missing reads shall return the element default without inserting cells. Unknown keys shall not create or delete entries. The simulator shall support num, exists, keyed/all deletion and first/last/next/prev traversal in numeric key order, preserving the index on failed traversal. SDK evaluation failure shall restore associative state.
+<<<
+COMMENT: Inferred bounded acceptance contract for the user-requested associative-array work. Implementation and qualification remain in progress; no verified closure. String/wildcard keys, nested associative arrays and aggregate elements remain outside this slice. docs/associative-arrays.md records current evidence and observed Verilator 5.020 limitations. General array support remains Draft under VS-RTL-ARRAY-001.
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/runtime.h
+- TYPE: File
+  VALUE: native/uhdm/rtl.cpp
+- TYPE: File
+  VALUE: native/uhdm/rtl_flatten.h
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlAssociative.cs
+- TYPE: File
+  VALUE: tests/native/rtl_associative_tests.cpp
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlAssociativeTests.cs
+- TYPE: File
+  VALUE: docs/associative-arrays.md
+
+[REQUIREMENT]
+UID: VS-TRACE-COMPRESSED-001
+STATUS: Draft
+TITLE: Losslessly compressed digital waveform output
+STATEMENT: >>>
+The simulator shall provide losslessly compressed digital waveform output in a documented format readable by an independent waveform reader. The trace shall preserve the declared widths, hierarchical signal identities, supported four-state values and simulation timestamps/time precision for the selected traced signals. Trace selection and output failures shall be reported explicitly; an uncompressed text comparison trace alone shall not satisfy this requirement.
+<<<
+COMMENT: >>>
+User explicitly requested compressed waveform output. Verified lossless compressed slice is active under VS-RTL-VCD-001 across all three backends: zero-dependency RFC 1952 .vcd.gz (RFC 1951 LZ77 fixed-Huffman DEFLATE in native/rtl/gzip_stream.h for C++ and pure safe Rust in src/VeloSim.Core/RtlRustEmitter.cs, plus System.IO.Compression.GZipStream for C#) with fail-closed hierarchical signal selection and independent GZipStream decompression checks in RtlVerilatorGapsWave3Tests and RtlVerilatorGapsWave4Tests. Tracked by WP-17, https://github.com/jeffadickson/VeloSim/issues/18. Optional binary FST (GTKWave libfst, LIB-11) and clean-machine Windows qualification remain open before closing this broad Draft requirement.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: docs/compressed-waveforms.md
+- TYPE: File
+  VALUE: docs/library-opportunities.md
+- TYPE: File
+  VALUE: docs/verilator-work-packages.json
+- TYPE: File
+  VALUE: native/rtl/gzip_stream.h
+- TYPE: File
+  VALUE: native/rtl/vcd_trace.h
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlRustEmitter.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave3Tests.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave4Tests.cs
+
+[REQUIREMENT]
+UID: VS-VERIFY-SIMD-001
+STATUS: Draft
+TITLE: Differential qualification of an experimental SVInt SIMD path
+STATEMENT: >>>
+An opt-in SVInt adapter shall provide a CPU/OS-gated 128-bit SIMD path and a portable scalar fallback for equal-width, equally signed bitwise operands. Both paths shall preserve four-state results, declared width and signedness, partial-word masks and bounded plane access. Qualification shall compare against unchanged pinned SVInt, independent per-bit truth tables and the current VeloSim runtime within its supported width. Performance evidence shall include complete adapter costs and shall not imply production adoption or a speedup without measured comparable results.
+<<<
+COMMENT: User-requested AVX128 prototype and comparison. The current adapter remains experimental; no production arithmetic replacement or Windows qualification is claimed.
+RELATIONS:
+- TYPE: File
+  VALUE: native/numeric/svint_simd.h
+- TYPE: File
+  VALUE: tests/native/svint_simd_tests.cpp
+- TYPE: File
+  VALUE: tests/native/svint_simd_fuzz.cpp
+- TYPE: File
+  VALUE: cmake/SVIntQualification.cmake
+- TYPE: File
+  VALUE: docs/svint-simd-review.md
+
+[REQUIREMENT]
+UID: VS-RTL-SCHEDULER-001
+STATUS: Draft
+TITLE: Executing bounded active inactive and NBA kernel
+STATEMENT: >>>
+The explicit-time kernel shall execute active work, zero-delay inactive work and sampled NBA batches to quiescence, including reactivation from changed values. Positive delays shall preserve future work and checked time arithmetic. Public advances shall preserve signal, fixed-memory, process and event state on execution, capacity, address or budget failures. Future host input deposits shall not affect earlier scheduled events. Pending-event queries shall describe runnable and queued work. Unsupported regions and storage semantics shall remain explicit limitations.
+<<<
+COMMENT: Bounded implementation acceptance for WP-02, distinct from opaque event-ID transport. Broad timing requirements and full IEEE region conformance are not closed by this slice.
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/hdl_scheduler.h
+- TYPE: File
+  VALUE: tests/native/hdl_scheduler_tests.cpp
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlTimed.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlTimedTests.cs
+- TYPE: File
+  VALUE: docs/timed-execution.md
+
+[REQUIREMENT]
+UID: VS-RTL-SUSPEND-001
+STATUS: Draft
+TITLE: Resumable timed SDK processes
+STATEMENT: >>>
+Supported timed UHDM statements shall lower to explicit typed IR and resumable generated process PCs. Integer procedural and intra-assignment delays, signal waits and events, blocking named-event occurrences and supported fork join families shall preserve their suspension and lifetime behavior. Blocking and NBA intra-assignment delays shall sample values and addresses before suspension/commit. Join-none children shall begin only after parent suspension or termination; wait-fork shall wait for direct children and disable-fork shall terminate descendants without removing already sampled NBA updates. Timed SDK queries shall enforce the owning-thread contract. Unsupported timed forms shall be rejected explicitly.
+<<<
+COMMENT: Inferred bounded acceptance for the user-requested WP-03 work. Timed calls, broader local lifetimes, general named scopes and runtime/fractional delays remain separate open acceptance items.
+RELATIONS:
+- TYPE: File
+  VALUE: native/uhdm/rtl.cpp
+- TYPE: File
+  VALUE: native/uhdm/rtl_flatten.h
+- TYPE: File
+  VALUE: native/rtl/hdl_scheduler.h
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlTimed.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlTimedTests.cs
+- TYPE: File
+  VALUE: examples/timed_counter.sv
+- TYPE: File
+  VALUE: examples/timed_main.cpp
+
+[REQUIREMENT]
+UID: VS-RTL-TIME-METADATA-001
+STATUS: Draft
+TITLE: Preserve elaborated time scale provenance
+STATEMENT: >>>
+The qualified frontend overlay shall preserve parsed module time-unit and precision metadata with explicit provenance on serialized UHDM instances. Timed lowering shall reject absent provenance, unsupported scales and checked conversion overflow rather than substituting unknown metadata with zero. Host-tick precision and supported integer conversion behavior shall be documented in the emitted IR/SDK contract. Overlay source revision, input hashes and compatible compiler/SDK requirements shall be retained.
+<<<
+COMMENT: Inferred acceptance for the discovered pinned Surelog serialization gap. The overlay is qualified only with the matching GNU compiler and SDK; other combinations require separate compatibility evidence.
+RELATIONS:
+- TYPE: File
+  VALUE: tools/surelog-tagfix/CMakeLists.txt
+- TYPE: File
+  VALUE: tools/surelog-tagfix/time_scales.inc
+- TYPE: File
+  VALUE: native/uhdm/rtl_flatten.h
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlTimedTests.cs
+- TYPE: File
+  VALUE: docs/timed-execution.md
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlExternalSdk.cs
+- TYPE: File
+  VALUE: native/rtl/external_model.h
+
+[REQUIREMENT]
+UID: VS-RTL-AUDIT-001
+STATUS: Draft
+TITLE: Generated UHDM executable discovery and explicit rejection
+STATEMENT: >>>
+The structural exporter shall use the pinned UHDM generated listener to inspect the selected elaborated design before generating RTL. Known unsupported assertion, final-process, clocking, program, interface and primitive families shall fail explicitly with source coordinates. Shared nodes shall not be expanded repeatedly, and traversal node/depth budgets shall bound discovery. Inactive generate items absent from the executable design shall not cause false rejection. Existing typed/scoped semantic validation shall remain in force.
+<<<
+COMMENT: Inferred bounded acceptance contract for the user-requested UHDM library integration, LIB-01 and WP-20. Implementation and qualification are in progress; this is not assertion execution or verified completeness for every future UHDM schema. Evidence and limitations: docs/library-implementation.md.
+RELATIONS:
+- TYPE: File
+  VALUE: native/uhdm/rtl_audit.h
+- TYPE: File
+  VALUE: native/uhdm/rtl.cpp
+- TYPE: File
+  VALUE: tests/native/uhdm_audit_tests.cpp
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlAuditTests.cs
+- TYPE: File
+  VALUE: docs/library-implementation.md
+
+[REQUIREMENT]
+UID: VS-RUNTIME-ELEMENT-001
+STATUS: Draft
+TITLE: Shared container element policy and standard storage
+STATEMENT: >>>
+Generated HDL container adapters and internal owning containers shall share declared element conversion/default behavior and the bounded capacity policy while retaining their stated indexing/lifetime contracts. Storage shall use standard-library vector, deque and ordered-map facilities. Conversion shall not require a temporary allocated one-element array. Consolidation shall preserve four-state defaults, two-state coercion, ordering, overflow atomicity and snapshot rollback.
+<<<
+COMMENT: Inferred refactoring acceptance for LIB-04/WP-09; broad container language support remains separate. Native and HDL qualification is in progress.
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/runtime.h
+- TYPE: File
+  VALUE: native/rtl/containers.h
+- TYPE: File
+  VALUE: tests/native/container_event_tests.cpp
+- TYPE: File
+  VALUE: tests/native/rtl_queue_tests.cpp
+- TYPE: File
+  VALUE: tests/native/rtl_associative_tests.cpp
+- TYPE: File
+  VALUE: docs/library-implementation.md
+
+[REQUIREMENT]
+UID: VS-VERIFY-SVINT-001
+STATUS: Draft
+TITLE: Independent optional SVInt numeric qualification
+STATEMENT: >>>
+An opt-in native qualification target shall compare a pinned slang SVInt implementation and the current bounded runtime with independent .NET BigInteger and explicit four-state truth-table expectations. Corpus source, seed, library/tool versions, width scopes and measured benchmark limits shall be retained. The reference generator shall build incrementally as a NativeAOT C# tool. Qualification shall not silently change the production word ABI, widen supported runtime values or add slang to ordinary exported SDK dependencies.
+<<<
+COMMENT: Inferred acceptance for the requested LIB-02 prototype and adoption decision. The current narrow benchmark supports retaining production arithmetic; final source/evidence validation is pending. Finite cases and core timings do not establish full HDL conformance or model performance.
+RELATIONS:
+- TYPE: File
+  VALUE: cmake/SVIntQualification.cmake
+- TYPE: File
+  VALUE: tools/GenerateNumericCorpus.cs
+- TYPE: File
+  VALUE: tests/native/svint_qualification.cpp
+- TYPE: File
+  VALUE: docs/library-implementation.md
+
+[REQUIREMENT]
+UID: VS-TOOLS-CLI-001
+STATUS: Draft
+TITLE: Library-based CLI parsing and AOT-safe JSON contracts
+STATEMENT: >>>
+Tool workflows shall use pinned System.CommandLine option parsing while preserving their documented numeric, positional-source, duplicate-option, error and cancellation contracts. Response-file expansion and POSIX bundling shall be disabled. CLI errors and external SDK manifests shall use closed source-generated System.Text.Json contracts that preserve existing schemas, field meanings and word ABI metadata. Generated help and native-AOT execution shall be verified without reflection-based serialization discovery.
+<<<
+COMMENT: Inferred acceptance for the user-requested C# tooling improvements, LIB-06/LIB-08. Workflow validation remains domain code. Focused checks pass; broader coverage/mutation/AOT/platform verification is in progress.
+RELATIONS:
+- TYPE: File
+  VALUE: src/VeloSim.Core/CliOptions.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/JsonContracts.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/ToolCli.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlExternalSdk.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/CliLibraryTests.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/ExternalInterfaceTests.cs
+- TYPE: File
+  VALUE: docs/library-implementation.md
+
+[REQUIREMENT]
+UID: VS-RANDOM-CONSTRAINT-001
+STATUS: Draft
+TITLE: SystemVerilog constrained randomization
+STATEMENT: >>>
+VeloSim shall support SystemVerilog constrained randomization through explicitly documented language subsets. Successful randomization shall satisfy all active supported constraints using declared width and signedness semantics. The supported rand/randc, inline constraints, enablement, ordering and distribution behavior, seed/state replay scope and failure update behavior shall be specified and verified. Unsupported constructs shall be diagnosed without silently dropping constraints. Unsatisfiable constraints, solver unknown/timeouts and infrastructure failures shall be distinguished and shall not be reported as successful randomization.
+<<<
+COMMENT: User-requested feature; detailed acceptance is inferred/Draft. WP-16 owns staged implementation and qualification. Z3 (LIB-13) is informational, not a mandated dependency. No constraint execution or UVM compatibility is claimed.
+RELATIONS:
+- TYPE: File
+  VALUE: docs/constrained-randomization.md
+- TYPE: File
+  VALUE: docs/library-opportunities.md
+- TYPE: File
+  VALUE: docs/verilator-work-packages.json
+
+[REQUIREMENT]
+UID: VS-RTL-RUNTIME-DELAY-001
+STATUS: Draft
+TITLE: Sampled runtime integer delays
+STATEMENT: >>>
+Explicit-time execution shall sample typed integer delay expressions once at suspension, preserve declared signedness, and convert module time units to host ticks with checked integer arithmetic. Unknown, negative and overflowing delays shall be rejected without changing committed model state or pending events. Positive host time advances shall request evaluation through the base model interface without changing the word ABI. Zero advances shall not create a new evaluation request.
+<<<
+COMMENT: Inferred bounded acceptance under WP-02/WP-03. Fractional and suffixed delays remain separate. Qualification is in progress; no broad timing requirement closure.
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/hdl_scheduler.h
+- TYPE: File
+  VALUE: native/rtl/vpi.cpp
+- TYPE: File
+  VALUE: native/uhdm/rtl.cpp
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlTimed.cs
+- TYPE: File
+  VALUE: tests/native/hdl_scheduler_tests.cpp
+- TYPE: File
+  VALUE: tests/native/external_tests.cpp
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlTimedTests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-SOURCE-001
+STATUS: Draft
+TITLE: Typed timed-statement source attribution
+STATEMENT: >>>
+Timed statement IR shall retain available typed frontend file, line and column coordinates. Validated source annotations shall be diagnostic data only and shall not authorize filesystem access. Process-execution failures shall include an available last-source prefix while preserving transactional simulation state. Missing upstream coordinates shall be omitted rather than invented. Diagnostic behavior shall be verified together with failure rollback and recovery.
+<<<
+COMMENT: Inferred bounded acceptance for WP-03/WP-04. This does not qualify general debug databases, source stepping or an exact call stack. Current-source verification is in progress.
+RELATIONS:
+- TYPE: File
+  VALUE: native/uhdm/rtl.cpp
+- TYPE: File
+  VALUE: native/rtl/hdl_scheduler.h
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlTimed.cs
+- TYPE: File
+  VALUE: tests/native/hdl_scheduler_tests.cpp
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlTimedTests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-IMPLICIT-EVENT-001
+STATUS: Draft
+TITLE: Wait-first implicit process sensitivity
+STATEMENT: >>>
+The explicit-time slice shall infer always @* sensitivities from read operands and destination-address expressions, preserving reads of variables also assigned. It shall wait before the first execution, rearm after the body, and never execute an empty sensitivity. Inputs deposited before process startup shall not create a remembered event. always_comb shall retain its separate startup execution behavior.
+<<<
+COMMENT: Inferred WP-04 slice. General implicit event expressions and all subroutine side effects are not qualified by this requirement.
+RELATIONS:
+- TYPE: File
+  VALUE: native/uhdm/rtl_flatten.h
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlTimed.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlTimedTests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-RACE-DIAGNOSTICS-001
+STATUS: Draft
+TITLE: Conservative timed process hazard diagnostics
+STATEMENT: >>>
+Timed IR analysis shall report potential multiple-process writes and blocking-write/read interactions, including fork children. Diagnostics shall state that timing and path exclusion are not proven. SDK export shall retain the diagnostics with hashed input evidence. Analysis shall be bounded and explicitly report truncation. Absence of warnings shall not be presented as race freedom.
+<<<
+COMMENT: Inferred WP-04 diagnostic slice. This is not dynamic race detection or formal race proof.
+RELATIONS:
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlTimed.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlExternalSdk.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlTimedTests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-AUTO-LOCAL-001
+STATUS: Draft
+TITLE: Automatic subroutine local initialization
+STATEMENT: >>>
+Supported automatic functions and tasks shall evaluate whole-word local declaration initializers on each invocation after binding value inputs, in declaration order, with declared width and state conversions. References to unsupported or unassigned locals shall fail closed.
+<<<
+COMMENT: Inferred WP-05 vertical slice. Static lifetime, reference arguments, recursion and suspended task bodies remain separate.
+RELATIONS:
+- TYPE: File
+  VALUE: native/uhdm/rtl_subroutines.h
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlTaskValueResultTests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-TASK-RETURN-001
+STATUS: Draft
+TITLE: Automatic task early return
+STATEMENT: >>>
+A supported zero-time automatic task return shall skip the remaining statement continuation while preserving assigned value-result outputs. Outputs shall be assigned on every returning path. A task return with a value shall be rejected.
+<<<
+COMMENT: Inferred WP-05 slice; suspended tasks and ref semantics remain separate.
+RELATIONS:
+- TYPE: File
+  VALUE: native/uhdm/rtl_subroutines.h
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlTaskValueResultTests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-INPUT-DEFAULT-001
+STATUS: Draft
+TITLE: Automatic input default arguments and slot preservation
+STATEMENT: >>>
+Supported automatic functions and zero-time tasks shall preserve positional and named argument slots, including leading and interior omissions. An omitted input shall require an explicit default and evaluate it only when used in its declaration scope. Missing required inputs, duplicate or unknown names and omitted output targets shall fail closed. Constant-function calls used in elaborated widths shall apply supported constant input defaults before folding. Unsupported constant-default expressions shall be rejected instead of becoming zero. Import shall require matching frontend provenance even when constant calls have folded away.
+<<<
+COMMENT: Inferred WP-05 slice. Only input defaults are included; output/inout/ref defaults, static storage, recursion and suspended task bodies remain open. Focused qualification is recorded in verification/wp05-arguments-20261028.json; historical checkpoint coverage does not qualify this slice. Broader WP-05 acceptance remains open.
+RELATIONS:
+- TYPE: File
+  VALUE: native/uhdm/rtl_subroutines.h
+- TYPE: File
+  VALUE: native/uhdm/rtl_flatten.h
+- TYPE: File
+  VALUE: tools/surelog-tagfix/call_arguments.inc
+- TYPE: File
+  VALUE: tools/surelog-tagfix/constant_arguments.inc
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlTaskValueResultTests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-NARROW64-001
+STATUS: Active
+TITLE: Narrow 64-bit four-state codegen fast-path and inline evaluation
+STATEMENT: >>>
+Non-timed event-driven designs whose signals and fixed one-dimensional memories fit within 64 bits shall emit register-resident 32-byte four-state operations (vsrtl::w64) and a non-virtual inline eval() fast-path while preserving full IEEE 1800 four-state semantics and ABI v2 Model/VPI compatibility. Wider designs and container/timed designs shall remain on the 256-bit vsrtl::W path.
+<<<
+COMMENT: >>>
+Implementation: native/rtl/runtime.h (namespace vsrtl::w64, MemLog64), native/rtl/external_model.h, src/VeloSim.Core/RtlNarrow64.cs, src/VeloSim.Core/RtlDesign.cs. Merged in PR #41. Verification: native rtl_runtime exhaustive 4-state parity tests and full VeloSim.Tests + head-to-head DspFir and surelog_fifo checksum parity against Verilator 5.055.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/runtime.h
+- TYPE: File
+  VALUE: native/rtl/external_model.h
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlNarrow64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlDesign.cs
+- TYPE: File
+  VALUE: tests/native/rtl_runtime_tests.cpp
+
+[REQUIREMENT]
+UID: VS-RTL-TWOSTATE-001
+STATUS: Active
+TITLE: Opt-in two-state compilation mode
+STATEMENT: >>>
+Four-state simulation shall remain the default. When explicitly requested via RtlStateMode.TwoState or rtl-export --two-state, eligible non-timed <=64-bit event-driven and combinational designs shall emit native 64-bit two-state operations (vsrtl::w2) with flat fixed-memory storage, zero-initialized two-state Model metadata and two-state manifest attribution. Ineligible designs (wider than 64 bits, timed, or dynamic/queue/associative/multidimensional arrays) shall fail closed with IrValidationException.
+<<<
+COMMENT: >>>
+Implementation: native/rtl/runtime.h (namespace vsrtl::w2, MemLog2), src/VeloSim.Core/RtlTwoState64.cs, src/VeloSim.Core/RtlExternalSdk.cs, src/VeloSim.Core/CliOptions.cs, src/VeloSim.Core/ToolCli.cs. Merged in PR #42. Verification: native rtl_runtime w2 parity tests, RtlTwoStateTests, and bit-for-bit DspFir/surelog_fifo parity against Verilator 5.055.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/runtime.h
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlTwoState64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlExternalSdk.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/ToolCli.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlTwoStateTests.cs
+- TYPE: File
+  VALUE: tests/native/rtl_runtime_tests.cpp
+
+[REQUIREMENT]
+UID: VS-RTL-TARGETS-001
+STATUS: Active
+TITLE: Native C# and safe Rust codegen targets
+STATEMENT: >>>
+rtl-export shall support --target cpp|csharp|rust (default cpp). C# and Rust targets shall emit zero-dependency .NET 11 and #![forbid(unsafe_code)] Rust 2021 SDKs implementing both 4-state (W64) and opt-in 2-state (W2) register-resident engines, complete with project manifests and SHA-256 input fingerprints, and shall fail closed on unsupported >64-bit, timed, initialization or container designs.
+<<<
+COMMENT: >>>
+Implementation: src/VeloSim.Core/RtlCSharpEmitter.cs, src/VeloSim.Core/RtlRustEmitter.cs, src/VeloSim.Core/RtlExternalSdk.cs, src/VeloSim.Core/CliOptions.cs, src/VeloSim.Core/ToolCli.cs. Merged in PR #43. Verification: RtlMultiTargetTests (live dotnet run and cargo test --release for both 4-state and 2-state modes) and DspFir cross-target checksum parity.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCSharpEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlRustEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlExternalSdk.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlMultiTargetTests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-VCD-001
+STATUS: Active
+TITLE: IEEE 1364 hierarchical four-state VCD and RFC 1952 .vcd.gz waveform tracing
+STATEMENT: >>>
+External C++, C# and safe Rust models shall support hierarchical four-state IEEE 1364 VCD waveform tracing via openVcd/OpenVcd/open_vcd, dumpVcd/DumpVcd/dump_vcd and closeVcd/CloseVcd/close_vcd (automatically closed on final()/Final()/drop). All three backends (C++, C# and safe Rust) shall additionally support lossless RFC 1952 .vcd.gz output via openVcdGz/OpenVcdGz/open_vcd_gz (backed by zero-dependency LZ77 fixed-Huffman DEFLATE in C++ and safe Rust and GZipStream in C#) and fail-closed hierarchical signal selection (filter_prefixes/filterPrefixes/open_vcd_filtered/open_vcd_gz_filtered). Traces shall build nested $scope trees from dotted signal paths, support 1..256-bit (and opt-in 512-bit in C++ under VSRTL_MAX_WORD_BITS=512) 0/1/x/z values with IEEE compact vector trimming, and suppress redundant unchanged timestamps via delta compression with zero overhead when tracing is disabled.
+<<<
+COMMENT: >>>
+WP-17 (G52) vertical slice across C++, C# and safe Rust backends. Standard VCD and zero-dependency RFC 1952 .vcd.gz with fail-closed hierarchical trace selection are implemented and verified across all three targets; optional binary FST streaming and clean-machine Windows verification remain tracked under Draft VS-TRACE-COMPRESSED-001.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/gzip_stream.h
+- TYPE: File
+  VALUE: native/rtl/vcd_trace.h
+- TYPE: File
+  VALUE: native/rtl/external_model.h
+- TYPE: File
+  VALUE: native/rtl/vpi.cpp
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCSharpEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlRustEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlExternalSdk.cs
+- TYPE: File
+  VALUE: tests/native/rtl_runtime_tests.cpp
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave1Tests.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave2Tests.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave3Tests.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave4Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-CHECKPOINT-001
+STATUS: Active
+TITLE: Versioned persistent binary model checkpoints
+STATEMENT: >>>
+External C++, C# and safe Rust models shall support persistent saveCheckpoint/SaveCheckpoint/save_checkpoint and restoreCheckpoint/RestoreCheckpoint/restore_checkpoint across 256-bit (and opt-in 512-bit) C++ W, narrow W64, two-state W2, C# and safe Rust models (including flat memory arrays and edge history). Checkpoints shall record a format magic, version, model/signal/memory/word-width schema hash and FNV-1a payload checksum, and restore into temporary buffers before committing so corrupted, truncated or mismatched files fail closed without mutating live state.
+<<<
+COMMENT: >>>
+WP-17 (G53) vertical slice across C++, C# and safe Rust targets. Timed-scheduler suspended frame persistence remains a separate follow-up slice.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/checkpoint.h
+- TYPE: File
+  VALUE: native/rtl/external_model.h
+- TYPE: File
+  VALUE: native/rtl/vpi.cpp
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlNarrow64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlTwoState64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCSharpEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlRustEmitter.cs
+- TYPE: File
+  VALUE: tests/native/rtl_runtime_tests.cpp
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave1Tests.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave2Tests.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave3Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-SYSTASK-001
+STATUS: Active
+TITLE: Memory-file loading, formatted display, finish and fatal tasks
+STATEMENT: >>>
+The runtime and IR emitters shall support IEEE 1364 $readmemh/$readmemb memory initialization (loadMemoryHex/loadMemoryBin with @hex_addr directives, // and /* */ comments, '_' separators and four-state x/z values), formatted display statements (%d, %u, %x/%h, %b, %0-trimmed forms and %% routed through an overridable sink), finish statements setting gotFinish(), and fatal statements setting gotFinish() and exitCode() while rolling back mutated state atomically across C++, C# and safe Rust models. The UHDM frontend shall lower $finish, $fatal, $display and $write system task calls where supported by the active UHDM library headers.
+<<<
+COMMENT: >>>
+WP-10 (G35/G36) vertical slice across C++ (W, W64, W2), C# and Rust emitters plus guarded UHDM lowering in native/uhdm/rtl.cpp. General file I/O ($fopen/$fscanf), strings, real values and $readmemh UHDM lowering remain open under WP-10.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/runtime.h
+- TYPE: File
+  VALUE: native/rtl/external_model.h
+- TYPE: File
+  VALUE: native/rtl/vpi.cpp
+- TYPE: File
+  VALUE: native/uhdm/rtl.cpp
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlDesign.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlNarrow64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlTwoState64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCSharpEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlRustEmitter.cs
+- TYPE: File
+  VALUE: tests/native/rtl_runtime_tests.cpp
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave1Tests.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave4Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-ASSERT-001
+STATUS: Active
+TITLE: Immediate runtime assertions with transactional rollback
+STATEMENT: >>>
+The IR and emitters shall support immediate runtime assert statements with optional diagnostic messages across C++, C# and Rust backends. A failing condition (0, X or Z) shall raise an explicit error and roll back uncommitted sequential state transactionally. Unsupported concurrent SVA properties shall continue to fail closed during UHDM auditing via RtlExecutableAudit.
+<<<
+COMMENT: >>>
+WP-14 / WP-20 (G47/G59) vertical slice. Concurrent SVA sequences/properties and sampled-value functions remain open under WP-14.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: native/uhdm/rtl_audit.h
+- TYPE: File
+  VALUE: native/rtl/runtime.h
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlDesign.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlNarrow64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlTwoState64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCSharpEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlRustEmitter.cs
+- TYPE: File
+  VALUE: tests/native/rtl_runtime_tests.cpp
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave1Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-SCALE-001
+STATUS: Active
+TITLE: Opt-in large-design resource profile
+STATEMENT: >>>
+RtlDesign.Parse and UHDM lowering shall retain strict Bounded defaults (4 MiB IR, 256-bit words, 256 signals, 16 memories, 256 depth, 20,000 AST nodes) while supporting an opt-in Large profile (RtlDesignLimits.Large / rtl-export --large-design / VELOSIM_LARGE_DESIGN=1: 64 MiB IR, 512-bit words, 65,536 signals, 1,024 memories, 1,048,576-word memory depth, 1,000,000 AST nodes, 2,000,000 audit nodes) paired with a 65,536-signal native Model ceiling.
+<<<
+COMMENT: >>>
+WP-18 (G55) vertical slice enabling CPU/SoC-scale memories, signal counts and UHDM lowering budgets without relaxing default bounded regression gates. Hierarchical compilation and multi-threaded model partitioning remain open under WP-18.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/vpi.cpp
+- TYPE: File
+  VALUE: native/uhdm/rtl.cpp
+- TYPE: File
+  VALUE: native/uhdm/rtl_flatten.h
+- TYPE: File
+  VALUE: native/uhdm/rtl_audit.h
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlDesign.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCombinational.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlExternalSdk.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/CliOptions.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/ToolCli.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave1Tests.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave2Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-WIDE512-001
+STATUS: Active
+TITLE: Opt-in 512-bit packed RTL words
+STATEMENT: >>>
+Default RTL words shall remain bounded to 1..256 bits (VSRTL_MAX_WORD_BITS=256). Under the opt-in Large profile (RtlDesignLimits.Large / --large-design / VELOSIM_LARGE_DESIGN=1), packed words up to 512 bits shall be accepted, emitted with lit512 constants, and compiled with VSRTL_MAX_WORD_BITS=512 across the C++ runtime, VPI vector interface, VCD tracing and binary checkpoints (with word-width hashed into the checkpoint schema).
+<<<
+COMMENT: >>>
+WP-07 (G21) vertical slice enabling 512-bit packed buses and fault-injection masks (such as RISCue fi_mask) without regressing default 256-bit footprint or ABI v2 compatibility. Arbitrary >512-bit packed words remain open under WP-07.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/runtime.h
+- TYPE: File
+  VALUE: native/rtl/checkpoint.h
+- TYPE: File
+  VALUE: native/rtl/external_model.h
+- TYPE: File
+  VALUE: native/rtl/vpi.cpp
+- TYPE: File
+  VALUE: native/uhdm/rtl.cpp
+- TYPE: File
+  VALUE: native/uhdm/rtl_constants.h
+- TYPE: File
+  VALUE: native/uhdm/rtl_types.h
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlDesign.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlConversion.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlExternalSdk.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave2Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-WILDCARD-001
+STATUS: Active
+TITLE: Multi-label case, casez/casex, wildcard equality and inside operators
+STATEMENT: >>>
+The IR, UHDM lowering and C++, C# and safe Rust emitters shall support multi-label case items (matches arrays), IEEE 1800 casez and casex matching semantics (Z/? wildcards in casez, X/Z/? wildcards in casex), wildcard equality operators (wildeq ==? and wildneq !=? with right-hand X/Z don't-care bits and left-hand X/Z uncertainty propagation), and SystemVerilog inside set/range membership expressions (supporting value items with wildcard matching and inclusive [lo:hi] ranges).
+<<<
+COMMENT: >>>
+WP-07 (G23) vertical slice across all compiled RTL targets and guarded UHDM lowering. General streaming and assignment-pattern expressions remain open under WP-07.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/runtime.h
+- TYPE: File
+  VALUE: native/uhdm/rtl.cpp
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlDesign.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCombinational.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlNarrow64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlTwoState64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCSharpEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlRustEmitter.cs
+- TYPE: File
+  VALUE: tests/native/rtl_runtime_tests.cpp
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave2Tests.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave4Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-COVERAGE-001
+STATUS: Active
+TITLE: Opt-in DUT branch, case, toggle coverage and multi-run coverage merge
+STATEMENT: >>>
+When explicitly enabled via rtl-export --coverage (enableCoverage), emitted C++ models (W, W64 and W2) shall instrument if/else branches, case items and per-signal bit-toggle rise/fall transitions (up to 512 bits) exposed through Model::coveragePoints() and Model::toggleCoverage(), serialized by Model::writeCoverageJson() in the velosim.dut.coverage.v1 JSON format. The coverage-merge CLI command (RtlCoverageMerge) shall merge multiple compatible velosim.dut.coverage.v1 reports by summing branch/case hit counts and bitwise-ORing toggle masks while failing closed on schema, model, point or width mismatches. When disabled, zero instrumentation counters or overhead shall be emitted.
+<<<
+COMMENT: >>>
+WP-15 (G48) vertical slice providing true simulated-DUT branch/case/toggle coverage and deterministic multi-run merge distinct from simulator C# code coverage. Source-line mapping remains open under WP-15; functional covergroups are tracked under VS-RTL-FUNC-COV-001.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/external_model.h
+- TYPE: File
+  VALUE: native/rtl/vpi.cpp
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlDesign.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCombinational.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlNarrow64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlTwoState64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCoverageMerge.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlExternalSdk.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/CliOptions.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/ToolCli.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave2Tests.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave3Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-DPI-001
+STATUS: Active
+TITLE: IEEE 1800 Annex I svdpi.h bridge and C++ DPI-C import calls
+STATEMENT: >>>
+Exported C++ SDKs shall bundle an IEEE 1800-2017 Annex I svdpi.h header defining core DPI scalar/vector types (svBit, svLogic, svBitVecVal, svLogicVecVal), bit-select helpers (svGetBitselBit, svPutBitselBit, svGetBitselLogic, svPutBitselLogic) and scope context APIs (svGetScope, svSetScope, svGetNameFromScope, svGetScopeFromName) backed by the active VeloSim Model. C++ emitters shall support dpi_call IR statements emitting extern "C" prototypes and scoped C function invocations, while portable C# and safe Rust targets shall reject dpi_call fail-closed.
+<<<
+COMMENT: >>>
+WP-12 (G43) vertical slice providing the core C++ DPI-C runtime bridge and import-call path. UHDM DPI import/export declaration lowering, DPI exports, open arrays and inout/output DPI parameter marshaling remain open under WP-12.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/svdpi.h
+- TYPE: File
+  VALUE: native/rtl/external_model.h
+- TYPE: File
+  VALUE: native/rtl/vpi.cpp
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlDesign.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlNarrow64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlTwoState64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCSharpEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlRustEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlExternalSdk.cs
+- TYPE: File
+  VALUE: tests/native/rtl_runtime_tests.cpp
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave2Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-BITQUERY-001
+STATUS: Active
+TITLE: System bit-count, one-hot, unknown and ceiling-log2 queries
+STATEMENT: >>>
+The runtime, UHDM lowering and C++ (W, W64, W2), C# and safe Rust emitters shall support IEEE 1800 system bit-query functions $countones (countones), $onehot (onehot), $onehot0 (onehot0), $isunknown (isunknown) and runtime/compile-time $clog2 (clog2) with consistent four-state semantics (X/Z ignored by countones/onehot/onehot0, detected by isunknown, propagating X in clog2 when any bit is unknown).
+<<<
+COMMENT: >>>
+WP-07 (G38) vertical slice across all compiled targets and UHDM lowering. Dynamic type queries such as $typename remain open under WP-07.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/runtime.h
+- TYPE: File
+  VALUE: native/uhdm/rtl.cpp
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlDesign.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlNarrow64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlTwoState64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCSharpEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlRustEmitter.cs
+- TYPE: File
+  VALUE: tests/native/rtl_runtime_tests.cpp
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave3Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-PLUSARGS-RNG-001
+STATUS: Active
+TITLE: Runtime plusargs and deterministic seeded HDL RNG
+STATEMENT: >>>
+External C++, C# and safe Rust models shall support runtime plusarg configuration (setPlusargs/SetPlusargs/set_plusargs) and deterministic seeding (setRandomSeed/SetRandomSeed/set_random_seed), executing $test$plusargs (test_plusargs), $value$plusargs (value_plusargs for %d/%u/%x/%h/%b/%o), $urandom (urandom), $urandom_range (urandom_range) via SplitMix64 and IEEE 1364 $random (random) via deterministic LCG (69069*s+1) with bit-identical results across C++, C# and safe Rust. Active C++ model plusargs shall be exposed via VPI vpi_get_vlog_info.
+<<<
+COMMENT: >>>
+WP-10 (G37) and WP-13 (G44) vertical slice across C++, C#, safe Rust and UHDM lowering. $dist_* distributions and string %s plusargs remain open under WP-10.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/external_model.h
+- TYPE: File
+  VALUE: native/rtl/vpi.cpp
+- TYPE: File
+  VALUE: native/uhdm/rtl.cpp
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlDesign.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlNarrow64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlTwoState64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCSharpEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlRustEmitter.cs
+- TYPE: File
+  VALUE: tests/native/external_tests.cpp
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave3Tests.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave4Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-FORCE-001
+STATUS: Active
+TITLE: Runtime signal force/release and expanded VPI callbacks and memory handles
+STATEMENT: >>>
+External C++, C# and safe Rust models shall support runtime signal force and release (both IR force/release statements and host forceSignal/releaseSignal/isForced APIs) overriding sequential and combinational updates until released, with zero fast-path eval() overhead when no signal is forced. The C++ VPI layer shall additionally support vpiForceFlag and vpiReleaseFlag in vpi_put_value, cbAfterDelay and cbReadWriteSynch callbacks, and vpiMemory/vpiMemoryWord iteration and word read/write handles against live model state.
+<<<
+COMMENT: >>>
+WP-11 (G41) and WP-13 (G44/G45) vertical slice. UHDM force/release lowering, inertial VPI delays and full cocotb/GPI client qualification remain open under WP-11 and WP-13.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/vpi_user.h
+- TYPE: File
+  VALUE: native/rtl/external_model.h
+- TYPE: File
+  VALUE: native/rtl/vpi.cpp
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlDesign.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlNarrow64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlTwoState64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCSharpEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlRustEmitter.cs
+- TYPE: File
+  VALUE: tests/native/external_tests.cpp
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave3Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-RESOLVED-001
+STATUS: Active
+TITLE: IEEE 1800 multi-driver four-state net resolution
+STATEMENT: >>>
+The runtime and C++ (W, W64, W2), C# and safe Rust emitters shall support multi-driver net resolution via the resolve IR expression for wire/tri, wand/triand, wor/trior, tri0 and tri1 nets following IEEE 1800-2017 Tables 6-1, 6-2 and 6-3 (0/1/X/Z pairwise resolution, Z transparency, conflict-to-X on wire/tri, 0-dominance on wand, 1-dominance on wor, and undriven Z pull-down/pull-up on tri0/tri1) with bit-identical results across all compiled targets.
+<<<
+COMMENT: >>>
+WP-11 (G39) vertical slice verified by full 4x4 truth-table native tests and cross-target C++/C#/Rust tests. UHDM inout port lowering and drive-strength/pull-gate primitives remain open under WP-11.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/runtime.h
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlVerification.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlDesign.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlNarrow64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlTwoState64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCSharpEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlRustEmitter.cs
+- TYPE: File
+  VALUE: tests/native/rtl_runtime_tests.cpp
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave4Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-SVA-001
+STATUS: Active
+TITLE: Bounded concurrent SVA property monitors and sampled-value functions
+STATEMENT: >>>
+The IR and C++ (W, W64, W2), C# and safe Rust emitters shall support top-level concurrent SVA properties (assert, cover and assume) clocked on posedge or negedge with optional disable_iff reset gating, optional antecedent, bounded implication delay 0..64 (|->, |=>, ##N) and Preponed-region sampled-value functions ($past 1..16 ticks, $rose, $fell and $stable). Failing assert properties shall increment property failure counters, throw/return an error and roll back live DUT signal/memory state atomically; pass, failure and vacuous counters shall be exposed on C++ (Model::propertyStats and velosim.dut.coverage.v1 JSON), C# and safe Rust models.
+<<<
+COMMENT: >>>
+WP-14 (G47) vertical slice providing executable concurrent SVA property monitors and sampled-value functions across C++, C# and safe Rust. UHDM concurrent SVA lowering continues to fail closed via native/uhdm/rtl_audit.h (WP-20) until full frontend sequence lowering is qualified.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/external_model.h
+- TYPE: File
+  VALUE: native/rtl/vpi.cpp
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlVerification.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlDesign.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlNarrow64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlTwoState64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCSharpEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlRustEmitter.cs
+- TYPE: File
+  VALUE: tests/native/external_tests.cpp
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave4Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-FUNC-COV-001
+STATUS: Active
+TITLE: Functional covergroups, bins, 2-way crosses and multi-run merge
+STATEMENT: >>>
+The IR and C++ (W, W64, W2) runtime/emitters shall support top-level functional covergroups (coverpoints with explicit value, inclusive [lo:hi] range, default, ignore_bins and illegal_bins, plus 2-way cross bins) sampled via sample_covergroup statements. Hitting an illegal_bins entry shall fail closed with std::runtime_error, while ignore_bins entries shall be excluded from coverpoint and cross bin hits per IEEE 1800 §19.5.4. Covergroup and SVA property counters shall serialize into velosim.dut.coverage.v1 JSON via Model::writeCoverageJson() and merge across runs via RtlCoverageMerge / coverage-merge while failing closed on covergroup, coverpoint, bin, cross or property mismatches.
+<<<
+COMMENT: >>>
+WP-15 (G49) vertical slice delivering functional coverage and cross-coverage collection + merge on C++ models. UHDM covergroup lowering, transition bins and multi-way (>2) crosses remain open under WP-15.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/external_model.h
+- TYPE: File
+  VALUE: native/rtl/vpi.cpp
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlVerification.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlDesign.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlNarrow64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlTwoState64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCoverageMerge.cs
+- TYPE: File
+  VALUE: tests/native/external_tests.cpp
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave4Tests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-PARALLEL-001
+STATUS: Active
+TITLE: Structural combinational DAG levelizer and opt-in multi-threaded settle
+STATEMENT: >>>
+RtlDesign shall topologically levelize acyclic combinational assignments into SettledLevels so independent assignments at the same DAG depth can execute concurrently without data races. Under opt-in rtl-export --threads N (N in 2..64 on C++ W, W64 and W2 targets), exported SDKs shall bundle header-only vsrtl::ThreadPool (native/rtl/thread_pool.h) and dispatch multi-step independent combinational levels via deterministic barrier-synchronized parallel_for producing bit-for-bit identical results to single-threaded --threads 1 execution. Default --threads 1 exports shall omit thread_pool.h with zero overhead, and --threads > 1 on C# or Rust targets shall fail closed.
+<<<
+COMMENT: >>>
+WP-18 (G56) vertical slice delivering deterministic structural DAG levelization and opt-in multi-threaded combinational evaluation on C++ models. Multi-core speedup qualification on large netlists and sequential macro-task partitioning remain open under WP-18.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/thread_pool.h
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCombinational.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlDesign.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlNarrow64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlTwoState64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlExternalSdk.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/CliOptions.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/ToolCli.cs
+- TYPE: File
+  VALUE: tests/native/rtl_runtime_tests.cpp
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlVerilatorGapsWave4Tests.cs
+
+[REQUIREMENT]
+UID: VS-FORMAL-DAFNY-001
+STATUS: Active
+TITLE: Machine-checked Dafny formal verification suite and .NET 11 / C# 15 audit
+STATEMENT: >>>
+VeloSim shall maintain machine-checked Dafny formal specifications under formal/dafny/ proving core Waves 1-4 algorithmic invariants without assume or {:axiom} bypasses: IEEE 1800 4-state net resolution and wildcard equality (FourStateResolution.dfy), combinational DAG levelization hazard freedom, commutation and fail-closed cycle rejection (DagLevelizer.dfy), bounded concurrent SVA shift-register temporal tracking and disable_iff gating (SvaDelayPipeline.dfy), and fail-closed coverage merge commutativity, associativity, monotonicity and IEEE 1800 coverpoint sampling priority (CoverageMergeInvariants.dfy). Exported C# model SDKs shall pin net11.0, C# 15.0, AnalysisLevel 11.0 and Deterministic builds compiling cleanly under TreatWarningsAsErrors, and mutually exclusive coverpoint bin kinds shall be represented with a compiler-checked C# 15 union (RtlCoverBinSpec).
+<<<
+COMMENT: >>>
+Verified with Dafny 4.11.0 and Z3 4.15.5 (67 verified proof obligations, 0 errors, 0 warnings). Proof boundaries between the formal models and C++/C#/Rust implementations are documented explicitly in docs/dafny-verification.md, and Waves 1-4 .NET 11 / C# 15 audit findings are recorded in docs/csharp-modernization.md.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: formal/dafny/FourStateResolution.dfy
+- TYPE: File
+  VALUE: formal/dafny/FourStateW4Equivalence.dfy
+- TYPE: File
+  VALUE: formal/dafny/DagLevelizer.dfy
+- TYPE: File
+  VALUE: formal/dafny/SvaDelayPipeline.dfy
+- TYPE: File
+  VALUE: formal/dafny/CoverageMergeInvariants.dfy
+- TYPE: File
+  VALUE: docs/dafny-verification.md
+- TYPE: File
+  VALUE: docs/csharp-modernization.md
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlVerification.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlExternalSdk.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCoverageMerge.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCombinational.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/Net11AndDafnyAuditTests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-W4-PACKED-001
+STATUS: Active
+TITLE: Formally verified 16-byte IEEE 1800 aval/bval 4-state engine across C++, Rust, and C#
+STATEMENT: >>>
+VeloSim's narrow 64-bit C++, Rust, and C# targets shall store internal 4-state words in a 16-byte IEEE 1800 aval/bval representation (W4(a, b): 0=(0,0), 1=(1,0), Z=(0,1), X=(1,1)) promoted into two 64-bit CPU registers with compile-time bit-width masks, stack-local NBA next-state variables, and cold-split forced-signal evaluation while preserving 100% public API compatibility (C++ vsrtl::Model/vsrtl::Port/W, Rust W64/VpiModel, C# W64/IVpiModel). C++ models shall additionally use flat inline signal/memory arrays with lazy base-model synchronization, direct vsrtl::Port slot pointers, stack rollback snapshots, and fast TLS owner verification. The exact bijection and operator homomorphism between W4(aval, bval) and canonical 3-plane 4-state words shall be machine-verified in formal/dafny/FourStateW4Equivalence.dfy.
+<<<
+COMMENT: >>>
+Verified with Dafny 4.11.0 (29 proof obligations in FourStateW4Equivalence.dfy, 96 total across 5 modules, 0 errors, 0 warnings), exhaustive C++ native equivalence tests against 256-bit vsrtl::W, PR #53's safe C# [InlineArray] memory storage + stack-local single-write NBA commits + pure-internal Settle() skipping + branchless W4Ops + adaptive EvalEdge() outlining, and apples-to-apples multi-target benchmarks across the portable examples corpus confirming bit-for-bit identical checksums against Verilator 5.055.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: formal/dafny/FourStateW4Equivalence.dfy
+- TYPE: File
+  VALUE: native/rtl/external_model.h
+- TYPE: File
+  VALUE: native/rtl/runtime.h
+- TYPE: File
+  VALUE: native/rtl/vpi.cpp
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlTwoState64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlNarrow64.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlRustEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCSharpEmitter.cs
+- TYPE: File
+  VALUE: tests/native/rtl_runtime_tests.cpp
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlCSharpVpiTests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-VPI-MULTI-001
+STATUS: Active
+TITLE: Cross-target Safe and IEEE 1800 C-ABI VPI across C++, Rust, and C#
+STATEMENT: >>>
+VeloSim shall support VPI introspection, force/release, memory word access, and all six IEEE 1800 callback reasons (StartOfSimulation, ValueChange, ReadWriteSynch, ReadOnlySynch, AfterDelay, EndOfSimulation) across all three exported targets (C++, Rust, and C#). Rust and C# models shall always include a zero-unsafe, zero-overhead safe VPI session API (VpiModel/VpiSession and IVpiModel/VpiSession<T>) without adding fields to the hot model struct/class, and shall support opt-in IEEE 1800 C-ABI VPI export via rtl-export --vpi generating an isolated companion FFI crate/project (vpi_ffi/) ABI-compatible with vpi_user.h that dynamically loads compiled C/C++ vlog_startup_routines VPI plugins while keeping the core model crate/assembly strictly safe (#![forbid(unsafe_code)] in Rust; no unsafe blocks in C#).
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/vpi_user.h
+- TYPE: File
+  VALUE: native/rtl/vpi.cpp
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlRustEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlRustVpiEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCSharpEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCSharpVpiEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlExternalSdk.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/ToolCli.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/CliOptions.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlRustVpiTests.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlCSharpVpiTests.cs
+
+[REQUIREMENT]
+UID: VS-RTL-PARITY-001
+STATUS: Active
+TITLE: Cross-target feature and example parity ledger across C++, Rust, and C#
+STATEMENT: >>>
+VeloSim shall track every RTL language feature, runtime capability, and examples/*.sv design across all three exported backends (C++20, Rust 2021, and C# 15 / .NET 11) in docs/target-parity-matrix.md and in StrictDoc requirements. Any capability not yet implemented on Rust or C# shall fail closed at export time via CanUsePortable64 or RtlExternalSdk.ExportAsync rather than silently producing mismatched simulation semantics.
+<<<
+COMMENT: >>>
+Baseline as of PR #53: 13/13 examples/*.sv supported on C++, 10/13 supported on Rust and C# with 100% bit-for-bit Verilator 5.055 checksum parity across all portable examples. Remaining gaps are tracked individually in VS-RTL-PARITY-002 through VS-RTL-PARITY-005.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: docs/target-parity-matrix.md
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlExternalSdk.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCSharpEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlRustEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlNarrow64.cs
+
+[REQUIREMENT]
+UID: VS-RTL-PARITY-002
+STATUS: Implemented
+TITLE: Rust and C# parity for initial blocks and procedural blocking assignments
+STATEMENT: >>>
+The Rust and C# codegen backends shall support bounded startup initial blocks and sequential procedural blocking (=) statements inside always processes while preserving register-resident W4/u64 fast paths and zero-unsafe core safety (#![forbid(unsafe_code)] in Rust; no unsafe blocks in C#) when designs do not use blocking state or dynamic containers.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: docs/target-parity-matrix.md
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCSharpEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlRustEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlPortableParityEmitter.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlParity14Of14Tests.cs
+- TYPE: File
+  VALUE: examples/dynamic_array.sv
+- TYPE: File
+  VALUE: examples/queue_demo.sv
+- TYPE: File
+  VALUE: examples/timed_counter.sv
+
+[REQUIREMENT]
+UID: VS-RTL-PARITY-003
+STATUS: Implemented
+TITLE: Rust and C# parity for dynamic arrays, queues, associative, multidimensional arrays, and $readmem loaders
+STATEMENT: >>>
+The Rust and C# codegen backends shall support bounded SystemVerilog dynamic arrays (m[]: new[n], new[n](m), delete, size, indexed R/W), bounded queues (q[$]: push_front, push_back, pop_front, pop_back, delete, size), associative arrays, rank 2-4 fixed multidimensional arrays, and IEEE 1364 $readmemh/$readmemb memory loaders with bounded resource ceilings matching the C++ runtime so examples/dynamic_array.sv and examples/queue_demo.sv execute identically across C++, Rust, and C#.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: docs/target-parity-matrix.md
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlPortableParityEmitter.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlParity14Of14Tests.cs
+- TYPE: File
+  VALUE: examples/dynamic_array.sv
+- TYPE: File
+  VALUE: examples/queue_demo.sv
+
+[REQUIREMENT]
+UID: VS-RTL-PARITY-004
+STATUS: Implemented
+TITLE: Rust and C# parity for explicit-time #delay discrete-event scheduler
+STATEMENT: >>>
+The Rust and C# codegen backends shall implement VeloSim's bounded discrete-event timed scheduler (active/inactive/NBA regions, integer and quantized decimal #delay waits, delayed NBAs <= #d, internal clock generators, eventsPending, and nextTimeSlot) matching native/rtl/hdl_scheduler.h semantics so examples/timed_counter.sv executes identically across C++, Rust, and C# (achieving 14/14 examples/*.sv parity).
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: docs/target-parity-matrix.md
+- TYPE: File
+  VALUE: docs/timed-execution.md
+- TYPE: File
+  VALUE: native/rtl/hdl_scheduler.h
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlPortableParityEmitter.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlParity14Of14Tests.cs
+- TYPE: File
+  VALUE: examples/timed_counter.sv
+
+[REQUIREMENT]
+UID: VS-RTL-PARITY-005
+STATUS: Draft
+TITLE: Rust and C# parity for >64-bit wide words, DPI-C imports, covergroups, DUT coverage, and multi-threaded settle
+STATEMENT: >>>
+The Rust and C# codegen backends shall achieve parity with the full C++20 runtime for packed words wider than 64 bits (256-bit default and 512-bit --large-design), IEEE 1800 Annex I DPI-C imports (isolated in an opt-in FFI companion crate/project to preserve zero-unsafe core models), functional covergroups with bins and 2-way crosses, opt-in DUT branch/case/toggle coverage export (--coverage), and opt-in multi-threaded combinational DAG settling (--threads > 1).
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: docs/target-parity-matrix.md
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlExternalSdk.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlVerification.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCombinational.cs
+- TYPE: File
+  VALUE: native/rtl/svdpi.h
+
+[REQUIREMENT]
+UID: VS-RTL-SIMD-LANES-001
+STATUS: Implemented
+TITLE: Lockstep N-lane SIMD multi-seed and fault-injection execution (--lanes 4|8) across C++, Rust, and C#
+STATEMENT: >>>
+VeloSim shall support lockstep N-lane SIMD RTL export (--lanes 4|8) executing 4 or 8 independent simulation instances per thread across all three exported targets: C# 15 / .NET 11 (Vector256<ulong> / Vector512<ulong>, zero unsafe blocks), Rust 2021 (#![forbid(unsafe_code)], 32/64-byte aligned [u64; N]), and C++20 (alignas(32/64) Lane). Each exported SIMD model shall provide per-lane, broadcast, vector, and O(1) fault-injection divergence bitmask (DivergedMask_* / diverged_mask_*) APIs, support both 4-state (W4xN) and 2-state (--two-state) modes, verify bit-for-bit parity against scalar execution under divergent per-lane stimulus, and reject unsupported designs or incompatible flags (--threads > 1, --coverage, --vpi) fail-closed.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlSimdEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlSimdRustCppEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlExternalSdk.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlSimdLanesTests.cs
+- TYPE: File
+  VALUE: docs/target-parity-matrix.md
+
+[REQUIREMENT]
+UID: VS-RTL-TIMETRAVEL-001
+STATUS: Implemented
+TITLE: Microsecond in-RAM Fork/Snapshot/Restore and ring-buffer time-travel rewind-on-failure across C++, Rust, and C#
+STATEMENT: >>>
+VeloSim shall provide zero-disk-I/O in-RAM state snapshot, restore, and independent timeline fork APIs (snapshot()/restore()/fork() in C++20 and Rust #![forbid(unsafe_code)]; Snapshot()/Restore()/Fork() in zero-unsafe C# 15 / .NET 11) together with a bounded circular ring-buffer time-travel flight recorder (enableTimeTravel/recordTimeTravel/rewindTimeTravel/dumpTimeTravelVcd/dumpTimeTravelOnFailure in C++; TimeTravelRecorder in Rust and C#). Time-travel recording shall impose zero overhead on eval() when disabled, support rewinding live models back into the recorded window, and materialize the pre-failure cycle window directly to IEEE 1364 .vcd or .vcd.gz upon SVA property failure or non-zero exit code without re-running simulation from cycle 0.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/external_model.h
+- TYPE: File
+  VALUE: native/rtl/vpi.cpp
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCSharpEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlRustEmitter.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlTimeTravelTests.cs
+- TYPE: File
+  VALUE: tests/native/external_tests.cpp
+- TYPE: File
+  VALUE: docs/target-parity-matrix.md
+
+[REQUIREMENT]
+UID: VS-RTL-SLANG-RV32I-001
+STATUS: Implemented
+TITLE: Direct MikePopoloski/slang SystemVerilog frontend (no Surelog/UHDM/Python) and verified RV32I RISC-V processor execution
+STATEMENT: >>>
+VeloSim shall provide a direct SystemVerilog-to-velosim.rtl.v1 frontend backed by MIT-licensed MikePopoloski/slang (via SlangAstLowerer.cs and the velosim slang-lower CLI, plus an optional in-process C++20 bridge gated by VELOSIM_SLANG_FRONTEND) that bypasses Surelog, UHDM, and Python completely. Lowered IR shall fail closed through RtlDesign.Parse. The frontend and all three compiled targets (C++20, Rust #![forbid(unsafe_code)], C# 15 zero-unsafe, and lockstep 8-lane SIMD) shall be verified bit-for-bit on a real RV32I RISC-V processor (examples/rv32i_core.sv) executing RV32I machine code against Verilator 5.055.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: src/VeloSim.Core/SlangAstLowerer.cs
+- TYPE: File
+  VALUE: native/slang/velosim_slang_lower.cpp
+- TYPE: File
+  VALUE: native/slang/CMakeLists.txt
+- TYPE: File
+  VALUE: examples/rv32i_core.sv
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/SlangFrontendRv32iTests.cs
+- TYPE: File
+  VALUE: docs/slang_frontend.md
+- TYPE: File
+  VALUE: docs/target-parity-matrix.md
+
+[REQUIREMENT]
+UID: VS-RTL-WASM-BROWSER-001
+STATUS: Implemented
+TITLE: Client-side Browser RTL-in-WASM execution inside SchematicLab Blazor WebAssembly
+STATEMENT: >>>
+VeloSim's zero-unsafe C# 15 compiled RTL models (including examples/rv32i_core.sv) shall run directly client-side inside apps/SchematicLab/Web (Blazor WebAssembly) with zero server round-trips, exposing interactive step/run/reset, in-RAM Fork(), ring-buffer TimeTravelRecorder rewind, and live SVG waveform inspection verified by automated tests in apps/SchematicLab/Tests.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: apps/SchematicLab/Core/RtlWasm/RtlWasmSession.cs
+- TYPE: File
+  VALUE: apps/SchematicLab/Web/RtlWasmPanel.razor
+- TYPE: File
+  VALUE: apps/SchematicLab/Web/Lesson.razor
+- TYPE: File
+  VALUE: apps/SchematicLab/Tests/RtlWasmSessionTests.cs
+- TYPE: File
+  VALUE: docs/target-parity-matrix.md
+
+[REQUIREMENT]
+UID: VS-UHDM-NET11-001
+STATUS: Implemented
+TITLE: Pure .NET 11 / C# 15 UHDM Cap'n Proto binary reader, inspector, normalizer, executable audit, and structural RTL lowerer
+STATEMENT: >>>
+VeloSim shall provide a zero-dependency, zero-unsafe, NativeAOT-clean .NET 11 / C# 15 port of the entire native/uhdm/ C++ layer under src/VeloSim.Core/Uhdm/, including a standard Cap'n Proto packed binary wire codec, schema metadata for all 231 pinned UHDM classes (208 concrete factories), VPI-compatible UHDM graph traversal, velosim.uhdm.inventory.v1 inspection (uhdm-inspect), velosim.uhdm.normalized.v1 counter normalization (uhdm-normalize), bounded executable audit (UhdmRtlAudit), and thread-safe velosim.rtl.v1 structural RTL lowering (uhdm-rtl). Output parity against native/uhdm/ C++ libuhdm binaries on real Surelog .uhdm files shall be verified in .github/workflows/differential.yml.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: src/VeloSim.Core/Uhdm/CapnpWire.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/Uhdm/UhdmVpi.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/Uhdm/UhdmSchema.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/Uhdm/UhdmGraph.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/Uhdm/UhdmInspector.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/Uhdm/UhdmNormalizer.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/Uhdm/UhdmRtlAudit.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/Uhdm/UhdmRtlLowerer.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/Uhdm/UhdmRtlLowerer.Constants.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/Uhdm/UhdmRtlLowerer.Types.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/Uhdm/UhdmRtlLowerer.Subroutines.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/Uhdm/UhdmRtlLowerer.Flatten.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/UhdmNet11PortTests.cs
+- TYPE: File
+  VALUE: docs/uhdm_bridge.md
+- TYPE: File
+  VALUE: .github/workflows/differential.yml
+
+[REQUIREMENT]
+UID: VS-RTL-COSIM-001
+STATUS: Implemented
+TITLE: Cross-target static-slab cosimulation ABI, reference C++ mock library, isolated worker-process runner, fault/leak guards, and zero-VPI bulk internal inspection
+STATEMENT: >>>
+VeloSim shall provide a flat-pin 16-byte W4 cross-target cosimulation device ABI (native/cosim/velosim_cosim.h) with caller-owned static-slab allocation, leading/trailing guard canaries, tracked leak-detecting allocation, optional POSIX signal fault trapping, an isolated OS worker-process runner (velosim_cosim_worker + libvelosim_cosim_isolated) surviving SIGSEGV crashes and infinite-loop watchdog timeouts over anonymous POSIX shared memory, atomic DUT+device snapshot/restore, and typed listeners across C++, Rust (--cosim opt-in cosim_ffi preserving #![forbid(unsafe_code)] on core), and C# (--cosim opt-in cosim_ffi preserving zero-unsafe on core). VeloSim shall ship a static-allocated C++20 reference mock model library (libvelosim_dram, libvelosim_uart, libvelosim_spi_flash, libvelosim_axi4lite) verified bit-for-bit across all three targets, plus zero-VPI bulk internal signal/memory inspection (CopySignals/CopyMemorySlice/SimObserverHost) for C# GUIs and SharpTestBench integration.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: native/cosim/velosim_cosim.h
+- TYPE: File
+  VALUE: native/cosim/velosim_cosim_host.hpp
+- TYPE: File
+  VALUE: native/cosim/velosim_cosim_shm.h
+- TYPE: File
+  VALUE: native/cosim/velosim_cosim_isolated.hpp
+- TYPE: File
+  VALUE: native/cosim/velosim_cosim_worker.cpp
+- TYPE: File
+  VALUE: native/cosim/velosim_cosim_isolated_plugin.cpp
+- TYPE: File
+  VALUE: native/cosim/models/static_dram.hpp
+- TYPE: File
+  VALUE: native/cosim/models/static_dram_plugin.cpp
+- TYPE: File
+  VALUE: native/cosim/models/static_uart.hpp
+- TYPE: File
+  VALUE: native/cosim/models/static_uart_plugin.cpp
+- TYPE: File
+  VALUE: native/cosim/models/static_spi_flash.hpp
+- TYPE: File
+  VALUE: native/cosim/models/static_spi_flash_plugin.cpp
+- TYPE: File
+  VALUE: native/cosim/models/static_axi4lite_slave.hpp
+- TYPE: File
+  VALUE: native/cosim/models/static_axi4lite_slave_plugin.cpp
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCSharpCosimEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlRustCosimEmitter.cs
+- TYPE: File
+  VALUE: tests/native/cosim_tests.cpp
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlCosimTests.cs
+- TYPE: File
+  VALUE: docs/cosim-architecture.md
+- TYPE: File
+  VALUE: docs/target-parity-matrix.md
+
+[REQUIREMENT]
+UID: VS-RTL-SEU-001
+STATUS: Implemented
+TITLE: Cross-target transient SEU (Single Event Upset) injection on scalar and lockstep N-lane SIMD models
+STATEMENT: >>>
+VeloSim shall support transient Single Event Upset (SEU) injection on any signal (including internal flip-flops) and unpacked memory word across all three exported targets (C++20, Rust 2021 #![forbid(unsafe_code)], and C# 15 / .NET 11 zero-unsafe) in both 4-state and 2-state modes. Scalar models shall expose depositSignal/DepositSignal/deposit_signal, flipSignalBit/FlipSignalBit/flip_signal_bit, and flipMemoryBit/FlipMemoryBit/flip_memory_bit respecting active force precedence, preserving 4-state X/Z bits on bit-flip, invalidating combinational settle caches, and failing closed on out-of-range indices. Lockstep N-lane SIMD models (--lanes 4|8) shall expose per-lane signal metadata, get/deposit/flipSignalBit/flipMemoryBit, per-signal DivergedMaskSignal, and full-state AnyStateDivergedMask so a golden lane 0 can be compared in O(1) against parallel SEU-injected lanes.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: native/rtl/external_model.h
+- TYPE: File
+  VALUE: native/rtl/vpi.cpp
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCSharpEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlCSharpVpiEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlPortableParityEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlRustEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlSimdEmitter.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlSimdRustCppEmitter.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlSeuInjectionTests.cs
+- TYPE: File
+  VALUE: docs/target-parity-matrix.md
+
+[REQUIREMENT]
+UID: VS-RTL-MUTATION-001
+STATUS: Implemented
+TITLE: Stryker.NET-modeled RTL mutation testing with single-compilation Mutant Schemata and lockstep SIMD parallel evaluation
+STATEMENT: >>>
+VeloSim shall provide a Stryker.NET-modeled RTL mutation testing engine (RtlMutationEngine and ToolCli rtl-mutate) operating on velosim.rtl.v1 designs across C++20, Rust, and C#. The engine shall discover categorized first-order RTL mutants (Arithmetic, Equality, Comparison, Logical, Bitwise, Unary, BooleanCondition, Constant, Statement), support mutator exclusions and path ignores, materialize standalone mutant IRs (ApplyMutant) and single-compilation Mutant Schemata IRs (BuildSchemataIr gated by a 32-bit 2-state vs_mutant_id selector), evaluate mutants in lockstep N-lane SIMD batches (--lanes 4|8) against golden lane 0 or via scalar/custom pluggable evaluators with per-mutant timeouts, emit Stryker Mutation Testing Elements JSON schema v1 reports and console summaries, and enforce High/Low/Break mutation score thresholds with non-zero CLI exit on Break failure.
+<<<
+RELATIONS:
+- TYPE: File
+  VALUE: src/VeloSim.Core/RtlMutationTesting.cs
+- TYPE: File
+  VALUE: src/VeloSim.Core/ToolCli.cs
+- TYPE: File
+  VALUE: tests/VeloSim.Tests/RtlMutationTestingTests.cs
+- TYPE: File
+  VALUE: docs/target-parity-matrix.md
+
+

@@ -31,6 +31,8 @@ typedef struct t_cb_data { PLI_INT32 reason; PLI_INT32 (*cb_rtn)(struct t_cb_dat
 typedef struct t_vpi_error_info { PLI_INT32 state, level; PLI_BYTE8 *message, *product, *code, *file; PLI_INT32 line; } s_vpi_error_info, *p_vpi_error_info;
 typedef struct t_vpi_vlog_info { PLI_INT32 argc; PLI_BYTE8 **argv, *product, *version; } s_vpi_vlog_info, *p_vpi_vlog_info;
 #define vpiIterator 27
+#define vpiMemory 29
+#define vpiMemoryWord 30
 #define vpiModule 32
 #define vpiNet 36
 #define vpiPort 44

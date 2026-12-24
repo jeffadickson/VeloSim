@@ -121,24 +121,35 @@ internal static class Build
     private static string CoverageGate(string path) => BuildDiagnostics.CheckCoverage(path,
         BuildDiagnostics.Threshold(Environment.GetEnvironmentVariable("VELOSIM_MIN_MANAGED_LINE")), BuildDiagnostics.Threshold(Environment.GetEnvironmentVariable("VELOSIM_MIN_NATIVE_LINE")),
         BuildDiagnostics.Threshold(Environment.GetEnvironmentVariable("VELOSIM_MIN_MANAGED_BRANCH")), BuildDiagnostics.Threshold(Environment.GetEnvironmentVariable("VELOSIM_MIN_NATIVE_BRANCH")));
-    private static string FileDigest(string path) { using var input = File.OpenRead(path); return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(input)).ToLowerInvariant(); }
+    private static string FileDigest(string path) { using var input = File.OpenRead(path); return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(input)); }
+    private static readonly string[] NativeCoverageRelatives =
+    [
+        "lib/libvelosim_ir.so", "lib/libvelosim_scheduler.so", "lib/libvelosim_vpi.so", "lib/libvelosim_external_plugin.so",
+        "lib/libvelosim_dram.so", "lib/libvelosim_uart.so", "lib/libvelosim_spi_flash.so", "lib/libvelosim_axi4lite.so",
+        "lib/libvelosim_cosim_isolated.so", "lib/libvelosim_faulty_cosim.so",
+        "bin/velosim_cosim_worker",
+        "bin/velosim_native_tests", "bin/velosim_c_abi_tests", "bin/velosim_word_tests", "bin/velosim_json_tests",
+        "bin/velosim_rtl_tests", "bin/velosim_external_tests", "bin/velosim_cosim_tests", "bin/velosim_queue_tests",
+        "bin/velosim_associative_tests", "bin/velosim_container_event_tests", "bin/velosim_hdl_scheduler_tests"
+    ];
     private static async Task SaveCoverageEvidence(string report, IReadOnlyDictionary<string, string> sources)
     {
         string directory = Path.GetDirectoryName(report)!; SourceEvidence.Save(Path.Combine(directory, "sources.json"), sources);
         await BuildDiagnostics.WriteDoctorAsync(Path.Combine(directory, "doctor.json"), Jobs);
-        using var stream = new MemoryStream();
-        using (var writer = new System.Text.Json.Utf8JsonWriter(stream, new() { Indented = true }))
+        string llvmVersion = await BuildDiagnostics.ProbeVersionAsync(Llvm("llvm-cov"), "--version", TimeSpan.FromSeconds(15));
+        using var file = new FileStream(Path.Combine(directory, "evidence.json"), FileMode.Create, FileAccess.Write);
+        using (var writer = new System.Text.Json.Utf8JsonWriter(file, new() { Indented = true }))
         {
             writer.WriteStartObject(); writer.WriteString("format", "velosim.coverage.evidence.v1"); writer.WriteString("run_id", RunId); writer.WriteNumber("jobs", Jobs);
             writer.WriteStartArray("reports"); foreach (var name in new[] { "Cobertura.xml", "gate.json", "sources.json", "doctor.json" }) { writer.WriteStartObject(); writer.WriteString("path", name); writer.WriteString("sha256", FileDigest(Path.Combine(directory, name))); writer.WriteEndObject(); } writer.WriteEndArray();
-            writer.WriteString("llvm_version", await BuildDiagnostics.ProbeVersionAsync(Llvm("llvm-cov"), "--version", TimeSpan.FromSeconds(15)));
-            writer.WriteStartArray("native_objects"); foreach (var relative in new[] { "lib/libvelosim_ir.so", "lib/libvelosim_scheduler.so", "bin/velosim_native_tests", "bin/velosim_c_abi_tests", "bin/velosim_word_tests", "bin/velosim_json_tests", "bin/velosim_rtl_tests", "bin/velosim_external_tests", "lib/libvelosim_vpi.so", "lib/libvelosim_external_plugin.so" }) { var file = Path.Combine(NativeCoverage, relative); writer.WriteStartObject(); writer.WriteString("path", file); writer.WriteString("sha256", FileDigest(file)); writer.WriteEndObject(); } writer.WriteEndArray();
-            writer.WriteStartArray("managed_objects"); foreach (var file in ManagedCoverageObjects()) { writer.WriteStartObject(); writer.WriteString("path", file); writer.WriteString("sha256", FileDigest(file)); writer.WriteEndObject(); } writer.WriteEndArray(); writer.WriteEndObject();
+            writer.WriteString("llvm_version", llvmVersion);
+            writer.WriteStartArray("native_objects"); foreach (var relative in NativeCoverageRelatives) { var objFile = Path.Combine(NativeCoverage, relative); writer.WriteStartObject(); writer.WriteString("path", objFile); writer.WriteString("sha256", FileDigest(objFile)); writer.WriteEndObject(); } writer.WriteEndArray();
+            writer.WriteStartArray("managed_objects"); foreach (var objFile in ManagedCoverageObjects()) { writer.WriteStartObject(); writer.WriteString("path", objFile); writer.WriteString("sha256", FileDigest(objFile)); writer.WriteEndObject(); } writer.WriteEndArray(); writer.WriteEndObject();
         }
-        await File.WriteAllTextAsync(Path.Combine(directory, "evidence.json"), System.Text.Encoding.UTF8.GetString(stream.ToArray()) + "\n");
+        file.WriteByte((byte)'\n');
     }
     private static void VerifyCoverageEvidence(string report) => CoverageEvidence.Validate(report,
-        new[] { "lib/libvelosim_ir.so", "lib/libvelosim_scheduler.so", "bin/velosim_native_tests", "bin/velosim_c_abi_tests", "bin/velosim_word_tests", "bin/velosim_json_tests", "bin/velosim_rtl_tests", "bin/velosim_external_tests", "lib/libvelosim_vpi.so", "lib/libvelosim_external_plugin.so" }.Select(relative => Path.Combine(NativeCoverage, relative)), ManagedCoverageObjects());
+        NativeCoverageRelatives.Select(relative => Path.Combine(NativeCoverage, relative)), ManagedCoverageObjects());
     private static IEnumerable<string> ManagedCoverageObjects() => new[] { "VeloSim.dll", "VeloSim.Build.dll", "VeloSim.Tests.dll" }.Select(name => Path.Combine(Root, "tests/VeloSim.Tests/bin/Release/net11.0", name));
     private static string BenchmarkSourceStamp()
     {
@@ -151,7 +162,7 @@ internal static class Build
             digest.AppendData(System.Text.Encoding.UTF8.GetBytes(Path.GetRelativePath(Root, file).Replace('\\', '/') + "\n"));
             digest.AppendData(System.Security.Cryptography.SHA256.HashData(file.EndsWith("packages.lock.json", StringComparison.Ordinal) ? SourceEvidence.DependencySnapshot(file) : File.ReadAllBytes(file)));
         }
-        return Convert.ToHexString(digest.GetHashAndReset()).ToLowerInvariant();
+        return Convert.ToHexStringLower(digest.GetHashAndReset());
     }
     private static async Task CreateBundle()
     {
@@ -233,7 +244,7 @@ internal static class Build
         string merged = Path.Combine(profiles, "merged.profdata");
         await Run(Llvm("llvm-profdata"), new[] { "merge", "-sparse", "-o", merged }.Concat(raw));
         string executable = Path.Combine(NativeCoverage, "bin", "velosim_native_tests");
-        string[] objects = ["-object", Path.Combine(NativeCoverage, "lib", "libvelosim_ir.so"), "-object", Path.Combine(NativeCoverage, "lib", "libvelosim_scheduler.so"), "-object", Path.Combine(NativeCoverage, "bin", "velosim_json_tests"), "-object", Path.Combine(NativeCoverage, "bin", "velosim_c_abi_tests"), "-object", Path.Combine(NativeCoverage, "bin", "velosim_word_tests"), "-object", Path.Combine(NativeCoverage, "bin", "velosim_rtl_tests"), "-object", Path.Combine(NativeCoverage, "bin", "velosim_external_tests"), "-object", Path.Combine(NativeCoverage, "lib", "libvelosim_vpi.so"), "-object", Path.Combine(NativeCoverage, "lib", "libvelosim_external_plugin.so")];
+        string[] objects = NativeCoverageRelatives.Where(r => r != "bin/velosim_native_tests").SelectMany(r => new[] { "-object", Path.Combine(NativeCoverage, r) }).ToArray();
         var localCoverage = new Dictionary<string, string> { ["DEBUGINFOD_URLS"] = "" };
         await Run(Llvm("llvm-cov"), new[] { "export", executable, "--debuginfod=false", "--check-binary-ids", "-format=lcov", $"-instr-profile={merged}", "-ignore-filename-regex=/tests/|/external/" }.Concat(objects), environment: localCoverage, output: Path.Combine(NativeCoverage, "native.lcov"));
         await Run(Llvm("llvm-cov"), new[] { "show", executable, "--debuginfod=false", "--check-binary-ids", "-format=html", $"-instr-profile={merged}", $"-output-dir={NativeCoverage}/html", "-ignore-filename-regex=/tests/|/external/" }.Concat(objects), environment: localCoverage);
@@ -258,8 +269,9 @@ internal static class Build
         if (environment != null) foreach (var entry in environment) start.Environment[entry.Key] = entry.Value;
         Console.WriteLine($"> {executable} {string.Join(' ', start.ArgumentList)}");
         using var process = Process.Start(start) ?? throw new IOException($"could not start {executable}");
-        // Full conformance includes independent standalone and SDK builds for each fixture.
-        int timeoutMinutes = executable == "dotnet" && start.ArgumentList.FirstOrDefault() == "test" ? 90 : 15;
+        // The full suite includes hundreds of independent standalone and SDK builds.
+        // Keep a bounded suite budget without confusing it with each fixture's shorter tool deadlines.
+        int timeoutMinutes = executable == "dotnet" && start.ArgumentList.FirstOrDefault() == "test" ? 240 : 15;
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(timeoutMinutes));
         Task<string> stdout = process.StandardOutput.ReadToEndAsync(deadline.Token);
         Task<string> stderr = process.StandardError.ReadToEndAsync(deadline.Token);
@@ -274,7 +286,7 @@ internal static class Build
             await process.WaitForExitAsync();
             process.StandardOutput.Dispose(); process.StandardError.Dispose();
             try { await Task.WhenAll(stdout, stderr); } catch (OperationCanceledException) { } catch (ObjectDisposedException) { }
-            throw new TimeoutException($"{executable} exceeded 15 minutes");
+            throw new TimeoutException($"{executable} exceeded {timeoutMinutes} minutes");
         }
         string text = await stdout;
         string errors = await stderr;

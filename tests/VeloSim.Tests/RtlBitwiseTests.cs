@@ -35,7 +35,7 @@ public class RtlBitwiseTests
         var design = RtlDesign.Parse(File.ReadAllText(Path.Combine(path, "design.json")));
         File.WriteAllText(Path.Combine(path, "design.cpp"), design.EmitCpp());
         File.Copy(Path.Combine(checkout, "native/rtl/runtime.h"), Path.Combine(path, "runtime.h"));
-        File.WriteAllText(Path.Combine(path, "CMakeLists.txt"), "cmake_minimum_required(VERSION 3.20)\nproject(bitwise LANGUAGES CXX)\nset(CMAKE_CXX_STANDARD 20)\nadd_executable(bitwise design.cpp)\n");
+        File.WriteAllText(Path.Combine(path, "CMakeLists.txt"), $"cmake_minimum_required(VERSION 3.25)\nproject(bitwise LANGUAGES CXX)\n{RtlExternalSdk.CMakeCpp26StandardBlock}\nadd_executable(bitwise design.cpp)\n");
         var inputs = design.Signals.Where(s => s.Direction == "input" && s.Name != design.Clock).ToArray();
         var outputs = design.Signals.Where(s => s.Direction == "output").ToArray();
         var vectors = new List<Dictionary<string, string>>();

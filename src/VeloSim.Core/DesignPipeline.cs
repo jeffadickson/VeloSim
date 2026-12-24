@@ -2,9 +2,13 @@ namespace VeloSim;
 
 public enum FrontendMode { Surelog, Vfe, Parallel }
 
-public sealed class DesignPipeline(IProcessRunner? runner = null)
+public sealed partial class DesignPipeline(IProcessRunner? runner = null)
 {
+    private readonly bool customRunner = runner is not null;
     private readonly IProcessRunner runner = runner ?? new ProcessRunner();
+
+    internal static bool IsBuiltinUhdmTool(string? tool) =>
+        tool is not null && tool.Equals("builtin", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Parses a frontend selector (<c>surelog</c>, <c>vfe</c>, <c>parallel</c>/<c>dual</c>); null or empty uses VELOSIM_FRONTEND, defaulting to Surelog.</summary>
     public static FrontendMode ParseFrontendMode(string? value)
@@ -27,21 +31,24 @@ public sealed class DesignPipeline(IProcessRunner? runner = null)
         var directory = Path.GetFullPath(outputDirectory); Directory.CreateDirectory(directory);
         var normalized = Path.Combine(directory, "normalized.json"); var ir = Path.Combine(directory, "design.ir.json");
         if (File.Exists(normalized) || File.Exists(ir)) throw new IOException("Pipeline output artifacts already exist.");
-        var normalizerPath = normalizer ?? Environment.GetEnvironmentVariable("VELOSIM_UHDM_NORMALIZER") ?? "velosim-uhdm-normalize";
+        string? envNormalizer = Environment.GetEnvironmentVariable("VELOSIM_UHDM_NORMALIZER");
+        var normalizerPath = normalizer ?? envNormalizer ?? "velosim-uhdm-normalize";
+        bool useBuiltin = IsBuiltinUhdmTool(normalizerPath)
+            || (!customRunner && normalizer is null && envNormalizer is null && ArtifactMetadata.ResolveExecutable(normalizerPath, directory) is null);
         var normalizeTimeout = timeout ?? TimeSpan.FromMinutes(3);
         switch (mode)
         {
             case FrontendMode.Surelog:
             {
                 var elaboration = await new SurelogFrontend(runner).ElaborateAsync(sources, Path.Combine(directory, "surelog"), top, surelog, workers, timeout: timeout, cancellationToken: cancellationToken).ConfigureAwait(false);
-                var json = await NormalizeAsync(elaboration.UhdmPath, normalized, top, normalizerPath, directory, normalizeTimeout, "Surelog", cancellationToken).ConfigureAwait(false);
+                var json = await NormalizeAsync(elaboration.UhdmPath, normalized, top, normalizerPath, useBuiltin, directory, normalizeTimeout, "Surelog", cancellationToken).ConfigureAwait(false);
                 await File.WriteAllTextAsync(ir, NormalizedUhdm.Lower(json).ToJson(), cancellationToken).ConfigureAwait(false);
                 return ir;
             }
             case FrontendMode.Vfe:
             {
                 var elaboration = await new VfeFrontend(runner).ElaborateAsync(sources, Path.Combine(directory, "vfe"), top, vfe, timeout: timeout, cancellationToken: cancellationToken).ConfigureAwait(false);
-                var json = await NormalizeAsync(elaboration.UhdmPath, normalized, top, normalizerPath, directory, normalizeTimeout, "VFE", cancellationToken).ConfigureAwait(false);
+                var json = await NormalizeAsync(elaboration.UhdmPath, normalized, top, normalizerPath, useBuiltin, directory, normalizeTimeout, "VFE", cancellationToken).ConfigureAwait(false);
                 await File.WriteAllTextAsync(ir, NormalizedUhdm.Lower(json).ToJson(), cancellationToken).ConfigureAwait(false);
                 return ir;
             }
@@ -56,8 +63,8 @@ public sealed class DesignPipeline(IProcessRunner? runner = null)
                 if (vfeElabError is not null) throw new InvalidOperationException($"Parallel comparison failed: VFE elaboration failed while Surelog succeeded ({surelogElab!.UhdmPath}).\n  VFE error: {vfeElabError.Message}");
                 if (surelogElabError is not null) throw new InvalidOperationException($"Parallel comparison failed: Surelog elaboration failed while VFE succeeded ({vfeElab!.UhdmPath}).\n  Surelog error: {surelogElabError.Message}");
                 var vfeNormalized = Path.Combine(directory, "normalized.vfe.json");
-                var surelogNormTask = TryAsync(NormalizeAsync(surelogElab!.UhdmPath, normalized, top, normalizerPath, directory, normalizeTimeout, "Surelog", cancellationToken));
-                var vfeNormTask = TryAsync(NormalizeAsync(vfeElab!.UhdmPath, vfeNormalized, top, normalizerPath, directory, normalizeTimeout, "VFE", cancellationToken));
+                var surelogNormTask = TryAsync(NormalizeAsync(surelogElab!.UhdmPath, normalized, top, normalizerPath, useBuiltin, directory, normalizeTimeout, "Surelog", cancellationToken));
+                var vfeNormTask = TryAsync(NormalizeAsync(vfeElab!.UhdmPath, vfeNormalized, top, normalizerPath, useBuiltin, directory, normalizeTimeout, "VFE", cancellationToken));
                 var (a, surelogNormError) = await surelogNormTask.ConfigureAwait(false);
                 var (b, vfeNormError) = await vfeNormTask.ConfigureAwait(false);
                 if (surelogNormError is not null && vfeNormError is not null) throw new InvalidOperationException($"Parallel comparison failed: both frontends failed UHDM normalization.\n  Surelog: {surelogNormError.Message}\n  VFE: {vfeNormError.Message}");
@@ -86,11 +93,28 @@ public sealed class DesignPipeline(IProcessRunner? runner = null)
         catch (Exception ex) when (ex is not OperationCanceledException) { return (default, ex); }
     }
 
-    private async Task<string> NormalizeAsync(string uhdmPath, string normalizedPath, string top, string normalizer, string directory, TimeSpan timeout, string label, CancellationToken cancellationToken)
+    private async Task<string> NormalizeAsync(string uhdmPath, string normalizedPath, string top, string normalizer, bool builtin, string directory, TimeSpan timeout, string label, CancellationToken cancellationToken)
     {
-        var result = await runner.RunAsync(normalizer, [uhdmPath, normalizedPath, top], directory, timeout, cancellationToken).ConfigureAwait(false);
-        if (result.ExitCode != 0) throw new InvalidOperationException($"{label} UHDM normalizer failed (exit {result.ExitCode}) on {uhdmPath}: {result.StandardError}\n{result.StandardOutput}");
-        return await File.ReadAllTextAsync(normalizedPath, cancellationToken).ConfigureAwait(false);
+        if (builtin)
+        {
+            Uhdm.UhdmNormalizer.NormalizeFileTo(uhdmPath, normalizedPath, top);
+        }
+        else
+        {
+            var result = await runner.RunAsync(normalizer, [uhdmPath, normalizedPath, top], directory, timeout, cancellationToken).ConfigureAwait(false);
+            if (result.ExitCode != 0) throw new InvalidOperationException($"{label} UHDM normalizer failed (exit {result.ExitCode}) on {uhdmPath}: {result.StandardError}\n{result.StandardOutput}");
+        }
+        var json = await File.ReadAllTextAsync(normalizedPath, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                document.RootElement.TryGetProperty("format", out var format) &&
+                format.ValueKind == System.Text.Json.JsonValueKind.String && format.GetString() == "velosim.rtl.v1")
+                throw new IrValidationException("Structural velosim.rtl.v1 requires compile-rtl --exporter <velosim-uhdm-rtl>; compile expects legacy normalized UHDM.");
+        }
+        catch (System.Text.Json.JsonException) { /* Legacy lowerer owns malformed-input diagnostics. */ }
+        return json;
     }
 
     internal static string DescribeDifference(string stage, string surelogPath, string surelogText, string vfePath, string vfeText)
