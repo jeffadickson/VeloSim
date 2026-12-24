@@ -174,7 +174,9 @@ int main(int argc, char** argv) {
             opts.x_initial_edge = true;
             ++i;
         } else {
-            return usage();
+            size_t at = static_cast<size_t>(i);
+            if (!velosim::compiler::parse_coverage_option({argv, static_cast<size_t>(argc)}, at, opts.coverage)) return usage();
+            i = static_cast<int>(at);
         }
     }
     if (seen_timescale_override) {

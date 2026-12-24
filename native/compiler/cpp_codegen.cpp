@@ -774,6 +774,7 @@ protected:
     bool any_mixed_force_ = false;
     std::unordered_set<int> driven_cont_sigs_;
 #include "cpp_codegen_nets.inc"
+#include "cpp_codegen_coverage.inc"
 
     int next_force_expr_id_ = 1000000;
     std::vector<int> force_order_;
@@ -11969,6 +11970,10 @@ protected:
     }
 
     std::string gen(Node* n, uint32_t W, bool S) {
+        return cov_active_ ? cov_expression(n, gen_plain(n, W, S), W) : gen_plain(n, W, S);
+    }
+
+    std::string gen_plain(Node* n, uint32_t W, bool S) {
         if (!n) return zeroc(W == 0 ? 1 : W);
         if (W == 0) W = 1;
         if (W > kMaxWidth) W = kMaxWidth;
@@ -17191,6 +17196,10 @@ protected:
     }
 
     void gen_stmt(Node* s, std::string& o, int in, bool comb) {
+        cov_statement(s, o, in, [&] { gen_plain_stmt(s, o, in, comb); });
+    }
+
+    void gen_plain_stmt(Node* s, std::string& o, int in, bool comb) {
         if (!s) return;
         struct RootScopeGuard {
             Node*& slot;
@@ -17380,7 +17389,9 @@ protected:
                 SW sc = self(c);
                 const bool has_sva = stmt_has_concurrent_sva(s);
                 std::string sva_gc;
+                ++cov_mute_; // The statement itself counts its condition.
                 if (has_sva) sva_gc = "(" + nz(gen(c, sc.w, false), sc.w) + ")";
+                --cov_mute_;
                 o += I + "if (" + nz(gen(c, sc.w, false), sc.w) + ") {\n";
                 if (has_sva) proc_sva_conds_.push_back(sva_gc);
                 gen_stmt(ref1(s, "VpiStmt"), o, in + 1, comb);
@@ -18349,6 +18360,7 @@ protected:
                 o += I + "if (" + enabled + ") {\n";
                 o += I + "if (" + nz(gen(c, std::max<uint32_t>(sc.w, 1), false), std::max<uint32_t>(sc.w, 1)) + ") {\n";
                 o += I + "  ++" + owner + (cover ? "_sva_cover_count" : "_sva_pass_count") + ";\n";
+                if (cover) o += I + "  " + cov_cover(s, "1") + "\n";
                 if (Node* ps = ref1(s, "Stmt")) gen_stmt(ps, o, in + 1, comb);
                 o += I + "}";
                 if (!cover) {
@@ -20068,7 +20080,7 @@ protected:
                             tick_dst += "        if (f) { ++_sva_fail_count; }\n";
                         else defer("fails", "      ++_sva_fail_count;\n" + fail_code);
                     } else {
-                        tick_dst += "        _sva_cover_count += (_sva" + I + ".passes - _sva_cov_done" + I + "); _sva_cov_done" + I + " = _sva" + I + ".passes;\n";
+                        tick_dst += "        " + cov_cover(a, "_sva" + I + ".passes - _sva_cov_done" + I) + "_sva_cover_count += (_sva" + I + ".passes - _sva_cov_done" + I + "); _sva_cov_done" + I + " = _sva" + I + ".passes;\n";
                     }
                     if (!pass_code.empty()) defer("passes", pass_code);
                 }
@@ -20091,7 +20103,7 @@ protected:
                             obs += "          _sva_fail_count += _n_act;\n";
                         obs += "        } else {\n";
                         obs += "          _sva" + I + ".passes += _n_act;\n";
-                        if (kind == 2) obs += "          _sva_cover_count += (_sva" + I + ".passes - _sva_cov_done" + I + "); _sva_cov_done" + I + " = _sva" + I + ".passes;\n";
+                        if (kind == 2) obs += "          " + cov_cover(a, "_sva" + I + ".passes - _sva_cov_done" + I) + "_sva_cover_count += (_sva" + I + ".passes - _sva_cov_done" + I + "); _sva_cov_done" + I + " = _sva" + I + ".passes;\n";
                         obs += "        }\n";
                         obs += "        _sva" + I + ".kill(); _sva_pending = true; break;\n";
                         obs += "      }\n";
@@ -20194,6 +20206,8 @@ protected:
                 }
             }
         }
+        if (const auto points = cov_.constructed.find(c->node); points != cov_.constructed.end())
+            for (const int point : points->second) o += "    " + cov_hit(point) + "\n";
         c->finit_code = std::move(o);
         cur_scope_ = c->node;
         if (!c->ctor && !c->is_interface) c->implicit_ctor = constructor_prologue(c);
@@ -21156,7 +21170,9 @@ protected:
                 if (lower_inertial(it)) break;
                 [[fallthrough]];
             case IK::Bind:
-                gen_assign(it.lhs, it.rhs, true, true, it.code, 2, it.lscope, it.rscope);
+                cov_statement(it.continuous, it.code, 2, [&] {
+                    gen_assign(it.lhs, it.rhs, true, true, it.code, 2, it.lscope, it.rscope);
+                });
                 break;
             case IK::Comb:
                 it.code += "    {\n";
@@ -24053,6 +24069,10 @@ protected:
     }
 
     void gen_coro_stmt(Node* s, std::string& o, int in) {
+        cov_statement(s, o, in, [&] { gen_plain_coro_stmt(s, o, in); });
+    }
+
+    void gen_plain_coro_stmt(Node* s, std::string& o, int in) {
         if (!s) return;
         const std::string I = ind_s(in);
         const std::string top = cur_cls_ ? "_g_top->" : "";
@@ -27249,12 +27269,14 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 o += "  void seq" + std::to_string(sid++) + "() {\n" + items_[i]->code + "  }\n";
             }
         o += "  void init_static() {\n";
+        if (cov_active_) o += "    _vcov_on = _vcov_static;\n    _vcov_static = 0;\n";
         for (auto& it : items_)
             if (it->is_static) o += it->code;
+        if (cov_active_) o += "    _vcov_on = 1;\n";
         o += "  }\n";
         for (size_t k = 0; k < parts_.size(); ++k) {
             const std::string K = std::to_string(k);
-            o += "  void eval_comb" + K + "() {\n";
+            o += "  void eval_comb" + K + "() {\n" + cov_probe_code();
             // Sample procedural sources after active/inactive work and NBA
             // commit, before continuous drivers and their consumers settle.
             std::string live_forces_code;
@@ -27314,9 +27336,10 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             // Each scheduled item owns its locals and ends at a complete
             // statement. Never split an item or reorder a producer and reader.
             const auto& order = parts_[k].comb;
-            auto body = [&](size_t j) -> const std::string& {
-                return items_[static_cast<size_t>(order[j])]->code;
-            };
+            std::vector<std::string> bodies;
+            bodies.reserve(order.size());
+            for (const int index : order) bodies.push_back(cov_gated(*items_[static_cast<size_t>(index)]));
+            auto body = [&](size_t j) -> const std::string& { return bodies[j]; };
             constexpr size_t target = 32 * 1024;
             size_t total = 0;
             for (size_t j = 0; j < order.size(); ++j) total += body(j).size();
@@ -27340,7 +27363,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             } else {
                 for (size_t n = 0; n < ends.size(); ++n) o += "    " + helper(n) + ";\n";
             }
-            if (cyclic_) o += "    if (!_chg" + K + ") break;\n    }\n";
+            if (cyclic_) o += std::string(cov_active_ ? "    _vcov_cause = 0;\n" : "") + "    if (!_chg" + K + ") break;\n    }\n";
+            if (cov_active_) o += "    _vcov_cause = 0;\n    _vcov_on = 1;\n    if (!_vcov_hold && !_vcov_quiet) _vcov_toggles();\n";
             o += "  }\n";
             size_t first = 0;
             for (size_t n = 0; n < ends.size(); ++n) {
@@ -27400,6 +27424,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             if (a->akind == 0 && !a->function_local && !a->block_array && a->cpp.rfind("f_", 0) != 0 && a->depth > 65536) o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", " + arr_elem_cpp_type(a.get()) + "{});\n";
         o += "    try {\n";
         if (!used_vif_defs_.empty()) o += "    _init_vifs();\n";
+        o += cov_constructor();
         o += "    init_var_values();\n";
         // Settle constant drivers and combinational logic before time-0 initial blocks, so a delay-free
         // `initial` reads continuously-assigned nets (`wire [2:0] X = 3'b110; ... if (sub[0].x ...)`) with
@@ -27436,9 +27461,13 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             for (size_t k = 0; k < parts_.size(); ++k) o += "    commit" + std::to_string(k) + "();\n";
         }
         o += "    _init_done = true;\n";
+        if (cov_active_) o += "    _vcov_static = 1;\n";
         o += "    init_static();\n";
         o += sva_init_;
+        if (cov_active_) o += "    _vcov_hold = false;\n    _vcov_cause = " + lit(~uint64_t{0}) + ";\n";
         for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
+        // The first evaluation takes in every input, changed or not.
+        if (cov_active_) o += "    _vcov_cause = " + lit(cov_input_causes_) + ";\n";
         if (mt) o += "    eval_epi();\n";
         for (size_t k = 0; k < parts_.size(); ++k) {
             for (size_t i = 0; i < parts_[k].edge_code.size(); ++i) {
@@ -27611,12 +27640,17 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 for (auto& [lj, sq] : run) {
                     o += "        if (t" + std::to_string(lj) + ") { ";
                     if (wait_processes_ || calendar || delayed_edges_ || startup_edges_) o += "_startup_peer_pending = --ready != 0; ";
+                    if (cov_active_) o += "_vcov_next |= " + lit(cov_triggers_[P.seq[static_cast<size_t>(lj)]]) + "; ";
                     o += run_process("seq" + std::to_string(sq) + "();") + " }\n";
                 }
                 if (calendar) o += "        if (slot_due) { _startup_peer_pending = false; _run_startup_slot(); }\n";
-                o += "        eval_comb" + K + "();\n      }\n";
+                // Values between two regions of one step are not worth counting.
+                if (cov_active_) o += "        _vcov_quiet = true;\n";
+                o += "        eval_comb" + K + "();\n";
+                if (cov_active_) o += "        _vcov_quiet = false;\n";
+                o += "      }\n";
                 const std::string cmt = (use_coro_ && coro_has_nba_ && k == 0) ? "if (!_coro_nba_pending) commit0();" : ("commit" + K + "();");
-                o += "      if (!_did_snap) break;\n      " + cmt + "\n      eval_comb" + K + "();\n    }\n";
+                o += "      if (!_did_snap) break;\n      " + cmt + "\n" + (cov_active_ ? "      _vcov_cause |= _vcov_next;\n      _vcov_next = 0;\n" : "") + "      eval_comb" + K + "();\n    }\n";
             }
             o += "  }\n";
         }
@@ -27664,6 +27698,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 o += finish_sva;
             }
             if (uses_post_) o += "    vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL);\n";
+            if (cov_active_) o += "    _vcov_toggles();\n";
             o += "  }\n";
         } else {
             const size_t T = std::min<size_t>(opts_.threads, parts_.size());
@@ -27721,6 +27756,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
 
     std::string compat_members(const std::string& cls) {
         std::string o;
+        o += cov_members() + cov_toggle_method();
         o += "  // ---- Verilator-compatible model API ----\n";
         o += "  VerilatedContext* _ctx = nullptr;\n";
         o += "  VerilatedContext* contextp() const { return _ctx; }\n";
@@ -28304,6 +28340,7 @@ EmitResult Gen::run() {
         }
     }
 
+    plan_coverage_points();
     detect_coro_mode();
     if ((has_named_events_ || has_ipc_) && !use_coro_) {
         calendar_limit(top_node_, "named events and IPC primitives require two-state coroutine execution");
@@ -28356,6 +28393,7 @@ EmitResult Gen::run() {
         if (f->is_dpi_export || f->is_dpi_import) gen_fn(f.get());
     for (auto& c : classes_) gen_finit(c.get());
     gen_all();
+    cov_find_causes();
     // The generated comb order may differ per partition; keep the global topological order.
     gen_init_values();
     gen_sva();

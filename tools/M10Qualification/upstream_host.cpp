@@ -144,5 +144,11 @@ int main(int argc, char** argv) {
     if (context.gotError()) return 1; // Invalid reset options must not start simulation.
     vsim_rt::sv_srandom(0);
     Vt model(&context);
-    return exercise(model, context);
+    const int status = exercise(model, context);
+#ifdef VS_COVERAGE_FILE
+    context.coveragep()->forcePerInstance(VS_COVERAGE_PER_INSTANCE);
+    if (constexpr std::string_view file = VS_COVERAGE_FILE; !file.empty()) context.coveragep()->write(std::string(file));
+    else context.coveragep()->write();
+#endif
+    return status;
 }

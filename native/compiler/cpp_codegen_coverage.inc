@@ -1,0 +1,248 @@
+// Members of Gen that count coverage points in the generated model.
+//
+// `_vcov` holds the counters. `_vcov_on` is 1 while code runs because of a real event, and 0 while combinational
+// logic is evaluated again only to settle: such logic counts once for each cause of its inputs changing.
+
+CoveragePlan cov_;
+bool cov_active_ = false;
+int cov_mute_ = 0;                                       ///< Generating a copy of code that already counts.
+const Node* cov_stmt_ = nullptr;                         ///< Statement whose counting code is being placed.
+std::unordered_map<const Item*, uint64_t> cov_causes_;   ///< Bits of `_vcov_cause` that make an item count.
+std::unordered_map<int, uint64_t> cov_triggers_;         ///< Bits of clocked items.
+std::map<std::string, uint64_t> cov_probes_;             ///< Signals watched for changes: C++ name and bit.
+std::map<std::string, std::string> cov_probe_types_;
+
+uint64_t cov_input_causes_ = 0;
+
+static constexpr uint64_t kCovAll = uint64_t{1} << 63; ///< Startup: everything counts.
+
+std::string cov_owner() const { return cur_cls_ ? "_g_top->" : ""; }
+
+std::string cov_hit(int point) const {
+    const auto owner = cov_owner();
+    return owner + "_vcov[" + std::to_string(point) + "] += " + owner + "_vcov_on;";
+}
+
+void plan_coverage_points() {
+    if (!opts_.coverage.any()) return;
+    if (opts_.four_state || !compat()) {
+        err("VSIM_UNSUPPORTED coverage requires the two-state backend and the VerilatedContext interface");
+        return;
+    }
+    opts_.threads = 1; // Counters are plain integers.
+    Node* const saved_scope = cur_scope_;
+    const auto quietly = [&](auto query) {
+        const size_t errors = res_.errors.size();
+        const auto value = query();
+        while (res_.errors.size() > errors) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+        return value;
+    };
+    CoverageTypes types;
+    types.enter = [&](Node* scope) { cur_scope_ = scope; };
+    types.width = [&](Node* n) {
+        const auto signal = sig_by_node_.find(n);
+        return signal != sig_by_node_.end() ? signal->second->w : quietly([&] { return self(n).w; });
+    };
+    types.is_signed = [&](Node* n) { return quietly([&] { return self(n).s; }); };
+    types.is_real = [&](Node* n) { return quietly([&] { return is_real_expr(n); }); };
+    cov_ = plan_coverage(db_, opts_.coverage, opts_.scope_root, types);
+    cur_scope_ = saved_scope;
+    for (const auto& message : cov_.errors) err("VSIM_INVALID_INPUT " + message);
+    cov_active_ = !cov_.points.empty();
+}
+
+/// Tests one operand value. A call keeps the value it returned when the statement ran.
+std::string cov_term(const CoverageTerm& term) {
+    Node* const n = const_cast<Node*>(term.expr);
+    ++cov_mute_;
+    const SW size = self(n);
+    const uint32_t width = std::max<uint32_t>(size.w, 1);
+    const auto kept = cov_.captures.find(n);
+    std::string code = kept != cov_.captures.end() ? cov_owner() + "_vcov_kept[" + std::to_string(kept->second) + "]" : gen(n, width, size.s);
+    if (term.bit >= 0)
+        code = width > 64 ? "((((" + code + ") >> " + std::to_string(term.bit) + ").low64() & 1u) != 0)"
+                          : "(((" + code + ") >> " + std::to_string(term.bit) + ") & 1u)";
+    else code = kept != cov_.captures.end() ? "(" + code + " != 0)" : nz(code, width);
+    --cov_mute_;
+    return term.value ? code : "!" + code;
+}
+
+/// Counts matches of a cover property, sequence or statement.
+std::string cov_cover(const Node* n, const std::string& matches) const {
+    const auto point = cov_.covers.find(n);
+    if (point == cov_.covers.end()) return {};
+    return cov_owner() + "_vcov[" + std::to_string(point->second) + "] += static_cast<uint32_t>(" + matches + "); ";
+}
+
+void cov_place(const std::vector<CoverageHit>& hits, std::string& o, int in) {
+    for (const auto& hit : hits) {
+        std::string test;
+        for (const auto& term : hit.when) test += (test.empty() ? "" : " && ") + cov_term(term);
+        o += ind_s(in) + (test.empty() ? "" : "if (" + test + ") ") + cov_hit(hit.point) + "\n";
+    }
+}
+
+/// Surrounds a generated statement with its counting code. Generators may hand a statement on to each other.
+template <class Generate>
+void cov_statement(Node* s, std::string& o, int in, Generate generate) {
+    if (!cov_active_ || !s || s == cov_stmt_) { generate(); return; }
+    const auto it = cov_.statements.find(s);
+    const Node* const outer = cov_stmt_;
+    cov_stmt_ = s;
+    if (it != cov_.statements.end() && !cov_mute_) cov_place(it->second.before, o, in);
+    generate();
+    if (it != cov_.statements.end() && !cov_mute_) cov_place(it->second.after, o, in);
+    cov_stmt_ = outer;
+}
+
+/// Adds counting to a generated expression, for points that depend on its value.
+std::string cov_expression(const Node* n, std::string code, uint32_t width) {
+    if (cov_mute_) return code;
+    if (const auto it = cov_.captures.find(n); it != cov_.captures.end() && width <= 64)
+        code = "(" + cov_owner() + "_vcov_kept[" + std::to_string(it->second) + "] = static_cast<uint64_t>(" + code + "))";
+    if (const auto it = cov_.choices.find(n); it != cov_.choices.end()) {
+        const auto& choice = it->second;
+        std::string body;
+        if (choice.yes == choice.no) {
+            for (const int point : choice.yes) body += cov_hit(point) + " ";
+        } else {
+            for (const int point : choice.yes) body += "if (" + nz("_v", width) + ") " + cov_hit(point) + " ";
+            for (const int point : choice.no) body += "if (!" + nz("_v", width) + ") " + cov_hit(point) + " ";
+        }
+        code = "[&](auto _v) { " + body + "return _v; }(" + code + ")";
+    }
+    return code;
+}
+
+/// Works out which events make each combinational item count.
+void cov_find_causes() {
+    cov_causes_.clear();
+    cov_triggers_.clear();
+    cov_probes_.clear();
+    cov_probe_types_.clear();
+    cov_input_causes_ = 0;
+    if (!cov_active_) return;
+    int next = 0;
+    const auto fresh = [&] { return uint64_t{1} << (next++ % 63); };
+    std::map<std::string, uint64_t> triggers;
+    std::unordered_map<int, uint64_t> from; // signal or array id -> causes
+    std::set<int> driven, probed;
+    for (const auto& it : items_)
+        if (it->k == IK::Cont || it->k == IK::Bind || it->k == IK::Comb) driven.insert(it->rw.writes.begin(), it->rw.writes.end());
+    for (size_t i = 0; i < items_.size(); ++i) {
+        const auto& it = *items_[i];
+        if (it.k != IK::Seq) continue;
+        std::string name;
+        for (const auto& [id, rising] : it.edge_use) name += (rising ? "+" : "-") + std::to_string(id) + ",";
+        for (const int id : it.chg_use) name += "~" + std::to_string(id) + ",";
+        auto [known, added] = triggers.try_emplace(name, 0);
+        if (added) known->second = fresh();
+        cov_triggers_[static_cast<int>(i)] = known->second;
+        for (const int id : it.rw.writes) from[id] |= known->second;
+        driven.insert(it.rw.writes.begin(), it.rw.writes.end());
+    }
+    // Everything else that combinational logic reads is set from outside, or by a process that waits.
+    std::set<int> read;
+    for (const auto& it : items_)
+        if (it->k == IK::Cont || it->k == IK::Bind || it->k == IK::Comb) read.insert(it->rw.reads.begin(), it->rw.reads.end());
+    for (const auto& s : sigs_) {
+        if (s->local || s->vkind != 0 || !read.contains(s->id) || driven.contains(s->id) || s->cpp.empty()) continue;
+        const uint64_t bit = fresh();
+        from[s->id] |= bit;
+        if (s->top_port) cov_input_causes_ |= bit;
+        cov_probes_[s->cpp] = bit;
+        cov_probe_types_[s->cpp] = stype(s->w);
+    }
+    std::map<int, RW> groups;
+    for (const auto& it : items_)
+        if (it->grp >= 0) {
+            groups[it->grp].reads.insert(it->rw.reads.begin(), it->rw.reads.end());
+            groups[it->grp].writes.insert(it->rw.writes.begin(), it->rw.writes.end());
+        }
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (const auto& it : items_) {
+            if (it->k != IK::Cont && it->k != IK::Bind && it->k != IK::Comb) continue;
+            const RW& rw = it->grp >= 0 ? groups[it->grp] : it->rw;
+            uint64_t causes = kCovAll;
+            for (const int id : rw.reads)
+                if (const auto f = from.find(id); f != from.end()) causes |= f->second;
+            cov_causes_[it.get()] = causes;
+            for (const int id : it->rw.writes) {
+                auto& have = from[id];
+                if ((have | (causes & ~kCovAll)) != have) { have |= causes & ~kCovAll; changed = true; }
+            }
+        }
+    }
+}
+
+/// Code of a combinational item, counting only if one of its causes is pending.
+std::string cov_gated(const Item& it) const {
+    if (!cov_active_ || it.code.empty()) return it.code;
+    const auto causes = cov_causes_.find(&it);
+    return "    _vcov_on = (_vcov_cause & " + lit(causes == cov_causes_.end() ? kCovAll : causes->second) + ") != 0;\n" + it.code;
+}
+
+/// Notes which watched signals changed since the last evaluation.
+std::string cov_probe_code() const {
+    std::string o;
+    for (const auto& [name, bit] : cov_probes_)
+        o += "    if (!(_vcov_was_" + name + " == " + name + ")) { _vcov_was_" + name + " = " + name + "; _vcov_cause |= " + lit(bit) + "; }\n";
+    if (!o.empty() || cov_active_) o += "    if (_vcov_hold) _vcov_cause = 0;\n";
+    return o;
+}
+
+std::string cov_members() const {
+    if (!cov_active_) return {};
+    const auto quoted = [](const std::string& text) {
+        std::string out = "\"";
+        for (const char c : text) {
+            if (c == '\001') out += "\\001";
+            else if (c == '\002') out += "\\002\"\""; // Keep a following digit out of the escape.
+            else { if (c == '\\' || c == '"') out += '\\'; out += c; }
+        }
+        return out + "\"";
+    };
+    std::string o = "  // ---- Coverage ----\n  static inline const vsim_rt::CoveragePoint _vcov_points[] = {\n";
+    for (const auto& p : cov_.points) o += "    {" + quoted(p.key) + ", " + quoted(p.hier) + "},\n";
+    o += "  };\n  uint32_t* _vcov = nullptr;\n  uint32_t _vcov_on = 1, _vcov_static = 0;\n"
+         "  uint64_t _vcov_cause = 0, _vcov_next = 0;\n  bool _vcov_hold = true;\n";
+    if (!cov_.captures.empty()) o += "  uint64_t _vcov_kept[" + std::to_string(cov_.captures.size()) + "] = {};\n";
+    for (const auto& [name, type] : cov_probe_types_) o += "  " + type + " _vcov_was_" + name + "{};\n";
+    return o;
+}
+
+/// Compares every covered signal with its last value. Signals start at 0 in this respect.
+std::string cov_toggle_method() const {
+    if (!cov_active_) return {};
+    std::string fields, body;
+    size_t number = 0;
+    for (const auto& t : cov_.toggles) {
+        const auto signal = sig_by_node_.find(t.variable);
+        const auto array = arr_by_node_.find(t.variable);
+        const Sig* const s = signal != sig_by_node_.end() ? signal->second : nullptr;
+        const Arr* const a = array != arr_by_node_.end() ? array->second : nullptr;
+        if (s ? s->vkind != 0 || s->mixed_record : !a || a->akind != 0) continue;
+        const uint32_t width = s ? s->w : a->ew;
+        for (size_t i = 0; i < t.bits.size();) {
+            // One comparison for each word that has covered bits.
+            const uint32_t element = t.bits[i].element, word = t.bits[i].bit / 64;
+            const size_t first = i;
+            uint64_t mask = 0;
+            for (; i < t.bits.size() && t.bits[i].element == element && t.bits[i].bit / 64 == word; ++i) mask |= uint64_t{1} << (t.bits[i].bit % 64);
+            std::string value = s ? s->cpp : a->cpp + "[" + std::to_string(element) + "]";
+            value = width > 64 ? "(" + value + ").w[" + std::to_string(word) + "]" : "static_cast<uint64_t>(" + value + ")";
+            body += "    vsim_rt::cover_toggles(_vcov + " + std::to_string(static_cast<size_t>(t.point) + 2 * first) + ", " + value + ", _vcov_last[" +
+                    std::to_string(number++) + "], " + lit(mask) + ");\n";
+        }
+    }
+    if (number) fields = "  uint64_t _vcov_last[" + std::to_string(number) + "] = {};\n";
+    return fields + "  bool _vcov_quiet = false;\n  void _vcov_toggles() {\n" + body + "  }\n";
+}
+
+std::string cov_constructor() const {
+    if (!cov_active_) return {};
+    std::string o = "    _vcov = _ctx->coveragep()->add(_vcov_points, " + std::to_string(cov_.points.size()) + ");\n";
+    for (const int point : cov_.startup) o += "    ++_vcov[" + std::to_string(point) + "];\n";
+    return o;
+}
