@@ -72,6 +72,12 @@ module t_o1;
     @(posedge clk); #7 $display("%h %h %0d %0d %0d", q[0][0], q[3][1], m[1][0], m[1][1], m[0][2]);
   end
 endmodule
-module t; t_g1 i_g1(); t_k6 i_k6(); t_g3 i_g3(); t_o1 i_o1();
+// An array of one element is still an array when a nonblocking default clears it.
+module t_n1; logic clk = 0; logic [7:0] a [1], b [2];
+  logic [1:0][3:0] c [1];
+  always @(posedge clk) begin a <= '{default: 8'h3}; b <= '{default: 8'h4}; c <= '{default: '1}; end
+  initial begin a[0] = 9; #60 clk = 1; #1 $display("%h %h %h %h", a[0], b[0], b[1], c[0]); end
+endmodule
+module t; t_n1 i_n1(); t_g1 i_g1(); t_k6 i_k6(); t_g3 i_g3(); t_o1 i_o1();
   initial #100 begin $display("VECTORPATTERNS_OK"); $finish; end
 endmodule

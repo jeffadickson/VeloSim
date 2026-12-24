@@ -2092,6 +2092,7 @@ CONSTVECTORS_OK]=])
 sub_g3 11111111 00010001
 00 00 3 4
 80 87 1 7 9
+03 04 04 ff
 VECTORPATTERNS_OK]=])
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
       message(FATAL_ERROR "Wrong vector pattern result ${rc} ${out} ${err}")
