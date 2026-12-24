@@ -103,9 +103,10 @@ public:
         if (failed_.load(std::memory_order_relaxed)) rethrow();
     }
 
-    // Spins until `value` has reached `target`. Gives the processor away after a while, in case the other lane needs it.
+    // Spins until `value` has reached `target`. Soon gives the processor away between looks, because on a busy machine the other
+    // lane may be waiting for it.
     void wait_until(const std::atomic<std::uint64_t>& value, std::uint64_t target) const noexcept {
-        const unsigned patience = crowded_ ? 32u : 4096u;
+        const unsigned patience = crowded_ ? 16u : 64u;
         for (unsigned spins = 0; value.load(std::memory_order_acquire) < target; ++spins) {
             if (spins < patience) cpu_relax();
             else std::this_thread::yield();

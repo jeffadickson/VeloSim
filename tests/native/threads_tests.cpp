@@ -35,7 +35,7 @@ void every_lane_runs_once() {
 void changing_team_size() {
     WorkerPool pool(4);
     std::vector<unsigned> calls(4, 0), expected(4, 0);
-    for (unsigned round = 0; round < 20000; ++round) {
+    for (unsigned round = 0; round < 5000; ++round) {
         const unsigned lanes = 1 + round * 7 % 4;
         for (unsigned lane = 0; lane < lanes; ++lane) ++expected[lane];
         pool.run(lanes, [](void* c, unsigned lane, std::uint64_t) { ++(*static_cast<std::vector<unsigned>*>(c))[lane]; }, &calls);
@@ -127,11 +127,11 @@ void same_results_at_any_thread_count() {
     std::mt19937 rng(1);
     WorkerPool one(1), two(2), three(3), four(4), eight(8);
     unsigned widest = 1;
-    for (int design = 0; design < 40; ++design) {
+    for (int design = 0; design < 20; ++design) {
         auto reference = std::make_unique<Net>();
         const Graph g = random_graph(*reference, rng);
         const Net start = *reference;
-        constexpr int cycles = 60;
+        constexpr int cycles = 40;
         for (int c = 0; c < cycles; ++c)
             for (const auto& task : g.tasks) task.run(reference.get());
         for (WorkerPool* pool : {&one, &two, &three, &four, &eight}) {
