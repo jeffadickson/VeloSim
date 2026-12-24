@@ -2705,7 +2705,55 @@
     }
 
     std::unordered_set<Cls*> random_classes_;
+    // Library classes whose random draw has no translation, with the first refusal. A package such
+    // as UVM declares many classes that a design never randomizes, but they share a base with
+    // the ones it does. Drawing one of these stops the simulation with that message instead.
+    std::unordered_map<Cls*, std::string> undrawn_;
+
+    static bool in_package(Node* n) {
+        for (; n; n = n->parent)
+            if (n->object_type() == OT::Package) return true;
+        return false;
+    }
+
+    // Runs a check of one class and turns its refusal into a stop at run time, unless the design
+    // itself randomizes that very class.
+    template <class Check> bool allow_undrawn(Cls* c, Cls* called, Node* call, Check&& check) {
+        const size_t errors = res_.errors.size();
+        if (check()) return true;
+        if (!in_package(c->node) || (c == called && !in_package(call))) return false;
+        std::string reason = res_.errors.size() > errors ? res_.errors[errors] : "class randomization requires constraint solving";
+        while (res_.errors.size() > errors) {
+            errset_.erase(res_.errors.back());
+            res_.errors.pop_back();
+        }
+        random_domains_.erase(c);
+        graph_draws_.erase(c);
+        scalar_draws_.erase(c);
+        random_classes_.insert(c);
+        undrawn_.emplace(c, std::move(reason));
+        return true;
+    }
+
+    std::string undrawn_stop(Cls* c) const {
+        return "      std::fputs(\"" + cstr("%Error: randomize() of " + c->sv_name + ": " + undrawn_.at(c)) + "\\n\", stderr);\n"
+               "      _g_top->_record_task(true, true);\n"
+               "      return false;\n";
+    }
+
     bool prepare_random(Cls* type, Node* call) {
+        if (auto it = undrawn_.find(type); type && it != undrawn_.end()) {
+            if (in_package(call)) return true;
+            err(it->second);
+            return false;
+        }
+        if (!type || !compat() || opts_.four_state || opts_.threads != 1 || type->is_interface)
+            return prepare_family(type, call);
+        return allow_undrawn(type, type, call, [&] { return prepare_family(type, call); });
+    }
+
+    bool prepare_family(Cls* type, Node* call) {
+        Cls* const called = type;
         if (!compat() || opts_.four_state || opts_.threads != 1 || !type || type->is_interface) {
             unsupported(call, "object randomization requires a concrete single-thread two-state model");
             return false;
@@ -2756,102 +2804,108 @@
             auto* c = entry.get();
             if (!class_assignable(c, type)) continue;
             family.push_back(c);
-            bool marked = false;
-            for (auto* tag : lst(c->node, "Attributes"))
-                if (tag->name() == "vfe.random_fields" && tag->get_field_string("VpiValue") == "1")
-                    marked = true;
-            Domains domains;
-            domains.invocation = call;
-            if (!marked) {
-                unsupported(call, "random field metadata missing, rebuild with VFE-M10-RAND-029");
-                return false;
-            }
-            // A sibling may need a graph draw even when the method
-            // was looked up through an unconstrained base. Never feed
-            // those predicates to the independent interval solver.
-            if (c->base && needs_graph(c)) {
-                if (has_cycles(c)) {
-                    unsupported(call,"RAND_CYCLE_DOMAIN: joint cyclic domains require a joint permutation");
-                    return false;
-                }
-                auto draw=graph_draw(c,call,nullptr);
-                if (draw.empty()) return false;
-                graph_draws_.emplace(c,std::move(draw));
-                continue;
-            }
-            if (!collect_domains(c, domains)) return false;
-            // Even an unconstrained parent needs deferred scalar writes
-            // when a child draw can fail.
-            bool has_child=false;
-            for (auto* scope=c; scope && !has_child; scope=scope->base)
-                has_child=std::any_of(scope->fields.begin(),scope->fields.end(),[](auto* f) {
-                    return f->vkind==3 && f->node->get_field_int("VpiRandType")==2;
-                });
-            if (has_cycles(c) && (has_child || domains.ordered || domains.address || domains.handles ||
-                domains.distributed || !domains.arrays.empty() || !domains.wide.empty() ||
-                !domains.order.empty() || !domains.order_bounds.empty() || !domains.unsigned_terms.empty())) {
-                unsupported(call,"RAND_CYCLE_DOMAIN: expected independent scalar intervals");
-                return false;
-            }
-            for (auto* f:c->fields) if (f->w>64 && !f->sgn && !f->static_prop &&
-                f->node->object_type()==OT::BitVar && f->node->get_field_int("VpiRandType")==2)
-                domains.independent_wide=true;
-            if ((domains.independent_wide || !domains.wide_nonzero.empty()) && (has_child || c->base || has_cycles(c) ||
-                domains.ordered || domains.address || domains.distributed || domains.handles ||
-                !domains.arrays.empty() || !domains.wide.empty() || !domains.order.empty())) {
-                unsupported(call,"RAND_WIDE: expected independent unsigned fields");
-                return false;
-            }
-            if (!domains.guards.empty() || has_child || domains.ordered || domains.address || domains.handles || domains.distributed ||
-                domains.independent_wide || !domains.wide_nonzero.empty() || !domains.scalars.empty() || !domains.arrays.empty() || !domains.wide.empty()) {
-                for (auto* scope = c; scope; scope = scope->base) for (auto* f : scope->fields) {
-                    if (f != c->find_field(f->sv_name)) {
-                        unsupported(call, "shadowed fields in constrained class");
-                        return false;
-                    }
-                }
-                random_domains_[c] = std::move(domains);
-            }
-            for (auto* v : lst(c->node, "Variables")) {
-                const auto kind = v->get_field_int("VpiRandType");
-                if (kind == 1) continue;
-                if (kind==2 && v->object_type()==OT::ArrayVar &&
-                    (random_sequence(v, c->find_arr_field(v->name())) ||
-                     handle_sequence(v,c->find_arr_field(v->name())))) continue;
-                const auto field = c->field_map.find(v->name());
-                const auto t = v->object_type();
-                if (kind==2 && t==OT::ClassVar && field!=c->field_map.end() && field->second->node==v &&
-                    field->second->vkind==3 && !field->second->static_prop && v->get_field_bool("VpiIsRandomized")) {
-                    if (!independent_child(c,field->second,call)) return false;
-                    continue;
-                }
-                if (t==OT::RealVar) {
-                    // Constrained real arithmetic and cyclic real variables have
-                    // no translation to the bounded integral domain solver.
-                    if (kind!=2 || field==c->field_map.end() || field->second->node!=v ||
-                        field->second->vkind!=1 || field->second->w!=64 || field->second->static_prop ||
-                        !v->get_field_bool("VpiIsRandomized") || c->base || random_domains_.contains(c) ||
-                        !lst(c->node,"Constraints").empty()) {
-                        unsupported(v,"RAND_REAL: expected independent instance rand real");
-                        return false;
-                    }
-                    continue;
-                }
-                const bool integral = t == OT::ByteVar || t == OT::ShortIntVar || t == OT::IntVar ||
-                    t == OT::LongIntVar || t == OT::IntegerVar || t == OT::BitVar || t == OT::LogicVar ||
-                    t == OT::EnumVar;
-                if ((kind != 2 && kind != 3) || !integral || field == c->field_map.end() || field->second->node != v ||
-                    (field->second->static_prop && kind!=2) || !v->get_field_bool("VpiIsRandomized") ||
-                    (field->second->w>64 && (!random_domains_.contains(c) ||
-                     (!random_domains_.at(c).wide_nonzero.contains(field->second) &&
-                      !(random_domains_.at(c).independent_wide && kind==2 && t==OT::BitVar &&
-                        !field->second->sgn && !field->second->static_prop))))) {
-                    unsupported(call, "object randomization needs rand or nonstatic randc integral fields up to 64 bits: " + v->name());
-                    return false;
-                }
-            }
+            if (!allow_undrawn(c, called, call, [&] { return prepare_class(c, call); })) return false;
         }
         random_classes_.insert(family.begin(), family.end());
+        return true;
+    }
+
+    // One class of the family. Its draw replaces the inherited one.
+    bool prepare_class(Cls* c, Node* call) {
+        bool marked = false;
+        for (auto* tag : lst(c->node, "Attributes"))
+            if (tag->name() == "vfe.random_fields" && tag->get_field_string("VpiValue") == "1")
+                marked = true;
+        Domains domains;
+        domains.invocation = call;
+        if (!marked) {
+            unsupported(call, "random field metadata missing, rebuild with VFE-M10-RAND-029");
+            return false;
+        }
+        // A sibling may need a graph draw even when the method
+        // was looked up through an unconstrained base. Never feed
+        // those predicates to the independent interval solver.
+        if (c->base && needs_graph(c)) {
+            if (has_cycles(c)) {
+                unsupported(call,"RAND_CYCLE_DOMAIN: joint cyclic domains require a joint permutation");
+                return false;
+            }
+            auto draw=graph_draw(c,call,nullptr);
+            if (draw.empty()) return false;
+            graph_draws_.emplace(c,std::move(draw));
+            return true;
+        }
+        if (!collect_domains(c, domains)) return false;
+        // Even an unconstrained parent needs deferred scalar writes
+        // when a child draw can fail.
+        bool has_child=false;
+        for (auto* scope=c; scope && !has_child; scope=scope->base)
+            has_child=std::any_of(scope->fields.begin(),scope->fields.end(),[](auto* f) {
+                return f->vkind==3 && f->node->get_field_int("VpiRandType")==2;
+            });
+        if (has_cycles(c) && (has_child || domains.ordered || domains.address || domains.handles ||
+            domains.distributed || !domains.arrays.empty() || !domains.wide.empty() ||
+            !domains.order.empty() || !domains.order_bounds.empty() || !domains.unsigned_terms.empty())) {
+            unsupported(call,"RAND_CYCLE_DOMAIN: expected independent scalar intervals");
+            return false;
+        }
+        for (auto* f:c->fields) if (f->w>64 && !f->sgn && !f->static_prop &&
+            f->node->object_type()==OT::BitVar && f->node->get_field_int("VpiRandType")==2)
+            domains.independent_wide=true;
+        if ((domains.independent_wide || !domains.wide_nonzero.empty()) && (has_child || c->base || has_cycles(c) ||
+            domains.ordered || domains.address || domains.distributed || domains.handles ||
+            !domains.arrays.empty() || !domains.wide.empty() || !domains.order.empty())) {
+            unsupported(call,"RAND_WIDE: expected independent unsigned fields");
+            return false;
+        }
+        if (!domains.guards.empty() || has_child || domains.ordered || domains.address || domains.handles || domains.distributed ||
+            domains.independent_wide || !domains.wide_nonzero.empty() || !domains.scalars.empty() || !domains.arrays.empty() || !domains.wide.empty()) {
+            for (auto* scope = c; scope; scope = scope->base) for (auto* f : scope->fields) {
+                if (f != c->find_field(f->sv_name)) {
+                    unsupported(call, "shadowed fields in constrained class");
+                    return false;
+                }
+            }
+            random_domains_[c] = std::move(domains);
+        }
+        for (auto* v : lst(c->node, "Variables")) {
+            const auto kind = v->get_field_int("VpiRandType");
+            if (kind == 1) continue;
+            if (kind==2 && v->object_type()==OT::ArrayVar &&
+                (random_sequence(v, c->find_arr_field(v->name())) ||
+                 handle_sequence(v,c->find_arr_field(v->name())))) continue;
+            const auto field = c->field_map.find(v->name());
+            const auto t = v->object_type();
+            if (kind==2 && t==OT::ClassVar && field!=c->field_map.end() && field->second->node==v &&
+                field->second->vkind==3 && !field->second->static_prop && v->get_field_bool("VpiIsRandomized")) {
+                if (!independent_child(c,field->second,call)) return false;
+                continue;
+            }
+            if (t==OT::RealVar) {
+                // Constrained real arithmetic and cyclic real variables have
+                // no translation to the bounded integral domain solver.
+                if (kind!=2 || field==c->field_map.end() || field->second->node!=v ||
+                    field->second->vkind!=1 || field->second->w!=64 || field->second->static_prop ||
+                    !v->get_field_bool("VpiIsRandomized") || c->base || random_domains_.contains(c) ||
+                    !lst(c->node,"Constraints").empty()) {
+                    unsupported(v,"RAND_REAL: expected independent instance rand real");
+                    return false;
+                }
+                continue;
+            }
+            const bool integral = t == OT::ByteVar || t == OT::ShortIntVar || t == OT::IntVar ||
+                t == OT::LongIntVar || t == OT::IntegerVar || t == OT::BitVar || t == OT::LogicVar ||
+                t == OT::EnumVar;
+            if ((kind != 2 && kind != 3) || !integral || field == c->field_map.end() || field->second->node != v ||
+                (field->second->static_prop && kind!=2) || !v->get_field_bool("VpiIsRandomized") ||
+                (field->second->w>64 && (!random_domains_.contains(c) ||
+                 (!random_domains_.at(c).wide_nonzero.contains(field->second) &&
+                  !(random_domains_.at(c).independent_wide && kind==2 && t==OT::BitVar &&
+                    !field->second->sgn && !field->second->static_prop))))) {
+                unsupported(call, "object randomization needs rand or nonstatic randc integral fields up to 64 bits: " + v->name());
+                return false;
+            }
+        }
         return true;
     }
 
@@ -2955,6 +3009,11 @@
         for (auto& entry : classes_) {
             auto* dynamic = entry.get();
             if (!class_assignable(dynamic, type)) continue;
+            if (undrawn_.contains(dynamic)) {
+                inline_draws_[dynamic] += "    virtual int " + method + "(" + inputs.parameters + ")" +
+                    (dynamic == type ? "" : " override") + " {\n" + undrawn_stop(dynamic) + "    }\n";
+                continue;
+            }
             Domains domains;
             if (auto found = random_domains_.find(dynamic); found != random_domains_.end())
                 domains = found->second;
@@ -3597,6 +3656,19 @@
         if (c->base) {
             draw = "      " + c->base->cpp + "::_draw_fields();\n";
             mode = "      " + c->base->cpp + "::_set_all_random(on);\n";
+        }
+        if (undrawn_.contains(c)) {
+            const auto flag = [&](Node* field, const std::string& name) {
+                if (const auto kind = field ? field->get_field_int("VpiRandType") : 0; kind != 2 && kind != 3) return;
+                code += "    bool _rand_enabled_" + name + " = true;\n";
+                mode += "      _rand_enabled_" + name + " = on;\n";
+            };
+            for (auto* f : c->fields) if (!f->static_prop) flag(f->node, f->cpp);
+            for (auto* v : lst(c->node, "Variables"))
+                if (auto* a = v->object_type() == OT::ArrayVar ? c->find_arr_field(v->name()) : nullptr;
+                    a && !a->static_prop) flag(v, a->cpp);
+            return state + code + "    virtual bool _draw_fields() {\n" + undrawn_stop(c) + "    }\n" +
+                   "    virtual void _set_all_random(bool on) {\n" + mode + "    }\n";
         }
         for (auto* f : c->fields) {
             const bool cyclic=f->node->get_field_int("VpiRandType")==3;
