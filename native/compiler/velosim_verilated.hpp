@@ -190,6 +190,47 @@ using vluint32_t = uint32_t;
 using vluint64_t = uint64_t;
 #endif
 
+// Wide values in the text of a $c call, which sees them as arrays of 32-bit words.
+class WDataInP {
+  const EData* data_;
+public:
+  explicit WDataInP(const EData* data) : data_(data) {}
+  static WDataInP external(const EData* data) { return WDataInP(data); }
+  EData operator[](size_t i) const { return data_[i]; }
+};
+
+namespace vsim_rt {
+// Copy a value between C++ code and a variable of W bits.
+template <unsigned W, class T, class A> void c_load(T& to, const A& from) {
+  if constexpr (std::is_same_v<T, A>) {
+    to = from;
+  } else if constexpr (requires { to.w[0]; to.norm(); }) {
+    to = T{};
+    if constexpr (std::is_arithmetic_v<A>) to.w[0] = static_cast<uint64_t>(from);
+    else for (unsigned i = 0; i < (W + 31) / 32; ++i) to.w[i / 2] |= static_cast<uint64_t>(from[i]) << (i % 2 * 32);
+    to.norm();
+  } else {
+    to = static_cast<T>(static_cast<uint64_t>(from) & (W < 64 ? (uint64_t{1} << (W % 64)) - 1 : ~uint64_t{0}));
+  }
+}
+template <unsigned W, class T, class A> void c_store(A&& to, const T& from) {
+  if constexpr (std::is_same_v<std::remove_reference_t<A>, T>) {
+    to = from;
+  } else if constexpr (requires { from.w[0]; }) {
+    for (unsigned i = 0; i < (W + 31) / 32; ++i) to[i] = static_cast<EData>(from.w[i / 2] >> (i % 2 * 32));
+  } else {
+    to = static_cast<std::remove_reference_t<A>>(from);
+  }
+}
+} // namespace vsim_rt
+
+template <class T> void VL_ASSIGN_W(int bits, T& to, const WDataInP& from) {
+  T value{};
+  for (int i = 0; i < (bits + 31) / 32; ++i) value.w[i / 2] |= static_cast<uint64_t>(from[static_cast<size_t>(i)]) << (i % 2 * 32);
+  value.norm();
+  to = value;
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Verilated context
 // ---------------------------------------------------------------------------------------------------------------
