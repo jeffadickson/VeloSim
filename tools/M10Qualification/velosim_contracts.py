@@ -2,11 +2,13 @@
 import json
 from pathlib import Path
 import random
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import velosim_backend as backend
+from velosim_differences import DIFFERENCES, ENDLESS
 from velosim_internals import BUILD_ONLY, INTERNALS, VACUOUS, internal_check
 from velosim_results import classify, inventory, reconcile, verdicts
 
@@ -257,8 +259,36 @@ class Contracts(unittest.TestCase):
     def test_verdict_counts(self):
         rows = [dict(kind="driver-ok-other", driver_ok=True), dict(kind="no-simulation", driver_ok=True),
                 dict(kind="not-applicable", driver_ok=False), dict(kind="skip", driver_ok=False),
-                dict(kind="simulate-failure", driver_ok=False), dict(kind="missing")]
-        self.assertEqual(verdicts(rows), dict(passed=2, failed=2, skipped=1, not_applicable=1))
+                dict(kind="simulate-failure", driver_ok=False), dict(kind="missing"),
+                dict(kind="intentional-difference", driver_ok=False)]
+        self.assertEqual(verdicts(rows), dict(passed=2, failed=2, skipped=1, not_applicable=1,
+                                              intentional_difference=1))
+
+    def test_accepted_legal_code_is_not_a_pass(self):
+        """A listed refusal is replaced by a build and a run of the design."""
+        t = self.test
+        t.name = "t_force_readwrite_unsup"
+        Path(t.run_log_filename).write_text("*-* All Finished *-*\n")
+        t.rc = 1
+        with self.assertRaises(RuntimeError):
+            t.compile(fails=True, expect_filename="t/x.out")
+        t.rc, t.events, t.accepted = 0, [], []
+        shutil.rmtree(Path(t.obj_dir, "build0"), ignore_errors=True)
+        t.compile(fails=True, expect_filename="t/x.out")
+        with self.assertRaises(InterruptedError):
+            t.passes()
+        row = self.row()
+        self.assertEqual(t.events[-1]["phase"], "simulate")
+        self.assertEqual(classify(row), "intentional-difference")
+        self.assertIs(row["driver_ok"], False)
+        self.assertEqual(classify(dict(row, events=[dict(row["events"][-1], status=1)])), "unexpected-status")
+        self.assertNotEqual(classify(dict(row, error="x")), "intentional-difference")
+
+    def test_differences_list(self):
+        self.assertLessEqual(DIFFERENCES.keys(), inventory().keys())
+        self.assertLessEqual(ENDLESS, DIFFERENCES.keys())
+        self.assertFalse(DIFFERENCES.keys() & INTERNALS.keys())
+        self.assertTrue(all(reason for reason, _ in DIFFERENCES.values()))
 
     def test_golden_stop(self):
         """A recorded fatal stop requires status 1 and cannot be skipped."""
