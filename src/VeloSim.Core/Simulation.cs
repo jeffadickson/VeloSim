@@ -173,14 +173,20 @@ public sealed class Simulation : IDisposable
             }
         }
     }
-    public unsafe int Drive(IReadOnlyDictionary<string, FourStateWord> updates, int workers = 1)
+    public int Drive(IReadOnlyDictionary<string, FourStateWord> updates, int workers = 1)
     {
         ArgumentNullException.ThrowIfNull(updates);
+        // Dictionary's own enumerator is a struct; reaching it through the interface would box it on every call.
+        if (updates is Dictionary<string, FourStateWord> dictionary) return Drive(dictionary.GetEnumerator(), dictionary.Count, workers);
+        return Drive(updates.GetEnumerator(), updates.Count, workers);
+    }
+    private unsafe int Drive<TEnumerator>(TEnumerator updates, int count, int workers) where TEnumerator : IEnumerator<KeyValuePair<string, FourStateWord>>
+    {
+        using var enumerator = updates;
         if (workers is < 1 or > 256) throw new ArgumentOutOfRangeException(nameof(workers));
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(handle.IsClosed, this);
-            int count = updates.Count;
             if (count <= StackDriveLimit)
             {
                 uint* ids = stackalloc uint[count];
@@ -188,8 +194,9 @@ public sealed class Simulation : IDisposable
                 ulong* xs = stackalloc ulong[count];
                 ulong* zs = stackalloc ulong[count];
                 int i = 0;
-                foreach (var (name, value) in updates)
+                while (enumerator.MoveNext())
                 {
+                    var (name, value) = enumerator.Current;
                     var signal = signals[name];
                     if (value.Width != signal.Width) throw new ArgumentException("Drive width mismatch: " + name);
                     ids[i] = signal.Id; vals[i] = value.Value; xs[i] = value.XMask; zs[i] = value.ZMask; i++;
@@ -207,8 +214,9 @@ public sealed class Simulation : IDisposable
                 pooledXs = ArrayPool<ulong>.Shared.Rent(count);
                 pooledZs = ArrayPool<ulong>.Shared.Rent(count);
                 int i = 0;
-                foreach (var (name, value) in updates)
+                while (enumerator.MoveNext())
                 {
+                    var (name, value) = enumerator.Current;
                     var signal = signals[name];
                     if (value.Width != signal.Width) throw new ArgumentException("Drive width mismatch: " + name);
                     pooledIds[i] = signal.Id; pooledVals[i] = value.Value; pooledXs[i] = value.XMask; pooledZs[i] = value.ZMask; i++;
