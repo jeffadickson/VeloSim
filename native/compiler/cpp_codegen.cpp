@@ -447,6 +447,17 @@ public:
     Gen(const UhdmDatabase& db, const EmitOptions& opts, bool general_timing = false)
         : db_(db), opts_(opts), general_timing_(general_timing) {}
     EmitResult run();
+    bool general_timing() const { return general_timing_; }
+    // Folded wires that the finished model still refers to, which must then keep their storage.
+    std::unordered_set<std::string> folded_in(const EmitResult& result) const {
+        std::unordered_set<std::string> names;
+        find_folded(result.header_source, names);
+        find_folded(result.initial_source, names);
+        find_folded(result.systemc_source, names);
+        for (const auto& source : result.class_sources) find_folded(source.source, names);
+        return names;
+    }
+    void keep_wires(const std::unordered_set<std::string>& names) { fold_keep_ = &names; }
     // True when every error came from the compile-time calendar, so the
     // coroutine scheduler may still be able to run the design.
     bool calendar_limited(const EmitResult& result) const {
@@ -850,6 +861,7 @@ protected:
     std::unordered_set<int> driven_cont_sigs_;
 #include "cpp_codegen_nets.inc"
 #include "cpp_codegen_coverage.inc"
+#include "cpp_codegen_fold.inc"
 #include "cpp_codegen_split.inc"
 
     int next_force_expr_id_ = 1000000;
@@ -10687,6 +10699,7 @@ protected:
     }
 
     std::string rd(Sig* s) {
+        if (Item* driver = folded_driver(s)) return folded_value(s, *driver);
         std::string nm = rd_raw(s);
         if (s->vkind == 2) return compat() ? ("vsim_rt::sv_str_to_u64(" + nm + ")") : "0ULL";
         if (s->vkind == 5) return "((" + nm + ").is_null() ? 0ULL : 1ULL)";
@@ -23429,6 +23442,8 @@ protected:
         it.seq_hists.clear();
         it.delayed_edge = -1;
         if (it.is_shared_copy) return;
+        if (folded_items_.contains(&it) && folding_ != &it) return; // Generated where its wire is read
+        folding_ = nullptr;
         cur_item_ = &it;
         cur_rw_ = &it.rw;
         cur_scope_ = it.lscope;
@@ -31213,7 +31228,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             for (Sig* s : pi.nba_sigs)
                 if (!s->top_port) in_struct.insert(s);
         for (Sig* s : members_in_order()) {
-            if (s->local || s->copy_of || in_struct.count(s) || s->top_port) continue;
+            if (s->local || s->copy_of || in_struct.count(s) || s->top_port || folds_.contains(s->id)) continue;
             if (s->mixed_record) o += "  " + sig_cpp_type(s) + " " + s->cpp + "{};\n";
             else if (s->vkind == 6) o += "  " + vif_struct_name(s->vif_def) + " " + s->cpp + ";\n";
             else if (s->vkind == 5) o += "  vsim_rt::VEvent " + s->cpp + ";\n";
@@ -32772,6 +32787,7 @@ EmitResult Gen::run() {
     discover_sva_writes();
     drop_unread();
     share_copies();
+    fold_wires();
     topo_order();
     split_loops();
     res_.stats.comb_cyclic = cyclic_;
@@ -32824,14 +32840,28 @@ EmitResult emit_cpp26_model(const UhdmDatabase& db, const EmitOptions& opts) {
     // Schedule delays at compile time where possible. A design outside that
     // subset runs its processes as coroutines instead. Report the original
     // limits when the coroutine scheduler cannot run the design either.
+    const auto generate = [&](Gen& g) {
+        EmitResult result = g.run();
+        std::unordered_set<std::string> keep = g.folded_in(result);
+        if (keep.empty()) return result;
+        // Something outside the combinational logic refers to a folded wire. Keep those wires.
+        Gen again(db, opts, g.general_timing());
+        again.keep_wires(keep);
+        result = again.run();
+        if (again.folded_in(result).empty()) return result;
+        EmitOptions plain = opts;
+        plain.fold_wires = false;
+        Gen last(db, plain, g.general_timing());
+        return last.run();
+    };
     EmitResult result;
     {
         Gen g(db, opts);
-        result = g.run();
+        result = generate(g);
         if (!g.calendar_limited(result) || !opts.enable_coroutines) return result;
     }
     Gen general(db, opts, true);
-    EmitResult retried = general.run();
+    EmitResult retried = generate(general);
     return retried.ok() ? std::move(retried) : std::move(result);
 }
 

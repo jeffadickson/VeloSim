@@ -87,6 +87,7 @@ set(registered_probes
   quietclock
   countedloops
   sharedcopies
+  foldedwires
   latetarget
   quotient badquotient uniqslots badslot memberread statecheck badcheck
   wildstate badwild wildsweep binary64 badrealkey empty forwarded
