@@ -461,8 +461,8 @@
             tail = "v.force_on = reinterpret_cast<char*>(&fz" + id + "); v.force_value = reinterpret_cast<char*>(&fv" + id + ");";
             std::string unlink;
             if (force_links_.contains(s->id) || force_exprs_.contains(s->id)) unlink += " _force_from" + id + " = -1;";
-            if (const auto slices = force_slice_ids_by_sig_.find(s->id); slices != force_slice_ids_by_sig_.end())
-                for (int e : slices->second) unlink += " _sfact_" + std::to_string(e) + " = false;";
+            if (force_slice_ids_by_sig_.contains(s->id) && slice_force_clears_.contains(s->id))
+                unlink += " _sf_clear" + id + "(0, " + std::to_string(s->w) + ");";
             if (!unlink.empty()) tail += " v.force_unlink = [this] {" + unlink + " };";
         }
         add(type, {}, "&" + s->cpp, tail);

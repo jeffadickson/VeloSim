@@ -40,7 +40,7 @@ using Node = UhdmNode;
 using OT = UhdmObjectType;
 using V = UhdmVpi;
 
-constexpr uint32_t kMaxWidth = 65536;
+constexpr uint32_t kMaxWidth = 1u << 20;
 
 struct Cls;
 
@@ -330,7 +330,7 @@ struct Item {
     Node* arm_signal = nullptr; // sample at suspension, after the preceding blocking writes
     uint64_t wait_count = 1;
     std::vector<Node*> segment;
-    struct SeqHist { std::string var; int depth = 1; std::string expr; int past = 0; }; // $past reads the first `past` samples
+    struct SeqHist { std::string var; int depth = 1; std::string expr; int past = 0; uint32_t w = 64; }; // $past reads the first `past` samples
     std::vector<SeqHist> seq_hists;
     std::vector<std::pair<Node*, Node*>> extra_drivers;
     std::vector<std::pair<Node*, Node*>> extra_prims;
@@ -500,6 +500,7 @@ protected:
     bool has_dpi_ = false;
     bool has_dpi_export_ = false;
     Cls* process_type_ = nullptr;
+    std::set<std::string> always_processes_; // The always blocks that have a process object
     Node* process_site_ = nullptr;
     bool str_ret_raw_ = false;
     bool any_container_ = false;
@@ -851,11 +852,12 @@ protected:
     // Pass A records whole-signal force dependencies. The final pass uses
     // stable signal IDs because NBA storage is renamed between passes.
     std::map<int, std::map<int, std::pair<Sig*, Sig*>>> force_links_;
-    struct ForceExpr { Sig* target = nullptr; Node* rhs = nullptr; Node* rscope = nullptr; };
+    struct ForceExpr { Sig* target = nullptr; Node* rhs = nullptr; Node* rscope = nullptr; Fn* fn = nullptr; };
     std::map<int, std::map<int, ForceExpr>> force_exprs_;
-    struct ForceSliceExpr { Sig* target = nullptr; std::string lo; uint32_t w = 1; Node* rhs = nullptr; Node* rscope = nullptr; };
+    struct ForceSliceExpr { Sig* target = nullptr; std::string lo; uint32_t w = 1; Node* rhs = nullptr; Node* rscope = nullptr; Fn* fn = nullptr; };
     std::map<int, ForceSliceExpr> force_slice_exprs_;
     std::map<int, std::vector<int>> force_slice_ids_by_sig_;
+    std::set<int> slice_force_clears_; // The signals whose parts a force or release may take from a live force
     std::unordered_map<const Node*, int> force_stmt_ids_;
     bool any_mixed_force_ = false;
     std::unordered_set<int> driven_cont_sigs_;
@@ -10668,6 +10670,7 @@ protected:
 
     static std::string nz(const std::string& c, uint32_t w) { return w <= 64 ? "(" + c + " != 0)" : "(" + c + ").any()"; }
 
+    static std::string hist_type(uint32_t w) { return w <= 64 ? "uint64_t" : stype(w); }
     static std::string to64(const std::string& c, uint32_t w) { return w <= 64 ? c : "(" + c + ").low64()"; }
 
     // Converts a value of type ty(w) into ty(W): zero- or sign-extending (sign iff S) or truncating.
@@ -13071,6 +13074,27 @@ protected:
             ", "+std::to_string(bit)+">()";
     }
 
+    // The operands of a | b | c | ..., when there are so many that one pair of parentheses for each
+    // operator would pass the nesting limit of the C++ compiler. Clang stops at 256.
+    std::vector<Node*> long_chain(Node* n) const {
+        constexpr size_t kLong = 32;
+        const int64_t type = n->get_field_int("VpiOpType");
+        std::vector<Node*> items;
+        for (Node* at = n;;) {
+            const auto ops = lst(at, "Operands");
+            if (ops.size() != 2 || !ops[0] || !ops[1]) return {};
+            items.push_back(ops[1]);
+            if (ops[0]->object_type() != OT::Operation || ops[0]->get_field_int("VpiOpType") != type || cov_active_) {
+                items.push_back(ops[0]);
+                break;
+            }
+            at = ops[0];
+        }
+        if (items.size() < kLong) return {};
+        std::reverse(items.begin(), items.end());
+        return items;
+    }
+
     std::string gen(Node* n, uint32_t W, bool S) {
         return cov_active_ ? cov_expression(n, gen_plain(n, W, S), W) : gen_plain(n, W, S);
     }
@@ -13098,6 +13122,15 @@ protected:
             if ((t == V::VpiStreamLROp || t == V::VpiStreamRLOp) && is_unpacked_stream(n) &&
                 std::any_of(ops.begin(), ops.end(), [&](Node* item) { return stream_item_w(item) == 0; }))
                 return gen_unpacked_stream_expr(n, {W, false}, t == V::VpiStreamRLOp);
+            if (const auto items = long_chain(n); !items.empty()) {
+                const char* sign = t == V::VpiBitAndOp ? " & " : t == V::VpiBitOrOp ? " | " : t == V::VpiBitXorOp ? " ^ " : t == V::VpiAddOp ? " + " : nullptr;
+                if (sign) {
+                    std::string chain = "(";
+                    for (Node* item : items) chain += (chain.size() > 1 ? sign : "") + gen(item, W, S);
+                    chain += ")";
+                    return wide || t != V::VpiAddOp ? chain : and_mask(chain, W);
+                }
+            }
             switch (t) {
                 case V::VpiPlusOp:
                     return gen(op(0), W, S);
@@ -13585,10 +13618,12 @@ protected:
                             if (fnm == "$countones") return "static_cast<uint64_t>((" + wx + ").popcnt())";
                             if (fnm == "$onehot") return "((" + wx + ").popcnt() == 1u ? 1ULL : 0ULL)";
                             if (fnm == "$onehot0") return "((" + wx + ").popcnt() <= 1u ? 1ULL : 0ULL)";
-                            err("unsupported system function \x27" + fnm + "\x27 on a value wider than 64 bits");
-                            return zeroc(sw.w);
+                            if (fnm == "$clog2") return "vsim_rt::sv_clog2_wide(" + wx + ")";
                         }
-                        const std::string x = "static_cast<uint64_t>(" + gen(args[0], std::max<uint32_t>(a.w, 1), a.s) + ")";
+                        // $rose and $fell look at the lowest bit only.
+                        const bool whole = a.w > 64 && fnm != "$rose" && fnm != "$fell";
+                        const std::string sample = gen(args[0], std::max<uint32_t>(a.w, 1), a.s);
+                        const std::string x = whole ? "(" + sample + ")" : "static_cast<uint64_t>(" + to64(sample, a.w) + ")";
                         if (fnm == "$isunknown") return "0ULL";
                         if (fnm == "$countones") return "vsim_rt::sv_popcnt(" + x + ")";
                         if (fnm == "$onehot") return "(vsim_rt::sv_popcnt(" + x + ") == 1ULL ? 1ULL : 0ULL)";
@@ -13599,7 +13634,7 @@ protected:
                         std::string h;
                         if (sva_ctx_) {
                             const size_t k = sva_ctx_->hist.size();
-                            sva_ctx_->hist.push_back({depth, x, fnm == "$past" ? depth : 0});
+                            sva_ctx_->hist.push_back({depth, x, fnm == "$past" ? depth : 0, whole ? a.w : 64});
                             h = "_svh" + std::to_string(sva_ctx_->idx) + "_" + std::to_string(k);
                         } else if (cur_item_ && cur_item_->k == IK::Seq) {
                             // One process samples all its histories together, so
@@ -13607,7 +13642,7 @@ protected:
                             auto& hists = cur_item_->seq_hists;
                             auto hist = std::ranges::find(hists, x, &Item::SeqHist::expr);
                             if (hist == hists.end())
-                                hist = hists.insert(hists.end(), {"_sh_" + std::to_string(next_seq_hist_id_++), depth, x});
+                                hist = hists.insert(hists.end(), {"_sh_" + std::to_string(next_seq_hist_id_++), depth, x, 0, whole ? a.w : 64});
                             hist->depth = std::max(hist->depth, depth);
                             if (fnm == "$past") hist->past = std::max(hist->past, depth);
                             h = hist->var;
@@ -14782,6 +14817,14 @@ protected:
             }
             case V::VpiLogAndOp:
             case V::VpiLogOrOp: {
+                if (const auto items = long_chain(n); !items.empty()) {
+                    std::string chain;
+                    for (Node* item : items) {
+                        const uint32_t w = self(item).w;
+                        chain += (chain.empty() ? "" : t == V::VpiLogAndOp ? " && " : " || ") + nz(gen(item, w, false), w);
+                    }
+                    return "static_cast<uint64_t>(" + chain + ")";
+                }
                 SW a = self(op(0)), b = self(op(1));
                 return "static_cast<uint64_t>(" + nz(gen(op(0), a.w, false), a.w) + (t == V::VpiLogAndOp ? " && " : " || ") +
                        nz(gen(op(1), b.w, false), b.w) + ")";
@@ -15112,6 +15155,24 @@ protected:
         for (const char* child : {"VpiIndex", "Left_range", "Right_range", "Base_expr", "Width_expr", "Prefix"})
             note_force_sources(ref1(rhs, child), depth + 1);
     }
+    // Whether an expression reads a variable, so that a force has to follow it.
+    bool force_reads_state(Node* rhs, int depth = 0) {
+        if (!rhs) return false;
+        if (depth > 64) return true;
+        const OT kind = rhs->object_type();
+        if (kind == OT::RefObj || kind == OT::BitSelect || kind == OT::PartSelect || kind == OT::IndexedPartSelect) {
+            const Ref r = kind == OT::RefObj ? resolve_ref(rhs) : base_of(rhs);
+            if (!r.param || r.sig || r.arr) return true;
+        }
+        if (kind == OT::HierPath) return !parse_const(rhs).ok;
+        for (const char* list : {"Operands", "Tf_call_args"})
+            for (Node* child : lst(rhs, list))
+                if (force_reads_state(child, depth + 1)) return true;
+        if (kind == OT::FuncCall || kind == OT::MethodFuncCall) return true;
+        for (const char* child : {"VpiIndex", "Left_range", "Right_range", "Base_expr", "Width_expr", "Prefix"})
+            if (force_reads_state(ref1(rhs, child), depth + 1)) return true;
+        return false;
+    }
     // The value a force stores into an integral target. A real rounds to the nearest
     // integer, ties away from zero, as in any assignment (IEEE 1800 6.12.2).
     std::string force_value(Node* rhs, uint32_t w) {
@@ -15123,7 +15184,7 @@ protected:
 
     bool feeds_live_force(const LV& lv) const {
         if (lv.concat) return std::any_of(lv.parts.begin(), lv.parts.end(), [&](const LV& p) { return feeds_live_force(p); });
-        return (lv.sig && !lv.sig->local && force_sources_.contains(lv.sig->id)) || (lv.arr && force_sources_.contains(lv.arr->id));
+        return (lv.sig && (!lv.sig->local || lv.sig->is_static_formal) && force_sources_.contains(lv.sig->id)) || (lv.arr && force_sources_.contains(lv.arr->id));
     }
 
     // Stores `val` (type ty(lv.w), already masked to lv.w) into the target.
@@ -20419,12 +20480,12 @@ protected:
                     const OT ot = x->object_type();
                     if (ot == OT::RefObj) {
                         Ref r = resolve_ref(x);
-                        return (r.sig && (r.sig->local || r.sig->is_net || r.sig == lv.sig)) ||
+                        return (r.sig && ((r.sig->local && !r.sig->is_static_formal) || r.sig->is_net || r.sig == lv.sig)) ||
                                (r.arr && (r.arr->function_local || r.arr->block_array));
                     }
                     if (ot == OT::BitSelect || ot == OT::PartSelect || ot == OT::IndexedPartSelect) {
                         Ref b = base_of(x);
-                        if ((b.sig && (b.sig->local || b.sig->is_net || b.sig == lv.sig)) ||
+                        if ((b.sig && ((b.sig->local && !b.sig->is_static_formal) || b.sig->is_net || b.sig == lv.sig)) ||
                             (b.arr && (b.arr->function_local || b.arr->block_array))) return true;
                     }
                     if (ot == OT::Operation) {
@@ -20438,51 +20499,48 @@ protected:
                         if (force_rhs_has_local(ref1(x, rf), depth + 1)) return true;
                     return false;
                 };
-                auto clear_slice_forces = [&](int sig_id, const std::string& mask_expr, int skip_eid) {
-                    auto sit = force_slice_ids_by_sig_.find(sig_id);
-                    if (sit == force_slice_ids_by_sig_.end()) return;
-                    for (int oeid : sit->second) {
-                        if (oeid == skip_eid) continue;
-                        const auto& ofse = force_slice_exprs_.at(oeid);
-                        const uint32_t sw = ofse.target->w;
-                        const std::string om = "((" + lit(maskv(ofse.w)) + " << (" + ofse.lo + ")) & " + lit(maskv(sw)) + ")";
-                        o += I + "if ((" + om + " & " + mask_expr + ") != 0ULL) " + P + "_sfact_" + std::to_string(oeid) + " = false;\n";
-                    }
+                // A later force or release of some of the same bits ends an earlier live force of a part.
+                auto clear_slice_forces = [&](const LV& part) {
+                    slice_force_clears_.insert(part.sig->id);
+                    o += I + P + "_sf_clear" + std::to_string(part.sig->id) + "(" + (part.slice ? part.lo : "0") + ", " +
+                         std::to_string(part.slice ? part.w : part.sig->w) + ");\n";
                 };
+                auto force_live_part = [&](const LV& part) {
+                    int& eid = force_stmt_ids_[s];
+                    if (!eid) eid = next_force_expr_id_++;
+                    if (!force_slice_exprs_.contains(eid)) {
+                        force_slice_exprs_[eid] = {part.sig, part.slice ? part.lo : "0", part.slice ? part.w : part.sig->w, rhs, cur_scope_, cur_fn_};
+                        note_force_sources(rhs);
+                        force_slice_ids_by_sig_[part.sig->id].push_back(eid);
+                    }
+                    clear_slice_forces(part);
+                    const uint32_t width = part.slice ? part.w : part.sig->w;
+                    o += I + P + "_sfact_" + std::to_string(eid) + " = " + (width <= 64 ? lit(maskv(width)) : "~" + stype(width) + "{}") + "; " + P + "_sf_live = true;\n";
+                };
+                // Without a variable in it, the value is the one the statement reads, as with a constant.
+                const bool fixed_value = rhs && !force_reads_state(rhs);
                 if (!lv.concat && lv.sig && !lv.sig->vkind && lv.sig->w <= 64) {
                     if (isf) {
-                        if (rhs && rhs->object_type() == OT::Constant) {
+                        if (fixed_value) {
                             if (force_links_.contains(lv.sig->id) || force_exprs_.contains(lv.sig->id)) {
                                 if (!lv.slice) o += I + P + "_force_from" + std::to_string(lv.sig->id) + " = -1;\n";
                             }
-                            const std::string cm = lv.slice
-                                ? ("((" + lit(maskv(lv.w)) + " << (" + lv.lo + ")) & " + lit(maskv(lv.sig->w)) + ")")
-                                : lit(maskv(lv.sig->w));
-                            clear_slice_forces(lv.sig->id, cm, -1);
+                            clear_slice_forces(lv);
                         } else if (!lv.slice && !cur_cls_ &&
                                    source && !source->local && !source->is_net && !source->vkind && source->w == lv.sig->w) {
                             force_links_[lv.sig->id][source->id] = {lv.sig, source};
                             force_sources_.insert(source->id);
                             o += I + "_force_from" + std::to_string(lv.sig->id) + " = " + std::to_string(source->id) + ";\n";
-                            clear_slice_forces(lv.sig->id, lit(maskv(lv.sig->w)), -1);
+                            clear_slice_forces(lv);
                         } else if (!lv.slice && !cur_cls_ && rhs && !force_rhs_has_local(rhs, 0)) {
                             int& eid = force_stmt_ids_[s];
                             if (!eid) eid = next_force_expr_id_++;
-                            force_exprs_[lv.sig->id][eid] = {lv.sig, rhs, cur_scope_};
+                            force_exprs_[lv.sig->id][eid] = {lv.sig, rhs, cur_scope_, cur_fn_};
                             note_force_sources(rhs);
                             o += I + "_force_from" + std::to_string(lv.sig->id) + " = " + std::to_string(eid) + ";\n";
-                            clear_slice_forces(lv.sig->id, lit(maskv(lv.sig->w)), -1);
+                            clear_slice_forces(lv);
                         } else if (lv.slice && !cur_cls_ && rhs && !force_rhs_has_local(rhs, 0)) {
-                            int& eid = force_stmt_ids_[s];
-                            if (!eid) eid = next_force_expr_id_++;
-                            if (!force_slice_exprs_.contains(eid)) {
-                                force_slice_exprs_[eid] = {lv.sig, lv.lo, lv.w, rhs, cur_scope_};
-                                note_force_sources(rhs);
-                                force_slice_ids_by_sig_[lv.sig->id].push_back(eid);
-                            }
-                            const std::string sm = "((" + lit(maskv(lv.w)) + " << (" + lv.lo + ")) & " + lit(maskv(lv.sig->w)) + ")";
-                            clear_slice_forces(lv.sig->id, sm, eid);
-                            o += I + P + "_sfact_" + std::to_string(eid) + " = true;\n";
+                            force_live_part(lv);
                         } else {
                             unsupported_live_force_ = s;
                         }
@@ -20490,24 +20548,20 @@ protected:
                         if (force_links_.contains(lv.sig->id) || force_exprs_.contains(lv.sig->id)) {
                             if (!lv.slice) o += I + P + "_force_from" + std::to_string(lv.sig->id) + " = -1;\n";
                         }
-                        const std::string rm = lv.slice
-                            ? ("((" + lit(maskv(lv.w)) + " << (" + lv.lo + ")) & " + lit(maskv(lv.sig->w)) + ")")
-                            : lit(maskv(lv.sig->w));
-                        clear_slice_forces(lv.sig->id, rm, -1);
+                        clear_slice_forces(lv);
                     }
+                } else if (!lv.concat && lv.sig && !lv.sig->vkind) {
+                    if (!isf || fixed_value) clear_slice_forces(lv);
+                    else if (!cur_cls_ && !force_rhs_has_local(rhs, 0)) force_live_part(lv);
+                    else unsupported_live_force_ = s;
                 } else if (isf && lv.concat) {
-                    if (!(rhs && rhs->object_type() == OT::Constant)) unsupported_live_force_ = s;
+                    if (!fixed_value) unsupported_live_force_ = s;
                     else {
                         for (const LV* x : leaves) {
                             if (x->sig && (force_links_.contains(x->sig->id) || force_exprs_.contains(x->sig->id))) {
                                 if (!x->slice) o += I + P + "_force_from" + std::to_string(x->sig->id) + " = -1;\n";
                             }
-                            if (x->sig) {
-                                const std::string cm = x->slice
-                                    ? ("((" + lit(maskv(x->w)) + " << (" + x->lo + ")) & " + lit(maskv(x->sig->w)) + ")")
-                                    : lit(maskv(x->sig->w));
-                                clear_slice_forces(x->sig->id, cm, -1);
-                            }
+                            if (x->sig) clear_slice_forces(*x);
                         }
                     }
                 } else if (!isf) {
@@ -20515,12 +20569,7 @@ protected:
                         if (x->sig && (force_links_.contains(x->sig->id) || force_exprs_.contains(x->sig->id))) {
                             if (!x->slice) o += I + P + "_force_from" + std::to_string(x->sig->id) + " = -1;\n";
                         }
-                        if (x->sig && x->sig->w <= 64 && !x->sig->vkind) {
-                            const std::string rm = x->slice
-                                ? ("((" + lit(maskv(x->w)) + " << (" + x->lo + ")) & " + lit(maskv(x->sig->w)) + ")")
-                                : lit(maskv(x->sig->w));
-                            clear_slice_forces(x->sig->id, rm, -1);
-                        }
+                        if (x->sig && !x->sig->vkind) clear_slice_forces(*x);
                     }
                 }
                 if (isf) {
@@ -20560,29 +20609,17 @@ protected:
                             o += I + P + fs->cpp + " = " + P + input_base(fs) + ";\n";
                         }
                         if (fs->w > 64 && fs->vkind == 0) {
-                            const size_t nw = (fs->w + 63) / 64;
-                            const std::string wm = tmp();
-                            o += I + "{ " + ty(fs->w) + " " + wm + "{};\n";
+                            const std::string value = P + fs->cpp;
                             if (!x->slice) {
-                                for (size_t wi = 0; wi < nw; ++wi) {
-                                    const uint32_t rem = fs->w > wi * 64 ? std::min<uint32_t>(64, fs->w - static_cast<uint32_t>(wi * 64)) : 0;
-                                    o += I + "  " + wm + ".w[" + std::to_string(wi) + "] = " + lit(maskv(rem)) + ";\n";
-                                }
+                                o += I + fz + " = " + (isf ? "~" : "") + stype(fs->w) + "{};\n";
+                                if (isf) o += I + fv + " = " + value + ";\n";
                             } else {
-                                const std::string lo_t = tmp();
-                                o += I + "  const int64_t " + lo_t + " = (" + x->lo + ");\n";
-                                o += I + "  for (uint32_t _fb = 0; _fb < " + std::to_string(x->w) + "u; ++_fb) { const int64_t _bp = " + lo_t + " + static_cast<int64_t>(_fb); if (_bp >= 0 && _bp < " + std::to_string(fs->w) + ") " + wm + ".w[_bp >> 6] |= (1ULL << (_bp & 63)); }\n";
+                                const std::string at = tmp(), put = x->w <= 64 ? ".set_u64(" + at + ", " + std::to_string(x->w) + ", " : ".set_wide(" + at + ", ";
+                                const std::string ones = x->w <= 64 ? "~0ULL" : "~" + ty(x->w) + "{}", none = x->w <= 64 ? "0ULL" : ty(x->w) + "{}";
+                                o += I + "{ const int64_t " + at + " = " + x->lo + "; " + fz + put + (isf ? ones : none) + ");";
+                                if (isf) o += " " + fv + put + slice_read(value, fs->w, at, x->w) + ");";
+                                o += " }\n";
                             }
-                            for (size_t wi = 0; wi < nw; ++wi) {
-                                const std::string ws = std::to_string(wi);
-                                if (isf) {
-                                    o += I + "  " + fz + ".w[" + ws + "] |= " + wm + ".w[" + ws + "];\n";
-                                    o += I + "  " + fv + ".w[" + ws + "] = (" + fv + ".w[" + ws + "] & ~" + wm + ".w[" + ws + "]) | (" + P + fs->cpp + ".w[" + ws + "] & " + wm + ".w[" + ws + "]);\n";
-                                } else {
-                                    o += I + "  " + fz + ".w[" + ws + "] &= ~" + wm + ".w[" + ws + "];\n";
-                                }
-                            }
-                            o += I + "}\n";
                         } else {
                             std::string m = (fs->vkind != 0) ? std::string("~uint64_t{0}") : lit(maskv(fs->w));
                             if (x->slice) m = "((" + lit(maskv(x->w)) + " << (" + x->lo + ")) & " + lit(maskv(fs->w)) + ")";
@@ -21199,7 +21236,7 @@ protected:
 
     // ---------------- SVA (concurrent assertions) ----------------
     struct SvaStep { int dmin, dmax, leaf, rmin, rmax; bool terminal = false; int rep_kind = 0; int match_fn = -1; };
-    struct SvaHist { int depth; std::string expr; int past = 0; };
+    struct SvaHist { int depth; std::string expr; int past = 0; uint32_t w = 64; };
     size_t sva_past_variables_ = 0;
     struct SvaCtx {
         int idx = 0;
@@ -22189,7 +22226,7 @@ protected:
                 if (kind == 2) sva_decl_ += "  uint64_t _sva_cov_done" + I + " = 0;\n";
                 for (const auto& hist : cx.hist) sva_past_variables_ += static_cast<size_t>(hist.past);
                 for (size_t k = 0; k < cx.hist.size(); ++k)
-                    sva_decl_ += "  uint64_t _svh" + I + "_" + std::to_string(k) + "[" + std::to_string(std::max(cx.hist[k].depth, 1)) + "] = {};\n";
+                    sva_decl_ += "  " + hist_type(cx.hist[k].w) + " _svh" + I + "_" + std::to_string(k) + "[" + std::to_string(std::max(cx.hist[k].depth, 1)) + "] = {};\n";
                 sva_init_ += "    {\n      auto& P = _sva" + I + ";\n      P.kind = " + std::to_string(kind) + "; P.name = \"" + cstr(name) + "\";\n";
                 for (size_t k = 0; k < cx.leaves.size(); ++k) {
                     std::string leaf = cx.leaves[k];
@@ -22297,7 +22334,7 @@ protected:
                 const auto hist_now = [&](size_t k) {
                     if (!holds_samples) return cx.hist[k].expr;
                     const std::string kept = "_svahist" + I + "_" + std::to_string(k);
-                    sva_decl_ += "  uint64_t " + kept + " = 0;\n";
+                    sva_decl_ += "  " + hist_type(cx.hist[k].w) + " " + kept + (cx.hist[k].w > 64 ? "{};\n" : " = 0;\n");
                     sva_refresh_ += "    " + kept + " = " + cx.hist[k].expr + ";\n";
                     return kept;
                 };
@@ -23522,7 +23559,7 @@ protected:
                     for (size_t k = 0; k < it.seq_hists.size(); ++k) {
                         const auto& sh = it.seq_hists[k];
                         const std::string ctmp = "_shc_" + std::to_string(k);
-                        cap_pre += "    const uint64_t " + ctmp + " = " + sh.expr + ";\n";
+                        cap_pre += "    const " + hist_type(sh.w) + " " + ctmp + " = " + sh.expr + ";\n";
                         for (int j = std::max(sh.depth, 1) - 1; j > 0; --j)
                             sh_post += "    " + sh.var + "[" + std::to_string(j) + "] = " + sh.var + "[" + std::to_string(j - 1) + "];\n";
                         sh_post += "    " + sh.var + "[0] = " + ctmp + ";\n";
@@ -23551,9 +23588,11 @@ protected:
                 gen_stmt(it.body, it.code, 2, false);
                 break;
         }
-        if (process_type_ && it.from_always && (it.k == IK::Comb || it.k == IK::Seq) && !it.code.empty()) {
+        if (process_type_ && it.from_always && (it.k == IK::Comb || it.k == IK::Seq) && !it.code.empty() &&
+            (!use_coro_ || needs_process(it.code))) {
             const std::string key = it.grp >= 0 ? ("g" + std::to_string(it.grp)) : std::to_string(it.idx_or_id);
             if (use_coro_) {
+                always_processes_.insert(key);
                 it.code = "    {\n"
                           "      if (!_always_vproc_" + key + ") _always_vproc_" + key + " = vsim_rt::VProc::spawn(nullptr, &_coro_sched);\n"
                           "      if (_always_vproc_" + key + "->state != vsim_rt::VProc::KILLED) {\n"
@@ -28540,6 +28579,16 @@ protected:
         return false;
     }
 
+    // Whether an always block's code can use its process: ask for it, fork from it or draw its random numbers.
+    // A function, a method or an object may do any of these.
+    static bool needs_process(const std::string& text) {
+        for (const char* part : {"_process", "vproc", "VProc", "spawn", "rand", "cls_", "->", "_coro", "_dpi"})
+            if (text.find(part) != std::string::npos) return true;
+        for (size_t p = text.find("fn"); p != std::string::npos; p = text.find("fn", p + 2))
+            if (p + 2 < text.size() && std::isdigit(static_cast<unsigned char>(text[p + 2]))) return true;
+        return false;
+    }
+
     // Whether generated code can reach storage that the read and write sets don't list.
     static bool reaches_objects(const std::string& text) {
         for (size_t p = text.find("->"); p != std::string::npos; p = text.find("->", p + 2)) {
@@ -28579,7 +28628,7 @@ protected:
         for (const auto& [target, exprs] : force_exprs_) targets.insert(target);
         std::string o;
         for (int target : targets) o += (o.empty() ? "" : " || ") + ("_force_from" + std::to_string(target) + " != -1");
-        for (const auto& [id, expr] : force_slice_exprs_) o += (o.empty() ? "" : " || ") + ("_sfact_" + std::to_string(id));
+        if (!force_slice_exprs_.empty()) o += (o.empty() ? "" : " || ") + std::string("_sf_live");
         return o;
     }
 
@@ -31187,7 +31236,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 for (const auto& item : items_) {
                     if (!item->from_always || (item->k != IK::Comb && item->k != IK::Seq)) continue;
                     const std::string key = item->grp >= 0 ? ("g" + std::to_string(item->grp)) : std::to_string(item->idx_or_id);
-                    if (seen_ap.insert(key).second)
+                    if (always_processes_.contains(key) && seen_ap.insert(key).second)
                         o += "  std::shared_ptr<vsim_rt::VProc> _always_vproc_" + key + ";\n";
                 }
             } else {
@@ -31295,7 +31344,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         for (const auto& it : items_) {
             if (it->k != IK::Seq) continue;
             for (const auto& sh : it->seq_hists)
-                o += "  std::array<uint64_t, " + std::to_string(std::max(sh.depth, 1)) + "> " + sh.var + "{};\n";
+                o += "  std::array<" + hist_type(sh.w) + ", " + std::to_string(std::max(sh.depth, 1)) + "> " + sh.var + "{};\n";
         }
         {
             std::set<int> force_targets;
@@ -31303,9 +31352,23 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             for (const auto& [target, emap] : force_exprs_) force_targets.insert(target);
             for (int target : force_targets)
                 o += "  int _force_from" + std::to_string(target) + " = -1;\n";
+            if (!force_slice_exprs_.empty()) o += "  bool _sf_live = false; // Whether one of the next may be true\n";
             for (const auto& [eid, fse] : force_slice_exprs_) {
-                (void)fse;
-                o += "  bool _sfact_" + std::to_string(eid) + " = false;\n";
+                o += "  " + (fse.w <= 64 ? std::string("uint64_t") : stype(fse.w)) + " _sfact_" + std::to_string(eid) + "{};\n"; // The bits that still follow it
+            }
+            // One function per signal, because a design may have thousands of these statements. It covers the
+            // live forces of statements generated later too.
+            for (int target : slice_force_clears_) {
+                o += "  void _sf_clear" + std::to_string(target) + "([[maybe_unused]] int64_t _lo, [[maybe_unused]] int64_t _w) {";
+                if (const auto ids = force_slice_ids_by_sig_.find(target); ids != force_slice_ids_by_sig_.end()) {
+                    o += "\n    if (!_sf_live) return;\n";
+                    for (int eid : ids->second) {
+                        const auto& fse = force_slice_exprs_.at(eid);
+                        o += "    vsim_rt::drop_bits(_sfact_" + std::to_string(eid) + ", " + std::to_string(fse.w) + ", _lo - (" + fse.lo + "), _w);\n";
+                    }
+                    o += "  ";
+                }
+                o += "}\n";
             }
         }
         for (const auto& part : parts_)
@@ -31455,6 +31518,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             }
             if ((!force_exprs_.empty() || !force_slice_exprs_.empty()) && k == 0) {
                 Node* saved_sc = cur_scope_;
+                Fn* saved_fn = cur_fn_;
                 Cls* saved_cls = cur_cls_;
                 RW* saved_rw = cur_rw_;
                 cur_cls_ = nullptr;
@@ -31463,23 +31527,35 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     const auto tid = std::to_string(target);
                     for (const auto& [eid, fe] : emap) {
                         cur_scope_ = fe.rscope;
+                        cur_fn_ = fe.fn;
                         const std::string val = force_value(fe.rhs, fe.target->w);
                         live_exprs_code += "    if (_force_from" + tid + " == " + std::to_string(eid) + ") { fv" + tid +
                              " = " + val + "; " + fe.target->cpp + " = static_cast<" +
                              stype(fe.target->w) + ">(fv" + tid + "); }\n";
                     }
                 }
+                if (!force_slice_exprs_.empty()) live_exprs_code += "    if (_sf_live) { bool _any = false;\n";
                 for (const auto& [eid, fse] : force_slice_exprs_) {
                     cur_scope_ = fse.rscope;
+                    cur_fn_ = fse.fn;
                     const auto tid = std::to_string(fse.target->id);
                     const auto es = std::to_string(eid);
                     const std::string val = force_value(fse.rhs, fse.w);
-                    const std::string sm = "((" + lit(maskv(fse.w)) + " << (" + fse.lo + ")) & " + lit(maskv(fse.target->w)) + ")";
-                    live_exprs_code += "    if (_sfact_" + es + ") { const uint64_t _fm = " + sm +
-                         "; const uint64_t _sv = (static_cast<uint64_t>(" + val + ") << (" + fse.lo + ")) & _fm; fv" + tid +
-                         " = (fv" + tid + " & ~_fm) | _sv; " + fse.target->cpp + " = static_cast<" +
-                         stype(fse.target->w) + ">((static_cast<uint64_t>(" + fse.target->cpp + ") & ~_fm) | _sv); }\n";
+                    const std::string live = "_sfact_" + es, seen = fse.target->cpp;
+                    live_exprs_code += "    if (" + nz(live, fse.w) + ") { _any = true; const int64_t _fl = " + fse.lo + "; ";
+                    if (fse.target->w > 64) {
+                        const std::string put = fse.w <= 64 ? ".set_u64(_fl, " + std::to_string(fse.w) + ", _sv); " : ".set_wide(_fl, _sv); ";
+                        live_exprs_code += "const " + ty(fse.w) + " _sv = (" + slice_read("fv" + tid, fse.target->w, "_fl", fse.w) + " & ~" + live + ") | (" + val + " & " + live + "); fv" +
+                             tid + put + seen + put + "}\n";
+                        continue;
+                    }
+                    live_exprs_code += "const uint64_t _fm = (" + live + " << _fl) & " + lit(maskv(fse.target->w)) +
+                         "; const uint64_t _sv = (static_cast<uint64_t>(" + val + ") << _fl) & _fm; fv" + tid +
+                         " = (fv" + tid + " & ~_fm) | _sv; " + seen + " = static_cast<" +
+                         stype(fse.target->w) + ">((static_cast<uint64_t>(" + seen + ") & ~_fm) | _sv); }\n";
                 }
+                if (!force_slice_exprs_.empty()) live_exprs_code += "    _sf_live = _any; }\n";
+                cur_fn_ = saved_fn;
                 cur_scope_ = saved_sc;
                 cur_cls_ = saved_cls;
                 cur_rw_ = saved_rw;
@@ -31598,28 +31674,15 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             o += "    vsim_rt::DpiRuntime::keep_exports();\n";
             o += "    auto& _dr = vsim_rt::DpiRuntime::instance();\n";
             o += "    _dr.register_scope(\"$unit\", this, " + std::to_string(top_tunit_) + ", " + std::to_string(top_tprec_) + ");\n";
-            std::vector<std::string> fulls(scope_meta_.size());
-            std::vector<std::string> vfulls(scope_meta_.size());
-            for (size_t si = 0; si < scope_meta_.size(); ++si) {
-                const auto& sm = scope_meta_[si];
-                if (sm.pkg) {
-                    fulls[si] = sm.name;
-                    vfulls[si] = sm.name;
-                } else if (sm.parent < 0) {
-                    fulls[si] = is_multitop_ ? sm.name : std::string("top");
-                    vfulls[si] = is_multitop_ ? sm.name : (std::string("top.") + sm.name);
-                } else {
-                    fulls[si] = fulls[static_cast<size_t>(sm.parent)] + "." + sm.name;
-                    vfulls[si] = is_multitop_ ? fulls[si] : (vfulls[static_cast<size_t>(sm.parent)] + "." + sm.name);
-                }
-                o += "    _dr.register_scope(\"" + cstr(fulls[si]) + "\", this, " + std::to_string(sm.timeunit) + ", " + std::to_string(sm.timeprec) + ");\n";
-                if (!sm.pkg && !is_multitop_ && vfulls[si] != fulls[si]) {
-                    o += "    _dr.register_scope(\"" + cstr(vfulls[si]) + "\", this, " + std::to_string(sm.timeunit) + ", " + std::to_string(sm.timeprec) + ");\n";
-                    o += "    _dr.link_alias(\"" + cstr(vfulls[si]) + "\", \"" + cstr(fulls[si]) + "\");\n";
-                    // C code that constructs the model finds its scopes under the name it chose.
-                    if (opts_.root_access)
-                        o += "    _dr.name_scope(nm, \"" + cstr(vfulls[si].substr(4)) + "\", \"" + cstr(vfulls[si]) + "\", \"" + cstr(fulls[si]) + "\");\n";
-                }
+            if (!scope_meta_.empty()) {
+                // Rows of {parent, name, unit, precision}. Whole names would take far more text in a deep design.
+                o += "    static const vsim_rt::DpiScopeRow rows[] = {\n";
+                for (const auto& sm : scope_meta_)
+                    o += "      {" + std::to_string(sm.pkg ? -2 : sm.parent < 0 ? -1 : sm.parent) + ", \"" + cstr(sm.name) + "\", " +
+                         std::to_string(sm.timeunit) + ", " + std::to_string(sm.timeprec) + "},\n";
+                // C code that constructs the model finds its scopes under the name it chose.
+                o += std::string("    };\n    _dr.register_scopes(rows, this, ") + (is_multitop_ ? "false" : "true") + ", " +
+                     (opts_.root_access && !is_multitop_ ? "nm" : "nullptr") + (opts_.root_access && !is_multitop_ ? ", true" : ", false") + ");\n";
             }
             o += "  }\n";
         }
