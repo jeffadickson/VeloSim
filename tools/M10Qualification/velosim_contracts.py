@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import velosim_backend as backend
-from velosim_differences import DIFFERENCES, ENDLESS
+from velosim_differences import DIFFERENCES, ENDLESS, FINISHED, GOLDENS, OUTPUTS
 from velosim_internals import BUILD_ONLY, INTERNALS, VACUOUS, internal_check
 from velosim_results import classify, inventory, reconcile, verdicts
 
@@ -297,6 +297,75 @@ class Contracts(unittest.TestCase):
         self.assertLessEqual(ENDLESS, DIFFERENCES.keys())
         self.assertFalse(DIFFERENCES.keys() & INTERNALS.keys())
         self.assertTrue(all(reason for reason, _ in DIFFERENCES.values()))
+        self.assertFalse(OUTPUTS.keys() & GOLDENS.keys())
+        self.assertLessEqual(OUTPUTS.keys() | GOLDENS.keys(), DIFFERENCES.keys())
+        self.assertTrue(all(OUTPUTS.values()) and all(GOLDENS.values()))
+
+    def past_stops(self, printed, codes, first="%Error: t/t_queue_slice.v:131: x\n"):
+        """Run t_queue_slice with these exit codes for its own design and for the copy."""
+        t = self.test
+        t.name, t.top_filename = "t_queue_slice", str(self.root / "t_queue_slice.v")
+        t.events, t.accepted = [], []
+        shutil.rmtree(t.obj_dir)
+        Path(t.obj_dir).mkdir()
+        Path(t.top_filename).write_text("`define stop $stop\nif (x) $stop;\n")
+        t.run_log_filename = str(self.root / "run.log")
+        copy = Path(t.obj_dir, "past_stops", "t_queue_slice.v")
+        lines = "\n".join(printed).replace("t/t_queue_slice.v", str(copy)) + "\n"
+        codes = iter(codes)
+
+        def run(**kwargs):
+            t.velosim_status = next(codes) if t.phase == "simulate" else 0
+            if t.phase == "simulate":
+                Path(kwargs["logfile"]).write_text(lines if "past_stops" in kwargs["logfile"] else first)
+
+        recorded = tuple(line.replace("t/t_queue_slice.v", t.top_filename) for line in OUTPUTS["t_queue_slice"])
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        with (patch.dict(backend.os.environ, env), patch.object(t, "run", run),
+              patch.dict(OUTPUTS, t_queue_slice=recorded)):
+            t.compile()
+            t.execute()
+            t.passes()
+        return copy
+
+    def test_known_difference(self):
+        """Only the exact recorded output, up to the end, is accepted."""
+        known = OUTPUTS["t_queue_slice"]
+        with self.assertRaises(InterruptedError):
+            self.past_stops(known, (1, 0))
+        copy = Path(self.test.obj_dir, "past_stops", "t_queue_slice.v").read_text()
+        self.assertEqual(copy, '`define stop\nif (x) $write("stopped at line %0d\\n", `__LINE__);\n')
+        row = self.row()
+        self.assertEqual(classify(row), "intentional-difference")
+        self.assertIs(row["driver_ok"], False)
+        for event in row["events"]:
+            event.pop("known_difference", None)
+        self.assertEqual(classify(row), "unexpected-status")
+        for printed, codes in ((known[:-1], (1, 0)), (("%Error: y", *known), (1, 0)), ((FINISHED,), (1, 0)),
+                               (known, (1, 3)), (known, (124, 0))):
+            with self.subTest(printed=printed, codes=codes), self.assertRaises(RuntimeError):
+                self.past_stops(printed, codes)
+        # Without a failed check it is an ordinary pass.
+        self.test.ok = False
+        self.past_stops(known, (0,), first=FINISHED + "\n")
+        self.assertTrue(self.test.ok)
+
+    def test_known_golden_difference(self):
+        t = self.test
+        t.name = "t_to_string_emitted"
+        t.golden_filename, t.run_log_filename = str(self.root / "x.out"), str(self.root / "run.log")
+        minus, plus = GOLDENS[t.name]
+        Path(t.golden_filename).write_text(f"same\n{minus[1:]}\n{FINISHED}\n")
+        message = "Line 2 miscompares; run.log != x.out"
+        with (patch.dict(backend.os.environ, VELOSIM_CSHARP_CLI="cli.dll"),
+              patch.object(Stub, "error_keep_going", Stub.error, create=True)):
+            Path(t.run_log_filename).write_text(f"same\n{plus[1:]}\n{FINISHED}\n")
+            t.error_keep_going(message)
+            self.assertEqual(t.accepted, [message])
+            Path(t.run_log_filename).write_text(f"other\n{plus[1:]}\n{FINISHED}\n")
+            with self.assertRaisesRegex(RuntimeError, "not the recorded difference"):
+                t.error_keep_going(message)
 
     def test_golden_stop(self):
         """A recorded fatal stop requires status 1 and cannot be skipped."""
