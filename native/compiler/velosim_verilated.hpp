@@ -551,7 +551,7 @@ struct FmtArg {
     bool quote_pattern = false;
     // Numeric handles can carry a separate snapshot for assignment-pattern
     // formatting. The payload is never substituted for a numeric conversion.
-    bool has_object_pattern() const { return k==U && !r.empty(); }
+    bool has_object_pattern() const { return (k==U || k==W) && !r.empty(); }
     static FmtArg string_value(std::string x) {
         auto a = raw_str(std::move(x));
         a.quote_pattern = true;
@@ -807,6 +807,20 @@ inline std::string enum_text(const FmtArg& a, char spec, int width, bool left, b
 }
 inline std::string pattern_hex(const FmtArg& value) {
     return "'h" + fmt_digits(value, 'h', true, 0);
+}
+// Up to 64 bits of a packed value, least significant word first.
+inline uint64_t word_bits(const uint64_t* words, uint32_t low, uint32_t width) {
+    const uint32_t at = low / 64, shift = low % 64;
+    uint64_t value = words[at] >> shift;
+    if (shift && at < (low + width - 1) / 64) value |= words[at + 1] << (64 - shift);
+    return width < 64 ? value & ((uint64_t{1} << width) - 1) : value;
+}
+// One member of a structure stored as plain bits.
+inline std::string pattern_bits(const uint64_t* words, uint32_t low, uint32_t width) {
+    if (width <= 64) return pattern_hex(FmtArg::u64(word_bits(words, low, width), width, false));
+    std::vector<uint64_t> value;
+    for (uint32_t i = 0; i < width; i += 64) value.push_back(word_bits(words, low + i, std::min(width - i, 64u)));
+    return pattern_hex(FmtArg::wide(value.data(), width, false));
 }
 inline std::string pattern_string(const std::string& value) {
     return "\"" + value + "\"";

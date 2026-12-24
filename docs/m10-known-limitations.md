@@ -1580,6 +1580,7 @@ Strings, class handles, events, class properties, records with such members, and
 - `t_math_div.v:109-110`: division by a run-time zero is X, which two-state mode shows as 0.
 - `t_param_type5`: the expected `$typename` text is Verilator's own spelling, not the one in 20.6.1.
 - `t_typename`: 6.6 and 20.6.1 leave the spelling of enum and class names to the tool; the golden has Verilator's.
+- `t_to_string_emitted`: the golden prints a class that adds no property of its own as `'{derived4_a:'h0, }`. VeloSim leaves out the comma after the last member, as 21.2.1.7 shows it. The driver also counts Verilator's `to_string()` functions.
 - `t_split_var_0`, `t_split_var_2_trace`: both read element 1 of an array declared `[-1:0]`. That index is out of range and gives X (7.4.5), or 0 in two-state mode; Verilator returns a neighbouring element.
 - `t_param_in_func`, `t_param_in_func_noinline`: `4'(8)` of a signed constant is -8 (6.24.1), so the index is out of range; Verilator reads element 8.
 - `t_math_shortreal.v:85`: IEEE 32-bit `shortreal` precision preserved.

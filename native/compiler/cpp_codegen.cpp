@@ -538,10 +538,45 @@ protected:
         bool is_real = false;
         bool is_shortreal = false;
         bool is_unsupported_arr = false;
+        // Every resizable dimension from the outside in, when there are several or when they
+        // are inside fixed ones. Only a selected row of these can be used as a whole.
+        std::vector<int> row_kinds;
         Node* nested_rec = nullptr;
         uint32_t w = 1;
         bool sgn = false;
     };
+
+    std::string record_leaf_type(const MixedRecMember& member) const {
+        if (member.is_str) return "std::string";
+        if (member.cls) return "std::shared_ptr<" + member.cls->cpp + ">";
+        if (member.nested_rec) return mixed_rec_defs_.at(member.nested_rec).cpp_name;
+        return stype(member.w);
+    }
+
+    std::string record_storage_type(const MixedRecMember& member) const {
+        std::string type = record_leaf_type(member);
+        if (member.row_kinds.empty()) {
+            if (member.seq_akind) type = (member.seq_akind == 1 ? "std::vector<" : "std::deque<") + type + ">";
+        } else {
+            for (auto kind = member.row_kinds.rbegin(); kind != member.row_kinds.rend(); ++kind)
+                type = (*kind == 1 ? "std::vector<" : "std::deque<") + type + ">";
+        }
+        for (auto bound = member.arr_dims.rbegin(); bound != member.arr_dims.rend(); ++bound)
+            type = "std::array<" + type + ", " + std::to_string(std::llabs(bound->first - bound->second) + 1) + ">";
+        return type;
+    }
+
+    // The rows below `used` selected resizable dimensions of a member.
+    static MixedRecMember record_row(const MixedRecMember& member, size_t used) {
+        MixedRecMember row = member;
+        row.arr_dims.clear();
+        row.row_kinds.erase(row.row_kinds.begin(), row.row_kinds.begin() + static_cast<std::ptrdiff_t>(used));
+        row.seq_akind = row.row_kinds.front();
+        if (row.row_kinds.size() == 1) row.row_kinds.clear();
+        row.is_unsupported_arr = !row.row_kinds.empty();
+        return row;
+    }
+
     struct MixedRecDef {
         std::string cpp_name;
         std::vector<MixedRecMember> members;
@@ -653,7 +688,12 @@ protected:
                     Node* cur = mts;
                     while (cur && cur->object_type() == OT::ArrayTypespec) {
                         const int64_t at = cur->get_field_int("VpiArrayType");
-                        if (at != 0 && at != V::VpiStaticArray) { ok_arr = false; break; }
+                        if (at == V::VpiDynamicArray || at == V::VpiQueueArray) {
+                            mf.row_kinds.push_back(at == V::VpiQueueArray ? 2 : 1);
+                            cur = unwrap_ts(ref1(cur, "Elem_typespec"));
+                            continue;
+                        }
+                        if ((at != 0 && at != V::VpiStaticArray) || !mf.row_kinds.empty()) { ok_arr = false; break; }
                         auto rngs = lst(cur, "Ranges");
                         if (rngs.empty()) { ok_arr = false; break; }
                         for (Node* r : rngs) {
@@ -667,11 +707,13 @@ protected:
                         if (!ok_arr) break;
                         cur = unwrap_ts(ref1(cur, "Elem_typespec"));
                     }
-                    if (ok_arr && !mf.arr_dims.empty() && cur) {
+                    if (ok_arr && (!mf.arr_dims.empty() || !mf.row_kinds.empty()) && cur) {
                         leaf_ts = cur;
                         mf.elem_ts = cur;
+                        if (!mf.row_kinds.empty()) any_container_ = true;
                     } else {
                         mf.arr_dims.clear();
+                        mf.row_kinds.clear();
                         mf.is_unsupported_arr = true;
                         mf.w = 64;
                     }
@@ -704,6 +746,8 @@ protected:
                     mf.sgn = (mf.arr_dims.empty() && !mf.seq_akind) ? ts_signed(m) : (leaf_ts && leaf_ts->get_field_bool("VpiSigned"));
                 }
             }
+            // Whole-record operations that visit elements do not handle several resizable levels.
+            if (!mf.row_kinds.empty()) mf.is_unsupported_arr = true;
             def.members.push_back(std::move(mf));
         }
         std::string sig;
@@ -714,6 +758,7 @@ protected:
                    std::to_string(mf.w) + ":" + std::to_string(mf.sgn ? 1 : 0) + ":" +
                    (mf.cls ? mf.cls->cpp : "") + ":" +
                    (mf.nested_rec && mixed_rec_defs_.contains(mf.nested_rec) ? mixed_rec_defs_.at(mf.nested_rec).cpp_name : "") + ":";
+            for (const int kind : mf.row_kinds) sig += std::to_string(kind) + "r";
             for (const auto& [dl, dr] : mf.arr_dims)
                 sig += std::to_string(dl) + "," + std::to_string(dr) + ";";
             sig += "|";
@@ -737,18 +782,7 @@ protected:
             const auto& def = mixed_rec_defs_.at(ts);
             o += "  struct " + def.cpp_name + " {\n";
             for (const auto& mf : def.members) {
-                std::string ft;
-                if (mf.is_str) ft = "std::string";
-                else if (mf.cls) ft = "std::shared_ptr<" + mf.cls->cpp + ">";
-                else if (mf.nested_rec) ft = mixed_rec_defs_.at(mf.nested_rec).cpp_name;
-                else ft = stype(mf.w);
-                if (mf.seq_akind == 1) ft = "std::vector<" + ft + ">";
-                else if (mf.seq_akind == 2) ft = "std::deque<" + ft + ">";
-                for (auto it = mf.arr_dims.rbegin(); it != mf.arr_dims.rend(); ++it) {
-                    const uint64_t n = static_cast<uint64_t>(std::llabs(it->first - it->second)) + 1u;
-                    ft = "std::array<" + ft + ", " + std::to_string(n) + ">";
-                }
-                o += "    " + ft + " " + mf.cpp_field + "{};\n";
+                o += "    " + record_storage_type(mf) + " " + mf.cpp_field + "{};\n";
             }
             o += "    bool operator==(const " + def.cpp_name + "&) const = default;\n";
             o += "  };\n";
@@ -4570,7 +4604,7 @@ protected:
             c = f->cls;
         }
         Arr* af = c ? c->find_arr_field(be.back()->name()) : nullptr;
-        if (!af || af->elem_vif_def.empty() || !af->axes.empty() || !af->fixed_axes.empty()) return false;
+        if (!af || af->elem_vif_def.empty() || !af->axes.empty()) return false;
         used_vif_defs_.insert(af->elem_vif_def);
         const std::string vt = vif_struct_name(af->elem_vif_def);
         const std::string aexpr = af->static_prop
@@ -4642,7 +4676,7 @@ protected:
         }
         if (elems[0]->object_type() == OT::BitSelect) {
             Ref b = base_of(elems[0]);
-            if (b.arr && !b.arr->elem_vif_def.empty() && b.arr->axes.empty() && b.arr->fixed_axes.empty()) {
+            if (b.arr && !b.arr->elem_vif_def.empty() && b.arr->axes.empty()) {
                 used_vif_defs_.insert(b.arr->elem_vif_def);
                 const std::string vt = vif_struct_name(b.arr->elem_vif_def);
                 const std::string ac = acc_arr(b.arr);
@@ -4677,7 +4711,7 @@ protected:
                 std::string acc = cr.storage ? rd_raw(cr.storage) : gen_cls_expr(elems[0]);
                 for (size_t i = cr.next; c && i < elems.size(); ++i) {
                     if (elems[i]->object_type() == OT::BitSelect) {
-                        if (Arr* af = c->find_arr_field(elems[i]->name()); af && !af->elem_vif_def.empty() && af->axes.empty() && af->fixed_axes.empty()) {
+                        if (Arr* af = c->find_arr_field(elems[i]->name()); af && !af->elem_vif_def.empty() && af->axes.empty()) {
                             used_vif_defs_.insert(af->elem_vif_def);
                             const std::string vt = vif_struct_name(af->elem_vif_def);
                             const std::string aexpr = af->static_prop ? (cur_cls_ ? "_g_top->" + af->cpp : af->cpp) :
@@ -4845,7 +4879,7 @@ protected:
         }
         if (n->object_type() == OT::BitSelect) {
             Ref b = base_of(n);
-            if (b.arr && !b.arr->elem_vif_def.empty() && b.arr->axes.empty() && b.arr->fixed_axes.empty()) {
+            if (b.arr && !b.arr->elem_vif_def.empty() && b.arr->axes.empty()) {
                 if (!expected_def.empty() && b.arr->elem_vif_def != expected_def) {
                     unsupported(n, "virtual interface input mismatched interface type '" + b.arr->elem_vif_def + "' for '" + expected_def + "'");
                     return vtype + "{}";
@@ -5831,6 +5865,7 @@ protected:
         bool is_shortreal = false;
         int seq_akind = 0;
         MixedRecMember seq_mf;
+        bool whole_array = false; // A fixed array member without all of its indices. ok stays false.
         Node* nested_rec = nullptr;
         uint32_t w = 1;
         bool sgn = false;
@@ -5973,12 +6008,37 @@ protected:
                     err("unknown struct member '" + field + "'");
                     return {};
                 }
-                if (found->is_unsupported_arr) {
+                if (found->is_unsupported_arr && found->row_kinds.empty()) {
                     unsupported(hp, "unpacked array member in mixed string record");
                     return {};
                 }
                 ma.expr += "." + found->cpp_field;
-                if (found->seq_akind != 0) {
+                if (!found->row_kinds.empty()) {
+                    const size_t fixed = found->arr_dims.size(), selected = elem_idxs.size();
+                    if (selected < fixed || selected > fixed + found->row_kinds.size()) return {};
+                    for (size_t di = 0; di < selected; ++di) {
+                        std::string ix = as_i64(elem_idxs[di]);
+                        if (di < fixed) {
+                            const auto [dl, dr] = found->arr_dims[di];
+                            ix = dl <= dr ? "(" + ix + ") - (" + std::to_string(dl) + "LL)" : "(" + std::to_string(dl) + "LL) - (" + ix + ")";
+                        } else {
+                            ma.stable = false;
+                        }
+                        ma.expr = record_element_ref(ma.expr, ix, di >= fixed && di + 1 == selected && found->row_kinds[di - fixed] == 2 &&
+                                                                      use == ElementUse::assign);
+                    }
+                    if (selected < fixed + found->row_kinds.size()) {
+                        if (i + 1 != elems.size()) return {};
+                        ma.seq_mf = record_row(*found, selected - fixed);
+                        ma.seq_akind = ma.seq_mf.seq_akind;
+                        ma.leaf_ts = found->elem_ts;
+                        ma.w = found->w;
+                        ma.sgn = found->sgn;
+                        ma.ok = true;
+                        return ma;
+                    }
+                    cur_ts = found->elem_ts;
+                } else if (found->seq_akind != 0) {
                     if (elem_idxs.empty()) {
                         if (i + 1 != elems.size()) return {};
                         ma.seq_akind = found->seq_akind;
@@ -5995,7 +6055,10 @@ protected:
                     cur_ts = found->elem_ts;
                 } else if (!found->arr_dims.empty()) {
                     if (elem_idxs.size() != found->arr_dims.size()) {
-                        return {};
+                        if (!elem_idxs.empty() || i + 1 != elems.size()) return {};
+                        ma.whole_array = true;
+                        ma.seq_mf = *found;
+                        return ma;
                     }
                     for (size_t di = 0; di < found->arr_dims.size(); ++di) {
                         const auto [dl, dr] = found->arr_dims[di];
@@ -6104,38 +6167,166 @@ protected:
         return ma;
     }
 
+    // A whole fixed array inside a record, such as s.names.
+    std::optional<MixedRecAccess> record_array_member(Node* n) {
+        if (!n || n->object_type() != OT::HierPath) return {};
+        if (auto member = resolve_mixed_rec_access(n); member.whole_array) return member;
+        return {};
+    }
+
+    // The value of '{default: value}.
+    static Node* default_fill(Node* pattern) {
+        if (!pattern || pattern->object_type() != OT::Operation || pattern->get_field_int("VpiOpType") != V::VpiAssignmentPatternOp) return nullptr;
+        const auto items = lst(pattern, "Operands");
+        if (items.size() != 1 || items[0]->object_type() != OT::TaggedPattern || items[0]->name() != "default") return nullptr;
+        return ref1(items[0], "Pattern");
+    }
+
+    static int64_t bounds_depth(std::span<const std::pair<int64_t, int64_t>> bounds) {
+        int64_t depth = 1;
+        for (const auto& [left, right] : bounds) depth *= std::llabs(left - right) + 1;
+        return depth;
+    }
+
+    static std::string record_element_at(const std::string& array, const MixedRecMember& member, int64_t ordinal) {
+        std::string index;
+        for (size_t d = member.arr_dims.size(); d-- > 0;) {
+            const int64_t count = std::llabs(member.arr_dims[d].first - member.arr_dims[d].second) + 1;
+            index = "[" + std::to_string(ordinal % count) + "]" + index;
+            ordinal /= count;
+        }
+        return "(" + array + ")" + index;
+    }
+
+    static bool same_element(const MixedRecMember& member, const Arr* array) {
+        return array->akind == 0 && array->axes.empty() && array->elem_is_str == member.is_str && array->elem_cls == member.cls &&
+               array->elem_is_real == member.is_real && array->elem_is_shortreal == member.is_shortreal && !array->elem_is_event &&
+               array->elem_vif_def.empty() && !array->elem_mixed_rec && !member.nested_rec && member.row_kinds.empty() && array->ew == member.w;
+    }
+
+    static std::vector<std::pair<int64_t, int64_t>> array_bounds(const Arr* array) {
+        if (!array->fixed_bounds.empty()) return array->fixed_bounds;
+        return {{array->left, array->right}};
+    }
+
+    // Stores a fixed array member element by element, from the left of each dimension. The
+    // value is complete before the member changes.
+    void emit_record_array_store(const std::string& dst, const MixedRecMember& member, Node* rhs, Node* rscope, std::string& o, const std::string& I) {
+        Node* saved = cur_scope_;
+        if (rscope) cur_scope_ = rscope;
+        const int64_t depth = bounds_depth(member.arr_dims);
+        MixedRecMember element = member.row_kinds.empty() ? member : record_row(member, 0);
+        element.arr_dims.clear();
+        element.ts = member.elem_ts;
+        std::vector<Node*> items;
+        std::string body;
+        if (auto source = record_array_member(rhs)) {
+            const auto& other = source->seq_mf;
+            if (record_storage_type(other) == record_storage_type(member) && other.is_real == member.is_real && other.is_shortreal == member.is_shortreal) {
+                if (source->root_sig && !source->root_sig->local && cur_rw_) cur_rw_->reads.insert(source->root_sig->id);
+                body = I + "  _ra = " + source->expr + ";\n";
+            }
+        } else if (Arr* array = resolve_arr_expr(rhs); array && same_element(member, array) && array->depth == depth) {
+            if (cur_rw_) cur_rw_->reads.insert(array->id);
+            const auto bounds = array_bounds(array);
+            body = I + "  const auto& _src = " + arr_expr_cpp(rhs) + ";\n";
+            for (int64_t i = 0; i < depth; ++i)
+                body += I + "  " + record_element_at("_ra", member, i) + " = _src[" + std::to_string(map_fixed_ordinal_to_slot(bounds, i)) + "];\n";
+        } else if (flatten_fixed_pattern(rhs, member.arr_dims, 0, items) && static_cast<int64_t>(items.size()) == depth) {
+            for (int64_t i = 0; i < depth; ++i)
+                emit_mixed_record_member_store(record_element_at("_ra", member, i), element, items[static_cast<size_t>(i)], rscope, body, I + "  ");
+        } else if (Node* fill = default_fill(rhs)) {
+            for (int64_t i = 0; i < depth; ++i)
+                emit_mixed_record_member_store(record_element_at("_ra", member, i), element, fill, rscope, body, I + "  ");
+        } else if (!member.is_str && !member.cls && !member.is_real && !member.nested_rec && member.row_kinds.empty() && member.w <= 64 && !resolve_arr_expr(rhs)) {
+            // The front end has already packed the elements, leftmost first.
+            if (const SW value = self(rhs); value.w == depth * member.w) {
+                const std::string text = gen(rhs, value.w, value.s);
+                body = I + (value.w > 64 ? "  const auto _word = " + text + "; const uint64_t* _bits = _word.w;\n"
+                                         : "  const uint64_t _word = static_cast<uint64_t>(" + text + "); const uint64_t* _bits = &_word;\n");
+                for (int64_t i = 0; i < depth; ++i)
+                    body += I + "  " + record_element_at("_ra", member, i) + " = static_cast<" + stype(member.w) + ">(vsim_rt::word_bits(_bits, " +
+                            std::to_string((depth - 1 - i) * member.w) + ", " + std::to_string(member.w) + "));\n";
+            }
+        }
+        cur_scope_ = saved;
+        if (body.empty()) {
+            unsupported(rhs, "value of a fixed array member in a structure");
+            return;
+        }
+        o += I + "{ std::remove_cvref_t<decltype(" + dst + ")> _ra{};\n" + body + I + "  " + dst + " = std::move(_ra); }\n";
+    }
+
+    // Appends the elements of `value` to `_rs`. False when it is not a sequence of such elements.
+    bool emit_record_sequence(const MixedRecMember& element, Node* value, Node* scope, std::string& o, const std::string& I) {
+        const auto args = lst(value, "Tf_call_args");
+        if (value->object_type() == OT::FuncCall && value->name() == "__empty_queue__") return true;
+        if (value->object_type() == OT::FuncCall && value->name() == "__new_array__") {
+            if (args.empty() || args.size() > 2) return false;
+            if (args.size() == 2 && !emit_record_sequence(element, args[1], scope, o, I)) return false;
+            o += I + "_rs.resize(static_cast<size_t>(std::max<int64_t>(0, " + as_i64(args[0]) + ")));\n";
+            return true;
+        }
+        const std::string type = record_storage_type(element);
+        if (MixedRecAccess source = resolve_mixed_rec_access(value); source.ok && source.seq_akind != 0) {
+            MixedRecMember other = source.seq_mf;
+            other.seq_akind = 0;
+            if (!other.row_kinds.empty()) other = record_row(other, 1);
+            if (record_storage_type(other) != type) return false;
+            if (source.root_sig && !source.root_sig->local && cur_rw_) cur_rw_->reads.insert(source.root_sig->id);
+            o += I + "{ const auto& _src = " + source.expr + "; _rs.insert(_rs.end(), _src.begin(), _src.end()); }\n";
+            return true;
+        }
+        if (Arr* array = resolve_arr_expr(value)) {
+            if (array->akind > 2 || !array->axes.empty() || array->fixed_axes.size() > 1 || array->elem_is_event || !array->elem_vif_def.empty() ||
+                element.seq_akind != 0 || arr_elem_cpp_type(array) != type) return false;
+            if (cur_rw_) cur_rw_->reads.insert(array->id);
+            const bool reversed = array->akind == 0 && array->left > array->right;
+            o += I + "{ const auto& _src = " + arr_expr_cpp(value) + "; _rs.insert(_rs.end(), _src." +
+                 (reversed ? "rbegin(), _src.rend()" : "begin(), _src.end()") + "); }\n";
+            return true;
+        }
+        if (value->object_type() != OT::Operation) return false;
+        const int64_t op = value->get_field_int("VpiOpType");
+        if (op != V::VpiAssignmentPatternOp && op != V::VpiConcatOp) return false;
+        for (Node* item : lst(value, "Operands")) {
+            // An unpacked concatenation joins whole sequences (10.10).
+            if (op == V::VpiConcatOp && element.seq_akind == 0) {
+                const MixedRecAccess part = resolve_mixed_rec_access(item);
+                if ((part.ok && part.seq_akind != 0) || resolve_arr_expr(item)) {
+                    if (!emit_record_sequence(element, item, scope, o, I)) return false;
+                    continue;
+                }
+            }
+            const std::string name = tmp();
+            o += I + "{ " + type + " " + name + "{};\n";
+            emit_mixed_record_member_store(name, element, item, scope, o, I + "  ");
+            o += I + "  _rs.push_back(std::move(" + name + ")); }\n";
+        }
+        return true;
+    }
+
     void emit_mixed_record_member_store(const std::string& dst_expr, const MixedRecMember& mf, Node* rhs, Node* rscope, std::string& o, const std::string& I) {
         if (!rhs) return;
-        if (mf.is_unsupported_arr) {
+        if (mf.is_unsupported_arr && mf.row_kinds.empty()) {
             unsupported(rhs, "unpacked array member in mixed string record");
             return;
         }
-        if (mf.seq_akind != 0) {
+        if (!mf.arr_dims.empty()) {
+            emit_record_array_store(dst_expr, mf, rhs, rscope, o, I);
+            return;
+        }
+        if (mf.seq_akind != 0 || !mf.row_kinds.empty()) {
             Node* saved_sc = cur_scope_;
             if (rscope) cur_scope_ = rscope;
-            o += I + dst_expr + ".clear();\n";
-            if (rhs->object_type() == OT::Operation &&
-                (rhs->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp || rhs->get_field_int("VpiOpType") == V::VpiConcatOp)) {
-                MixedRecMember elem_mf = mf;
-                elem_mf.seq_akind = 0;
-                for (Node* op : lst(rhs, "Operands")) {
-                    const std::string et = mf.is_str ? "std::string"
-                        : mf.cls ? ("std::shared_ptr<" + mf.cls->cpp + ">")
-                        : mf.nested_rec ? mixed_rec_defs_.at(mf.nested_rec).cpp_name
-                        : stype(mf.w);
-                    const std::string ev = tmp();
-                    o += I + "{ " + et + " " + ev + "{};\n";
-                    emit_mixed_record_member_store(ev, elem_mf, op, rscope, o, I + "  ");
-                    o += I + "  " + dst_expr + ".push_back(std::move(" + ev + ")); }\n";
-                }
-            } else if (rhs->object_type() == OT::HierPath) {
-                if (MixedRecAccess ra = resolve_mixed_rec_access(rhs); ra.ok && ra.seq_akind != 0) {
-                    o += I + "{ const auto& _src = " + ra.expr + "; " + dst_expr + ".assign(_src.begin(), _src.end()); }\n";
-                }
-            } else if (Arr* sa = resolve_arr_expr(rhs); sa && (sa->akind == 1 || sa->akind == 2) && sa->axes.empty()) {
-                if (cur_rw_) cur_rw_->reads.insert(sa->id);
-                o += I + "{ const auto& _src = " + arr_expr_cpp(rhs) + "; " + dst_expr + ".assign(_src.begin(), _src.end()); }\n";
-            }
+            MixedRecMember element = mf;
+            element.seq_akind = 0;
+            if (!mf.row_kinds.empty()) element = record_row(mf, 1);
+            // The new contents are complete before the member changes.
+            std::string body;
+            if (!emit_record_sequence(element, rhs, rscope, body, I + "  "))
+                unsupported(rhs, "value of a resizable array member in a structure");
+            o += I + "{ std::remove_cvref_t<decltype(" + dst_expr + ")> _rs;\n" + body + I + "  " + dst_expr + " = std::move(_rs); }\n";
             cur_scope_ = saved_sc;
             return;
         }
@@ -6307,58 +6498,7 @@ protected:
         unsupported(rhs, "expected assignment pattern or compatible mixed struct");
     }
 
-    std::string mixed_record_format_body(const std::string& val_expr, Node* ts, int depth = 0) const {
-        if (depth > 32) return "std::string(\"'{}\")";
-        ts = unwrap_ts(ts);
-        auto dit = mixed_rec_defs_.find(ts);
-        if (dit == mixed_rec_defs_.end()) return "std::string(\"'{}\")";
-        std::string code = "std::string(\"'{\")";
-        const auto& mf_list = dit->second.members;
-        for (size_t i = 0; i < mf_list.size(); ++i) {
-            const auto& mf = mf_list[i];
-            const std::string sub = val_expr + "." + mf.cpp_field;
-            code += " + \"" + std::string(i ? ", " : "") + cstr(mf.sv_name) + ":\" + ";
-            if (mf.seq_akind != 0) {
-                std::string elem_fmt;
-                if (mf.is_str) elem_fmt = "vsim_rt::pattern_string(_me)";
-                else if (mf.cls) elem_fmt = "((_me) ? std::string(\"@obj\") : std::string(\"null\"))";
-                else if (mf.nested_rec) elem_fmt = mixed_record_format_body("_me", mf.nested_rec, depth + 1);
-                else if (mf.is_real) {
-                    const std::string dv = mf.is_shortreal
-                        ? "static_cast<double>(vsim_rt::sv_bits_to_shortreal(_me))"
-                        : "std::bit_cast<double>(static_cast<uint64_t>(_me))";
-                    elem_fmt = "vsim_rt::fmt_real(" + dv + ", 'g', 0, -1)";
-                } else if (mf.w > 64) {
-                    elem_fmt = "vsim_rt::pattern_hex(vsim_rt::FmtArg::wide((_me).w, " + std::to_string(mf.w) + ", " + (mf.sgn ? "true" : "false") + "))";
-                } else {
-                    elem_fmt = "vsim_rt::pattern_hex(vsim_rt::FmtArg::u64(static_cast<uint64_t>(_me), " + std::to_string(mf.w) + ", " + (mf.sgn ? "true" : "false") + "))";
-                }
-                code += "[&]() { std::string _sr = \"'{\"; bool _f = false; for (const auto& _me : " + sub + ") { if (_f) _sr += \", \"; _f = true; _sr += " + elem_fmt + "; } return _sr + \"}\"; }()";
-            } else if (mf.is_str) {
-                code += "vsim_rt::pattern_string(" + sub + ")";
-            } else if (mf.cls) {
-                code += "((" + sub + ") ? std::string(\"@obj\") : std::string(\"null\"))";
-            } else if (mf.nested_rec) {
-                code += mixed_record_format_body(sub, mf.nested_rec, depth + 1);
-            } else if (mf.is_real) {
-                const std::string dv = mf.is_shortreal
-                    ? ("static_cast<double>(vsim_rt::sv_bits_to_shortreal(" + sub + "))")
-                    : ("std::bit_cast<double>(static_cast<uint64_t>(" + sub + "))");
-                code += "vsim_rt::fmt_real(" + dv + ", 'g', 0, -1)";
-            } else if (mf.w > 64) {
-                code += "vsim_rt::pattern_hex(vsim_rt::FmtArg::wide((" + sub + ").w, " + std::to_string(mf.w) + ", " + (mf.sgn ? "true" : "false") + "))";
-            } else {
-                code += "vsim_rt::pattern_hex(vsim_rt::FmtArg::u64(static_cast<uint64_t>(" + sub + "), " + std::to_string(mf.w) + ", " + (mf.sgn ? "true" : "false") + "))";
-            }
-        }
-        return code + " + \"}\"";
-    }
-
-    std::string mixed_record_format_expr(const std::string& var_expr, Node* ts, const Sig* root_sig) {
-        if (root_sig && !root_sig->local && cur_rw_) cur_rw_->reads.insert(root_sig->id);
-        return "vsim_rt::FmtArg::raw_str([&]() { const auto& _mr = " + var_expr + "; return " +
-               mixed_record_format_body("_mr", ts) + "; }())";
-    }
+#include "cpp_codegen_patterns.inc"
 
     // ---------------- self-determined width/sign ----------------
     SW self(Node* n) {
@@ -6918,7 +7058,7 @@ protected:
             return array + "[" + array_key(a, index) + "] = " + value + "; ";
         // Unsigned subtraction handles negative declared lower bounds without
         // overflowing on invalid extreme indices. Queues can grow at size().
-        const auto offset = "static_cast<uint64_t>(" + as_i64(index) + ") - " +
+        const auto offset = "static_cast<uint64_t>(" + arr_index_i64(a, index, lhs) + ") - " +
             lit(a->akind == 0 ? static_cast<uint64_t>(a->lo) : 0);
         return "[&](auto& dst, uint64_t pos, auto val) { if (pos < dst.size()) dst[pos] = val;" +
             std::string(a->akind == 2 ? " else if (pos == dst.size()) dst.push_back(val);" : "") +
@@ -7081,7 +7221,7 @@ protected:
             } else if (actual->object_type() == OT::BitSelect) {
                 Ref b = base_of(actual);
                 Node* idx = ref1(actual, "VpiIndex");
-                if (b.arr && !b.arr->elem_vif_def.empty() && b.arr->axes.empty() && b.arr->fixed_axes.empty()) {
+                if (b.arr && !b.arr->elem_vif_def.empty() && b.arr->axes.empty()) {
                     if (cur_rw_) cur_rw_->writes.insert(b.arr->id);
                     if (b.arr->akind == 3)
                         return acc_arr(b.arr) + "[" + array_key(b.arr, idx) + "] = " + value + "; ";
@@ -7103,7 +7243,7 @@ protected:
                         std::string acc = cr.storage ? rd_raw(cr.storage) : gen_cls_expr(elems[0]);
                         for (size_t i = cr.next; c && i < elems.size(); ++i) {
                             if (i + 1 == elems.size() && elems[i]->object_type() == OT::BitSelect) {
-                                if (Arr* af = c->find_arr_field(elems[i]->name()); af && !af->elem_vif_def.empty() && af->axes.empty() && af->fixed_axes.empty()) {
+                                if (Arr* af = c->find_arr_field(elems[i]->name()); af && !af->elem_vif_def.empty() && af->axes.empty()) {
                                     const std::string aexpr = af->static_prop ? (cur_cls_ ? "_g_top->" + af->cpp : af->cpp) :
                                         ((elems[0]->name() == "this" && i == 1) ? ("this->" + af->cpp) : (checked_instance(elems[i], acc) + "->" + af->cpp));
                                     Node* idx = ref1(elems[i], "VpiIndex");
@@ -7681,9 +7821,13 @@ protected:
         return code+"return _valid ? int64_t(_off) : int64_t{-1}; }())";
     }
 
+    // One index that lists the selector of every fixed dimension.
+    static bool is_axis_list(Node* index) {
+        return index && index->object_type() == OT::Operation && index->get_field_string("VpiDecompile") == "vfe.md_index";
+    }
+
     std::string arr_index_i64(Arr* a, Node* idx, Node* use) {
-        if (a && !a->fixed_axes.empty() && idx && idx->object_type() == OT::Operation &&
-            idx->get_field_string("VpiDecompile") == "vfe.md_index")
+        if (a && !a->fixed_axes.empty() && is_axis_list(idx))
             return fixed_offset(a, lst(idx, "Operands"), use);
         return as_i64(idx);
     }
@@ -7700,6 +7844,7 @@ protected:
         auto* base=n;
         while (base && base->object_type()==OT::BitSelect) {
             reversed.push_back(ref1(base,"VpiIndex"));
+            if (is_axis_list(reversed.back())) return {};
             base=ref1(base,"Actual_group");
         }
         if (!base || base->object_type()!=OT::HierPath || reversed.size()<2) return {};
@@ -9284,6 +9429,10 @@ protected:
                     if (ma.root_sig && !ma.root_sig->local && cur_rw_) cur_rw_->writes.insert(ma.root_sig->id);
                     return "(" + ma.expr + ".clear(), 0ULL)";
                 }
+                if (ma.seq_mf.is_unsupported_arr) {
+                    unsupported(n, "method '" + mname + "' of a nested array in a structure");
+                    return "0ULL";
+                }
                 const bool push = (mname == "push_back" || (ma.seq_akind == 2 && mname == "push_front"));
                 const bool pop = (ma.seq_akind == 2 && (mname == "pop_back" || mname == "pop_front"));
                 if (push && args.size() == 1) {
@@ -9309,10 +9458,7 @@ protected:
                 }
                 if (pop && args.empty()) {
                     if (ma.root_sig && !ma.root_sig->local && cur_rw_) cur_rw_->writes.insert(ma.root_sig->id);
-                    const std::string et = ma.seq_mf.is_str ? "std::string"
-                        : ma.seq_mf.cls ? ("std::shared_ptr<" + ma.seq_mf.cls->cpp + ">")
-                        : ma.seq_mf.nested_rec ? mixed_rec_defs_.at(ma.seq_mf.nested_rec).cpp_name
-                        : stype(ma.seq_mf.w);
+                    const std::string et = record_leaf_type(ma.seq_mf);
                     const std::string acc = (mname == "pop_back") ? "back()" : "front()";
                     return "[&]() -> " + et + " { auto& _mq = " + ma.expr + "; if (_mq.empty()) return " + et + "{}; " +
                            et + " _mv = std::move(_mq." + acc + "); _mq." + mname + "(); return _mv; }()";
@@ -11181,80 +11327,6 @@ protected:
         return {};
     }
 
-    // Flattened records occupy one signal. Walk in declaration order, taking
-    // the most significant member first. Only format a fully known layout.
-    std::string enum_record_format(Sig* sig) {
-        if (!sig || sig->w > 64 || !sig->node) return {};
-        auto* type = unwrap_ts(ref1(sig->node, "Typespec"));
-        if (!type || type->object_type() != OT::StructTypespec || type->get_field_bool("VpiPacked")) return {};
-        auto bits = sig->w;
-        std::string body;
-        std::function<bool(Node*, int)> emit_ts = [&](Node* ts, int depth) -> bool {
-            ts = unwrap_ts(ts);
-            if (!ts || depth > 32) return false;
-            switch (ts->object_type()) {
-                case OT::StructTypespec: {
-                    auto members = lst(ts, "Members");
-                    if (members.empty()) return false;
-                    body += "_arg.r+=\"'{\"; ";
-                    for (size_t mi = 0; mi < members.size(); ++mi) {
-                        if (mi > 0) body += "_arg.r+=\", \"; ";
-                        body += "_arg.r+=\"" + cstr(members[mi]->name()) + ":\"; ";
-                        if (!emit_ts(ref1(members[mi], "Typespec"), depth + 1)) return false;
-                    }
-                    body += "_arg.r+=\"}\"; ";
-                    return true;
-                }
-                case OT::ArrayTypespec: {
-                    if (ts->get_field_int("VpiArrayType") != V::VpiStaticArray) return false;
-                    auto ranges = lst(ts, "Ranges");
-                    Node* ets = unwrap_ts(ref1(ts, "Elem_typespec"));
-                    if (ranges.empty() || !ets) return false;
-                    std::vector<int64_t> counts;
-                    int64_t total_elems = 1;
-                    for (Node* rg : ranges) {
-                        ConstVal lv = parse_const(ref1(rg, "Left_expr"));
-                        ConstVal rv = parse_const(ref1(rg, "Right_expr"));
-                        if (!lv.ok || !rv.ok || lv.fill || rv.fill) return false;
-                        int64_t cnt = std::llabs(const_s64(lv) - const_s64(rv)) + 1;
-                        if (cnt <= 0 || cnt > 64 || total_elems > 64 / cnt) return false;
-                        counts.push_back(cnt);
-                        total_elems *= cnt;
-                    }
-                    std::function<bool(size_t)> emit_dim = [&](size_t di) -> bool {
-                        body += "_arg.r+=\"'{\"; ";
-                        for (int64_t ei = 0; ei < counts[di]; ++ei) {
-                            if (ei > 0) body += "_arg.r+=\", \"; ";
-                            if (di + 1 < counts.size()) {
-                                if (!emit_dim(di + 1)) return false;
-                            } else {
-                                if (!emit_ts(ets, depth + 1)) return false;
-                            }
-                        }
-                        body += "_arg.r+=\"}\"; ";
-                        return true;
-                    };
-                    return emit_dim(0);
-                }
-                case OT::EnumTypespec: case OT::IntTypespec: case OT::IntegerTypespec:
-                case OT::ByteTypespec: case OT::ShortIntTypespec: case OT::LongIntTypespec:
-                case OT::BitTypespec: case OT::LogicTypespec: {
-                    auto width = ts_width(ts);
-                    if (width < 1 || width > bits) return false;
-                    bits -= static_cast<uint32_t>(width);
-                    body += "_arg.r+=vsim_rt::pattern_hex(vsim_rt::FmtArg::u64((_arg.u>>" +
-                            std::to_string(bits) + ")&" + lit(maskv(static_cast<uint32_t>(width))) +
-                            "," + std::to_string(width) + ",false)); ";
-                    return true;
-                }
-                default: return false;
-            }
-        };
-        if (!emit_ts(type, 0) || bits != 0 || body.empty()) return {};
-        return "[&]{ auto _arg=vsim_rt::FmtArg::u64(" + rd(sig) + "," + std::to_string(sig->w) +
-               (sig->sgn ? ",true" : ",false") + "); " + body + "return _arg; }()";
-    }
-
     // %p visits the dynamic class first, then its bases. Generate a virtual
     // writer only for referenced families whose complete layout is known.
     // Keep the handle value for ordinary numeric conversions.
@@ -11293,15 +11365,12 @@ protected:
             if (candidate->is_interface || !roots.contains(family_root(candidate.get()))) continue;
             for (auto* af:candidate->arr_fields) {
                 if (af->static_prop) continue;
-                if (af->akind!=0 || !af->axes.empty() || !af->fixed_axes.empty() ||
-                    af->elem_cls || af->elem_is_str || af->elem_is_real || af->elem_is_event)
-                    return {};
+                if (!has_array_text(af)) return {};
                 arr_reads.push_back(af);
             }
             for (auto* field:candidate->fields) {
                 if (field->static_prop) continue;
-                if (field->mixed_record) return {};
-                if (field->vkind==1 || field->vkind==2 || field->vkind==6) {
+                if (field->mixed_record || field->vkind==1 || field->vkind==2 || field->vkind==6) {
                     reads.push_back(field);
                     continue;
                 }
@@ -11313,14 +11382,7 @@ protected:
                     reads.push_back(field);
                     continue;
                 }
-                auto* type=unwrap_ts(ref1(field->node,"Typespec"));
-                if (field->vkind || !type) return {};
-                switch (type->object_type()) {
-                    case OT::EnumTypespec: case OT::BitTypespec: case OT::LogicTypespec:
-                    case OT::ByteTypespec: case OT::ShortIntTypespec: case OT::LongIntTypespec:
-                    case OT::IntegerTypespec: case OT::IntTypespec: break;
-                    default: return {};
-                }
+                if (field->vkind) return {};
                 reads.push_back(field);
             }
         }
@@ -11331,6 +11393,9 @@ protected:
         pattern_roots_.insert(roots.begin(),roots.end());
         if (cls->is_interface) pattern_roots_.insert(cls);
         for (auto* hr:handle_roots) type_label_roots_.insert(hr);
+        // Handles inside arrays and structures ask for labels while the writers are built.
+        for (const auto& candidate:classes_)
+            if (roots.contains(family_root(candidate.get()))) integral_pattern_writer(candidate.get());
         return "[&]{ const auto _obj="+gen_cls_expr(value,cls)+
             "; auto _arg=vsim_rt::FmtArg::u64(reinterpret_cast<uintptr_t>(_obj.get()),64,false); "
             "if (!_obj) { _arg.r=\"null\"; return _arg; } _arg.r=\"'{\"; "
@@ -11358,29 +11423,15 @@ protected:
             } else if (field->vkind==6) {
                 code+="      _out+=\""+cstr(field->sv_name)+":\"+std::string("+access+"._path);\n";
             } else {
-                const std::string payload=field->w>64 ? "wide("+access+".w" : "u64("+access;
-                code+="      _out+=\""+cstr(field->sv_name)+":\"+vsim_rt::pattern_hex(vsim_rt::FmtArg::"+payload+","+std::to_string(field->w)+",false));\n";
+                const auto text=field->mixed_record ? mixed_record_format_body(access,field->mixed_record)
+                    : packed_text(ref1(field->node,"Typespec"),access,field->w);
+                code+="      _out+=\""+cstr(field->sv_name)+":\"+"+text+";\n";
             }
         };
         auto emit_arr = [&](Arr* af) {
             if (!af || af->static_prop) return;
-            const std::string access="this->"+af->cpp;
             code+="      if (_out.size()>2) _out+=\", \";\n";
-            code+="      _out+=\""+cstr(af->sv_name)+":'{\";\n";
-            code+="      for (int64_t _i=0; _i<"+std::to_string(af->depth)+"LL; ++_i) {\n";
-            code+="        if (_i>0) _out+=\", \";\n";
-            const std::string slot = (af->left > af->right)
-                ? ("static_cast<size_t>("+std::to_string(af->depth-1)+"LL-_i)")
-                : "static_cast<size_t>(_i)";
-            const std::string elem = access+"["+slot+"]";
-            if (!af->elem_vif_def.empty()) {
-                code+="        _out+=std::string("+elem+"._path);\n";
-            } else {
-                const std::string payload = af->ew>64 ? ("wide("+elem+".w") : ("u64("+elem);
-                code+="        _out+=vsim_rt::pattern_hex(vsim_rt::FmtArg::"+payload+","+std::to_string(af->ew)+",false));\n";
-            }
-            code+="      }\n";
-            code+="      _out+=\"}\";\n";
+            code+="      _out+=\""+cstr(af->sv_name)+":\"+"+array_text(af,"this->"+af->cpp)+";\n";
         };
         for (Node* v : lst(cls->node, "Variables")) {
             if (!v || v->name().empty()) continue;
@@ -11482,34 +11533,24 @@ protected:
                     list += mixed_record_format_expr(rd_raw(ar.sig), ar.sig->mixed_record, ar.sig);
                     continue;
                 }
+                if (auto member = record_array_member(a)) {
+                    if (member->root_sig && !member->root_sig->local && cur_rw_) cur_rw_->reads.insert(member->root_sig->id);
+                    list += "vsim_rt::FmtArg::raw_str(" + nested_text("(" + member->expr + ")", member->seq_mf.arr_dims.size(),
+                        [&](const std::string& e) { return record_member_text(member->seq_mf, e, 0); }) + ")";
+                    continue;
+                }
                 if (a->object_type() == OT::HierPath) {
                     if (MixedRecAccess ma = resolve_mixed_record_hier(a); ma.ok && ma.nested_rec) {
                         list += mixed_record_format_expr(ma.expr, ma.nested_rec, ma.root_sig);
                         continue;
                     } else if (ma.ok && ma.seq_akind != 0) {
-                        if (ma.root_sig && !ma.root_sig->local && cur_rw_) cur_rw_->reads.insert(ma.root_sig->id);
-                        const auto& mf = ma.seq_mf;
-                        std::string elem_fmt;
-                        if (mf.is_str) elem_fmt = "vsim_rt::pattern_string(_me)";
-                        else if (mf.cls) elem_fmt = "((_me) ? std::string(\"@obj\") : std::string(\"null\"))";
-                        else if (mf.nested_rec) elem_fmt = mixed_record_format_body("_me", mf.nested_rec, 1);
-                        else if (mf.is_real) {
-                            const std::string dv = mf.is_shortreal
-                                ? "static_cast<double>(vsim_rt::sv_bits_to_shortreal(_me))"
-                                : "std::bit_cast<double>(static_cast<uint64_t>(_me))";
-                            elem_fmt = "vsim_rt::fmt_real(" + dv + ", 'g', 0, -1)";
-                        } else if (mf.w > 64) {
-                            elem_fmt = "vsim_rt::pattern_hex(vsim_rt::FmtArg::wide((_me).w, " + std::to_string(mf.w) + ", " + (mf.sgn ? "true" : "false") + "))";
-                        } else {
-                            elem_fmt = "vsim_rt::pattern_hex(vsim_rt::FmtArg::u64(static_cast<uint64_t>(_me), " + std::to_string(mf.w) + ", " + (mf.sgn ? "true" : "false") + "))";
-                        }
-                        list += "vsim_rt::FmtArg::raw_str([&]() { std::string _sr = \"'{\"; bool _f = false; for (const auto& _me : " + ma.expr + ") { if (_f) _sr += \", \"; _f = true; _sr += " + elem_fmt + "; } return _sr + \"}\"; }())";
+                        list += record_sequence_format(ma);
                         continue;
                     }
                 }
                 // Preserve the numeric value for radix conversions. Only
                 // string and pattern formats request the member name.
-                if (auto record=enum_record_format(ar.sig); !record.empty()) {
+                if (auto record=flat_record_format(a); !record.empty()) {
                     list+=record;
                     continue;
                 }
@@ -11543,6 +11584,11 @@ protected:
                               std::to_string(map->key_width ? map->key_width : 64) + ", false))";
                     list += "vsim_rt::FmtArg::raw_str([&]() { std::string _s = \"'{\"; bool _f = true; for (const auto& _e : " + array_access +
                             ") { if (!_f) _s += \", \"; _f = false; _s += " + key + " + \":\" + " + value + "; } return _s + \"}\"; }())";
+                    continue;
+                }
+                if (ar.arr && needs_array_text(ar.arr)) {
+                    if (cur_rw_) cur_rw_->reads.insert(ar.arr->id);
+                    list += "vsim_rt::FmtArg::raw_str(" + array_text(ar.arr, array_access) + ")";
                     continue;
                 }
                 if (ar.arr && !ar.arr->axes.empty()) {
@@ -11611,6 +11657,26 @@ protected:
             if (is_real_expr(a)) {
                 list += "vsim_rt::FmtArg::real_bits(std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(a) + ")))";
                 continue;
+            }
+            if (a->object_type() == OT::BitSelect || a->object_type() == OT::PartSelect) {
+                if (MixedRecAccess ma = resolve_mixed_rec_access(a); ma.ok && ma.seq_akind != 0) {
+                    list += record_sequence_format(ma);
+                    continue;
+                } else if (ma.ok && ma.nested_rec) {
+                    list += mixed_record_format_expr(ma.expr, ma.nested_rec, ma.root_sig);
+                    continue;
+                }
+                if (Ref b = a->object_type() == OT::BitSelect ? base_of(a) : Ref{}; b.arr && b.arr->elem_mixed_rec && b.arr->akind <= 2 &&
+                    b.arr->axes.empty()) {
+                    if (cur_rw_) cur_rw_->reads.insert(b.arr->id);
+                    list += mixed_record_format_expr(record_element_ref(acc_arr(b.arr), array_key(b.arr, ref1(a, "VpiIndex")) +
+                        (b.arr->akind == 0 ? " - (" + std::to_string(b.arr->lo) + "LL)" : ""), false), b.arr->elem_mixed_rec, nullptr);
+                    continue;
+                }
+                if (auto record = flat_record_format(a); !record.empty()) {
+                    list += record;
+                    continue;
+                }
             }
             SW sw = self(a);
             const uint32_t W = std::max<uint32_t>(sw.w, 1);
@@ -14048,6 +14114,16 @@ protected:
                     lv.lo = ma.is_packed_slice ? std::to_string(ma.slice_lo) : "";
                     return lv;
                 }
+                std::vector<Node*> rows;
+                if (Arr* a = sequence_chain_arr(n, rows); a && rows.size() == a->axes.size() && a->ew && !a->elem_is_str && !a->elem_cls &&
+                    !a->elem_is_real && !a->elem_is_event && a->elem_vif_def.empty() && !a->elem_mixed_rec) {
+                    if (a->bounded_queue) unsupported(n, "bounded queue element as an output argument");
+                    note_write(a->id);
+                    lv.mixed_lval = acc_arr(a);
+                    for (size_t k = 0; k < rows.size(); ++k) lv.mixed_lval = "vsim_at(" + lv.mixed_lval + ", " + axis_offset_at(a, k, rows[k]) + ")";
+                    lv.w = lv.mixed_field_w = a->ew;
+                    return lv;
+                }
                 Ref b = base_of(n);
                 Node* idx = ref1(n, "VpiIndex");
                 if (b.arr) {
@@ -15978,6 +16054,12 @@ protected:
                     o += ind + "const auto _src = " + arr_expr_cpp(src) + ";\n";
                     for (int64_t ord = 0; ord < dsub->sub_depth; ++ord)
                         o += ind + "_tmp[" + std::to_string(ord) + "] = _src[" + std::to_string(map_fixed_ordinal_to_slot(eff_rb, ord)) + "];\n";
+                } else if (auto member = record_array_member(src); member && same_element(member->seq_mf, da) &&
+                           bounds_depth(member->seq_mf.arr_dims) == dsub->sub_depth) {
+                    if (member->root_sig && !member->root_sig->local && cur_rw_) cur_rw_->reads.insert(member->root_sig->id);
+                    o += ind + "const auto _src = " + member->expr + ";\n";
+                    for (int64_t ord = 0; ord < dsub->sub_depth; ++ord)
+                        o += ind + "_tmp[" + std::to_string(ord) + "] = " + record_element_at("_src", member->seq_mf, ord) + ";\n";
                 } else if (src && src->object_type() == OT::Operation &&
                            (src->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp ||
                             src->get_field_int("VpiOpType") == V::VpiConcatOp ||
@@ -16066,6 +16148,13 @@ protected:
         }
         // 2. Class member field or mixed record assignment (`c.x = v`, `this.x = v`, `stct.a = "x"`, `s.arr[i][j] = v`)
         if (lhs && (lhs->object_type() == OT::HierPath || lhs->object_type() == OT::BitSelect)) {
+            if (auto member = record_array_member(lhs)) {
+                if (!blocking) unsupported(lhs, "nonblocking store to a fixed array member of a structure");
+                if (member->root_sig && !member->root_sig->local && cur_rw_) cur_rw_->writes.insert(member->root_sig->id);
+                emit_record_array_store(member->expr, member->seq_mf, rhs, rscope, o, I);
+                cur_scope_ = save;
+                return;
+            }
             if (MixedRecAccess ma = resolve_mixed_rec_access(lhs, ElementUse::assign); ma.ok) {
                 if (ma.root_sig && !ma.root_sig->local && cur_rw_) cur_rw_->writes.insert(ma.root_sig->id);
                 if (ma.seq_akind != 0) {
@@ -16234,6 +16323,18 @@ protected:
                 }
                 if (rhs && rhs->object_type() == OT::FuncCall && rhs->name() == "__empty_queue__") {
                     o += I + ac + ".clear();\n";
+                    cur_scope_ = save;
+                    return;
+                }
+                if (MixedRecAccess source = resolve_mixed_rec_access(rhs); source.ok && source.seq_akind != 0) {
+                    if (!blocking || !source.seq_mf.row_kinds.empty() || la->queue_limit || la->bounded_queue || !la->axes.empty() ||
+                        la->elem_is_real != source.seq_mf.is_real || record_leaf_type(source.seq_mf) != arr_elem_cpp_type(la)) {
+                        unsupported(rhs, "incompatible sequence from a structure member");
+                    } else {
+                        if (cur_rw_ && source.root_sig && !source.root_sig->local) cur_rw_->reads.insert(source.root_sig->id);
+                        if (cur_rw_) cur_rw_->writes.insert(la->id);
+                        o += I + "{ const auto& _src = " + source.expr + "; " + ac + ".assign(_src.begin(), _src.end()); }\n";
+                    }
                     cur_scope_ = save;
                     return;
                 }
@@ -16420,6 +16521,18 @@ protected:
                         }
                         o += I + "}\n";
                     }
+                    cur_scope_ = save;
+                    return;
+                }
+                if (auto member = record_array_member(rhs); blocking && member && same_element(member->seq_mf, la) &&
+                    bounds_depth(member->seq_mf.arr_dims) == la->depth) {
+                    if (cur_rw_ && member->root_sig && !member->root_sig->local) cur_rw_->reads.insert(member->root_sig->id);
+                    if (cur_rw_) cur_rw_->writes.insert(la->id);
+                    o += I + "{ const auto& _src = " + member->expr + "; auto& _dst = " + ac + ";\n";
+                    for (int64_t i = 0; i < la->depth; ++i)
+                        o += I + "  _dst[" + std::to_string(map_fixed_ordinal_to_slot(array_bounds(la), i)) + "] = " +
+                             record_element_at("_src", member->seq_mf, i) + ";\n";
+                    o += I + "}\n";
                     cur_scope_ = save;
                     return;
                 }
