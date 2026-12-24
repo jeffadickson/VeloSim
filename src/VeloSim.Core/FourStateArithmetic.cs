@@ -9,14 +9,17 @@ public static class FourStateArithmetic
         if (strictSystemVerilog && !operand.IsKnown) return new(width, 0, mask);
         var source = FourStateCodec.Resize(operand, width); ulong value = 0, x = 0;
         // Sets of possible binary carries and input bits; this oracle never calls native arithmetic.
-        var carries = new HashSet<int> { 1 };
+        // A set of binary digits is a two-bit mask: bit 0 when it holds 0, bit 1 when it holds 1.
+        const int hasZero = 1, hasOne = 2, hasBoth = hasZero | hasOne;
+        int carries = hasOne;
         for (int bit = 0; bit < width; bit++)
         {
-            var input = FourStateCodec.BitAt(source, bit);
-            var inputs = input switch { ScalarValue.Zero => new[] { 0 }, ScalarValue.One => [1], _ => [0, 1] };
-            var sums = new HashSet<int>(); var nextCarries = new HashSet<int>();
-            foreach (var a in inputs) foreach (var carry in carries) { sums.Add((a + carry) % 2); nextCarries.Add((a + carry) / 2); }
-            if (sums.Count == 2) x |= 1UL << bit; else if (sums.Contains(1)) value |= 1UL << bit;
+            int inputs = FourStateCodec.BitAt(source, bit) switch { ScalarValue.Zero => hasZero, ScalarValue.One => hasOne, _ => hasBoth };
+            int sums = 0, nextCarries = 0;
+            for (int a = 0; a <= 1; a++)
+                for (int carry = 0; carry <= 1; carry++)
+                    if ((inputs & (1 << a)) != 0 && (carries & (1 << carry)) != 0) { sums |= 1 << ((a + carry) % 2); nextCarries |= 1 << ((a + carry) / 2); }
+            if (sums == hasBoth) x |= 1UL << bit; else if (sums == hasOne) value |= 1UL << bit;
             carries = nextCarries;
         }
         return new(width, value, x);

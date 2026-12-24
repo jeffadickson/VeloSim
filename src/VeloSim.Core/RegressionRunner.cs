@@ -17,14 +17,15 @@ public static class RegressionRunner
         {
             cancellationToken.ThrowIfCancellationRequested();
             using var sim = new Simulation(test.Design); var actual = new List<TraceSample>();
-            if (test.ActiveLowReset is not null) sim.Drive(new Dictionary<string, FourStateWord> { [test.ActiveLowReset] = new(1) }, workers);
+            uint clockId = sim.SignalId(test.Clock), resetId = test.ActiveLowReset is null ? 0 : sim.SignalId(test.ActiveLowReset);
+            if (test.ActiveLowReset is not null) sim.Drive([(resetId, new(1))], workers);
             for (int cycle = 0; cycle < test.Cycles; cycle++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (cycle == 1 && test.ActiveLowReset is not null) sim.Drive(new Dictionary<string, FourStateWord> { [test.ActiveLowReset] = new(1, 1) }, workers);
-                sim.Drive(new Dictionary<string, FourStateWord> { [test.Clock] = new(1) }, workers);
+                if (cycle == 1 && test.ActiveLowReset is not null) sim.Drive([(resetId, new(1, 1))], workers);
+                sim.Drive([(clockId, new(1))], workers);
                 cancellationToken.ThrowIfCancellationRequested();
-                sim.Drive(new Dictionary<string, FourStateWord> { [test.Clock] = new(1, 1) }, workers);
+                sim.Drive([(clockId, new(1, 1))], workers);
                 var word = sim.Read(test.Observed); var bits = new char[word.Width];
                 for (int bit = 0; bit < word.Width; bit++) { var mask = 1UL << bit; bits[word.Width - bit - 1] = (word.ZMask & mask) != 0 ? 'z' : (word.XMask & mask) != 0 ? 'x' : (word.Value & mask) != 0 ? '1' : '0'; }
                 actual.Add(new(cycle, new string(bits)));

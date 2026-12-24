@@ -1986,6 +1986,22 @@ RECORDROWS_OK]=])
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
       message(FATAL_ERROR "Nested rows of a structure member mismatch ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "streambits")
+    set(expected [=[
+24 32 0 99
+96 96 192 64
+129 32 64 3
+32 24 24 258
+00000007 3758096384 00000000000000000000000000000111
+2000000180000000a000000540000001600000000000000000000000000000006
+0200000001000000
+1 0 0
+1 0
+0 1
+STREAMBITS_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Size of a dynamic value or stream mismatch ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "observedclock")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "'{v:top.t.b0, w:'{null, top.t.b0}}\ntop.t.b0.who\nOBSERVEDCLOCK_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Clocking block event mismatch ${rc} ${out} ${err}")
