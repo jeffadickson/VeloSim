@@ -94,6 +94,7 @@ set(registered_probes
   mixedwrites modelstats wavescope objectnba
   mathformats storedtwo_4state strongdelays
   libstrings libclasses libarrays librandom libresults libforks softbases
+  solverobjects solverrules solverforms solverlists
 )
 
 function(check_probe_list variable)

@@ -282,6 +282,20 @@
         return ref;
     }
 
+    // The design outlives this generator, and another attempt may read it again. Its nodes must not keep
+    // references to the synthetic ones.
+    std::vector<std::function<void()>> replaced_;
+    void restore_design() {
+        while (!replaced_.empty()) {
+            replaced_.back()();
+            replaced_.pop_back();
+        }
+    }
+    void replace_ref(Node* owner, const char* field, Node* value) {
+        replaced_.push_back([owner, field, old = ref1(owner, field)] { owner->set_ref(field, old); });
+        owner->set_ref(field, value);
+    }
+
     static void replace_item(Node* owner, std::string_view field, size_t index, Node* value) {
         const auto items = owner->get_field_list(field);
         for (auto& stored : owner->flat_values())
@@ -305,12 +319,15 @@
         if (!n || depth > 200) return n;
         const auto child = [&](const char* field, ElementUse how) {
             Node* old = ref1(n, field);
-            if (Node* now = name_places(old, how, depth + 1, changed); now != old) n->set_ref(field, now);
+            if (Node* now = name_places(old, how, depth + 1, changed); now != old) replace_ref(n, field, now);
         };
         const auto children = [&](const char* field, auto how) {
             for (size_t i = 0; i < lst(n, field).size(); ++i) {
                 Node* old = lst(n, field)[i];
-                if (Node* now = name_places(old, how(i), depth + 1, changed); now != old) replace_item(n, field, i, now);
+                if (Node* now = name_places(old, how(i), depth + 1, changed); now != old) {
+                    replaced_.push_back([n, name = std::string(field), i, old] { replace_item(n, name, i, old); });
+                    replace_item(n, field, i, now);
+                }
             }
         };
         const auto read = [](size_t) { return ElementUse::read; };
@@ -327,7 +344,7 @@
                 }
                 if (select->object_type() != OT::BitSelect) return;
                 Node* old = ref1(select, "VpiIndex");
-                if (Node* now = name_places(old, ElementUse::read, depth + 1, changed); now != old) select->set_ref("VpiIndex", now);
+                if (Node* now = name_places(old, ElementUse::read, depth + 1, changed); now != old) replace_ref(select, "VpiIndex", now);
             }
         };
         switch (n->object_type()) {
@@ -426,7 +443,7 @@
             case OT::NamedFork:
                 for (Node* v : lst(n, "Variables")) {
                     Node* old = ref1(v, "Expr");
-                    if (Node* now = name_places(old, ElementUse::read, depth + 1, changed); now != old) v->set_ref("Expr", now);
+                    if (Node* now = name_places(old, ElementUse::read, depth + 1, changed); now != old) replace_ref(v, "Expr", now);
                 }
                 return n;
             case OT::ForStmt:

@@ -7,7 +7,61 @@
     std::unordered_map<Node*,std::string> receivers_; // Object of an inline constraint, by its variable.
     size_t general_serial_ = 0;
 
-    static bool general_class(const Cls* c) { return c && c->node && has_attr(c->node,"vfe.general_draw.1"); }
+    bool general_class(const Cls* c) const {
+        return c && c->node && (has_attr(c->node,"vfe.general_draw.1") || (chosen_ && chosen_->contains(c->node)));
+    }
+
+    // Classes whose specialized plan refused a draw.
+    std::unordered_set<const Node*> refused_;
+    void note_refusal(const Cls* c) { if (c && c->node && !general_class(c)) refused_.insert(c->node); }
+
+    // The front end keeps the solver's form of a constraint next to the specialized one.
+    std::unordered_map<const Node*,Node*> spares_;
+    Node* spare(const Node* block) {
+        if (spares_.empty())
+            for (auto* term:db_.get_factory(OT::SysFuncCall)) if (term->name()=="vfe.c.spare") spares_.emplace(term->parent,term);
+        const auto it=spares_.find(block);
+        return it==spares_.end() ? nullptr : it->second;
+    }
+    std::span<Node* const> general_terms(Node* block) {
+        if (!block) return {};
+        if (has_attr(block,"vfe.general_constraint.1")) return lst(block,"Constraint_items");
+        auto* terms=spare(block);
+        return terms ? lst(terms,"Tf_call_args") : std::span<Node* const>{};
+    }
+
+    // Adds everything that is solved together with the refused classes. False if some constraint has no such form.
+    // A finished model only has draws that stop the simulation, in classes of a package.
+    bool choose_general(std::unordered_set<const Node*>& chosen, bool finished) {
+        const auto extends=[](const Cls* c, const Cls* base) { for (;c;c=c->base) if (c==base) return true; return false; };
+        std::vector<Cls*> queue;
+        const auto family=[&](const Cls* base) {
+            for (auto& entry:classes_)
+                if (entry->node && extends(entry.get(),base) && chosen.insert(entry->node).second) queue.push_back(entry.get());
+        };
+        std::vector<std::pair<const Cls*,const Cls*>> handles;
+        for (auto& entry:classes_) if (entry->node) {
+            for (auto* f:entry->fields) if (f->vkind==3 && f->cls && random_kind(f->node)) handles.emplace_back(entry.get(),f->cls);
+            for (auto* v:lst(entry->node,"Variables"))
+                if (auto* a=v->object_type()==OT::ArrayVar && random_kind(v) ? entry->find_arr_field(v->name()) : nullptr; a && a->elem_cls)
+                    handles.emplace_back(entry.get(),a->elem_cls);
+        }
+        const size_t before=chosen.size();
+        for (auto& entry:classes_) if (entry->node && refused_.contains(entry->node) && (!finished || undrawn_.contains(entry.get()))) family(entry.get());
+        while (!queue.empty()) {
+            const auto* c=queue.back();
+            queue.pop_back();
+            for (auto* at=c;at;at=at->base)
+                for (auto* block:lst(at->node,"Constraints"))
+                    if (!has_attr(block,"vfe.general_constraint.1") && !spare(block)) return false;
+            for (auto* at=c->base;at;at=at->base) if (!lst(at->node,"Constraints").empty()) family(at);
+            for (const auto& [owner,child]:handles) {
+                if (extends(c,owner)) family(child);
+                else if (extends(c,child)) family(owner);
+            }
+        }
+        return chosen.size()!=before;
+    }
 
     static const char* solver() { return "vsim_solve::Solver::"; }
 
@@ -28,6 +82,22 @@
     static bool random_kind(Node* v) {
         const auto kind=v ? v->get_field_int("VpiRandType") : 0;
         return kind==2 || kind==3;
+    }
+
+    // randomize(a, b) draws exactly the variables it lists, also those not declared rand (18.11).
+    std::optional<std::unordered_set<Node*>> listed_;
+    std::unordered_set<std::string> listed_names_;
+    bool may_be_drawn(Node* v) {
+        if (!listed_) {
+            listed_.emplace();
+            for (auto type:{OT::MethodFuncCall,OT::MethodTaskCall,OT::FuncCall,OT::TaskCall})
+                for (auto* call:db_.get_factory(type)) if (call->name()=="randomize")
+                    for (auto* arg:lst(call,"Tf_call_args")) {
+                        if (auto* target=ref1(arg,"Actual_group")) listed_->insert(target);
+                        else listed_names_.insert(std::string(arg->name()));
+                    }
+        }
+        return v && (random_kind(v) || listed_->contains(v) || listed_names_.contains(std::string(v->name())));
     }
 
     static Node* array_node(Cls* c, Arr* a) {
@@ -72,7 +142,7 @@
             auto* step=steps[at];
             const bool last=at+1==steps.size();
             if (auto* a=c->find_arr_field(step->name())) {
-                out.random=random_kind(array_node(c,a));
+                out.random=may_be_drawn(array_node(c,a));
                 if (a->static_prop || !a->axes.empty() || !a->fixed_axes.empty() || a->akind==3) return out;
                 out.arr=a;
                 out.expr=object+a->cpp;
@@ -96,7 +166,7 @@
             }
             auto* f=c->find_field(step->name());
             if (!f) return out;
-            if (f->vkind!=3 || step->object_type()!=OT::RefObj) out.random=random_kind(f->node);
+            if (f->vkind!=3 || step->object_type()!=OT::RefObj) out.random=may_be_drawn(f->node);
             if (f->static_prop || (step->object_type()!=OT::RefObj && step->object_type()!=OT::BitSelect && !part(step))) return out;
             if (f->vkind==3 && !last) {
                 object=checked_instance(n,object+f->cpp)+"->";
@@ -325,6 +395,12 @@
             case V::VpiSubOp: return pair("sub")+")";
             case V::VpiMultOp: return pair("mul")+")";
             case V::VpiDivOp: return pair("divide")+", "+(s ? "true" : "false")+", false)";
+            case V::VpiPowerOp: {
+                const auto by=self(args[1]);
+                if (by.w>32 || (may_be_random(args[0]) && may_be_random(args[1]) && by.w>8))
+                    return general_reject(n,"a random base with a wide random exponent");
+                return "_s.power("+solve_value(args[0],w,s)+", "+solve_value(args[1],by.w,by.s)+", "+(s ? "true" : "false")+", "+(by.s ? "true" : "false")+")";
+            }
             case V::VpiModOp: return pair("divide")+", "+(s ? "true" : "false")+", true)";
             case V::VpiBitAndOp: return pair("bit_and")+")";
             case V::VpiBitOrOp: return pair("bit_or")+")";
@@ -553,62 +629,81 @@
         return out+"}";
     }
 
+    // One variable of a draw. A listed variable takes part whatever its rand_mode is.
+    bool general_variable(Cls* owner, Node* v, Node* call, const std::string& object, bool listed,
+                          std::string& fields, std::string& rules, std::string& hooks) {
+        const auto rng=object.empty() ? std::string("_rng") : object+"_rng";
+        const bool cyclic=v->get_field_int("VpiRandType")==3;
+        if (auto* a=v->object_type()==OT::ArrayVar ? owner->find_arr_field(v->name()) : nullptr) {
+            const auto on=listed ? std::string("true") : "_rand_enabled_"+a->cpp;
+            const auto name=object+a->cpp;
+            if (a->static_prop || cyclic || a->akind==3 || !a->axes.empty() || a->elem_is_str || a->elem_is_real || (!a->elem_cls && a->ew>64)) {
+                general_reject(v,"unsupported random array "+v->name());
+                return false;
+            }
+            if (a->elem_cls) {
+                if (!general_child(a->elem_cls,call)) return false;
+                const auto visit="      if ("+on+") for (auto& _o : "+name+") if (_o) _o->";
+                fields+=visit+"_solve_fields(_s);\n";
+                rules+=visit+"_solve_rules(_s);\n";
+                hooks+=visit+"_solve_hook(_before, _seen);\n";
+                return true;
+            }
+            std::vector<uint64_t> labels;
+            if (auto element=lst(v,"Variables"); !element.empty() && element[0]->object_type()==OT::EnumVar)
+                if (auto* type=unwrap_ts(ref1(element[0],"Typespec")))
+                    for (auto* label:lst(type,"Enum_consts")) if (auto k=enum_number(label,a->ew,false)) labels.push_back(static_cast<uint64_t>(*k));
+            fields+="      _s.array("+name+", "+width_text(a->ew)+", "+(a->esgn ? "true" : "false")+", "+on+
+                    (labels.empty() ? "" : ", "+enum_labels(labels))+");\n";
+            return true;
+        }
+        auto* f=owner->find_field(v->name());
+        if (!f || f->static_prop || (f->vkind && f->vkind!=3)) { general_reject(v,"unsupported random variable "+v->name()); return false; }
+        const auto on=listed ? std::string("true") : "_rand_enabled_"+f->cpp;
+        const auto name=object+f->cpp;
+        if (f->vkind==3) {
+            if (!f->cls || !general_child(f->cls,call)) return false;
+            const auto visit="      if ("+on+" && "+name+") "+name+"->";
+            fields+=visit+"_solve_fields(_s);\n";
+            rules+=visit+"_solve_rules(_s);\n";
+            hooks+=visit+"_solve_hook(_before, _seen);\n";
+            return true;
+        }
+        if (f->w>64) {
+            if (cyclic) { general_reject(v,"randc variable wider than 64 bits"); return false; }
+            fields+="      if ("+on+") _s.fill([&_f = "+name+", "+(object.empty() ? "this" : "&")+"] { for (auto& _word : _f.w) _word = 0; for (unsigned _k = 0; _k < "+
+                    std::to_string((f->w+63)/64)+"u; ++_k) _f.w[_k] = "+rng+"(); _f.norm(); });\n";
+            return true;
+        }
+        if (cyclic && f->w>16) { general_reject(v,"randc variable wider than 16 bits"); return false; }
+        std::vector<uint64_t> labels;
+        for (const auto& [value,label]:f->enum_vals) labels.push_back(value & maskv(f->w));
+        fields+="      _s.field("+name+", "+width_text(f->w)+", "+(f->sgn ? "true" : "false")+", "+on+
+                (labels.empty() && !cyclic ? "" : ", "+enum_labels(labels))+(cyclic ? ", &"+object+"_cycle_used_"+f->cpp : "")+");\n";
+        return true;
+    }
+
     // Prepares one class. Its rules are checked now, so that a refusal names the source line.
     bool prepare_general(Cls* c, Node* call) {
         if (general_rules_.contains(c)) return true;
+        const size_t first=general_order_.size();
         general_rules_.emplace(c,"");
+        general_order_.push_back(c);
+        if (general_plan(c,call)) return true;
+        // A second look at the same statement must find the refusal again, also in classes that reach this one.
+        for (size_t i=first;i<general_order_.size();++i) general_rules_.erase(general_order_[i]);
+        general_order_.resize(first);
+        return false;
+    }
+
+    std::vector<Cls*> general_order_;
+    bool general_plan(Cls* c, Node* call) {
         std::vector<Cls*> chain;
         for (auto* at=c;at;at=at->base) chain.insert(chain.begin(),at);
         std::string fields,rules,hooks;
         const size_t errors=res_.errors.size();
-        for (auto* owner:chain) for (auto* v:lst(owner->node,"Variables")) {
-            if (!random_kind(v)) continue;
-            const bool cyclic=v->get_field_int("VpiRandType")==3;
-            if (auto* a=v->object_type()==OT::ArrayVar ? owner->find_arr_field(v->name()) : nullptr) {
-                const auto on="_rand_enabled_"+a->cpp;
-                if (a->static_prop || cyclic || a->akind==3 || !a->axes.empty() || a->elem_is_str || a->elem_is_real || (!a->elem_cls && a->ew>64)) {
-                    general_reject(v,"unsupported random array "+v->name());
-                    return false;
-                }
-                if (a->elem_cls) {
-                    if (!general_child(a->elem_cls,call)) return false;
-                    const auto visit="      if ("+on+") for (auto& _o : "+a->cpp+") if (_o) _o->";
-                    fields+=visit+"_solve_fields(_s);\n";
-                    rules+=visit+"_solve_rules(_s);\n";
-                    hooks+=visit+"_solve_hook(_before, _seen);\n";
-                    continue;
-                }
-                std::vector<uint64_t> labels;
-                if (auto element=lst(v,"Variables"); !element.empty() && element[0]->object_type()==OT::EnumVar)
-                    if (auto* type=unwrap_ts(ref1(element[0],"Typespec")))
-                        for (auto* label:lst(type,"Enum_consts")) if (auto k=enum_number(label,a->ew,false)) labels.push_back(static_cast<uint64_t>(*k));
-                fields+="      _s.array("+a->cpp+", "+width_text(a->ew)+", "+(a->esgn ? "true" : "false")+", "+on+
-                        (labels.empty() ? "" : ", "+enum_labels(labels))+");\n";
-                continue;
-            }
-            auto* f=owner->find_field(v->name());
-            if (!f || f->static_prop || (f->vkind && f->vkind!=3)) { general_reject(v,"unsupported random variable "+v->name()); return false; }
-            const auto on="_rand_enabled_"+f->cpp;
-            if (f->vkind==3) {
-                if (!f->cls || !general_child(f->cls,call)) return false;
-                const auto visit="      if ("+on+" && "+f->cpp+") "+f->cpp+"->";
-                fields+=visit+"_solve_fields(_s);\n";
-                rules+=visit+"_solve_rules(_s);\n";
-                hooks+=visit+"_solve_hook(_before, _seen);\n";
-                continue;
-            }
-            if (f->w>64) {
-                if (cyclic) { general_reject(v,"randc variable wider than 64 bits"); return false; }
-                fields+="      if ("+on+") _s.fill([this] { for (auto& _word : "+f->cpp+".w) _word = 0; for (unsigned _k = 0; _k < "+
-                        std::to_string((f->w+63)/64)+"u; ++_k) "+f->cpp+".w[_k] = _rng(); "+f->cpp+".norm(); });\n";
-                continue;
-            }
-            if (cyclic && f->w>16) { general_reject(v,"randc variable wider than 16 bits"); return false; }
-            std::vector<uint64_t> labels;
-            for (const auto& [value,name]:f->enum_vals) labels.push_back(value & maskv(f->w));
-            fields+="      _s.field("+f->cpp+", "+width_text(f->w)+", "+(f->sgn ? "true" : "false")+", "+on+
-                    (labels.empty() && !cyclic ? "" : ", "+enum_labels(labels))+(cyclic ? ", &_cycle_used_"+f->cpp : "")+");\n";
-        }
+        for (auto* owner:chain) for (auto* v:lst(owner->node,"Variables"))
+            if (random_kind(v) && !general_variable(owner,v,call,"",false,fields,rules,hooks)) return false;
         struct Restore {
             Gen& g; Cls* cls; Node* scope; Fn* fn;
             ~Restore() { g.cur_cls_=cls; g.cur_scope_=scope; g.cur_fn_=fn; }
@@ -621,9 +716,9 @@
             cur_scope_=owner->node;
             for (auto* block:lst(owner->node,"Constraints")) {
                 if (active[block->name()]!=block) continue;
-                if (!has_attr(block,"vfe.general_constraint.1")) { general_reject(block,"constraint "+block->name()+" has no general form"); return false; }
+                if (!has_attr(block,"vfe.general_constraint.1") && !spare(block)) { general_reject(block,"constraint "+block->name()+" has no general form"); return false; }
                 rules+="      if ("+rule_flag(block)+") {\n";
-                general_items(lst(block,"Constraint_items"),"vsim_solve::kTrue",rules,"        ");
+                general_items(general_terms(block),"vsim_solve::kTrue",rules,"        ");
                 rules+="      }\n";
             }
         }
@@ -659,7 +754,7 @@
         const bool first=!c->base || !general_class(c->base);
         const auto tail=first ? std::string{} : std::string(" override");
         code+="    virtual void _solve_fields(vsim_solve::Solver& _s)"+tail+" {\n      if (!_s.visit(this)) return;\n"+general_fields_[c]+"    }\n"
-              "    virtual void _solve_rules(vsim_solve::Solver& _s)"+tail+" {\n      if (!_s.enter(this)) return;\n"+general_rules_[c]+"    }\n"
+              "    virtual void _solve_rules(vsim_solve::Solver& _s)"+tail+" {\n      if (!_s.visited(this) || !_s.enter(this)) return;\n"+general_rules_[c]+"    }\n"
               "    virtual void _solve_hook(bool _before, std::unordered_set<const void*>& _seen)"+tail+" {\n"
               "      if (!_seen.insert(this).second) return;\n      if (_before) m_pre_randomize();\n"+general_hooks_[c]+
               "      if (!_before) m_post_randomize();\n    }\n";
@@ -667,7 +762,11 @@
               "    template <class _Rules> int _solve_with(_Rules _rules) {\n"
               "      _pre_tree();\n"
               "      if (!vsim_solve::draw(_rng, [this](auto& _s) { _solve_fields(_s); }, [&](auto& _s) { _solve_rules(_s); _rules(_s); })) return 0;\n"
-              "      _post_tree();\n      return 1;\n    }\n";
+              "      _post_tree();\n      return 1;\n    }\n"
+              "    template <class _Fields, class _Rules, class _Hooks> int _solve_listed(_Fields _fields, _Rules _rules, _Hooks _hooks) {\n"
+              "      std::unordered_set<const void*> _first, _last;\n      m_pre_randomize();\n      _hooks(true, _first);\n"
+              "      if (!vsim_solve::draw(_rng, [&](auto& _s) { _s.visit(dynamic_cast<const void*>(this)); _fields(_s); }, [&](auto& _s) { _solve_rules(_s); _rules(_s); })) return 0;\n"
+              "      m_post_randomize();\n      _hooks(false, _last);\n      return 1;\n    }\n";
         code+="    void _pre_tree() override_if_derived { std::unordered_set<const void*> _seen; _solve_hook(true, _seen); }\n"
               "    void _post_tree() override_if_derived { std::unordered_set<const void*> _seen; _solve_hook(false, _seen); }\n";
         for (size_t at;(at=code.find("override_if_derived"))!=std::string::npos;) code.replace(at,19,c->base ? "override" : "");
@@ -685,22 +784,36 @@
     }
 
     // The inline constraint is evaluated in the caller, where its other names belong.
-    std::string general_inline(Node* call, Cls* type, const std::string& receiver, Node* block) {
-        const auto items=lst(block,"Constraint_items");
+    std::string general_call(Node* call, Cls* type, const std::string& receiver, Node* block, std::span<Node* const> listed, bool check) {
+        const auto items=general_terms(block);
         auto* declared=items.empty() || items[0]->name()!="vfe.c.receiver" ? nullptr : ref1(lst(items[0],"Tf_call_args")[0],"Actual_group");
-        if (!declared) { general_reject(call,"inline constraint has no general form"); return "0ULL"; }
+        if (block && !declared) { general_reject(call,"inline constraint has no general form"); return "0ULL"; }
         const auto name="_receiver"+std::to_string(general_serial_++);
-        if (auto it=sig_by_node_.find(declared); it!=sig_by_node_.end()) it->second->cpp=name;
-        else {
-            auto* object=new_sig(declared,name,64,false,true);
-            object->vkind=3;
-            object->cls=type;
+        std::string fields,rules,hooks;
+        for (auto* item:listed) {
+            Cls* owner=type;
+            Node* variable=nullptr;
+            for (;owner && !variable;owner=variable ? owner : owner->base)
+                for (auto* v:lst(owner->node,"Variables")) if (v->name()==item->name()) variable=v;
+            if (item->object_type()!=OT::RefObj || !variable) { general_reject(item,"randomize takes names of the object's own variables"); return "0ULL"; }
+            if (!general_variable(owner,variable,call,name+"->",true,fields,rules,hooks)) return "0ULL";
         }
-        receivers_[declared]=name;
-        std::string rules;
+        if (declared) {
+            if (auto it=sig_by_node_.find(declared); it!=sig_by_node_.end()) it->second->cpp=name;
+            else {
+                auto* object=new_sig(declared,name,64,false,true);
+                object->vkind=3;
+                object->cls=type;
+            }
+            receivers_[declared]=name;
+        }
         general_items(items,"vsim_solve::kTrue",rules,"        ");
+        const auto lambda=[](const std::string& arguments, const std::string& body) { return "[&]("+arguments+") {\n"+body+"      }"; };
+        const std::string solver_argument="[[maybe_unused]] vsim_solve::Solver& _s";
         return "[&]() -> uint64_t {\n      const auto "+name+" = std::static_pointer_cast<"+type->cpp+">("+receiver+"shared_from_this());\n"
-               "      return static_cast<uint64_t>("+name+"->_solve_with([&](vsim_solve::Solver& _s) {\n        (void)_s;\n"+rules+"      }));\n    }()";
+               "      return static_cast<uint64_t>("+name+"->"+(listed.empty() && !check ? "_solve_with(" :
+                   "_solve_listed("+lambda(solver_argument,fields)+", ")+lambda(solver_argument,rules)+
+               (listed.empty() && !check ? "" : ", "+lambda("[[maybe_unused]] bool _before, [[maybe_unused]] std::unordered_set<const void*>& _seen",hooks))+"));\n    }()";
     }
 
     // constraint_mode on one constraint or on all of them (18.9).

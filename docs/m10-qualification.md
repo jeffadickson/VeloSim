@@ -3658,7 +3658,7 @@ mkdir csharp/{cli,runtime}
 test -d csharp/cli && test -d csharp/runtime || exit 2
 cp "$CLI_DIR"/{Vfe.dll,RailwayForge.dll,vfe-cs.dll,vfe-cs.deps.json,vfe-cs.runtimeconfig.json} csharp/cli/
 cp "$BIN/velosim_csharp_uhdm" csharp/reader
-cp "$RUNTIME"/{velosim_lv.hpp,velosim_verilated.hpp,velosim_vpi_decls.h} csharp/runtime/
+cp "$RUNTIME"/{velosim_lv.hpp,velosim_verilated.hpp,velosim_vpi_decls.h,velosim_solver.hpp} csharp/runtime/
 python3 velosim_backend.py
 export VERILATOR_BIN=/usr/bin/verilator_bin
 export VELOSIM_CSHARP_DOTNET=dotnet.exe VELOSIM_CSHARP_CLI="$PWD/csharp/cli/vfe-cs.dll"

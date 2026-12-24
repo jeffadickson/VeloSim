@@ -432,6 +432,10 @@ public:
     EmitResult run();
     // True when every error came from the compile-time calendar, so the
     // coroutine scheduler may still be able to run the design.
+    ~Gen() { restore_design(); }
+    // Classes that this attempt draws with the constraint solver.
+    const std::unordered_set<const UhdmNode*>* chosen_ = nullptr;
+    bool more_general(std::unordered_set<const UhdmNode*>& chosen, bool finished) { return choose_general(chosen, finished); }
     bool calendar_limited(const EmitResult& result) const {
         return calendar_limits_ != 0 && calendar_limits_ == result.errors.size();
     }
@@ -9716,7 +9720,7 @@ protected:
         // container fallback that would ignore its With field.
         if (mname == "randomize" && ref1(n, "With")) {
             auto* type = infer_cls(pfx);
-            if (!type || type->find_method(mname) || args.size()>1) {
+            if (!type || type->find_method(mname) || (args.size()>1 && !general_class(type))) {
                 unsupported(n, "inline randomization requires a built-in object randomize call");
                 return "0ULL";
             }
@@ -22214,7 +22218,7 @@ protected:
             if (a && a->static_prop && a->akind==3) continue; // initialized once by gen_init_values
             const bool fixed=a && !a->akind && a->fixed_axes.empty() && a->axes.empty() &&
                 !a->elem_cls && !a->elem_is_str && !a->elem_is_real && a->depth>0 && lst(v,"Ranges").size()==1;
-            if (!a || a->static_prop || a->ew!=32 || (!fixed && (a->akind!=2 || !plain_sequence(a)))) {
+            if (!a || a->static_prop) {
                 unsupported(v,"unsupported class array initializer");
                 continue;
             }
@@ -22222,6 +22226,24 @@ protected:
             if (init->object_type()==OT::Operation && init->get_field_int("VpiOpType")==V::VpiConcatOp)
                 for (auto* elem:lst(init,"Operands")) values.push_back(elem);
             else values.push_back(init);
+            if (a->ew!=32 || (!fixed && (a->akind!=2 || !plain_sequence(a))) ||
+                std::any_of(values.begin(),values.end(),[](Node* value) { return !interval_bound(value); })) {
+                // The same as an assignment at the start of the constructor.
+                cur_scope_ = v->parent;
+                Node* target = synth_db_.create(OT::RefObj);
+                target->set_string("VpiName", v->name());
+                target->set_ref("Actual_group", v);
+                Node* assign = synth_db_.create(OT::Assignment);
+                assign->file = v->file;
+                assign->line_no = v->line_no;
+                assign->set_bool("VpiBlocking", true);
+                assign->set_int("VpiOpType", V::VpiAssignmentOp);
+                assign->set_ref("Lhs", target);
+                assign->set_ref("Rhs", init);
+                target->parent = assign;
+                gen_stmt(assign, o, 2, false);
+                continue;
+            }
             if (fixed && int64_t(values.size())!=a->depth) {
                 unsupported(v,"RAND_ARRAY_INIT: expected one value per declared element");
                 continue;
@@ -29844,10 +29866,12 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             o+=method_child_members();
         }
         if (process_type_) {
+            // Variable initializers run before any process exists, so process::self() is null in them.
+            o += "  bool _initializing = false;\n";
             if (use_coro_) {
                 o += "  std::shared_ptr<" + process_type_->cpp + "> _process_self(const char* file, unsigned line) {\n"
                      "    auto _ap = vsim_rt::g_active_vproc ? vsim_rt::g_active_vproc->process_owner() : nullptr;\n"
-                     "    if (!_ap) {\n"
+                     "    if (!_ap) {\n      if (_initializing) return nullptr;\n"
                      "      std::fprintf(stderr,\"VSIM_PROCESS_CONTEXT %s:%u: no active process\\n\",file,line);\n"
                      "      _record_task(true,true);\n"
                      "      return nullptr;\n"
@@ -29880,7 +29904,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                         o += "  std::shared_ptr<" + process_type_->cpp + "> _always_proc_" + key + ";\n";
                 }
                 o += "  std::shared_ptr<"+process_type_->cpp+"> _process_self(const char* file, unsigned line) {\n"
-                     "    if (!_current || vsim_rt::active_process_rng!=&_current->_rng) {\n"
+                     "    if (_initializing) return nullptr;\n    if (!_current || vsim_rt::active_process_rng!=&_current->_rng) {\n"
                      "      std::fprintf(stderr,\"VSIM_PROCESS_CONTEXT %s:%u: no active initial process\\n\",file,line);\n"
                      "      _record_task(true,true);\n"
                      "    }\n"
@@ -30331,7 +30355,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         o += "    try {\n";
         if (!used_vif_defs_.empty()) o += "    _init_vifs();\n";
         o += cov_constructor();
-        o += "    init_var_values();\n";
+        o += process_type_ ? "    _initializing = true;\n    init_var_values();\n    _initializing = false;\n" : "    init_var_values();\n";
         // Settle constant drivers and combinational logic before time-0 initial blocks, so a delay-free
         // `initial` reads continuously-assigned nets (`wire [2:0] X = 3'b110; ... if (sub[0].x ...)`) with
         // their driven values (IEEE 1800 leaves the order unspecified; Verilator constant-folds them).
@@ -31412,14 +31436,24 @@ EmitResult emit_cpp26_model(const UhdmDatabase& db, const EmitOptions& opts) {
     // subset runs its processes as coroutines instead. Report the original
     // limits when the coroutine scheduler cannot run the design either.
     EmitResult result;
-    {
-        Gen g(db, opts);
-        result = g.run();
-        if (!g.calendar_limited(result) || !opts.enable_coroutines) return result;
+    bool timing = false;
+    // Classes that the constraint solver draws, because no specialized plan fits all their constraints.
+    std::unordered_set<const UhdmNode*> solved;
+    for (;;) {
+        EmitResult attempt;
+        bool limited = false, more = false;
+        {
+            Gen g(db, opts, timing);
+            g.chosen_ = &solved;
+            attempt = g.run();
+            limited = !timing && opts.enable_coroutines && g.calendar_limited(attempt);
+            more = !limited && g.more_general(solved, attempt.ok());
+        }
+        if (attempt.ok()) result = std::move(attempt);
+        else if (result.errors.empty() && result.header_source.empty()) result = std::move(attempt); // The first refusal says most.
+        if (limited) timing = true;
+        else if (!more) return result;
     }
-    Gen general(db, opts, true);
-    EmitResult retried = general.run();
-    return retried.ok() ? std::move(retried) : std::move(result);
 }
 
 } // namespace velosim::compiler

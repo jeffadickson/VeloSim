@@ -3368,11 +3368,20 @@
     }
 
     std::string random_call(Node* call, Cls* cls, const std::string& receiver) {
+        const size_t errors=res_.errors.size(), repeats=repeated_errors_;
+        auto code=draw_call(call,cls,receiver);
+        if (res_.errors.size()!=errors || repeats!=repeated_errors_ || undrawn_.contains(cls)) note_refusal(cls);
+        return code;
+    }
+
+    std::string draw_call(Node* call, Cls* cls, const std::string& receiver) {
         auto args = lst(call, "Tf_call_args");
         const auto name = call->name();
         if (name=="randomize" && args.size()==1 && args.front() && args.front()->object_type()==OT::SysFuncCall &&
-            args.front()->name()=="vfe.check_only.1" && lst(args.front(),"Tf_call_args").empty())
+            args.front()->name()=="vfe.check_only.1" && lst(args.front(),"Tf_call_args").empty()) {
+            if (general_class(cls)) return prepare_random(cls,call) ? general_call(call,cls,receiver,ref1(call,"With"),{},true) : "0ULL";
             return check_state_call(call,cls,receiver);
+        }
         // Changing a cyclic domain or restoring just the engine without
         // its outstanding permutation would invalidate the next draw.
         if ((name=="randomize" && (args.size()>1 || ref1(call,"With"))) ||
@@ -3389,8 +3398,7 @@
             }
         } else if (!prepare_random(cls, call)) return "0ULL";
         if (name=="randomize" && general_class(cls)) {
-            if (!args.empty()) { general_reject(call,"randomize with a list of variables"); return "0ULL"; }
-            if (auto* block=ref1(call,"With")) return general_inline(call,cls,receiver,block);
+            if (auto* block=ref1(call,"With"); block || !args.empty()) return general_call(call,cls,receiver,block,args,false);
             return receiver + "_randomize()";
         }
         if (!args.empty() && name=="randomize" && !ref1(call,"With"))

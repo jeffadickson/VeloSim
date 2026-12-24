@@ -308,6 +308,7 @@ public:
     bool has_arrays() const { return std::any_of(vars_.begin(), vars_.end(), [](const Var& v) { return v.size; }); }
     // Each object takes part once, even when several handles or a cycle reach it.
     bool visit(const void* object) { return visited_.insert(object).second; }
+    bool visited(const void* object) const { return visited_.contains(object); }
     bool enter(const void* object) { return entered_.insert(object).second; }
 
     template <class T> Val read(const T& slot, unsigned w) {
@@ -425,6 +426,21 @@ public:
             a = pick(by.b[s], moved, a);
         }
         return a;
+    }
+    // A negative exponent leaves only 1 and -1 different from zero (11.4.3).
+    Val power(const Val& a, const Val& by, bool sgn, bool signed_exponent) {
+        const auto w = static_cast<unsigned>(a.b.size());
+        const Val one = constant(1, w), zero = constant(0, w), all = constant(~0ULL, w);
+        Val r = one, square = a;
+        for (size_t i = 0; i < by.b.size(); ++i) {
+            if (by.b[i] != kFalse) r = pick(by.b[i], mul(r, square), r);
+            if (i + 1 < by.b.size() && std::any_of(by.b.begin() + static_cast<std::ptrdiff_t>(i) + 1, by.b.end(), [](Lit l) { return l != kFalse; }))
+                square = mul(square, square);
+        }
+        if (!signed_exponent || by.b.back() == kFalse) return r;
+        Val inverse = pick(equal_bits(a, one), one, zero);
+        if (sgn) inverse = pick(equal_bits(a, all), pick(by.b[0], all, one), inverse);
+        return pick(by.b.back(), inverse, r);
     }
     Val pick(Lit c, const Val& a, const Val& b) {
         if (c == kTrue) return a;
