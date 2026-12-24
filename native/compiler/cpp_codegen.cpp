@@ -428,6 +428,17 @@ public:
     Gen(const UhdmDatabase& db, const EmitOptions& opts, bool general_timing = false)
         : db_(db), opts_(opts), general_timing_(general_timing) {}
     EmitResult run();
+    bool general_timing() const { return general_timing_; }
+    // Folded wires that the finished model still refers to, which must then keep their storage.
+    std::unordered_set<std::string> folded_in(const EmitResult& result) const {
+        std::unordered_set<std::string> names;
+        find_folded(result.header_source, names);
+        find_folded(result.initial_source, names);
+        find_folded(result.systemc_source, names);
+        for (const auto& source : result.class_sources) find_folded(source.source, names);
+        return names;
+    }
+    void keep_wires(const std::unordered_set<std::string>& names) { fold_keep_ = &names; }
     // True when every error came from the compile-time calendar, so the
     // coroutine scheduler may still be able to run the design.
     bool calendar_limited(const EmitResult& result) const {
@@ -827,6 +838,7 @@ protected:
     std::unordered_set<int> driven_cont_sigs_;
 #include "cpp_codegen_nets.inc"
 #include "cpp_codegen_coverage.inc"
+#include "cpp_codegen_fold.inc"
 
     int next_force_expr_id_ = 1000000;
     std::vector<int> force_order_;
@@ -29514,7 +29526,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             for (Sig* s : pi.nba_sigs)
                 if (!s->top_port) in_struct.insert(s);
         for (auto& s : sigs_) {
-            if (s->local || in_struct.count(s.get()) || s->top_port) continue;
+            if (s->local || in_struct.count(s.get()) || s->top_port || folded_.contains(s->id)) continue;
             if (s->mixed_record) o += "  " + sig_cpp_type(s.get()) + " " + s->cpp + "{};\n";
             else if (s->vkind == 6) o += "  " + vif_struct_name(s->vif_def) + " " + s->cpp + ";\n";
             else if (s->vkind == 5) o += "  vsim_rt::VEvent " + s->cpp + ";\n";
@@ -30953,6 +30965,7 @@ EmitResult Gen::run() {
         if (f->is_dpi_export || f->is_dpi_import) gen_fn(f.get());
     for (auto& c : classes_) gen_finit(c.get());
     gen_all();
+    fold_wires();
     cov_find_causes();
     // The generated comb order may differ per partition; keep the global topological order.
     gen_init_values();
@@ -30980,14 +30993,28 @@ EmitResult emit_cpp26_model(const UhdmDatabase& db, const EmitOptions& opts) {
     // Schedule delays at compile time where possible. A design outside that
     // subset runs its processes as coroutines instead. Report the original
     // limits when the coroutine scheduler cannot run the design either.
+    const auto generate = [&](Gen& g) {
+        EmitResult result = g.run();
+        std::unordered_set<std::string> keep = g.folded_in(result);
+        if (keep.empty()) return result;
+        // Something outside the combinational logic refers to a folded wire. Keep those wires.
+        Gen again(db, opts, g.general_timing());
+        again.keep_wires(keep);
+        result = again.run();
+        if (again.folded_in(result).empty()) return result;
+        EmitOptions plain = opts;
+        plain.fold_wires = false;
+        Gen last(db, plain, g.general_timing());
+        return last.run();
+    };
     EmitResult result;
     {
         Gen g(db, opts);
-        result = g.run();
+        result = generate(g);
         if (!g.calendar_limited(result) || !opts.enable_coroutines) return result;
     }
     Gen general(db, opts, true);
-    EmitResult retried = general.run();
+    EmitResult retried = generate(general);
     return retried.ok() ? std::move(retried) : std::move(result);
 }
 

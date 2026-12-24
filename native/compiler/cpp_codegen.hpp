@@ -76,6 +76,8 @@ struct EmitOptions {
     bool allow_delays = true;
     /// Keep per-instance process boundaries in native two-state code.
     bool inline_processes = true;
+    /// Compute a wire that is read once where it is read, without storing it (--no-fold-wires disables).
+    bool fold_wires = true;
     /// Explicit compile-time assertion selection. Enabled by default.
     bool assertions = true;
     /// Enable runtime unique/unique0/priority case checks (--no-assert-case disables).
