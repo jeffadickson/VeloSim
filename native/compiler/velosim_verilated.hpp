@@ -804,11 +804,23 @@ struct FmtArg {
     static FmtArg wide_own(const uint64_t* p, uint32_t w, bool sg) {
         FmtArg a; a.k = W; a.w = w; a.sg = sg; a.own.assign(p, p + (w + 63) / 64); a.p = a.own.data(); return a;
     }
+    // A literal with X or Z bits in a two-state model: the data plane, then the unknown plane.
+    static FmtArg unknown(std::vector<uint64_t> planes, uint32_t w, bool sg) {
+        FmtArg a; a.k = LogicBits; a.w = w; a.sg = sg; a.own = std::move(planes); a.p = a.own.data(); a.two_state = true; return a;
+    }
+    // The value that every other expression of a two-state model reads: X and Z are 0.
+    FmtArg known() const {
+        const size_t words = own.size() / 2;
+        std::vector<uint64_t> bits(words);
+        for (size_t i = 0; i < words; ++i) bits[i] = own[i] & ~own[words + i];
+        return w <= 64 ? u64(bits[0], w, sg) : wide_own(bits.data(), w, sg);
+    }
+    bool two_state = false;
     FmtArg() = default;
-    FmtArg(const FmtArg& o) : k(o.k), s(o.s), r(o.r), u(o.u), p(o.p), w(o.w), sg(o.sg), quote_pattern(o.quote_pattern), is_format(o.is_format), scope(o.scope), lib_scope(o.lib_scope), enum_name(o.enum_name), real_value(o.real_value), runtime_packed(o.runtime_packed), own(o.own) { if (!own.empty()) p = own.data(); }
-    FmtArg(FmtArg&& o) noexcept : k(o.k), s(o.s), r(std::move(o.r)), u(o.u), p(o.p), w(o.w), sg(o.sg), quote_pattern(o.quote_pattern), is_format(o.is_format), scope(o.scope), lib_scope(o.lib_scope), enum_name(o.enum_name), real_value(o.real_value), runtime_packed(o.runtime_packed), own(std::move(o.own)) { if (!own.empty()) p = own.data(); }
-    FmtArg& operator=(const FmtArg& o) { if (this != &o) { k = o.k; s = o.s; r = o.r; u = o.u; w = o.w; sg = o.sg; quote_pattern = o.quote_pattern; is_format = o.is_format; scope = o.scope; lib_scope = o.lib_scope; enum_name = o.enum_name; real_value = o.real_value; runtime_packed = o.runtime_packed; own = o.own; p = own.empty() ? o.p : own.data(); } return *this; }
-    FmtArg& operator=(FmtArg&& o) noexcept { k = o.k; s = o.s; r = std::move(o.r); u = o.u; w = o.w; sg = o.sg; quote_pattern = o.quote_pattern; is_format = o.is_format; scope = o.scope; lib_scope = o.lib_scope; enum_name = o.enum_name; real_value = o.real_value; runtime_packed = o.runtime_packed; own = std::move(o.own); p = own.empty() ? o.p : own.data(); return *this; }
+    FmtArg(const FmtArg& o) : k(o.k), s(o.s), r(o.r), u(o.u), p(o.p), w(o.w), sg(o.sg), quote_pattern(o.quote_pattern), is_format(o.is_format), scope(o.scope), lib_scope(o.lib_scope), enum_name(o.enum_name), real_value(o.real_value), runtime_packed(o.runtime_packed), own(o.own), two_state(o.two_state) { if (!own.empty()) p = own.data(); }
+    FmtArg(FmtArg&& o) noexcept : k(o.k), s(o.s), r(std::move(o.r)), u(o.u), p(o.p), w(o.w), sg(o.sg), quote_pattern(o.quote_pattern), is_format(o.is_format), scope(o.scope), lib_scope(o.lib_scope), enum_name(o.enum_name), real_value(o.real_value), runtime_packed(o.runtime_packed), own(std::move(o.own)), two_state(o.two_state) { if (!own.empty()) p = own.data(); }
+    FmtArg& operator=(const FmtArg& o) { if (this != &o) { k = o.k; s = o.s; r = o.r; u = o.u; w = o.w; sg = o.sg; quote_pattern = o.quote_pattern; is_format = o.is_format; scope = o.scope; lib_scope = o.lib_scope; enum_name = o.enum_name; real_value = o.real_value; runtime_packed = o.runtime_packed; own = o.own; two_state = o.two_state; p = own.empty() ? o.p : own.data(); } return *this; }
+    FmtArg& operator=(FmtArg&& o) noexcept { k = o.k; s = o.s; r = std::move(o.r); u = o.u; w = o.w; sg = o.sg; quote_pattern = o.quote_pattern; is_format = o.is_format; scope = o.scope; lib_scope = o.lib_scope; enum_name = o.enum_name; real_value = o.real_value; runtime_packed = o.runtime_packed; own = std::move(o.own); two_state = o.two_state; p = own.empty() ? o.p : own.data(); return *this; }
 };
 // Keep the logic type dependent so two-state users need no Lv header.
 // Copy unknown planes only when needed. Known data keeps the ordinary path.
@@ -907,9 +919,11 @@ inline std::string fmt_real_time(double units, uint64_t scale, bool minw, int wi
 // X/Z values use the owning buffer for both planes. The first half is
 // the data plane and the second half is the unknown mask. Indexing the
 // vector keeps copies and moves independent of temporary Lv lifetimes.
+inline bool shows_unknown(char spec) {
+    return spec == 'b' || spec == 'o' || spec == 'h' || spec == 'x' || spec == 'd' || spec == 'u' || spec == 'z' || spec == 'v';
+}
 inline void check_logic_spec(const FmtArg& a, char spec) {
-    if (a.k == FmtArg::LogicBits && spec != 'b' && spec != 'o' &&
-        spec != 'h' && spec != 'x' && spec != 'd' && spec != 'u' && spec != 'z') {
+    if (a.k == FmtArg::LogicBits && !shows_unknown(spec)) {
         std::fprintf(stderr, "VSIM_UNSUPPORTED four-state X/Z conversion %%%c\n", spec);
         std::exit(1);
     }
@@ -920,6 +934,14 @@ inline void check_logic_spec(const FmtArg& a, char spec) {
 inline size_t decimal_columns(uint32_t width, bool is_signed) {
     const auto magnitude = width - (is_signed && width != 0);
     return static_cast<size_t>(magnitude * 0.30102999566398119521) + 1 + is_signed;
+}
+
+// A field narrower than the value drops its leading zeros, never other digits.
+inline void trim_to_field(std::string& digits, int width) {
+    if (width <= 0) return;
+    size_t zeros = 0;
+    while (digits.size() - zeros > static_cast<size_t>(width) && digits[zeros] == '0') ++zeros;
+    digits.erase(0, zeros);
 }
 
 inline std::string fmt_unknown_digits(const FmtArg& a, char spec, bool minimal, int width, bool left = false) {
@@ -950,9 +972,11 @@ inline std::string fmt_unknown_digits(const FmtArg& a, char spec, bool minimal, 
         const auto start = result.find_first_not_of('0');
         if (start != std::string::npos) result.erase(0, start);
         else if (!result.empty()) result.erase(0, result.size() - 1);
+    } else if (!decimal) {
+        trim_to_field(result, width);
     }
     const size_t target = width > 0 ? static_cast<size_t>(width)
-        : decimal && !minimal ? decimal_columns(a.w, a.sg) : 0;
+        : decimal && !minimal && !left ? decimal_columns(a.w, a.sg) : 0;
     if (result.size() < target) {
         if (left) result.append(target - result.size(), ' ');
         else result.insert(0, target - result.size(), minimal && !decimal ? '0' : ' ');
@@ -985,7 +1009,8 @@ inline std::string fmt_digits(const FmtArg& a, char spec, bool minw, int width, 
         size_t maxd = decimal_columns(w, spec == 'd' && a.sg);
         // %0d requests minimal digits, while %04d requests at least
         // four columns with zeroes following any leading minus sign.
-        size_t tgt = width > 0 ? static_cast<size_t>(width) : (minw ? 0 : maxd);
+        // %-d names no field to fill, so it is minimal too.
+        size_t tgt = width > 0 ? static_cast<size_t>(width) : (minw || left ? 0 : maxd);
         if (r.size() < tgt) {
             if (left) r.append(tgt - r.size(), ' ');
             else r.insert(minw && neg ? 1 : 0, tgt - r.size(), minw ? '0' : ' ');
@@ -1001,6 +1026,7 @@ inline std::string fmt_digits(const FmtArg& a, char spec, bool minw, int width, 
         r.insert(r.begin(), dig[x]);
     }
     if (minw || left) { size_t i = 0; while (i + 1 < r.size() && r[i] == '0') ++i; r.erase(0, i); }
+    else trim_to_field(r, width);
     if (width > 0 && r.size() < static_cast<size_t>(width)) {
         if (left) r.append(static_cast<size_t>(width) - r.size(), ' ');
         else r.insert(0, static_cast<size_t>(width) - r.size(), '0');
@@ -1109,6 +1135,34 @@ inline void fmt_append_uz(std::string& out, const FmtArg& a, bool is_4state) {
         }
     }
 }
+// A number under %d, %h, %o or %b, in $display and in $sformatf alike.
+inline void append_number(std::string& out, const FmtArg& a, char spec, bool minw, int width, bool left) {
+    if (!a.real_value) { out += fmt_digits(a, spec, minw, width, left); return; }
+    const double dv = std::bit_cast<double>(a.u);
+    // The automatic field of a decimal real is that of a 64-bit value.
+    const bool use64 = spec == 'd' || std::abs(dv) >= 2147483648.0;
+    out += fmt_digits(FmtArg::u64(sv_real_to_u64(dv), use64 ? 64u : 32u, true), spec, minw, width, left);
+}
+// %v prints a strength and a value for each bit. IEEE 1800-2023 21.2.1.5 defines it
+// for scalars. The bits of a vector are each followed by a blank, as in Verilator.
+inline void append_strengths(std::string& out, const FmtArg& a) {
+    const uint32_t bits = a.w ? a.w : 1u;
+    const size_t words = (bits + 63u) / 64u;
+    for (uint32_t bit = bits; bit-- > 0;) {
+        const size_t word = bit / 64u;
+        const uint64_t data = a.k == FmtArg::U ? (word ? 0 : a.u) : a.p ? a.p[word] : 0;
+        const uint64_t unknown = a.k == FmtArg::LogicBits ? a.p[words + word] : 0;
+        const bool set = (data >> (bit % 64u)) & 1u;
+        if ((unknown >> (bit % 64u)) & 1u) out += set ? "StX" : "HiZ";
+        else out += set ? "St1" : "St0";
+        if (bits > 1u) out.push_back(' ');
+    }
+}
+// Blanks after the text that starts at `start`, up to the field of a left-justified time.
+inline void pad_time_right(std::string& out, size_t start, bool minw, int width) {
+    const int field = width > 0 ? width : minw ? 0 : sv_timefmt().minw;
+    if (const size_t used = out.size() - start; field > 0 && used < static_cast<size_t>(field)) out.append(static_cast<size_t>(field) - used, ' ');
+}
 inline bool& sv_autoflush_flag() { static bool f = false; return f; }
 inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg> list, uint64_t now = 0, uint64_t scale = 1) {
     std::vector<FmtArg> args(list);
@@ -1140,6 +1194,7 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
             if (sp == 'm') { if (text.scope) out += text.scope; else out += sv_modname(); continue; }
             if (sp == 'l' || sp == 'L') { if (text.lib_scope) out += text.lib_scope; else out += "work." + sv_modname().substr(sv_modname().find('.') + 1); continue; }
             if (i >= args.size()) { continue; }
+            if (args[i].two_state && !shows_unknown(sp)) args[i] = args[i].known();
             const FmtArg& a = args[i++];
             check_logic_spec(a, sp);
             if (a.enum_name && (sp == 's' || sp == 'p')) {
@@ -1160,40 +1215,23 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
                 case 'p': case 'd': case 'x': case 'b': case 'o':
                     if (a.k == FmtArg::S) out += a.s;
                     else if (a.k == FmtArg::R) out += a.r;
-                    else if (a.real_value && sp != 'p') {
-                        const double dv = std::bit_cast<double>(a.u);
-                        const bool use64 = std::abs(dv) >= 2147483648.0;
-                        out += fmt_digits(FmtArg::u64(sv_real_to_u64(dv), use64 ? 64u : 32u, true), sp, minw, width, left);
-                    } else out += fmt_digits(a, sp, minw, width, left);
+                    else append_number(out, a, sp, minw, width, left);
                     break;
-                case 'v': case 'V': {
-                    const uint32_t bw = a.w ? a.w : 1u;
-                    const size_t nwords = (bw + 63u) / 64u;
-                    for (uint32_t bi = bw; bi-- > 0;) {
-                        if (bi + 1u < bw) out.push_back(' ');
-                        uint64_t av = 0, bv = 0;
-                        const size_t wi = bi / 64u;
-                        const unsigned bo = bi % 64u;
-                        if (a.k == FmtArg::LogicBits) {
-                            if (wi < nwords) {
-                                av = (a.p[wi] >> bo) & 1ULL;
-                                bv = (a.p[nwords + wi] >> bo) & 1ULL;
-                            }
-                        } else if (a.k == FmtArg::W) {
-                            if (wi < nwords) av = (a.p[wi] >> bo) & 1ULL;
-                        } else if (a.k == FmtArg::U) {
-                            av = bi < 64u ? ((a.u >> bi) & 1ULL) : 0ULL;
-                        }
-                        if (bv) out += av ? "StX" : "HiZ";
-                        else out += av ? "St1" : "St0";
-                    }
-                    break;
-                }
+                case 'v': append_strengths(out, a); break;
                 case 'u': case 'z': {
                     fmt_append_uz(out, a, sp == 'z');
                     break;
                 }
                 case 't': {
+                    if (left) {
+                        const size_t start = out.size();
+                        const uint64_t ticks = a.k == FmtArg::S ? now : a.low_word() * scale;
+                        if (a.real_value) out += fmt_real_time(std::bit_cast<double>(a.u), scale, true, 0);
+                        else out += sv_timefmt().set ? sv_fmt_time(ticks, 0) : std::to_string(ticks);
+                        pad_time_right(out, start, minw, width);
+                        break;
+                    }
+                    if (width > 0) minw = false;  // A time is padded with blanks, also in %03t.
                     if (a.real_value) { out += fmt_real_time(std::bit_cast<double>(a.u), scale, minw, width); break; }
                     const uint64_t ticks = a.k == FmtArg::S ? now : a.low_word() * scale;
                     const int field = minw ? 0 : (width > 0 ? width : -1);
@@ -2190,13 +2228,25 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, [[maybe_unu
             if (sp == 'm') { if (args[0].scope) out += args[0].scope; else out += sv_modname(); continue; }
             if (sp == 'l' || sp == 'L') { if (args[0].lib_scope) out += args[0].lib_scope; else out += "work." + sv_modname().substr(sv_modname().find('.') + 1); continue; }
             if (i >= args.size()) continue;
+            if (args[i].two_state && !shows_unknown(sp)) args[i] = args[i].known();
             const FmtArg& a = args[i++];
             check_logic_spec(a, sp);
             if (a.enum_name && (sp == 's' || sp == 'p')) {
                 out += enum_text(a, sp, minw, left, zpad);
                 continue;
             }
+            if (sp == 't' && left && a.k != FmtArg::S && a.k != FmtArg::R) {
+                const size_t start = out.size();
+                uint64_t ticks = scale ? scale : 1;
+                if (!sv_timefmt().set) ticks = 1;
+                else if (!scale) for (int unit = sv_design_time().prec; unit < sv_design_time().unit; ++unit) ticks *= 10;
+                if (a.real_value) out += fmt_real_time(std::bit_cast<double>(a.u), ticks, true, 0);
+                else out += sv_timefmt().set ? sv_fmt_time(a.low_word() * ticks, 0) : std::to_string(a.low_word());
+                pad_time_right(out, start, zpad, minw);
+                continue;
+            }
             if (sp == 't') {
+                if (minw > 0) zpad = false;  // A time is padded with blanks, also in %03t.
                 // Like a numeric conversion, %t consumes its own argument.
                 // Only an explicit time format needs conversion into ticks.
                 if (a.real_value) {
@@ -2234,9 +2284,9 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, [[maybe_unu
                 else if (sp == 'p' && a.has_object_pattern()) out += a.r;
                 else if (sp == 'p' && a.real_value) out += fmt_real(std::bit_cast<double>(a.u), 'g', 0, -1);
                 else if (sp == 'p') out += zpad ? pattern_hex(a) : fmt_digits(a, 'd', true, 0);
-                else if (sp == 'd') out += fmt_digits(a, 'd', zpad, minw < 0 ? 0 : minw);
-                else if (minw > 0) { std::string dg = fmt_digits(a, sp == 'x' ? 'h' : sp, true, 0); if (static_cast<int>(dg.size()) < minw) dg.insert(0, static_cast<size_t>(minw) - dg.size(), '0'); out += dg; }
-                else out += fmt_digits(a, sp == 'x' ? 'h' : sp, zpad && minw == 0, 0);
+                else append_number(out, a, sp == 'x' ? 'h' : sp, zpad, minw < 0 ? 0 : minw, left);
+            } else if (sp == 'v') {
+                append_strengths(out, a);
             } else if (sp == 'f' || sp == 'g' || sp == 'e') {
                 out += fmt_real(fmt_real_operand(a), sp, minw, prec);
             } else {

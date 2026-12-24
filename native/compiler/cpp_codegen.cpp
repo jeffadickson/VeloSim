@@ -11802,8 +11802,18 @@ protected:
             }
             SW sw = self(a);
             const uint32_t W = std::max<uint32_t>(sw.w, 1);
-            std::string e = gen(a, W, sw.s);
             const std::string sg = sw.s ? "true" : "false";
+            if (a->object_type() == OT::Constant) {
+                // Only a literal can hold X or Z in a two-state model. It is printed as written.
+                if (const ConstVal k = eval_const_4state(a); !k.fill && const_has_xz(k)) {
+                    const auto [data, mask] = ext4_const(k, W, sw.s);
+                    list += "vsim_rt::FmtArg::unknown({";
+                    for (const auto& plane : {data, mask}) for (uint64_t word : plane) list += lit(word) + ", ";
+                    list += "}, " + std::to_string(W) + ", " + sg + ")";
+                    continue;
+                }
+            }
+            std::string e = gen(a, W, sw.s);
             if (W > 64 && pre_out) {
                 const std::string t = "_pa" + std::to_string(k++);
                 *pre_out += I + "  const auto " + t + " = " + e + ";\n";
@@ -13087,16 +13097,13 @@ protected:
                     if ((fnm == "$ceil" || fnm == "$floor" || fnm == "$sqrt" || fnm == "$ln" || fnm == "$log10" || fnm == "$exp" ||
                          fnm == "$sin" || fnm == "$cos" || fnm == "$tan" || fnm == "$asin" || fnm == "$acos" || fnm == "$atan" ||
                          fnm == "$sinh" || fnm == "$cosh" || fnm == "$tanh" || fnm == "$asinh" || fnm == "$acosh" || fnm == "$atanh") && !args.empty()) {
-                        SW a = self(args[0]);
-                        std::string x = "std::bit_cast<double>(static_cast<uint64_t>(" + gen(args[0], std::max<uint32_t>(a.w, 1), a.s) + "))";
+                        // An integral argument is converted to real (IEEE 1800-2023 20.8.2).
+                        const std::string x = gen_real(args[0]);
                         std::string fn = (fnm == "$ln") ? "std::log" : ("std::" + fnm.substr(1));
                         return "std::bit_cast<uint64_t>(" + fn + "(" + x + "))";
                     }
                     if ((fnm == "$pow" || fnm == "$atan2" || fnm == "$hypot") && args.size() >= 2) {
-                        SW a0 = self(args[0]), a1 = self(args[1]);
-                        std::string x = "std::bit_cast<double>(static_cast<uint64_t>(" + gen(args[0], std::max<uint32_t>(a0.w, 1), a0.s) + "))";
-                        std::string y = "std::bit_cast<double>(static_cast<uint64_t>(" + gen(args[1], std::max<uint32_t>(a1.w, 1), a1.s) + "))";
-                        return "std::bit_cast<uint64_t>(std::" + fnm.substr(1) + "(" + x + ", " + y + "))";
+                        return "std::bit_cast<uint64_t>(std::" + fnm.substr(1) + "(" + gen_real(args[0]) + ", " + gen_real(args[1]) + "))";
                     }
                     if ((fnm == "$sformatf" || fnm == "$psprintf") && compat()) {
                         const std::string ctx_t = cur_cls_ ? "(Verilated::threadContextp() ? Verilated::threadContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
