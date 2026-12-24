@@ -16,6 +16,7 @@ import json
 import os
 import platform
 import re
+import resource
 import shutil
 import signal
 import statistics
@@ -43,6 +44,11 @@ CXX_OPTIONS = ["-O3", "-fvectorize", "-fslp-vectorize"]  # For both simulators.
 # Line numbers for the hot spots. They go into separate sections: the machine code stays the same.
 LINE_NUMBERS = "-gline-tables-only"
 FOUR_STATE_MARK = re.compile(r"velosim_lv\.hpp|vsim_rt::Lv<")
+# VeloSim's note in a model: only logic whose inputs changed, or all logic after each change and the reason for that.
+SKIP_NOTE = re.compile(r"^\s*// Recalculates (?:(only) logic|all logic after each change: (.*?)\.?$)", re.MULTILINE)
+# A timing counts as uncertain above these: processors used by other programs, percent of Windows in use, and the
+# fastest run against the slowest.
+BUSY_PROCESSORS, BUSY_WINDOWS, UNSTEADY = 0.3, 15, 1.15
 CYCLES_FILE = "_rtlmeter_cycles.txt"
 LIMITS = {"elaborate": 300, "generate": 300, "compile": 1500, "verilate": 900, "check": 150}  # seconds
 
@@ -244,13 +250,71 @@ def simulate(exe: Path, folder: Path, files, args, limit: float, env=None) -> Ru
     return Run(usage.ru_utime + usage.ru_stime, wall, int(counted.read_text()), process.returncode, output)
 
 
+# ---------------------------------------------------------------- other programs on the machine
+
+def processor_seconds() -> float:
+    """Processor time that all programs have used since the start, and time that a host took from this machine."""
+    fields = list(map(int, Path("/proc/stat").read_text().split("\n", 1)[0].split()[1:9]))
+    return (sum(fields) - fields[3] - fields[4]) / os.sysconf("SC_CLK_TCK")  # Without idle and waiting for disks
+
+
+def own_seconds() -> float:
+    used = [resource.getrusage(who) for who in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)]
+    return sum(u.ru_utime + u.ru_stime for u in used)
+
+
+def windows_load() -> float | None:
+    """How busy Windows is, in percent. Under WSL its programs don't show in /proc."""
+    shell = Path("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")
+    try:
+        done = subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-Command",
+                               "(Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average"],
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, cwd="/")
+        return float(done.stdout.strip().replace(",", "."))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+class Load:
+    """What other programs do while a design is timed. Windows is asked before and after, when no model runs."""
+
+    def __init__(self):
+        self.found = {"before": round(os.getloadavg()[0], 2), "windows_before": windows_load()}
+        self.start = time.perf_counter(), processor_seconds(), own_seconds()
+
+    def end(self) -> dict:
+        wall, everyone, own = (now - then for now, then in
+                               zip((time.perf_counter(), processor_seconds(), own_seconds()), self.start))
+        self.found["others"] = round(max(everyone - own, 0) / wall, 2)  # In processors
+        self.found["windows_after"] = windows_load()
+        return self.found
+
+
+def disturbances(design: dict) -> list:
+    """Why the timings of a design can't be trusted, if anything speaks against them."""
+    load, found = design.get("load", {}), []
+    if load.get("others", 0) > BUSY_PROCESSORS:
+        found.append(f"other programs used {load['others']:.1f} processors during the runs")
+    for when in ("before", "after"):
+        if (load.get(f"windows_{when}") or 0) > BUSY_WINDOWS:
+            found.append(f"Windows was {load[f'windows_{when}']:.0f}% busy {when} the runs")
+    for who, name in (("VeloSim", "velosim"), ("Verilator", "verilator")):
+        s = design["speed"][name]
+        if s["fastest"] > UNSTEADY * s["slowest"]:
+            found.append(f"{who}'s runs went from {speed(s['slowest'])} to {speed(s['fastest'])}")
+        if s["too_short"]:
+            found.append(f"{who}'s program ends after {s['seconds']} s, too short to time well")
+    return found
+
+
 # ---------------------------------------------------------------- waveforms
 
 def share_signals(first: Path, second: Path) -> tuple:
     """Reduce two VCD files to the signals that both have, because wavediff wants the same names on each side.
 
     The simulators name loop variables and unpacked arrays differently, and Verilator leaves out names that start
-    with two underscores. Returns the number of shared signals and the numbers that only one side has.
+    with two underscores. Values get all their digits, because VeloSim writes b0 where Verilator writes b00000000.
+    Returns the number of shared signals and the numbers that only one side has.
     """
     def signals(path):
         found, scope = {}, []
@@ -269,16 +333,27 @@ def share_signals(first: Path, second: Path) -> tuple:
                     break
         return found
 
-    def reduce(path, keep, codes):
+    def pad(value, width):
+        digits = value[1:]
+        fill = digits[0].lower() if digits[:1] in tuple("xXzZ") else "0"
+        return "b" + digits.rjust(width, fill)
+
+    def reduce(path, keep, found):
+        widths = {found[name]: int(name[2]) for name in keep}
         scope, body = [], False
         small = path.with_suffix(".small")
         with open(path, encoding="utf-8", errors="replace") as file, open(small, "w", encoding="utf-8") as out:
             for line in file:
                 if body:
                     first_letter = line[:1]
-                    code = (line[1:].strip() if first_letter in "01xzXZ" and first_letter
-                            else line.split()[-1] if first_letter in "bBrRsS" else None)
-                    if code is None or code in codes:
+                    if first_letter in tuple("bB"):
+                        value, code = line.split()
+                        if code in widths:
+                            out.write(f"{pad(value, widths[code])} {code}\n")
+                        continue
+                    code = (line[1:].strip() if first_letter in tuple("01xzXZ")
+                            else line.split()[-1] if first_letter in tuple("rRsS") else None)
+                    if code is None or code in widths:
                         out.write(line)
                     continue
                 words = line.split()
@@ -298,8 +373,8 @@ def share_signals(first: Path, second: Path) -> tuple:
 
     a, b = signals(first), signals(second)
     keep = a.keys() & b.keys()
-    reduce(first, keep, {a[k] for k in keep})
-    reduce(second, keep, {b[k] for k in keep})
+    reduce(first, keep, a)
+    reduce(second, keep, b)
     return len(keep), (len(a) - len(keep), len(b) - len(keep))
 
 
@@ -717,13 +792,14 @@ def report(night: dict, earlier: list) -> str:
         against = f"{ratio:.2f}x faster" if ratio >= 1 else f"{1 / ratio:.1f}x slower"
         change = f"{(ours['rate'] / old['speed']['velosim']['rate'] - 1) * 100:+.0f}%" if old else "first time"
         waves = d.get("waves")
+        skips = d.get("skipping")
+        idle = "not known" if not skips else "skipped" if skips["on"] else f"recalculated: {skips['reason']}"
         look = "not compared" if waves is None else "same" if waves.get("equal") else "differ"
-        rows.append((ratio, f"| {name} | {d['program']} | {speed(theirs['rate'])} | {speed(ours['rate'])} | {against} | {change} | {look} |"))
-        for who, s in (("VeloSim", ours), ("Verilator", theirs)):
-            if s["fastest"] > 1.1 * s["slowest"]:
-                shaky.append(f"- {name}, {who}: runs from {speed(s['slowest'])} to {speed(s['fastest'])}")
-            if s["too_short"]:
-                shaky.append(f"- {name}, {who}: the program ends after {s['seconds']} s, too short to time well")
+        doubts = disturbances(d)
+        if doubts:
+            against += " (uncertain)"
+            shaky.append(f"- {name}: " + ", ".join(doubts))
+        rows.append((ratio, f"| {name} | {d['program']} | {speed(theirs['rate'])} | {speed(ours['rate'])} | {against} | {change} | {idle} | {look} |"))
     hot = []
     for name, d in night["designs"].items():
         if not d.get("hot"):
@@ -742,8 +818,8 @@ def report(night: dict, earlier: list) -> str:
             f"Two-state models, {night['threads']} thread(s), {night['compiler']} with `{night['options']}`. Simulated "
             "cycles per second without start-up, median of "
             f"{night['runs']} runs. Slowest first.", "",
-            "| Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Waveforms |",
-            "|---|---|---|---|---|---|---|", *[row for _, row in sorted(rows)], ""]
+            "| Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Unchanged logic | Waveforms |",
+            "|---|---|---|---|---|---|---|---|", *[row for _, row in sorted(rows)], ""]
     for title, lines in (("Notes", [f"- {n}" for n in night["notes"]]), ("Failures", failures),
                          ("VeloSim's hot spots", hot), ("Uncertain timings", shaky),
                          ("Not run tonight", [f"- {n}" for n in night["not_run"]])):
@@ -777,16 +853,24 @@ def order(designs: list, earlier: list) -> list:
     return [d for d in designs if d.core] + sorted((d for d in designs if not d.core), key=last_run)
 
 
+def skipping(model: str) -> dict:
+    """Whether a generated model skips logic whose inputs didn't change. Older models don't say."""
+    note = SKIP_NOTE.search(model)
+    return {} if note is None else {"on": bool(note[1]), "reason": note[2] or ""}
+
+
 def one_design(bench: Bench, design: Design, built) -> dict:
-    result = {"program": design.program, "started": datetime.datetime.now().strftime("%H:%M"),
-              "load": round(os.getloadavg()[0], 2)}
+    result = {"program": design.program, "started": datetime.datetime.now().strftime("%H:%M")}
     try:
         models = {}
         result["build"] = {}
         for name in ("velosim", "verilator"):
             models[name], result["build"][name] = built[name].result()
+        result["skipping"] = skipping((models["velosim"].parent / "Vt.h").read_text(errors="replace"))
         result["check"] = bench.check(design, models)
+        load = Load()
         result["speed"] = bench.time_models(design, models)
+        result["load"] = load.end()
         try:
             result["hot"] = bench.hot_spots(design, models["velosim"], result["speed"]["velosim"]["cycles"])
         except (Failure, OSError, subprocess.SubprocessError) as error:
