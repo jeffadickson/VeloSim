@@ -1516,7 +1516,7 @@ Wave 227 resolved the 3 coroutine class `native-failure`s (`t_scheduling_7`, `t_
 
 ### Out-of-scope CLI / host / PLI buckets (remain honestly rejected)
 - Reporting/stats/coverage/debug: the `--coverage*`, `--debug*` and `--dump*` options not listed under "Ignored tool-only options" below.
-- Alternate backends/hosts: `--sc` / `-sc`, `--structs-packed`, `--public`, `--protect-lib`, `.vlt` config files with any directive not listed below, custom C++/PLI/SystemC hosts, and `compile-golden` expectations that record no illegal code.
+- Alternate backends/hosts: `--sc` / `-sc`, `--structs-packed`, `--public`, `--protect-lib`, `.vlt` config files with any directive not listed below, custom C++/PLI/SystemC hosts, and `compile-golden` expectations other than the two kinds described below.
 - Fatal/semantic warning overrides: `-Werror-*`, `--Werror-*`, `-Wno-fatal`, `--Wno-fatal`, `-Wno-CONSTRAINTIGN`, `--Wno-CONSTRAINTIGN`.
 - Verilator-internal extensions: `$c(...)` inline C++ escapes and defining the `VERILATOR` preprocessor macro, except for drivers that compile their own DPI C sources. Those sources are already built with `-DVERILATOR`, so the SystemVerilog side must agree with them.
 
@@ -1532,7 +1532,8 @@ The adapter drops options that only tune, report on or debug Verilator, instead 
 - An ignored option is not an implemented one. `--coverage*` produces no coverage data and `--trace-fst` writes no FST file. Drivers that inspect such output still fail their own check.
 - Options that can change simulation results, such as `--converge-limit`, are still rejected.
 - A driver whose compile golden records illegal code passes only if the C# front end refuses the same source lines for the same reasons. `ILLEGAL_SOURCE` in `velosim_backend.py` pairs each front end error with Verilator's wording. An extra error, a missing one or an error that means "not supported" fails the driver.
-- Compile goldens that record only a Verilator limit (`%Error-UNSUPPORTED` or an internal error) are still rejected: that code is legal, so VeloSim should not refuse it. Goldens for Verilator's own policies (`NEEDTIMINGOPT`, `UNOPTFLAT`, `IMPLICITSTATIC`, `SYMRSVDWORD`) are not matched either.
+- A compile golden that records only a Verilator limit (`%Error-UNSUPPORTED` or an internal error) is set aside when the driver writes `fails=test.vlt_all`, as upstream does for other simulators (approved by Jeff, 2026-12-23). The code is legal, so VeloSim must build it, and run it if the driver does. The driver's `velosim.json` records the golden as `verilator_limit_golden_sha256`. Many of these drivers never run a simulation, so a pass can mean only that the code builds. Drivers that write `fails=True` are still rejected.
+- Goldens for Verilator's own policies (`NEEDTIMINGOPT`, `UNOPTFLAT`, `IMPLICITSTATIC`, `SYMRSVDWORD`) are not matched.
 - When a run golden ends in `Aborting...`, the run must match that golden and exit with status 1, even though `test.vlt_all` is false here. A driver whose own golden records such a stop fails if that check never runs.
 
 ### IEEE 1800 vs. Verilator divergences preserved intentionally

@@ -135,6 +135,20 @@ def golden_refusals(path):
     return faults
 
 
+def golden_limit(path):
+    """Report whether a compile golden stops only at a limit of Verilator itself."""
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except (OSError, TypeError):
+        return False
+    # An internal error ends the run at once, without the closing error count.
+    if re.search(r"^%Error: Internal Error: ", text, re.M):
+        return not re.search(r"^%Error(?!-UNSUPPORTED)(-\w+)?: (?!Internal Error: |Exiting due to)", text, re.M)
+    return (re.search(r"^%Error: Exiting due to", text, re.M) is not None
+            and re.search(r"^%Error-UNSUPPORTED: ", text, re.M) is not None
+            and not golden_refusals(path))
+
+
 def refusal_mismatch(log, faults):
     """Explain why a front end log is not the refusal a driver expects, or return None.
 
@@ -176,6 +190,7 @@ def install(namespace):
             self.refused = False
             self.standalone_rejection = None
             self.ignored_options = []
+            self.limit_golden = None
             self.trace_format = "vcd-c"
             self.binary = None
             self.phase = "driver"
@@ -196,6 +211,8 @@ def install(namespace):
                 row["standalone_rejection"] = self.standalone_rejection
             if self.ignored_options:
                 row["ignored_options"] = self.ignored_options
+            if self.limit_golden:
+                row["verilator_limit_golden_sha256"] = self.limit_golden
             Path(self.obj_dir, "velosim.json").write_text(json.dumps(row) + "\n")
             super()._write_status()
 
@@ -266,7 +283,12 @@ def install(namespace):
                         p[group] = [shlex.quote(word) for word in kept]
                         self.ignored_options.extend(dropped)
             # Drivers write fails=test.vlt_all, which is false in this scenario even
-            # though the golden records a refusal. Take the expectation from the golden.
+            # though the golden records a refusal. Legal code that only Verilator
+            # refuses is built and run like any other; its golden does not apply.
+            if csharp and not p.get("fails") and golden_limit(p.get("expect_filename")):
+                self.limit_golden = digest(p["expect_filename"])
+                p["expect_filename"] = None
+            # For illegal code, take the expectation from the golden.
             faults = golden_refusals(p["expect_filename"]) if p.get("expect_filename") else None
             refusal = csharp and (bool(faults) or p.get("fails") is True and not p.get("expect_filename"))
             options = [] if projection else [opt for group in p.get("verilator_flags2", []) for opt in shlex.split(group)]

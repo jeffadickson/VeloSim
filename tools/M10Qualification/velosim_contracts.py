@@ -434,6 +434,40 @@ class Contracts(unittest.TestCase):
         self.assertEqual(backend.golden_refusals(golden), {})
         self.assertEqual(backend.golden_refusals(self.root / "missing.out"), {})
 
+    def test_golden_limits(self):
+        """A golden is set aside only if every error in it is a Verilator limit."""
+        golden = self.root / "limit.out"
+        unsupported, internal = "%Error-UNSUPPORTED: t/a.v:3:1: Unsupported: x", "%Error: Internal Error: t/a.v:3:1: broke"
+        illegal, policy, end = "%Error: t/a.v:4:1: bad", "%Error-NEEDTIMINGOPT: t/a.v:4:1: which", "%Error: Exiting due to 1 error(s)"
+        for lines, expected in (((unsupported, end), True), ((internal,), True), ((unsupported, internal), True),
+                                ((unsupported, illegal, end), False), ((illegal, internal), False),
+                                ((policy, internal), False), ((policy, end), False), ((illegal, end), False),
+                                (("%Warning-WIDTH: t/a.v:3:1: narrow", end), False),
+                                ((unsupported,), False), (("plain text",), False)):
+            golden.write_text("\n".join(lines) + "\n")
+            with self.subTest(lines=lines):
+                self.assertIs(backend.golden_limit(golden), expected)
+        self.assertFalse(backend.golden_limit(None))
+        self.assertFalse(backend.golden_limit(self.root / "missing.out"))
+
+    def test_limit_contract(self):
+        """Legal code that only Verilator refuses must build, and is recorded."""
+        env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
+                   VELOSIM_CSHARP_RUNTIME="runtime", VELOSIM_CSHARP_READER="reader")
+        t = self.test
+        golden = self.root / "limit.out"
+        golden.write_text("%Error-UNSUPPORTED: t/a.v:3:1: Unsupported: x\n%Error: Exiting due to 1 error(s)\n")
+        with patch.dict(backend.os.environ, env):
+            t.compile(fails=False, expect_filename=str(golden))
+            self.assertIsNotNone(t.binary)
+            self.assertFalse(t.refused)
+            self.assertEqual(t.limit_golden, backend.digest(golden))
+            self.assertFalse(any(event["checks"].get("expect_filename") for event in t.events))
+            # A front end that refuses the code too must fail the driver.
+            t.rc = 1
+            with self.assertRaisesRegex(RuntimeError, "Unexpected elaborate status"):
+                t.compile(fails=False, expect_filename=str(golden))
+
     def test_refusal_contract(self):
         """A refusal passes only on the golden's lines and for the golden's reasons."""
         env = dict(VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_DOTNET="dotnet",
