@@ -1649,6 +1649,8 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
   (`localparam int N = c::N`) is refused. Declare the class in a package.
 - A constraint in a package class that cannot be solved yet stops the simulation when the object is
   randomized. A constraint outside a package, or one that the design itself draws, is refused at compile time.
+- A default argument may use the formals before it, as `uvm_report` does. When the caller's value for such a
+  formal calls a function or has side effects, the call is refused, because the value would be computed twice.
 - `$size` of a dimension below the first is refused when that dimension can be resized. Select a row first.
 - A queue of fixed rows of strings (`typedef string row[3:2]; typedef row list[$]`) cannot be stored
   whole in another queue. That is refused.
