@@ -97,7 +97,7 @@ void test_order(std::mt19937_64& rng) {
             const Val o = s.read(op, 2), d = s.read(data, 16);
             s.dist(kTrue, o, {{number(1, 2), number(1, 2), 4, true}, {number(2, 2), number(2, 2), 4, true}, {number(3, 2), number(3, 2), 1, true}}, false);
             s.hard(s.eq(o, number(3, 2)), s.less(number(0x8000, 16), d, false, false));
-            s.before(o, d);
+            s.before({o}, {d});
         }) != 0, "dist");
         ++seen[op];
         check(op != 3 || data > 0x8000, "implication");

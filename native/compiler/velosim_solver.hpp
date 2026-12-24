@@ -68,7 +68,11 @@ public:
 
     // Finds a model that also satisfies the assumptions.
     bool solve(const std::vector<Lit>& assume) {
-        cancel(0);
+        // Each assumption has its own level. Those shared with the previous call are still propagated.
+        int same = 0;
+        while (same < levels() && same < static_cast<int>(std::min(assume.size(), last_.size())) && last_[same] == assume[same]) ++same;
+        cancel(same);
+        last_ = assume;
         if (!ok_) return false;
         size_t conflicts = 0, limit = 128;
         for (;;) {
@@ -95,14 +99,14 @@ public:
             while (levels() < static_cast<int>(assume.size())) {
                 const Lit a = assume[levels()];
                 if (value(a) == 1) { start_.push_back(trail_.size()); continue; }
-                if (value(a) == 0) { cancel(0); return false; }
+                if (value(a) == 0) return false;
                 next = a;
                 break;
             }
             if (next < 0) next = choose();
             if (next < 0) {
                 for (size_t v = 0; v < assign_.size(); ++v) model_[v] = assign_[v];
-                cancel(0);
+                cancel(static_cast<int>(assume.size()));
                 return true;
             }
             start_.push_back(trail_.size());
@@ -117,7 +121,7 @@ private:
     std::vector<double> activity_;
     std::vector<std::vector<int>> watch_;
     std::vector<std::vector<Lit>> clauses_;
-    std::vector<Lit> trail_, order_;
+    std::vector<Lit> trail_, order_, last_;
     std::vector<size_t> start_;
     size_t head_ = 0, total_ = 0;
     double bump_ = 1.0;
@@ -253,6 +257,9 @@ struct Val {
     int var = -1;        // The variable whose value this is, if nothing but an extension was applied.
 };
 
+// Thrown when a constraint follows a null handle. The draw fails and changes nothing.
+struct NullHandle { const char* file; int line; };
+
 struct Weighted { Val lo, hi; uint64_t weight; bool each; };
 
 class Solver {
@@ -288,8 +295,12 @@ public:
             for (size_t i = 0; i < a.size(); ++i) field(a[i], w, sgn, true, labels);
             return;
         }
-        if constexpr (resizes) {
-            if (at_.contains(&a)) return;
+        length(a, true);
+    }
+    // The size of an array. An array of objects only has this one; its objects take part by themselves.
+    template <class C> void length(C& a, bool enabled) {
+        if constexpr (requires { a.resize(1); }) {
+            if (!enabled || !sizing_ || at_.contains(&a)) return;
             Var v;
             v.sgn = true;
             v.size = true;
@@ -311,11 +322,22 @@ public:
     bool visited(const void* object) const { return visited_.contains(object); }
     bool enter(const void* object) { return entered_.insert(object).second; }
 
+    template <class H> static const H& instance(const H& handle, const char* file, int line) {
+        if (!handle) throw NullHandle{file, line};
+        return handle;
+    }
+    // An enumerated member of a structure takes one of its names.
+    void labels(const Val& x, const std::vector<uint64_t>& names) {
+        Lit any = kFalse;
+        for (uint64_t name : names) any = either(any, eq(x, constant(name, static_cast<unsigned>(x.b.size()))));
+        hard(kTrue, any);
+    }
+
     template <class T> Val read(const T& slot, unsigned w) {
         if (auto it = at_.find(&slot); it != at_.end()) return value(it->second);
         return constant(static_cast<uint64_t>(slot), w);
     }
-    // An element outside the array reads as zero.
+    // An element outside the array reads as zero (7.4.5).
     template <class C> Val element(const C& a, int64_t i, unsigned w) {
         return i >= 0 && i < static_cast<int64_t>(a.size()) ? read(a[static_cast<size_t>(i)], w) : constant(0, w);
     }
@@ -408,8 +430,8 @@ public:
         require(zero, equal_bits(whole, extend(a, 2 * w, false)));
         require(zero, less(r, b, false, false));
         for (unsigned i = 0; i < w; ++i) {
-            sat_.add({zero ^ 1, q.b[i] ^ 1});
-            sat_.add({zero ^ 1, r.b[i] ^ 1});
+            require(zero ^ 1, q.b[i] ^ 1);
+            require(zero ^ 1, r.b[i] ^ 1);
         }
         return remainder ? r : q;
     }
@@ -489,6 +511,8 @@ public:
         if (g) return g;
         const Lit out = sat_.fresh();
         g = out;
+        join(out, a);
+        join(out, b);
         sat_.add({out ^ 1, a});
         sat_.add({out ^ 1, b});
         sat_.add({out, a ^ 1, b ^ 1});
@@ -535,8 +559,14 @@ public:
         for (size_t i = 0; i < v.size(); ++i)
             for (size_t k = i + 1; k < v.size(); ++k) hard(guard, eq(v[i], v[k]) ^ 1);
     }
-    void before(const Val& a, const Val& b) {
-        if (a.var >= 0 && b.var >= 0) order_.emplace_back(a.var, b.var);
+    void before(const std::vector<Val>& first, const std::vector<Val>& then) {
+        for (const auto& a : first) for (const auto& b : then)
+            if (a.var >= 0 && b.var >= 0) order_.emplace_back(a.var, b.var);
+    }
+    template <class C> std::vector<Val> elements(const C& a, unsigned w) {
+        std::vector<Val> out;
+        for (const auto& e : a) out.push_back(read(e, w));
+        return out;
     }
 
     bool solve() {
@@ -546,7 +576,12 @@ public:
             if (l == kTrue) return true;
             if (l == kFalse) return false;
             fixed.push_back(l);
-            if (sat_.solve(fixed)) return true;
+            if (sat_.solve(fixed)) {
+                int v;
+                Set s;
+                if (fact(l, v, s)) vars_[v].domain = meet(vars_[v].domain, s);
+                return true;
+            }
             fixed.pop_back();
             return false;
         };
@@ -561,9 +596,9 @@ public:
         }
         // The last soft constraint has the highest priority (18.5.14.1).
         for (size_t i = soft_.size(); i-- > 0;) keep(soft_[i]);
-        for (auto& v : vars_) if (v.size && v.touched)
+        for (size_t i = 0; i < vars_.size(); ++i) if (vars_[i].size && vars_[i].touched)
             for (unsigned limit : {16u, 256u, 4096u})
-                if (keep(less(Val{v.b, -1}, constant(limit, 32), true, true))) break;
+                if (keep(less(Val{vars_[i].b, static_cast<int>(i)}, constant(limit, 32), true, true))) break;
         for (auto& d : dists_) {
             while (!d.in.empty()) {
                 std::discrete_distribution<size_t> pick_one(d.weights.begin(), d.weights.end());
@@ -573,9 +608,6 @@ public:
                 d.weights.erase(d.weights.begin() + static_cast<std::ptrdiff_t>(i));
             }
         }
-        std::vector<int> turn(vars_.size());
-        for (size_t i = 0; i < turn.size(); ++i) turn[i] = static_cast<int>(i);
-        std::shuffle(turn.begin(), turn.end(), rng_);
         std::vector<int> rank(vars_.size(), 0);
         for (size_t round = 0; round <= vars_.size(); ++round) {
             bool moved = false;
@@ -583,8 +615,22 @@ public:
             if (!moved) break;
             if (round == vars_.size()) return false; // A cycle in solve...before has no order.
         }
-        std::stable_sort(turn.begin(), turn.end(), [&](int a, int b) { return rank[a] < rank[b]; });
-        for (int i : turn) if (!vars_[i].used) sample(vars_[i], fixed);
+        // Variables that no constraint connects are drawn apart. The others are drawn together, in the order that
+        // solve...before asks for.
+        std::map<std::pair<int, int>, std::vector<int>> parts;
+        for (size_t i = 0; i < vars_.size(); ++i) {
+            auto& v = vars_[i];
+            if (v.used) continue;
+            for (size_t k = 1; k < v.b.size(); ++k) join(v.b[k], v.b[0]);
+        }
+        for (size_t i = 0; i < vars_.size(); ++i) if (!vars_[i].used) {
+            if (vars_[i].touched && !vars_[i].b.empty()) parts[{rank[i], root(vars_[i].b[0])}].push_back(static_cast<int>(i));
+            else sample(vars_[i], fixed);
+        }
+        for (auto& [unused, part] : parts) if (!sample_together(part, fixed)) {
+            std::shuffle(part.begin(), part.end(), rng_);
+            for (int i : part) sample(vars_[i], fixed);
+        }
         return !sat_.gave_up();
     }
     bool gave_up() const { return sat_.gave_up(); }
@@ -630,7 +676,15 @@ private:
     std::vector<Dist> dists_;
     std::vector<std::pair<int, int>> order_;
     std::vector<std::function<void()>> undo_, fills_;
+    std::vector<int> group_; // Literals that depend on each other lead to the same root.
 
+    int root(Lit l) {
+        int v = l >> 1;
+        while (group_.size() <= static_cast<size_t>(v)) group_.push_back(static_cast<int>(group_.size()));
+        while (group_[v] != v) v = group_[v] = group_[group_[v]];
+        return v;
+    }
+    void join(Lit a, Lit b) { if (a > kFalse && b > kFalse) group_[root(a)] = root(b); }
     void make(const void* at, Var v, unsigned w) {
         for (unsigned i = 0; i < w; ++i) v.b.push_back(sat_.fresh());
         const Int span = Int{1} << w;
@@ -686,23 +740,92 @@ private:
         return all;
     }
     // Either the escape holds or the literal does.
-    void require(Lit escape, Lit l) { sat_.add({escape, l}); }
+    void require(Lit escape, Lit l) {
+        join(escape, l);
+        sat_.add({escape, l});
+    }
+
+    static Int count(const Var& v) {
+        Int total = 0;
+        for (auto [lo, hi] : v.domain) total += hi - lo + 1;
+        return total;
+    }
+    uint64_t any_value(const Var& v) {
+        const Int total = count(v);
+        if (total <= 0) return rng_();
+        Int at = total > static_cast<Int>(UINT64_MAX) ? static_cast<Int>(rng_())
+            : static_cast<Int>(std::uniform_int_distribution<uint64_t>(0, static_cast<uint64_t>(total - 1))(rng_));
+        for (auto [lo, hi] : v.domain) {
+            if (at <= hi - lo) return static_cast<uint64_t>(lo + at);
+            at -= hi - lo + 1;
+        }
+        return 0;
+    }
+
+    // Every solution has the same probability (18.3): values are drawn independently until they fit together.
+    // If they rarely do, all solutions of a small problem are listed. Returns false if there are too many.
+    bool sample_together(const std::vector<int>& part, std::vector<Lit>& fixed) {
+        constexpr double kSmall = 4096;
+        constexpr size_t kFew = 6;
+        double total = 1;
+        size_t bits = 0;
+        for (int i : part) {
+            total *= static_cast<double>(std::max<Int>(count(vars_[i]), 1));
+            bits += vars_[i].b.size();
+        }
+        const size_t base = fixed.size();
+        const auto fix = [&](const std::vector<uint64_t>& values) {
+            fixed.resize(base);
+            for (size_t k = 0; k < part.size(); ++k)
+                for (size_t i = 0; i < vars_[part[k]].b.size(); ++i)
+                    fixed.push_back(vars_[part[k]].b[i] ^ (((values[k] >> i) & 1) ? 0 : 1));
+        };
+        const auto take = [&](const std::vector<uint64_t>& values) {
+            for (size_t k = 0; k < part.size(); ++k) {
+                const auto w = vars_[part[k]].b.size();
+                vars_[part[k]].result = values[k] & (w >= 64 ? ~uint64_t{0} : (uint64_t{1} << w) - 1);
+            }
+            return true;
+        };
+        std::vector<uint64_t> values(part.size());
+        for (int tries = total <= kSmall ? 64 : 4; tries-- > 0;) {
+            for (size_t k = 0; k < part.size(); ++k) values[k] = any_value(vars_[part[k]]);
+            fix(values);
+            if (sat_.solve(fixed)) return take(values);
+        }
+        fixed.resize(base);
+        const size_t most = total <= kSmall ? static_cast<size_t>(kSmall) : kFew;
+        const Lit listing = sat_.fresh();
+        std::vector<std::vector<uint64_t>> found;
+        fixed.push_back(listing);
+        while (sat_.solve(fixed)) {
+            if (found.size() == most) { found.clear(); break; }
+            std::vector<Lit> other{listing ^ 1};
+            other.reserve(bits + 1);
+            for (size_t k = 0; k < part.size(); ++k) {
+                values[k] = 0;
+                for (size_t i = 0; i < vars_[part[k]].b.size(); ++i) {
+                    const Lit l = vars_[part[k]].b[i];
+                    const bool on = sat_.model(l);
+                    if (on) values[k] |= uint64_t{1} << i;
+                    other.push_back(l ^ (on ? 1 : 0));
+                }
+            }
+            found.push_back(values);
+            sat_.add(std::move(other));
+        }
+        fixed.resize(base);
+        sat_.add({listing ^ 1});
+        if (found.empty()) return false;
+        const auto& chosen = found[std::uniform_int_distribution<size_t>(0, found.size() - 1)(rng_)];
+        fix(chosen);
+        return take(chosen);
+    }
 
     // Gives one variable a random value that the other constraints still allow.
     void sample(Var& v, std::vector<Lit>& fixed) {
         const auto w = v.b.size();
-        const auto draw = [&]() -> uint64_t {
-            Int total = 0;
-            for (auto [lo, hi] : v.domain) total += hi - lo + 1;
-            if (total <= 0) return rng_();
-            Int at = total > static_cast<Int>(UINT64_MAX) ? static_cast<Int>(rng_())
-                : static_cast<Int>(std::uniform_int_distribution<uint64_t>(0, static_cast<uint64_t>(total - 1))(rng_));
-            for (auto [lo, hi] : v.domain) {
-                if (at <= hi - lo) return static_cast<uint64_t>(lo + at);
-                at -= hi - lo + 1;
-            }
-            return 0;
-        };
+        const auto draw = [&] { return any_value(v); };
         const uint64_t mask = w >= 64 ? ~uint64_t{0} : (uint64_t{1} << w) - 1;
         if (!v.touched) { v.result = draw() & mask; return; }
         const size_t base = fixed.size();
@@ -743,20 +866,21 @@ template <class Fields, class Rules> int draw(std::mt19937_64& rng, Fields field
         if (s.gave_up()) std::fputs("%Warning: randomize() stopped: the constraints are too hard to solve\n", stderr);
         return 0;
     };
-    {
-        Solver s(rng, true);
+    const auto pass = [&](bool sizing) {
+        Solver s(rng, sizing);
         fields(s);
-        if (s.has_arrays()) {
+        if (sizing && !s.has_arrays()) return 1;
+        try {
             rules(s);
-            if (!s.solve()) return fail(s);
-            s.publish_sizes(undo);
+        } catch (const NullHandle& at) {
+            std::fprintf(stderr, "%%Warning: %s:%d: randomize() failed: a constraint uses a null handle\n", at.file, at.line);
+            return fail(s);
         }
-    }
-    Solver s(rng, false);
-    fields(s);
-    rules(s);
-    if (!s.solve()) return fail(s);
-    s.publish();
-    return 1;
+        if (!s.solve()) return fail(s);
+        if (sizing) s.publish_sizes(undo);
+        else s.publish();
+        return 1;
+    };
+    return pass(true) && pass(false);
 }
 }

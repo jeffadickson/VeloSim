@@ -86,6 +86,6 @@ module t;
       seen[pair[0].lo] = 1;
     end
     `CHECK(signs == 3) `CHECK(seen[200] && $countones(seen) > 3)
-    if (failures == 0) $display("SOLVERFORMS_OK");
+    if (failures == 0) $display("SOLVERFORMS_OK"); $finish;
   end
 endmodule

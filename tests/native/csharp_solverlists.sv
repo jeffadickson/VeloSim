@@ -54,6 +54,6 @@ module t;
     `CHECK(i.d["z"] == 8 && i.d["n"] == 7 && i.d.size() == 1 && i.e["b"] == 2 && i.q.size() == 3 && i.q[2] == 3)
     `CHECK(i.s[1] == "y" && i.f[2] == 5 && i.m[1] == 5 && i.m[4] == 9)
     `CHECK(Early::first == null && now != null)
-    if (failures == 0) $display("SOLVERLISTS_OK");
+    if (failures == 0) $display("SOLVERLISTS_OK"); $finish;
   end
 endmodule

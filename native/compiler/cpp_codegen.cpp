@@ -10260,6 +10260,7 @@ protected:
             }
             case OT::HierPath: {
                 if (string_member(n)) return {64,false};
+                if (const auto place = solved_place(n)) return *place;
                 if (VifAccess va = resolve_vif_member(n); va.ok) return {va.w, va.sgn};
                 if (MixedRecAccess ma = resolve_mixed_record_hier(n); ma.ok) {
                     if (ma.is_packed_slice) return {ma.slice_w, ma.sgn};
@@ -10271,6 +10272,7 @@ protected:
             }
             case OT::BitSelect: {
                 if (text_of_character(n)) return {8, false};
+                if (const auto place = solved_place(n)) return *place;
                 if (MixedRecAccess ma = resolve_mixed_rec_access(n); ma.ok) {
                     return {ma.is_packed_slice ? ma.slice_w : ma.w, ma.sgn};
                 }
@@ -30195,6 +30197,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             if (mode_users_.contains(c) && shared_rules(c))
                 o+="  unsigned _shared_rules_"+c->cpp+" = "+std::to_string(shared_rules(c))+"u;\n";
         }
+        o+=shared_flags();
         std::unordered_set<const Sig*> in_struct;
         for (auto& pi : parts_)
             for (Sig* s : pi.nba_sigs)

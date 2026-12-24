@@ -45,6 +45,9 @@ const unsigned char kRuntimeHpp[] = {
 const unsigned char kLvHpp[] = {
 #include "velosim_lv_data.inc"
     0x00};
+const unsigned char kSolverHpp[] = {
+#include "velosim_solver_data.inc"
+    0x00};
 const unsigned char kVpiDeclsH[] = {
 #include "velosim_vpi_decls_data.inc"
     0x00};
@@ -715,6 +718,8 @@ int main(int argc, char** argv) {
             write_text(dir / (cls + ".hpp"), "#pragma once\n#include \"" + cls + ".h\"\n");
             write_text(dir / "velosim_verilated.hpp", std::string(reinterpret_cast<const char*>(kRuntimeHpp), sizeof(kRuntimeHpp) - 1));
             if (four_state) write_text(dir / "velosim_lv.hpp", std::string(reinterpret_cast<const char*>(kLvHpp), sizeof(kLvHpp) - 1));
+            if (r.header_source.find("#include \"velosim_solver.hpp\"") != std::string::npos)
+                write_text(dir / "velosim_solver.hpp", std::string(reinterpret_cast<const char*>(kSolverHpp), sizeof(kSolverHpp) - 1));
             write_text(dir / "velosim_vpi_decls.h", std::string(reinterpret_cast<const char*>(kVpiDeclsH), sizeof(kVpiDeclsH) - 1));
             write_text(dir / "velosim_vpi_objects.hpp", std::string(reinterpret_cast<const char*>(kVpiObjectsHpp), sizeof(kVpiObjectsHpp) - 1));
             write_text(dir / "svdpi.h", std::string(reinterpret_cast<const char*>(kSvdpiH), sizeof(kSvdpiH) - 1)); // Included by the runtime header.

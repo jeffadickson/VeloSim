@@ -285,8 +285,8 @@
     // The design outlives this generator, and another attempt may read it again. Its nodes must not keep
     // references to the synthetic ones.
     std::vector<std::function<void()>> replaced_;
-    void restore_design() {
-        while (!replaced_.empty()) {
+    void restore_design(size_t keep = 0) {
+        while (replaced_.size() > keep) {
             replaced_.back()();
             replaced_.pop_back();
         }

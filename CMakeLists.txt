@@ -208,6 +208,13 @@ if(VELOSIM_BUILD_COMPILER)
   file(WRITE "${CMAKE_BINARY_DIR}/generated/svdpi_data.inc.tmp" "${_vs_svdpi_arr}\n")
   execute_process(COMMAND "${CMAKE_COMMAND}" -E copy_if_different
     "${CMAKE_BINARY_DIR}/generated/svdpi_data.inc.tmp" "${CMAKE_BINARY_DIR}/generated/svdpi_data.inc")
+  set(VELOSIM_SOLVER_HPP "${CMAKE_CURRENT_SOURCE_DIR}/native/compiler/velosim_solver.hpp")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${VELOSIM_SOLVER_HPP}")
+  file(READ "${VELOSIM_SOLVER_HPP}" _vs_solver_hex HEX)
+  string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _vs_solver_arr "${_vs_solver_hex}")
+  file(WRITE "${CMAKE_BINARY_DIR}/generated/velosim_solver_data.inc.tmp" "${_vs_solver_arr}\n")
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+    "${CMAKE_BINARY_DIR}/generated/velosim_solver_data.inc.tmp" "${CMAKE_BINARY_DIR}/generated/velosim_solver_data.inc")
   set(VELOSIM_VPI_OBJECTS_HPP "${CMAKE_CURRENT_SOURCE_DIR}/native/compiler/velosim_vpi_objects.hpp")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${VELOSIM_VPI_OBJECTS_HPP}")
   file(READ "${VELOSIM_VPI_OBJECTS_HPP}" _vs_vpiobj_hex HEX)
