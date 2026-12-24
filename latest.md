@@ -5,9 +5,15 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 
 | Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Waveforms |
 |---|---|---|---|---|---|---|
-| RV32I | Fibonacci loop | 1.79M | 621.6K | 2.9x slower | first time | not compared |
-| PicoRV32 | Dhrystone | 1.04M | 488.2K | 2.1x slower | first time | not compared |
-| FIR-direct | 64 taps, 1 channel | 1.23M | 2.46M | 1.99x faster | first time | not compared |
+| RV32I | Fibonacci loop | 1.79M | 621.6K | 2.9x slower | first time | differ |
+| PicoRV32 | Dhrystone | 1.04M | 488.2K | 2.1x slower | first time | differ |
+| FIR-direct | 64 taps, 1 channel | 1.23M | 2.46M | 1.99x faster | first time | differ |
+
+## Notes
+
+- FIR-direct waveforms: 0 fir_direct_tb.x [15:0] 0 != 0000000000000000
+- RV32I waveforms: 0 rv32i_tb.imem_waddr [7:0] 0 != 00000000
+- PicoRV32 waveforms: 0 picorv32_tb.mem_rdata [31:0] 0 != 00000000000000000000000000000000
 
 ## VeloSim's hot spots
 
@@ -32,5 +38,3 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - RV32I, Verilator: runs from 1.23M to 1.89M
 - PicoRV32, VeloSim: runs from 340.8K to 504.2K
 - PicoRV32, Verilator: runs from 811.3K to 1.14M
-
-The run was still going when this was written.
