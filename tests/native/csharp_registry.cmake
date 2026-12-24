@@ -79,6 +79,7 @@ set(registered_probes
   portrace
   copyread
   onlychanged
+  countedloops
   sharedcopies
   latetarget
   quotient badquotient uniqslots badslot memberread statecheck badcheck
