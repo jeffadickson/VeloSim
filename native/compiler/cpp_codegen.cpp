@@ -2209,6 +2209,7 @@ protected:
         if (local && !v->get_field_bool("VpiAutomatic")) {
             for (auto* attr:lst(v,"Attributes"))
                 if (attr->name()=="vfe.static_local.1") local=false;
+            if (local && fn && fn->node && keeps_value(v, fn->node)) local=false;
         }
         // Method receivers and data lifetime are independent. Only newer
         // frontends distinguish an implicit automatic local from a static.
@@ -4372,6 +4373,8 @@ protected:
             }
             for (Node* attribute : lst(n, "Attributes"))
                 if (attribute->name() == "vfe.static_local.1") return false;
+            for (Node* variable : lst(n, "Variables"))
+                if (keeps_value(variable, fn)) return false;
             add_children(n);
         }
         return computes_only_[fn] = true;
@@ -4515,7 +4518,8 @@ protected:
     }
 
     bool get_packed_range(const Ref& b, int64_t& lr, int64_t& rr) {
-        if (b.sig && b.sig->has_range && b.sig->w > 1) {
+        // A one-bit range counts too unless it is [0:0]: `logic [1:1] q` has only a bit 1.
+        if (b.sig && b.sig->has_range && (b.sig->w > 1 || b.sig->right_range != 0)) {
             lr = b.sig->left_range;
             rr = b.sig->right_range;
             return true;
@@ -4549,7 +4553,7 @@ protected:
             if (!l.ok || !r.ok || l.fill || r.fill) return false;
             const int64_t lv = const_s64(l), rv = const_s64(r);
             const int64_t rw = std::llabs(lv - rv) + 1;
-            if (rw <= 1) return false;
+            if (rw <= 1 && rv == 0) return false;
             if (node->object_type() == OT::PartSelect) {
                 int64_t ps_w = node->get_field_int("VpiSize");
                 if (ps_w <= 0) {
@@ -4578,7 +4582,7 @@ protected:
                         }
                     }
                     if (hs.sig && hs.leaf_ts == unwrap_ts(ref1(hs.sig->node, "Typespec")) &&
-                        hs.sig->has_range && hs.sig->w > 1 &&
+                        hs.sig->has_range &&
                         hs.sig->packed_ranges.size() <= 1 &&
                         std::llabs(static_cast<int64_t>(hs.sig->left_range) - static_cast<int64_t>(hs.sig->right_range)) + 1 == static_cast<int64_t>(hs.w)) {
                         lr = hs.sig->left_range;
@@ -4588,7 +4592,7 @@ protected:
                 }
                 if (ClsAccess ca = resolve_cls_hier(b.expr); ca.ok && !ca.is_slice && ca.field_sig &&
                     !ca.field_sig->mixed_record && ca.field_sig->vkind == 0 && ca.field_sig->has_range &&
-                    ca.field_sig->w > 1 && ca.field_sig->packed_ranges.size() <= 1 &&
+                    ca.field_sig->packed_ranges.size() <= 1 &&
                     std::llabs(static_cast<int64_t>(ca.field_sig->left_range) - static_cast<int64_t>(ca.field_sig->right_range)) + 1 == static_cast<int64_t>(ca.field_sig->w)) {
                     lr = ca.field_sig->left_range;
                     rr = ca.field_sig->right_range;
@@ -4596,14 +4600,14 @@ protected:
                 }
             } else if (b.expr->object_type() == OT::FuncCall || b.expr->object_type() == OT::MethodFuncCall) {
                 if (Fn* rf = resolve_any_fn_call(b.expr); rf && rf->ret && !rf->ret_akind &&
-                    rf->ret->has_range && rf->ret->w > 1) {
+                    rf->ret->has_range) {
                     lr = rf->ret->left_range;
                     rr = rf->ret->right_range;
                     return true;
                 }
             } else if (b.expr->object_type() == OT::BitSelect) {
                 Ref ab = base_of(b.expr);
-                if (ab.arr && ab.arr->ew > 1 && ab.arr->ets &&
+                if (ab.arr && ab.arr->ets &&
                     is_scalar_vec_ts(ab.arr->ets) && lst(ab.arr->ets, "Ranges").size() == 1) {
                     if (extract_node_range(ab.arr->ets)) {
                         if (std::llabs(lr - rr) + 1 == static_cast<int64_t>(ab.arr->ew)) return true;
@@ -4620,17 +4624,17 @@ protected:
     }
     bool range_remap(const Ref& b) {
         int64_t lr = 0, rr = 0;
-        return get_packed_range(b, lr, rr) && (lr < rr || (lr > rr && rr != 0));
+        return get_packed_range(b, lr, rr) && (lr < rr || (lr >= rr && rr != 0));
     }
     std::string map_idx(const Ref& b, const std::string& ix) {
         int64_t lr = 0, rr = 0;
-        if (!get_packed_range(b, lr, rr) || !(lr < rr || (lr > rr && rr != 0))) return ix;
+        if (!get_packed_range(b, lr, rr) || !(lr < rr || (lr >= rr && rr != 0))) return ix;
         if (lr < rr) return "(static_cast<int64_t>(" + std::to_string(rr) + ") - (" + ix + "))";
         return "((" + ix + ") - static_cast<int64_t>(" + std::to_string(rr) + "))";
     }
     int64_t map_part_lo(const Ref& b, int64_t l, int64_t r) {
         int64_t lr = 0, rr = 0;
-        if (!get_packed_range(b, lr, rr) || !(lr < rr || (lr > rr && rr != 0))) return std::min(l, r);
+        if (!get_packed_range(b, lr, rr) || !(lr < rr || (lr >= rr && rr != 0))) return std::min(l, r);
         if (lr < rr) return rr - std::max(l, r);
         return std::min(l, r) - rr;
     }
@@ -7714,6 +7718,35 @@ protected:
         std::string body;
         emit_mixed_record_assign("_r", type, value, cur_scope_, body, " ");
         return "[&]{ " + mixed_rec_defs_.at(unwrap_ts(type)).cpp_name + " _r{};\n" + body + " return _r; }()";
+    }
+
+    // The structure type of an expression that gives a whole record with text or handle members, or null.
+    Node* mixed_record_type(Node* n) {
+        if (!n) return nullptr;
+        switch (n->object_type()) {
+            case OT::RefObj: {
+                Ref r = resolve_ref(n);
+                return r.sig ? r.sig->mixed_record : nullptr;
+            }
+            case OT::BitSelect: {
+                Ref b = base_of(n);
+                if (b.arr && b.arr->axes.empty() && b.arr->fixed_axes.empty()) return b.arr->elem_mixed_rec;
+                MixedRecAccess member = resolve_mixed_rec_access(n);
+                return member.ok && !member.is_packed_slice ? member.nested_rec : nullptr;
+            }
+            case OT::HierPath: {
+                MixedRecAccess member = resolve_mixed_rec_access(n);
+                if (member.ok) return member.is_packed_slice ? nullptr : member.nested_rec;
+                ClsAccess field = resolve_cls_hier(n);
+                return field.ok && field.field_sig ? field.field_sig->mixed_record : nullptr;
+            }
+            case OT::FuncCall:
+            case OT::MethodFuncCall: {
+                Fn* fn = resolve_any_fn_call(n);
+                return fn && fn->ret ? fn->ret->mixed_record : nullptr;
+            }
+            default: return nullptr;
+        }
     }
 
     // The storage of a record variable, member or element. Empty for anything else.
@@ -13301,7 +13334,7 @@ protected:
                 if (get_packed_range(b, lr, rr) && lr < rr) {
                     lo = neg ? ("(static_cast<int64_t>(" + std::to_string(rr) + ") - (" + bx + "))")
                              : ("(static_cast<int64_t>(" + std::to_string(rr) + ") - ((" + bx + ") + " + std::to_string(sw.w - 1) + "))");
-                } else if (get_packed_range(b, lr, rr) && lr > rr && rr != 0) {
+                } else if (get_packed_range(b, lr, rr) && lr >= rr && rr != 0) {
                     std::string r0 = "static_cast<int64_t>(" + std::to_string(rr) + ")";
                     lo = neg ? ("((" + bx + " - " + std::to_string(sw.w - 1) + ") - " + r0 + ")") : ("((" + bx + ") - " + r0 + ")");
                 } else {
@@ -14569,6 +14602,23 @@ protected:
                         const bool neq = t == V::VpiNeqOp || t == V::VpiCaseNeqOp;
                         return "static_cast<uint64_t>((" + le + ") " + (neq ? "!=" : "==") + " (" + re + "))";
                     }
+                    Node* const record = mixed_record_type(op(0)) ? mixed_record_type(op(0)) : mixed_record_type(op(1));
+                    if (record) {
+                        const auto matches = [&](Node* e) {
+                            Node* const type = mixed_record_type(e);
+                            return type ? same_mixed_record(type, record)
+                                        : e->object_type() == OT::Operation &&
+                                              (e->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp ||
+                                               e->get_field_int("VpiOpType") == V::VpiConditionOp);
+                        };
+                        if (!matches(op(0)) || !matches(op(1))) {
+                            unsupported(n, "comparison of a structure with a different type");
+                            return "0ULL";
+                        }
+                        const bool neq = t == V::VpiNeqOp || t == V::VpiCaseNeqOp;
+                        return "static_cast<uint64_t>((" + mixed_record_value(record, op(0)) + ") " + (neq ? "!=" : "==") + " (" +
+                               mixed_record_value(record, op(1)) + "))";
+                    }
                 }
                 if (is_str_expr(op(0)) || is_str_expr(op(1))) {
                     const char* cmp = "==";
@@ -14894,7 +14944,7 @@ protected:
                 if (get_packed_range(b, lr, rr) && lr < rr) {
                     lo = neg ? ("(static_cast<int64_t>(" + std::to_string(rr) + ") - (" + bx + "))")
                              : ("(static_cast<int64_t>(" + std::to_string(rr) + ") - ((" + bx + ") + " + std::to_string(w.v() - 1) + "))");
-                } else if (get_packed_range(b, lr, rr) && lr > rr && rr != 0) {
+                } else if (get_packed_range(b, lr, rr) && lr >= rr && rr != 0) {
                     std::string r0 = "static_cast<int64_t>(" + std::to_string(rr) + ")";
                     lo = neg ? ("((" + bx + " - " + std::to_string(w.v() - 1) + ") - " + r0 + ")") : ("((" + bx + ") - " + r0 + ")");
                 } else {
@@ -28718,7 +28768,7 @@ protected:
         return true;
     }
 
-    const Node* scalar_node(int id) const {
+    Node* scalar_node(int id) const {
         const auto it = std::find_if(sigs_.begin(), sigs_.end(), [id](const auto& sig) { return sig->id == id; });
         return it == sigs_.end() ? nullptr : (*it)->node;
     }
@@ -28728,9 +28778,13 @@ protected:
         if (!n) return false;
         if (n == variable || depth > 64) return true;
         if (n->object_type() == OT::FuncCall || n->object_type() == OT::TaskCall) {
-            const auto fn = fn_by_node_.find(ref1(const_cast<Node*>(n), n->object_type() == OT::FuncCall ? "Function" : "Task"));
-            if (fn == fn_by_node_.end() || fn->second->rwset.reads.count(id) || fn->second->rwset.writes.count(id)) return true;
+            const auto fn = id < 0 ? fn_by_node_.end() : fn_by_node_.find(ref1(const_cast<Node*>(n), n->object_type() == OT::FuncCall ? "Function" : "Task"));
+            if (id >= 0 && (fn == fn_by_node_.end() || fn->second->rwset.reads.count(id) || fn->second->rwset.writes.count(id))) return true;
         }
+        // `a += b` shares the target with its value, so an operand may belong to the assignment instead.
+        if (n->object_type() == OT::Operation)
+            return std::ranges::any_of(lst(const_cast<Node*>(n), "Operands"),
+                                       [&](const Node* operand) { return mentions(operand, variable, id, depth + 1); });
         // Follow only what this node holds; a reference to a declaration or another scope is not part of it.
         const auto uses = [&](const Node* child) {
             return child == variable || (child && child->parent == n && mentions(child, variable, id, depth + 1));
@@ -28743,36 +28797,321 @@ protected:
         return false;
     }
 
+    // What a walk through a statement knows about one variable: the bits assigned so far on every path, and the
+    // values of the loop variables around it.
+    struct Assigned {
+        const Node* variable = nullptr;
+        int id = -1;                   // storage number, or -1 for a local that no other function can reach
+        int64_t low = 0;               // smallest index of a vector whose parts are followed
+        std::vector<bool> parts;       // empty when only an assignment of the whole variable counts
+        bool all = false;
+        std::unordered_map<const Node*, int64_t> loop_values;
+        int steps = 20000;             // limits the statements looked at, counting every round of a loop
+    };
+
+    Assigned follow_assignments(Node* variable, int id) {
+        Assigned known{variable, id};
+        int32_t left = 0, right = 0;
+        std::vector<std::pair<int32_t, int32_t>> ranges;
+        if (extract_range(variable, left, right, &ranges) && ranges.size() == 1) {
+            known.low = std::min(left, right);
+            const int64_t width = std::abs(static_cast<int64_t>(left) - right) + 1;
+            if (width == variable->get_field_int("VpiSize") && width <= 4096) known.parts.resize(static_cast<size_t>(width));
+        } else if (Node* ts = unwrap_ts(ref1(variable, "Typespec")); ts && ts->object_type() == OT::StructTypespec &&
+                                                                     ts->get_field_bool("VpiPacked")) {
+            if (const int64_t width = ts_width(ts); width > 0 && width <= 4096) known.parts.resize(static_cast<size_t>(width));
+        }
+        return known;
+    }
+
+    // The value of an expression made of constants and the loop variables with a known value.
+    std::optional<int64_t> loop_value(Node* n, const Assigned& known, unsigned depth = 0) {
+        if (!n || depth > 16) return std::nullopt;
+        if (n->object_type() == OT::Constant) {
+            const ConstVal value = parse_const(n);
+            if (!value.ok || value.fill || !std::ranges::all_of(value.b4, [](uint64_t word) { return word == 0; })) return std::nullopt;
+            return const_s64(value);
+        }
+        if (n->object_type() == OT::RefObj) {
+            const auto found = known.loop_values.find(ref1(n, "Actual_group"));
+            return found == known.loop_values.end() ? std::nullopt : std::optional(found->second);
+        }
+        if (n->object_type() != OT::Operation) return std::nullopt;
+        const auto operands = lst(n, "Operands");
+        if (operands.size() != 2) return std::nullopt;
+        const auto a = loop_value(operands[0], known, depth + 1), b = loop_value(operands[1], known, depth + 1);
+        constexpr int64_t limit = 1 << 30;
+        if (!a || !b || std::abs(*a) > limit || std::abs(*b) > limit) return std::nullopt;
+        switch (n->get_field_int("VpiOpType")) {
+            case V::VpiAddOp: return *a + *b;
+            case V::VpiSubOp: return *a - *b;
+            case V::VpiMultOp: return *a * *b;
+            case V::VpiLtOp: return *a < *b;
+            case V::VpiLeOp: return *a <= *b;
+            case V::VpiGtOp: return *a > *b;
+            case V::VpiGeOp: return *a >= *b;
+            case V::VpiNeqOp: return *a != *b;
+            default: return std::nullopt;
+        }
+    }
+
+    // Records the part of the variable that an assignment target covers for certain.
+    void cover(Node* lhs, Assigned& known) {
+        if (lhs->object_type() == OT::RefObj && ref1(lhs, "Actual_group") == known.variable) {
+            known.all = true;
+            return;
+        }
+        if (known.parts.empty()) return;
+        std::optional<int64_t> first, last;
+        const auto is_variable = [&](Node* n) { return n && ref1(n, "Actual_group") == known.variable; };
+        switch (lhs->object_type()) {
+            case OT::BitSelect:
+                if (is_variable(lhs)) first = last = loop_value(ref1(lhs, "VpiIndex"), known);
+                break;
+            case OT::PartSelect:
+                if (is_variable(lhs)) {
+                    first = loop_value(ref1(lhs, "Left_range"), known);
+                    last = loop_value(ref1(lhs, "Right_range"), known);
+                }
+                break;
+            case OT::IndexedPartSelect:
+                if (is_variable(lhs)) {
+                    first = loop_value(ref1(lhs, "Base_expr"), known);
+                    const auto width = loop_value(ref1(lhs, "Width_expr"), known);
+                    if (first && width && *width > 0)
+                        last = *first + (lhs->get_field_int("VpiIndexedPartSelectType") == V::VpiNegIndexed ? 1 - *width : *width - 1);
+                }
+                break;
+            case OT::HierPath: {
+                // A member of a packed structure; the first member holds the highest bits.
+                const auto names = lst(lhs, "Path_elems");
+                if (names.size() < 2 || !is_variable(names[0])) break;
+                Node* ts = unwrap_ts(ref1(const_cast<Node*>(known.variable), "Typespec"));
+                int64_t low = 0, width = ts_width(ts);
+                for (size_t i = 1; i < names.size(); ++i) {
+                    if (!ts || ts->object_type() != OT::StructTypespec || names[i]->object_type() != OT::RefObj) return;
+                    int64_t top = low + width;
+                    Node* found = nullptr;
+                    for (Node* member : lst(ts, "Members")) {
+                        width = ts_width(ref1(member, "Typespec"));
+                        top -= width;
+                        if (member->name() == names[i]->name()) {
+                            found = member;
+                            break;
+                        }
+                    }
+                    if (!found) return;
+                    low = top;
+                    ts = unwrap_ts(ref1(found, "Typespec"));
+                }
+                first = low;
+                last = low + width - 1;
+                break;
+            }
+            default: break;
+        }
+        if (!first || !last) return;
+        const int64_t from = std::max(std::min(*first, *last) - known.low, int64_t{0});
+        const int64_t to = std::min(std::max(*first, *last) - known.low, static_cast<int64_t>(known.parts.size()) - 1);
+        for (int64_t bit = from; bit <= to; ++bit) known.parts[static_cast<size_t>(bit)] = true;
+        known.all = std::ranges::all_of(known.parts, std::identity{});
+    }
+
+    // Whether a loop body may change its loop variable or leave the loop early.
+    bool keeps_loop_simple(const Node* n, const Node* variable, unsigned depth = 0) const {
+        if (!n) return true;
+        if (depth > 64) return false;
+        const auto changes = [&](Node* target) { return mentions(target, variable, -1); };
+        switch (n->object_type()) {
+            case OT::BreakStmt: case OT::ContinueStmt: case OT::Disable: case OT::DisableFork: return false;
+            case OT::TaskCall: case OT::FuncCall:
+                if (changes(const_cast<Node*>(n))) return false;
+                break;
+            case OT::Assignment:
+                if (changes(ref1(const_cast<Node*>(n), "Lhs"))) return false;
+                break;
+            case OT::Operation: {
+                const int64_t op = n->get_field_int("VpiOpType");
+                if (op == V::VpiPostIncOp || op == V::VpiPostDecOp || op == V::VpiPreIncOp || op == V::VpiPreDecOp || op == V::VpiAssignmentOp)
+                    if (changes(const_cast<Node*>(n))) return false;
+                break;
+            }
+            default: break;
+        }
+        const auto simple = [&](const Node* child) {
+            return !child || child->parent != n || keeps_loop_simple(child, variable, depth + 1);
+        };
+        for (const auto& value : n->flat_values()) {
+            if (auto* one = std::get_if<Node*>(&value)) {
+                if (!simple(*one)) return false;
+            } else if (auto* many = std::get_if<std::vector<Node*>>(&value); many && !std::ranges::all_of(*many, simple)) return false;
+        }
+        return true;
+    }
+
+    // Follows a loop with constant bounds one round at a time. False when its bounds aren't known; `known` may
+    // then be used no further.
+    bool follow_loop(Node* loop, Assigned& known, bool& reads, unsigned depth) {
+        const auto starts = lst(loop, "VpiForInitStmts"), steps = lst(loop, "VpiForIncStmts");
+        if (starts.size() != 1 || steps.size() != 1) return false;
+        Node* const start = starts[0];
+        if (start->object_type() != OT::Assignment) return false;
+        Node* const target = ref1(start, "Lhs");
+        Node* const variable = !target ? nullptr : target->object_type() == OT::RefObj ? ref1(target, "Actual_group") : target;
+        if (!variable || variable == known.variable) return false;
+        auto value = loop_value(ref1(start, "Rhs"), known);
+        if (!value || !keeps_loop_simple(ref1(loop, "VpiStmt"), variable)) return false;
+        Node* const step = steps[0];
+        for (;;) {
+            known.loop_values[variable] = *value;
+            const auto more = loop_value(ref1(loop, "VpiCondition"), known);
+            if (!more) return false;
+            if (!*more) break;
+            if (!assigns_before_reading(ref1(loop, "VpiStmt"), known, depth + 1)) {
+                reads = true;
+                break;
+            }
+            const int64_t op = step->get_field_int("VpiOpType");
+            if (step->object_type() == OT::Operation) {
+                const auto operands = lst(step, "Operands");
+                if (operands.size() != 1 || ref1(operands[0], "Actual_group") != variable) return false;
+                if (op == V::VpiPostIncOp || op == V::VpiPreIncOp) ++*value;
+                else if (op == V::VpiPostDecOp || op == V::VpiPreDecOp) --*value;
+                else return false;
+            } else if (step->object_type() == OT::Assignment && ref1(ref1(step, "Lhs"), "Actual_group") == variable) {
+                const auto amount = loop_value(ref1(step, "Rhs"), known);
+                if (!amount) return false;
+                if (op == 0 || op == V::VpiAssignmentOp) value = amount;
+                else if (op == V::VpiAddOp) *value += *amount;
+                else if (op == V::VpiSubOp) *value -= *amount;
+                else return false;
+            } else return false;
+            if (known.all) break;
+        }
+        known.loop_values.erase(variable);
+        return true;
+    }
+
     // True when every path through the statement assigns the whole variable before it reads it, so the value from
     // the previous run of the block is never seen. Statements not listed here count as reads.
-    bool assigns_before_reading(Node* s, const Node* variable, int id, bool& assigned, unsigned depth = 0) const {
-        if (!s || assigned) return true;
-        if (depth > 64) return false;
-        const auto uses = [&](const Node* n) { return mentions(n, variable, id); };
+    bool assigns_before_reading(Node* s, Assigned& known, unsigned depth = 0) {
+        if (!s || known.all) return true;
+        if (depth > 64 || --known.steps < 0) return false;
+        const auto uses = [&](const Node* n) { return mentions(n, known.variable, known.id); };
+        // Keeps only what both paths have assigned.
+        const auto both = [](Assigned& a, const Assigned& b) {
+            a.steps = std::min(a.steps, b.steps);
+            if (b.all) return;
+            if (a.all) a.parts = b.parts;
+            else for (size_t i = 0; i < a.parts.size(); ++i) a.parts[i] = a.parts[i] && b.parts[i];
+            a.all = false;
+        };
         switch (s->object_type()) {
             case OT::Begin:
             case OT::NamedBegin:
                 return std::ranges::all_of(lst(s, "Stmts"),
-                                           [&](Node* child) { return assigns_before_reading(child, variable, id, assigned, depth + 1); });
+                                           [&](Node* child) { return assigns_before_reading(child, known, depth + 1); });
             case OT::Assignment: {
                 Node* const lhs = ref1(s, "Lhs");
                 if (uses(ref1(s, "Rhs"))) return false;
                 if (!uses(lhs)) return true;
                 const int64_t op = s->get_field_int("VpiOpType");
-                return assigned = s->get_field_bool("VpiBlocking") && (op == 0 || op == V::VpiAssignmentOp) &&
-                                  lhs->object_type() == OT::RefObj && ref1(lhs, "Actual_group") == variable;
+                if (!s->get_field_bool("VpiBlocking") || (op != 0 && op != V::VpiAssignmentOp)) return false;
+                if (lhs->object_type() == OT::Operation && lhs->get_field_int("VpiOpType") == V::VpiConcatOp) {
+                    for (Node* part : lst(lhs, "Operands")) {
+                        if (reads_in_target(part, known)) return false;
+                        cover(part, known);
+                    }
+                    return true;
+                }
+                if (reads_in_target(lhs, known)) return false;
+                cover(lhs, known);
+                return true;
             }
             case OT::IfStmt:
             case OT::IfElse: {
                 if (uses(ref1(s, "VpiCondition"))) return false;
-                bool taken = false, skipped = false;
-                if (!assigns_before_reading(ref1(s, "VpiStmt"), variable, id, taken, depth + 1) ||
-                    !assigns_before_reading(ref1(s, "VpiElseStmt"), variable, id, skipped, depth + 1)) return false;
-                assigned = taken && skipped;
+                Assigned skipped = known;
+                if (!assigns_before_reading(ref1(s, "VpiStmt"), known, depth + 1) ||
+                    !assigns_before_reading(ref1(s, "VpiElseStmt"), skipped, depth + 1)) return false;
+                both(known, skipped);
                 return true;
             }
+            case OT::CaseStmt: {
+                if (uses(ref1(s, "VpiCondition"))) return false;
+                const Assigned before = known;
+                std::optional<Assigned> after;
+                bool has_default = false;
+                for (Node* item : lst(s, "Case_items")) {
+                    const auto labels = lst(item, "VpiExprs");
+                    has_default |= labels.empty();
+                    if (std::ranges::any_of(labels, uses)) return false;
+                    Assigned taken = before;
+                    if (!assigns_before_reading(ref1(item, "Stmt"), taken, depth + 1)) return false;
+                    if (after) both(*after, taken);
+                    else after = std::move(taken);
+                }
+                if (after && has_default) known = std::move(*after);
+                return true;
+            }
+            case OT::ForStmt: {
+                Assigned rounds = known;
+                bool reads = false;
+                if (follow_loop(s, rounds, reads, depth)) {
+                    if (reads) return false;
+                    known = std::move(rounds);
+                    return true;
+                }
+                known.steps = std::min(known.steps, rounds.steps);
+                for (Node* start : lst(s, "VpiForInitStmts"))
+                    if (!assigns_before_reading(start, known, depth + 1)) return false;
+                if (known.all) return true;
+                // The body may not run at all, so nothing it assigns counts after the loop.
+                Assigned inside = known;
+                return !uses(ref1(s, "VpiCondition")) && std::ranges::none_of(lst(s, "VpiForIncStmts"), uses) &&
+                       assigns_before_reading(ref1(s, "VpiStmt"), inside, depth + 1);
+            }
+            case OT::ReturnStmt:
+                if (uses(s)) return false;
+                known.all = true; // nothing after it runs
+                return true;
+            case OT::Disable:
+            case OT::DisableFork:
+                return false;
             default: return !uses(s);
         }
+    }
+
+    // Whether the target of an assignment reads the variable, as an index does.
+    bool reads_in_target(Node* target, const Assigned& known) const {
+        if (!target) return true;
+        switch (target->object_type()) {
+            case OT::RefObj: return false;
+            case OT::BitSelect: return mentions(ref1(target, "VpiIndex"), known.variable, known.id);
+            case OT::PartSelect: return false;
+            case OT::IndexedPartSelect: return mentions(ref1(target, "Base_expr"), known.variable, known.id);
+            case OT::HierPath:
+                return !std::ranges::all_of(lst(target, "Path_elems"), [](Node* n) { return n->object_type() == OT::RefObj; });
+            default: return mentions(target, known.variable, known.id);
+        }
+    }
+
+    // A local of a static subroutine keeps its value between calls (13.4.2). Storage for the whole run is slower
+    // and ties calls together, so only a local that may show an earlier value gets it.
+    std::unordered_map<const Node*, bool> keeps_value_;
+    bool keeps_value(Node* variable, Node* subroutine) {
+        if (!subroutine || subroutine->get_field_bool("VpiAutomatic") || variable->get_field_bool("VpiAutomatic")) return false;
+        const auto [entry, fresh] = keeps_value_.emplace(variable, false);
+        if (!fresh) return entry->second;
+        for (const Node* p = subroutine->parent; p; p = p->parent)
+            if (p->object_type() == OT::ClassDefn) return false;
+        if (!variable->parent || variable->parent->object_type() == OT::ForStmt || ref1(variable, "Expr")) return false;
+        // A formal may be listed as a variable too.
+        if (variable->parent == subroutine && std::ranges::any_of(lst(subroutine, "Io_decls"), [&](Node* formal) {
+                return ref1(formal, "Expr") == variable || formal->name() == variable->name();
+            })) return false;
+        Assigned known = follow_assignments(variable, -1);
+        return keeps_value_[variable] = !assigns_before_reading(ref1(subroutine, "Stmt"), known);
     }
 
     // Strongly connected groups of combinational items (iterative Tarjan). Only a group
@@ -28928,9 +29267,9 @@ protected:
                             if (std::any_of(block.begin(), block.end(), [&](const Item* earlier) {
                                     return earlier->gidx < rj.gidx && earlier->rw.writes.overlaps(rj.rw.reads, r);
                                 })) continue;
-                            if (const Node* variable = scalar_node(r); variable && rj.rw.writes.count(r)) {
-                                bool assigned = false;
-                                if (assigns_before_reading(rj.body, variable, r, assigned)) continue;
+                            if (Node* variable = scalar_node(r); variable && rj.rw.writes.count(r)) {
+                                Assigned known = follow_assignments(variable, r);
+                                if (assigns_before_reading(rj.body, known)) continue;
                             }
                         }
                     }
@@ -30653,10 +30992,12 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         // their driven values (IEEE 1800 leaves the order unspecified; Verilator constant-folds them).
         o += "    init_static();\n";
         for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
+        // Declaration initializers establish the history before time-zero processes (6.8).
+        if (startup_edges_ || use_coro_)
+            for (size_t k = 0; k < parts_.size(); ++k)
+                for (size_t i = 0; i < parts_[k].edge_code.size(); ++i)
+                    o += "    prev_e" + std::to_string(k) + "_" + std::to_string(i) + " = " + parts_[k].edge_code[i] + ";\n";
         if (startup_edges_) {
-            // Declaration initializers establish the history before time-zero processes.
-            for (size_t i = 0; i < parts_[0].edge_code.size(); ++i)
-                o += "    prev_e0_" + std::to_string(i) + " = " + parts_[0].edge_code[i] + ";\n";
             for (size_t i = 0; i < parts_[0].chg_code.size(); ++i)
                 o += "    prev_c0_" + std::to_string(i) + " = " + parts_[0].chg_code[i] + ";\n";
         }

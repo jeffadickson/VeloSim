@@ -276,11 +276,16 @@ def windows_load() -> float | None:
 
 
 class Load:
-    """What other programs do while a design is timed. Windows is asked before and after, when no model runs."""
+    """What other programs do while a design is timed. Windows is asked before, between the runs and after, when
+    no model runs."""
 
     def __init__(self):
-        self.found = {"before": round(os.getloadavg()[0], 2), "windows_before": windows_load()}
+        self.found = {"before": round(os.getloadavg()[0], 2), "windows_before": windows_load(), "windows_between": []}
         self.start = time.perf_counter(), processor_seconds(), own_seconds()
+
+    def between(self):
+        if self.found["windows_before"] is not None and (busy := windows_load()) is not None:
+            self.found["windows_between"].append(busy)
 
     def end(self) -> dict:
         wall, everyone, own = (now - then for now, then in
@@ -298,6 +303,9 @@ def disturbances(design: dict) -> list:
     for when in ("before", "after"):
         if (load.get(f"windows_{when}") or 0) > BUSY_WINDOWS:
             found.append(f"Windows was {load[f'windows_{when}']:.0f}% busy {when} the runs")
+    between = load.get("windows_between") or [0]
+    if max(between) > BUSY_WINDOWS:
+        found.append(f"Windows was up to {max(between):.0f}% busy between the runs")
     for who, name in (("VeloSim", "velosim"), ("Verilator", "verilator")):
         s = design["speed"][name]
         if s["fastest"] > UNSTEADY * s["slowest"]:
@@ -677,8 +685,11 @@ class Bench:
             return {name: round(100 * number / total, 1) for name, number in counter.most_common(most)}
         return {"samples": total, "functions": share(functions, 10), "lines": share(lines, 10)}
 
-    def time_models(self, design: Design, models: dict) -> dict:
-        """Median speed of each model. The two take turns, so a change in the machine's load hits both."""
+    def time_models(self, design: Design, models: dict, between=lambda: None) -> dict:
+        """Median speed of each model. They take turns, so a change in the machine's load hits all of them.
+
+        Between two turns, when no model runs, it calls `between`.
+        """
         target = self.options.seconds
         state = {}
         for name, exe in models.items():
@@ -697,7 +708,9 @@ class Bench:
                 cycles = int(cycles * min(max(1.1 * target / max(spent, 0.001), 1.5), 50))
             state[name] = {"run": run, "start": start, "cycles": cycles, "rates": [], "spent": [], "walls": [],
                            "ended": probe.cycles < cycles}
-        for _ in range(self.options.runs):
+        for turn in range(self.options.runs):
+            if turn:
+                between()
             for s in state.values():
                 r = s["run"](s["cycles"])
                 time_ = r.wall if self.options.threads > 1 else r.cpu
@@ -869,7 +882,7 @@ def one_design(bench: Bench, design: Design, built) -> dict:
         result["skipping"] = skipping((models["velosim"].parent / "Vt.h").read_text(errors="replace"))
         result["check"] = bench.check(design, models)
         load = Load()
-        result["speed"] = bench.time_models(design, models)
+        result["speed"] = bench.time_models(design, models, load.between)
         result["load"] = load.end()
         try:
             result["hot"] = bench.hot_spots(design, models["velosim"], result["speed"]["velosim"]["cycles"])
