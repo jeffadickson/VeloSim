@@ -28886,11 +28886,8 @@ protected:
         const auto simple = [&](const Node* child) {
             return !child || child->parent != n || keeps_loop_simple(child, variable, depth + 1);
         };
-        for (const auto& value : n->flat_values()) {
-            if (auto* one = std::get_if<Node*>(&value)) {
-                if (!simple(*one)) return false;
-            } else if (auto* many = std::get_if<std::vector<Node*>>(&value); many && !std::ranges::all_of(*many, simple)) return false;
-        }
+        for (const auto& slot : n->slots())
+            if (!std::ranges::all_of(slot.links(), simple)) return false;
         return true;
     }
 
