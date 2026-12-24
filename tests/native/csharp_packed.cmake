@@ -1873,6 +1873,14 @@ foreach(probe IN LISTS selected_probes)
     if(NOT model MATCHES "Recalculates only logic whose inputs changed")
       message(FATAL_ERROR "A name turned the skipping of unchanged logic off")
     endif()
+  elseif(probe STREQUAL "portrace")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "1 1, before 0 0
+2 2, before 1 1
+3 3, before 2 2
+4 4, before 3 3
+PORTS 4" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A port showed a value too early, or a stored string woke nothing ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "settleskip")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "SKIP_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Logic was not settled after a change ${rc} ${out} ${err}")

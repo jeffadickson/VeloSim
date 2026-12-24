@@ -72,6 +72,7 @@ set(registered_probes
   generalsched arraydelay finishstep firstevent dottedcalls functask arraylocals untimedmailbox recordhandle modportexport disablegenerate
   settleloop
   settleskip
+  portrace
   onlychanged
   sharedcopies
   latetarget
