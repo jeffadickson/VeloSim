@@ -776,6 +776,45 @@ class Contracts(unittest.TestCase):
             self.assertEqual(result(), "invalid")
 
 
+class VpiRequests(unittest.TestCase):
+    """velosim_vpi accepts a closed list of options and refuses the rest."""
+
+    @staticmethod
+    def request(*flags):
+        import velosim_vpi
+        return velosim_vpi.Request(dict(make_flags=[], v_flags=["-f input.vc"], verilator_flags2=list(flags),
+                                        v_flags2=[], v_other_filenames=[]))
+
+    def test_selection(self):
+        import velosim_vpi
+        self.assertTrue(velosim_vpi.wanted(dict(verilator_flags2=["--exe --vpi x.cpp"], v_flags2=[])))
+        self.assertFalse(velosim_vpi.wanted(dict(verilator_flags2=["--exe x.cpp"], v_flags2=["+define+vpi"])))
+
+    def test_options(self):
+        made = self.request("--exe --vpi --public-depth 1 -LDFLAGS '-ldl -rdynamic' +define+A=1 -Wno-WIDTH t/a.cpp t/a.cpp")
+        self.assertTrue(made.exe and not made.binary)
+        self.assertEqual(made.reader, ["--public-depth", "1"])
+        self.assertEqual(made.frontend, ["-D", "A=1"])
+        self.assertEqual((made.sources, made.link), (["t/a.cpp"], ["-ldl", "-rdynamic"]))
+
+    def test_refusals(self):
+        import velosim_vpi
+        for flags in ("--vpi --converge-limit 5", "--vpi -Wno-fatal", "--vpi --public-depth x", "--vpi -LDFLAGS -lm",
+                      "--vpi --CFLAGS -DX", "--vpi --prefix 1a", "--vpi --public-depth", "--vpi notes.txt"):
+            with self.subTest(flags), self.assertRaises(velosim_vpi.Refused):
+                self.request(flags)
+
+    def test_control_file(self):
+        import velosim_vpi
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.vlt"
+            path.write_text('`verilator_config // note\npublic_flat_rw -module "t" -var "a*" @(posedge t.clk)\npublic_module -module "sub"\n')
+            self.assertEqual(velosim_vpi.control_rules(path), ["rule\tflat_rw\tt\ta*", "rule\tmodule\tsub\t"])
+            path.write_text('`verilator_config\nlint_off -rule WIDTH\n')
+            with self.assertRaises(velosim_vpi.Refused):
+                velosim_vpi.control_rules(path)
+
+
 class Comparison(unittest.TestCase):
     """Probe campaign accounting with one driver and deliberately stale evidence."""
 
@@ -785,8 +824,8 @@ class Comparison(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             root = base / "test_regress"
-            files = ("driver.py", "input.vc", "velosim_backend.py", "velosim_driver.py",
-                     "upstream_host.cpp", "csharp/reader", "csharp/cli/Vfe.dll",
+            files = ("driver.py", "input.vc", "velosim_backend.py", "velosim_driver.py", "velosim_vpi.py",
+                     "csharp/runtime/velosim_vpi_objects.hpp", "upstream_host.cpp", "csharp/reader", "csharp/cli/Vfe.dll",
                      "csharp/cli/RailwayForge.dll", "csharp/cli/vfe-cs.dll",
                      "csharp/cli/vfe-cs.deps.json", "csharp/cli/vfe-cs.runtimeconfig.json",
                      "csharp/runtime/velosim_lv.hpp", "csharp/runtime/velosim_vpi_decls.h", "csharp/runtime/velosim_verilated.hpp")
