@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Numerics;
 using System.Text;
 
 namespace VeloSim.Uhdm;
@@ -9,19 +10,57 @@ namespace VeloSim.Uhdm;
 /// </summary>
 public static class CapnpPackedStream
 {
+    /// <summary>Size that every message may unpack to, however small it is packed.</summary>
     public const int DefaultMaxUnpackedBytes = 128 * 1024 * 1024;
 
-    public static byte[] Unpack(ReadOnlySpan<byte> packed, int maxUnpackedBytes = DefaultMaxUnpackedBytes)
+    // Two packed bytes can stand for 2 KB of zeros, so a small damaged file could ask for any amount of memory. A real
+    // graph unpacks to between 2 and 8 times its packed size.
+    private const int MaxExpansion = 32;
+
+    /// <summary>The limit used when the caller names none. It grows with the packed size, because large designs need it.</summary>
+    public static long MaxUnpackedBytesFor(long packedBytes) =>
+        Math.Clamp(packedBytes * MaxExpansion, DefaultMaxUnpackedBytes, Array.MaxLength & ~7L);
+
+    public static byte[] Unpack(ReadOnlySpan<byte> packed, long? maxUnpackedBytes = null)
     {
-        if (maxUnpackedBytes <= 0 || maxUnpackedBytes > 512 * 1024 * 1024)
+        long limit = maxUnpackedBytes ?? MaxUnpackedBytesFor(packed.Length);
+        if (limit <= 0 || limit > Array.MaxLength)
             throw new ArgumentOutOfRangeException(nameof(maxUnpackedBytes));
         if (packed.Length == 0)
             throw new InvalidDataException("Empty Cap'n Proto packed stream.");
 
-        var output = new MemoryStream((int)Math.Min((long)packed.Length * 2L, maxUnpackedBytes));
-        Span<byte> word = stackalloc byte[8];
-        int i = 0;
+        // Checks everything before any memory is taken.
+        var output = new byte[UnpackedLength(packed, limit)];
+        int i = 0, at = 0;
+        while (i < packed.Length)
+        {
+            byte tag = packed[i++];
+            if (tag == 0x00)
+            {
+                at += (packed[i++] + 1) * 8;
+            }
+            else if (tag == 0xFF)
+            {
+                packed.Slice(i, 8).CopyTo(output.AsSpan(at));
+                int extraBytes = packed[i + 8] * 8;
+                packed.Slice(i + 9, extraBytes).CopyTo(output.AsSpan(at + 8));
+                i += 9 + extraBytes;
+                at += 8 + extraBytes;
+            }
+            else
+            {
+                for (uint bits = tag; bits != 0; bits &= bits - 1)
+                    output[at + BitOperations.TrailingZeroCount(bits)] = packed[i++];
+                at += 8;
+            }
+        }
+        return output;
+    }
 
+    private static int UnpackedLength(ReadOnlySpan<byte> packed, long limit)
+    {
+        long length = 0;
+        int i = 0;
         while (i < packed.Length)
         {
             byte tag = packed[i++];
@@ -29,53 +68,30 @@ public static class CapnpPackedStream
             {
                 if (i >= packed.Length)
                     throw new InvalidDataException("Truncated Cap'n Proto zero-word run count.");
-                int zeroWords = packed[i++] + 1;
-                long addBytes = (long)zeroWords * 8;
-                if (output.Length + addBytes > maxUnpackedBytes)
-                    throw new InvalidDataException("Cap'n Proto unpacked stream exceeds size limit.");
-                word.Clear();
-                for (int w = 0; w < zeroWords; w++)
-                    output.Write(word);
+                length += (packed[i++] + 1) * 8;
             }
             else if (tag == 0xFF)
             {
                 if (i + 8 >= packed.Length)
                     throw new InvalidDataException("Truncated Cap'n Proto verbatim word or count.");
-                if (output.Length + 8 > maxUnpackedBytes)
-                    throw new InvalidDataException("Cap'n Proto unpacked stream exceeds size limit.");
-                output.Write(packed.Slice(i, 8));
-                i += 8;
-                int extraWords = packed[i++];
-                long extraBytes = (long)extraWords * 8;
-                if (i + extraBytes > packed.Length)
+                int extraBytes = packed[i + 8] * 8;
+                if (i + 9L + extraBytes > packed.Length)
                     throw new InvalidDataException("Truncated Cap'n Proto verbatim run payload.");
-                if (output.Length + extraBytes > maxUnpackedBytes)
-                    throw new InvalidDataException("Cap'n Proto unpacked stream exceeds size limit.");
-                output.Write(packed.Slice(i, (int)extraBytes));
-                i += (int)extraBytes;
+                i += 9 + extraBytes;
+                length += 8 + extraBytes;
             }
             else
             {
-                if (output.Length + 8 > maxUnpackedBytes)
-                    throw new InvalidDataException("Cap'n Proto unpacked stream exceeds size limit.");
-                for (int b = 0; b < 8; b++)
-                {
-                    if ((tag & (1 << b)) != 0)
-                    {
-                        if (i >= packed.Length)
-                            throw new InvalidDataException("Truncated Cap'n Proto packed word.");
-                        word[b] = packed[i++];
-                    }
-                    else
-                    {
-                        word[b] = 0;
-                    }
-                }
-                output.Write(word);
+                int count = BitOperations.PopCount(tag);
+                if (count > packed.Length - i)
+                    throw new InvalidDataException("Truncated Cap'n Proto packed word.");
+                i += count;
+                length += 8;
             }
+            if (length > limit)
+                throw new InvalidDataException("Cap'n Proto unpacked stream exceeds size limit.");
         }
-
-        return output.ToArray();
+        return (int)length;
     }
 
     public static byte[] Pack(ReadOnlySpan<byte> unpacked)
@@ -144,7 +160,7 @@ public static class CapnpPackedStream
         return tag;
     }
 
-    private static int PopCount(byte value) => System.Numerics.BitOperations.PopCount(value);
+    private static int PopCount(byte value) => BitOperations.PopCount(value);
 }
 
 /// <summary>
@@ -171,17 +187,18 @@ public sealed class CapnpMessageReader
         this.nestingLimit = nestingLimit;
     }
 
-    public static CapnpMessageReader FromPacked(ReadOnlySpan<byte> packed, int maxUnpackedBytes = CapnpPackedStream.DefaultMaxUnpackedBytes,
-        long traversalLimitWords = DefaultTraversalLimitWords, int nestingLimit = DefaultNestingLimit)
+    public static CapnpMessageReader FromPacked(ReadOnlySpan<byte> packed, long? maxUnpackedBytes = null,
+        long? traversalLimitWords = null, int nestingLimit = DefaultNestingLimit)
     {
         byte[] unpacked = CapnpPackedStream.Unpack(packed, maxUnpackedBytes);
         return FromUnpacked(unpacked, traversalLimitWords, nestingLimit);
     }
 
-    public static CapnpMessageReader FromUnpacked(byte[] unpacked, long traversalLimitWords = DefaultTraversalLimitWords, int nestingLimit = DefaultNestingLimit)
+    public static CapnpMessageReader FromUnpacked(byte[] unpacked, long? traversalLimitWords = null, int nestingLimit = DefaultNestingLimit)
     {
         ArgumentNullException.ThrowIfNull(unpacked);
-        if (traversalLimitWords <= 0) throw new ArgumentOutOfRangeException(nameof(traversalLimitWords));
+        long budget = traversalLimitWords ?? Math.Max(DefaultTraversalLimitWords, unpacked.LongLength / 8 * 2);
+        if (budget <= 0) throw new ArgumentOutOfRangeException(nameof(traversalLimitWords));
         if (nestingLimit is <= 0 or > 1024) throw new ArgumentOutOfRangeException(nameof(nestingLimit));
         if (unpacked.Length < 8 || (unpacked.Length & 7) != 0)
             throw new InvalidDataException("Cap'n Proto message must be at least 8 bytes and word-aligned.");
@@ -213,7 +230,7 @@ public sealed class CapnpMessageReader
         if (segmentCount == 0 || wordLengths[0] < 1)
             throw new InvalidDataException("Cap'n Proto root segment is empty.");
 
-        return new CapnpMessageReader(unpacked, offsets, wordLengths, traversalLimitWords, nestingLimit);
+        return new CapnpMessageReader(unpacked, offsets, wordLengths, budget, nestingLimit);
     }
 
     public CapnpStruct GetRootStruct()

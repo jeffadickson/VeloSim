@@ -199,6 +199,24 @@
           always_ff @(posedge clk) begin n <= n + 1; end
         endmodule
         
+        // Conditions that are constant. Each instance counts its own branches.
+ 000012 module settled(input logic clk);
++000012  point: type=toggle comment=clk:0->1 hier=top.t.*
++000012  point: type=toggle comment=clk:1->0 hier=top.t.*
+          int n;
+ 000012   always_ff @(posedge clk) begin
++000012  point: type=line comment=block hier=top.t.*
+~000012     n <= n + (1'b1 ? 1 : 2);
++000012  point: type=line comment=block hier=top.t.*
+-000000  point: type=expr comment=(1'h1==0) => 0 hier=top.t.*
++000012  point: type=expr comment=(1'h1==1) => 1 hier=top.t.*
+~000012     if (0) n <= 0;
+-000000  point: type=branch comment=if hier=top.t.*
++000012  point: type=branch comment=else hier=top.t.*
+            else ;
+          end
+        endmodule
+        
         // The drive strength of a tristate net repeats the condition, which counts once.
  000010 module pad(input logic oe, d, inout wire w);
 +000002  point: type=toggle comment=oe:0->1 hier=top.t.p
@@ -228,6 +246,7 @@
           unit #(.LIMIT(3)) a (.*);
           unit b (.clk, .rst, .go(1'b0));
           excluded x (.*);
+          settled c (.*), d (.clk(go));
  000002   wire w;
 +000002  point: type=toggle comment=w:0->1 hier=top.t
 +000002  point: type=toggle comment=w:1->0 hier=top.t
