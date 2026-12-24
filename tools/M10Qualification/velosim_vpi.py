@@ -184,7 +184,7 @@ def compile(test, p):  # pylint: disable=redefined-builtin
     out.mkdir()  # Refuse stale artifacts, including after a failed compile.
     graph, comments = out / "source.uhdm", out / "source.meta"
     elaborate = [dotnet, managed(os.environ["VELOSIM_CSHARP_CLI"]), "--no-skip-identical",
-                 "--uhdm", managed(graph), "--metacomments", managed(comments),
+                 "--uhdm", managed(graph), "--metacomments", managed(comments), "--unrounded-time-literals",
                  "-I", managed("t"), "-y", managed("t"), "+libext+.v"]
     # Both halves of the design see VERILATOR, as in every driver that compiles C++ of its own (QUAL-459).
     elaborate += ["-D", "VERILATOR", "-D", "verilator", *request.frontend, os.fspath(p["top_filename"])]

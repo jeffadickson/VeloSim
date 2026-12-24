@@ -379,10 +379,16 @@
         else if (s->vkind == 1) type = vpi_new_type(s->is_shortreal ? "ShortReal" : "Real", s->w, true, false, {}, o);
         else type = vpi_vector_type(ts, s->w, s->sgn, n->object_type() == OT::BitVar, o);
         if (driven.contains(s->id)) flags |= 16u;
-        if (vpi_forceable_.contains(s) && access.force) {
+        // A writable signal that the design forces itself can be forced from outside too.
+        if ((vpi_forceable_.contains(s) && access.force) || (s->forced && access.write)) {
             flags |= 8u;
             const std::string id = std::to_string(s->id);
             tail = "v.force_on = reinterpret_cast<char*>(&fz" + id + "); v.force_value = reinterpret_cast<char*>(&fv" + id + ");";
+            std::string unlink;
+            if (force_links_.contains(s->id) || force_exprs_.contains(s->id)) unlink += " _force_from" + id + " = -1;";
+            if (const auto slices = force_slice_ids_by_sig_.find(s->id); slices != force_slice_ids_by_sig_.end())
+                for (int e : slices->second) unlink += " _sfact_" + std::to_string(e) + " = false;";
+            if (!unlink.empty()) tail += " v.force_unlink = [this] {" + unlink + " };";
         }
         add(type, {}, "&" + s->cpp, tail);
         return s->cpp;

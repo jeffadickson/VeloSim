@@ -632,6 +632,11 @@ struct FmtArg {
         arg.w = static_cast<uint32_t>((N == 1 ? 1 : N - 1) * 8);
         return arg;
     }
+    // Every string literal of a display task may hold format specifications (21.2.1).
+    bool is_format = false;
+    FmtArg as_format(const char* path = nullptr, const char* lib = nullptr) && {
+        is_format = true; scope = path; lib_scope = lib; return std::move(*this);
+    }
     static FmtArg raw_str(std::string x) { FmtArg a; a.k = R; a.r = std::move(x); return a; }
     static FmtArg u64(uint64_t v, uint32_t w, bool sg) { FmtArg a; a.k = U; a.u = v; a.w = w; a.sg = sg; return a; }
     static FmtArg wide(const uint64_t* p, uint32_t w, bool sg) { FmtArg a; a.k = W; a.p = p; a.w = w; a.sg = sg; return a; }
@@ -644,10 +649,10 @@ struct FmtArg {
         FmtArg a; a.k = W; a.w = w; a.sg = sg; a.own.assign(p, p + (w + 63) / 64); a.p = a.own.data(); return a;
     }
     FmtArg() = default;
-    FmtArg(const FmtArg& o) : k(o.k), s(o.s), r(o.r), u(o.u), p(o.p), w(o.w), sg(o.sg), quote_pattern(o.quote_pattern), scope(o.scope), enum_name(o.enum_name), real_value(o.real_value), runtime_packed(o.runtime_packed), own(o.own) { if (!own.empty()) p = own.data(); }
-    FmtArg(FmtArg&& o) noexcept : k(o.k), s(o.s), r(std::move(o.r)), u(o.u), p(o.p), w(o.w), sg(o.sg), quote_pattern(o.quote_pattern), scope(o.scope), enum_name(o.enum_name), real_value(o.real_value), runtime_packed(o.runtime_packed), own(std::move(o.own)) { if (!own.empty()) p = own.data(); }
-    FmtArg& operator=(const FmtArg& o) { if (this != &o) { k = o.k; s = o.s; r = o.r; u = o.u; w = o.w; sg = o.sg; quote_pattern = o.quote_pattern; scope = o.scope; enum_name = o.enum_name; real_value = o.real_value; runtime_packed = o.runtime_packed; own = o.own; p = own.empty() ? o.p : own.data(); } return *this; }
-    FmtArg& operator=(FmtArg&& o) noexcept { k = o.k; s = o.s; r = std::move(o.r); u = o.u; w = o.w; sg = o.sg; quote_pattern = o.quote_pattern; scope = o.scope; enum_name = o.enum_name; real_value = o.real_value; runtime_packed = o.runtime_packed; own = std::move(o.own); p = own.empty() ? o.p : own.data(); return *this; }
+    FmtArg(const FmtArg& o) : k(o.k), s(o.s), r(o.r), u(o.u), p(o.p), w(o.w), sg(o.sg), quote_pattern(o.quote_pattern), is_format(o.is_format), scope(o.scope), lib_scope(o.lib_scope), enum_name(o.enum_name), real_value(o.real_value), runtime_packed(o.runtime_packed), own(o.own) { if (!own.empty()) p = own.data(); }
+    FmtArg(FmtArg&& o) noexcept : k(o.k), s(o.s), r(std::move(o.r)), u(o.u), p(o.p), w(o.w), sg(o.sg), quote_pattern(o.quote_pattern), is_format(o.is_format), scope(o.scope), lib_scope(o.lib_scope), enum_name(o.enum_name), real_value(o.real_value), runtime_packed(o.runtime_packed), own(std::move(o.own)) { if (!own.empty()) p = own.data(); }
+    FmtArg& operator=(const FmtArg& o) { if (this != &o) { k = o.k; s = o.s; r = o.r; u = o.u; w = o.w; sg = o.sg; quote_pattern = o.quote_pattern; is_format = o.is_format; scope = o.scope; lib_scope = o.lib_scope; enum_name = o.enum_name; real_value = o.real_value; runtime_packed = o.runtime_packed; own = o.own; p = own.empty() ? o.p : own.data(); } return *this; }
+    FmtArg& operator=(FmtArg&& o) noexcept { k = o.k; s = o.s; r = std::move(o.r); u = o.u; w = o.w; sg = o.sg; quote_pattern = o.quote_pattern; is_format = o.is_format; scope = o.scope; lib_scope = o.lib_scope; enum_name = o.enum_name; real_value = o.real_value; runtime_packed = o.runtime_packed; own = std::move(o.own); p = own.empty() ? o.p : own.data(); return *this; }
 };
 // Keep the logic type dependent so two-state users need no Lv header.
 // Copy unknown planes only when needed. Known data keeps the ordinary path.
@@ -740,11 +745,12 @@ inline std::string fmt_real(double dv, char sp, int width, int prec) {
 }
 // %t with a real argument, which keeps its fraction when $timeformat shows one. `scale` is the number of ticks per unit.
 inline std::string fmt_real_time(double units, uint64_t scale, bool minw, int width) {
-    const double ticks = units * static_cast<double>(scale);
-    if (!std::isfinite(ticks)) return fmt_real(ticks, 'f', width, 0);
+    if (!std::isfinite(units)) return fmt_real(units, 'f', width, 0);
     const auto& T = sv_timefmt();
     const int exponent = T.tick_exp - T.units;
-    const double shown = !T.set ? std::round(ticks) : exponent < 0 ? ticks / std::pow(10.0, -exponent) : ticks * std::pow(10.0, exponent);
+    // Powers of ten are combined first, so that the value is rounded only once.
+    const double ticks = static_cast<double>(scale);
+    const double shown = !T.set ? std::round(units * ticks) : exponent < 0 ? units * ticks / std::pow(10.0, -exponent) : units * (ticks * std::pow(10.0, exponent));
     char buf[512];
     std::snprintf(buf, sizeof buf, "%.*f", T.set ? std::clamp(T.prec, 0, 100) : 0, shown);
     if (T.set) return sv_time_field(buf, minw ? 0 : (width > 0 ? width : -1));
@@ -957,9 +963,8 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
         // conversions request minimal digits.
         else out += fmt_digits(a, radix, false, 0);
     };
-    if (!args.empty() && args[0].k == FmtArg::S) {
-        const std::string f = fmt_unescape(args[0].s);
-        i = 1;
+    auto format = [&](const FmtArg& text) {
+        const std::string f = fmt_unescape(text.s);
         for (size_t c = 0; c < f.size(); ++c) {
             if (f[c] != '%') { out += f[c]; continue; }
             ++c; if (c >= f.size()) break;
@@ -973,8 +978,8 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
             if (c < f.size() && f[c] == '.') { ++c; prec = 0; while (c < f.size() && f[c] >= '0' && f[c] <= '9') { prec = prec * 10 + (f[c] - '0'); ++c; } }
             if (c >= f.size()) break;
             char sp = static_cast<char>(std::tolower(static_cast<unsigned char>(f[c])));
-            if (sp == 'm') { if (args[0].scope) out += args[0].scope; else out += sv_modname(); continue; }
-            if (sp == 'l' || sp == 'L') { if (args[0].lib_scope) out += args[0].lib_scope; else out += "work." + sv_modname().substr(sv_modname().find('.') + 1); continue; }
+            if (sp == 'm') { if (text.scope) out += text.scope; else out += sv_modname(); continue; }
+            if (sp == 'l' || sp == 'L') { if (text.lib_scope) out += text.lib_scope; else out += "work." + sv_modname().substr(sv_modname().find('.') + 1); continue; }
             if (i >= args.size()) { continue; }
             const FmtArg& a = args[i++];
             check_logic_spec(a, sp);
@@ -1053,9 +1058,13 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
                 default: out += "%"; out += f[c]; break;
             }
         }
-    }
+    };
     // Adjacent arguments supply their own padding. No extra separator.
-    for (; i < args.size(); ++i) bare(args[i]);
+    while (i < args.size()) {
+        const FmtArg& a = args[i++];
+        if (a.is_format || (i == 1 && a.k == FmtArg::S)) format(a);
+        else bare(a);
+    }
     if (nl) out += '\n';
     return out;
 }

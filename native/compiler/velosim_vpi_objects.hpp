@@ -82,6 +82,8 @@ struct Var {
     int dir = 0;
     char* force_on = nullptr;    // one enable bit per value bit
     char* force_value = nullptr; // same layout as force_on
+    // Stops a force statement of the design from following its right-hand side once VPI forces or releases the signal.
+    std::function<void()> force_unlink;
 };
 struct Scope {
     enum class Is : uint8_t { Module, Generate, Package };
@@ -657,6 +659,10 @@ public:
         w.assign(static_cast<size_t>(std::max<int64_t>(1, (width + 63) / 64)), 0);
         // Verilator reports a bad forced value under the name of the variable that holds it.
         const std::string full = o.full_name() + (forcing && product_ == "Verilator" ? "__VforceVal" : "");
+        if (v.format == vpiSuppressVal) {
+            raise(vpiError, "vpi_put_value: Unsupported format (%s) as requested for '%s'", format_name(v.format), full.c_str());
+            return false;
+        }
         const bool text = v.format == vpiBinStrVal || v.format == vpiOctStrVal || v.format == vpiHexStrVal ||
                           v.format == vpiDecStrVal || v.format == vpiStringVal;
         if ((text && !v.value.str) || (v.format == vpiVectorVal && !v.value.vector)) {
@@ -742,12 +748,13 @@ public:
                 if (!v->value.str) { raise(vpiWarning, "vpi_put_value: Ignoring null value for '%s' with vpiInertialDelay", full.c_str()); return nullptr; }
                 p.text = v->value.str;
             } else if (v->format == vpiSuppressVal || !decode(*o, *v, p.words)) {
-                raise(vpiWarning, "vpi_put_value: Unsupported value as requested for '%s' with vpiInertialDelay", full.c_str());
+                raise(vpiWarning, "vpi_put_value: Unsupported p_vpi_value as requested for '%s' with vpiInertialDelay", full.c_str());
                 return nullptr;
             }
             pending_.push_back(std::move(p));
             return handle;
         }
+        if ((forcing || releasing) && o->var->force_unlink) o->var->force_unlink();
         if (releasing) {
             if (o->var->force_on) {
                 write_words(o->var->force_on, o->bit, o->bits(), {});
@@ -758,7 +765,6 @@ public:
             get(*o, v);
             return handle;
         }
-        if (v->format == vpiSuppressVal) return handle;
         if (v->format == vpiRealVal) {
             uint64_t raw = 0;
             if (o->type->kind == Kind::Real) std::memcpy(&raw, &v->value.real, sizeof raw);

@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "cpp_codegen.hpp"
+#include "stats_report.hpp"
 #include "vfe/diagnostics/diagnostics.hpp"
 #include "vfe/numeric/time.hpp"
 #include "vfe/parsing/lexer_facts.hpp"
@@ -113,6 +114,7 @@ void usage() {
                  "  --version | -V\n"
                  "  --4state | --four-state    IEEE 1800 four-state (0/1/X/Z) model (slower; two-state is the default)\n"
                  "  --single-unit  --std <ver> | --language <ver>  --threads <N>  --print-stats\n"
+                 "  --stats                   Write <class>__stats.txt beside the model (Verilator-compatible output)\n"
                  "  --print-lowering          Emit syntax and UHDM counts on stderr for qualification\n"
                  "  -CFLAGS <s> -LDFLAGS <s> -O0..-O3 -j <N>   (build step)\n"
                  "  --timing supports literal two-state startup delays or periodic bit toggles; --no-timing rejects delays.\n"
@@ -404,7 +406,7 @@ int main(int argc, char** argv) {
     std::unordered_map<std::string, int64_t> params;
     std::string top, out_dir, out_opt, class_name, cflags, ldflags, mdir;
     bool profile_lowering = false;
-    bool single_unit = false, stb = false, four_state = false, stats = false, cc = false, exe = false, build = false, vpi = false, trace = false, vcompat_flag = false;
+    bool single_unit = false, stb = false, four_state = false, stats = false, stats_file = false, cc = false, exe = false, build = false, vpi = false, trace = false, vcompat_flag = false;
     bool allow_delays = true;
     bool inline_processes = true;
     bool generated_main = false;
@@ -468,6 +470,7 @@ int main(int argc, char** argv) {
         else if (a == "--single-unit") single_unit = true;
         else if (a == "--no-skip-identical" || a == "--skip-identical") {}
         else if (a == "--print-stats") stats = true;
+        else if (a == "--stats") stats_file = true;
         else if (a == "--print-lowering") profile_lowering = true;
         else if (a == "--threads") set_threads(need(i, "--threads"));
         else if (a.rfind("--threads=", 0) == 0) set_threads(val_of("--threads="));
@@ -522,7 +525,7 @@ int main(int argc, char** argv) {
         else if (a == "--timing" || a == "--no-timing") allow_delays = a == "--timing";
         else if (a == "--assert" || a == "--no-assert") assertions = a == "--assert";
         else if (a == "--autoflush") autoflush = true;
-        else if (a == "--coverage" || a == "--stats" ||
+        else if (a == "--coverage" ||
                  a == "--no-std" || a == "--lint-only" || a == "--no-skip") {}
         else if (a.size() > 1 && a[0] == '-' && (a[1] == 'W' || a.rfind("--W", 0) == 0)) {}
         else if (a.size() > 1 && a[0] == '-') { std::cerr << "velosim_cc: ignoring unsupported option " << a << "\n"; }
@@ -686,6 +689,7 @@ int main(int argc, char** argv) {
             include_dir = dir.string();
             const std::string cls = r.class_name;
             write_text(dir / (cls + ".h"), r.header_source);
+            if (stats_file) write_text(dir / (cls + "__stats.txt"), velosim::compiler::stats_report(r));
             write_text(dir / (cls + ".hpp"), "#pragma once\n#include \"" + cls + ".h\"\n");
             write_text(dir / "velosim_verilated.hpp", std::string(reinterpret_cast<const char*>(kRuntimeHpp), sizeof(kRuntimeHpp) - 1));
             if (four_state) write_text(dir / "velosim_lv.hpp", std::string(reinterpret_cast<const char*>(kLvHpp), sizeof(kLvHpp) - 1));
