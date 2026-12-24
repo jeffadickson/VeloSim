@@ -248,15 +248,19 @@ void held_up_lane() {
 
 // ---- Measurements ----
 
+// The median time of one round, from many small batches. Stops after half a second, for machines that are busy.
 template <class Body>
-double best_ns(unsigned rounds, Body body) {
-    double best = 1e30;
-    for (int repeat = 0; repeat < 15; ++repeat) {
+double median_ns(unsigned rounds, Body body) {
+    const unsigned batch = std::max(1u, rounds / 1000);
+    const auto end = Clock::now() + std::chrono::milliseconds(500);
+    std::vector<double> times;
+    do {
         const auto start = Clock::now();
-        for (unsigned i = 0; i < rounds; ++i) body();
-        best = std::min(best, std::chrono::duration<double, std::nano>(Clock::now() - start).count() / rounds);
-    }
-    return best;
+        for (unsigned i = 0; i < batch; ++i) body();
+        times.push_back(std::chrono::duration<double, std::nano>(Clock::now() - start).count() / batch);
+    } while (times.size() < 10000 && Clock::now() < end);
+    std::nth_element(times.begin(), times.begin() + times.size() / 2, times.end());
+    return times[times.size() / 2];
 }
 
 // Integer work on private data, about `n` * 4 instructions.
@@ -288,7 +292,7 @@ void bench() {
         else std::printf("  %u threads: not measured, the machine has too few processors\n", lanes);
     for (const unsigned lanes : sizes) {
         WorkerPool pool(lanes);
-        std::printf("  %u threads: %.0f ns\n", lanes, best_ns(20000, [&] { pool.run(lanes, [](void*, unsigned, std::uint64_t) {}, nullptr); }));
+        std::printf("  %u threads: %.0f ns\n", lanes, median_ns(20000, [&] { pool.run(lanes, [](void*, unsigned, std::uint64_t) {}, nullptr); }));
     }
     if (cpus >= 2) {
         // Two lanes that take turns: each step waits for the last one of the other lane.
@@ -298,7 +302,7 @@ void bench() {
             std::uint64_t base = 0;
         } turns;
         constexpr unsigned steps = 1000;
-        const double both = best_ns(200, [&] {
+        const double both = median_ns(200, [&] {
             turns.pool.run(2, [](void* c, unsigned lane, std::uint64_t) {
                 auto& t = *static_cast<Turns*>(c);
                 const std::uint64_t base = t.base;
@@ -319,11 +323,11 @@ void bench() {
         Bench data;
         const unsigned rounds = std::max(20u, 4000000u / total);
         data.per_lane = total / 4;
-        const double serial = best_ns(rounds, [&] { data.cells[0].value = spin_work(data.cells[0].value, data.per_lane); });
+        const double serial = median_ns(rounds, [&] { data.cells[0].value = spin_work(data.cells[0].value, data.per_lane); });
         for (const unsigned lanes : sizes) {
             WorkerPool pool(lanes);
             data.per_lane = total / 4 / lanes;
-            const double shared = best_ns(rounds, [&] {
+            const double shared = median_ns(rounds, [&] {
                 pool.run(lanes, [](void* c, unsigned lane, std::uint64_t) {
                     auto& b = *static_cast<Bench*>(c);
                     b.cells[lane].value = spin_work(b.cells[lane].value, b.per_lane);
