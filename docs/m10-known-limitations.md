@@ -1693,8 +1693,9 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - Assertions are still evaluated in the time step in which `$finish` is called.
 
 ### Covergroups (C# path)
-A covergroup of a module, interface, program or package counts its bins (IEEE 1800-2023 clause 19). `get_inst_coverage()`, `get_coverage()`, `start()`, `stop()`, `sample()` with arguments, clocking events, `iff`, crosses, automatic, array, `with`, `ignore_bins`, `default` and transition bins work.
-- Not counted yet: covergroups in classes and generate blocks, `extends`, sampling by the start or end of a block, bins that a cross defines itself, transitions with repetitions, bins given by an expression, tolerance ranges and wildcard arrays. The front end warns with `VFE_COVERGROUP_NOT_COUNTED` or `VFE_COVERPOINT_NOT_COUNTED` and the reason, and the coverage reads 0.
+A covergroup of a module, interface, program, package or class counts its bins (IEEE 1800-2023 clause 19). `get_inst_coverage()`, `get_coverage()`, `start()`, `stop()`, `sample()` with arguments, clocking events, `iff`, crosses, automatic, array, `with`, `ignore_bins`, `default` and transition bins work.
+- An object with a covergroup is kept until the simulation ends, because `get_coverage()` adds up every instance.
+- Not counted yet: covergroups in generate blocks, `extends`, sampling by the start or end of a block, bins that a cross defines itself, transitions with repetitions, bins given by an expression, tolerance ranges and wildcard arrays. The front end warns with `VFE_COVERGROUP_NOT_COUNTED` or `VFE_COVERPOINT_NOT_COUNTED` and the reason, and the coverage reads 0.
 - `$get_coverage()` and the coverage file do not contain covergroups.
 
 ### Procedural checks, `force` and `assign`
