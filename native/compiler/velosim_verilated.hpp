@@ -483,6 +483,17 @@ template <class T, class M> T host_unforced(const T& shown, const M& forced, con
         return r;
     } else return static_cast<T>((static_cast<uint64_t>(shown) & ~static_cast<uint64_t>(forced)) | (static_cast<uint64_t>(base) & static_cast<uint64_t>(forced)));
 }
+// The host drove a new value into an input that the design forces: remember it and keep showing the forced one.
+template <class T, class M> void host_drive(T& shown, const M& forced, const M& value, T& base) {
+    if constexpr (requires { shown.w; }) {
+        for (size_t i = 0; i < std::size(shown.w); ++i) host_drive(shown.w[i], forced.w[i], value.w[i], base.w[i]);
+    } else {
+        const uint64_t x = shown, m = forced, v = value;
+        if (!((x ^ v) & m)) return;
+        base = static_cast<T>(x);
+        shown = static_cast<T>((x & ~m) | (v & m));
+    }
+}
 // Applies force controls that the host wrote. `on` holds the enables applied last time. Returns 1 if the visible value
 // or the set of forced bits changed, plus 2 if bits were released.
 template <class T, class M> unsigned host_force(T& shown, M& forced, M& value, T& base, const T& enable, const T& wanted, T& on) {

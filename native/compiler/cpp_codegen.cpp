@@ -14152,6 +14152,17 @@ protected:
         emit_array_store(lv, val, nba, comb, o, in);
     }
 
+    // A forced top-level input keeps the value that the host drives beside the forced one.
+    bool input_force(const Sig* s) const { return s->top_port && s->dir == 1 && !s->vkind && !s->mixed_record && !s->local && !host_forced(s); }
+    static std::string input_base(const Sig* s) { return "_ib" + std::to_string(s->id); }
+    static std::string input_unforced(const Sig* s, const std::string& owner) {
+        return "vsim_rt::host_unforced(" + owner + s->cpp + ", " + owner + "fz" + std::to_string(s->id) + ", " + owner + input_base(s) + ")";
+    }
+    static std::string input_forced(const Sig* s, const std::string& owner) {
+        const std::string id = std::to_string(s->id);
+        return "vsim_rt::host_unforced(" + owner + input_base(s) + ", " + owner + "fz" + id + ", static_cast<" + stype(s->w) + ">(" + owner + "fv" + id + "))";
+    }
+
     // A store to a model or local variable. Forced bits keep the forced value.
     void emit_masked_store(const LV& lv, const std::string& val, bool nba, bool comb, std::string& o, int in) {
         const std::string I = ind_s(in);
@@ -18762,6 +18773,8 @@ protected:
                     }
                     SW rs = self(rhs);
                     const uint32_t W = std::max(rs.w, lv.w);
+                    for (const LV* x : leaves)
+                        if (x->sig && input_force(x->sig)) o += I + P + input_base(x->sig) + " = " + input_unforced(x->sig, P) + ";\n";
                     in_force_ = true;
                     emit_store(lv, fit(gen(rhs, W, rs.s), W, rs.s, lv.w), false, false, o, in);
                     in_force_ = false;
@@ -18774,6 +18787,11 @@ protected:
                         settle_needed = settle_needed || (!isf && (fs->is_net || continuously_driven(fs)));
                         const std::string fz = P + "fz" + std::to_string(fs->id);
                         const std::string fv = P + "fv" + std::to_string(fs->id);
+                        // Releasing an input shows what the host drives. Bits that stay forced are applied again.
+                        if (!isf && input_force(fs)) {
+                            o += I + P + input_base(fs) + " = " + input_unforced(fs, P) + ";\n";
+                            o += I + P + fs->cpp + " = " + P + input_base(fs) + ";\n";
+                        }
                         if (fs->w > 64 && fs->vkind == 0) {
                             const size_t nw = (fs->w + 63) / 64;
                             const std::string wm = tmp();
@@ -18805,6 +18823,7 @@ protected:
                             if (isf && fs->w <= 64 && fs->vkind == 0)
                                 o += I + fv + " = (" + fv + " & ~" + m + ") | (static_cast<uint64_t>(" + P + fs->cpp + ") & " + m + ");\n";
                         }
+                        if (!isf && input_force(fs)) o += I + P + fs->cpp + " = " + input_forced(fs, P) + ";\n";
                     } else if (x->arr) {
                         Arr* fa = x->arr;
                         fa->forced = true;
@@ -27423,6 +27442,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             else
                 o += "  std::array<uint64_t, " + dp + "> _afm_" + aid + "{}, _afv_" + aid + "{};\n";
         }
+        for (auto& s : sigs_)
+            if (s->forced && input_force(s.get())) o += "  " + stype(s->w) + " " + input_base(s.get()) + "{};\n";
         o += host_storage();
         if (any_mixed_force_)
             o += "  std::unordered_map<const void*, uint64_t> _mrfz_, _mrfv_;\n";
@@ -27997,6 +28018,13 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             o += "    }\n  }\n";
         }
         if (opts_.root_access) o += host_sync();
+        std::string inputs;
+        for (const auto& s : sigs_)
+            if (s->forced && input_force(s.get())) {
+                const std::string id = std::to_string(s->id);
+                inputs += " vsim_rt::host_drive(" + s->cpp + ", fz" + id + ", fv" + id + ", " + input_base(s.get()) + ");";
+            }
+        if (!inputs.empty()) o += "  void _input_sync() {" + inputs + " }\n";
         const std::string evtick = sva_tick_ev_.empty() ? std::string() : " if (!_finished) _sva_tick_ev();";
         const std::string react = evtick + (sva_actions_.empty() ? "" :
             (sva_observe_.empty() ? std::string() : " _sva_observe();") +
@@ -28009,7 +28037,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                "} catch (const ModelExit&) {} }\n")
             : std::string();
         const std::string vsync = std::string(any_oop_ ? "_Owner _owner(this); " : "") +
-            (opts_.root_access ? "_host_sync(); " : "") + (vpi() ? "_vpi_sync(); " : "") +
+            (inputs.empty() ? "" : "_input_sync(); ") + (opts_.root_access ? "_host_sync(); " : "") + (vpi() ? "_vpi_sync(); " : "") +
             (oscillators_.empty() && inertial_.empty() ? "" : "_osc_tick(); if (_finished) return; ") +
             (sva_tick_.empty() ? "" : "_sva_tick(); ");
         if (!mt) {
