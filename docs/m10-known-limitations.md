@@ -1572,7 +1572,7 @@ VeloSim runs the driver suite in two-state mode. `FOUR_STATE` in `tools/M10Quali
 - Not listed: `t_covergroup_coverpoint_method_unsup`, which asks every other simulator to run the design, and `t_force_complex_sel_unsup`, because IEEE 1800-2023 10.6.2 does not allow `force` on a variable bit-select.
 
 ### Drivers where Verilator departs from the standard
-The same file lists 30 more drivers. VeloSim builds and runs the designs of 29, but they expect a result of Verilator's that IEEE 1800-2023 does not give or leaves open. They get the kind `intentional-difference` too.
+The same file lists 29 more drivers. VeloSim builds and runs the designs of 28, but they expect a result of Verilator's that IEEE 1800-2023 does not give or leaves open. They get the kind `intentional-difference` too.
 - A design stops at its first failed check. The adapter therefore builds a copy (`past_stops` in the driver's folder) in which each `$stop` prints its line and goes on. The copy must finish and print exactly the lines in `OUTPUTS`.
 - A driver with a golden file must differ from it in exactly the lines in `GOLDENS`, or in exactly the signal changes in `TRACES`.
 - `t_unopt_converge_run_bad` and `t_unopt_converge_initial_run_bad` expect Verilator's iteration limit. They run to the time limit as described for `SELF_WAKING` above, and no longer count as passes.
