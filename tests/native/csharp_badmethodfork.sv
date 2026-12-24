@@ -1,4 +1,4 @@
-// Capturing arg by value would hide the later rebind before child execution.
+// Capturing arg by value would hide the later rebind. The child must find the null handle.
 class Driver;
     int count;
     function void mark(); count++; endfunction

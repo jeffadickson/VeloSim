@@ -132,6 +132,7 @@ struct Arr {
     bool elem_vif_is_modport = false;
     std::string elem_vif_modport;
     Node* ets = nullptr; // element typespec (struct/union members of `a[i].f`)
+    Arr* row = nullptr; // Elements that are arrays themselves, in any combination of kinds.
     bool nba = false;
     std::string sv_name;
     int scope_idx = 0;
@@ -167,7 +168,9 @@ struct Fn {
     int ret_akind = 0; // 1 dynamic / 2 queue / 3 associative / 4 fixed unpacked
     Arr* fixed_result = nullptr;
     Arr* return_map = nullptr;
+    Arr* sequence_result = nullptr; // The type of a dynamic array or queue result.
     std::vector<Arr*> automatic_containers;
+    std::vector<std::pair<std::string, std::string>> shared_frames; // Names and types shared with detached children.
     uint32_t ret_ew = 1;
     bool ret_estr = false;
     std::vector<Sig*> params;
@@ -1060,8 +1063,10 @@ protected:
         return o;
     }
 
+    size_t repeated_errors_ = 0;
     void err(const std::string& m) {
         if (errset_.insert(m).second) res_.errors.push_back(m);
+        else ++repeated_errors_;
     }
 
     // Stable code and source coordinates let qualification distinguish an
@@ -1326,6 +1331,10 @@ protected:
     }
 
     // Reads, writes, membership and deletion must use the same key domain.
+    // Two consecutive brackets would start a C++ attribute.
+    static std::string subscript(const std::string& key) { return key.starts_with('[') ? "(" + key + ")" : key; }
+    std::string subscript_key(Arr* a, Node* index) { return subscript(array_key(a, index)); }
+
     std::string array_key(Arr* a, Node* index) {
         if (auto it = bound_indices_.find(index); it != bound_indices_.end()) return it->second;
         if (a->key_cls) {
@@ -1494,6 +1503,7 @@ protected:
     }
 
     std::string arr_elem_cpp_type(const Arr* a) const {
+        if (a && a->row) return local_storage(a->row);
         if (a && a->string_record) return string_record_type(a->string_record);
         if (a && a->elem_mixed_rec) return mixed_rec_defs_.at(a->elem_mixed_rec).cpp_name;
         if (a && !a->elem_vif_def.empty()) return vif_struct_name(a->elem_vif_def);
@@ -1743,7 +1753,8 @@ protected:
                     }
                     if (!fp->is_task && ref1(f, "Return")) {
                         Node* rv = ref1(f, "Return");
-                        if (rv->object_type() == OT::ClassVar) fp->ret_cls = resolve_class_of_var(rv);
+                        if (Node* type = unwrap_ts(ref1(rv, "Typespec")); rv->object_type() == OT::ClassVar &&
+                            !(type && type->object_type() == OT::ArrayTypespec)) fp->ret_cls = resolve_class_of_var(rv);
                         else note_container_return(fp, rv);
                     }
                     if (auto mit = cp->method_map.find(f->name()); mit != cp->method_map.end()) {
@@ -1790,7 +1801,8 @@ protected:
                         Sig* a = impl->params[i];
                         Sig* b = proto->params[i];
                         valid = a->w == b->w && a->sgn == b->sgn && a->vkind == b->vkind &&
-                                a->cls == b->cls && !a->parr && !b->parr;
+                                a->cls == b->cls && !a->parr == !b->parr &&
+                                (!a->parr || same_storage(a->parr, b->parr));
                         if (valid && proto->pure_method) {
                             // Native reference passing erases both argument
                             // names and the distinction between ref and inout.
@@ -1812,6 +1824,95 @@ protected:
         if (value.sgn && value.w && value.w < 64 && (bits & (1ULL << (value.w - 1))))
             bits |= ~maskv(value.w);
         return static_cast<int64_t>(bits);
+    }
+
+    // The type of the elements. `first` is the declared element and `leaf` the innermost one.
+    void bind_element(Arr* a, Node* leaf, Node* first) {
+        int64_t ew = leaf->get_field_int("VpiSize");
+        a->ets = unwrap_ts(ref1(leaf, "Typespec"));
+        const bool leaf_shortreal = leaf->object_type() == OT::ShortRealVar ||
+            (a->ets && a->ets->object_type() == OT::ShortRealTypespec);
+        const bool leaf_event = leaf->object_type() == OT::NamedEvent ||
+            (a->ets && a->ets->object_type() == OT::EventTypespec);
+        if (leaf_shortreal) ew = 32;
+        else if (leaf_event) ew = 64;
+        a->ew = static_cast<uint32_t>(std::clamp<int64_t>(ew <= 0 ? 1 : ew, 1, kMaxWidth));
+        if (a->ew > 64) any_wide_ = true;
+        a->esgn = is_signed_var(leaf) || leaf_shortreal;
+        a->elem_is_shortreal = leaf_shortreal;
+        a->elem_is_real = leaf_shortreal || (a->ew == 64 && (leaf->object_type() == OT::RealVar ||
+            (a->ets && a->ets->object_type() == OT::RealTypespec)));
+        if (leaf_event) {
+            a->elem_is_event = true;
+            has_named_events_ = true;
+        } else if (leaf->object_type() == OT::ClassVar) {
+            a->elem_cls = resolve_class_of_var(leaf);
+            a->ew = 64;
+            any_oop_ = true;
+        } else if (first->object_type() == OT::ClassVar) {
+            a->elem_cls = resolve_class_of_var(first);
+            any_oop_ = true;
+        } else if (leaf->object_type() == OT::StringVar) {
+            a->elem_is_str = true;
+            any_container_ = true;
+        } else if (a->ets && a->ets->object_type() == OT::InterfaceTypespec) {
+            init_vif_arr(a, a->ets);
+        } else if (!opts_.four_state && a->ets && a->ets->object_type() == OT::StructTypespec &&
+                   !a->ets->get_field_bool("VpiPacked") && unpacked_ts_has_string(a->ets)) {
+            a->elem_mixed_rec = a->ets;
+            a->ew = 64;
+            ensure_mixed_record_type(a->ets);
+            any_container_ = true;
+        }
+    }
+
+    // The type of a row of an array with dimensions of different kinds, from the outside in.
+    Arr* nested_row(Node* v) {
+        if (!v || v->object_type() != OT::ArrayVar) return nullptr;
+        const auto elems = lst(v, "Variables"), ranges = lst(v, "Ranges");
+        const int64_t kind = v->get_field_int("VpiArrayType");
+        auto a = std::make_unique<Arr>();
+        a->id = next_id_++;
+        a->function_local = true;
+        a->cpp = "_row";
+        if (elems.size() != 1 || has_attr(v, "vfe.bounded_queue.1")) {
+            unsupported(v, "nested array element or bounded queue row");
+            return nullptr;
+        }
+        if (kind == V::VpiAssocArray) {
+            a->akind = 3;
+            bind_map_domain(a.get(), v, unwrap_ts(ref1(v, "Typespec")), v->get_field_string("VpiDecompile"));
+        } else if (kind == V::VpiDynamicArray || kind == V::VpiQueueArray) {
+            a->akind = kind == V::VpiDynamicArray ? 1 : 2;
+            if (kind == V::VpiQueueArray && !ranges.empty()) {
+                unsupported(v, "bounded queue row");
+                return nullptr;
+            }
+        } else {
+            const auto left = ranges.size() == 1 ? parse_const(ref1(ranges[0], "Left_expr")) : ConstVal{};
+            const auto right = ranges.size() == 1 ? parse_const(ref1(ranges[0], "Right_expr")) : ConstVal{};
+            if (!left.ok || !right.ok || left.w > 64 || right.w > 64) {
+                unsupported(v, "bounds of a nested array row");
+                return nullptr;
+            }
+            a->left = array_bound(left);
+            a->right = array_bound(right);
+            a->lo = std::min(a->left, a->right);
+            const uint64_t span = static_cast<uint64_t>(std::max(a->left, a->right)) - static_cast<uint64_t>(a->lo);
+            if (span >= (1u << 20)) {
+                unsupported(v, "large nested array row");
+                return nullptr;
+            }
+            a->depth = static_cast<int64_t>(span) + 1;
+            a->fixed_bounds.emplace_back(a->left, a->right);
+        }
+        if (elems[0]->object_type() == OT::ArrayVar) {
+            any_nested_ = true;
+            a->row = nested_row(elems[0]);
+            if (!a->row) return nullptr;
+        } else bind_element(a.get(), elems[0], elems[0]);
+        place_arrs_.push_back(std::move(a));
+        return place_arrs_.back().get();
     }
 
     void register_var(Node* v, Node* scope, bool local, Fn* fn) {
@@ -1854,7 +1955,16 @@ protected:
                 if (attr->name()=="vfe.record_columns.1") a->record_owner=attr->get_field_string("VpiValue");
                 else if (attr->name()=="vfe.sparse_rows.1" && attr->get_field_string("VpiValue")=="32,32") a->sparse_rows=true;
             Node* leaf = elems[0];
-            if (leaf->object_type() == OT::ArrayVar) {
+            if (has_attr(v, "vfe.nested_array.1")) {
+                if (opts_.four_state) {
+                    unsupported(v, "nested array in four-state mode");
+                    return;
+                }
+                any_nested_ = true;
+                a->row = nested_row(leaf);
+                if (!a->row) return;
+                any_container_ = true;
+            } else if (leaf->object_type() == OT::ArrayVar) {
                 const bool queue_rows = ((atype==V::VpiStaticArray || atype==V::VpiAssocArray) &&
                     (leaf->get_field_int("VpiArrayType")==V::VpiQueueArray ||
                      leaf->get_field_int("VpiArrayType")==V::VpiDynamicArray)) ||
@@ -1918,42 +2028,7 @@ protected:
                     unsupported(leaf, "unsupported nested sequence leaf type or width"); return;
                 }
             }
-            int64_t ew = leaf->get_field_int("VpiSize");
-            a->ets = unwrap_ts(ref1(leaf, "Typespec"));
-            const bool leaf_shortreal = leaf->object_type() == OT::ShortRealVar ||
-                (a->ets && a->ets->object_type() == OT::ShortRealTypespec);
-            const bool leaf_event = leaf->object_type() == OT::NamedEvent ||
-                (a->ets && a->ets->object_type() == OT::EventTypespec);
-            if (leaf_shortreal) ew = 32;
-            else if (leaf_event) ew = 64;
-            a->ew = static_cast<uint32_t>(std::clamp<int64_t>(ew <= 0 ? 1 : ew, 1, kMaxWidth));
-            if (a->ew > 64) any_wide_ = true;
-            a->esgn = is_signed_var(leaf) || leaf_shortreal;
-            a->elem_is_shortreal = leaf_shortreal;
-            a->elem_is_real = leaf_shortreal || (a->ew == 64 && (leaf->object_type() == OT::RealVar ||
-                (a->ets && a->ets->object_type() == OT::RealTypespec)));
-            if (leaf_event) {
-                a->elem_is_event = true;
-                has_named_events_ = true;
-            } else if (leaf->object_type() == OT::ClassVar) {
-                a->elem_cls = resolve_class_of_var(leaf);
-                a->ew = 64;
-                any_oop_ = true;
-            } else if (elems[0]->object_type() == OT::ClassVar) {
-                a->elem_cls = resolve_class_of_var(elems[0]);
-                any_oop_ = true;
-            } else if (leaf->object_type() == OT::StringVar) {
-                a->elem_is_str = true;
-                any_container_ = true;
-            } else if (a->ets && a->ets->object_type() == OT::InterfaceTypespec) {
-                init_vif_arr(a.get(), a->ets);
-            } else if (!opts_.four_state && a->ets && a->ets->object_type() == OT::StructTypespec &&
-                       !a->ets->get_field_bool("VpiPacked") && unpacked_ts_has_string(a->ets)) {
-                a->elem_mixed_rec = a->ets;
-                a->ew = 64;
-                ensure_mixed_record_type(a->ets);
-                any_container_ = true;
-            }
+            if (!a->row) bind_element(a.get(), leaf, elems[0]);
             a->sv_name = name;
             a->scope_idx = std::max(cur_scope_idx_, 0);
             if (atype == V::VpiDynamicArray) {
@@ -2279,6 +2354,36 @@ protected:
         }
     }
 
+    // The element type of an array that is described by a typespec alone, without a variable.
+    void bind_element_type(Arr* a, Node* type) {
+        if (type && type->object_type() == OT::StringTypespec) {
+            a->elem_is_str = true;
+            a->ew = 64;
+        } else if (Cls* ec = resolve_class_typespec(type)) {
+            a->elem_cls = ec;
+            a->ew = 64;
+            any_oop_ = true;
+        } else if (type && type->object_type() == OT::InterfaceTypespec) {
+            init_vif_arr(a, type);
+        } else if (!opts_.four_state && type && type->object_type() == OT::StructTypespec &&
+                   !type->get_field_bool("VpiPacked") && unpacked_ts_has_string(type)) {
+            a->elem_mixed_rec = type;
+            a->ew = 64;
+            ensure_mixed_record_type(type);
+        } else if (type && type->object_type() == OT::ShortRealTypespec) {
+            a->elem_is_real = true;
+            a->elem_is_shortreal = true;
+            a->ew = 32;
+            a->esgn = true;
+        } else if (type && type->object_type() == OT::RealTypespec) {
+            a->elem_is_real = true;
+        } else if (type && type->object_type() == OT::EventTypespec) {
+            a->elem_is_event = true;
+            a->ew = 64;
+            has_named_events_ = true;
+        }
+    }
+
     void note_container_return(Fn* p, Node* rv) {
         Node* rts = unwrap_ts(ref1(rv, "Typespec"));
         if (!rts || rts->object_type() != OT::ArrayTypespec) return;
@@ -2346,8 +2451,9 @@ protected:
                 note_container_return(p, rv);
                 if (p->ret_akind) {
                     // A string element does not make the function a scalar string.
-                    if (rv->object_type() == OT::ClassVar || rv->object_type() == OT::RealVar ||
-                        rv->object_type() == OT::ShortRealVar || rv->object_type() == OT::NamedEvent)
+                    if ((rv->object_type() == OT::ClassVar || rv->object_type() == OT::RealVar ||
+                         rv->object_type() == OT::ShortRealVar || rv->object_type() == OT::NamedEvent) &&
+                        (p->ret_akind > 2 || !unwrap_ts(ref1(unwrap_ts(ref1(rv, "Typespec")), "Elem_typespec"))))
                         unsupported(rv, "unsupported container return element");
                 } else if (rv->object_type() == OT::ClassVar) {
                     p->ret->vkind = 3;
@@ -2446,6 +2552,11 @@ protected:
                         p->fixed_result = a.get();
                     }
                     a->elem_is_str = p->ret_estr;
+                    if (p->ret_akind <= 2) {
+                        a->ets = unwrap_ts(ref1(unwrap_ts(ref1(rv, "Typespec")), "Elem_typespec"));
+                        bind_element_type(a.get(), a->ets);
+                        p->sequence_result = a.get();
+                    }
                     if (p->ret_akind == 3) {
                         Node* ts = unwrap_ts(ref1(rv, "Typespec"));
                         const auto domain = ts->name();
@@ -2536,32 +2647,7 @@ protected:
                 a->ew = s->w; a->esgn = s->sgn;
                 Node* iets = unwrap_ts(ref1(its2, "Elem_typespec"));
                 a->ets = iets;
-                if (iets && iets->object_type() == OT::StringTypespec) {
-                    a->elem_is_str = true;
-                    a->ew = 64;
-                } else if (Cls* ec = resolve_class_typespec(iets)) {
-                    a->elem_cls = ec;
-                    a->ew = 64;
-                    any_oop_ = true;
-                } else if (iets && iets->object_type() == OT::InterfaceTypespec) {
-                    init_vif_arr(a.get(), iets);
-                } else if (!opts_.four_state && iets && iets->object_type() == OT::StructTypespec &&
-                           !iets->get_field_bool("VpiPacked") && unpacked_ts_has_string(iets)) {
-                    a->elem_mixed_rec = iets;
-                    a->ew = 64;
-                    ensure_mixed_record_type(iets);
-                } else if (iets && iets->object_type() == OT::ShortRealTypespec) {
-                    a->elem_is_real = true;
-                    a->elem_is_shortreal = true;
-                    a->ew = 32;
-                    a->esgn = true;
-                } else if (iets && iets->object_type() == OT::RealTypespec) {
-                    a->elem_is_real = true;
-                } else if (iets && iets->object_type() == OT::EventTypespec) {
-                    a->elem_is_event = true;
-                    a->ew = 64;
-                    has_named_events_ = true;
-                }
+                bind_element_type(a.get(), iets);
                 if (iat == V::VpiStaticArray) {
                     a->akind = 0;
                     auto rngs = lst(its2, "Ranges");
@@ -2608,6 +2694,7 @@ protected:
                 }
                 a->assoc_str_key = (iakey == "assoc_string");
                 a->wildcard_key = (iakey == "assoc_wildcard");
+                if (iat == V::VpiAssocArray && iakey == "assoc_class") bind_map_domain(a.get(), io, its2, "class");
                 a->sv_name = io->name();
                 any_container_ = true;
                 if (a->ew > 64) any_wide_ = true;
@@ -6122,7 +6209,7 @@ protected:
             ma.stable = model_array(b.arr);
             if (b.arr->akind == 3) {
                 ma.expr = use == ElementUse::read ? "vsim_rt::record_entry(" + acc_arr(b.arr) + ", " + ix + ")"
-                                                  : acc_arr(b.arr) + "[" + ix + "]";
+                                                  : acc_arr(b.arr) + "[" + subscript(ix) + "]";
             } else {
                 if (b.arr->akind == 0) ix = "(" + ix + ") - (" + std::to_string(b.arr->lo) + "LL)";
                 ma.expr = record_element_ref(acc_arr(b.arr), ix, b.arr->akind == 2 && use == ElementUse::assign);
@@ -6615,6 +6702,18 @@ protected:
                     o += I + "{ const auto& _m = " + place + "; const int64_t _i = static_cast<int64_t>(" + key + ") - (" +
                          std::to_string(b.arr->akind == 0 ? b.arr->lo : 0) + "LL); " + lhs_cpp +
                          " = _i < 0 || static_cast<uint64_t>(_i) >= _m.size() ? " + et + "{} : _m[static_cast<size_t>(_i)]; }\n";
+                cur_scope_ = saved_sc;
+                return;
+            }
+        }
+        if (rhs->object_type() == OT::Operation && rhs->get_field_int("VpiOpType") == V::VpiConditionOp && !opts_.four_state) {
+            if (const auto arms = lst(rhs, "Operands"); arms.size() == 3) {
+                const SW cond = self(arms[0]);
+                o += I + "if (" + nz(gen(arms[0], cond.w, false), cond.w) + ") {\n";
+                emit_mixed_record_assign(lhs_cpp, ts, arms[1], rscope, o, I + "  ");
+                o += I + "} else {\n";
+                emit_mixed_record_assign(lhs_cpp, ts, arms[2], rscope, o, I + "  ");
+                o += I + "}\n";
                 cur_scope_ = saved_sc;
                 return;
             }
@@ -7183,7 +7282,7 @@ protected:
                 if (f->vkind != 3 || !f->cls) {
                     // `c.p.fst`: remaining elems select members of a struct-typed class field
                     uint32_t lo = 0, w = 0; bool sg = false;
-                    if (f->vkind == 0 && struct_slice(ref1(f->node, "Typespec"), std::span<Node* const>(elems).subspan(i + 1), lo, w, sg)) {
+                    if (f->vkind == 0 && !f->mixed_record && struct_slice(ref1(f->node, "Typespec"), std::span<Node* const>(elems).subspan(i + 1), lo, w, sg)) {
                         out.field_sig = f; out.expr = acc; out.ok = true;
                         out.is_slice = true; out.slice_lo = lo; out.slice_w = w; out.slice_sgn = sg;
                     }
@@ -7250,7 +7349,7 @@ protected:
         const auto array = acc_arr(a);
         Node* index = ref1(lhs, "VpiIndex");
         if (a->akind == 3)
-            return array + "[" + array_key(a, index) + "] = " + value + "; ";
+            return array + "[" + subscript_key(a, index) + "] = " + value + "; ";
         // Unsigned subtraction handles negative declared lower bounds without
         // overflowing on invalid extreme indices. Queues can grow at size().
         const auto offset = "static_cast<uint64_t>(" + arr_index_i64(a, index, lhs) + ") - " +
@@ -7358,7 +7457,7 @@ protected:
         if (!str) value = chandle_bits(value);
         if (cur_rw_) cur_rw_->writes.insert(a->id);
         const std::string ac = acc_arr(a), ix = array_key(a, ref1(actual, "VpiIndex"));
-        if (a->akind == 3) return ac + "[" + ix + "] = " + value + "; ";
+        if (a->akind == 3) return ac + "[" + subscript(ix) + "] = " + value + "; ";
         if (a->akind != 0) return std::string("vsim_seq_wr<") + (a->akind == 2 ? "true" : "false") + ">(" + ac + ", " + ix + ", " + value + "); ";
         return "{ const int64_t _ix = " + ix + " - " + std::to_string(a->lo) + "; if (_ix >= 0 && _ix < " +
                std::to_string(a->depth) + ") " + ac + "[static_cast<size_t>(_ix)] = " + value + "; } ";
@@ -7396,7 +7495,7 @@ protected:
                 if (b.arr && b.arr->elem_is_event) {
                     if (cur_rw_) cur_rw_->writes.insert(b.arr->id);
                     if (b.arr->akind == 3)
-                        return acc_arr(b.arr) + "[" + array_key(b.arr, idx) + "] = " + value + "; ";
+                        return acc_arr(b.arr) + "[" + subscript_key(b.arr, idx) + "] = " + value + "; ";
                     if (b.arr->akind == 0)
                         return "{ const int64_t _ix = (" + arr_index_i64(b.arr, idx, actual) + ") - " + std::to_string(b.arr->lo) +
                                "; if (_ix >= 0 && _ix < " + std::to_string(b.arr->depth) + ") " +
@@ -7419,7 +7518,7 @@ protected:
                 if (b.arr && !b.arr->elem_vif_def.empty() && b.arr->axes.empty()) {
                     if (cur_rw_) cur_rw_->writes.insert(b.arr->id);
                     if (b.arr->akind == 3)
-                        return acc_arr(b.arr) + "[" + array_key(b.arr, idx) + "] = " + value + "; ";
+                        return acc_arr(b.arr) + "[" + subscript_key(b.arr, idx) + "] = " + value + "; ";
                     if (b.arr->akind == 0)
                         return "{ const int64_t _ix = (" + arr_index_i64(b.arr, idx, actual) + ") - " + std::to_string(b.arr->lo) +
                                "LL; if (_ix >= 0 && _ix < " + std::to_string(b.arr->depth) + ") " +
@@ -7443,7 +7542,7 @@ protected:
                                         ((elems[0]->name() == "this" && i == 1) ? ("this->" + af->cpp) : (checked_instance(elems[i], acc) + "->" + af->cpp));
                                     Node* idx = ref1(elems[i], "VpiIndex");
                                     if (af->akind == 3)
-                                        return aexpr + "[" + array_key(af, idx) + "] = " + value + "; ";
+                                        return aexpr + "[" + subscript_key(af, idx) + "] = " + value + "; ";
                                     if (af->akind == 0)
                                         return "{ auto& _va = " + aexpr + "; const int64_t _ix = (" + arr_index_i64(af, idx, elems[i]) + ") - " + std::to_string(af->lo) +
                                                "LL; if (_ix >= 0 && static_cast<size_t>(_ix) < _va.size()) _va[static_cast<size_t>(_ix)] = " + value + "; } ";
@@ -7534,8 +7633,52 @@ protected:
         return {};
     }
 
+    // A default argument belongs to the class that declares the method. When it reads the object,
+    // the class gets a function that evaluates it, and the caller calls that on the receiver.
+    std::string default_receiver_;
+    std::unordered_map<const Sig*, std::string> default_arguments_;
+    std::unordered_map<Cls*, std::string> class_defaults_;
+
+    static bool is_default_marker(Node* n) {
+        return n && n->object_type() == OT::SysFuncCall && n->name() == "vfe.default_argument.1";
+    }
+
+    std::string default_argument(Sig* param, Node* expr) {
+        const std::string receiver = default_receiver_;
+        auto& name = default_arguments_[param];
+        if (name.empty()) {
+            name = "_default_" + std::to_string(param->id);
+            Node* owner = param->node;
+            while (owner && owner->object_type() != OT::ClassDefn) owner = owner->parent;
+            const auto cls = std::find_if(classes_.begin(), classes_.end(), [&](const auto& c) { return c->node == owner; });
+            if (cls == classes_.end()) {
+                unsupported(expr, "default argument that reads an object");
+                return "{}";
+            }
+            Cls* const saved_cls = std::exchange(cur_cls_, cls->get());
+            Fn* const saved_fn = std::exchange(cur_fn_, nullptr);
+            RW* const saved_rw = std::exchange(cur_rw_, nullptr);
+            Node* const saved_scope = std::exchange(cur_scope_, owner);
+            default_receiver_.clear();
+            const std::string value = gen_input_arg(param, expr);
+            cur_cls_ = saved_cls;
+            cur_fn_ = saved_fn;
+            cur_rw_ = saved_rw;
+            cur_scope_ = saved_scope;
+            class_defaults_[cls->get()] += "    " + sig_cpp_type(param, false) + " " + name + "() { return " + value + "; }\n";
+        }
+        default_receiver_ = receiver;
+        return receiver + name + "()";
+    }
+
     std::string gen_input_arg(Sig* param, Node* arg_expr) {
-        if (!arg_expr) arg_expr = ref1(param->node, "Expr");
+        if (!arg_expr) {
+            arg_expr = ref1(param->node, "Expr");
+        } else if (is_default_marker(arg_expr)) {
+            if (!default_receiver_.empty()) return default_argument(param, ref1(param->node, "Expr"));
+            unsupported(arg_expr, "default argument that reads an object");
+            return "{}";
+        }
         if (!arg_expr) {
             if (param->vkind == 3) return "nullptr";
             if (param->vkind == 2) return "std::string()";
@@ -7964,6 +8107,9 @@ protected:
                     return "std::static_pointer_cast<" + source->cpp + ">(" + src + "->__sv_copy())";
                 }
                 if (Fn* f = resolve_fn(n)) {
+                    // Outputs are copied back after the call.
+                    if (std::any_of(f->param_dirs.begin(), f->param_dirs.end(), [](int dir) { return dir != 1; }))
+                        return gen(n, 64, false);
                     gen_fn(f);
                     std::string call = ((f->owner_cls && f->is_static && cur_cls_ != f->owner_cls) ? (f->owner_cls->cpp + "::" + f->cpp) : f->cpp) + "(";
                     for (size_t i = 0; i < f->params.size(); ++i) {
@@ -7972,8 +8118,8 @@ protected:
                             call += sequence_argument(n,f->params[i],i<args.size() ? args[i] : nullptr);
                             continue;
                         }
-                        if (i >= args.size()) call += (f->params[i]->vkind == 3 ? std::string("nullptr") : zeroc(f->params[i]->w));
-                        else if (f->params[i]->parr) call += gen_arr_arg(n, f->params[i], i < f->param_dirs.size() ? f->param_dirs[i] : 1, args[i]);
+                        if (i >= args.size() && !f->params[i]->parr) call += gen_input_arg(f->params[i], nullptr);
+                        else if (f->params[i]->parr) call += gen_arr_arg(n, f->params[i], i < f->param_dirs.size() ? f->param_dirs[i] : 1, i < args.size() ? args[i] : nullptr);
                         else if (f->params[i]->vkind == 3) call += gen_cls_expr(args[i], f->params[i]->cls);
                         // Class-valued factories still take typed arguments.
                         // Packing strings as numbers loses high bytes and length.
@@ -9246,7 +9392,7 @@ protected:
         // String inputs are emitted as const references. They cannot be
         // used as writable cursors until input-copy lowering is available.
         bool readonly_input = false;
-        if (key && array->assoc_str_key && cur_fn_) {
+        if (key && (array->assoc_str_key || array->key_cls) && cur_fn_) {
             for (size_t i = 0; i < cur_fn_->params.size(); ++i)
                 if (cur_fn_->params[i] == key && cur_fn_->param_dirs[i] == 1) readonly_input = true;
         }
@@ -9254,8 +9400,10 @@ protected:
             unsupported(call,"WILDCARD_CURSOR: associative traversal requires a declared key type");
             return "0ULL";
         }
-        if (!key || array->key_cls || readonly_input || key->parr || key->vkind != (array->assoc_str_key ? 2 : 0) ||
-            (array->key_width > 64 ? key->w != array->key_width : (!array->assoc_str_key && key->w > 64)) || ref1(call, "With")) {
+        const bool object_key = array->key_cls != nullptr;
+        if (!key || readonly_input || key->parr || key->vkind != (array->assoc_str_key ? 2 : object_key ? 3 : 0) ||
+            (object_key ? !class_assignable(array->key_cls, key->cls) :
+             array->key_width > 64 ? key->w != array->key_width : (!array->assoc_str_key && key->w > 64)) || ref1(call, "With")) {
             unsupported(call, "associative " + call->name() + " requires one writable matching key variable");
             return "0ULL";
         }
@@ -9272,7 +9420,7 @@ protected:
             code += "if (_it == _map.begin()) return 0; --_it; ";
         else
             code += "if (_it == _map.end()) return 0; ";
-        if (array->assoc_str_key) {
+        if (array->assoc_str_key || object_key) {
             if (!key->local) note_write(key->id);
             code += rd_raw(key) + " = _it->first; return 1; }()";
         } else if (array->key_width > 64) {
@@ -9301,7 +9449,8 @@ protected:
         if (!p) return nullptr;
         if (p->object_type()==OT::RefObj) {
             p=ref1(p,"Actual_group");
-            if (!p || p->object_type()!=OT::EnumVar) return nullptr;
+            // A formal argument carries the enumeration in its typespec.
+            if (!p || (p->object_type()!=OT::EnumVar && p->object_type()!=OT::IoDecl)) return nullptr;
         } else if (p->object_type()==OT::HierPath) {
             const std::string mn=call->name();
             if (mn!="name" && mn!="num" && mn!="first" && mn!="last" && mn!="next" && mn!="prev") return nullptr;
@@ -9317,6 +9466,9 @@ protected:
             return nullptr;
         }
         auto* ts=unwrap_ts(ref1(p,"Typespec"));
+        // first, last, next and prev return the enumeration of their own receiver.
+        if (!ts && p->object_type()==OT::MethodFuncCall &&
+            (p->name()=="next" || p->name()=="prev" || p->name()=="first" || p->name()=="last")) return enum_receiver(p);
         return ts && ts->object_type()==OT::EnumTypespec ? ts : nullptr;
     }
 
@@ -9485,6 +9637,14 @@ protected:
             if (is_super) call = pc->cpp + "::" + (m ? m->cpp : ("m_" + sanitize(mname))) + "(";
             else if (m && m->is_static) call = pc->cpp + "::" + m->cpp + "(";
             else call = checked_instance(n, gen_cls_expr(pfx)) + "->" + (m ? m->cpp : ("m_" + sanitize(mname))) + "(";
+            struct Receiver {
+                std::string& slot;
+                std::string saved;
+                ~Receiver() { slot = std::move(saved); }
+            } receiver_guard{default_receiver_, default_receiver_};
+            if (m && !m->is_static && std::any_of(args.begin(), args.end(), is_default_marker))
+                default_receiver_ = is_super ? std::string("this->") : checked_instance(n, gen_cls_expr(pfx)) + "->";
+            else default_receiver_.clear();
             if (m) {
                 bool m_out = false;
                 for (int d : m->param_dirs) if (d != 1) m_out = true;
@@ -9674,7 +9834,10 @@ protected:
         // 2. Fixed, dynamic, queue and associative array methods
         if (Arr* a = resolve_arr_expr(pfx)) {
             any_container_ = true;
+            if (has_projection(n)) return projection_value(n, nullptr);
             std::string ac = arr_expr_cpp(pfx);
+            if (a->row)
+                if (std::string done = row_method(a, n, ac); !done.empty()) return done;
             if (mname.starts_with("vfe.sparse.1.")) {
                 // The C# producer flattens a single uint-indexed member of
                 // each uint-indexed record into one ordered 64-bit map.
@@ -9790,8 +9953,8 @@ protected:
                 if (a->akind == 0) return std::to_string(a->depth) + "ULL";
                 return "static_cast<uint64_t>(" + ac + ".size())";
             }
-            if (mname == "pop_back") return a->elem_is_str ? ("vsim_rt::sv_str_to_u64(vsim_q_pop_back(" + ac + "))") : ("vsim_q_pop_back(" + ac + ")");
-            if (mname == "pop_front") return a->elem_is_str ? ("vsim_rt::sv_str_to_u64(vsim_q_pop_front(" + ac + "))") : ("vsim_q_pop_front(" + ac + ")");
+            if (mname == "pop_back") return a->elem_is_str && !str_ret_raw_ ? ("vsim_rt::sv_str_to_u64(vsim_q_pop_back(" + ac + "))") : ("vsim_q_pop_back(" + ac + ")");
+            if (mname == "pop_front") return a->elem_is_str && !str_ret_raw_ ? ("vsim_rt::sv_str_to_u64(vsim_q_pop_front(" + ac + "))") : ("vsim_q_pop_front(" + ac + ")");
             if (mname == "exists" && !args.empty()) return "static_cast<uint64_t>(" + ac + ".count(" + array_key(a, args[0]) + ") > 0)";
             if (mname == "push_back" && !args.empty()) {
                 if (a->elem_cls) return "(" + ac + ".push_back(" + gen_cls_expr(args[0], a->elem_cls) + "), 0ULL)";
@@ -10285,6 +10448,8 @@ protected:
             : ("std::bit_cast<uint64_t>(static_cast<double>(" + dbl_expr + "))");
     }
 
+#include "cpp_codegen_places.inc"
+
     // One element of an array member of a record. This only asks, so it leaves no errors behind.
     MixedRecAccess record_element(Node* n) {
         const size_t nerr = res_.errors.size();
@@ -10722,8 +10887,27 @@ protected:
                      n->object_type() == OT::SysFuncCall || n->object_type() == OT::BitSelect) && is_str_expr(n);
     }
 
+    // The text of a class parameter declared as string. The graph refers to the parameter itself.
+    static std::optional<std::string> string_parameter(Node* n) {
+        if (!n || n->object_type() != OT::RefObj) return std::nullopt;
+        Node* parameter = ref1(n, "Actual_group");
+        if (!parameter || parameter->object_type() != OT::Parameter) return std::nullopt;
+        Node* type = unwrap_ts(ref1(parameter, "Typespec"));
+        const std::string value = parameter->get_field_string("VpiValue");
+        if (!type || type->object_type() != OT::StringTypespec || !value.starts_with("STRING:")) return std::nullopt;
+        return value.substr(7);
+    }
+
+    // pop_front() or pop_back() of a queue of strings.
+    bool pops_string(Node* n) {
+        if (n->object_type() != OT::MethodFuncCall || (n->name() != "pop_front" && n->name() != "pop_back")) return false;
+        Arr* queue = resolve_arr_expr(ref1(n, "Prefix"));
+        return queue && queue->axes.empty() && queue->akind == 2 && queue->elem_is_str;
+    }
+
     bool is_str_expr(Node* n) {
         if (!n) return false;
+        if (string_parameter(n)) return true;
         switch (n->object_type()) {
             case OT::Constant: {
                 // A string parameter element remains a string in a conditional
@@ -10787,7 +10971,8 @@ protected:
                     if (r.sig && r.sig->vkind == 2 && (mn == "toupper" || mn == "tolower" || mn == "substr")) return true;
                     if (r.sig && !r.sig->enum_vals.empty() && mn == "name") return true;
                 }
-                return is_computed_str(pfx) && (mn == "toupper" || mn == "tolower" || mn == "substr");
+                if (pops_string(n)) return true;
+                return (mn == "toupper" || mn == "tolower" || mn == "substr") && is_str_expr(pfx);
             }
             case OT::Operation: {
                 int64_t t = n->get_field_int("VpiOpType");
@@ -11976,22 +12161,49 @@ protected:
     std::unordered_set<const Sig*> cont_driven_;
     bool cont_driven_ready_ = false;
 
+    static std::string string_literal(std::string_view text) {
+        std::string esc;
+        for (char ch : text) {
+            if (ch == '\\' || ch == '"') { esc += '\\'; esc += ch; }
+            else if (ch == '\n') esc += "\\n";
+            else if (ch == '\t') esc += "\\t";
+            else if (ch == '\r') esc += "\\r";
+            else esc += ch;
+        }
+        return "std::string(\"" + esc + "\")";
+    }
+
+    // Every byte of a packed value, most significant first. Zero bytes are dropped (IEEE 1800 6.16).
+    std::string packed_string(const std::string& value) {
+        return "([&](){ const auto _packed = " + value +
+            "; std::string _s; for (unsigned _i = decltype(_packed)::Words; _i-- > 0;)"
+            " _s += vsim_rt::sv_u64_to_str(_packed.w[_i]); return _s; }())";
+    }
+
+    // A stream of arrays or strings has no width of its own, so all of its bits go into the string.
+    std::string stream_string(Node* n) {
+        const int64_t size = n->get_field_int("VpiSize");
+        std::string body = " vsim_rt::VBitStream _bs;\n";
+        for (Node* item : lst(n, "Operands"))
+            if (!emit_stream_pack(item, "_bs", body, "  ")) {
+                unsupported(item, "unsupported streaming operand");
+                return "std::string()";
+            }
+        if (n->get_field_int("VpiOpType") == V::VpiStreamRLOp)
+            body += "  _bs.reverse_slices(" + std::to_string(size > 0 ? size : 1) + "u);\n";
+        return "[&]() -> std::string {" + body + "  _bs.bits.resize((_bs.size() + 7u) / 8u * 8u, 0u);\n"
+            "  std::string _s; for (size_t _pos = 0; _pos < _bs.size();)"
+            " if (const char _c = static_cast<char>(_bs.pop_u64(8u, _pos))) _s.push_back(_c);\n  return _s; }()";
+    }
+
     std::string gen_str_expr(Node* n) {
         if (!n) return "std::string()";
         if (n->object_type() == OT::Constant) {
             std::string v = n->get_field_string("VpiValue");
-            if (v.rfind("STRING:", 0) == 0) {
-                std::string esc;
-                for (char ch : v.substr(7)) {
-                    if (ch == '\\' || ch == '"') { esc += '\\'; esc += ch; }
-                    else if (ch == '\n') esc += "\\n";
-                    else if (ch == '\t') esc += "\\t";
-                    else if (ch == '\r') esc += "\\r";
-                    else esc += ch;
-                }
-                return "std::string(\"" + esc + "\")";
-            }
+            if (v.rfind("STRING:", 0) == 0) return string_literal(std::string_view(v).substr(7));
         }
+        if (auto text = string_parameter(n)) return string_literal(*text);
+        if (compat() && is_unpacked_stream(n)) return stream_string(n);
         if (n->object_type() == OT::RefObj) {
             Ref r = resolve_ref(n);
             if (r.sig && r.sig->vkind == 2) return rd_raw(r.sig);
@@ -12106,6 +12318,22 @@ protected:
                 }
             }
         }
+        if (pops_string(n)) {
+            const bool previous = std::exchange(str_ret_raw_, true);
+            const std::string text = gen_method_call_expr(n);
+            str_ret_raw_ = previous;
+            return text;
+        }
+        // The same methods on any other string, such as an element of a queue.
+        if (n->object_type() == OT::MethodFuncCall && is_str_expr(ref1(n, "Prefix"))) {
+            const std::string method = n->name();
+            const auto args = lst(n, "Tf_call_args");
+            const auto text = [&] { return gen_str_expr(ref1(n, "Prefix")); };
+            if (method == "toupper") return "vsim_rt::sv_str_toupper_s(" + text() + ")";
+            if (method == "tolower") return "vsim_rt::sv_str_tolower_s(" + text() + ")";
+            if (method == "substr" && args.size() >= 2)
+                return "vsim_rt::sv_str_substr_s(" + text() + ", " + as_i64(args[0]) + ", " + as_i64(args[1]) + ")";
+        }
         if (n->object_type() == OT::FuncCall && cur_cls_ && n->name() == "get_randstate" &&
             !ref1(n, "Function") && !cur_cls_->find_method(n->name()))
             return random_call(n, cur_cls_, "this->");
@@ -12136,9 +12364,7 @@ protected:
                 const auto packed = gen(src, width, false);
                 if (width <= 64)
                     return "vsim_rt::sv_u64_to_str(" + to64(packed, width) + " & " + lit(maskv(width)) + ")";
-                return "([&](){ const auto _packed = " + packed +
-                    "; std::string _s; for (unsigned _i = decltype(_packed)::Words; _i-- > 0;)"
-                    " _s += vsim_rt::sv_u64_to_str(_packed.w[_i]); return _s; }())";
+                return packed_string(packed);
             }
             if (t == V::VpiConcatOp && !ops.empty()) {
                 std::string out = "(";
@@ -12159,6 +12385,7 @@ protected:
         }
         SW sw = self(n);
         uint32_t W = std::max<uint32_t>(sw.w, 1);
+        if (W > 64) return packed_string(gen(n, W, false));
         return "vsim_rt::sv_u64_to_str(" + to64(gen(n, W, false), W) + ")";
     }
 
@@ -12409,6 +12636,9 @@ protected:
             if (Fn* sf = resolve_scope_fn(call)) return sf;
         Node* f = ref1(call, "Function");
         if (!f) f = ref1(call, "Task");
+        // A method, own or inherited, hides a package or module function of the same name (IEEE 1800 8.13, 23.9).
+        if (f && cur_cls_ && f->parent && f->parent->object_type() == OT::ClassDefn && !call->name().contains("::"))
+            if (Fn* method = cur_cls_->find_method(call->name())) return method;
         Ref r = resolve_actual(f, call->name(), call);
         if (!r.fn) {
             std::string nm = call->name();
@@ -14325,7 +14555,24 @@ protected:
     }
 
     // ---------------- lvalues ----------------
+    // An array member of another object needs that object in front of its name, which the
+    // destination of a part-select has no room for.
+    bool foreign_array(Node* n, const Arr* a) {
+        while (n && (n->object_type() == OT::BitSelect || n->object_type() == OT::PartSelect || n->object_type() == OT::IndexedPartSelect))
+            n = ref1(n, "Actual_group");
+        if (!a || !n || n->object_type() != OT::HierPath) return false;
+        const auto access = resolve_cls_hier(n);
+        return access.ok && access.field_arr == a && !a->static_prop && access.expr != a->cpp;
+    }
+
     LV parse_lv(Node* n) {
+        LV lv = parse_lv_once(n);
+        if ((n->object_type() == OT::PartSelect || n->object_type() == OT::IndexedPartSelect) && foreign_array(n, lv.arr))
+            unsupported(n, "part-select of an array element in another object");
+        return lv;
+    }
+
+    LV parse_lv_once(Node* n) {
         LV lv;
         if (!n) {
             err("missing assignment target");
@@ -15119,7 +15366,7 @@ protected:
                     unsupported(rhs, "malformed associative assignment pattern");
                     break;
                 }
-                const std::string target = tagged ? ".fallback" : "[" + array_key(la, key) + "]";
+                const std::string target = tagged ? ".fallback" : "[" + subscript_key(la, key) + "]";
                 std::string ev;
                 if (la->elem_is_str) ev = gen_str_expr(value);
                 else if (la->elem_cls) ev = gen_cls_expr(value, la->elem_cls);
@@ -16729,6 +16976,15 @@ protected:
         }
         // 3. Whole array assignment (`a = new[N]`, `q = {}`, `a = b`, `a = '{...}`)
         if (Arr* la = resolve_arr_expr(lhs)) {
+            if (la->row || has_projection(rhs)) {
+                if (!blocking || la->queue_limit) unsupported(lhs, "nonblocking or bounded assignment of an array value");
+                const std::string target = arr_expr_cpp(lhs);
+                if (cur_rw_) cur_rw_->writes.insert(la->id);
+                cur_scope_ = rscope;
+                o += I + target + " = " + array_value(la, rhs) + ";\n";
+                cur_scope_ = save;
+                return;
+            }
             if (!la->axes.empty()) {
                 if (!blocking || la->bounded_queue || (la->akind!=1 && la->akind!=2))
                     unsupported(lhs, "nested sequence reassignment");
@@ -17376,7 +17632,7 @@ protected:
                 if (b.arr->akind==3 && !b.arr->record_owner.empty())
                     o+=I+"{ const auto _value="+val+"; const auto _key="+ix+"; "+record_siblings(b.arr,lhs)+
                         dst_ac+"[_key] = _value; }\n";
-                else if (b.arr->akind == 3) o += I + dst_ac + "[" + ix + "] = " + val + ";\n";
+                else if (b.arr->akind == 3) o += I + dst_ac + "[" + subscript(ix) + "] = " + val + ";\n";
                 else if (b.arr->akind == 0) {
                     const std::string apfx = cur_cls_ ? "_g_top->" : "";
                     const std::string fchk = (b.arr->forced && !in_force_)
@@ -18296,45 +18552,125 @@ protected:
         return true;
     }
 
-    // A detached child of an ordinary function outlives the C++ frame that
-    // holds the function's inputs and variables. When the fork is the last
-    // statement and has one child, that child is the only remaining user, so
-    // it can own a copy. Any other shape would need shared storage.
-    void capture_function_frame(Node* fork, const std::string& child, std::string& params, std::string& args) {
+    // A variable of the current function that a detached child can use after the function has
+    // returned. Both sides then refer to one heap copy named <variable>_frame.
+    struct FrameVar {
+        std::string cpp, type;
+        Node* scope = nullptr;  // The block or function that declares it.
+        size_t at = 0, length = 0;  // Where a block declares it, in the text of the function.
+        bool shared = false;
+    };
+    std::vector<FrameVar> frame_vars_;
+
+    // The initial value was stored under the outer name, which the reference then hides.
+    static std::string shared_frame(const std::string& cpp, const std::string& type, bool copy, const std::string& I) {
+        return I + "auto " + cpp + "_frame = std::make_shared<" + type + ">(" + (copy ? cpp : "") + ");\n" +
+               I + "auto& " + cpp + " = *" + cpp + "_frame;\n";
+    }
+
+    // Replaces the declarations of the shared variables that one block opened.
+    void close_frame_block(size_t first, std::string& o, const std::string& I) {
+        for (size_t i = frame_vars_.size(); i > first; --i)
+            if (const auto& var = frame_vars_[i - 1]; var.shared) {
+                // Each entry of the block owns a new instance.
+                o.replace(var.at, var.length, shared_frame(var.cpp, var.type, !var.length, I));
+            }
+        frame_vars_.resize(first);
+    }
+
+    static bool mentions_name(const std::string& text, const std::string& name) {
+        auto word = [](char ch) { return ch == '_' || std::isalnum(static_cast<unsigned char>(ch)); };
+        for (size_t at = text.find(name); at != std::string::npos; at = text.find(name, at + 1))
+            if ((at == 0 || !word(text[at - 1])) &&
+                (at + name.size() == text.size() || !word(text[at + name.size()]))) return true;
+        return false;
+    }
+
+    // Whether generated text assigns the variable, directly or through a string method.
+    static bool writes_name(const std::string& text, const std::string& name) {
+        auto word = [](char ch) { return ch == '_' || std::isalnum(static_cast<unsigned char>(ch)); };
+        for (size_t at = text.find(name); at != std::string::npos; at = text.find(name, at + 1)) {
+            const size_t end = at + name.size();
+            if (at && word(text[at - 1])) continue;
+            if (text.compare(end, 3, " = ") == 0 || text.compare(end, 4, " += ") == 0) return true;
+            const size_t open = text.rfind("sv_str_", at);
+            if (at && text[at - 1] == '(' && open != std::string::npos && text.find('(', open) == at - 1) {
+                const std::string_view method(text.data() + open + 7, at - open - 8);
+                if (method.starts_with("putc") || method.find("toa") != std::string_view::npos) return true;
+            }
+        }
+        return false;
+    }
+
+    // Variables of the blocks inside a detached child of a function. The function declares its own
+    // variables at the top, and so does the child.
+    std::string child_locals(Node* child) {
+        std::string text;
+        if (!cur_fn_ || coro_fns_.contains(cur_fn_)) return text;
+        for (Sig* l : cur_fn_->locals)
+            for (Node* n = l->node; n; n = n->parent)
+                if (n == child) {
+                    text += "    " + sig_cpp_type(l, false) + " " + l->cpp + "{};\n";
+                    break;
+                }
+        return text;
+    }
+
+    // When a fork is the last statement of a function and has one child, that child is the only
+    // remaining user of the function's variables, so it can own a copy. Every other shape shares
+    // them. The child is the only thing a function leaves behind, so nothing else needs the frame.
+    void capture_function_frame(Node* fork, const std::string& child, std::string& params, std::string& args, std::string& bind) {
         if (!cur_fn_ || coro_fns_.contains(cur_fn_)) return;
-        auto mentions = [&](const std::string& name) {
-            auto word = [](char ch) { return ch == '_' || std::isalnum(static_cast<unsigned char>(ch)); };
-            for (size_t at = child.find(name); at != std::string::npos; at = child.find(name, at + 1))
-                if ((at == 0 || !word(child[at - 1])) &&
-                    (at + name.size() == child.size() || !word(child[at + name.size()]))) return true;
-            return false;
-        };
         std::vector<Sig*> used;
+        std::vector<Arr*> arrays;
+        bool shared = false;
         for (size_t i = 0; i < cur_fn_->params.size(); ++i) {
             Sig* p = cur_fn_->params[i];
             if (!p || p->is_static_formal || cur_fn_->bindings.contains(p)) continue;
-            if (!mentions(p->parr ? p->parr->cpp : p->cpp)) continue;
-            if (p->parr || (i < cur_fn_->param_dirs.size() && cur_fn_->param_dirs[i] != 1)) {
-                unsupported(fork, "FORK_FRAME: detached child uses an array, output or ref argument of a function");
+            if (!mentions_name(child, p->parr ? p->parr->cpp : p->cpp)) continue;
+            if (i < cur_fn_->param_dirs.size() && cur_fn_->param_dirs[i] != 1) {
+                unsupported(fork, "FORK_FRAME: detached child uses an output or ref argument of a function");
                 return;
             }
-            used.push_back(p);
+            if (p->parr) { arrays.push_back(p->parr); shared = true; }
+            else used.push_back(p);
         }
         for (Sig* l : cur_fn_->locals)
-            if (l->node && l->node->parent == cur_fn_->node && mentions(l->cpp)) used.push_back(l);
-        if (used.empty()) return;
+            if (l->node && l->node->parent == cur_fn_->node && mentions_name(child, l->cpp)) used.push_back(l);
+        for (Arr* a : cur_fn_->automatic_containers)
+            if (mentions_name(child, a->cpp)) { arrays.push_back(a); shared = true; }
+        std::vector<FrameVar*> block_vars;
+        for (auto& var : frame_vars_)
+            if (var.scope != cur_fn_->node && mentions_name(child, var.cpp)) block_vars.push_back(&var);
+        if (used.empty() && arrays.empty() && block_vars.empty()) return;
         Node* last = ref1(cur_fn_->node, "Stmt");
         while (last && last != fork && (last->object_type() == OT::Begin || last->object_type() == OT::NamedBegin)) {
             const auto stmts = lst(last, "Stmts");
             last = stmts.empty() ? nullptr : stmts.back();
         }
-        if (last != fork || lst(fork, "Stmts").size() != 1) {
-            unsupported(fork, "FORK_FRAME: function variables shared with a detached child require one child in a final fork");
+        shared |= last != fork || lst(fork, "Stmts").size() != 1 || !block_vars.empty();
+        if (!shared) {
+            for (Sig* v : used) {
+                params += ", " + sig_cpp_type(v, false) + " " + v->cpp;
+                args += ", " + v->cpp;
+            }
             return;
         }
-        for (Sig* v : used) {
-            params += ", " + sig_cpp_type(v, false) + " " + v->cpp;
-            args += ", " + v->cpp;
+        const auto share = [&](const std::string& cpp, const std::string& type) {
+            params += ", std::shared_ptr<" + type + "> " + cpp + "_frame";
+            args += ", " + cpp + "_frame";
+            bind += "    auto& " + cpp + " = *" + cpp + "_frame;\n";
+        };
+        const auto function_level = [&](const std::string& cpp, const std::string& type) {
+            share(cpp, type);
+            auto& frames = cur_fn_->shared_frames;
+            if (std::none_of(frames.begin(), frames.end(), [&](const auto& f) { return f.first == cpp; })) frames.emplace_back(cpp, type);
+        };
+        for (Sig* v : used) function_level(v->cpp, sig_cpp_type(v, false));
+        for (Arr* a : arrays) function_level(a->cpp, local_storage(a));
+        for (auto* var : block_vars) {
+            share(var->cpp, var->type);
+            var->shared = true;
         }
     }
 
@@ -18389,6 +18725,10 @@ protected:
 
     void gen_plain_stmt(Node* s, std::string& o, int in, bool comb) {
         if (!s) return;
+        with_places(s, o, [&] { gen_stmt_once(s, o, in, comb); });
+    }
+
+    void gen_stmt_once(Node* s, std::string& o, int in, bool comb) {
         struct RootScopeGuard {
             Node*& slot;
             Node* prev;
@@ -18433,12 +18773,14 @@ protected:
                         cprocs.push_back("_fc" + std::to_string(bi));
                         std::string child;
                         gen_coro_stmt(stmts[bi], child, 2);
-                        std::string frame_params, frame_arg;
-                        capture_function_frame(s, child, frame_params, frame_arg);
+                        std::string frame_params, frame_arg, frame_bind;
+                        capture_function_frame(s, child, frame_params, frame_arg, frame_bind);
                         frame_args.push_back(frame_arg);
                         std::string hb;
                         hb += "  " + std::string(is_static_cls ? "static " : "") + "vsim_rt::VCoro " + hname + "(" + coro_helper_params_sig(has_self) + frame_params + ") {\n";
                         if (has_self) hb += "    (void)_self;\n";
+                        hb += frame_bind;
+                        hb += child_locals(stmts[bi]);
                         hb += "    vsim_rt::VProcFinishGuard _fg{_proc};\n";
                         hb += "    co_await " + top + "_coro_sched.defer_active(_proc);\n";
                         hb += "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
@@ -18474,13 +18816,16 @@ protected:
             case OT::NamedBegin: {
                 const bool is_fork = s->object_type() == OT::ForkStmt || s->object_type() == OT::NamedFork;
                 const auto outer_arrays = active_block_arrays_;
+                const size_t outer_frames = frame_vars_.size();
                 o += I + "{\n";
                 for (Node* bv : lst(s, "Variables")) {
                     if (auto it = arr_by_node_.find(bv); it != arr_by_node_.end() && it->second->block_array) {
                         // C++ scope handles normal exit, continue, break and unwinding.
                         Arr* map = it->second;
                         ++active_block_arrays_;
-                        o += I + "  " + local_storage(map) + " " + map->cpp + "{};\n";
+                        const std::string declaration = I + "  " + local_storage(map) + " " + map->cpp + "{};\n";
+                        frame_vars_.push_back({map->cpp, local_storage(map), s, o.size(), declaration.size(), false});
+                        o += declaration;
                         Node* saved = cur_scope_;
                         cur_scope_ = s;
                         if (map->akind != 3) {
@@ -18529,6 +18874,7 @@ protected:
                         o += I + "  " + lcpp + " = " + (l->w > 64 ? val : "static_cast<" + sig_cpp_type(l, false) + ">(" + val + ")") + ";\n";
                     }
                     cur_scope_ = saved_scope;
+                    if (l->local) frame_vars_.push_back({l->cpp, sig_cpp_type(l, false), s, o.size(), 0, false});
                 }
                 for (Node* ev : lst(s, "Named_events")) {
                     auto eit = sig_by_node_.find(ev);
@@ -18563,6 +18909,7 @@ protected:
                 if (push_blk) named_block_stack_.pop_back();
                 cur_scope_ = saved_blk_scope;
                 active_block_arrays_ = outer_arrays;
+                close_frame_block(outer_frames, o, I + "  ");
                 o += I + "}\n";
                 if (target) {
                     o += I + block_exits_.at(s) + ":;\n";
@@ -19129,6 +19476,10 @@ protected:
                         else o += I + "return " + arr_expr_cpp(v) + ";\n";
                     } else if (cur_fn_->ret_akind) {
                         const std::string ac = arr_expr_cpp(v);
+                        if (ac.empty() && cur_fn_->sequence_result) {
+                            o += I + "return " + array_value(cur_fn_->sequence_result, v) + ";\n";
+                            return;
+                        }
                         if (ac.empty()) { err("unsupported container return value"); return; }
                         o += I + "return std::remove_cvref_t<decltype(_ret)>(" + ac + ".begin(), " + ac + ".end());\n";
                     } else if (cur_fn_->ret_cls) {
@@ -21710,6 +22061,7 @@ protected:
         loop_labels_.clear();
         // A callee's %m names its own blocks, not those of the caller.
         auto save_blocks = std::exchange(named_block_stack_, {});
+        auto save_frames = std::exchange(frame_vars_, {});
         cur_fn_ = f;
         cur_cls_ = f->owner_cls;
         cur_rw_ = f->owner_cls ? nullptr : &f->rwset;
@@ -21724,6 +22076,7 @@ protected:
         std::string rtype = f->is_task ? std::string("void")
                           : f->fixed_result ? local_storage(f->fixed_result)
                           : f->return_map ? map_storage(f->return_map)
+                          : f->sequence_result ? local_storage(f->sequence_result)
                           : f->ret_akind ? ((f->ret_akind == 1 ? std::string("std::vector<") : std::string("std::deque<")) + (f->ret_estr ? std::string("std::string") : stype(f->ret_ew)) + ">")
                           : (f->ret_cls ? ("std::shared_ptr<" + f->ret_cls->cpp + ">")
                           : (f->ret_str ? std::string("std::string")
@@ -21745,6 +22098,12 @@ protected:
             for (auto* attr:lst(ref1(f->node,"Return"),"Attributes"))
                 if (attr->name()=="vfe.static_result.1") static_result=true;
         const std::string slot=f->cpp+"_result";
+        // An input is a variable that the body may assign, but handles and strings arrive by reference.
+        const auto copied = [&](size_t i) {
+            const Sig* p = f->params[i];
+            const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
+            return dir == 1 && !p->parr && !p->is_static_formal && (p->vkind == 3 || p->vkind == 2) && writes_name(body, p->cpp);
+        };
         std::string c = static_result ? "  "+rtype+" "+slot+"{};\n" : "";
         c += "  " + vkw + rtype + " " + f->cpp + "(";
         for (size_t i = 0, emitted = 0; i < f->params.size(); ++i) {
@@ -21752,7 +22111,7 @@ protected:
             if (emitted++) c += ", ";
             const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
             const std::string pt = sig_cpp_type(f->params[i], false);
-            const std::string aname = f->params[i]->is_static_formal ? ("_arg_" + std::to_string(i)) : f->params[i]->cpp;
+            const std::string aname = f->params[i]->is_static_formal || copied(i) ? ("_arg_" + std::to_string(i)) : f->params[i]->cpp;
             if (Arr* pa = f->params[i]->parr) {
                 const std::string et = arr_elem_cpp_type(pa);
                 c += (pa->akind == 0 ? local_storage(pa) : pa->akind == 1 ? "std::vector<" + et + ">" : pa->akind == 2 ? "std::deque<" + et + ">" :
@@ -21765,6 +22124,9 @@ protected:
         const bool pure = f->pure_method || (f->owner_cls && f->owner_cls->is_interface);
         if (pure) f->code = c + ") = 0;\n";
         c += ") {\n";
+        for (size_t i = 0; i < f->params.size(); ++i)
+            if (!f->bindings.contains(f->params[i]) && copied(i))
+                c += "    " + sig_cpp_type(f->params[i], false) + " " + f->params[i]->cpp + " = _arg_" + std::to_string(i) + ";\n";
         if (!f->static_formal_decls.empty()) {
             for (size_t i = 0; i < f->params.size(); ++i) {
                 Sig* p = f->params[i];
@@ -21834,7 +22196,10 @@ protected:
                 !emit_array_call(la, la->init, acc_arr(la), c, "    "))
                 unsupported(la->init, "automatic array initializer");
         }
+        if (!f->shared_frames.empty()) c += "    {\n";
+        for (const auto& [cpp, type] : f->shared_frames) c += shared_frame(cpp, type, true, "    ");
         c += body;
+        if (!f->shared_frames.empty()) c += "    }\n";
         if (f->is_task && !f->static_formal_decls.empty()) {
             for (size_t i = 0; i < f->params.size(); ++i) {
                 Sig* p = f->params[i];
@@ -21848,6 +22213,7 @@ protected:
         if (!pure) f->code = std::move(c);
         f->generated = true;
         f->in_progress = false;
+        frame_vars_ = std::move(save_frames);
         named_block_stack_ = std::move(save_blocks);
         cur_fn_ = save_fn;
         cur_cls_ = save_cls;
@@ -23896,6 +24262,14 @@ protected:
         return res;
     }
 
+    bool calls_task(Node* root) {
+        bool found = false;
+        walk_coro_ast(root, [&](Node* s) {
+            found |= s->object_type() == OT::TaskCall || s->object_type() == OT::MethodTaskCall;
+        });
+        return found;
+    }
+
     bool stmt_has_coro_op(Node* root) {
         if (!root) return false;
         bool found = false;
@@ -25651,6 +26025,10 @@ protected:
 
     void gen_plain_coro_stmt(Node* s, std::string& o, int in) {
         if (!s) return;
+        with_places(s, o, [&] { gen_coro_stmt_once(s, o, in); });
+    }
+
+    void gen_coro_stmt_once(Node* s, std::string& o, int in) {
         const std::string I = ind_s(in);
         const std::string top = cur_cls_ ? "_g_top->" : "";
         switch (s->object_type()) {
@@ -26066,7 +26444,8 @@ protected:
             }
             case OT::ForeverStmt: {
                 Node* body = ref1(s, "VpiStmt");
-                if (!has_local_break(body) && !stmt_has_coro_op(body)) {
+                // A called task can end the simulation or the thread, and an override can wait.
+                if (!has_local_break(body) && !stmt_has_coro_op(body) && !calls_task(body)) {
                     unsupported(s, "FOREVER_EXIT: expected a two-state procedural loop with a local break");
                     return;
                 }
@@ -26164,6 +26543,11 @@ protected:
                         auto args = lst(s, "Tf_call_args");
                         const bool untyped_mb = pc && pc->is_mailbox && pc->mb_elem_vkind == -1;
                         std::string pre, post, call;
+                        struct Receiver {
+                            std::string& slot;
+                            ~Receiver() { slot.clear(); }
+                        } receiver_guard{default_receiver_};
+                        default_receiver_.clear();
                         if (is_super) {
                             call = "co_await " + pc->cpp + "::" + m->cpp + "(_proc";
                         } else if (m->is_static) {
@@ -26172,6 +26556,7 @@ protected:
                             const std::string recv = tmp();
                             pre += I + "  auto " + recv + " = " + checked_instance(s, gen_cls_expr(pfx)) + ";\n";
                             call = "co_await " + recv + "->" + m->cpp + "(_proc";
+                            default_receiver_ = recv + "->";
                         }
                         for (size_t i = 0; i < m->params.size(); ++i) {
                             if (m->bindings.contains(m->params[i])) continue;
@@ -27978,6 +28363,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         if (!f || f->is_task) return "void";
         if (f->fixed_result) return local_storage(f->fixed_result);
         if (f->return_map) return map_storage(f->return_map);
+        if (f->sequence_result) return local_storage(f->sequence_result);
         if (f->ret_akind) return std::string(f->ret_akind == 1 ? "std::vector<" : "std::deque<") + (f->ret_estr ? "std::string" : stype(f->ret_ew)) + ">";
         if (f->ret_cls) return "std::shared_ptr<" + f->ret_cls->cpp + ">";
         if (f->ret_str) return "std::string";
@@ -28471,6 +28857,33 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                  file, line, static_cast<unsigned>(key >> 32), static_cast<unsigned>(key & 0xffffffffULL));
     return map.fallback;
   }
+  // A reference to an entry, or to the default value of a missing one, for selections inside it.
+  template <class M, class K> static inline const typename M::mapped_type& vsim_map_ref(const M& m, const K& k) {
+    auto it = m.find(k);
+    return it != m.end() ? it->second : m.fallback;
+  }
+  // Array methods with a clause of any type. The key type is that of the clause.
+  template <class C> static inline auto& vsim_any_element(C& c) {
+    if constexpr (requires { typename C::mapped_type; }) return c.begin()->second;
+    else return *c.begin();
+  }
+  template <class F, class C> static auto vsim_key_set(F, C& c) {
+    using Key = std::decay_t<std::invoke_result_t<F, decltype(vsim_any_element(c))>>;
+    return std::set<Key, VsimOrder<Key, false>>{};
+  }
+  template <class F, class C> static auto vsim_key_of(F, C& c) {
+    return std::decay_t<std::invoke_result_t<F, decltype(vsim_any_element(c))>>{};
+  }
+  template <bool Descending, class C, class F> static void vsim_order_by(C& c, F key) {
+    using Key = std::decay_t<std::invoke_result_t<F, decltype(*c.begin())>>;
+    std::vector<std::pair<Key, typename C::value_type>> items;
+    for (auto& item : c) { auto value = key(item); items.emplace_back(std::move(value), item); }
+    std::stable_sort(items.begin(), items.end(), [](const auto& a, const auto& b) {
+      return Descending ? b.first < a.first : a.first < b.first;
+    });
+    auto out = c.begin();
+    for (auto& item : items) *out++ = std::move(item.second);
+  }
   template <class M, class K> static inline typename M::mapped_type vsim_map_rd(const M& m, const K& k) {
     auto it = m.find(k);
     return it != m.end() ? it->second : m.fallback;
@@ -28627,6 +29040,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     for (Fn* m : c->methods) {
                         if (m->generated) o += m->code;
                     }
+                    if (auto defaults = class_defaults_.find(c); defaults != class_defaults_.end()) o += defaults->second;
                     if (use_coro_) {
                         if (auto ch = coro_cls_helpers_.find(c); ch != coro_cls_helpers_.end()) o += ch->second;
                     }

@@ -611,6 +611,7 @@ struct Verilated {
         if (auto* c = VerilatedContext::newest().load(std::memory_order_acquire)) return c;
         return defaultContextp();
     }
+    static VerilatedContext* lastContextp() { return threadContextp(); }
     static void commandArgs(int argc, const char* const* argv) { threadContextp()->commandArgs(argc, argv); }
     static void commandArgs(int argc, char** argv) { threadContextp()->commandArgs(argc, argv); }
     static bool gotFinish() { return threadContextp()->gotFinish(); }

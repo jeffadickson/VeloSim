@@ -1,0 +1,729 @@
+    // General selections. The statement generators know many exact shapes of operand and refuse
+    // the rest. When one of them refuses a statement, its operands are named again here: each
+    // selection through objects, structures and arrays becomes a reference to one synthetic
+    // variable whose C++ text is the selected storage. The generators then only see variables.
+    struct Place {
+        Sig* sig = nullptr; // Describes a scalar, handle, string or structure.
+        Arr* arr = nullptr; // Describes an array.
+        std::string expr;
+        bool ok() const { return sig || arr; }
+    };
+
+    std::vector<std::unique_ptr<Sig>> place_sigs_;
+    std::vector<std::unique_ptr<Arr>> place_arrs_;
+
+    Sig* place_sig(Sig value) {
+        place_sigs_.push_back(std::make_unique<Sig>(std::move(value)));
+        return place_sigs_.back().get();
+    }
+
+    // A variable of the given type. It has no storage of its own.
+    Sig* typed_place(Node* ts, uint32_t w, bool sgn) {
+        ts = unwrap_ts(ts);
+        OT kind = OT::LogicVar;
+        if (ts) switch (ts->object_type()) {
+            case OT::StringTypespec: kind = OT::StringVar; break;
+            case OT::ClassTypespec: kind = OT::ClassVar; break;
+            case OT::StructTypespec: kind = OT::StructVar; break;
+            case OT::UnionTypespec: kind = OT::UnionVar; break;
+            case OT::EnumTypespec: kind = OT::EnumVar; break;
+            default: break;
+        }
+        Node* var = synth_db_.create(kind);
+        var->set_int("VpiSize", w);
+        var->set_bool("VpiSigned", sgn);
+        if (ts) var->set_ref("Typespec", ts);
+        Sig s;
+        s.id = next_id_++;
+        s.node = var;
+        s.w = w;
+        s.sgn = sgn;
+        s.local = true;
+        if (ts && ts->object_type() == OT::EnumTypespec)
+            for (Node* member : lst(ts, "Enum_consts"))
+                if (ConstVal value = parse_const(member); value.ok) s.enum_vals.emplace_back(value.v(), member->name());
+        if (extract_range(var, s.left_range, s.right_range, &s.packed_ranges)) {
+            s.has_range = true;
+            if (s.packed_ranges.size() > 1) {
+                s.left_range = static_cast<int32_t>(w) - 1;
+                s.right_range = 0;
+            }
+        } else if (w > 1) {
+            s.left_range = static_cast<int32_t>(w) - 1;
+            s.has_range = true;
+        }
+        return place_sig(std::move(s));
+    }
+
+    // The type of one element of an array.
+    Place element_type(const Arr* a) {
+        if (a->row) return {nullptr, a->row, {}};
+        if (!a->axes.empty() || a->string_record || a->string_rank) return {};
+        Sig* s = typed_place(a->elem_mixed_rec ? a->elem_mixed_rec : a->ets, a->ew, a->esgn);
+        s->cls = a->elem_cls;
+        s->mixed_record = a->elem_mixed_rec;
+        s->is_shortreal = a->elem_is_shortreal;
+        s->vif_def = a->elem_vif_def;
+        s->vif_modport = a->elem_vif_modport;
+        s->vif_is_modport = a->elem_vif_is_modport;
+        s->vkind = a->elem_cls ? 3 : a->elem_is_str ? 2 : a->elem_is_real ? 1 : a->elem_is_event ? 5 :
+                   !a->elem_vif_def.empty() ? 6 : 0;
+        return {s, nullptr, {}};
+    }
+
+    bool any_nested_ = false;     // The design has an array whose elements are arrays.
+    bool crosses_nested_ = false; // The last place went through one.
+    bool nested_only_ = false;    // Name only such places.
+
+    Place element_place(const Place& base, Node* index, Node* select, ElementUse use) {
+        const Arr* a = base.arr;
+        // The row bound is not known here, so a write could exceed it.
+        if (!a || !index || a->bounded_queue) return {};
+        crosses_nested_ |= a->row != nullptr;
+        Place out = element_type(a);
+        if (!out.ok()) return {};
+        const std::string key = array_key(base.arr, index);
+        if (a->akind == 3) {
+            out.expr = use == ElementUse::read ? "vsim_map_ref(" + base.expr + ", " + key + ")" : base.expr + "[" + subscript(key) + "]";
+        } else {
+            std::string offset = a->akind ? key : "(" + arr_index_i64(base.arr, index, select) + ") - (" + std::to_string(a->lo) + "LL)";
+            out.expr = record_element_ref(base.expr, offset, a->akind == 2 && use == ElementUse::assign);
+        }
+        return out;
+    }
+
+    // An array that is a member of a structure. Structures keep fixed dimensions in
+    // declaration order, which is only the order of an array variable when it ascends.
+    Arr* member_array(const MixedRecMember& member, size_t dimension) {
+        const size_t fixed = member.arr_dims.size();
+        const size_t resizable = member.row_kinds.empty() ? (member.seq_akind ? 1 : 0) : member.row_kinds.size();
+        if (dimension >= fixed + resizable) return nullptr;
+        auto a = std::make_unique<Arr>();
+        a->id = next_id_++;
+        a->function_local = true;
+        if (dimension < fixed) {
+            const auto [left, right] = member.arr_dims[dimension];
+            if (left > right) return nullptr;
+            a->left = a->lo = left;
+            a->right = right;
+            a->depth = right - left + 1;
+            a->fixed_bounds.emplace_back(left, right);
+        } else {
+            a->akind = member.row_kinds.empty() ? member.seq_akind : member.row_kinds[dimension - fixed];
+        }
+        if (dimension + 1 < fixed + resizable) {
+            a->row = member_array(member, dimension + 1);
+            if (!a->row) return nullptr;
+        } else {
+            a->ew = member.w;
+            a->esgn = member.sgn;
+            a->ets = unwrap_ts(member.elem_ts);
+            a->elem_cls = member.cls;
+            a->elem_is_str = member.is_str;
+            a->elem_is_real = member.is_real;
+            a->elem_is_shortreal = member.is_shortreal;
+            a->elem_mixed_rec = member.nested_rec;
+        }
+        place_arrs_.push_back(std::move(a));
+        return place_arrs_.back().get();
+    }
+
+    // One named member of an object or of an unpacked structure.
+    Place member_place(const Place& base, const std::string& name, Node* where, bool super) {
+        if (!base.sig) return {};
+        if (base.sig->vkind == 3 && base.sig->cls) {
+            Cls* c = base.sig->cls;
+            Sig* field = c->find_field(name);
+            Arr* array = field ? nullptr : c->find_arr_field(name);
+            if (!field && !array) return {};
+            if (field ? field->static_prop : array->static_prop)
+                return {field, array, field ? rd_raw(field) : acc_arr(array)};
+            const std::string object = super ? c->cpp + "::" : checked_instance(where, base.expr) + "->";
+            return {field, array, object + (field ? field->cpp : array->cpp)};
+        }
+        if (!base.sig->mixed_record) return {};
+        for (const auto& member : mixed_rec_defs_.at(base.sig->mixed_record).members) {
+            if (member.sv_name != name) continue;
+            const std::string expr = "(" + base.expr + ")." + member.cpp_field;
+            if (!member.arr_dims.empty() || member.seq_akind || !member.row_kinds.empty()) {
+                Arr* array = member_array(member, 0);
+                return array ? Place{nullptr, array, expr} : Place{};
+            }
+            if (member.is_unsupported_arr) return {};
+            Sig* s = typed_place(member.nested_rec ? member.nested_rec : member.ts, member.w, member.sgn);
+            s->cls = member.cls;
+            s->mixed_record = member.nested_rec;
+            s->is_shortreal = member.is_shortreal;
+            s->vkind = member.is_str ? 2 : member.cls ? 3 : member.is_real ? 1 : 0;
+            return {s, nullptr, expr};
+        }
+        return {};
+    }
+
+    Place named_place(const Ref& ref) {
+        if (ref.sig && !ref.sig->is_scalar_ref && !ref.sig->string_record) {
+            if (ref.sig->parr) return {nullptr, ref.sig->parr, rd_raw(ref.sig)};
+            return {ref.sig, nullptr, rd_raw(ref.sig)};
+        }
+        if (ref.arr) {
+            if (cur_rw_) cur_rw_->reads.insert(ref.arr->id);
+            return {nullptr, ref.arr, acc_arr(ref.arr)};
+        }
+        return {};
+    }
+
+    // Resolves a selection. For a path, `consumed` is the number of leading elements that were
+    // resolved: the rest are packed fields or methods, which work on any variable.
+    Place find_place(Node* n, ElementUse use, size_t* consumed = nullptr) {
+        if (!n) return {};
+        switch (n->object_type()) {
+            case OT::RefObj:
+                if (n->name() == "this" || n->name() == "super") {
+                    if (!cur_cls_) return {};
+                    Sig* s = typed_place(nullptr, 64, false);
+                    s->vkind = 3;
+                    s->cls = n->name() == "this" ? cur_cls_ : cur_cls_->base;
+                    return s->cls ? Place{s, nullptr, gen_cls_expr(n)} : Place{};
+                }
+                return named_place(resolve_ref(n));
+            case OT::FuncCall:
+            case OT::MethodFuncCall: {
+                Cls* type = infer_cls(n);
+                Fn* fn = type ? nullptr : resolve_any_fn_call(n);
+                Node* record = fn && fn->ret ? fn->ret->mixed_record : nullptr;
+                if (!type && !record) return {};
+                Sig* s = typed_place(record, 64, false);
+                s->cls = type;
+                s->vkind = type ? 3 : 0;
+                s->mixed_record = record;
+                return {s, nullptr, type ? gen_cls_expr(n) : "(" + gen_self(n, self(n)) + ")"};
+            }
+            case OT::BitSelect: {
+                Node* base = ref1(n, "Actual_group");
+                const bool selection = base && (base->object_type() == OT::HierPath || base->object_type() == OT::BitSelect ||
+                                                base->object_type() == OT::RefObj);
+                Place from = selection ? find_place(base, use) : named_place(base_of(n));
+                return element_place(from, ref1(n, "VpiIndex"), n, use);
+            }
+            case OT::HierPath: {
+                const auto elems = path_elems(n);
+                if (elems.empty() || !elems[0]) return {};
+                size_t at = 1;
+                const OT head = elems[0]->object_type();
+                Place place = head == OT::RefObj && elems[0]->name() != "this" && elems[0]->name() != "super"
+                    ? named_place(hierarchy_root(elems, at, true)) : find_place(elems[0], use);
+                bool super = elems[0]->name() == "super";
+                for (; place.ok() && at < elems.size(); ++at, super = false) {
+                    std::vector<Node*> selects;
+                    Node* name = elems[at];
+                    while (name && name->object_type() == OT::BitSelect && ref1(name, "Actual_group")) {
+                        selects.push_back(name);
+                        name = ref1(name, "Actual_group");
+                    }
+                    Place next = member_place(place, name ? name->name() : "", n, super);
+                    for (auto select = selects.rbegin(); next.ok() && select != selects.rend(); ++select)
+                        next = element_place(next, ref1(*select, "VpiIndex"), *select, use);
+                    if (!next.ok()) break;
+                    place = next;
+                }
+                if (consumed) *consumed = at;
+                else if (at != elems.size()) return {};
+                return place;
+            }
+            default:
+                return {};
+        }
+    }
+
+    // A place whose text contains a refused expression, such as an index of the wrong type, is no place.
+    // The generator then reports the refusal for the original selection.
+    Place accepted_place(Node* n, ElementUse use, size_t* consumed = nullptr) {
+        const size_t errors = res_.errors.size(), repeats = repeated_errors_;
+        Place place = find_place(n, use, consumed);
+        return res_.errors.size() == errors && repeats == repeated_errors_ ? place : Place{};
+    }
+
+    // A reference to a new variable that stands for the place.
+    Node* place_ref(const Place& place, Node* from) {
+        Node* ref = synth_db_.create(OT::RefObj);
+        Node* var = nullptr;
+        if (place.sig) {
+            Sig copy = *place.sig;
+            copy.cpp = place.expr;
+            copy.local = true;
+            copy.nba = copy.static_prop = copy.is_scalar_ref = false;
+            copy.init = nullptr;
+            Node* type = copy.node;
+            var = synth_db_.create(type ? type->object_type() : OT::LogicVar);
+            if (type) {
+                var->set_int("VpiSize", copy.w);
+                if (Node* ts = ref1(type, "Typespec")) var->set_ref("Typespec", ts);
+            }
+            sig_by_node_[var] = place_sig(std::move(copy));
+        } else {
+            place_arrs_.push_back(std::make_unique<Arr>(*place.arr));
+            Arr* copy = place_arrs_.back().get();
+            copy->cpp = place.expr;
+            copy->function_local = true;
+            copy->static_prop = copy->nba = false;
+            copy->init = nullptr;
+            var = synth_db_.create(OT::ArrayVar);
+            arr_by_node_[var] = copy;
+        }
+        const std::string name = "$place" + std::to_string(next_name_++);
+        for (Node* node : {ref, var}) {
+            node->set_string("VpiName", name);
+            node->parent = from->parent;
+            node->file = from->file;
+            node->line_no = from->line_no;
+            node->column_no = from->column_no;
+        }
+        ref->set_ref("Actual_group", var);
+        return ref;
+    }
+
+    static void replace_item(Node* owner, std::string_view field, size_t index, Node* value) {
+        const auto items = owner->get_field_list(field);
+        for (auto& stored : owner->flat_values())
+            if (auto* list = std::get_if<std::vector<Node*>>(&stored); list && list->data() == items.data() && index < list->size()) {
+                (*list)[index] = value;
+                return;
+            }
+    }
+
+    // The formal directions of a call, when its target is known.
+    const std::vector<int>* call_directions(Node* call) {
+        Fn* fn = resolve_any_fn_call(call);
+        if (!fn && call->object_type() == OT::TaskCall) fn = resolve_fn(call);
+        if (!fn)
+            if (Cls* type = infer_cls(ref1(call, "Prefix"))) fn = call->name() == "new" ? type->ctor : type->find_method(call->name());
+        return fn ? &fn->param_dirs : nullptr;
+    }
+
+    // Replaces the selections below n, and n itself. Returns the node to use in its place.
+    Node* name_places(Node* n, ElementUse use, int depth, bool& changed) {
+        if (!n || depth > 200) return n;
+        const auto child = [&](const char* field, ElementUse how) {
+            Node* old = ref1(n, field);
+            if (Node* now = name_places(old, how, depth + 1, changed); now != old) n->set_ref(field, now);
+        };
+        const auto children = [&](const char* field, auto how) {
+            for (size_t i = 0; i < lst(n, field).size(); ++i) {
+                Node* old = lst(n, field)[i];
+                if (Node* now = name_places(old, how(i), depth + 1, changed); now != old) replace_item(n, field, i, now);
+            }
+        };
+        const auto read = [](size_t) { return ElementUse::read; };
+        // The indices come first, because the text of a place contains them.
+        const std::function<void(Node*)> indices = [&](Node* select) {
+            for (; select; select = ref1(select, "Actual_group")) {
+                if (select->object_type() == OT::HierPath) {
+                    for (Node* element : lst(select, "Path_elems")) indices(element);
+                    return;
+                }
+                if (select->object_type() == OT::FuncCall || select->object_type() == OT::MethodFuncCall) {
+                    name_places(select, ElementUse::read, depth + 1, changed);
+                    return;
+                }
+                if (select->object_type() != OT::BitSelect) return;
+                Node* old = ref1(select, "VpiIndex");
+                if (Node* now = name_places(old, ElementUse::read, depth + 1, changed); now != old) select->set_ref("VpiIndex", now);
+            }
+        };
+        switch (n->object_type()) {
+            case OT::RefObj: {
+                // A formal array is described by its parameter.
+                Ref ref = n->name() == "this" || n->name() == "super" ? Ref{} : resolve_ref(n);
+                if (!ref.sig || !ref.sig->parr || nested_only_) return n;
+                changed = true;
+                return place_ref(named_place(ref), n);
+            }
+            case OT::HierPath: {
+                const auto elems = path_elems(n);
+                if (elems.empty() || elems.back()->name() == "rand_mode" || elems.back()->name() == "constraint_mode") return n;
+                indices(n);
+                size_t used = 0;
+                crosses_nested_ = false;
+                Place place = accepted_place(n, use, &used);
+                if (!place.ok() || (nested_only_ && !crosses_nested_) || (used <= 1 && elems[0]->object_type() == OT::RefObj)) return n;
+                changed = true;
+                Node* ref = place_ref(place, n);
+                if (used == elems.size()) return ref;
+                Node* path = synth_db_.create(OT::HierPath);
+                path->set_string("VpiName", n->name());
+                path->parent = n->parent;
+                path->file = n->file;
+                path->line_no = n->line_no;
+                path->column_no = n->column_no;
+                if (Node* ts = ref1(n, "Typespec")) path->set_ref("Typespec", ts);
+                path->add_list_ref("Path_elems", ref);
+                for (size_t i = used; i < elems.size(); ++i) path->add_list_ref("Path_elems", elems[i]);
+                return path;
+            }
+            case OT::BitSelect: {
+                indices(n);
+                crosses_nested_ = false;
+                if (Place place = accepted_place(n, use); place.ok() && (!nested_only_ || crosses_nested_)) {
+                    changed = true;
+                    return place_ref(place, n);
+                }
+                child("Actual_group", use);
+                return n;
+            }
+            case OT::PartSelect:
+            case OT::IndexedPartSelect:
+                for (const char* field : {"Left_range", "Right_range", "Base_expr", "Width_expr"}) child(field, ElementUse::read);
+                if (Node* base = ref1(n, "Actual_group"); base && (base->object_type() == OT::HierPath || base->object_type() == OT::BitSelect))
+                    child("Actual_group", use);
+                return n;
+            case OT::Operation: {
+                const int64_t op = n->get_field_int("VpiOpType");
+                const bool writes = op == V::VpiAssignmentOp || op == V::VpiPostIncOp || op == V::VpiPostDecOp ||
+                                    op == V::VpiPreIncOp || op == V::VpiPreDecOp;
+                children("Operands", [&](size_t i) { return writes && i == 0 ? ElementUse::assign : use; });
+                return n;
+            }
+            case OT::TaggedPattern:
+                child("Pattern", ElementUse::read);
+                return n;
+            case OT::FuncCall:
+            case OT::MethodFuncCall:
+            case OT::TaskCall:
+            case OT::MethodTaskCall:
+            case OT::SysFuncCall:
+            case OT::SysTaskCall: {
+                const std::string method = n->name();
+                if (method == "rand_mode" || method == "constraint_mode" || method == "randomize") return n;
+                static const std::set<std::string, std::less<>> modifies{"push_back", "push_front", "pop_back", "pop_front", "insert",
+                    "delete", "sort", "rsort", "reverse", "shuffle", "putc", "itoa", "hextoa", "octtoa", "bintoa", "realtoa"};
+                child("Prefix", modifies.contains(method) ? ElementUse::receiver : ElementUse::read);
+                const auto* directions = call_directions(n);
+                children("Tf_call_args", [&](size_t i) {
+                    const bool output = directions ? i < directions->size() && (*directions)[i] != 1
+                        : method == "first" || method == "last" || method == "next" || method == "prev" ||
+                          (i == 0 && (method == "$cast" || method == "$sformat" || method == "$swrite")) ||
+                          (method == "$value$plusargs" && i == 1);
+                    return output ? ElementUse::assign : ElementUse::read;
+                });
+                if (has_projection(n) && bind_projection(n)) child("With", ElementUse::read);
+                return n;
+            }
+            case OT::Assignment:
+                // A nonblocking store happens later, when the text of the place means something else.
+                if (n->get_field_bool("VpiBlocking")) child("Lhs", ElementUse::assign);
+                child("Rhs", ElementUse::read);
+                return n;
+            case OT::CaseItem:
+                children("VpiExprs", read);
+                return n;
+            case OT::CaseStmt:
+                child("VpiCondition", ElementUse::read);
+                for (Node* item : lst(n, "Case_items")) name_places(item, ElementUse::read, depth + 1, changed);
+                return n;
+            case OT::Begin:
+            case OT::NamedBegin:
+            case OT::ForkStmt:
+            case OT::NamedFork:
+                for (Node* v : lst(n, "Variables")) {
+                    Node* old = ref1(v, "Expr");
+                    if (Node* now = name_places(old, ElementUse::read, depth + 1, changed); now != old) v->set_ref("Expr", now);
+                }
+                return n;
+            case OT::ForStmt:
+                for (const char* list : {"VpiForInitStmts", "VpiForIncStmts"})
+                    for (Node* item : lst(n, list)) name_places(item, ElementUse::read, depth + 1, changed);
+                for (const char* one : {"VpiForInitStmt", "VpiForIncStmt"}) name_places(ref1(n, one), ElementUse::read, depth + 1, changed);
+                child("VpiCondition", ElementUse::read);
+                return n;
+            case OT::IfStmt:
+            case OT::IfElse:
+            case OT::WhileStmt:
+            case OT::DoWhile:
+            case OT::Repeat:
+            case OT::WaitStmt:
+            case OT::ReturnStmt:
+            case OT::EventStmt:
+                child("VpiCondition", ElementUse::read);
+                return n;
+            default:
+                return n;
+        }
+    }
+
+    // Generates a statement, and generates it again with its places named if that was refused.
+    template <class Emit> void with_places(Node* s, std::string& o, Emit&& emit) {
+        const size_t errors = res_.errors.size(), text = o.size(), repeats = repeated_errors_;
+        const auto forget = [&] {
+            while (res_.errors.size() > errors) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+        };
+        // The exact shapes predate arrays of arrays, and could take such a selection for a bit.
+        if (any_nested_ && !opts_.four_state) {
+            bool named = false;
+            nested_only_ = true;
+            name_places(s, ElementUse::read, 0, named);
+            nested_only_ = false;
+            // Whatever could not be resolved here is reported by the generator itself.
+            forget();
+        }
+        emit();
+        if ((res_.errors.size() == errors && (!errors || repeats == repeated_errors_)) || opts_.four_state) return;
+        // A refusal inside the attempt must not be reported if the second one succeeds.
+        std::vector<std::string> first(res_.errors.begin() + static_cast<std::ptrdiff_t>(errors), res_.errors.end());
+        forget();
+        bool changed = false;
+        name_places(s, ElementUse::read, 0, changed);
+        self_memo_.clear();
+        if (changed) {
+            forget();
+            o.resize(text);
+            emit();
+            if (res_.errors.size() == errors) return;
+        }
+        // Neither attempt covers the statement. The first one names what the source says.
+        forget();
+        for (const auto& message : first) err(message);
+    }
+
+    // The iterator variables of a with clause that the front end lowered as an ordinary
+    // expression. The value has the element's own type, whatever that is.
+    bool bind_projection(Node* call) {
+        if (!call || (call->object_type() != OT::MethodFuncCall && call->object_type() != OT::MethodTaskCall)) return false;
+        Node* with = ref1(call, "With");
+        if (!with || !has_projection(call)) return false;
+        Arr* a = resolve_arr_expr(ref1(call, "Prefix"));
+        if (!a) return false;
+        const std::string id = std::to_string(projection_id(call));
+        std::unordered_set<Node*> seen;
+        const std::function<void(Node*)> visit = [&](Node* n) {
+            if (!n || !seen.insert(n).second) return;
+            if (Node* var = ref1(n, "Actual_group"); var && var->parent == call && !sig_by_node_.contains(var)) {
+                Sig copy;
+                if (var->name().ends_with(".index")) {
+                    if (a->key_cls || a->assoc_str_key || (a->akind == 3 && a->key_width > 64)) {
+                        copy.vkind = a->key_cls ? 3 : a->assoc_str_key ? 2 : 0;
+                        copy.cls = a->key_cls;
+                        copy.w = a->key_width ? a->key_width : 64;
+                    } else {
+                        copy.w = a->akind == 3 && a->key_width ? a->key_width : 32;
+                        copy.sgn = a->akind != 3 || a->key_signed;
+                    }
+                    copy.id = next_id_++;
+                    copy.node = var;
+                    copy.cpp = "_wp" + id;
+                } else {
+                    const Place element = element_type(a);
+                    if (!element.sig) return;
+                    copy = *element.sig;
+                    copy.cpp = "_wi" + id;
+                }
+                copy.local = true;
+                sig_by_node_[var] = place_sig(std::move(copy));
+            }
+            for (const char* list : {"Operands", "Path_elems", "Tf_call_args"})
+                for (Node* item : lst(n, list)) visit(item);
+            for (const char* one : {"Actual_group", "VpiIndex", "Left_range", "Right_range", "Base_expr", "Width_expr", "Prefix", "With"}) {
+                Node* next = ref1(n, one);
+                if (next && (std::string_view(one) != "Actual_group" || next->object_type() == OT::HierPath ||
+                             next->object_type() == OT::BitSelect || next->object_type() == OT::PartSelect ||
+                             next->object_type() == OT::RefObj)) visit(next);
+            }
+        };
+        visit(with);
+        return true;
+    }
+
+    std::unordered_map<Node*, int> projections_;
+    int projection_id(Node* call) {
+        return projections_.try_emplace(call, static_cast<int>(projections_.size())).first->second;
+    }
+
+    // Whether the front end tagged this call as one with a general clause.
+    std::optional<std::unordered_set<Node*>> projection_calls_;
+    bool has_projection(Node* call) {
+        if (!call || (call->object_type() != OT::MethodFuncCall && call->object_type() != OT::MethodTaskCall)) return false;
+        if (!projection_calls_) {
+            projection_calls_.emplace();
+            for (Node* tag : db_.get_factory(OT::Attribute))
+                if (tag->name() == "vfe.projection.1" && tag->parent) projection_calls_->insert(tag->parent->parent);
+        }
+        return projection_calls_->contains(call);
+    }
+
+    // A value that can be compared and ordered, with its C++ type.
+    std::string ordered_value(Node* n) {
+        if (infer_cls(n)) return gen_cls_expr(n);
+        if (is_str_expr(n)) return "std::string(" + gen_str_expr(n) + ")";
+        if (is_real_expr(n)) return "static_cast<double>(" + gen_real(n) + ")";
+        const SW sw = self(n);
+        if (sw.w > 64) {
+            if (sw.s) unsupported(n, "wide signed key of an array method");
+            return ty(sw.w) + "(" + gen(n, sw.w, sw.s) + ")";
+        }
+        const std::string bits = "static_cast<uint64_t>(" + gen(n, sw.w, sw.s) + ")";
+        return sw.s ? "vsim_sext(" + bits + ", " + std::to_string(sw.w) + ")" : bits;
+    }
+
+    // The queue that find, unique, min and max return, or the effect of an ordering method.
+    std::string projection_value(Node* call, const Arr* target) {
+        Node* prefix = ref1(call, "Prefix");
+        Node* with = ref1(call, "With");
+        if (!bind_projection(call)) {
+            unsupported(call, "array method " + call->name() + " on an unresolved array");
+            return "{}";
+        }
+        Arr* a = resolve_arr_expr(prefix);
+        if (cur_rw_) cur_rw_->reads.insert(a->id);
+        const std::string id = std::to_string(projection_id(call)), method = call->name();
+        const std::string item = "_wi" + id, at = "_wp" + id, key = ordered_value(with);
+        const std::string condition = [&] {
+            const SW sw = self(with);
+            return is_real_expr(with) ? "(" + gen_real(with) + ") != 0.0" : infer_cls(with) ? "static_cast<bool>(" + key + ")"
+                                                                        : nz(gen(with, sw.w, sw.s), sw.w);
+        }();
+        if (method == "sort" || method == "rsort") {
+            if (a->akind == 3) {
+                unsupported(call, "ordering an associative array");
+                return "0ULL";
+            }
+            if (cur_rw_) cur_rw_->writes.insert(a->id);
+            return "[&]() -> uint64_t { auto& _array = " + arr_expr_cpp(prefix) + "; int64_t " + at + " = -1; auto _key = [&](auto& " + item + ") { ++" + at + "; return " + key +
+                   "; }; vsim_order_by<" + (method == "sort" ? "false" : "true") + ">(_array, _key); return 0ULL; }()";
+        }
+        const bool index = method.ends_with("index");
+        const std::string type = target ? local_storage(target) : "std::deque<" + (index ? std::string(a->akind == 3 ? map_key_type(a) : "uint32_t")
+                                                                                        : arr_elem_cpp_type(a)) + ">";
+        if (target && !index && arr_elem_cpp_type(target) != arr_elem_cpp_type(a)) unsupported(call, "element type of an array method result");
+        const std::string selected = !index ? item : target && !target->assoc_str_key && !target->elem_is_str && !target->elem_cls
+            ? "static_cast<" + arr_elem_cpp_type(target) + ">(" + at + ")" : at;
+        std::string code = "[&]() -> " + type + " { auto _array = " + arr_expr_cpp(prefix) + "; " + type + " _found; ";
+        const std::string loop = a->akind == 3 ? "for (auto& [" + at + ", " + item + "] : _array) { (void)" + at + "; (void)" + item + "; "
+            : "int64_t " + at + " = -1; for (auto& " + item + " : _array) { ++" + at + "; ";
+        if (method == "find" || method == "find_index")
+            code += loop + "if (" + condition + ") _found.push_back(" + selected + "); } ";
+        else if (method == "find_first" || method == "find_first_index")
+            code += loop + "if (" + condition + ") { _found.push_back(" + selected + "); break; } } ";
+        else if (method == "find_last" || method == "find_last_index")
+            code += loop + "if (" + condition + ") { _found.clear(); _found.push_back(" + selected + "); } } ";
+        else if (method == "unique" || method == "unique_index")
+            code += "auto _seen = vsim_key_set([&](auto& " + item + ") { return " + key + "; }, _array); " + loop +
+                    "if (_seen.insert(" + key + ").second) _found.push_back(" + selected + "); } ";
+        else if (method == "min" || method == "max")
+            code += "bool _any = false; auto _best = vsim_key_of([&](auto& " + item + ") { return " + key + "; }, _array); " + loop +
+                    "auto _now = " + key + "; if (!_any || " + (method == "min" ? "_now < _best" : "_best < _now") +
+                    ") { _any = true; _best = _now; _found.clear(); _found.push_back(" + selected + "); } } ";
+        else unsupported(call, "array method " + method + " with this clause");
+        return code + "return _found; }()";
+    }
+
+    // One value of the element type of an array.
+    std::string element_value(const Arr* a, Node* n) {
+        if (a->row) return array_value(a->row, n);
+        if (a->elem_cls) return gen_cls_expr(n, a->elem_cls);
+        if (a->elem_is_str) return "std::string(" + gen_str_expr(n) + ")";
+        if (a->elem_mixed_rec) return mixed_record_value(a->elem_mixed_rec, n);
+        const std::string type = arr_elem_cpp_type(a);
+        if (a->elem_is_real) return "static_cast<" + type + ">(" + real_store_expr(a->elem_is_shortreal, gen_real(n)) + ")";
+        if (a->elem_is_event || !a->elem_vif_def.empty()) {
+            unsupported(n, "event or interface element of a nested array");
+            return type + "{}";
+        }
+        const SW sw = self(n);
+        const uint32_t w = std::max(a->ew, sw.w);
+        const std::string value = fit(gen(n, w, sw.s), w, false, a->ew);
+        return a->ew > 64 ? value : "static_cast<" + type + ">(" + value + ")";
+    }
+
+    // Whether the storage of one array is a value of the other: the same C++ type, with every
+    // fixed dimension in the same direction.
+    bool same_storage(const Arr* a, const Arr* b) const {
+        if (!a || !b || local_storage(a) != local_storage(b)) return false;
+        for (; a && b; a = a->row, b = b->row)
+            if (!a->akind && a->depth > 1 && (a->left > a->right) != (b->left > b->right)) return false;
+        return !a && !b;
+    }
+
+    // The value of an expression as a whole array of the given type.
+    std::string array_value(const Arr* type, Node* n) {
+        const std::string storage = local_storage(type);
+        if (!n) return storage + "{}";
+        if (has_projection(n)) return projection_value(n, type);
+        if (Arr* from = resolve_arr_expr(n)) {
+            if (cur_rw_) cur_rw_->reads.insert(from->id);
+            const std::string value = arr_expr_cpp(n);
+            if (same_storage(type, from)) return value;
+            const bool lists = type->akind && type->akind != 3 && from->akind != 3 && (from->akind || from->left <= from->right);
+            if (lists && !type->queue_limit && arr_elem_cpp_type(type) == arr_elem_cpp_type(from) &&
+                (!type->row || same_storage(type->row, from->row)))
+                return "[&]{ const auto& _from = " + value + "; return " + storage + "(_from.begin(), _from.end()); }()";
+            unsupported(n, "incompatible array value");
+            return storage + "{}";
+        }
+        const std::string name = n->name();
+        const OT kind = n->object_type();
+        if (kind == OT::FuncCall && name == "__empty_queue__") return storage + "{}";
+        if (kind == OT::FuncCall && name == "__new_array__" && type->akind == 1) {
+            const auto args = lst(n, "Tf_call_args");
+            const std::string size = args.empty() ? "0" : "static_cast<size_t>(std::max<int64_t>(0, " + as_i64(args[0]) + "))";
+            if (args.size() == 1) return storage + "(" + size + ")";
+            if (args.size() == 2)
+                return "[&]{ " + storage + " _grown = " + array_value(type, args[1]) + "; _grown.resize(" + size + "); return _grown; }()";
+        }
+        if (kind == OT::MethodFuncCall && (name == "pop_front" || name == "pop_back"))
+            if (Arr* from = resolve_arr_expr(ref1(n, "Prefix")); from && from->row && same_storage(type, from->row)) {
+                if (cur_rw_) cur_rw_->writes.insert(from->id);
+                return "vsim_q_" + name + "(" + arr_expr_cpp(ref1(n, "Prefix")) + ")";
+            }
+        const int64_t op = kind == OT::Operation ? n->get_field_int("VpiOpType") : 0;
+        if (kind == OT::Operation && (op == V::VpiConcatOp || op == V::VpiAssignmentPatternOp) && type->akind != 3) {
+            std::string code = "[&]{ std::vector<" + arr_elem_cpp_type(type) + "> _items; ";
+            for (Node* item : lst(n, "Operands")) {
+                if (item->object_type() == OT::TaggedPattern) {
+                    unsupported(item, "keyed pattern for a nested array");
+                    return storage + "{}";
+                }
+                Arr* part = op == V::VpiConcatOp ? resolve_arr_expr(item) : nullptr;
+                if (part && (!type->row || !same_storage(type->row, part))) {
+                    if (part->akind == 3 || arr_elem_cpp_type(part) != arr_elem_cpp_type(type)) {
+                        unsupported(item, "incompatible array in a concatenation");
+                        return storage + "{}";
+                    }
+                    const std::string order = !part->akind && part->left > part->right ? "r" : "";
+                    code += "{ const auto& _part = " + arr_expr_cpp(item) + "; _items.insert(_items.end(), _part." + order + "begin(), _part." +
+                            order + "end()); } ";
+                } else code += "_items.push_back(" + element_value(type, item) + "); ";
+            }
+            if (type->akind) return code + "return " + storage + "(_items.begin(), _items.end()); }()";
+            return code + storage + " _fixed{}; for (size_t _i = 0; _i < _items.size() && _i < _fixed.size(); ++_i) _fixed[" +
+                   (type->left > type->right ? "_fixed.size() - 1 - _i" : "_i") + "] = _items[_i]; return _fixed; }()";
+        }
+        if (kind == OT::Operation && op == V::VpiConditionOp) {
+            const auto parts = lst(n, "Operands");
+            if (parts.size() == 3) {
+                const SW sw = self(parts[0]);
+                return "(" + nz(gen(parts[0], sw.w, sw.s), sw.w) + " ? " + storage + "(" + array_value(type, parts[1]) + ") : " +
+                       storage + "(" + array_value(type, parts[2]) + "))";
+            }
+        }
+        if (Fn* source = resolve_any_fn_call(n); source && source->ret_akind && type->akind && type->akind <= 2 && !type->row) {
+            std::string body = "[&]() { " + storage + " _a{};\n";
+            if (emit_array_call(const_cast<Arr*>(type), n, "_a", body, "  ")) return body + "  return _a; }()";
+        }
+        unsupported(n, "expression as a whole array");
+        return storage + "{}";
+    }
+
+    // Methods of an array whose elements are arrays. Empty for the ones that need no element.
+    std::string row_method(Arr* a, Node* call, const std::string& array) {
+        const std::string method = call->name();
+        const auto args = lst(call, "Tf_call_args");
+        if (method == "size" || method == "num" || method == "exists" || method == "delete" || method == "first" ||
+            method == "last" || method == "next" || method == "prev" || method == "reverse") return {};
+        if (cur_rw_) cur_rw_->writes.insert(a->id);
+        if ((method == "push_back" || method == "push_front") && args.size() == 1 && a->akind == 2)
+            return "(" + array + "." + method + "(" + array_value(a->row, args[0]) + "), 0ULL)";
+        if (method == "insert" && args.size() == 2 && a->akind == 2)
+            return "(vsim_seq_insert(" + array + ", " + as_i64(args[0]) + ", " + array_value(a->row, args[1]) + "), 0ULL)";
+        if (method == "pop_front" || method == "pop_back") return "((void)vsim_q_" + method + "(" + array + "), 0ULL)";
+        unsupported(call, "method " + method + " of an array of arrays");
+        return "0ULL";
+    }

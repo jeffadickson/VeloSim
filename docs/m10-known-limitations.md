@@ -1625,6 +1625,22 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - `--savable` adds `VerilatedSave` and `VerilatedRestore`. Only a model generated from the same source can read the file. A model with delays, suspended processes or class objects is refused when it is generated.
 - A restored model has already run its `initial` blocks once in its constructor, so their output appears again. Verilator does not print it.
 
+### UVM library (C# path)
+
+- UVM 2017 1.0 compiles and runs, with and without the library's DPI code. It has been checked with
+  the Verilator test suite's UVM programs and with a testbench that has a sequencer, a driver, a monitor
+  on a virtual interface, a scoreboard, the configuration database, factory overrides and objections.
+  Files that rely on macros from an earlier file need `vfe-cs --single-unit`.
+- UVM 2020 does not elaborate yet. It needs associative arrays with class handles as keys in more
+  places, and classes that extend a specialization of an undeclared class.
+- A constraint in a package class that cannot be solved yet stops the simulation when the object is
+  randomized. A constraint outside a package, or one that the design itself draws, is refused at compile time.
+- `$size` of a dimension below the first is refused when that dimension can be resized. Select a row first.
+- A queue of fixed rows of strings (`typedef string row[3:2]; typedef row list[$]`) cannot be stored
+  whole in another queue. That is refused.
+- A local variable declared without `static` or `automatic` in a static function or task should keep its
+  value between calls (13.4.2). VeloSim starts it afresh on each call. One declared `static` keeps its value.
+
 ### IEEE 1800 vs. Verilator divergences preserved intentionally
 - Time literals: IEEE 1800-2023 5.8 rounds `1.2345678us` to the time precision, and VeloSim does so by default. Verilator keeps every digit. `vfe-cs --unrounded-time-literals` does the same. The eight `t_time_vpi_*` drivers pass only with that option.
 - `t_string_byte`: a string literal shorter than the unpacked `byte` array it initializes is left-justified and zero-filled on the right (5.9); Verilator right-justifies it.
