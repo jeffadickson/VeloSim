@@ -38,6 +38,7 @@ UNKNOWNS = "counts the else branches that Verilator's unknown-value pass adds"
 SPLIT = "counts the variables that Verilator's SplitVar pass splits"
 CASES = "counts the tables and branches that Verilator turns case statements into"
 SLICE = "counts the array slices that Verilator's slice pass skips"
+SLICED = "counts the array assignments that Verilator's slice pass splits"
 TRIGGERS = "counts the triggers in Verilator's scheduler"
 LIFTED = "counts the calls that Verilator's LiftExpr pass moves"
 
@@ -98,6 +99,8 @@ INTERNALS = {
     "t_opt_slice_element_limit": (SLICE, (figure("Slice array skips due to size limit"),)),
     "t_opt_slice_element_limit_allow_all": (SLICE, (figure("Slice array skips due to size limit"),)),
     "t_opt_slice_element_limit_default": (SLICE, (figure("Slice array skips due to size limit"),)),
+    "t_opt_slice": (SLICED, (figure("Slice array assignments"),)),
+    "t_opt_slice_no": (SLICED, (figure("Slice array assignments"),)),
     "t_opt_table_sparse_output_split": ("counts Verilator's constant pool files and reads its makefile",
                                         (absent(r"_classes\.mk"), absent(r"/\*\.cpp"),
                                          r"__ConstPool\*\.cpp not split: 0")),
@@ -122,8 +125,9 @@ INTERNALS = {
                                (figure("Loop unrolling, Unrolled"),)),
 }
 
-# These drivers never run their design, and it prints no finish message.
-BUILD_ONLY = frozenset(("t_assigndly_dynamic_nofork",))
+# These drivers never run their design. The first prints no finish message, and the program that the driver writes for
+# the other two leaves their array pins unconnected, which SystemC refuses (the packed probe "systemc" runs such pins).
+BUILD_ONLY = frozenset(("t_assigndly_dynamic_nofork", "t_opt_slice", "t_opt_slice_no"))
 
 
 def internal_check(name, message):
