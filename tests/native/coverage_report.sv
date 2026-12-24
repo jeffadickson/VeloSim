@@ -51,11 +51,23 @@ module excluded(input logic clk);
   always_ff @(posedge clk) begin n <= n + 1; end
 endmodule
 
+// The drive strength of a tristate net repeats the condition, which counts once.
+module pad(input logic oe, d, inout wire w);
+  assign w = oe ? d : 1'bz;
+endmodule
+
 module t;
   logic clk = 0, rst = 1, go = 0;
   unit #(.LIMIT(3)) a (.*);
   unit b (.clk, .rst, .go(1'b0));
   excluded x (.*);
+  wire w;
+  pad p (.oe(go), .d(clk), .w);
+  // What a covergroup turns into is not part of the report.
+  covergroup seen @(posedge clk);
+    coverpoint go;
+  endgroup
+  seen s = new;
   initial begin
     for (int i = 0; i < 10; i++) begin
       #1 clk = 1;
