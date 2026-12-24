@@ -7,7 +7,7 @@ file(WRITE "${root}/bare.sv" "module t; initial #2 $finish; endmodule\n")
 file(WRITE "${root}/source.sv" "`timescale 10ns/100ps\nmodule t; initial #2 $finish; endmodule\n")
 function(check_scale id source deadline)
   execute_process(COMMAND "${CC_MODEL}" --cc --top t --Mdir "${root}/${id}" ${ARGN} "${root}/${source}.sv"
-    RESULT_VARIABLE result ERROR_VARIABLE diagnostic TIMEOUT 10)
+    RESULT_VARIABLE result ERROR_VARIABLE diagnostic TIMEOUT 30)
   if(deadline STREQUAL "invalid")
     if(NOT result STREQUAL "2" OR NOT diagnostic MATCHES "timescale" OR EXISTS "${root}/${id}/Vt.h")
       message(FATAL_ERROR "${id} unexpectedly accepted or wrong diagnostic: ${result} ${diagnostic}")

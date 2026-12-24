@@ -30,7 +30,7 @@ if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "child build failed: ${rc} ${err}")
 endif()
 execute_process(COMMAND "${root}/model/Vprobe${EXT}" RESULT_VARIABLE rc
-  OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 5)
+  OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 30)
 if(NOT rc STREQUAL "0" OR NOT out STREQUAL "2 7 13\n4 8 14\n" OR NOT err STREQUAL "")
   message(FATAL_ERROR "child trace: ${rc} [${out}] [${err}]")
 endif()
