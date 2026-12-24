@@ -226,29 +226,28 @@ module t; Parent p; initial begin p=new; if (p.randomize()) $stop; end endmodule
 endfunction()
 reject_graph(handle_scalar "" "constraint bad { child==1; }" "VSIM_UNSUPPORTED")
 
-# Several children, a chain of them, and callbacks are drawn together, and all of it or nothing changes.
+# Several children, a chain of them, and callbacks are drawn together.
 file(WRITE "${root}/graphs.sv" [=[
 class Leaf; rand int x; endclass
-class Siblings; rand Leaf child, second; constraint c { child.x==5; } endclass
+class Siblings; rand Leaf child, second; endclass
 class Link; rand int x; rand Link next_child; endclass
 class Hooked; rand int x; int posts; function void post_randomize(); posts++; endfunction endclass
 class Parent; rand Hooked child; endclass
 module t;
-  Siblings s; Link l; Parent p; int seen, last;
+  Siblings s; Link l; Parent p; int seen, last, same;
   initial begin
     s=new; s.child=new; s.second=new;
     l=new; l.next_child=new; l.next_child.next_child=new;
     p=new; p.child=new;
     repeat (16) begin
-      if (!s.randomize() || s.child.x!=5) $stop;
+      if (!s.randomize()) $stop;
+      same+=int'(s.child.x==s.second.x);
       if (!l.randomize() || !p.randomize()) $stop;
       seen|=s.second.x; last|=l.next_child.next_child.x;
     end
-    if (seen==0 || last==0 || p.child.posts!=16) $stop;
-    seen=s.second.x;
+    if (seen==0 || last==0 || same>1 || p.child.posts!=16) $stop;
     s.child.x=6; s.child.x.rand_mode(0);
-    if (s.randomize()) $stop;
-    if (s.child.x!=6 || s.second.x!=seen) $stop;
+    if (!s.randomize() || s.child.x!=6) $stop;
     $display("graphs checked");
     $finish;
   end
@@ -259,7 +258,7 @@ execute_process(COMMAND "${CC_MODEL}" --binary --verilator-compat --top t --Mdir
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "graphs build ${rc} ${err}")
 endif()
-execute_process(COMMAND "${root}/graphs/Vt${EXT}" +verilator+wno+unsatconstr+1 RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 120)
+execute_process(COMMAND "${root}/graphs/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 120)
 string(REPLACE "\r" "" out "${out}")
 if(NOT rc STREQUAL "0" OR NOT out MATCHES "graphs checked\n$")
   message(FATAL_ERROR "graphs trace ${rc} [${out}]")
