@@ -1625,7 +1625,7 @@ adapter through `SYSTEMC_INCLUDE` and `SYSTEMC_LIBDIR` or in `/usr`. Without the
 
 - The design starts with the simulation. Before `sc_start()` nothing runs, and `trace()` is an error.
 - Unlike Verilator's module, an input change is seen while a delay is pending.
-- `t_opt_slice` and `t_opt_slice_no` build and still fail: they look for a figure of Verilator's slice pass.
+- `t_opt_slice` and `t_opt_slice_no` build, and count as not applicable: they look for a figure of Verilator's slice pass.
 - `t_cover_line_sc` needs line coverage.
 - Ports without a pin type stop generation with `VSIM_SYSTEMC_PORT`: strings, classes, interfaces, unpacked structures,
   queues and escaped names. `--pins-inout-enables`, FST and SAIF output, saved models and `velosim_cc --sc` are missing.

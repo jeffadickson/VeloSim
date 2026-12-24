@@ -20,7 +20,8 @@ module t (
     output [6:0] rows_o[3][2],
     output [3:0] lowest,
     output reg [1:0] phase,
-    output int count
+    output int count,
+    output [4:0] first
 );
   assign narrow_o = narrow + 5'd1;
   assign half_o = half ^ 16'h8001;
@@ -36,6 +37,10 @@ module t (
     #7 phase = 1;
     #5 phase = 2;
   end
+  // The pins have their values before the initial blocks run.
+  reg [4:0] seen;
+  initial seen = narrow;
+  assign first = seen;
   initial count = 0;
   always @(posedge clk) count <= count + 1;
   always @(posedge bad) $stop;

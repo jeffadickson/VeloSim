@@ -24,14 +24,14 @@ template <class Module> struct Bench {
     Module dut;
 #define PIN(name) signal<decltype(Module::name)> name{#name}
     PIN(clk); PIN(narrow); PIN(half); PIN(quad); PIN(wide); PIN(number); PIN(single); PIN(bad);
-    PIN(narrow_o); PIN(half_o); PIN(quad_o); PIN(wide_o); PIN(number_o); PIN(single_o); PIN(lowest); PIN(phase); PIN(count);
+    PIN(narrow_o); PIN(half_o); PIN(quad_o); PIN(wide_o); PIN(number_o); PIN(single_o); PIN(lowest); PIN(phase); PIN(count); PIN(first);
 #undef PIN
     signal<std::remove_reference_t<decltype(Module::rows[0][0])>> rows[3][2], rows_o[3][2];
     signal<std::remove_reference_t<decltype(Module::nibbles[0])>> nibbles[4];
     explicit Bench(const char* name) : dut(name) {
 #define BIND(name) dut.name(name)
         BIND(clk); BIND(narrow); BIND(half); BIND(quad); BIND(wide); BIND(number); BIND(single); BIND(bad);
-        BIND(narrow_o); BIND(half_o); BIND(quad_o); BIND(wide_o); BIND(number_o); BIND(single_o); BIND(lowest); BIND(phase); BIND(count);
+        BIND(narrow_o); BIND(half_o); BIND(quad_o); BIND(wide_o); BIND(number_o); BIND(single_o); BIND(lowest); BIND(phase); BIND(count); BIND(first);
 #undef BIND
         for (int i = 0; i < 3; ++i)
             for (int j = 0; j < 2; ++j) { dut.rows[i][j](rows[i][j]); dut.rows_o[i][j](rows_o[i][j]); }
@@ -40,7 +40,9 @@ template <class Module> struct Bench {
     int run(const char* waves) {
         VerilatedVcdSc file;
         CHECK(!dut.modelp()); // Nothing runs before the simulation does.
+        narrow = 21;
         sc_start(SC_ZERO_TIME);
+        CHECK(first.read() == 21 && narrow_o.read() == 22);
         const uint64_t start = sc_time_stamp().value();
         dut.trace(&file, 99);
         file.open(waves);

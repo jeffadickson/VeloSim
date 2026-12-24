@@ -18,31 +18,33 @@ $var wire 32 . single_o [31:0] $end
 $var wire 4 / lowest [3:0] $end
 $var wire 2 0 phase [1:0] $end
 $var wire 32 1 count [31:0] $end
+$var wire 5 2 first [4:0] $end
+$var wire 5 3 seen [4:0] $end
 $scope module genblk1[0] $end
-$var wire 32 2 i [31:0] $end
+$var wire 32 4 i [31:0] $end
 $scope module genblk1[0] $end
-$var wire 32 3 j [31:0] $end
+$var wire 32 5 j [31:0] $end
 $upscope $end
 $scope module genblk1[1] $end
-$var wire 32 4 j [31:0] $end
-$upscope $end
-$upscope $end
-$scope module genblk1[1] $end
-$var wire 32 5 i [31:0] $end
-$scope module genblk1[0] $end
 $var wire 32 6 j [31:0] $end
 $upscope $end
+$upscope $end
 $scope module genblk1[1] $end
-$var wire 32 7 j [31:0] $end
+$var wire 32 7 i [31:0] $end
+$scope module genblk1[0] $end
+$var wire 32 8 j [31:0] $end
+$upscope $end
+$scope module genblk1[1] $end
+$var wire 32 9 j [31:0] $end
 $upscope $end
 $upscope $end
 $scope module genblk1[2] $end
-$var wire 32 8 i [31:0] $end
+$var wire 32 : i [31:0] $end
 $scope module genblk1[0] $end
-$var wire 32 9 j [31:0] $end
+$var wire 32 ; j [31:0] $end
 $upscope $end
 $scope module genblk1[1] $end
-$var wire 32 : j [31:0] $end
+$var wire 32 < j [31:0] $end
 $upscope $end
 $upscope $end
 $upscope $end
@@ -65,15 +67,17 @@ b111111000000000000000000000000 .
 b1001 /
 b0 0
 b0 1
-b0 2
-b0 3
-b1 4
-b1 5
-b0 6
+b10101 2
+b10101 3
+b0 4
+b0 5
+b1 6
 b1 7
-b10 8
-b0 9
-b1 :
+b0 8
+b1 9
+b10 :
+b0 ;
+b1 <
 #1000
 #2000
 1!
