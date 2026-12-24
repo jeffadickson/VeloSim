@@ -36,14 +36,21 @@ def escape(text):
     return text.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r")
 
 
-def control_rules(path):
-    """Translate the visibility directives of a Verilator control file; refuse any other directive."""
+def control_rules(path, formats=None):
+    """Translate the visibility directives of a Verilator control file; refuse any other directive.
+
+    `formats` receives the subroutine arguments that take a format and its values.
+    """
     text = re.sub(r"//[^\n]*|/\*.*?\*/", "", Path(path).read_text(encoding="utf-8"), flags=re.S)
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     if lines[:1] != ["`verilator_config"]:
         raise Refused("control file " + path)
     out = []
     for line in lines[1:]:
+        m = re.fullmatch(r'sformat\s+-task\s+"(\w+)"\s+-var\s+"(\w+)"', line)
+        if m and formats is not None:
+            formats.append(f"{m[1]}.{m[2]}")
+            continue
         m = re.fullmatch(r'(\w+)\s+-module\s+"([^"]*)"(?:\s+-(?:var|param)\s+"([^"]*)")?(?:\s+@\s*\([^)]*\))?', line)
         kind = RULES.get(m[1]) if m else None
         if kind is None or (kind == "module") != (m[3] is None):
@@ -129,7 +136,10 @@ class Request:
         elif word.startswith(("-", "+")):
             raise Refused("option " + word)
         elif word.endswith(".vlt"):
-            self.rules.extend(control_rules(word))
+            formats = []
+            self.rules.extend(control_rules(word, formats))
+            for argument in formats:
+                self.frontend.extend(("--format-argument", argument))
         elif word.endswith(SOURCES):
             if word not in self.sources:
                 self.sources.append(word)

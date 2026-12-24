@@ -118,6 +118,12 @@ def pinned_environment(text):
     return words if placed else None
 
 
+# Legal designs that Verilator stops with DIDNOTCONVERGE. Their only process is
+# `always @* x = f(x);`, which waits for a change of x that nothing makes: a
+# process cannot wake itself (IEEE 1800-2023 9.4.2). A correct model runs quietly.
+SELF_WAKING = frozenset(("t/t_unopt_converge.v", "t/t_unopt_converge_initial.v"))
+
+
 def golden_aborts(path):
     """Report whether an upstream golden ends in Verilator's fatal-stop banner."""
     try:
@@ -318,6 +324,7 @@ def install(namespace):
                             self.unsupported("identifier protection requires backend support")
                             return
             model_name = None
+            savable = False
             reports = set()
             if csharp and not projection:
                 # A few drivers ask for a generated main program among the basic options.
@@ -333,10 +340,20 @@ def install(namespace):
                     words = [word for word in words if word not in ("--exe", "../" + self.main_filename)]
                 p["verilator_flags2"] = [shlex.quote(word) for word in words]
                 for group in ("verilator_flags2", "v_flags2"):
+                    kept = velosim_vpi.words(p.get(group))
+                    if "--savable" in kept and p["make_main"]:
+                        savable = True
+                        p[group] = [shlex.quote(word) for word in kept if word != "--savable"]
                     kept, found = split_report_options(p.get(group, []))
                     if found:
                         p[group] = [shlex.quote(word) for word in kept]
                         reports |= found
+                    if p["top_filename"] in SELF_WAKING:
+                        # The limit counts repetitions that this design never needs.
+                        kept = velosim_vpi.words(p.get(group))
+                        if "--converge-limit" in kept[:-1]:
+                            index = kept.index("--converge-limit")
+                            p[group] = [shlex.quote(word) for word in kept[:index] + kept[index + 2:]]
                     kept, dropped = split_tool_options(p.get(group, []))
                     if dropped:
                         p[group] = [shlex.quote(word) for word in kept]
@@ -593,12 +610,13 @@ def install(namespace):
                         or p.get("timing_loop") or p.get("verilator_flags3") or p.get("driver_verilator_flags")):
                     self.unsupported("unsupported positive lint contract")
             bad_make_flags = any(
-                tok not in ("VM_PARALLEL_BUILDS=0", "VM_PARALLEL_BUILDS=1", "CPPFLAGS_ADD=-DVL_NO_LEGACY")
+                tok not in ("VM_PARALLEL_BUILDS=0", "VM_PARALLEL_BUILDS=1", "CPPFLAGS_ADD=-DVL_NO_LEGACY",
+                            "CPPFLAGS_ADD=-DVL_DEBUG", "CPPFLAGS_ADD=-UVL_DEBUG")
                 for group in (p.get("make_flags") or [])
                 for tok in shlex.split(group)
             )
             if ((not lint and not model_main and not (p["make_main"] and p["make_top_shell"]))
-                    or p["make_pli"] or bad_make_flags or p.get("save_time")):
+                    or p["make_pli"] or bad_make_flags or (p.get("save_time") and not savable)):
                 self.unsupported("custom host or PLI")
             timed = p.get("timing_loop", False)
             limit, scale = p["sim_time"], p["main_time_multiplier"]
@@ -1105,6 +1123,8 @@ def install(namespace):
                     if report in reports:
                         path.unlink(missing_ok=True)
                         generate.extend([option, str(path)])
+                if savable:
+                    generate.append("--savable")
                 self.step("generate", 300, generate, self.compile_log_filename)
                 if header_dir is not None:
                     header_dir.mkdir(parents=True, exist_ok=True)
@@ -1154,7 +1174,8 @@ def install(namespace):
                       "-fslp-vectorize", "-pthread", "-I" + str(out), *runtime, *dpi_defs,
                       f"-DVS_TIMING_LOOP={int((timed and not no_timing_opt) or self_driven)}", f"-DVS_SELF_DRIVEN={int(self_driven)}",
                       f"-DVS_SIM_TIME={limit}ULL",
-                      f"-DVS_MULT={scale}ULL", "upstream_host.cpp", *dpi_objs,
+                      f"-DVS_MULT={scale}ULL",
+                      *([f'-DVS_SAVE_FILE="{self.obj_dir}/saved.vltsv"'] if savable else []), "upstream_host.cpp", *dpi_objs,
                       "-o", binary], str(out / "native.log"))
             self.binary = binary
 
@@ -1186,6 +1207,20 @@ def install(namespace):
             # Some drivers run their failing check only when test.vlt_all is
             # true. Building the model alone must not count as that check.
             golden = getattr(self, "golden_filename", None)
+            if ("VELOSIM_CSHARP_CLI" in os.environ and self.top_filename in SELF_WAKING
+                    and self.binary and not self.errors):
+                # The golden records Verilator's limit. Run the model for the
+                # driver's usual time instead: it may print and change nothing.
+                log = self.obj_dir + "/self_waking.log"
+                # The host returns 3 at the time limit, since nothing calls $finish.
+                self.step("simulate", 120, ["sh", "-c", '"$0"; test $? -eq 3', self.binary], log, check_finished=False)
+                text = Path(log).read_text(encoding="utf-8", errors="replace")
+                if text.strip() != "NO_FINISH":
+                    self.error("VSIM_ORACLE: self-waking process ran: " + text[:200])
+                    return
+                self.limit_golden = digest(golden)
+                super().passes(*args, **kwargs)
+                return
             if ("VELOSIM_CSHARP_CLI" in os.environ and golden_aborts(golden)
                     and not any(event["checks"].get("expect_filename") == golden
                                 for event in self.events)):

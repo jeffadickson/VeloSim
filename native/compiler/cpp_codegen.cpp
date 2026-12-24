@@ -292,6 +292,7 @@ struct Item {
     bool is_static = false;
     bool is_event_init = false;
     bool from_always = false;
+    bool implicit_list = false; // `always @*`, which waits for a change before it runs
     bool is_inout_bind = false;
     int part = 0; // partition index, -1 = epilogue
     int grp = -1;  // statements split from one always_comb share a group
@@ -3854,6 +3855,7 @@ protected:
                 if (at == V::VpiAlways && writes_constants_only(ref1(st, "Stmt"))) return;
                 it->k = IK::Comb;
                 it->body = ref1(st, "Stmt");
+                it->implicit_list = at == V::VpiAlways;
             } else if (!edges.empty() && !level) {
                 it->k = IK::Seq;
                 it->edges = std::move(edges);
@@ -10473,10 +10475,19 @@ protected:
         return "reinterpret_cast<void*>(static_cast<uintptr_t>(" + gen(n, std::max<uint32_t>(sw.w, 1), false) + "))";
     }
 
+    // An import declared outside every module has the compilation unit as its scope (35.5.3). Verilator gives its C code
+    // the caller's scope instead, and C++ written for Verilator looks up its signals there.
+    bool caller_scoped(const Fn* f) const {
+        return f->is_dpi_import && f->dpi_context && f->dpi_scope_name == "$unit" && opts_.vpi_objects && opts_.vpi_product == "Verilator";
+    }
+
     std::string callee(const Fn* f, const Node* call) const {
         if (f->owner_cls)
             return f->is_static && cur_cls_ != f->owner_cls ? f->owner_cls->cpp + "::" + f->cpp : f->cpp;
         // svGetCallerInfo reports the call, not the import declaration.
+        if (caller_scoped(f))
+            return "(vsim_rt::DpiRuntime::call_site(\"" + cstr(call->file) + "\", " + std::to_string(call->line_no) + ", \"" +
+                   cstr(dpi_public_scope(dpi_scope_of(cur_scope_))) + "\"), " + (cur_cls_ ? "*_g_top" : "*this") + ")." + f->cpp;
         if (f->is_dpi_import && f->dpi_context)
             return "(vsim_rt::DpiRuntime::call_site(\"" + cstr(call->file) + "\", " + std::to_string(call->line_no) + "), " +
                    (cur_cls_ ? "*_g_top" : "*this") + ")." + f->cpp;
@@ -10694,6 +10705,8 @@ protected:
         }
         c += ") {\n";
         if (!f->dpi_context) c += "    vsim_rt::SvScopeGuard _dpi_sg(nullptr);\n";
+        else if (caller_scoped(f))
+            c += "    vsim_rt::SvScopeGuard _dpi_sg(vsim_rt::DpiRuntime::instance().find_scope(vsim_rt::DpiRuntime::calling_scope_slot()));\n";
         else {
             c += "    vsim_rt::SvScopeGuard _dpi_sg(vsim_rt::DpiRuntime::instance().find_scope(\"" +
                  cstr(dpi_public_scope(f->dpi_scope_name)) + "\"));\n";
@@ -21398,9 +21411,13 @@ protected:
                 }
                 if (lower_inertial(it)) break;
                 [[fallthrough]];
-            case IK::Bind:
+            case IK::Bind: {
+                const Sig* held = host_held(it.lhs, it.lscope);
+                if (held) it.code += "    const auto _keep = " + held->cpp + ";\n";
                 gen_assign(it.lhs, it.rhs, true, true, it.code, 2, it.lscope, it.rscope);
+                if (held) it.code = "    {\n" + it.code + "      vsim_rt::host_hold(" + held->cpp + ", _keep, " + host_driven(held) + ");\n    }\n";
                 break;
+            }
             case IK::Comb:
                 it.code += "    {\n";
                 gen_stmt(it.body, it.code, 3, true);
@@ -26231,6 +26248,19 @@ protected:
         return o;
     }
 
+    // `always @* x = ~x;` waits for a change of x that nothing else makes, and a process cannot wake itself (9.4.2).
+    bool wakes_itself_only(const Item& it) const {
+        if (it.rw.reads.empty() || opts_.vpi_objects || opts_.emit_vpi) return false;
+        for (const int r : it.rw.reads) {
+            if (!it.rw.writes.count(r)) return false;
+            for (const auto& other : items_)
+                if (other.get() != &it && other->rw.writes.count(r)) return false;
+            for (const Sig* p : top_ports_)
+                if (p->id == r && p->dir != 2) return false;
+        }
+        return true;
+    }
+
     void topo_order() {
         std::vector<int> comb;
         std::unordered_map<int, int> wcount;
@@ -26243,7 +26273,8 @@ protected:
                 bool sole = true;
                 for (int w : it.rw.writes)
                     if (wcount[w] > 1) sole = false;
-                it.is_static = it.rw.reads.empty() && sole;
+                if (it.implicit_list && sole && wakes_itself_only(it)) it.code.clear();
+                it.is_static = (it.rw.reads.empty() && sole) || it.code.empty();
                 if (it.is_static) res_.stats.static_items++;
                 else comb.push_back(static_cast<int>(i));
             }
@@ -28102,7 +28133,9 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             o += "  void eval() {\n" + std::string(opts_.vpi_objects ? "    if (!_started) _startup();\n" : "") + "    if (_finished) return;\n    " + vsync + "\n    if (_finished) return;\n    _done.store(0, std::memory_order_relaxed);\n    _gen.fetch_add(1, std::memory_order_release);\n    run_bucket(0);\n";
             o += "    while (_done.load(std::memory_order_acquire) != " + std::to_string(T - 1) + ") relax();\n    if (!_finished) { try { eval_epi();" + react + " } catch (const ModelExit&) {} }\n" + finish_sva + std::string(uses_post_ ? "    vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL);\n" : "") + "  }\n";
         }
-        o += final_code() + "};\n";
+        o += final_code();
+        if (opts_.savable) o += archive_code(o, cls);
+        o += "};\n";
         if (has_dpi_export_) {
             o += gen_dpi_export_wrappers(cls);
         }

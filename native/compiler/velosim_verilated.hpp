@@ -27,10 +27,14 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <numeric>
 #include <random>
+#include <sstream>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -193,6 +197,8 @@ using vluint64_t = uint64_t;
 // ---------------------------------------------------------------------------------------------------------------
 // Verilated context
 // ---------------------------------------------------------------------------------------------------------------
+class VerilatedScope;
+class VerilatedScopeNameMap;
 class VerilatedContext {
 public:
     VerilatedContext() { newest_here() = this; newest().store(this, std::memory_order_release); }
@@ -393,6 +399,8 @@ public:
     void fatalOnVpiError(bool enabled) { fatal_vpi_ = enabled; }
     bool fatalOnVpiError() const { return fatal_vpi_; }
     void scopesDump() const;
+    const VerilatedScope* scopeFind(const char* name) const;
+    const VerilatedScopeNameMap* scopeNameMap();
     void errorLimit(int) {}
     void assertOn(bool enabled) { assertions_ = enabled; }
     bool assertOn() const { return assertions_; }
@@ -459,6 +467,10 @@ struct Verilated {
     static bool fatalOnVpiError() { return threadContextp()->fatalOnVpiError(); }
     static uint64_t time() { return threadContextp()->time(); }
     static void scopesDump(); // Lists the DPI scopes on stdout.
+    // Verilator's view of the model. Defined with the VPI objects, which hold its description.
+    static const VerilatedScope* dpiScope();
+    static const VerilatedScope* scopeFind(const char* name);
+    static const VerilatedScopeNameMap* scopeNameMap();
     static void internalsDump() { scopesDump(); }
 };
 
@@ -482,6 +494,11 @@ template <class T, class M> T host_unforced(const T& shown, const M& forced, con
         for (size_t i = 0; i < std::size(r.w); ++i) r.w[i] = (shown.w[i] & ~forced.w[i]) | (base.w[i] & forced.w[i]);
         return r;
     } else return static_cast<T>((static_cast<uint64_t>(shown) & ~static_cast<uint64_t>(forced)) | (static_cast<uint64_t>(base) & static_cast<uint64_t>(forced)));
+}
+// `shown` was just assigned continuously. If the assignment gave the same value as before, what the host wrote stays.
+template <class T> void host_hold(T& shown, const T& before, std::optional<T>& driven) {
+    if (driven && *driven == shown) shown = before;
+    else driven = shown;
 }
 // The host drove a new value into an input that the design forces: remember it and keep showing the forced one.
 template <class T, class M> void host_drive(T& shown, const M& forced, const M& value, T& base) {
@@ -4495,6 +4512,11 @@ struct DpiRuntime {
     static const char*& caller_file_slot() { thread_local const char* f = nullptr; return f; }
     static int& caller_line_slot() { thread_local int l = 0; return l; }
     static void keep_exports();
+    static const char*& calling_scope_slot() { thread_local const char* s = nullptr; return s; }
+    static void call_site(const char* file, int line, const char* scope) {
+        call_site(file, line);
+        calling_scope_slot() = scope;
+    }
     static void call_site(const char* file, int line) {
         pending_file_slot() = file;
         pending_line_slot() = line;
@@ -4605,6 +4627,135 @@ struct SvScopeGuard {
 };
 
 } // namespace vsim_rt
+
+#ifdef VELOSIM_VPI_OBJECTS
+// The scope of the import that is running, as svGetScope() gives it.
+inline const VerilatedScope* Verilated::dpiScope() {
+    vsim_rt::DpiRuntime::context_needed();
+    auto* scope = vsim_rt::DpiRuntime::active_scope_slot();
+    return scope ? scopeFind((scope->owner().shown ? scope->owner().shown : scope)->name.c_str()) : nullptr;
+}
+#endif
+// ---- saved models (generated with EmitOptions::savable) ----
+namespace vsim_rt {
+[[noreturn]] inline void save_failed(const std::string& file, const char* what) {
+    std::fflush(stdout);
+    std::fprintf(stderr, "%%Error: %s:0: %s%s\nAborting...\n", file.c_str(), what, file.c_str());
+    std::fflush(stderr);
+    std::exit(1);
+}
+// Moves the values of a model in one direction. Types without a rule here do not compile.
+template <class Raw, bool Saving> struct Archive {
+    Raw& raw;
+    template <class T> void value(T& v) {
+        using U = std::remove_cv_t<T>;
+        static_assert(!std::is_pointer_v<U>, "a pointer cannot be saved");
+        if constexpr (std::is_trivially_copyable_v<U>) raw(&v, sizeof v);
+        else if constexpr (requires { v.has_value(); v.reset(); }) {
+            bool some = v.has_value();
+            value(some);
+            if constexpr (!Saving) { if (some) v.emplace(); else v.reset(); }
+            if (some) value(*v);
+        } else if constexpr (requires { typename U::mapped_type; }) {
+            if constexpr (requires { v.fallback; }) value(v.fallback);
+            uint64_t n = v.size();
+            value(n);
+            if constexpr (Saving) {
+                for (auto& [key, item] : v) { auto k = key; value(k); value(item); }
+            } else {
+                v.clear();
+                for (; n; --n) {
+                    typename U::key_type key{};
+                    typename U::mapped_type item{};
+                    value(key);
+                    value(item);
+                    v.emplace(std::move(key), std::move(item));
+                }
+            }
+        } else if constexpr (requires { v.resize(size_t{}); v.begin(); }) {
+            uint64_t n = v.size();
+            value(n);
+            if constexpr (!Saving) v.resize(static_cast<size_t>(n));
+            if constexpr (std::is_same_v<U, std::string>) { if (n) raw(v.data(), v.size()); }
+            else for (auto& item : v) value(item);
+        } else if constexpr (requires { std::tuple_size<U>::value; v.begin(); }) {
+            for (auto& item : v) value(item);
+        } else static_assert(!sizeof(U), "this member's type cannot be saved");
+    }
+};
+// The generator behind $random and $urandom.
+inline std::string rng_text() { std::ostringstream o; o << sv_rng(); return o.str(); }
+inline void rng_text(const std::string& s) { std::istringstream i(s); i >> sv_rng(); }
+
+class SaveFile {
+protected:
+    std::FILE* file_ = nullptr;
+    std::string name_;
+    static constexpr char head[] = "velosim-save-1\n", tail[] = "velosim-save-end\n";
+    void open(const char* name, const char* mode) { close(); name_ = name; file_ = std::fopen(name, mode); }
+    SaveFile() = default;
+    ~SaveFile() { close(); }
+public:
+    SaveFile(const SaveFile&) = delete;
+    SaveFile& operator=(const SaveFile&) = delete;
+    bool isOpen() const { return file_; }
+    const std::string& filename() const { return name_; }
+    void flush() { if (file_) std::fflush(file_); }
+    void close() {
+        if (file_ && std::fclose(file_) != 0) save_failed(name_, "Can't write save-restore file: ");
+        file_ = nullptr;
+    }
+};
+} // namespace vsim_rt
+
+class VerilatedSave : public vsim_rt::SaveFile {
+public:
+    void open(const char* name) { SaveFile::open(name, "wb"); }
+    void open(const std::string& name) { open(name.c_str()); }
+    void operator()(const void* p, size_t n) {
+        if (!file_ || std::fwrite(p, 1, n, file_) != n) vsim_rt::save_failed(name_, "Can't write save-restore file: ");
+    }
+    template <class Model> VerilatedSave& operator<<(Model& model) {
+        vsim_rt::Archive<VerilatedSave, true> a{*this};
+        (*this)(head, sizeof head);
+        uint64_t key = Model::_archive_key, time = model.contextp()->time();
+        bool finish = model.contextp()->gotFinish(), error = model.contextp()->gotError();
+        std::string rng = vsim_rt::rng_text();
+        a.value(key); a.value(time); a.value(finish); a.value(error); a.value(rng);
+        model._archive(a);
+        (*this)(tail, sizeof tail);
+        return *this;
+    }
+};
+class VerilatedRestore : public vsim_rt::SaveFile {
+    void check(const char* text, size_t n, const char* what) {
+        std::string got(n, '\0');
+        if (!file_ || std::fread(got.data(), 1, n, file_) != n || std::memcmp(got.data(), text, n)) vsim_rt::save_failed(name_, what);
+    }
+public:
+    void open(const char* name) { SaveFile::open(name, "rb"); }
+    void open(const std::string& name) { open(name.c_str()); }
+    void operator()(void* p, size_t n) {
+        if (!file_ || std::fread(p, 1, n, file_) != n) vsim_rt::save_failed(name_, "Can't deserialize; file is too short: ");
+    }
+    template <class Model> VerilatedRestore& operator>>(Model& model) {
+        vsim_rt::Archive<VerilatedRestore, false> a{*this};
+        check(head, sizeof head, "Can't deserialize; file has wrong header signature, or file not found: ");
+        uint64_t key = 0, time = 0;
+        bool finish = false, error = false;
+        std::string rng;
+        a.value(key);
+        if (key != Model::_archive_key) vsim_rt::save_failed(name_, "Can't deserialize save-restore file as was made from different model: ");
+        a.value(time); a.value(finish); a.value(error); a.value(rng);
+        model._archive(a);
+        check(tail, sizeof tail, "Can't deserialize; file has wrong end-of-file signature: ");
+        model.contextp()->time(time);
+        model.contextp()->gotFinish(finish);
+        model.contextp()->gotError(error);
+        vsim_rt::rng_text(rng);
+        return *this;
+    }
+};
 
 inline void VerilatedContext::scopesDump() const { Verilated::scopesDump(); }
 inline void Verilated::scopesDump() {
