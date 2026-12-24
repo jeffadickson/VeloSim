@@ -1525,12 +1525,14 @@ Every IEEE 1800-2023 Annex H argument type is passed: C numbers, `chandle`, `str
 - An exported task returns `void`, as Verilator's does. IEEE gives it an `int` disable status. Imported tasks do return `int`.
 - An open array accepts one dynamic dimension, which must be the outermost.
 - `t_dpi_qw` still fails: a continuous assignment read right after an import in the same `initial` block has not settled yet.
-- `t_dpi_display` still fails: it needs Verilator's `/*verilator sformat*/` extension.
+- `/*verilator sformat*/` on the last argument of a subroutine, `sformat -task -var` in a control file and `vfe-cs --format-argument task.argument` let that argument take a format and its values, as `$sformatf` does.
+- An import declared in `$unit` runs in the scope `$unit`. With Verilator's product name set it runs in the scope of its caller, as in Verilator.
 
 ### Ignored tool-only options (C# path)
 The adapter drops options that only tune, report on or debug Verilator, instead of rejecting the driver. `TOOL_FLAGS`, `TOOL_OPERANDS` and `VLT_DIRECTIVES` in `velosim_backend.py` are the complete list. Each drop is recorded as `ignored_options` in the driver's `velosim.json`.
 - An ignored option is not an implemented one. `--coverage*` produces no coverage data and `--trace-fst` writes no FST file. Drivers that inspect such output still fail their own check.
-- Options that can change simulation results, such as `--converge-limit`, are still rejected.
+- Options that can change simulation results are still rejected. `--converge-limit` is dropped for the designs in `SELF_WAKING` only.
+- `always @* x = ~x` waits for itself, so under IEEE 1800-2023 9.2.2.2 and 9.4.2 nothing ever wakes it. Verilator repeats it until its limit and stops with an error. The adapter runs these designs (`SELF_WAKING`) to the time limit instead of comparing that error, and fails them if they print or finish.
 - A driver whose compile golden records illegal code passes only if the C# front end refuses the same source lines for the same reasons. `ILLEGAL_SOURCE` in `velosim_backend.py` pairs each front end error with Verilator's wording. An extra error, a missing one or an error that means "not supported" fails the driver.
 - A compile golden that records only a Verilator limit (`%Error-UNSUPPORTED` or an internal error) is set aside when the driver writes `fails=test.vlt_all`, as upstream does for other simulators (approved by Jeff, 2026-12-23). The code is legal, so VeloSim must build it, and run it if the driver does. The driver's `velosim.json` records the golden as `verilator_limit_golden_sha256`. Many of these drivers never run a simulation, so a pass can mean only that the code builds. Drivers that write `fails=True` are still rejected.
 - Goldens for Verilator's own policies (`NEEDTIMINGOPT`, `UNOPTFLAT`, `IMPLICITSTATIC`, `SYMRSVDWORD`) are not matched.
@@ -1542,10 +1544,22 @@ The adapter drops options that only tune, report on or debug Verilator, instead 
 - Not reported, because they describe Verilator's own passes: `LiftExpr`, case tables and trees, `Combined CFuncs`, gate inlining, `SplitVar`, slice limits, loop unrolling, NBA schemes, `act` triggers, `Unknowns`, `Node count`, forced-select splitting and redundant conditions.
 - Not produced, because they are files of Verilator's C++ back end: `*_classes.mk`, `*__pch.h`, `*___024root.h`, `*__Vclpkg__0.cpp`, constant-pool files and hierarchical block wrappers.
 - `t_case_huge_noopt` only checks that a figure is absent. It passes since the report exists, which says nothing about case optimization.
-- `VL_DEBUG`, `--public` parameters, `-fno-assemble` and `--fslice-element-limit` remain rejected.
+- `--public` stays rejected unless `--private` cancels it. `t_math_real_public` therefore remains a failure.
+
+### Drivers that only check Verilator's internals
+`tools/M10Qualification/velosim_internals.py` lists the drivers whose only failing check is a figure of a Verilator pass, a count of its syntax tree nodes, or a C++ file or makefile that it writes, with a reason for each. The adapter sets aside only the messages listed there. The design must still build, run and match its golden, and every other check applies.
+- Such a driver has the kind `not-applicable` and `driver_ok` false. It is never a pass. If its design breaks, it is a failure again.
+- `summary.json` counts `passed`, `failed`, `skipped` and `not_applicable`. They add up to 2,238.
+- Not listed, because something else is missing or it is a choice: `t_opt_dead` (the DPI header lacks the imported functions), `t_flag_make_cmake`, `t_embed1` and `t_hier_block_cmake` (they run Verilator's build tools), `t_order_wireloop` (a Verilator lint policy), and `t_opt_slice` and `t_opt_slice_no` (they need SystemC).
 
 ### Mixed blocking and nonblocking writes
-In the two-state coroutine and cycle backends a blocking write keeps the bits that are already scheduled for the same variable. Two cases remain: `string` variables take a nonblocking assignment immediately, and the four-state backend still loses the scheduled bits, as do two-state variables reached through a virtual interface.
+In the two-state coroutine and cycle backends a blocking write keeps the bits that are already scheduled for the same variable. The four-state backend still loses the scheduled bits, as do two-state variables reached through a virtual interface.
+
+Strings, class handles, events, class properties, records with such members, and whole dynamic arrays also wait for the NBA region in the two-state backends. The value and the destination are taken when the statement runs. These still take effect immediately:
+- a bit or part select of a class property inside its own method, and an element of an array property
+- an element of a queue, dynamic or associative array, which IEEE 1800-2023 6.21 does not allow as a nonblocking target
+- a property assigned in a constructor
+- all of the above in the four-state backend
 
 ### VPI programs (C# path)
 A model built with `--vpi` describes its visible scopes, variables and parameters to `native/compiler/velosim_vpi_objects.hpp`, which implements the VPI routines. The adapter (`velosim_vpi.py`) compiles the driver's own C++ against it, with the driver's `main()` when it has one.
@@ -1560,10 +1574,11 @@ A model built with `--vpi` describes its visible scopes, variables and parameter
 ### Custom C++ main programs (C# path)
 A driver whose own C++ holds `main()` is linked against the model without the qualification host. With `--root-access` the reader also emits the names of Verilator's root class, so the program can use `rootp->t__DOT__x`, `t__DOT__x__VforceEn` and `t__DOT__x__VforceVal` for declarations made public or forceable.
 - A write through such a name takes effect at the next `eval()`. VeloSim then evaluates all combinational logic again.
-- Verilator's other generated classes are not there: per-module classes, `__Syms`, and `systemc_*` blocks inside a module.
+- Verilator's other generated classes are not there: per-module classes and `__Syms`.
 - When the design forces a top-level input, VeloSim keeps the value that the program drives and shows it after `release`. A program that writes exactly the forced value again during the force goes unnoticed.
-- Model save and restore (`--savable`) is refused.
-- `t_flag_build_jobs_and_j` and `t_flag_verilate` still fail. They look for Verilator's thread count and make files.
+- A value written over the target of a continuous assignment stays until the assignment produces a different one.
+- `--savable` adds `VerilatedSave` and `VerilatedRestore`. Only a model generated from the same source can read the file. A model that is suspended inside a process, or holds class objects, is refused when it is generated.
+- A restored model has already run its `initial` blocks once in its constructor, so their output appears again. Verilator does not print it.
 
 ### IEEE 1800 vs. Verilator divergences preserved intentionally
 - Time literals: IEEE 1800-2023 5.8 rounds `1.2345678us` to the time precision, and VeloSim does so by default. Verilator keeps every digit. `vfe-cs --unrounded-time-literals` does the same. The eight `t_time_vpi_*` drivers pass only with that option.

@@ -11,6 +11,8 @@ import subprocess
 import time
 import traceback
 
+from velosim_internals import BUILD_ONLY, INTERNALS, internal_check, vacuous
+
 try:
     import velosim_vpi
 except ImportError:  # A run directory without the module still runs every driver that needs no VPI.
@@ -39,19 +41,21 @@ def require_gate_dependencies():
 # drop. A driver that inspects their output still fails its own check. Options
 # with an effect on simulation results (such as --converge-limit) stay rejected.
 TOOL_FLAGS = frozenset((
-    "--debug", "--debug-collision", "--dump-tree", "--no-json-edit-nums",
+    "--debug", "--debug-collision", "--dump-tree", "--dump-tree-addrids", "--no-json-edit-nums",
     "--hierarchical", "-public", "--pins-inout-enables", "--trace-structs", "--trace-fst",
     "--coverage", "--coverage-expr", "--coverage-line", "--coverage-toggle", "--coverage-user",
     "-fno-const-bit-op-tree", "-fno-dedup", "-fno-dfg-peephole", "-fno-dfg-push-down-sels",
     "-fno-inline-cfuncs", "-fno-life-post", "-fno-reloop", "-fno-subst", "-fno-subst-const",
-    "-fno-table", "--no-decoration", "-no-l2name", "-no-dump-tree", "--build",
+    "-fno-table", "-fno-assemble", "--runtime-debug", "--no-decoration", "-no-l2name", "-no-dump-tree", "--build",
     "+access+rwc",  # another simulator's debug visibility, given to every simulator but Verilator
 ))
 TOOL_OPERANDS = {
-    "--compiler": r"clang|gcc|msvc", "--make": r"gmake", "-CFLAGS": r"-W[A-Za-z0-9=-]+|-ggdb",
+    "--compiler": r"clang|gcc|msvc", "--debugi": r"[0-9]", "--make": r"gmake", "-CFLAGS": r"-W[A-Za-z0-9=-]+|-ggdb",
     "-LDFLAGS": r"-ggdb|-rdynamic", "--expand-limit": r"[0-9]{1,10}",
     "--output-split": r"[0-9]{1,10}", "--output-split-cfuncs": r"[0-9]{1,10}",
-    "--reloop-limit": r"[0-9]{1,10}", "-j": r"[0-9]{1,4}", "-MAKEFLAGS": r"-p",
+    "--reloop-limit": r"[0-9]{1,10}", "-j": r"[0-9]{1,4}", "-MAKEFLAGS": r"-p", "--build-jobs": r"[0-9]{1,4}",
+    "--fslice-element-limit": r"[0-9]{1,10}",
+    "--public": r"--private",  # the second one cancels the first
 }
 # Reports that VeloSim writes itself. They hold only what VeloSim really counts,
 # so a driver that looks for a figure of a Verilator pass still fails.
@@ -232,7 +236,10 @@ def install(namespace):
             self.refused = False
             self.standalone_rejection = None
             self.ignored_options = []
+            self.verilator_internals = []
+            self.not_applicable = False
             self.limit_golden = None
+            self.translated = None
             self.trace_format = "vcd-c"
             self.binary = None
             self.vpi_linked = False  # The driver's VPI application is part of the binary.
@@ -254,10 +261,23 @@ def install(namespace):
                 row["standalone_rejection"] = self.standalone_rejection
             if self.ignored_options:
                 row["ignored_options"] = self.ignored_options
+            if self.verilator_internals:
+                row["verilator_internals"] = self.verilator_internals
+            if self.not_applicable:
+                row["not_applicable"] = INTERNALS[self.name][0]
             if self.limit_golden:
                 row["verilator_limit_golden_sha256"] = self.limit_golden
             Path(self.obj_dir, "velosim.json").write_text(json.dumps(row) + "\n")
             super()._write_status()
+
+        def error(self, message):
+            # Set aside a check of something only Verilator has. The rest of the
+            # driver continues, so its design still has to run correctly.
+            text = message.strip()
+            if self.phase == "driver" and internal_check(self.name, text):
+                self.verilator_internals.append(text)
+                return
+            super().error(message)
 
         def step(self, phase, seconds, args, log, **checks):
             # Let upstream own the PTY, exit checks and golden-file comparisons.
@@ -325,6 +345,7 @@ def install(namespace):
                             return
             model_name = None
             savable = False
+            translate_only = False
             reports = set()
             if csharp and not projection:
                 # A few drivers ask for a generated main program among the basic options.
@@ -338,6 +359,20 @@ def install(namespace):
                 if "--main" not in words and p["make_main"] and "--exe" in words:
                     # The program to link is the wrapper that the driver writes itself, named or not.
                     words = [word for word in words if word not in ("--exe", "../" + self.main_filename)]
+                stage = {"--verilate", "--no-verilate"}.intersection(words)
+                if stage:
+                    # The driver asks for the translation and the C++ build in separate calls.
+                    links = p.get("verilator_make_gmake", True)
+                    words, _ = split_tool_options([shlex.quote(word) for word in words if word not in stage])
+                    if len(stage) > 1 or set(words) - {"--cc"} or "--no-verilate" in stage and links and not self.translated:
+                        self.unsupported("translation stage")
+                        return
+                    if "--no-verilate" in stage:
+                        if links:
+                            self.step("native", *self.translated)
+                            self.binary = self.translated[1][-1]
+                        return
+                    translate_only = not links
                 p["verilator_flags2"] = [shlex.quote(word) for word in words]
                 for group in ("verilator_flags2", "v_flags2"):
                     kept = velosim_vpi.words(p.get(group))
@@ -1169,7 +1204,7 @@ def install(namespace):
             binary = str(out / "Vt")
             # A shared /tmp made temporary-object failures hard to attribute.
             # Keep compiler scratch files inside this invocation's fresh build.
-            self.step("native", 900, ["env", "TMPDIR=" + str(out.resolve()),
+            native = (900, ["env", "TMPDIR=" + str(out.resolve()),
                       "clang++-19", "-std=c++20", "-O3", "-fvectorize",
                       "-fslp-vectorize", "-pthread", "-I" + str(out), *runtime, *dpi_defs,
                       f"-DVS_TIMING_LOOP={int((timed and not no_timing_opt) or self_driven)}", f"-DVS_SELF_DRIVEN={int(self_driven)}",
@@ -1177,6 +1212,10 @@ def install(namespace):
                       f"-DVS_MULT={scale}ULL",
                       *([f'-DVS_SAVE_FILE="{self.obj_dir}/saved.vltsv"'] if savable else []), "upstream_host.cpp", *dpi_objs,
                       "-o", binary], str(out / "native.log"))
+            if translate_only:
+                self.translated = native
+                return
+            self.step("native", *native)
             self.binary = binary
 
         def execute(self, **kwargs):
@@ -1226,6 +1265,17 @@ def install(namespace):
                                 for event in self.events)):
                 self.error("VSIM_ORACLE: expected fatal stop was never simulated")
                 return
+            if self.verilator_internals or vacuous(self.name):
+                # Upstream records a golden mismatch here without raising.
+                if getattr(self, "errors_keep_going", None):
+                    self.error(self.errors_keep_going)
+                if not self.binary:
+                    self.error("VSIM_ORACLE: no model behind the skipped check")
+                if (self.name not in BUILD_ONLY
+                        and not any(event["phase"] == "simulate" for event in self.events)):
+                    self.execute()
+                self.not_applicable = True
+                self.skip("Not applicable: " + INTERNALS[self.name][0])
             super().passes(*args, **kwargs)
 
     namespace["VlTest"] = Simulator

@@ -34,6 +34,12 @@ def classify(row):
         if events and events[-1]["status"] == 0 and events[-1]["checks"].get("expect_filename"):
             return "expectation-or-driver-failure"
         return row["phase"] + "-failure"
+    if row.get("not_applicable"):
+        # Only a check of Verilator's internals is left. The design itself was
+        # built, and run where it can finish, without a single problem.
+        clean = all(e["status"] == int(bool(e["checks"].get("fails"))) for e in events)
+        built = any(e["phase"] == "native" for e in events)
+        return "not-applicable" if clean and built and not row["driver_ok"] else "unexpected-status"
     if row["skip"]:
         return "skip"
     if not row["driver_ok"]:
@@ -85,6 +91,9 @@ def campaign_backend(root, env):
 def campaign_hashes(root, backend):
     """Use fixed local paths, never paths supplied by a stored summary."""
     files = ["driver.py", "velosim_backend.py", "upstream_host.cpp", "velosim_driver.py", "input.vc"]
+    # Campaigns before this list existed have no such file.
+    if (root / "velosim_internals.py").exists():
+        files.append("velosim_internals.py")
     if backend == "native":
         files.append("velosim_cc")
     elif backend == "csharp":
@@ -99,10 +108,19 @@ def campaign_hashes(root, backend):
     return {name: digest(root / name) for name in files}
 
 
+def verdicts(rows):
+    """Four counts that add up to the inventory. Only driver_ok is a pass."""
+    passed = sum(r.get("driver_ok") is True for r in rows)
+    skipped = sum(r["kind"] == "skip" for r in rows)
+    other = sum(r["kind"] == "not-applicable" for r in rows)
+    return dict(passed=passed, failed=len(rows) - passed - skipped - other,
+                skipped=skipped, not_applicable=other)
+
+
 def main():
     backend = campaign_backend(Path.cwd(), os.environ)
     rows = list(reconcile(inventory(), Path("obj_velosim")))
-    summary = dict(selected=len(rows), qualified=0,
+    summary = dict(selected=len(rows), qualified=0, **verdicts(rows),
                    driver_ok=sum(r.get("driver_ok") is True for r in rows),
                    simulated=sum(any(e["phase"] == "simulate" for e in r["events"]) for r in rows),
                    counts=dict(sorted(collections.Counter(r["kind"] for r in rows).items())),
