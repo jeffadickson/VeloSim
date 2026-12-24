@@ -62,7 +62,8 @@ Bin hits describe instrumentation only. They confer no test qualification.
   Longer messages lose their leading bytes. Empty or nonprintable messages
   can make the reader reject the capture.
 * The generated host supports `--binary --trace` and `--main --trace` with
-  a literal `$dumpfile` before `$dumpvars(0, top)` or `$dumpvars()`.
+  a literal `$dumpfile` before `$dumpvars()`, `$dumpvars(0, top)` or
+  `$dumpvars(0, u)` for one instance `u` below the calling scope.
   The default name is `dump.vcd`. It writes VCD relative to the process
   working directory. Use a fresh directory to avoid overwriting a trace.
   A custom C++ host owns its trace handle and must call `dump` after eval.
