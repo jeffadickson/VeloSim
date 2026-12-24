@@ -1631,8 +1631,13 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
   the Verilator test suite's UVM programs and with a testbench that has a sequencer, a driver, a monitor
   on a virtual interface, a scoreboard, the configuration database, factory overrides and objections.
   Files that rely on macros from an earlier file need `vfe-cs --single-unit`.
-- UVM 2020 does not elaborate yet. It needs associative arrays with class handles as keys in more
-  places, and classes that extend a specialization of an undeclared class.
+- UVM 2020 3.1 compiles and runs too, with and without the DPI code, checked with the same programs and testbench.
+- A `chandle` cannot be the index of an associative array yet, and a parameterized class cannot be declared
+  inside another parameterized class. A method cannot return a fixed array of real numbers. All three are refused.
+- Comparing a queue element that is a structure holding strings with another structure (`q[1] == s`) gives C++
+  that does not compile. Comparing two such variables works.
+- A module parameter whose value comes from a constant of a class declared in the same module
+  (`localparam int N = c::N`) is refused. Declare the class in a package.
 - A constraint in a package class that cannot be solved yet stops the simulation when the object is
   randomized. A constraint outside a package, or one that the design itself draws, is refused at compile time.
 - `$size` of a dimension below the first is refused when that dimension can be resized. Select a row first.
