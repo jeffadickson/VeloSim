@@ -523,6 +523,31 @@ inline View view_of(const SigDesc& s) { View v; v.ptr = s.ptr; v.width = s.width
 // ---------------------------------------------------------------------------------------------------------------
 // $display / $write formatting (IEEE 1800 subset: %d %u %x %h %b %o %c %s %t %m %%, widths, bare arguments)
 // ---------------------------------------------------------------------------------------------------------------
+// An invalid index into an array of record elements reads the default value and drops the write
+// (IEEE 1800-2023 7.4.5). Both see this spare element, which starts from the default each time.
+template <class T> inline T& spare_element() {
+    thread_local T spare{};
+    spare = T{};
+    return spare;
+}
+
+template <class C> inline auto& record_element(C&& c, int64_t i, [[maybe_unused]] bool append = false) {
+    using Element = std::remove_reference_t<decltype(c[0])>;
+    const auto at = static_cast<uint64_t>(i);
+    if (at < c.size()) return static_cast<Element&>(c[static_cast<size_t>(at)]);
+    if constexpr (requires { c.emplace_back(); }) {
+        if (append && at == c.size()) return static_cast<Element&>(c.emplace_back());
+    }
+    return static_cast<Element&>(spare_element<std::remove_const_t<Element>>());
+}
+
+template <class C, class K> inline auto& record_entry(C&& c, const K& key) {
+    using Element = std::remove_reference_t<decltype((c.find(key)->second))>;
+    const auto it = c.find(key);
+    return it != c.end() ? static_cast<Element&>(it->second)
+                         : static_cast<Element&>(spare_element<std::remove_const_t<Element>>());
+}
+
 inline std::string& sv_modname_ref() { static std::string n = "top"; return n; }
 inline const std::string& sv_modname() { return sv_modname_ref(); }
 struct FmtArg {
