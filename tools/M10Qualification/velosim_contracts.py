@@ -324,6 +324,18 @@ class Contracts(unittest.TestCase):
         self.assertFalse(DIFFERENCES.keys() & INTERNALS.keys())
         self.assertTrue(all(reason for reason, _ in DIFFERENCES.values()))
 
+    def test_four_state_is_limited_to_named_drivers(self):
+        """Only the listed X checks leave two-state mode, and their status records it."""
+        self.assertLessEqual(backend.FOUR_STATE, inventory().keys())
+        for name in ("t_assoc", "t_inside"):
+            self.test.name, start = name, len(self.test.events)
+            with patch.dict(backend.os.environ, VELOSIM_CSHARP_CLI="cli.dll", VELOSIM_CSHARP_READER="reader",
+                            VELOSIM_CSHARP_RUNTIME="runtime"):
+                self.test.compile()
+            generate = self.test.events[start + 1]["argv"]
+            self.assertEqual("--four-state" in generate, name in backend.FOUR_STATE)
+            self.assertEqual(self.test.four_state, name in backend.FOUR_STATE)
+
     def test_golden_stop(self):
         """A recorded fatal stop requires status 1 and cannot be skipped."""
         t = self.test
