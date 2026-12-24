@@ -3,6 +3,10 @@
 cmake_minimum_required(VERSION 3.22)
 set(registered_probes
   defaultformals
+  startupedge
+  vectorbounds
+  typedkeys
+  staticlocals calleffects
   returnstorage
   looplifetime
   arrayinitcall
@@ -72,7 +76,10 @@ set(registered_probes
   generalsched arraydelay finishstep firstevent dottedcalls functask arraylocals untimedmailbox recordhandle modportexport disablegenerate
   settleloop
   settleskip
+  portrace
+  copyread
   onlychanged
+  countedloops
   sharedcopies
   latetarget
   quotient badquotient uniqslots memberread statecheck badcheck
