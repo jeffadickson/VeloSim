@@ -13,6 +13,9 @@ struct PieceOptions {
     size_t min_tokens = 1200;
     /// Also move functions of namespaces. Otherwise only member functions move.
     bool namespace_functions = false;
+    /// Moved constructors of classes with at least this many tokens are compiled without optimization. They run once, and
+    /// setting tens of thousands of members takes the optimizer half a minute. 0: none.
+    size_t plain_constructor_class = 0;
     /// When set, `#line` directives point compilers and profilers at this file, which must hold the original text.
     std::string line_file;
 };

@@ -39,10 +39,15 @@ using Args = std::vector<std::string>;
 // One compiler per this many tokens of moved code. Every file costs the time to read the header again.
 constexpr size_t kTokensPerFile = 60'000, kLargestFile = 250'000;
 constexpr size_t kModelTokens = 1200, kRuntimeTokens = 200;
-// LLVM's instruction scheduler compares every load and store of a block with every other one until it has seen this many.
-// Generated blocks have tens of thousands, and the default of 1000 costs a third of the compile time. The machine code of
-// the designs in tools/SpeedBench is the same with both.
-constexpr const char* kFastScheduling[] = {"-mllvm", "-dag-maps-huge-region=50", "-mllvm", "-dag-maps-reduction-size=25"};
+// LLVM settings for generated code, which has far larger functions and blocks than people write. They are internal to LLVM
+// and may be missing in another version, so each one is tried out before it is used.
+// The instruction scheduler compares every load and store of a block with every other one until it has seen this many.
+// With the default of 1000 that is a third of the compile time. The machine code is the same.
+constexpr const char* kTuning = "-dag-maps-huge-region=50";
+// The function that calls all clocked processes has thousands of branches in a large design. Copying blocks to skip some
+// of them is half of its compile time. Smaller models keep that optimization.
+constexpr const char* kHugeTuning = "-jump-threading-threshold=1";
+constexpr size_t kHugeFunction = 1'000'000;
 constexpr const char* kRuntime = "velosim_verilated.hpp";
 // Raise this when the layout of the cache changes.
 constexpr const char* kCacheVersion = "3";
@@ -264,6 +269,7 @@ private:
     fs::path pch;  // The precompiled header for files that use the model
     std::string header, prefix;  // The divided model header, and its includes of the runtime
     std::vector<MovedFunction> moved;
+    Args tuning, huge_tuning;    // kTuning and kHugeTuning, if this compiler knows them
     std::vector<Job> work;
     std::vector<fs::path> objects;
     std::string runtime_key;
@@ -284,6 +290,7 @@ private:
         std::string source = read(model);
         PieceOptions pieces;
         pieces.min_tokens = kModelTokens;
+        pieces.plain_constructor_class = 200'000;
         pieces.line_file = model.generic_string();
         if (std::none_of(command.flags.begin(), command.flags.end(),
                          [](const std::string& f) { return f.find("VELOSIM_CHECK_SETTLE") != f.npos; }))
@@ -354,6 +361,8 @@ private:
         fs::create_directories(root);
         Hash hash;
         hash.add(kCacheVersion);
+        hash.add(kTuning);
+        hash.add(kHugeTuning);
         hash.add(prefix);
         for (const auto& [name, text] : headers) { hash.add(name); hash.add(text); }
         for (const std::string& f : flags) hash.add(f);
@@ -386,6 +395,8 @@ private:
         Args base{command.compiler};
         base.insert(base.end(), flags.begin(), flags.end());
         base.push_back("-I" + cache.string());
+        tuning = known_tuning(base, "tuning", {kTuning});
+        huge_tuning = known_tuning(base, "huge", {kHugeTuning});
         if (!fs::exists(pch)) {
             forget_old(root);
             const fs::path part = temporary(pch);
@@ -414,6 +425,27 @@ private:
             job.size = kTokensPerFile;
             work.push_back(std::move(job));
         }
+    }
+
+    // Tries every setting once per compiler, on an empty file.
+    Args known_tuning(const Args& base, const std::string& name, std::initializer_list<const char*> settings) {
+        const fs::path list = cache / (name + ".txt");
+        if (!fs::exists(list)) {
+            std::string known;
+            for (const char* setting : settings) {
+                const fs::path object = temporary(cache / "tuning.o");
+                Args args = base;
+                args.insert(args.end(), {"-mllvm", setting, "-c", (cache.parent_path() / "empty.cpp").string(), "-o", object.string()});
+                if (run(args, folder / "tuning.log") == 0) known += std::string(setting) + "\n";
+                std::error_code ignored;
+                fs::remove(object, ignored);
+            }
+            place(list, known);
+        }
+        Args out;
+        std::istringstream lines(read(list));
+        for (std::string line; std::getline(lines, line);) out.insert(out.end(), {"-mllvm", line});
+        return out;
     }
 
     // Adds the arguments that precompile a header. The templates it uses are expanded there once, not in every file.
@@ -485,16 +517,19 @@ private:
         const Args ahead{"-include-pch", pch.string()};
         Hash common;
         for (const std::string& a : base) common.add(a);
-        for (const char* a : kFastScheduling) common.add(a);
+        for (const Args* list : {&tuning, &huge_tuning})
+            for (const std::string& a : *list) common.add(a);
         common.add(runtime_key);
         common.add(header);
         if (!moved.empty())
             for (size_t g = 0; g < groups.size(); ++g) {
                 std::string text = "#include \"" + name + "\"\n";
                 size_t size = 0;
+                bool huge = false;
                 for (const size_t i : groups[g]) {
                     text += moved[i].text;
                     size += moved[i].tokens;
+                    huge |= moved[i].tokens >= kHugeFunction;
                 }
                 const std::string file = "piece" + std::to_string(g);
                 Hash key = common;
@@ -512,7 +547,8 @@ private:
                 write(folder / (file + ".cpp"), text);
                 job.args = base;
                 job.args.insert(job.args.end(), ahead.begin(), ahead.end());
-                job.args.insert(job.args.end(), std::begin(kFastScheduling), std::end(kFastScheduling));
+                job.args.insert(job.args.end(), tuning.begin(), tuning.end());
+                if (huge) job.args.insert(job.args.end(), huge_tuning.begin(), huge_tuning.end());
                 job.args.insert(job.args.end(), {"-c", (folder / (file + ".cpp")).string()});
                 work.push_back(std::move(job));
             }

@@ -331,7 +331,7 @@ private:
         return out.append(s.substr(at, tokens[close].end - at));
     }
 
-    struct Place { std::vector<std::string> opened; std::string owner; };
+    struct Place { std::vector<std::string> opened; std::string owner; size_t size = 0; };
 
     void move(size_t first, const Function& f, const Place& place, bool in_class) {
         const size_t close = tokens[f.body].partner;
@@ -349,6 +349,9 @@ private:
         if (in_class) {
             const std::string result = without(start, name, {"static", "inline", "virtual", "explicit"});
             const bool typed = std::any_of(result.begin(), result.end(), word_char);
+            const bool constructor = !typed && !is(name, "~");
+            if (constructor && opt.plain_constructor_class && place.size >= opt.plain_constructor_class)
+                def += "__attribute__((noinline, optnone)) ";
             def += (typed ? "auto " : "") + place.owner + "::" + std::string(s.substr(tokens[name].begin, tokens[f.open].begin - tokens[name].begin)) +
                    parameters(f.open) + " " + without(after, f.body, {"override", "final"});
             if (typed) def += " ->" + result + " ";
@@ -442,6 +445,7 @@ private:
                     if (simple) {
                         Place inner = place;
                         inner.owner = in_class ? owner + "::" + std::string(text(name)) : std::string(text(name));
+                        inner.size = tokens[open].partner - open;
                         scope(open + 1, tokens[open].partner, inner, inner.owner, true);
                     }
                     i = past_semicolon(tokens[open].partner + 1, end);
