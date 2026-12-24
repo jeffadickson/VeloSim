@@ -6882,6 +6882,14 @@ protected:
 #include "cpp_codegen_patterns.inc"
 
     // ---------------- self-determined width/sign ----------------
+    // The text that a select takes one character from, when a path or another select leads to it, as in h.name[i].
+    // A plain string variable is resolved by base_of().
+    Node* text_of_character(Node* n) {
+        if (!n || n->object_type() != OT::BitSelect) return nullptr;
+        Node* text = ref1(n, "Actual_group");
+        return text && (text->object_type() == OT::HierPath || text->object_type() == OT::BitSelect) && is_str_expr(text) ? text : nullptr;
+    }
+
     SW self(Node* n) {
         if (!n) return {1, false};
         if (auto it = self_memo_.find(n); it != self_memo_.end()) return it->second;
@@ -8648,16 +8656,16 @@ protected:
         if (!n || n->object_type() != OT::PartSelect) return nullptr;
         Arr* a = base_of(n).arr;
         if (!a || a->akind != 2) return nullptr;
-        if (!a->axes.empty() || !a->record_owner.empty() || a->elem_cls ||
-            a->elem_is_real || (!a->elem_is_str && a->ew > 64))
-            unsupported(n, "expected a flat integral or string queue slice");
+        if (!a->axes.empty() || !a->record_owner.empty())
+            unsupported(n, "expected a slice of a queue with one dimension");
         return a;
     }
 
     bool slice_compatible(Arr* dst, Arr* src) const {
         return dst->akind == 2 && dst->axes.empty() && src->akind == 2 && src->axes.empty() &&
             dst->elem_is_str == src->elem_is_str && dst->ew == src->ew && dst->esgn == src->esgn &&
-            !dst->elem_cls && !dst->elem_is_real && dst->record_owner.empty() && src->record_owner.empty();
+            dst->elem_cls == src->elem_cls && dst->elem_is_real == src->elem_is_real &&
+            dst->record_owner.empty() && src->record_owner.empty() && arr_elem_cpp_type(dst) == arr_elem_cpp_type(src);
     }
 
     std::string slice_index(Node* slice, const char* field) {
@@ -10257,6 +10265,7 @@ protected:
                 return rp.sw();
             }
             case OT::BitSelect: {
+                if (text_of_character(n)) return {8, false};
                 if (MixedRecAccess ma = resolve_mixed_rec_access(n); ma.ok) {
                     return {ma.is_packed_slice ? ma.slice_w : ma.w, ma.sgn};
                 }
@@ -11051,6 +11060,7 @@ protected:
                 return r.sig && r.sig->vkind == 2;
             }
             case OT::BitSelect: {
+                if (text_of_character(n)) return false;
                 if (MixedRecAccess ma = resolve_mixed_rec_access(n); ma.ok && !ma.seq_akind && ma.is_str) return true;
                 Ref b = base_of(n);
                 if (auto* rows=sequence_row(b.expr)) return rows->elem_is_str;
@@ -13169,6 +13179,8 @@ protected:
                 }
             }
             case OT::BitSelect: {
+                if (Node* text = text_of_character(n))
+                    return "static_cast<uint64_t>(vsim_rt::sv_str_getc_s(" + gen_str_expr(text) + ", " + as_i64(ref1(n, "VpiIndex")) + "))";
                 if (MixedRecAccess ma = resolve_mixed_rec_access(n); ma.ok) {
                     if (ma.root_sig && !ma.root_sig->local && cur_rw_) cur_rw_->reads.insert(ma.root_sig->id);
                     if (ma.cls) return "(static_cast<bool>(" + ma.expr + ") ? 1ULL : 0ULL)";
@@ -16989,6 +17001,19 @@ protected:
                 cur_scope_ = save;
                 return;
             }
+        }
+        if (Node* text = text_of_character(lhs)) {
+            const auto field = text->object_type() == OT::HierPath ? resolve_cls_hier(text) : ClsAccess{};
+            if (!blocking || !field.ok || !field.field_sig || field.field_sig->vkind != 2)
+                unsupported(lhs, "expected a blocking store to a character of a string variable or class property");
+            else {
+                const std::string index = as_i64(ref1(lhs, "VpiIndex"));
+                cur_scope_ = rscope;
+                const uint32_t width = std::max<uint32_t>(self(rhs).w, 8);
+                o += I + "vsim_rt::sv_str_putc_s(" + field.expr + ", " + index + ", " + to64(gen(rhs, width, false), width) + ");\n";
+            }
+            cur_scope_ = save;
+            return;
         }
         // 2. Class member field or mixed record assignment (`c.x = v`, `this.x = v`, `stct.a = "x"`, `s.arr[i][j] = v`)
         if (lhs && (lhs->object_type() == OT::HierPath || lhs->object_type() == OT::BitSelect)) {
@@ -25113,8 +25138,15 @@ protected:
 
             auto scan_expr_refs = [&](auto&& self_e, Node* e) -> void {
                 if (!e) return;
-                if (e->object_type() == OT::RefObj) {
+                const auto et = e->object_type();
+                // A select names its variable itself, or holds the expression that it selects from.
+                const bool select = et == OT::BitSelect || et == OT::PartSelect || et == OT::IndexedPartSelect;
+                if (et == OT::RefObj || select) {
                     Node* ag = ref1(e, "Actual_group");
+                    if (select && ag && (ag->object_type() == OT::BitSelect || ag->object_type() == OT::PartSelect ||
+                                         ag->object_type() == OT::IndexedPartSelect || ag->object_type() == OT::HierPath ||
+                                         ag->object_type() == OT::RefObj || ag->object_type() == OT::MethodFuncCall))
+                        self_e(self_e, ag);
                     if (ag) {
                         if (auto dit = node_decl_scope.find(ag); dit != node_decl_scope.end()) {
                             Node* decl_sc = dit->second;
@@ -25137,7 +25169,7 @@ protected:
                 // Walk child refs on expression AST generically
                 static const char* const single_fields[] = {
                     "Lhs", "Rhs", "Prefix", "VpiIndex", "VpiCondition", "VpiLeftRange", "VpiRightRange",
-                    "Left_expr", "Right_expr", "With", "Delay"
+                    "Left_expr", "Right_expr", "Left_range", "Right_range", "Base_expr", "Width_expr", "With", "Delay"
                 };
                 for (const char* f : single_fields)
                     if (Node* ch = ref1(e, f)) self_e(self_e, ch);
