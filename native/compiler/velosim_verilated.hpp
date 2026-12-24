@@ -3358,6 +3358,21 @@ struct VCoroSlot;
 
 inline thread_local std::shared_ptr<VProc> g_active_vproc;
 
+// What a process can change that combinational logic reads: nothing, only the clocks a
+// model keeps a short settle path for, or anything. A model compares the counts with the
+// ones it saw when it last settled, so it settles again only after something ran that matters.
+enum VTouch : uint8_t { TOUCH_NONE = 0, TOUCH_CLOCK = 1, TOUCH_ANY = 2 };
+struct VTouches {
+    uint64_t clock = 0;
+    uint64_t any = 0;
+    uint8_t running = TOUCH_NONE; // the process that runs now, which may have written already
+    void add(uint8_t touch) {
+        clock += touch == TOUCH_CLOCK;
+        any += touch == TOUCH_ANY;
+    }
+};
+inline thread_local VTouches g_touches;
+
 struct VProc : std::enable_shared_from_this<VProc> {
     enum State : int { FINISHED = 0, RUNNING = 1, WAITING = 2, SUSPENDED = 3, KILLED = 4 };
     int state = RUNNING;
@@ -3372,6 +3387,7 @@ struct VProc : std::enable_shared_from_this<VProc> {
     std::weak_ptr<void> sv_process_handle;
     std::mt19937_64 rng{0x9e3779b97f4a7c15ULL};
     bool done_notified = false;
+    uint8_t touches = TOUCH_ANY;
 
     bool is_dead() const { return state == KILLED || state == FINISHED; }
 
@@ -3494,8 +3510,11 @@ struct VProc : std::enable_shared_from_this<VProc> {
 struct VProcActiveGuard {
     std::shared_ptr<VProc> prev;
     std::mt19937_64* prev_rng;
+    uint8_t prev_touch;
     explicit VProcActiveGuard(std::shared_ptr<VProc> cur) noexcept
-        : prev(std::move(g_active_vproc)), prev_rng(active_process_rng) {
+        : prev(std::move(g_active_vproc)), prev_rng(active_process_rng), prev_touch(g_touches.running) {
+        g_touches.add(prev_touch);
+        g_touches.running = cur ? cur->touches : static_cast<uint8_t>(TOUCH_ANY);
         g_active_vproc = std::move(cur);
         auto owner = g_active_vproc ? g_active_vproc->process_owner() : nullptr;
         active_process_rng = owner ? &owner->rng : nullptr;
@@ -3503,6 +3522,8 @@ struct VProcActiveGuard {
     VProcActiveGuard(const VProcActiveGuard&) = delete;
     VProcActiveGuard& operator=(const VProcActiveGuard&) = delete;
     ~VProcActiveGuard() {
+        g_touches.add(g_touches.running);
+        g_touches.running = prev_touch;
         g_active_vproc = std::move(prev);
         active_process_rng = prev_rng;
     }
@@ -3808,6 +3829,7 @@ struct VDelaySched {
         if (nba_events.empty()) return false;
         auto batch = std::move(nba_events);
         nba_events.clear();
+        g_touches.add(TOUCH_ANY);
         for (auto& fn : batch) {
             if (fn) fn();
         }
@@ -3827,7 +3849,7 @@ struct VDelaySched {
             auto it = timed_events.begin();
             auto fn = std::move(it->second);
             timed_events.erase(it);
-            if (fn) { fn(); any = true; }
+            if (fn) { g_touches.add(TOUCH_ANY); fn(); any = true; }
         }
         while (!timed.empty() && timed.begin()->first <= now) {
             auto it = timed.begin();
