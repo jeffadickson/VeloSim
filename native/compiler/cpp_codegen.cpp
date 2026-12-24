@@ -28608,7 +28608,8 @@ protected:
         unlisted_.clear();
         // A system task may store into a variable without listing it. Whatever a process names but doesn't list, it may write.
         std::unordered_map<std::string_view, int> ids;
-        for (const auto& s : sigs_) ids.emplace(std::string_view(s->cpp).substr(s->cpp.find('.') + 1), s->id);
+        for (const auto& s : sigs_)
+            if (!s->copy_of) ids.emplace(std::string_view(s->cpp).substr(s->cpp.find('.') + 1), s->id); // A copy has the name of its source
         for (const auto& a : arrs_) ids.emplace(a->cpp, a->id);
         const auto list_all = [&](Item& it, const std::string& code) {
             std::set<int> named;
@@ -28723,6 +28724,7 @@ protected:
         plan_direct_registers(moved, sigs);
     }
 
+    static constexpr size_t kCompareInBlocks = 256; // Registers from which on a commit compares them in blocks
     void plan_direct_registers(const std::map<int, std::set<int>>& moved, const std::unordered_map<int, const Sig*>& sigs) {
         const PartInfo& P = parts_[0];
         if (!opts_.inline_processes || !live_force().empty() || !P.chg_code.empty() || timed_masks_ || (use_coro_ && coro_has_nba_ && !commits_early()) || (has_delay_ && !oscillators_.empty()) || !sva_disable_.empty()) return;
@@ -28764,6 +28766,13 @@ protected:
             direct_seqs_.insert(i);
             direct_regs_.insert(found.begin(), found.end());
             for (int w : found) direct_sigs_[w] = sigs.at(w);
+        }
+        // Each direct register is compared by itself. A commit compares many at once, see wake_registers().
+        if (direct_regs_.size() >= kCompareInBlocks) {
+            direct_regs_.clear();
+            direct_seqs_.clear();
+            direct_sigs_.clear();
+            may_wait_ = false;
         }
     }
 
@@ -28888,7 +28897,11 @@ protected:
     // A process that is one `if`, usually a reset: its condition and both branches.
     struct Branches { std::string condition, yes, no; };
     static std::optional<Branches> only_branches(const std::string& code) {
-        constexpr std::string_view open = "    {\n      if (", other = "\n      } else {\n", close = "\n      }\n    }\n";
+        // With or without `begin` and `end` around the `if`.
+        const bool block = code.starts_with("    {\n");
+        const std::string in(block ? 6 : 4, ' ');
+        const std::string open = (block ? "    {\n" : "") + in + "if (", other = "\n" + in + "} else {\n",
+                          close = "\n" + in + "}\n" + (block ? "    }\n" : "");
         if (!code.starts_with(open) || !code.ends_with(close)) return std::nullopt;
         const size_t line = code.find('\n', open.size());
         if (code.compare(line - 3, 3, ") {") != 0) return std::nullopt;
@@ -28897,8 +28910,8 @@ protected:
         const size_t last = code.size() - close.size();
         const size_t middle = code.find(other, line);
         // Nothing else may stand at the depth of the `if`.
-        for (size_t p = code.find("\n      ", line); p < last; p = code.find("\n      ", p + 1))
-            if (code[p + 7] != ' ' && p != middle) return std::nullopt;
+        for (size_t p = code.find("\n" + in, line); p < last; p = code.find("\n" + in, p + 1))
+            if (code[p + 1 + in.size()] != ' ' && p != middle) return std::nullopt;
         if (middle == std::string::npos) b.yes = code.substr(line + 1, last - line);
         else {
             b.yes = code.substr(line + 1, middle - line);
@@ -29156,7 +29169,7 @@ protected:
         const bool plain = std::all_of(P.nba_sigs.begin(), P.nba_sigs.end(), [](const Sig* s) { return s->top_port || s->vkind == 0; });
         for (const Sig* s : P.nba_sigs)
             if (plain && readers_.count(s->id) && !direct_regs_.count(s->id) && !s->top_port && !s->mixed && !timed_masks_ && !s->shadow.empty()) tested.push_back(s);
-        if (tested.size() < 256 || tested.size() > 32 * 1024) tested.clear();
+        if (tested.size() < kCompareInBlocks || tested.size() > 32 * 1024) tested.clear();
         const std::unordered_set<const Sig*> blocks(tested.begin(), tested.end());
         for (const Sig* s : P.nba_sigs) {
             const auto r = readers_.find(s->id);
