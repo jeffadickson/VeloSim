@@ -104,7 +104,7 @@ set(registered_probes
   objectprint hiermembers eventorder portnets svaforms
   forcelive settledchecks cycledelays attempts assertcontrol disableiff combeffects
   localarrays recordvalues displaytext vifmember
-  recordindex rowslices observedclock recordtext recordrows streambits sampledclock
+  recordindex rowslices portelements observedclock recordtext recordrows streambits sampledclock
   mixedwrites modelstats wavescope objectnba
   mathformats storedtwo_4state strongdelays
   libstrings libclasses libarrays librandom libresults libforks softbases
