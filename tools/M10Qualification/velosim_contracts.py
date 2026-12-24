@@ -128,8 +128,16 @@ class Contracts(unittest.TestCase):
             t._write_status()
             row = json.loads(Path(t.obj_dir, "velosim.json").read_text())
             self.assertEqual(row["ignored_options"], accepted[-1].split())
+            # Case directives add checks, so they go to the front end and are not ignored.
+            cases = self.root / "cases.vlt"
+            cases.write_text("`verilator_config\nfull_case -file \"t.v\"\nparallel_case -file \"t.v\" -lines 3\n")
+            t.ignored_options = []
+            start = len(t.events)
+            t.compile(v_flags2=[str(cases)])
+            self.assertEqual(t.ignored_options, [])
+            self.assertTrue(any(arg.endswith("cases.vlt") for arg in t.events[start]["argv"]))
             unsafe = []
-            for index, text in enumerate(("`verilator_config\nfull_case -file \"t.v\"\n",
+            for index, text in enumerate(("`verilator_config\nfull_case -file \"t.v\"\nlint_off -rule WIDTH\n",
                                           "`verilator_config\ninline -module \"a\"\ntiming_off -file \"t.v\"\n",
                                           "inline -module \"a\"\n", "")):
                 path = self.root / f"unsafe{index}.vlt"
@@ -329,6 +337,33 @@ class Contracts(unittest.TestCase):
             t.execute(expect_filename=str(clean))
             self.assertNotIn("expected_stop", t.events[-1])
             t.golden_filename = str(clean)
+            t.passes()
+            # fails=test.vlt_all without a golden still asks for a stop.
+            with self.assertRaises(RuntimeError):
+                t.execute(fails=backend.VltAll())
+            t.rc = 1
+            t.execute(fails=backend.VltAll())
+            self.assertEqual(t.events[-1]["expected_stop"], "driver")
+
+    def test_verilator_bug_golden(self):
+        """A golden that records a Verilator bug asks for the correct result instead."""
+        t = self.test
+        t.name = "t_tri_struct_packed"
+        stop = self.root / "stop.out"
+        stop.write_text("%Error: t/x.v:1: Verilog $stop\nAborting...\n")
+        t.golden_filename = str(stop)
+        t.compile()
+        with patch.dict(backend.os.environ, VELOSIM_CSHARP_CLI="cli.dll"):
+            t.rc = 1
+            with self.assertRaises(RuntimeError):
+                t.execute(expect_filename=str(stop))
+            t.rc = 0
+            t.execute(expect_filename=str(stop))
+            event = t.events[-1]
+            self.assertIn("4925", event["verilator_bug_golden"])
+            self.assertFalse(event["checks"]["fails"])
+            self.assertTrue(event["checks"]["check_finished"])
+            self.assertIsNone(event["checks"]["expect_filename"])
             t.passes()
 
     def test_standalone_manifest_mismatch(self):
@@ -836,7 +871,7 @@ class Contracts(unittest.TestCase):
     def test_self_driven_without_external_main(self):
         self.test.compile(make_main=False, verilator_flags2=["--binary"])
         self.assertIn("-DVS_SELF_DRIVEN=1", self.test.events[-1]["argv"])
-        for opts in ([], ["--exe custom.cpp --binary"], ["--binary --main custom.cpp"]):
+        for opts in ([], ["--main"], ["--exe custom.cpp --binary"], ["--binary --main custom.cpp"]):
             with self.assertRaises(RuntimeError):
                 self.test.compile(make_main=False, verilator_flags2=opts)
 
