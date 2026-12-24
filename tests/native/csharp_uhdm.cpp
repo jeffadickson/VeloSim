@@ -3,12 +3,14 @@
 #include "cpp_codegen.hpp"
 #include "stats_report.hpp"
 #include "vfe/uhdm/uhdm_graph.hpp"
+#include <charconv>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -46,8 +48,67 @@ int usage() {
                  "[--no-inline prefix existing-class-dir] [--public-flat-rw] [--four-state] "
                  "[--split-initial basename existing-dir] [--trace] [--no-timing] [--timescale spec] "
                  "[--timescale-override spec] [--no-assert-case] [--x-assign mode] [--x-initial mode] [--autoflush] [--settle-reads] [--self-driven] "
-                 "[--stats file] [--make-json file]\n";
+                 "[--vpi product] [--metacomments file] [--vpi-rules file] [--public-depth levels] [--public-params] [--public-ignore] "
+                 "[--savable] [--root-access] [--model-name name] [--stats file] [--make-json file]\n";
     return 2;
+}
+
+std::string unescape(std::string_view s) {
+    std::string o;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] != '\\' || i + 1 == s.size()) { o += s[i]; continue; }
+        const char c = s[++i];
+        o += c == 't' ? '\t' : c == 'n' ? '\n' : c == 'r' ? '\r' : c;
+    }
+    return o;
+}
+
+std::optional<velosim::compiler::VpiMark::Kind> mark_kind(std::string_view s) {
+    using Kind = velosim::compiler::VpiMark::Kind;
+    if (s == "flat_rw") return Kind::FlatRw;
+    if (s == "flat_rd") return Kind::FlatRd;
+    if (s == "forceable") return Kind::Forceable;
+    if (s == "module") return Kind::Module;
+    return std::nullopt;
+}
+
+// One tab-separated record per line. Files differ only in their records.
+//   metacomments (written by vfe-cs):  mark kind file line column name | block kind text
+//   rules (from a Verilator control file):  rule kind module name
+bool read_vpi_records(const std::string& path, velosim::compiler::EmitOptions& opts) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    const auto number = [](const std::string& s, uint32_t& v) {
+        const auto r = std::from_chars(s.data(), s.data() + s.size(), v);
+        return r.ec == std::errc{} && r.ptr == s.data() + s.size();
+    };
+    for (std::string line; std::getline(in, line);) {
+        std::vector<std::string> f;
+        for (size_t at = 0;;) {
+            const auto tab = line.find('\t', at);
+            f.push_back(unescape(std::string_view(line).substr(at, tab == std::string::npos ? tab : tab - at)));
+            if (tab == std::string::npos) break;
+            at = tab + 1;
+        }
+        if (f[0] == "vfe-metacomments") {
+            if (f.size() != 2 || f[1] != "1") return false;
+        } else if (f[0] == "mark" && f.size() == 6) {
+            const auto kind = mark_kind(f[1]);
+            velosim::compiler::VpiMark m;
+            if (!kind || !number(f[3], m.line) || !number(f[4], m.column)) return false;
+            m.kind = *kind;
+            m.file = f[2];
+            m.name = f[5];
+            opts.vpi_marks.push_back(std::move(m));
+        } else if (f[0] == "block" && f.size() == 3) {
+            if (f[1] == "header" || f[1] == "imp_header") opts.header_blocks.push_back(f[2]);
+        } else if (f[0] == "rule" && f.size() == 4) {
+            const auto kind = mark_kind(f[1]);
+            if (!kind) return false;
+            opts.vpi_rules.push_back({*kind, f[2], f[3]});
+        } else return false;
+    }
+    return true;
 }
 
 // Never replace a file that an earlier request left behind.
@@ -124,6 +185,39 @@ int main(int argc, char** argv) {
             seen_public_flat = true;
             opts.emit_vpi = true;
             ++i;
+        } else if (arg == "--vpi") {
+            if (opts.vpi_objects || i + 1 >= argc) return usage();
+            opts.vpi_objects = true;
+            opts.vpi_product = argv[i + 1];
+            i += 2;
+        } else if (arg == "--metacomments" || arg == "--vpi-rules") {
+            if (i + 1 >= argc) return usage();
+            if (!read_vpi_records(argv[i + 1], opts)) {
+                std::cerr << "VSIM_INVALID_VPI_RECORDS " << argv[i + 1] << '\n';
+                return 3;
+            }
+            i += 2;
+        } else if (arg == "--public-depth") {
+            const std::string_view n = i + 1 < argc ? argv[i + 1] : "";
+            if (std::from_chars(n.data(), n.data() + n.size(), opts.vpi_public_depth).ptr != n.data() + n.size() || n.empty()) return usage();
+            i += 2;
+        } else if (arg == "--public-params") {
+            opts.vpi_public_params = true;
+            ++i;
+        } else if (arg == "--savable") {
+            opts.savable = true;
+            ++i;
+        } else if (arg == "--root-access") {
+            opts.root_access = true;
+            ++i;
+        } else if (arg == "--model-name") {
+            // The host's name for the model starts every hierarchical name; it may be empty.
+            if (i + 1 >= argc) return usage();
+            opts.scope_root = argv[i + 1];
+            i += 2;
+        } else if (arg == "--public-ignore") {
+            opts.vpi_public_ignore = true;
+            ++i;
         } else if (arg == "--four-state") {
             if (seen_four_state) return usage();
             seen_four_state = true;
@@ -199,6 +293,11 @@ int main(int argc, char** argv) {
         } else {
             return usage();
         }
+    }
+    if ((opts.vpi_objects && opts.four_state) || (opts.root_access && !opts.vpi_objects) || (opts.savable && opts.four_state)) return usage();
+    if (opts.vpi_objects && opts.emit_vpi) {
+        opts.emit_vpi = false; // The object model takes the place of the flat registry.
+        opts.vpi_public_flat_rw = true;
     }
     if (seen_timescale_override) {
         opts.time_unit_exponent = tso_unit;
