@@ -10298,7 +10298,7 @@ protected:
                 return static_cast<uint64_t>(a->depth) * a->ew;
             return 0;
         }
-        if (is_str_expr(o)) return 0;
+        if (std::vector<Node*> indices; is_str_expr(o) || nested_rows(o, indices)) return 0;
         return self_concat_w(o);
     }
 
@@ -11655,6 +11655,12 @@ protected:
                 list += "vsim_rt::FmtArg::string_value(" + gen_str_expr(a) + ")";
                 continue;
             }
+            if (is_unsized_stream(a)) {
+                if (const std::string bits = bit_stream_of(a); !bits.empty()) {
+                    list += bits + ".number()";
+                    continue;
+                }
+            }
             if (i == first && a->object_type() == OT::Operation && a->get_field_int("VpiOpType") == V::VpiConcatOp) {
                 // A concatenation whose pieces are string literals / strings is a (format) string.
                 bool all_str = true;
@@ -12808,7 +12814,10 @@ protected:
                         fnm == "$past" || fnm == "$rose" || fnm == "$fell" || fnm == "$stable" || fnm == "$changed") {
                         if (args.empty()) return zeroc(sw.w);
                         SW a = self(args[0]);
-                        if (fnm == "$bits") return std::to_string(a.w) + "ULL";
+                        if (fnm == "$bits") {
+                            if (std::string bits = unsized_bits(args[0]); !bits.empty()) return bits;
+                            return std::to_string(a.w) + "ULL";
+                        }
                         if (fnm == "$isunknown") {
                             if (ConstVal cv = eval_const_4state(args[0]); cv.ok) {
                                 const uint32_t cw = std::max<uint32_t>(a.w, 1u);
@@ -13802,6 +13811,12 @@ protected:
                         t == V::VpiNeqOp || t == V::VpiCaseNeqOp,
                         t == V::VpiCaseEqOp || t == V::VpiCaseNeqOp); !comparison.empty())
                     return comparison;
+                if ((t == V::VpiEqOp || t == V::VpiNeqOp || t == V::VpiCaseEqOp || t == V::VpiCaseNeqOp) &&
+                    (is_unsized_stream(op(0)) || is_unsized_stream(op(1)))) {
+                    const std::string a = bit_stream_of(op(0)), b = bit_stream_of(op(1));
+                    if (!a.empty() && !b.empty())
+                        return std::string("static_cast<uint64_t>(") + (t == V::VpiNeqOp || t == V::VpiCaseNeqOp ? "!" : "") + a + ".same_number(" + b + "))";
+                }
                 // Compare the whole mapping before scalar, string or class
                 // lowering can substitute a scalar for a container operand.
                 Arr* left = resolve_arr_expr(op(0));
@@ -14902,7 +14917,8 @@ protected:
             if (o->object_type() == OT::HierPath) {
                 if (MixedRecAccess ma = resolve_mixed_rec_access(o); ma.ok && (ma.nested_rec || ma.seq_akind != 0)) return true;
             }
-            if (resolve_arr_expr(o) || is_str_expr(o) || is_unpacked_stream(o)) return true;
+            std::vector<Node*> indices;
+            if (resolve_arr_expr(o) || is_str_expr(o) || is_unpacked_stream(o) || nested_rows(o, indices)) return true;
         }
         return false;
     }
@@ -15098,8 +15114,35 @@ protected:
         }
     }
 
+    // A whole array with dynamic or queue dimensions below the first, or one of its rows.
+    Arr* nested_rows(Node* n, std::vector<Node*>& indices) {
+        indices.clear();
+        if (!n) return nullptr;
+        if (n->object_type() == OT::BitSelect) {
+            Arr* a = sequence_chain_arr(n, indices);
+            return a && indices.size() < a->axes.size() ? a : nullptr;
+        }
+        Arr* a = resolve_arr_expr(n);
+        return a && a->axes.size() > 1 && std::none_of(a->axes.begin(), a->axes.end(), [](const auto& axis) { return axis.kind == V::VpiAssocArray; }) ? a : nullptr;
+    }
+
     bool emit_stream_pack(Node* item, const std::string& bs, std::string& o, const std::string& I) {
         if (!item) return true;
+        std::vector<Node*> indices;
+        if (Arr* a = nested_rows(item, indices)) {
+            if (a->elem_cls || a->elem_is_event || !a->elem_vif_def.empty()) return false;
+            if (cur_rw_) cur_rw_->reads.insert(a->id);
+            std::string source = indices.empty() ? arr_expr_cpp(item) : acc_arr(a), pad = I;
+            for (size_t k = 0; k < indices.size(); ++k) source = "vsim_at(" + source + ", " + axis_offset_at(a, k, indices[k]) + ")";
+            for (size_t level = indices.size(); level < a->axes.size(); ++level, pad += "  ") {
+                const std::string row = tmp();
+                o += pad + "for (const auto& " + row + " : " + source + ") {\n";
+                source = row;
+            }
+            emit_stream_push_elem(a, source, bs, o, pad);
+            for (size_t level = indices.size(); level < a->axes.size(); ++level) o += I + "}\n";
+            return true;
+        }
         if (item->object_type() == OT::SysFuncCall && item->name() == "vfe.stream.with_range") {
             auto args = lst(item, "Tf_call_args");
             if (args.empty()) return false;
@@ -15486,6 +15529,36 @@ protected:
         }
         o += I + "}\n";
         return true;
+    }
+
+    // A stream over strings, queues or dynamic arrays, whose width is known only at run time.
+    bool is_unsized_stream(Node* n) {
+        if (!is_unpacked_stream(n)) return false;
+        const auto items = lst(n, "Operands");
+        return std::any_of(items.begin(), items.end(), [&](Node* item) { return stream_item_w(item) == 0 || is_unsized_stream(item); });
+    }
+
+    // The bits of `n` as a runtime stream. Empty when it can't be streamed.
+    std::string bit_stream_of(Node* n) {
+        std::string body = "[&]() { vsim_rt::VBitStream _bs;\n";
+        if (!compat() || !emit_stream_pack(n, "_bs", body, "  ")) return {};
+        return body + "  return _bs; }()";
+    }
+
+    // Number of bits in a value that changes size (20.6.2). Empty for a value with a fixed size.
+    std::string unsized_bits(Node* n) {
+        if (!n || n->object_type() == OT::Constant) return {};
+        const Arr* array = resolve_arr_expr(n);
+        std::vector<Node*> indices;
+        bool unsized = (array && (array->akind == 1 || array->akind == 2 || array->elem_is_str || !array->axes.empty())) || is_unsized_stream(n) || is_str_expr(n) || nested_rows(n, indices);
+        if (!unsized && (n->object_type() == OT::RefObj || n->object_type() == OT::HierPath || n->object_type() == OT::BitSelect)) {
+            const MixedRecAccess member = resolve_mixed_rec_access(n);
+            const Ref whole = n->object_type() == OT::RefObj ? resolve_ref(n) : Ref{};
+            unsized = (member.ok && (member.seq_akind != 0 || member.nested_rec)) || (whole.sig && whole.sig->mixed_record);
+        }
+        if (!unsized) return {};
+        const std::string bits = bit_stream_of(n);
+        return bits.empty() ? bits : "static_cast<uint64_t>(" + bits + ".size())";
     }
 
     std::string gen_unpacked_stream_expr(Node* n, SW sw, bool reverse, bool exact_target_w = false) {

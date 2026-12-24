@@ -1596,7 +1596,7 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - `t_array_mda`: an out-of-range row of a two-state array reads 0 (7.4.5); Verilator reads row 0.
 - `t_emit_constw`: the in-range bits of a partly out-of-range `data[i +: 8]` are kept (11.5.1); Verilator returns different ones.
 - `t_param_avec`: an array assigned between `[0:7]` and `[7:0]` pairs elements left to right (7.6); Verilator pairs equal indices there.
-- `t_stream_queue`: a 128-bit stream stored in a queue of 129-bit elements is left-justified and zero-filled on the right (11.4.14.3); Verilator right-justifies it.
+- `t_stream_queue`: a 128-bit stream stored in a queue of 129-bit elements is left-justified and zero-filled on the right (11.4.14.3); Verilator right-justifies it. A stream over a queue, dynamic array or string has its full run-time width when it is printed, compared for equality or measured with `$bits`. Other operators read it at the width of their context, or 64 bits without one; 11.4.14 asks for a cast there.
 - `t_interface_virtual_controlflow` and `t_interface_virtual_sched_act`: `always @(x)` does not run at time 0 without an event (9.4.2). Verilator prints one extra line there.
 - `t_opt_expand_keep_widths`: `$monitor` prints once for a time step (21.2.3); Verilator's golden has the line twice.
 - `t_constraint_global_cls_arr`: a class handle compared with an integer is refused (8.4).
