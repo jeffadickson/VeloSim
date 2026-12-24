@@ -678,11 +678,12 @@ inline std::string fmt_real(double dv, char sp, int width, int prec) {
 }
 // %t with a real argument, which keeps its fraction when $timeformat shows one. `scale` is the number of ticks per unit.
 inline std::string fmt_real_time(double units, uint64_t scale, bool minw, int width) {
-    const double ticks = units * static_cast<double>(scale);
-    if (!std::isfinite(ticks)) return fmt_real(ticks, 'f', width, 0);
+    if (!std::isfinite(units)) return fmt_real(units, 'f', width, 0);
     const auto& T = sv_timefmt();
     const int exponent = T.tick_exp - T.units;
-    const double shown = !T.set ? std::round(ticks) : exponent < 0 ? ticks / std::pow(10.0, -exponent) : ticks * std::pow(10.0, exponent);
+    // Powers of ten are combined first, so that the value is rounded only once.
+    const double ticks = static_cast<double>(scale);
+    const double shown = !T.set ? std::round(units * ticks) : exponent < 0 ? units * ticks / std::pow(10.0, -exponent) : units * (ticks * std::pow(10.0, exponent));
     char buf[512];
     std::snprintf(buf, sizeof buf, "%.*f", T.set ? std::clamp(T.prec, 0, 100) : 0, shown);
     if (T.set) return sv_time_field(buf, minw ? 0 : (width > 0 ? width : -1));

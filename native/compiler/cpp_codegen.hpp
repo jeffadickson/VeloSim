@@ -107,6 +107,13 @@ struct EmitStats {
     size_t wide_signals = 0;
     size_t partitions = 1;
     size_t worker_threads = 1;
+    /// The counts below are filled in for two-state models only.
+    bool analyzed = false;
+    size_t past_variables = 0;  // stored samples that $past reads
+    size_t proven_cases = 0;    // unique/priority checks proven to hold and removed
+    size_t zero_delays = 0;     // delays known to be #0
+    size_t const_delays = 0;    // delays known to be a nonzero constant
+    size_t variable_delays = 0; // delays computed at run time
 };
 
 struct EmitResult {

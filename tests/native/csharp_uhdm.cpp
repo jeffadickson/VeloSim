@@ -1,6 +1,7 @@
 // Qualification adapter for externally produced packed VFE graphs.
 // No source parser or elaborator fallback is linked into the call path.
 #include "cpp_codegen.hpp"
+#include "stats_report.hpp"
 #include "vfe/uhdm/uhdm_graph.hpp"
 #include <charconv>
 #include <filesystem>
@@ -47,7 +48,8 @@ int usage() {
                  "[--no-inline prefix existing-class-dir] [--public-flat-rw] [--four-state] "
                  "[--split-initial basename existing-dir] [--trace] [--no-timing] [--timescale spec] "
                  "[--timescale-override spec] [--no-assert-case] [--x-assign mode] [--x-initial mode] [--autoflush] [--self-driven] "
-                 "[--vpi product] [--metacomments file] [--vpi-rules file] [--public-depth levels] [--public-params] [--public-ignore]\n";
+                 "[--vpi product] [--metacomments file] [--vpi-rules file] [--public-depth levels] [--public-params] [--public-ignore] "
+                 "[--stats file] [--make-json file]\n";
     return 2;
 }
 
@@ -109,6 +111,18 @@ bool read_vpi_records(const std::string& path, velosim::compiler::EmitOptions& o
     return true;
 }
 
+// Never replace a file that an earlier request left behind.
+bool write_new(const std::filesystem::path& path, const std::string& text) {
+    std::ofstream out(path, std::ios::binary | std::ios::noreplace);
+    if (!out) {
+        std::cerr << "VSIM_OUTPUT_REQUIRES_NEW_FILE " << path.string() << '\n';
+        return false;
+    }
+    out << text;
+    out.close();
+    return static_cast<bool>(out);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -135,6 +149,7 @@ int main(int argc, char** argv) {
     bool seen_x_initial = false;
     bool seen_dpi_hdr = false;
     std::string dpi_hdr_path;
+    std::string stats_path, json_path;
     int ts_unit = -9, ts_prec = -12;
     int tso_unit = -9, tso_prec = -12;
     for (int i = 3; i < argc; ) {
@@ -144,6 +159,11 @@ int main(int argc, char** argv) {
             seen_dpi_hdr = true;
             dpi_hdr_path = argv[i + 1];
             opts.dpi_header_filename = std::filesystem::path(dpi_hdr_path).filename().string();
+            i += 2;
+        } else if (arg == "--stats" || arg == "--make-json") {
+            auto& path = arg == "--stats" ? stats_path : json_path;
+            if (!path.empty() || i + 1 >= argc || !argv[i + 1][0]) return usage();
+            path = argv[i + 1];
             i += 2;
         } else if (arg == "--no-inline") {
             if (seen_no_inline || seen_split_initial || i + 2 >= argc || !argv[i + 1][0] || !argv[i + 2][0]) return usage();
@@ -328,14 +348,18 @@ int main(int argc, char** argv) {
                 if (!part) return 5;
             }
         }
-        std::ofstream out(argv[2], std::ios::binary | std::ios::noreplace);
-        if (!out) {
-            std::cerr << "VSIM_OUTPUT_REQUIRES_NEW_FILE " << argv[2] << '\n';
-            return 5;
+        if (!write_new(argv[2], model.header_source)) return 5;
+        if (!stats_path.empty() && !write_new(stats_path, velosim::compiler::stats_report(model))) return 5;
+        if (!json_path.empty()) {
+            velosim::compiler::BuildFiles files{argv[2], {}};
+            if (seen_split_initial && !model.initial_source.empty())
+                files.fragments.push_back((std::filesystem::path(startup_dir) / opts.initial_source_filename).string());
+            if (seen_no_inline)
+                for (const auto& file : model.class_sources)
+                    files.fragments.push_back((std::filesystem::path(split_dir) / file.filename).string());
+            if (!write_new(json_path, velosim::compiler::build_json(model, opts, files))) return 5;
         }
-        out << model.header_source;
-        out.close();
-        return out ? 0 : 5;
+        return 0;
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 6;

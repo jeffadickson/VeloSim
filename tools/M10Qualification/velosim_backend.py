@@ -11,7 +11,10 @@ import subprocess
 import time
 import traceback
 
-import velosim_vpi
+try:
+    import velosim_vpi
+except ImportError:  # A run directory without the module still runs every driver that needs no VPI.
+    velosim_vpi = None
 
 
 def require_gate_dependencies():
@@ -36,7 +39,7 @@ def require_gate_dependencies():
 # drop. A driver that inspects their output still fails its own check. Options
 # with an effect on simulation results (such as --converge-limit) stay rejected.
 TOOL_FLAGS = frozenset((
-    "--stats", "--debug", "--debug-collision", "--dump-tree", "--no-json-edit-nums",
+    "--debug", "--debug-collision", "--dump-tree", "--no-json-edit-nums",
     "--hierarchical", "-public", "--pins-inout-enables", "--trace-structs", "--trace-fst",
     "--coverage", "--coverage-expr", "--coverage-line", "--coverage-toggle", "--coverage-user",
     "-fno-const-bit-op-tree", "-fno-dedup", "-fno-dfg-peephole", "-fno-dfg-push-down-sels",
@@ -48,6 +51,9 @@ TOOL_OPERANDS = {
     "--output-split": r"[0-9]{1,10}", "--output-split-cfuncs": r"[0-9]{1,10}",
     "--reloop-limit": r"[0-9]{1,10}",
 }
+# Reports that VeloSim writes itself. They hold only what VeloSim really counts,
+# so a driver that looks for a figure of a Verilator pass still fails.
+REPORT_OPTIONS = (["--stats"], ["--make", "json"])
 # Configuration directives that only steer Verilator's optimizer or visibility.
 VLT_DIRECTIVES = frozenset(("inline", "no_inline", "public", "clocker", "no_clocker"))
 
@@ -84,12 +90,126 @@ def split_tool_options(groups):
     return kept, dropped
 
 
+def split_report_options(groups):
+    """Return the remaining options and the requested VeloSim reports."""
+    words = [word for group in groups for word in shlex.split(group)]
+    kept, reports = [], set()
+    while words:
+        found = next((option for option in REPORT_OPTIONS if words[:len(option)] == option), None)
+        if found:
+            reports.add(found[-1].lstrip("-"))
+            del words[:len(found)]
+        else:
+            kept.append(words.pop(0))
+    return kept, reports
+
+
+def pinned_environment(text):
+    """Return a numactl prefix that only places the run, or None for anything else."""
+    words = shlex.split(text or "")
+    if not words:
+        return []
+    placed = (words[0] == "numactl" and len(words) % 2 == 1
+              and all(option in ("-m", "-C", "-N") and re.fullmatch(r"[0-9]+([,-][0-9]+)*", value)
+                      for option, value in zip(words[1::2], words[2::2])))
+    return words if placed else None
+
+
 def golden_aborts(path):
     """Report whether an upstream golden ends in Verilator's fatal-stop banner."""
     try:
         return re.search(rb"^Aborting\.\.\.", Path(path).read_bytes(), re.M) is not None
     except (OSError, TypeError):
         return False
+
+
+# Front end errors that say a source is illegal, each with the wording Verilator
+# uses for the same fault. Other front end errors mean "not supported" and can
+# never satisfy a driver that expects its source to be refused.
+ILLEGAL_SOURCE = {
+    "VFE_STATIC_REF_ARGUMENT": r"argument passing by reference for subroutines with a lifetime of static",
+    "VFE_CALL_PARENTHESES": r"Found definition of '[^']+' as a FUNC but expected a variable",
+    "VFE_MODPORT_NAME": r"Can't find modport expression target|Modport item not found",
+    "VFE_CONFIG_INSTANCE": r"Can't find top-level module for instance path",
+    "VFE_INVALID_CALL_ARGUMENT": r"Too many arguments in call",
+    "VFE_STREAM_WIDTH": r"Stream target requires|is narrower than the stream",
+    "VFE_NO_TIMING": r"requires? --timing",
+    "VFE_USER_FATAL": None,
+    "VFE_USER_ERROR": None,
+}
+
+
+def golden_refusals(path):
+    """Return the faults a compile golden records, as {(file, line): [messages]}.
+
+    Lines that Verilator refuses only because it lacks a feature are dropped with
+    every follow-on error there. An empty result means that the source is legal.
+    A message without a location is filed under None.
+    """
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except (OSError, TypeError):
+        return {}
+    if not re.search(r"^%Error: Exiting due to", text, re.M) or "Internal Error" in text:
+        return {}
+    entries = []
+    for line in text.splitlines():
+        match = re.match(r"%(Error|Warning)(?:-(\w+))?: (?:([^\s:]+):(\d+):\d+: )?(.*)", line)
+        if match and not match[5].startswith("Exiting due to"):
+            entries.append((match[1], match[2], (match[3], int(match[4])) if match[3] else None, match[5]))
+    # Warnings stop Verilator only when nothing worse was found.
+    if any(kind == "Error" for kind, *_ in entries):
+        entries = [entry for entry in entries if entry[0] == "Error"]
+    limits = {where for _, code, where, _ in entries if code == "UNSUPPORTED"}
+    faults = {}
+    for _, _, where, message in entries:
+        if where not in limits:
+            faults.setdefault(where, []).append(message)
+    return faults
+
+
+def golden_limit(path):
+    """Report whether a compile golden stops only at a limit of Verilator itself."""
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except (OSError, TypeError):
+        return False
+    # An internal error ends the run at once, without the closing error count.
+    if re.search(r"^%Error: Internal Error: ", text, re.M):
+        return not re.search(r"^%Error(?!-UNSUPPORTED)(-\w+)?: (?!Internal Error: |Exiting due to)", text, re.M)
+    return (re.search(r"^%Error: Exiting due to", text, re.M) is not None
+            and re.search(r"^%Error-UNSUPPORTED: ", text, re.M) is not None
+            and not golden_refusals(path))
+
+
+def refusal_mismatch(log, faults):
+    """Explain why a front end log is not the refusal a driver expects, or return None.
+
+    With golden faults, both sides must name the same source lines for the same
+    reason. Without a golden, every error must at least say the source is illegal.
+    """
+    errors = []
+    for line in log.splitlines():
+        if "error:" not in line:
+            continue
+        match = re.match(r"elaboration error: (VFE_\w+) ([^\s:]+):(\d+) ", line)
+        if not match or match[1] not in ILLEGAL_SOURCE:
+            return "unrelated error: " + line[:200]
+        errors.append((match[1], (match[2], int(match[3]))))
+    if not errors:
+        return "source was accepted"
+    if faults is None:
+        return None
+    explained = set()
+    for code, where in errors:
+        for key in (where, None):
+            if ILLEGAL_SOURCE[code] and any(re.search(ILLEGAL_SOURCE[code], m) for m in faults.get(key, [])):
+                explained.add(key)
+                break
+        else:
+            return f"{code} at {where[0]}:{where[1]} is not in the golden"
+    missing = [key for key in faults if key not in explained]
+    return f"golden faults not reported: {missing}" if missing else None
 
 
 def install(namespace):
@@ -100,8 +220,10 @@ def install(namespace):
     class Simulator(base):
         def _read(self):
             self.events = []
+            self.refused = False
             self.standalone_rejection = None
             self.ignored_options = []
+            self.limit_golden = None
             self.trace_format = "vcd-c"
             self.binary = None
             self.vpi_linked = False  # The driver's VPI application is part of the binary.
@@ -123,6 +245,8 @@ def install(namespace):
                 row["standalone_rejection"] = self.standalone_rejection
             if self.ignored_options:
                 row["ignored_options"] = self.ignored_options
+            if self.limit_golden:
+                row["verilator_limit_golden_sha256"] = self.limit_golden
             Path(self.obj_dir, "velosim.json").write_text(json.dumps(row) + "\n")
             super()._write_status()
 
@@ -166,10 +290,11 @@ def install(namespace):
             p = {**vars(self), **kwargs}
             self.binary = None
             self.vpi_linked = False
+            self.refused = False
             # Only the dedicated scalar C# export accepts the complete keyed
             # pair. Refuse ambiguous channels before creating any outputs.
             csharp = "VELOSIM_CSHARP_CLI" in os.environ
-            if csharp and velosim_vpi.wanted(p):
+            if csharp and velosim_vpi and velosim_vpi.wanted(p):
                 velosim_vpi.compile(self, p)
                 return
             projection = None
@@ -189,12 +314,26 @@ def install(namespace):
                                                        "--protect-lib", "-protect-lib"):
                             self.unsupported("identifier protection requires backend support")
                             return
+            reports = set()
             if csharp and not projection:
                 for group in ("verilator_flags2", "v_flags2"):
+                    kept, found = split_report_options(p.get(group, []))
+                    if found:
+                        p[group] = [shlex.quote(word) for word in kept]
+                        reports |= found
                     kept, dropped = split_tool_options(p.get(group, []))
                     if dropped:
                         p[group] = [shlex.quote(word) for word in kept]
                         self.ignored_options.extend(dropped)
+            # Drivers write fails=test.vlt_all, which is false in this scenario even
+            # though the golden records a refusal. Legal code that only Verilator
+            # refuses is built and run like any other; its golden does not apply.
+            if csharp and not p.get("fails") and golden_limit(p.get("expect_filename")):
+                self.limit_golden = digest(p["expect_filename"])
+                p["expect_filename"] = None
+            # For illegal code, take the expectation from the golden.
+            faults = golden_refusals(p["expect_filename"]) if p.get("expect_filename") else None
+            refusal = csharp and (bool(faults) or p.get("fails") is True and not p.get("expect_filename"))
             options = [] if projection else [opt for group in p.get("verilator_flags2", []) for opt in shlex.split(group)]
             # Both flag channels can request a generated main. Preserve all
             # other flags in their original channel, including file operands.
@@ -432,8 +571,8 @@ def install(namespace):
                     header_dir = Path(words[words.index("-Mdir") + 1])
             if lint:
                 if (p["make_main"] or p["make_top_shell"] or p.get("verilator_make_gmake", True)
-                        or options or p.get("timing_loop") or p.get("expect_filename") or p.get("fails")
-                        or p.get("verilator_flags3") or p.get("driver_verilator_flags")):
+                        or not refusal and (options or p.get("expect_filename") or p.get("fails"))
+                        or p.get("timing_loop") or p.get("verilator_flags3") or p.get("driver_verilator_flags")):
                     self.unsupported("unsupported positive lint contract")
             bad_make_flags = any(
                 tok not in ("VM_PARALLEL_BUILDS=0", "VM_PARALLEL_BUILDS=1")
@@ -460,7 +599,9 @@ def install(namespace):
                            and len(options) == 2 and options[0] == "--constraint-array-limit"
                            and re.fullmatch(r"[0-9]{1,10}", options[1]) is not None
                            and int(options[1]) <= 2147483647)
-            if p.get("fails") and not limit_check:
+            if limit_check:
+                refusal = False
+            if p.get("fails") and not limit_check and not refusal:
                 self.unsupported("expected compilation error requires diagnostic mapping")
             # Forward the pinned file list intact. Never consume a following
             # switch or the top filename as a missing library operand.
@@ -674,7 +815,7 @@ def install(namespace):
                     reason = "input-prefix"
                 elif digest("input.vc") != "bb49c025a5101f458904e3a1408ed74f6d2a604ae7d6ecaf987e0d40a3cd9e00":
                     reason = "input-digest"
-                elif p.get("expect_filename") and not limit_check:
+                elif p.get("expect_filename") and not limit_check and not refusal:
                     reason = "compile-golden"
                 elif not self.name:
                     reason = "driver-name"
@@ -842,6 +983,21 @@ def install(namespace):
                 if has_work_opt:
                     args.extend(["--work", "work"])
                 args.append(managed(source) if os.path.isabs(source) else source)
+                if no_timing_opt:
+                    args.append("--no-timing")
+                if refusal:
+                    # The wording differs from Verilator's, so compare which
+                    # lines are refused and why instead of the golden's text.
+                    log = self.compile_log_filename
+                    self.step("diagnostic", 300, args, log, fails=True)
+                    reason = refusal_mismatch(Path(log).read_text(encoding="utf-8", errors="replace"), faults)
+                    if reason or graph.exists():
+                        self.error("VSIM_REFUSAL: " + (reason or "a refused source left a packed graph"))
+                    self.events[-1]["diagnostic"] = "illegal-source"
+                    if faults:
+                        self.events[-1]["golden_sha256"] = digest(p["expect_filename"])
+                    self.refused = True
+                    return
                 if limit_check:
                     log = self.compile_log_filename
                     self.step("diagnostic", 300, [*args, *options], log, fails=True,
@@ -922,6 +1078,13 @@ def install(namespace):
                     startup = self.vm_prefix + "___024root__" + out.name + "__Slow.cpp"
                     generate.extend(["--split-initial", startup, self.obj_dir])
                     runtime.append("-I" + str(self.obj_dir))
+                # A repeated compile replaces its own report, as Verilator does.
+                for report, option, path in (
+                        ("stats", "--stats", Path(self.obj_dir, self.vm_prefix + "__stats.txt")),
+                        ("json", "--make-json", Path(self.obj_dir, self.vm_prefix + ".json"))):
+                    if report in reports:
+                        path.unlink(missing_ok=True)
+                        generate.extend([option, str(path)])
                 self.step("generate", 300, generate, self.compile_log_filename)
                 if header_dir is not None:
                     header_dir.mkdir(parents=True, exist_ok=True)
@@ -977,7 +1140,11 @@ def install(namespace):
 
         def execute(self, **kwargs):
             p = {**vars(self), **kwargs}
-            if not self.binary or (p.get("use_libvpi") and not self.vpi_linked) or p.get("run_env") or p.get("executable"):
+            # There is nothing to run after the refusal that the golden calls for.
+            if self.refused:
+                return
+            placement = pinned_environment(p.get("run_env"))
+            if not self.binary or (p.get("use_libvpi") and not self.vpi_linked) or placement is None or p.get("executable"):
                 self.unsupported("custom execution environment or missing binary")
             flags = [x for group in p["all_run_flags"] for x in shlex.split(group)]
             fails = p.get("fails", False)
@@ -988,7 +1155,7 @@ def install(namespace):
                              and golden_aborts(p.get("expect_filename")))
             fails = fails or expected_stop
             check = p.get("check_finished", False)
-            self.step("simulate", 120, [self.binary, *flags], p.get("logfile", self.run_log_filename),
+            self.step("simulate", 120, [*placement, self.binary, *flags], p.get("logfile", self.run_log_filename),
                       check_finished=not fails if check is None else check,
                       expect_filename=p.get("expect_filename"), fails=fails,
                       aslr_off=p.get("aslr_off", False), tee=p.get("tee", True))
