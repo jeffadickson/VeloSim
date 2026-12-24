@@ -3934,9 +3934,16 @@ protected:
     // result however often they run, so they can share combinational evaluation.
     struct Carried {
         std::unordered_set<Node*> read, written, ignored;
+        Node* subroutine = nullptr; // Its own variables start afresh in each call
     };
-    bool carries_own_value(Node* s, Carried& seen, unsigned depth = 0) const {
+    bool carries_own_value(Node* s, Carried& seen, unsigned depth = 0) {
         if (!s || depth > 64) return false;
+        const auto starts_afresh = [&](Node* var) {
+            if (!seen.subroutine || keeps_value(var, seen.subroutine)) return false;
+            for (const Node* n = var; n; n = n->parent)
+                if (n == seen.subroutine) return true;
+            return false;
+        };
         const auto read = [&](Node* e) {
             std::unordered_set<Node*> vars;
             collect_variables_read(e, vars);
@@ -3955,7 +3962,7 @@ protected:
             if (Node* var = selected_variable(lhs)) {
                 for (Node* index : {ref1(lhs, "VpiIndex"), ref1(lhs, "VpiBaseExpr")}) read(index);
                 seen.written.insert(var);
-                return seen.read.contains(var);
+                return seen.read.contains(var) && !starts_afresh(var);
             }
             bool found = false;
             for (Node* part : lst(lhs, "Operands")) found |= self(self, part);
@@ -4219,7 +4226,7 @@ protected:
                 Carried seen;
                 collect_variables_read(cond, seen.ignored);
                 if (needs_seq(needs_seq, ref1(st, "Stmt"))) return true;
-                counts_changes = carries_own_value(ref1(st, "Stmt"), seen);
+                counts_changes = carries_own_value(ref1(st, "Stmt"), seen) || effects_of_calls(ref1(st, "Stmt")).counts;
                 return counts_changes;
             }())) {
                 it->k = IK::Seq;
@@ -4310,6 +4317,57 @@ protected:
             }
         }
         items_.push_back(std::move(it));
+    }
+
+    // The function or task of a call. Tasks and void functions may be known by name only.
+    Node* called_subroutine(Node* call) {
+        if (call->object_type() != OT::FuncCall && call->object_type() != OT::TaskCall) return nullptr;
+        for (const char* field : {"Function", "Task"})
+            if (Node* callee = ref1(call, field)) return callee;
+        const Ref found = lookup_name(call->name(), call);
+        return found.fn ? found.fn->node : nullptr;
+    }
+
+    // What calling a subroutine again does, besides computing the same value again.
+    struct CallEffects {
+        bool counts = false; // Uses a value left by an earlier call, as one that counts its calls does
+        bool shows = false;  // Prints or triggers an event
+    };
+    std::unordered_map<const Node*, CallEffects> call_effects_;
+    CallEffects effects_of_calls(Node* body) {
+        CallEffects found;
+        if (!body) return found;
+        std::unordered_set<const Node*> seen{body};
+        std::vector<Node*> pending{body};
+        const auto add = [&](Node* child) {
+            for (const Node* n = child; n; n = n->parent)
+                if (n == body) {
+                    if (seen.insert(child).second) pending.push_back(child);
+                    return;
+                }
+        };
+        while (!pending.empty()) {
+            Node* n = pending.back();
+            pending.pop_back();
+            if (!n) continue;
+            Node* callee = called_subroutine(n);
+            if (Node* statement = callee ? ref1(callee, "Stmt") : nullptr) {
+                const auto [entry, fresh] = call_effects_.try_emplace(callee); // None while a recursive one is examined
+                CallEffects effects = entry->second;
+                if (fresh) {
+                    Carried inner;
+                    inner.subroutine = callee;
+                    effects = effects_of_calls(statement);
+                    effects.counts = effects.counts || carries_own_value(statement, inner);
+                    effects.shows = effects.shows || has_visible_effect(statement, true);
+                    call_effects_[callee] = effects;
+                }
+                found.counts |= effects.counts;
+                found.shows |= effects.shows;
+            }
+            for (const auto& slot : n->slots()) std::ranges::for_each(slot.links(), add);
+        }
+        return found;
     }
 
     // True for a function that only computes a value: it writes nothing but its own variables, keeps none of
@@ -18593,13 +18651,13 @@ protected:
         return "_vis";
     }
     // Whether a statement triggers an event, or calls a task that does so or prints.
-    bool has_visible_effect(Node* body, bool in_task, unsigned depth = 0) const {
+    bool has_visible_effect(Node* body, bool in_task, unsigned depth = 0) {
         bool found = false;
         walk_coro_ast(body, [&](Node* s) {
             const OT type = s->object_type();
             if (type == OT::EventStmt || (in_task && type == OT::SysTaskCall)) found = true;
             else if (type == OT::TaskCall && !found && depth < 16)
-                if (Node* task = ref1(s, "Task")) found = has_visible_effect(ref1(task, "Stmt"), true, depth + 1);
+                if (Node* task = called_subroutine(s)) found = has_visible_effect(ref1(task, "Stmt"), true, depth + 1);
         });
         return found;
     }
@@ -18611,9 +18669,10 @@ protected:
         gen_stmt(it.body, body, 3, true);
         comb_item_ = nullptr;
         it.code += "    {\n";
-        // Event triggers and the messages of a task are seen outside this process, so a block
+        // Event triggers, and the messages and counters of a task or function, are seen outside this process, so a block
         // with them runs only when an input changed, never again just to settle the logic.
-        const bool effects = has_visible_effect(it.body, false);
+        const CallEffects calls = effects_of_calls(it.body);
+        const bool effects = calls.counts || calls.shows || has_visible_effect(it.body, false);
         if (effects) comb_visible_ = true;
         if (comb_visible_) {
             const size_t id = sense_ids_.try_emplace(&it, sense_ids_.size()).first->second;
@@ -18627,6 +18686,9 @@ protected:
         }
         it.code += body + "    }\n";
     }
+    // Blocks whose effects are seen outside wait for the end of startup, so the logic settles once more then.
+    std::string wake_visible() const { return skips_settle_ && !sense_ids_.empty() ? "    _changed = ~0ULL;\n" : ""; }
+
     // Compares what the whole process reads with what it read when it last ran.
     std::string sense_members() const {
         std::string o;
@@ -28202,7 +28264,7 @@ protected:
             start_body += "      _coro_check_triggers();\n";
             start_body += "    }\n";
         }
-        start_body += "    _init_done = true;\n";
+        start_body += "    _init_done = true;\n" + wake_visible();
         start_body += "    _coro_settle();\n";
         start_body += "    if (_finished) _coro_clear();\n";
         if (!opts_.initial_source_filename.empty() && !coro_init_launches_.empty()) {
@@ -31085,7 +31147,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         if (sync_initial_nba) {
             for (size_t k = 0; k < parts_.size(); ++k) o += "    commit" + std::to_string(k) + "();\n";
         }
-        o += "    _init_done = true;\n";
+        o += "    _init_done = true;\n" + wake_visible();
         if (cov_active_) o += "    _vcov_static = 1;\n";
         o += "    init_static();\n";
         o += sva_init_ + sva_refresh_;
