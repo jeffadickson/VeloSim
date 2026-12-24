@@ -11,6 +11,8 @@ import subprocess
 import time
 import traceback
 
+from velosim_internals import BUILD_ONLY, INTERNALS, internal_check, vacuous
+
 try:
     import velosim_vpi
 except ImportError:  # A run directory without the module still runs every driver that needs no VPI.
@@ -44,14 +46,15 @@ TOOL_FLAGS = frozenset((
     "--coverage", "--coverage-expr", "--coverage-line", "--coverage-toggle", "--coverage-user",
     "-fno-const-bit-op-tree", "-fno-dedup", "-fno-dfg-peephole", "-fno-dfg-push-down-sels",
     "-fno-inline-cfuncs", "-fno-life-post", "-fno-reloop", "-fno-subst", "-fno-subst-const",
-    "-fno-table", "--no-decoration", "-no-l2name", "-no-dump-tree",
+    "-fno-table", "-fno-assemble", "--runtime-debug", "--no-decoration", "-no-l2name", "-no-dump-tree",
     "+access+rwc",  # another simulator's debug visibility, given to every simulator but Verilator
 ))
 TOOL_OPERANDS = {
     "--compiler": r"clang|gcc|msvc", "--make": r"gmake", "-CFLAGS": r"-W[A-Za-z0-9=-]+|-ggdb",
     "-LDFLAGS": r"-ggdb|-rdynamic", "--expand-limit": r"[0-9]{1,10}",
     "--output-split": r"[0-9]{1,10}", "--output-split-cfuncs": r"[0-9]{1,10}",
-    "--reloop-limit": r"[0-9]{1,10}",
+    "--reloop-limit": r"[0-9]{1,10}", "--fslice-element-limit": r"[0-9]{1,10}",
+    "--public": r"--private",  # the second one cancels the first
 }
 # Reports that VeloSim writes itself. They hold only what VeloSim really counts,
 # so a driver that looks for a figure of a Verilator pass still fails.
@@ -226,6 +229,8 @@ def install(namespace):
             self.refused = False
             self.standalone_rejection = None
             self.ignored_options = []
+            self.verilator_internals = []
+            self.not_applicable = False
             self.limit_golden = None
             self.trace_format = "vcd-c"
             self.binary = None
@@ -248,10 +253,23 @@ def install(namespace):
                 row["standalone_rejection"] = self.standalone_rejection
             if self.ignored_options:
                 row["ignored_options"] = self.ignored_options
+            if self.verilator_internals:
+                row["verilator_internals"] = self.verilator_internals
+            if self.not_applicable:
+                row["not_applicable"] = INTERNALS[self.name][0]
             if self.limit_golden:
                 row["verilator_limit_golden_sha256"] = self.limit_golden
             Path(self.obj_dir, "velosim.json").write_text(json.dumps(row) + "\n")
             super()._write_status()
+
+        def error(self, message):
+            # Set aside a check of something only Verilator has. The rest of the
+            # driver continues, so its design still has to run correctly.
+            text = message.strip()
+            if self.phase == "driver" and internal_check(self.name, text):
+                self.verilator_internals.append(text)
+                return
+            super().error(message)
 
         def step(self, phase, seconds, args, log, **checks):
             # Let upstream own the PTY, exit checks and golden-file comparisons.
@@ -1174,6 +1192,17 @@ def install(namespace):
                                 for event in self.events)):
                 self.error("VSIM_ORACLE: expected fatal stop was never simulated")
                 return
+            if self.verilator_internals or vacuous(self.name):
+                # Upstream records a golden mismatch here without raising.
+                if getattr(self, "errors_keep_going", None):
+                    self.error(self.errors_keep_going)
+                if not self.binary:
+                    self.error("VSIM_ORACLE: no model behind the skipped check")
+                if (self.name not in BUILD_ONLY
+                        and not any(event["phase"] == "simulate" for event in self.events)):
+                    self.execute()
+                self.not_applicable = True
+                self.skip("Not applicable: " + INTERNALS[self.name][0])
             super().passes(*args, **kwargs)
 
     namespace["VlTest"] = Simulator
