@@ -4258,10 +4258,13 @@ protected:
             auto scan_calls = [&](auto&& self_c, Node* n, int depth = 0) -> void {
                 if (!n || has_call || depth > 32) return;
                 const auto ot = n->object_type();
-                if (ot == OT::TaskCall || ot == OT::MethodTaskCall || ot == OT::FuncCall || ot == OT::MethodFuncCall) {
+                if (ot == OT::TaskCall || ot == OT::MethodTaskCall || ot == OT::MethodFuncCall ||
+                    (ot == OT::FuncCall && !computes_only(ref1(n, "Function")))) {
                     has_call = true;
                     return;
                 }
+                if (ot == OT::FuncCall)
+                    for (Node* arg : lst(n, "Tf_call_args")) self_c(self_c, arg, depth + 1);
                 for (const char* f : {"Stmt", "VpiStmt", "VpiElseStmt", "Else_stmt", "Rhs", "Lhs", "VpiCondition"})
                     if (Node* ch = ref1(n, f)) self_c(self_c, ch, depth + 1);
                 for (Node* st1 : lst(n, "Stmts")) self_c(self_c, st1, depth + 1);
@@ -4289,6 +4292,75 @@ protected:
             }
         }
         items_.push_back(std::move(it));
+    }
+
+    // True for a function that only computes a value: it writes nothing but its own variables, keeps none of
+    // them between calls and uses no objects, events or output. The order of statements that call it then
+    // follows from the variables they read and write, so a combinational block may still be split.
+    std::unordered_map<const Node*, bool> computes_only_;
+    bool computes_only(Node* fn) {
+        if (!fn || fn->object_type() != OT::Function || !ref1(fn, "Stmt")) return false;
+        const auto [entry, fresh] = computes_only_.emplace(fn, false); // false while a recursive function is examined
+        if (!fresh) return entry->second;
+        const auto inside = [fn](const Node* n) {
+            for (; n; n = n->parent)
+                if (n == fn) return true;
+            return false;
+        };
+        for (const Node* p = fn->parent; p; p = p->parent)
+            if (p->object_type() == OT::ClassDefn) return false;
+        std::unordered_set<const Node*> seen{fn};
+        std::vector<Node*> pending;
+        const auto add_children = [&](Node* n) {
+            const auto add = [&](Node* child) {
+                if (child && (!child->parent || inside(child)) && seen.insert(child).second) pending.push_back(child);
+            };
+            for (const auto& value : n->flat_values()) {
+                if (auto* one = std::get_if<Node*>(&value)) add(*one);
+                else if (auto* many = std::get_if<std::vector<Node*>>(&value)) std::ranges::for_each(*many, add);
+            }
+        };
+        const auto own_target = [&](Node* target) {
+            while (target && target != fn && !inside(ref1(target, "Actual_group"))) {
+                if (target->object_type() != OT::HierPath || lst(target, "Path_elems").empty()) return ref1(target, "Actual_group") == fn;
+                target = lst(target, "Path_elems").front();
+            }
+            return target != nullptr;
+        };
+        for (add_children(fn); !pending.empty();) {
+            Node* n = pending.back();
+            pending.pop_back();
+            switch (n->object_type()) {
+                case OT::TaskCall: case OT::MethodTaskCall: case OT::MethodFuncCall: case OT::SysTaskCall:
+                case OT::DelayControl: case OT::EventControl: case OT::EventStmt: case OT::WaitStmt: case OT::WaitFork:
+                case OT::OrderedWait: case OT::ForkStmt: case OT::NamedFork: case OT::Disable: case OT::DisableFork:
+                case OT::Force: case OT::Release: case OT::AssignStmt: case OT::ClassVar: case OT::VirtualInterfaceVar:
+                case OT::ChandleVar: case OT::NamedEvent: case OT::ImmediateAssert:
+                    return false;
+                case OT::SysFuncCall: {
+                    static constexpr std::array pure{"$signed", "$unsigned", "$clog2", "$countones", "$onehot", "$onehot0", "$bits"};
+                    if (std::ranges::find(pure, n->name()) == pure.end()) return false;
+                    break;
+                }
+                case OT::FuncCall:
+                    if (!computes_only(ref1(n, "Function"))) return false;
+                    break;
+                case OT::Assignment:
+                    if (!own_target(ref1(n, "Lhs"))) return false;
+                    break;
+                case OT::Operation: {
+                    const int64_t op = n->get_field_int("VpiOpType");
+                    if (op == V::VpiPostIncOp || op == V::VpiPostDecOp || op == V::VpiPreIncOp || op == V::VpiPreDecOp || op == V::VpiAssignmentOp)
+                        if (const auto ops = lst(n, "Operands"); ops.empty() || !own_target(ops[0])) return false;
+                    break;
+                }
+                default: break;
+            }
+            for (Node* attribute : lst(n, "Attributes"))
+                if (attribute->name() == "vfe.static_local.1") return false;
+            add_children(n);
+        }
+        return computes_only_[fn] = true;
     }
 
     // `@(a + b)` and `@(f(a))` wake when the value of the expression changes, not whenever an operand does.
@@ -7654,8 +7726,52 @@ protected:
         return n && n->object_type() == OT::SysFuncCall && n->name() == "vfe.default_argument.1";
     }
 
-    std::string default_argument(Sig* param, Node* expr) {
+    // The marker holds each earlier formal that the default names, followed by its value in this call.
+    // They become parameters of the function that evaluates the default.
+    struct DefaultInputs {
+        std::vector<Sig*> formals;
+        std::string parameters, values;
+    };
+
+    std::optional<DefaultInputs> default_inputs(Node* marker) {
+        DefaultInputs in;
+        const auto pairs = lst(marker, "Tf_call_args");
+        for (size_t i = 0; i + 1 < pairs.size(); i += 2) {
+            const Ref formal = pairs[i]->object_type() == OT::RefObj ? resolve_ref(pairs[i]) : Ref{};
+            if (!formal.sig || formal.sig->parr || formal.sig->string_record) {
+                unsupported(pairs[i], "default argument that names an array or record formal");
+                return std::nullopt;
+            }
+            const char* const separator = in.formals.empty() ? "" : ", ";
+            in.parameters += separator + sig_cpp_type(formal.sig, false) + " " + formal.sig->cpp;
+            in.values += separator + gen_input_arg(formal.sig, pairs[i + 1]);
+            in.formals.push_back(formal.sig);
+        }
+        return in;
+    }
+
+    // A formal that is a reference in the callee is a plain value here.
+    std::string default_value(Sig* param, Node* expr, const DefaultInputs& in) {
+        std::vector<char> scalar_refs;
+        for (Sig* f : in.formals) scalar_refs.push_back(std::exchange(f->is_scalar_ref, false));
+        std::string value = gen_input_arg(param, expr);
+        for (size_t i = 0; i < in.formals.size(); ++i) in.formals[i]->is_scalar_ref = scalar_refs[i];
+        return value;
+    }
+
+    std::string default_argument(Sig* param, Node* marker) {
+        Node* const expr = ref1(param->node, "Expr");
+        const auto in = default_inputs(marker);
+        if (!in) return "{}";
         const std::string receiver = default_receiver_;
+        if (receiver.empty()) {
+            if (in->formals.empty()) {
+                unsupported(marker, "default argument that reads an object");
+                return "{}";
+            }
+            return "[&](" + in->parameters + ") -> " + sig_cpp_type(param, false) + " { return " + default_value(param, expr, *in) + "; }(" +
+                   in->values + ")";
+        }
         auto& name = default_arguments_[param];
         if (name.empty()) {
             name = "_default_" + std::to_string(param->id);
@@ -7671,24 +7787,22 @@ protected:
             RW* const saved_rw = std::exchange(cur_rw_, nullptr);
             Node* const saved_scope = std::exchange(cur_scope_, owner);
             default_receiver_.clear();
-            const std::string value = gen_input_arg(param, expr);
+            const std::string value = default_value(param, expr, *in);
             cur_cls_ = saved_cls;
             cur_fn_ = saved_fn;
             cur_rw_ = saved_rw;
             cur_scope_ = saved_scope;
-            class_defaults_[cls->get()] += "    " + sig_cpp_type(param, false) + " " + name + "() { return " + value + "; }\n";
+            class_defaults_[cls->get()] += "    " + sig_cpp_type(param, false) + " " + name + "(" + in->parameters + ") { return " + value + "; }\n";
         }
         default_receiver_ = receiver;
-        return receiver + name + "()";
+        return receiver + name + "(" + in->values + ")";
     }
 
     std::string gen_input_arg(Sig* param, Node* arg_expr) {
         if (!arg_expr) {
             arg_expr = ref1(param->node, "Expr");
         } else if (is_default_marker(arg_expr)) {
-            if (!default_receiver_.empty()) return default_argument(param, ref1(param->node, "Expr"));
-            unsupported(arg_expr, "default argument that reads an object");
-            return "{}";
+            return default_argument(param, arg_expr);
         }
         if (!arg_expr) {
             if (param->vkind == 3) return "nullptr";
@@ -8129,7 +8243,8 @@ protected:
                             call += sequence_argument(n,f->params[i],i<args.size() ? args[i] : nullptr);
                             continue;
                         }
-                        if (i >= args.size() && !f->params[i]->parr) call += gen_input_arg(f->params[i], nullptr);
+                        if ((i >= args.size() || is_default_marker(args[i])) && !f->params[i]->parr)
+                            call += gen_input_arg(f->params[i], i < args.size() ? args[i] : nullptr);
                         else if (f->params[i]->parr) call += gen_arr_arg(n, f->params[i], i < f->param_dirs.size() ? f->param_dirs[i] : 1, i < args.size() ? args[i] : nullptr);
                         else if (f->params[i]->vkind == 3) call += gen_cls_expr(args[i], f->params[i]->cls);
                         // Class-valued factories still take typed arguments.
@@ -27980,6 +28095,63 @@ protected:
         return true;
     }
 
+    const Node* scalar_node(int id) const {
+        const auto it = std::find_if(sigs_.begin(), sigs_.end(), [id](const auto& sig) { return sig->id == id; });
+        return it == sigs_.end() ? nullptr : (*it)->node;
+    }
+
+    // Whether an expression or statement may use a variable, directly or through a function it calls.
+    bool mentions(const Node* n, const Node* variable, int id, unsigned depth = 0) const {
+        if (!n) return false;
+        if (n == variable || depth > 64) return true;
+        if (n->object_type() == OT::FuncCall || n->object_type() == OT::TaskCall) {
+            const auto fn = fn_by_node_.find(ref1(const_cast<Node*>(n), n->object_type() == OT::FuncCall ? "Function" : "Task"));
+            if (fn == fn_by_node_.end() || fn->second->rwset.reads.count(id) || fn->second->rwset.writes.count(id)) return true;
+        }
+        // Follow only what this node holds; a reference to a declaration or another scope is not part of it.
+        const auto uses = [&](const Node* child) {
+            return child == variable || (child && child->parent == n && mentions(child, variable, id, depth + 1));
+        };
+        for (const auto& value : n->flat_values()) {
+            if (auto* one = std::get_if<Node*>(&value)) {
+                if (uses(*one)) return true;
+            } else if (auto* many = std::get_if<std::vector<Node*>>(&value); many && std::ranges::any_of(*many, uses)) return true;
+        }
+        return false;
+    }
+
+    // True when every path through the statement assigns the whole variable before it reads it, so the value from
+    // the previous run of the block is never seen. Statements not listed here count as reads.
+    bool assigns_before_reading(Node* s, const Node* variable, int id, bool& assigned, unsigned depth = 0) const {
+        if (!s || assigned) return true;
+        if (depth > 64) return false;
+        const auto uses = [&](const Node* n) { return mentions(n, variable, id); };
+        switch (s->object_type()) {
+            case OT::Begin:
+            case OT::NamedBegin:
+                return std::ranges::all_of(lst(s, "Stmts"),
+                                           [&](Node* child) { return assigns_before_reading(child, variable, id, assigned, depth + 1); });
+            case OT::Assignment: {
+                Node* const lhs = ref1(s, "Lhs");
+                if (uses(ref1(s, "Rhs"))) return false;
+                if (!uses(lhs)) return true;
+                const int64_t op = s->get_field_int("VpiOpType");
+                return assigned = s->get_field_bool("VpiBlocking") && (op == 0 || op == V::VpiAssignmentOp) &&
+                                  lhs->object_type() == OT::RefObj && ref1(lhs, "Actual_group") == variable;
+            }
+            case OT::IfStmt:
+            case OT::IfElse: {
+                if (uses(ref1(s, "VpiCondition"))) return false;
+                bool taken = false, skipped = false;
+                if (!assigns_before_reading(ref1(s, "VpiStmt"), variable, id, taken, depth + 1) ||
+                    !assigns_before_reading(ref1(s, "VpiElseStmt"), variable, id, skipped, depth + 1)) return false;
+                assigned = taken && skipped;
+                return true;
+            }
+            default: return !uses(s);
+        }
+    }
+
     // Strongly connected groups of combinational items (iterative Tarjan). Only a group
     // with more than one item needs a settle loop.
     static void find_loops(const std::vector<int>& comb, std::unordered_map<int, std::set<int>>& succ,
@@ -28067,12 +28239,17 @@ protected:
                     {
                         // Inside one split always_comb/always block, a later statement
                         // only fails to feed an earlier one when that signal was already
-                        // written before the reader in the same block.
+                        // written before the reader in the same block, or the reader
+                        // itself assigns the whole signal before it reads it.
                         const Item& wi = *items_[static_cast<size_t>(i)];
                         const Item& rj = *items_[static_cast<size_t>(j)];
                         if (wi.grp >= 0 && wi.grp == rj.grp && wi.gidx > rj.gidx) {
                             auto fgw = first_grp_write.find({wi.grp, r});
                             if (fgw != first_grp_write.end() && fgw->second < rj.gidx) continue;
+                            if (const Node* variable = scalar_node(r); variable && rj.rw.writes.count(r)) {
+                                bool assigned = false;
+                                if (assigns_before_reading(rj.body, variable, r, assigned)) continue;
+                            }
                         }
                     }
                     succ[i].insert(j);
