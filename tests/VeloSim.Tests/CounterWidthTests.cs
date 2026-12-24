@@ -108,6 +108,19 @@ public class CounterWidthTests
         }
         finally { Directory.Delete(directory, true); }
     }
+    [Test] public async Task HdlRejectionRunnerRecordsCorruptUhdmAsUnexpectedAndContinues()
+    {
+        var directory = Temp();
+        try
+        {
+            // WidthRunner's Surelog writes a file that is not UHDM, so the built-in normalizer cannot decode it.
+            var cases = new[] { new HdlRejectionCase("corrupt", [Source(directory, 16)], "counter16", "Cap'n Proto"), new HdlRejectionCase("wrongtop", [Source(directory, 16)], "wrongtop", "Surelog failed") };
+            var results = await new HdlRejectionRunner(new WidthRunner()).RunAsync(cases, Path.Combine(directory, "results"), normalizer: "builtin");
+            Assert.That(results.Select(r => r.RejectedAsExpected), Is.EqualTo(new[] { false, true }));
+            Assert.That(results[0].Diagnostic, Does.Contain("Cap'n Proto"));
+        }
+        finally { Directory.Delete(directory, true); }
+    }
     [Test, Explicit("Requires actual Surelog and UHDM normalizer."), Category("RealHdl")]
     public async Task RealUnsupported128BitBlockingAssignmentsAndWrongTopAreRejected()
     {
