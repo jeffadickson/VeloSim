@@ -500,6 +500,9 @@ def install(namespace):
                     and recorded_trace(self.name, self.trace_filename, self.golden_filename)):
                 self.accepted.append(text)
                 return
+            tool = os.environ.get("WAVEDIFF", "wavediff")
+            if message.startswith("VCD miscompares") and not shutil.which(shlex.split(tool)[0]):
+                message = f"VSIM_TOOL: {tool} isn't installed, so the waveforms weren't compared: {message}"
             super().error(message)
 
         def error_keep_going(self, message):
