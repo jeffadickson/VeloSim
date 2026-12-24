@@ -3379,14 +3379,17 @@ struct VSlotRef {
 
     inline static VSlotRef make(std::coroutine_handle<> c, std::shared_ptr<VProc> proc);
     void reset() noexcept {
-        if (auto* s = std::exchange(p, nullptr); s && --s->strong == 0) release(s);
+        if (!p) return;
+        auto* s = std::exchange(p, nullptr);
+        if (--s->strong == 0) release(s);
     }
     VCoroSlot* get() const noexcept { return p; }
     VCoroSlot* operator->() const noexcept { return p; }
     explicit operator bool() const noexcept { return p != nullptr; }
 
 private:
-    inline static void release(VCoroSlot* s) noexcept;
+    // Kept out of line, so that dropping an empty reference costs a single test.
+    [[gnu::noinline]] inline static void release(VCoroSlot* s) noexcept;
 };
 
 struct VSlotWeakRef {
@@ -3817,12 +3820,86 @@ struct VCoro {
     }
 };
 
+// Processes in a `#delay`, by deadline and then in the order they started waiting. The first one
+// stays outside the map, so a design whose only delay is its clock never touches the map.
+struct VTimedQueue {
+    bool empty() const noexcept { return !first.slot && rest.empty(); }
+    size_t size() const noexcept { return rest.size() + (first.slot ? 1 : 0); }
+    // Deadline of the first process. The queue must not be empty.
+    uint64_t next_at() const noexcept { return first.slot ? first_at : rest.begin()->first; }
+
+    void add(uint64_t deadline, VCoroHandle&& h) {
+        if (size() >= sweep_at) sweep();
+        if (first.slot ? deadline >= first_at : !rest.empty() && deadline >= rest.begin()->first) {
+            insert(rest.upper_bound(deadline), deadline, std::move(h));
+            return;
+        }
+        // The old first one still precedes everything in the map with the same deadline.
+        if (first.slot) insert(rest.begin(), first_at, std::move(first));
+        first_at = deadline;
+        first = std::move(h);
+    }
+
+    VCoroHandle pop() {
+        if (first.slot) return std::move(first);
+        auto node = rest.extract(rest.begin());
+        VCoroHandle h = std::move(node.mapped());
+        spare = std::move(node);
+        return h;
+    }
+
+    void prune_killed() {
+        if (first.dead() && !empty()) drop_killed();
+    }
+
+    // Deadline of the first live process, or the largest time if there is none.
+    uint64_t next_live() const {
+        if (!first.dead()) return first_at;
+        for (const auto& [deadline, h] : rest) {
+            if (!h.dead()) return deadline;
+        }
+        return ~0ULL;
+    }
+
+private:
+    void drop_killed() {
+        while (!empty() && (first.slot ? first : rest.begin()->second).dead()) pop();
+    }
+
+    using Map = std::multimap<uint64_t, VCoroHandle>;
+    VCoroHandle first;
+    uint64_t first_at = 0;
+    Map rest;
+    Map::node_type spare;  // the last node taken out, for the next insertion
+    size_t sweep_at = 64;
+
+    void insert(Map::iterator before, uint64_t deadline, VCoroHandle&& h) {
+        if (spare.empty()) {
+            rest.emplace_hint(before, deadline, std::move(h));
+        } else {
+            spare.key() = deadline;
+            spare.mapped() = std::move(h);
+            rest.insert(before, std::move(spare));
+        }
+    }
+
+    // A killed `#delay` would otherwise hold its process until the deadline passes, so a loop that
+    // disables a long timeout grows by one process per iteration. Same policy as VWaitList.
+    void sweep() {
+        std::vector<VCoroHandle> dead;
+        for (auto it = rest.begin(); it != rest.end();) {
+            if (!it->second.dead()) { ++it; continue; }
+            dead.push_back(std::move(it->second));
+            it = rest.erase(it);
+        }
+        sweep_at = std::max<size_t>(64, size() * 2);
+        // Releasing a waiter can run destructors that reach this queue, so `dead` goes last.
+    }
+};
+
 struct VDelaySched {
-    using TimedMap = std::multimap<uint64_t, VCoroHandle>;
-    TimedMap timed;
-    TimedMap::node_type spare_timed;  // the last node taken out, for the next delay
+    VTimedQueue timed;
     VResumeBatch batches;
-    size_t timed_sweep_at = 64;
     std::multimap<uint64_t, std::function<void()>> timed_events;
     std::vector<VCoroHandle> deferred;
     std::vector<VCoroHandle> zero_delay;
@@ -3860,7 +3937,7 @@ struct VDelaySched {
                 return false;
             }
             if (is_zero) sched.zero_delay.emplace_back(h, std::move(proc));
-            else sched.add_timed(deadline, VCoroHandle{h, std::move(proc)});
+            else sched.timed.add(deadline, VCoroHandle{h, std::move(proc)});
             return true;
         }
         void await_resume() const noexcept {}
@@ -3890,33 +3967,6 @@ struct VDelaySched {
         deferred.emplace_back(std::move(h));
     }
 
-    // A killed `#delay` would otherwise hold its process until the deadline passes, so a loop that
-    // disables a long timeout grows by one process per iteration. Same policy as VWaitList.
-    void add_timed(uint64_t deadline, VCoroHandle&& h) {
-        std::vector<VCoroHandle> dead;
-        if (timed.size() >= timed_sweep_at) {
-            for (auto it = timed.begin(); it != timed.end();) {
-                if (!it->second.dead()) { ++it; continue; }
-                dead.push_back(std::move(it->second));
-                it = timed.erase(it);
-            }
-            timed_sweep_at = std::max<size_t>(64, timed.size() * 2);
-        }
-        if (spare_timed.empty()) {
-            timed.emplace(deadline, std::move(h));
-        } else {
-            spare_timed.key() = deadline;
-            spare_timed.mapped() = std::move(h);
-            timed.insert(std::move(spare_timed));
-        }
-    }
-
-    void prune_killed() {
-        while (!timed.empty() && timed.begin()->second.dead()) {
-            timed.erase(timed.begin());
-        }
-    }
-
     bool resume_deferred() { return batches.run(deferred); }
 
     bool resume_zero() { return batches.run(zero_delay); }
@@ -3933,13 +3983,13 @@ struct VDelaySched {
     }
 
     bool has_timed_at(uint64_t now) {
-        prune_killed();
-        if (!timed.empty() && timed.begin()->first <= now) return true;
+        timed.prune_killed();
+        if (!timed.empty() && timed.next_at() <= now) return true;
         return !timed_events.empty() && timed_events.begin()->first <= now;
     }
 
     bool resume_timed(uint64_t now) {
-        prune_killed();
+        timed.prune_killed();
         bool any = false;
         while (!timed_events.empty() && timed_events.begin()->first <= now) {
             auto it = timed_events.begin();
@@ -3947,10 +3997,8 @@ struct VDelaySched {
             timed_events.erase(it);
             if (fn) { g_touches.add(TOUCH_ANY); fn(); any = true; }
         }
-        while (!timed.empty() && timed.begin()->first <= now) {
-            auto node = timed.extract(timed.begin());
-            VCoroHandle h = std::move(node.mapped());
-            spare_timed = std::move(node);
+        while (!timed.empty() && timed.next_at() <= now) {
+            VCoroHandle h = timed.pop();
             any |= h.resume();
         }
         return any;
@@ -3968,10 +4016,7 @@ struct VDelaySched {
 
     uint64_t next_time(uint64_t now) const {
         if (has_active() || has_zero() || !nba_events.empty()) return now;
-        uint64_t best = ~0ULL;
-        for (const auto& kv : timed) {
-            if (!kv.second.dead()) { best = kv.first; break; }
-        }
+        uint64_t best = timed.next_live();
         if (!timed_events.empty()) best = std::min(best, timed_events.begin()->first);
         return best;
     }
@@ -4022,7 +4067,7 @@ struct VDelaySched {
                 dyn_trigs.empty() && dyn_ready.empty()) break;
             auto d = std::move(deferred); deferred.clear();
             auto z = std::move(zero_delay); zero_delay.clear();
-            auto t = std::move(timed); timed.clear();
+            auto t = std::exchange(timed, {});
             auto te = std::move(timed_events); timed_events.clear();
             auto ne = std::move(nba_events); nba_events.clear();
             auto dt = std::move(dyn_trigs); dyn_trigs.clear();

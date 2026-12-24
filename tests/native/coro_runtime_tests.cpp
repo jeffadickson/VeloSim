@@ -513,6 +513,43 @@ void test_wait_storage_is_reused() {
     assert(p1.use_count() == 1 && p2.use_count() == 1);
 }
 
+void test_timed_queue_order() {
+    // Compare with a plain sorted list, with ties, new earliest deadlines and killed processes.
+    VTimedQueue queue;
+    std::vector<std::pair<uint64_t, std::shared_ptr<VProc>>> expected;
+    std::mt19937 rng(7);
+    uint64_t now = 0;
+    size_t woken = 0;
+    for (int step = 0; step < 20000; ++step) {
+        const bool growing = (step / 2000) % 2 == 0;
+        const uint32_t action = rng() % 10;
+        if (action < (growing ? 6u : 3u)) {
+            const uint64_t deadline = now + 1 + rng() % 12;
+            auto p = VProc::spawn(nullptr);
+            queue.add(deadline, VCoroHandle{std::noop_coroutine(), p});
+            auto at = std::upper_bound(expected.begin(), expected.end(), deadline,
+                                       [](uint64_t d, const auto& e) { return d < e.first; });
+            expected.insert(at, {deadline, std::move(p)});
+        } else if (action == 9 && !expected.empty()) {
+            auto victim = expected.begin() + static_cast<std::ptrdiff_t>(rng() % expected.size());
+            victim->second->state = VProc::KILLED;
+            expected.erase(victim);
+        } else {
+            assert(queue.next_live() == (expected.empty() ? ~0ULL : expected.front().first));
+            queue.prune_killed();
+            assert(queue.empty() == expected.empty());
+            if (expected.empty()) continue;
+            assert(queue.next_at() == expected.front().first);
+            now = queue.next_at();
+            assert(queue.pop().slot->proc == expected.front().second);
+            expected.erase(expected.begin());
+            ++woken;
+        }
+        assert(queue.size() <= std::max<size_t>(64, 2 * expected.size() + 64));
+    }
+    assert(woken > 1000);
+}
+
 void test_slot_references() {
     auto p = VProc::spawn(nullptr);
     VSlotWeakRef weak;
@@ -566,6 +603,7 @@ int main() {
     test_vproc_rng_stability();
     test_semaphore_fast_path_and_fifo();
     test_wait_storage_is_reused();
+    test_timed_queue_order();
     test_slot_references();
     test_killed_waiters_do_not_fire();
     std::puts("CORO_RUNTIME_TESTS_OK");
