@@ -1891,6 +1891,47 @@ foreach(probe IN LISTS selected_probes)
     if(NOT loops EQUAL 1)
       message(FATAL_ERROR "Expected only the loop that can't be split, not ${loops}")
     endif()
+  elseif(probe STREQUAL "splitkeeps")
+    string(CONCAT expected
+      "three 1\n"
+      "note 1\n"
+      "1: 00 10 00 00 1\n"
+      "2: 10 00 00 00 1\n"
+      "three 3\n"
+      "three 3\n"
+      "3: 10 10 11 10 1\n"
+      "4: 11 00 00 01 1\n"
+      "three 5\n"
+      "note 5\n"
+      "note 5\n"
+      "5: 00 11 00 11 5\n"
+      "6: 00 01 00 00 5\n"
+      "three 7\n"
+      "three 7\n"
+      "7: 00 11 11 10 5\n"
+      "8: 00 11 01 01 5\n"
+      "three 9\n"
+      "note 9\n"
+      "9: 00 10 00 00 9\n"
+      "10: 00 00 01 00 9\n"
+      "three 11\n"
+      "three 11\n"
+      "11: 00 10 11 10 9\n"
+      "12: 11 11 01 01 9\n"
+      "three 13\n"
+      "note 13\n"
+      "note 13\n"
+      "13: 11 11 00 11 13\n"
+      "14: 11 01 01 00 13\n"
+      "KEEPS_OK\n"
+      "three 15\n"
+      "three 15\n")
+    string(FIND "${out}\n" "${expected}" at)
+    string(REGEX MATCHALL "unique case, but multiple matches found" reports "${out}${err}")
+    list(LENGTH reports reports)
+    if(rc STREQUAL "0" OR NOT at EQUAL 0 OR NOT reports EQUAL 1)
+      message(FATAL_ERROR "A print, task call or violation was lost or repeated ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "settleskip")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "SKIP_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Logic was not settled after a change ${rc} ${out} ${err}")
