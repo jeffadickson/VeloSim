@@ -57,7 +57,7 @@ class Request(velosim_vpi.Request):
 
     def __init__(self, p):
         self.stats = self.vpi = False
-        super().__init__(p)
+        super().__init__({"verilator_flags2": [], "v_flags2": [], **p})
         if self.binary:
             raise Refused("--binary with --sc")
         if self.prefix:
