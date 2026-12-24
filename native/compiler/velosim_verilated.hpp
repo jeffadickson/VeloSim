@@ -30,6 +30,7 @@
 #include <optional>
 #include <numeric>
 #include <random>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -509,7 +510,7 @@ namespace vsim_rt {
 
 struct ScopeDesc { std::string name, full, def; int32_t parent = -1; bool is_pkg = false; int32_t timeunit = -12, timeprec = -12; };
 struct SigDesc { std::string name, full; int32_t scope = 0; void* ptr = nullptr; uint32_t width = 1; int32_t dir = 0, left = 0, right = 0; bool sgn = false, has_range = false; void* b_ptr = nullptr; bool dirty_w = false; bool is_param = false; bool traceable = true; int kind = 0; std::string* str_ptr = nullptr; std::string str_val; bool has_str = false; bool forced = false; std::vector<uint64_t> force_a, force_b; std::vector<std::pair<int32_t, int32_t>> packed_ranges; };
-struct ArrDesc { std::string name, full; int32_t scope = 0; void* base = nullptr; uint32_t ew = 1, stride = 1; int64_t lo = 0, depth = 0; int64_t left = INT64_MIN, right = 0; bool sgn = false; uint32_t b_offset = 0; };
+struct ArrDesc { std::string name, full; int32_t scope = 0; void* base = nullptr; uint32_t ew = 1, stride = 1; int64_t lo = 0, depth = 0; int64_t left = INT64_MIN, right = 0; bool sgn = false; uint32_t b_offset = 0; int kind = 0; std::vector<std::pair<int64_t, int64_t>> bounds; };
 
 struct View { void* ptr = nullptr; uint32_t width = 1; bool sgn = false; void* b_ptr = nullptr; bool dirty_w = false; };
 // Set when a host write lands on a signal the model does not already track as an input; the model re-runs its combinational logic.
@@ -749,16 +750,6 @@ FmtArg fmt_logic(const Logic<Width>& value, bool is_signed) {
     if constexpr (Width <= 64) return FmtArg::u64(value.a[0], Width, is_signed);
     return FmtArg::wide_own(value.a, Width, is_signed);
 }
-inline std::string fmt_unescape(const char* s) {
-    std::string o;
-    for (; *s; ++s) {
-        if (*s == '\\' && s[1]) {
-            ++s;
-            switch (*s) { case 'n': o += '\n'; break; case 't': o += '\t'; break; case '\\': o += '\\'; break; case '"': o += '"'; break; case 'r': o += '\r'; break; default: o += '\\'; o += *s; }
-        } else o += *s;
-    }
-    return o;
-}
 // %s renders packed bytes most significant first. Only an explicit
 // minimal width skips leading zero bytes. Internal zeros occupy spaces.
 // Keep this separate from the packed-to-string cast, which discards zeros.
@@ -767,8 +758,7 @@ inline void append_string_field(std::string& out, const FmtArg& a, bool minimal,
     if (a.k == FmtArg::R) {
         out += a.r;
     } else if (a.k == FmtArg::S && !a.w) {
-        // Older generated models used str() for both template and data.
-        out += fmt_unescape(a.s);
+        out += a.s;
     } else {
         const bool literal = a.k == FmtArg::S;
         const size_t bytes = (a.w + 7) / 8;
@@ -1051,7 +1041,7 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
     std::string out;
     size_t i = 0;
     auto bare = [&](const FmtArg& a) {
-        if (a.k == FmtArg::S) out += fmt_unescape(a.s);
+        if (a.k == FmtArg::S) out += a.s;
         else if (a.k == FmtArg::R) out += a.r;
         else if (a.real_value) out += fmt_real(std::bit_cast<double>(a.u), 'g', 0, -1);
         // Bare operands use their declared width. Only explicit %0
@@ -1059,7 +1049,7 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
         else out += fmt_digits(a, radix, false, 0);
     };
     auto format = [&](const FmtArg& text) {
-        const std::string f = fmt_unescape(text.s);
+        const std::string f = text.s;
         for (size_t c = 0; c < f.size(); ++c) {
             if (f[c] != '%') { out += f[c]; continue; }
             ++c; if (c >= f.size()) break;
@@ -1087,14 +1077,14 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
             if (sp == 'p') {
                 if (a.has_object_pattern()) out += a.r;
                 else if (a.real_value) out += fmt_real(std::bit_cast<double>(a.u), 'g', width, prec);
-                else if (a.k == FmtArg::S) out += fmt_unescape(a.s);
+                else if (a.k == FmtArg::S) out += a.s;
                 else if (a.k == FmtArg::R) out += a.r;
                 else out += minw ? pattern_hex(a) : fmt_digits(a, 'd', true, 0);
                 continue;
             }
             switch (sp) {
                 case 'p': case 'd': case 'x': case 'b': case 'o':
-                    if (a.k == FmtArg::S) out += fmt_unescape(a.s);
+                    if (a.k == FmtArg::S) out += a.s;
                     else if (a.k == FmtArg::R) out += a.r;
                     else if (a.real_value && sp != 'p') {
                         const double dv = std::bit_cast<double>(a.u);
@@ -2131,7 +2121,7 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, [[maybe_unu
     std::string out;
     size_t i = 0;
     if (!args.empty() && (args[0].k == FmtArg::S || args[0].k == FmtArg::R)) {
-        const std::string f = args[0].k == FmtArg::S ? fmt_unescape(args[0].s) : args[0].r;
+        const std::string f = args[0].k == FmtArg::S ? std::string(args[0].s) : args[0].r;
         i = 1;
         for (size_t c = 0; c < f.size(); ++c) {
             if (f[c] != '%') { out += f[c]; continue; }
@@ -2206,7 +2196,7 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, [[maybe_unu
     }
     while (i < args.size()) {
         const FmtArg& a = args[i++];
-        if (a.k == FmtArg::S) out += fmt_unescape(a.s);
+        if (a.k == FmtArg::S) out += a.s;
         else if (a.k == FmtArg::R) out += a.r;
         else out += fmt_digits(a, 'd', false, 0);
     }
@@ -2549,6 +2539,8 @@ struct Runtime {
     const void* owner = nullptr;
     std::string product = "VeloSim";
     std::vector<ScopeDesc> scopes;
+    std::set<int32_t> dump_roots; // Scopes named by $dumpvars. Empty means the whole design.
+    std::string model_name; // Host-chosen name of the C++ model, or empty.
     std::vector<SigDesc> sigs;
     std::vector<ArrDesc> arrs;
     std::unordered_map<std::string, int32_t> sig_names;
@@ -2584,7 +2576,7 @@ struct Runtime {
     }
     void detach(const void* who) {
         if (owner != who) return;
-        owner = nullptr; ctx = nullptr; eval_fn = nullptr; dyn.clear(); cbs.clear(); pending.clear(); static_cast<void>(timer_heap.try_clear());
+        owner = nullptr; ctx = nullptr; eval_fn = nullptr; model_name.clear(); dump_roots.clear(); dyn.clear(); cbs.clear(); pending.clear(); static_cast<void>(timer_heap.try_clear());
         sig_h.clear(); scope_h.clear(); arr_h.clear(); word_h.clear(); canon.clear(); sigs.clear(); arrs.clear(); scopes.clear();
         sig_names.clear(); arr_names.clear(); scope_names.clear();
     }
@@ -5752,7 +5744,7 @@ public:
     VerilatedVcdC(const VerilatedVcdC&) = delete;
     VerilatedVcdC& operator=(const VerilatedVcdC&) = delete;
     void attach(vsim_rt::Runtime* rt) { rt_ = rt; }
-    void open(const char* path) { close(); f_ = std::fopen(path, "wb"); header_ = false; first_ = true; last_time_ = 0; canon_idx_.clear(); }
+    void open(const char* path) { close(); f_ = std::fopen(path, "wb"); header_ = false; first_ = true; last_time_ = 0; vars_.clear(); }
     bool isOpen() const { return f_ != nullptr; }
     bool closeChecked() {
         const bool good = !f_ || !std::ferror(f_);
@@ -5761,7 +5753,7 @@ public:
         header_ = false;
         first_ = true;
         last_time_ = 0;
-        canon_idx_.clear();
+        vars_.clear();
         return good && closed;
     }
     void set_time_unit(const char*) {}
@@ -5773,31 +5765,44 @@ public:
         if (!header_) write_header();
         std::vector<std::pair<size_t, std::vector<uint64_t>>> changed;
         std::vector<uint64_t> cur;
-        for (size_t i = 0; i < rt_->sigs.size(); ++i) {
-            const auto& s = rt_->sigs[i];
-            if (!s.traceable || canon_idx_[i] != i) continue;
-            const uint32_t n = vsim_rt::nwords(s.width);
+        for (size_t i = 0; i < vars_.size(); ++i) {
+            const auto& v = vars_[i];
+            if (v.canon != i) continue;
+            const uint32_t n = vsim_rt::nwords(v.view.width);
             cur.assign(2u * n, 0);
-            vsim_rt::v_read_ab(vsim_rt::view_of(s), cur.data(), cur.data() + n);
+            vsim_rt::v_read_ab(v.view, cur.data(), cur.data() + n);
             if (!first_ && cur == prev_[i]) continue;
             prev_[i] = cur;
             changed.emplace_back(i, cur);
         }
-        if (!first_ && t == last_time_) {
-            for (const auto& [i, ab] : changed) emit(i, ab, rt_->sigs[i].width);
-            return;
-        }
-        std::fprintf(f_, "#%llu\n", static_cast<unsigned long long>(t));
-        for (const auto& [i, ab] : changed) emit(i, ab, rt_->sigs[i].width);
+        if (first_ || t != last_time_) std::fprintf(f_, "#%llu\n", static_cast<unsigned long long>(t));
+        for (const auto& [i, ab] : changed) emit(i, ab);
         last_time_ = t;
         first_ = false;
     }
     void close() { (void)closeChecked(); }
 private:
+    // One declared name. Names that share storage share the identifier of the first one.
+    struct Var {
+        std::string name;
+        int32_t scope = 0;
+        vsim_rt::View view;
+        bool real = false, has_range = false, port = false;
+        int32_t left = 0, right = 0;
+        size_t canon = 0;
+    };
+    // Verilator's default --trace-max-array. Larger memories would dominate the file.
+    static constexpr int64_t max_array = 32;
     static std::string ident(size_t i) { std::string s; do { s += static_cast<char>(33 + i % 94); i /= 94; } while (i); return s; }
-    void emit(size_t i, const std::vector<uint64_t>& ab, uint32_t width) {
+    void emit(size_t i, const std::vector<uint64_t>& ab) {
+        const uint32_t width = vars_[i].view.width;
         const uint32_t n = vsim_rt::nwords(width);
         const uint64_t* a = ab.data(); const uint64_t* b = ab.data() + n;
+        if (vars_[i].real) {
+            const double value = width == 32 ? static_cast<double>(std::bit_cast<float>(static_cast<uint32_t>(a[0]))) : std::bit_cast<double>(a[0]);
+            std::fprintf(f_, "r%.16g %s\n", value, ident(i).c_str());
+            return;
+        }
         if (width == 1) { std::fprintf(f_, "%c%s\n", vsim_rt::ab_char(vsim_rt::bit_of(a, 0), vsim_rt::bit_of(b, 0)), ident(i).c_str()); return; }
         std::string bits;
         bool started = false;
@@ -5812,47 +5817,101 @@ private:
         if (bits.empty()) bits = "0";
         std::fprintf(f_, "b%s %s\n", bits.c_str(), ident(i).c_str());
     }
+    void declare(const Var& v) {
+        const std::string id = ident(v.canon);
+        if (v.real) std::fprintf(f_, "$var real 64 %s %s $end\n", id.c_str(), v.name.c_str());
+        else if (!v.has_range) std::fprintf(f_, "$var wire 1 %s %s $end\n", id.c_str(), v.name.c_str());
+        else std::fprintf(f_, "$var wire %u %s %s [%d:%d] $end\n", v.view.width, id.c_str(), v.name.c_str(), v.left, v.right);
+    }
+    bool dumped(int32_t sc) const {
+        const auto& roots = rt_->dump_roots;
+        for (int32_t s = sc; s >= 0; s = rt_->scopes[static_cast<size_t>(s)].parent) if (roots.contains(s)) return true;
+        return roots.empty();
+    }
+    bool encloses_dumped(int32_t sc) const {
+        return dumped(sc) || std::any_of(rt_->dump_roots.begin(), rt_->dump_roots.end(), [&](int32_t root) {
+            for (; root >= 0; root = rt_->scopes[static_cast<size_t>(root)].parent) if (root == sc) return true;
+            return false;
+        });
+    }
     void scope(int32_t sc) {
-        const auto& s = rt_->scopes[static_cast<size_t>(sc)];
-        std::fprintf(f_, "$scope module %s $end\n", s.name.c_str());
-        for (size_t i = 0; i < rt_->sigs.size(); ++i) {
-            const auto& g = rt_->sigs[i];
-            if (g.scope != sc || !g.traceable) continue;
-            const size_t cid = (i < canon_idx_.size()) ? canon_idx_[i] : i;
-            if (g.width == 1 && !g.has_range) std::fprintf(f_, "$var wire 1 %s %s $end\n", ident(cid).c_str(), g.name.c_str());
-            else std::fprintf(f_, "$var wire %u %s %s [%d:%d] $end\n", g.width, ident(cid).c_str(), g.name.c_str(), g.left, g.right);
-        }
+        if (!encloses_dumped(sc)) return;
+        std::fprintf(f_, "$scope module %s $end\n", rt_->scopes[static_cast<size_t>(sc)].name.c_str());
+        for (const auto& v : vars_) if (v.scope == sc) declare(v);
         for (size_t k = 0; k < rt_->scopes.size(); ++k) if (rt_->scopes[k].parent == sc) scope(static_cast<int32_t>(k));
         std::fprintf(f_, "$upscope $end\n");
     }
+    void collect_array(const vsim_rt::ArrDesc& a) {
+        if (a.depth < 1 || a.depth > max_array || !a.base || !dumped(a.scope)) return;
+        auto bounds = a.bounds;
+        if (bounds.empty()) {
+            const bool declared = a.left != INT64_MIN;
+            bounds.emplace_back(declared ? a.left : a.lo, declared ? a.right : a.lo + a.depth - 1);
+        }
+        for (int64_t ordinal = 0; ordinal < a.depth; ++ordinal) {
+            // Storage counts up from the low index of every axis, whatever its declared direction.
+            std::string subscripts;
+            int64_t rest = ordinal, slot = 0, stride = 1;
+            for (size_t d = bounds.size(); d-- > 0;) {
+                const auto [left, right] = bounds[d];
+                const int64_t count = (left > right ? left - right : right - left) + 1;
+                const int64_t index = left <= right ? left + rest % count : left - rest % count;
+                subscripts = "[" + std::to_string(index) + "]" + subscripts;
+                slot += (index - std::min(left, right)) * stride;
+                stride *= count;
+                rest /= count;
+            }
+            if (stride != a.depth) return;
+            Var v;
+            v.name = a.name + subscripts;
+            v.scope = a.scope;
+            v.real = a.kind == 1;
+            v.view.ptr = static_cast<char*>(a.base) + slot * static_cast<int64_t>(a.stride);
+            v.view.width = a.ew;
+            if (a.b_offset) v.view.b_ptr = static_cast<char*>(v.view.ptr) + a.b_offset;
+            v.has_range = a.ew > 1;
+            v.left = static_cast<int32_t>(a.ew) - 1;
+            vars_.push_back(std::move(v));
+        }
+    }
     void write_header() {
         const auto scale = vsim_rt::sv_timescale_str(rt_->ctx ? rt_->ctx->timeprecision() : -12);
-        canon_idx_.resize(rt_->sigs.size());
-        for (size_t i = 0; i < rt_->sigs.size(); ++i) {
-            canon_idx_[i] = i;
-            const auto& si = rt_->sigs[i];
-            if (!si.traceable) continue;
-            for (size_t j = 0; j < i; ++j) {
-                const auto& sj = rt_->sigs[j];
-                if (!sj.traceable) continue;
-                const bool same_ptr = (si.ptr != nullptr && sj.ptr == si.ptr && si.kind == sj.kind && si.width == sj.width);
-                const bool same_str = (si.ptr == nullptr && si.str_ptr != nullptr && sj.str_ptr == si.str_ptr && si.kind == sj.kind && si.width == sj.width);
-                if (same_ptr || same_str) {
-                    canon_idx_[i] = canon_idx_[j];
-                    break;
-                }
-            }
+        vars_.clear();
+        for (const auto& s : rt_->sigs) {
+            // A string has no VCD representation.
+            if (!s.traceable || !s.ptr || !dumped(s.scope)) continue;
+            Var v;
+            v.name = s.name; v.scope = s.scope; v.view = vsim_rt::view_of(s);
+            v.real = s.kind == 1; v.port = s.scope == 0 && s.dir != 0;
+            v.has_range = s.width != 1 || s.has_range; v.left = s.left; v.right = s.right;
+            vars_.push_back(std::move(v));
         }
+        for (const auto& a : rt_->arrs) collect_array(a);
+        std::map<std::tuple<const void*, uint32_t, bool>, size_t> storage;
+        for (size_t i = 0; i < vars_.size(); ++i)
+            vars_[i].canon = storage.emplace(std::tuple{static_cast<const void*>(vars_[i].view.ptr), vars_[i].view.width, vars_[i].real}, i).first->second;
         std::fprintf(f_, "$version VeloSim $end\n$timescale %s $end\n", scale.c_str());
-        if (!rt_->scopes.empty()) scope(0);
+        // Like Verilator, show the ports once more under the name the host gave the model.
+        const bool named = !rt_->model_name.empty();
+        if (named) {
+            std::fprintf(f_, "$scope module %s $end\n", rt_->model_name.c_str());
+            for (const auto& v : vars_) if (v.port) declare(v);
+        }
+        for (size_t k = 0; k < rt_->scopes.size(); ++k) {
+            const auto& sc = rt_->scopes[k];
+            if (sc.parent >= 0) continue;
+            const bool used = std::any_of(vars_.begin(), vars_.end(), [&](const Var& v) { return v.scope == static_cast<int32_t>(k); });
+            if (!sc.is_pkg || used) scope(static_cast<int32_t>(k));
+        }
+        if (named) std::fprintf(f_, "$upscope $end\n");
         std::fprintf(f_, "$enddefinitions $end\n");
-        prev_.assign(rt_->sigs.size(), std::vector<uint64_t>());
+        prev_.assign(vars_.size(), std::vector<uint64_t>());
         header_ = true; first_ = true; last_time_ = 0;
     }
     FILE* f_ = nullptr;
     vsim_rt::Runtime* rt_ = nullptr;
     bool header_ = false, first_ = true;
     uint64_t last_time_ = 0;
-    std::vector<size_t> canon_idx_;
+    std::vector<Var> vars_;
     std::vector<std::vector<uint64_t>> prev_;
 };using VerilatedFstC = VerilatedVcdC;
