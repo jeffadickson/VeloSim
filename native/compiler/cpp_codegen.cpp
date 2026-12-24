@@ -4315,10 +4315,7 @@ protected:
             const auto add = [&](Node* child) {
                 if (child && (!child->parent || inside(child)) && seen.insert(child).second) pending.push_back(child);
             };
-            for (const auto& value : n->flat_values()) {
-                if (auto* one = std::get_if<Node*>(&value)) add(*one);
-                else if (auto* many = std::get_if<std::vector<Node*>>(&value)) std::ranges::for_each(*many, add);
-            }
+            for (const auto& slot : n->slots()) std::ranges::for_each(slot.links(), add);
         };
         const auto own_target = [&](Node* target) {
             while (target && target != fn && !inside(ref1(target, "Actual_group"))) {
@@ -28112,11 +28109,8 @@ protected:
         const auto uses = [&](const Node* child) {
             return child == variable || (child && child->parent == n && mentions(child, variable, id, depth + 1));
         };
-        for (const auto& value : n->flat_values()) {
-            if (auto* one = std::get_if<Node*>(&value)) {
-                if (uses(*one)) return true;
-            } else if (auto* many = std::get_if<std::vector<Node*>>(&value); many && std::ranges::any_of(*many, uses)) return true;
-        }
+        for (const auto& slot : n->slots())
+            if (std::ranges::any_of(slot.links(), uses)) return true;
         return false;
     }
 
