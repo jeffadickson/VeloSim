@@ -3,6 +3,9 @@
 // writes live model memory (arbitrary widths), and a zero-overhead "fast" C ABI (velosim_fast_*).
 // Self-contained C++20; works with Clang, GCC and MSVC. Do not edit: emitted by velosim_cc.
 #pragma once
+// Also by name: velosim_build precompiles a copy of this file.
+#ifndef VELOSIM_VERILATED_HPP
+#define VELOSIM_VERILATED_HPP
 #include <algorithm>
 #include <atomic>
 #include <array>
@@ -6715,3 +6718,5 @@ private:
     std::vector<Var> vars_;
     std::vector<std::vector<uint64_t>> prev_;
 };using VerilatedFstC = VerilatedVcdC;
+
+#endif // VELOSIM_VERILATED_HPP
