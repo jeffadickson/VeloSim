@@ -363,27 +363,51 @@ class Bench:
         if f"Verilator {VERILATOR_VERSION} " not in version:
             raise SystemExit(f"Need Verilator {VERILATOR_VERSION}, but {self.options.verilator} says: {version.strip()}")
         logs = self.work / "tools"
-        self.cli = self.root / "build/cli"
+        # A finished build is copied here with its runtime headers. The next night can use it if its own build fails.
+        ready = self.root / "build/ready"
+        self.cli = ready / "cli"
+        self.reader = ready / "velosim_csharp_uhdm"
+        self.runtime = ready / "runtime"
         build = self.root / "build/reader"
-        self.reader = build / "bin/velosim_csharp_uhdm"
+        cli = self.root / "build/cli"
 
         def frontend():
-            shutil.rmtree(self.cli, ignore_errors=True)
-            command([self.options.dotnet, "publish", "src/Vfe.Cli", "-c", "Release", "-o", self.cli],
+            shutil.rmtree(cli, ignore_errors=True)
+            command([self.options.dotnet, "publish", "src/Vfe.Cli", "-c", "Release", "-o", cli],
                     self.src / "velosim-frontend/csharp", logs / "frontend.log", 900, self.env, "front end build")
 
         def reader():
+            # -O1 builds the code generator several times faster than -O3 and doesn't change the models it writes.
             command(["cmake", "-G", "Ninja", "-S", self.src / "VeloSim", "-B", build, "-DCMAKE_BUILD_TYPE=Release",
                      f"-DCMAKE_CXX_COMPILER={CXX}", "-DCMAKE_C_COMPILER=clang-19", "-DVELOSIM_BUILD_COMPILER=ON",
                      "-DVFE_ENABLE_NATIVE_SIMD=OFF", "-DCMAKE_CXX_FLAGS=-march=x86-64-v3",
+                     "-DCMAKE_CXX_FLAGS_RELEASE=-O1 -DNDEBUG",
                      f"-DVELOSIM_VFE_CPP_DIR={self.src / 'velosim-frontend/cpp'}"],
                     self.root, logs / "configure.log", 300, self.env, "configure")
-            command(["ninja", "-C", build, "velosim_csharp_uhdm"], self.root, logs / "reader.log", 1800, self.env,
+            command(["ninja", "-C", build, "velosim_csharp_uhdm"], self.root, logs / "reader.log", 3600, self.env,
                     "VeloSim build")
 
-        with concurrent.futures.ThreadPoolExecutor(2) as pool:
-            for job in [pool.submit(frontend), pool.submit(reader)]:
-                job.result()
+        try:
+            with concurrent.futures.ThreadPoolExecutor(2) as pool:
+                for job in [pool.submit(frontend), pool.submit(reader)]:
+                    job.result()
+            fresh = self.root / "build/fresh"
+            shutil.rmtree(fresh, ignore_errors=True)
+            shutil.copytree(cli, fresh / "cli")
+            shutil.copy(build / "bin/velosim_csharp_uhdm", fresh)
+            shutil.copytree(self.src / "VeloSim/native/compiler", fresh / "runtime")
+            shutil.copy(self.src / "VeloSim/tools/M10Qualification/upstream_host.cpp", fresh / "runtime")
+            (fresh / "commits.json").write_text(json.dumps(self.commits))
+            shutil.rmtree(ready, ignore_errors=True)
+            fresh.rename(ready)
+        except Failure as failure:
+            if not (ready / "commits.json").is_file():
+                raise SystemExit(f"VeloSim can't be built, and there is no earlier build: {failure}") from None
+            wanted = self.commits
+            self.commits = {**wanted, **{k: v for k, v in json.loads((ready / "commits.json").read_text()).items()
+                                         if k in ("VeloSim", "velosim-frontend", "RailwayForge")}}
+            self.notes.append(f"**Tonight's VeloSim could not be built, so an older build was timed.** Wanted: VeloSim "
+                              f"{wanted['VeloSim']}, front end {wanted['velosim-frontend']}. Reason: {failure}")
         self.sampler = self.root / "build/sampler.so"
         command([CXX, "-std=c++20", "-O2", "-shared", "-fPIC", HERE / "sampler.cpp", "-o", self.sampler], self.root,
                 logs / "sampler.log", 120, self.env, "sampler build")
@@ -443,7 +467,6 @@ class Bench:
         with open(out / "Vt.h", encoding="utf-8", errors="replace") as model:
             if any(FOUR_STATE_MARK.search(line) for line in model):
                 raise Failure("generate: the model is four-state, so it was not timed")
-        runtime = self.src / "VeloSim/native/compiler"
         extra = []
         if design.cpp:
             (out / "verilated.h").write_text('#pragma once\n#include "velosim_verilated.hpp"\n')
@@ -451,9 +474,9 @@ class Bench:
                 shutil.copy(f, out)
             extra = ["-DVERILATOR", *design.cpp]
         level = ["-O1"] if trace else [*CXX_OPTIONS, LINE_NUMBERS]
-        step("compile", [CXX, "-std=c++20", *level, "-pthread", f"-I{out}", f"-I{runtime}", "-DVS_TIMING_LOOP=1",
+        step("compile", [CXX, "-std=c++20", *level, "-pthread", f"-I{out}", f"-I{self.runtime}", "-DVS_TIMING_LOOP=1",
                          "-DVS_SELF_DRIVEN=1", "-DVS_SIM_TIME=1100ULL", "-DVS_MULT=1ULL", f"-DVS_TRACE={int(trace)}", '-DVS_TRACE_FILE="trace.vcd"',
-                         self.src / "VeloSim/tools/M10Qualification/upstream_host.cpp", *extra, "-o", out / "model"])
+                         self.runtime / "upstream_host.cpp", *extra, "-o", out / "model"])
         return out / "model", times
 
     def verilator(self, design: Design, trace: bool) -> tuple:
@@ -712,6 +735,8 @@ def report(night: dict, earlier: list) -> str:
                 *(f"  - {share:.1f}%: `{line[:110]}`" for line, share in list(d["hot"]["lines"].items())[:3])]
     machine = night["machine"]
     text = [f"# Speed run {night['date']}", "",
+            *(["**Nothing was measured: every design failed. The reasons are below.**", ""]
+              if night["finished"] and not rows else []),
             f"VeloSim `{night['commits']['VeloSim']}`, front end `{night['commits']['velosim-frontend']}`, Verilator "
             f"{night['verilator']}. {machine['name']}, {machine['cpu']}, load {machine['load']} at the start.",
             f"Two-state models, {night['threads']} thread(s), {night['compiler']} with `{night['options']}`. Simulated "
@@ -719,9 +744,9 @@ def report(night: dict, earlier: list) -> str:
             f"{night['runs']} runs. Slowest first.", "",
             "| Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Waveforms |",
             "|---|---|---|---|---|---|---|", *[row for _, row in sorted(rows)], ""]
-    for title, lines in (("Failures", failures), ("VeloSim's hot spots", hot), ("Uncertain timings", shaky),
-                         ("Not run tonight", [f"- {n}" for n in night["not_run"]]),
-                         ("Notes", [f"- {n}" for n in night["notes"]])):
+    for title, lines in (("Notes", [f"- {n}" for n in night["notes"]]), ("Failures", failures),
+                         ("VeloSim's hot spots", hot), ("Uncertain timings", shaky),
+                         ("Not run tonight", [f"- {n}" for n in night["not_run"]])):
         if lines:
             text += [f"## {title}", "", *lines, ""]
     if not night["finished"]:
@@ -873,6 +898,8 @@ def main():
     night["ended"] = datetime.datetime.now().isoformat(timespec="seconds")
     results.save(night, earlier)
     print((results.folder / "latest.md").read_text())
+    if not any(d.get("speed") for d in night["designs"].values()):
+        raise SystemExit("Nothing was measured")
 
 
 if __name__ == "__main__":
