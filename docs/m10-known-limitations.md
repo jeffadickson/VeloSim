@@ -1524,7 +1524,7 @@ Wave 227 resolved the 3 coroutine class `native-failure`s (`t_scheduling_7`, `t_
 Every IEEE 1800-2023 Annex H argument type is passed: C numbers, `chandle`, `string`, packed vectors of any width, fixed arrays with any number of dimensions, and open arrays. `--dpi-hdr` writes the matching C prototypes.
 - An exported task returns `void`, as Verilator's does. IEEE gives it an `int` disable status. Imported tasks do return `int`.
 - An open array accepts one dynamic dimension, which must be the outermost.
-- `t_dpi_qw` still fails: a continuous assignment read right after an import in the same `initial` block has not settled yet.
+- After a context import that called an export, the nets settle before the calling `initial` block goes on (4.7 allows it). Calls from other processes, functions and class methods do not do this.
 - `t_dpi_display` still fails: it needs Verilator's `/*verilator sformat*/` extension.
 
 ### Ignored tool-only options (C# path)
@@ -1569,6 +1569,9 @@ Strings, class handles, events, class properties, records with such members, and
 - `t_opt_expand_keep_widths`: `$monitor` prints once for a time step (21.2.3); Verilator's golden has the line twice.
 - `t_constraint_global_cls_arr`: a class handle compared with an integer is refused (8.4).
 - `t_math_div.v:109-110`: division by a run-time zero is X, which two-state mode shows as 0.
+- `t_display_p_elab`: outside Verilator it expects `$sformatf(">%p<", Q)` of a queue to be the text `x`, a placeholder that no simulator prints.
+- `t_randsequence_svtests`: outside Verilator it defines one production twice and uses productions `sub_a` and `sub_b` that do not exist. The source is refused.
+- `t_inside`, `t_select_runtime_range`, `t_math_signed5` and `t_math_signed5_timing`: outside Verilator they check for X, which two-state mode does not hold.
 - `t_param_type5`: the expected `$typename` text is Verilator's own spelling, not the one in 20.6.1.
 - `t_math_shortreal.v:85`: IEEE 32-bit `shortreal` precision preserved.
 - `t_select_plus.v:65`: IEEE 1800 §11.5.1 partial out-of-bounds write yields `80'h0f` (Verilator produces `80'h0e`).

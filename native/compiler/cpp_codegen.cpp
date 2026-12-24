@@ -3859,7 +3859,7 @@ protected:
                 it->k = IK::Seq;
                 it->edges = std::move(edges);
                 it->body = ref1(st, "Stmt");
-            } else if (edges.empty() && (it->iff || [&]() {
+            } else if (edges.empty() && (it->iff || waits_for_value(cond) || [&]() {
                 auto needs_seq = [&](auto&& self_n, Node* cur, unsigned depth = 0) -> bool {
                     if (!cur || depth > 64) return false;
                     switch (cur->object_type()) {
@@ -3980,6 +3980,15 @@ protected:
             }
         }
         items_.push_back(std::move(it));
+    }
+
+    // `@(a + b)` and `@(f(a))` wake when the value of the expression changes, not whenever an operand does.
+    static bool waits_for_value(Node* event) {
+        if (event->object_type() == OT::FuncCall || event->object_type() == OT::SysFuncCall ||
+            event->object_type() == OT::MethodFuncCall) return true;
+        if (event->object_type() != OT::Operation) return false;
+        const int64_t op = event->get_field_int("VpiOpType");
+        return (op != V::VpiConcatOp && op != V::VpiEventOrOp) || std::ranges::any_of(lst(event, "Operands"), waits_for_value);
     }
 
     // ---------------- name resolution ----------------
@@ -10797,6 +10806,7 @@ protected:
                     post += "  vsim_rt::dpi_store<" + dt.conv() + ">(" + an + ", " + from + ");\n";
                 }
             }
+            if (settles_exports()) o += "  _m->_dpi_export_ran = true;\n";
             std::string call;
             for (size_t k = 0; k + 1 < group.size(); ++k)
                 call += "_which == " + std::to_string(k) + " ? _m->" + group[k]->cpp + "(" + call_args + ") : ";
@@ -18481,6 +18491,12 @@ protected:
                     }
                 }
                 o += I + "{\n" + pre + I + "  " + call + ");\n" + post + I + "}\n";
+                // C code may have written variables through an export. Let the nets they
+                // drive settle before this process reads them. IEEE 1800-2023 4.7 permits
+                // the switch to other active events here.
+                if (settles_exports() && f->is_dpi_import && f->dpi_context && !comb && !cur_fn_ && !cur_cls_ &&
+                    cur_item_ && cur_item_->k == IK::Initial)
+                    o += I + "if (_dpi_export_ran) { _dpi_export_ran = false; eval_comb0(); }\n";
                 return;
             }
             case OT::SysFuncCall:
@@ -22470,6 +22486,10 @@ protected:
     // run, as in Verilator, and the model stops when the step is complete.
     bool clean_finish_ = false;
     bool drains_finish() const { return clean_finish_ && compat() && !opts_.four_state && opts_.threads == 1; }
+    // One thread owns every net, so a process may evaluate them between statements.
+    bool settles_exports() const {
+        return has_dpi_export_ && compat() && !opts_.four_state && opts_.threads == 1 && opts_.inline_processes;
+    }
     // Contain a clean finish within one process. A fatal stop still unwinds.
     std::string run_process(const std::string& code) const {
         return drains_finish() ? "try { " + code + " } catch (const ModelExit&) { if (_finished) throw; }" : code;
@@ -27624,6 +27644,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         }
         if (drains_finish()) o += "  bool _finishing = false;\n";
         o += "  bool _finished = false;\n  bool _aborted = false;\n  bool _init_done = false;\n  uint64_t _sva_pass_count = 0, _sva_fail_count = 0, _sva_cover_count = 0;\n";
+        if (settles_exports()) o += "  bool _dpi_export_ran = false;\n";
         // Only concurrent partitions need synchronization. The scheduler reads
         // failure state after the completion barrier, never mid-dispatch.
         if (mt) o += "  std::mutex _task_mutex;\n";
