@@ -73,6 +73,7 @@ set(registered_probes
   settleloop
   settleskip
   sharedcopies
+  foldedwires
   latetarget
   quotient badquotient uniqslots badslot memberread statecheck badcheck
   wildstate badwild wildsweep binary64 badrealkey empty forwarded
