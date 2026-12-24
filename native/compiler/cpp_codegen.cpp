@@ -6015,11 +6015,32 @@ protected:
                     cur_ts = found->ts;
                 }
                 if (found->cls && i + 1 < elems.size()) {
-                    if (!class_end) return {};
-                    *class_end = i + 1;
-                    ma.cls = found->cls;
-                    ma.ok = true;
-                    return ma;
+                    if (class_end) {
+                        *class_end = i + 1;
+                        ma.cls = found->cls;
+                        ma.ok = true;
+                        return ma;
+                    }
+                    // Follow the handles to a record inside the object. Other members of
+                    // the object are resolved from class_end by the caller.
+                    Cls* c = found->cls;
+                    cur_ts = nullptr;
+                    while (c && !cur_ts && ++i < elems.size()) {
+                        Sig* f = c->find_field(elems[i]->name());
+                        if (!f || f->parr || elems[i]->object_type() == OT::BitSelect) return {};
+                        ma.expr = f->static_prop ? rd_raw(f) : checked_instance(hp, ma.expr) + "->" + f->cpp;
+                        cur_ts = f->mixed_record;
+                        c = f->vkind == 3 ? f->cls : nullptr;
+                    }
+                    if (!cur_ts) return {};
+                    if (i + 1 == elems.size()) {
+                        if (!trailing_indices.empty()) return {};
+                        ma.leaf_ts = ma.nested_rec = cur_ts;
+                        ma.w = 64;
+                        ma.ok = true;
+                        return ma;
+                    }
+                    continue;
                 }
                 if (i + 1 == elems.size()) {
                     ma.leaf_ts = cur_ts;
@@ -11324,6 +11345,8 @@ protected:
         std::string code="    virtual void __sv_pattern(std::string& _out) const";
         if (cls->base) code+=" override";
         code+=" {\n";
+        // IEEE 1800-2023 21.2.1.7 leaves the text for a handle to the tool. Use Verilator's for a process.
+        if (cls->is_process) return code+"      _out+=\"m_process:process\";\n    }\n";
         std::unordered_set<std::string> emitted;
         auto emit_scalar = [&](Sig* field) {
             if (!field || field->static_prop) return;
@@ -17174,6 +17197,17 @@ protected:
         }
     }
 
+    // A static task writes its formals in place, so every way out copies them back.
+    void copy_static_outputs(std::string& o, const std::string& I) const {
+        if (cur_fn_->static_formal_decls.empty()) return;
+        for (size_t i = 0; i < cur_fn_->params.size(); ++i) {
+            const Sig* p = cur_fn_->params[i];
+            const int dir = i < cur_fn_->param_dirs.size() ? cur_fn_->param_dirs[i] : 1;
+            if (p && p->is_static_formal && dir != 1)
+                o += I + "_arg_" + std::to_string(i) + " = " + p->cpp + ";\n";
+        }
+    }
+
     unsigned synchronous_forever_depth_=0;
     Node* cur_root_stmt_ = nullptr;
 
@@ -18420,6 +18454,9 @@ protected:
                     return;
                 }
                 if (target && cur_fn_ && cur_fn_->is_task && target == cur_fn_->node) {
+                    // IEEE 1800-2023 9.6.2 leaves the outputs of a disabled task open.
+                    // Keep what the task wrote, as Verilator does.
+                    copy_static_outputs(o, I);
                     o += I + "return;\n";
                     return;
                 }
@@ -18452,14 +18489,7 @@ protected:
                     return;
                 }
                 if (cur_fn_->is_task) {
-                    if (!cur_fn_->static_formal_decls.empty()) {
-                        for (size_t i = 0; i < cur_fn_->params.size(); ++i) {
-                            Sig* p = cur_fn_->params[i];
-                            const int dir = i < cur_fn_->param_dirs.size() ? cur_fn_->param_dirs[i] : 1;
-                            if (p && p->is_static_formal && dir != 1)
-                                o += I + "_arg_" + std::to_string(i) + " = " + p->cpp + ";\n";
-                        }
-                    }
+                    copy_static_outputs(o, I);
                     o += I + "return;\n";
                     return;
                 }

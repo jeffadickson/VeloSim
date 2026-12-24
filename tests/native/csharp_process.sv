@@ -17,6 +17,7 @@ module t;
     automatic int sample2;
     first=process::self();
     if (first==null || first!=alias_p || first==second) $stop;
+    if ($sformatf("%p",first)!="'{m_process:process}") $stop;
     a.value=17;
     b=new a;
     b.value=23;
