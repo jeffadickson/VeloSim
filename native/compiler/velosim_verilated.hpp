@@ -3384,6 +3384,8 @@ struct VSlotRef {
     ~VSlotRef() { reset(); }
 
     inline static VSlotRef make(std::coroutine_handle<> c, std::shared_ptr<VProc> proc);
+    // Gives up the slot, whose coroutine is taken already, and returns its process.
+    inline std::shared_ptr<VProc> retire() noexcept;
     void reset() noexcept {
         if (!p) return;
         auto* s = std::exchange(p, nullptr);
@@ -3428,15 +3430,27 @@ struct VSlotWeakRef {
 // ones it saw when it last settled, so it settles again only after something ran that matters.
 enum VTouch : uint8_t { TOUCH_NONE = 0, TOUCH_CLOCK = 1, TOUCH_ANY = 2 };
 struct VTouches {
-    uint64_t clock = 0;
-    uint64_t any = 0;
+    uint64_t count = 0; // both counts, the one for TOUCH_ANY in the upper half
     uint8_t running = TOUCH_NONE; // the process that runs now, which may have written already
-    void add(uint8_t touch) {
-        clock += touch == TOUCH_CLOCK;
-        any += touch == TOUCH_ANY;
-    }
+    void add(uint8_t touch) { count += static_cast<uint64_t>(touch >> 1) << 32 | (touch & 1u); }
+    // What differs between two counts. A carry out of the lower half only settles too much.
+    static bool any(uint64_t moved) { return moved >> 32 != 0; }
+    static bool clock(uint64_t moved) { return static_cast<uint32_t>(moved) != 0; }
 };
 inline thread_local VTouches g_touches;
+
+// Copies registers of a size known here in place, because a call to memcpy costs more than most copies.
+template<class T> inline void copy_registers(T& to, const T& from) {
+#if defined(__has_builtin)
+#if __has_builtin(__builtin_memcpy_inline)
+    if constexpr (std::is_trivially_copyable_v<T> && sizeof(T) <= 1024) {
+        __builtin_memcpy_inline(&to, &from, sizeof(T));
+        return;
+    }
+#endif
+#endif
+    to = from;
+}
 
 // Where a register lies in its struct, the first of its reader marks and what can update it.
 struct RegisterAt { uint32_t at, size, first; uint64_t causes; };
@@ -3699,6 +3713,18 @@ inline VSlotRef VSlotRef::make(std::coroutine_handle<> c, std::shared_ptr<VProc>
     return ref;
 }
 
+inline std::shared_ptr<VProc> VSlotRef::retire() noexcept {
+    if (p->strong != 1 || p->weak != 1 || !p->proc || p->proc->spare_slot) {
+        auto proc = p->proc;
+        reset();
+        return proc;
+    }
+    // The usual case: nothing else names the slot, so it and the reference change hands uncounted.
+    auto proc = std::move(p->proc);
+    proc->spare_slot.reset(std::exchange(p, nullptr));
+    return proc;
+}
+
 inline void VSlotRef::release(VCoroSlot* s) noexcept {
     if (auto c = std::exchange(s->coro, nullptr)) c.destroy();
     // Dropping the process can free it, along with a slot it was just given back.
@@ -3773,13 +3799,11 @@ struct VCoroHandle {
             }
         }
         auto c = std::exchange(s->coro, nullptr);
-        auto p = s->proc;
-        if (p) {
+        if (VProc* p = s->proc.get()) {
             if (p->suspended_slot.p == s.get()) p->suspended_slot.reset();
             if (p->state != VProc::KILLED) p->state = VProc::RUNNING;
         }
-        s.reset();
-        VProcActiveGuard _active_guard{std::move(p)};
+        VProcActiveGuard _active_guard{s.retire()};
         c.resume();
         return true;
     }
@@ -3793,14 +3817,16 @@ struct VWaitList {
     size_t sweep_at = 64;
 
     void add(VCoroHandle&& h) {
-        std::vector<VCoroHandle> dead;
-        if (items.size() >= sweep_at) {
-            auto first_dead = std::stable_partition(items.begin(), items.end(),
-                                                    [](const VCoroHandle& w) { return !w.dead(); });
-            dead.assign(std::make_move_iterator(first_dead), std::make_move_iterator(items.end()));
-            items.erase(first_dead, items.end());
-            sweep_at = std::max<size_t>(64, items.size() * 2);
+        if (items.size() < sweep_at) {
+            items.push_back(std::move(h));
+            return;
         }
+        std::vector<VCoroHandle> dead;
+        auto first_dead = std::stable_partition(items.begin(), items.end(),
+                                                [](const VCoroHandle& w) { return !w.dead(); });
+        dead.assign(std::make_move_iterator(first_dead), std::make_move_iterator(items.end()));
+        items.erase(first_dead, items.end());
+        sweep_at = std::max<size_t>(64, items.size() * 2);
         items.push_back(std::move(h));
         // Releasing a waiter can run destructors that reach this list, so `dead` goes last.
     }
@@ -3809,6 +3835,10 @@ struct VWaitList {
 
     // Moves the live waiters to the end of `to`. Both lists keep their storage.
     void move_live_to(std::vector<VCoroHandle>& to) {
+        if (to.empty() && std::none_of(items.begin(), items.end(), [](const VCoroHandle& w) { return w.dead(); })) {
+            items.swap(to);
+            return;
+        }
         std::vector<VCoroHandle> dead;
         for (auto& h : items) (h.dead() ? dead : to).push_back(std::move(h));
         items.clear();
@@ -3977,27 +4007,23 @@ struct VTimedQueue {
         first = std::move(h);
     }
 
-    // The same for a function, which a lone clock can store without building an entry.
-    void add_call(uint64_t deadline, VTimed::Call fn, void* self, uint8_t touches) {
-        if (!empty()) return add(deadline, VTimed{fn, self, touches});
+    // The usual clock: a function that is due and calls itself again. It needs no entry moved around.
+    bool take_call(uint64_t now, VTimed::Call& call, void*& self, uint8_t& touches) {
+        if (!first.call || first_at > now) return false;
+        call = std::exchange(first.call, nullptr);
+        self = first.self;
+        touches = first.touches;
+        return true;
+    }
+    void add_call(uint64_t deadline, VTimed::Call call, void* self, uint8_t touches) {
+        if (!first.empty() || (!rest.empty() && deadline >= rest.begin()->first)) {
+            add(deadline, VTimed{call, self, touches});
+            return;
+        }
         first_at = deadline;
-        first.call = fn;
+        first.call = call;
         first.self = self;
         first.touches = touches;
-    }
-
-    // Runs everything due by `now`, including what is added meanwhile.
-    bool run_due(uint64_t now) {
-        bool any = false;
-        while (!empty() && next_at() <= now) {
-            if (first.call) {
-                VTimed::run_call(std::exchange(first.call, nullptr), first.self, first.touches);
-                any = true;
-            } else {
-                any |= pop().run();
-            }
-        }
-        return any;
     }
 
     VTimed pop() {
@@ -4070,6 +4096,9 @@ struct VDelaySched {
     };
     std::vector<VDynTrigger> dyn_trigs;
     std::vector<VCoroHandle> dyn_ready;
+    // Set by whatever queues something to run at the present time, here or in a trigger of the model. The model
+    // clears it when it finds every such queue empty, so between two events one test answers for all of them.
+    bool busy = true;
     bool clearing = false;
 
     struct ActiveAwaitable {
@@ -4080,6 +4109,7 @@ struct VDelaySched {
             if (sched.clearing || (proc && proc->state == VProc::KILLED)) {
                 return false;
             }
+            sched.busy = true;
             sched.deferred.emplace_back(h, std::move(proc));
             return true;
         }
@@ -4096,8 +4126,10 @@ struct VDelaySched {
             if (sched.clearing || (proc && proc->state == VProc::KILLED)) {
                 return false;
             }
-            if (is_zero) sched.zero_delay.emplace_back(h, wait_owner(std::move(proc)));
-            else sched.timed.add(deadline, VCoroHandle{h, wait_owner(std::move(proc))});
+            if (is_zero) {
+                sched.busy = true;
+                sched.zero_delay.emplace_back(h, wait_owner(std::move(proc)));
+            } else sched.timed.add(deadline, VCoroHandle{h, wait_owner(std::move(proc))});
             return true;
         }
         void await_resume() const noexcept {}
@@ -4122,6 +4154,7 @@ struct VDelaySched {
 
     void defer_handle(VCoroHandle&& h) {
         if (clearing || h.dead()) return;
+        busy = true;
         deferred.emplace_back(std::move(h));
     }
 
@@ -4132,6 +4165,7 @@ struct VDelaySched {
         }
         VCoroHandle h;
         h.slot = VSlotRef::make(c, std::move(p));
+        busy = true;
         deferred.emplace_back(std::move(h));
     }
 
@@ -4165,7 +4199,19 @@ struct VDelaySched {
             timed_events.erase(it);
             if (fn) { g_touches.add(TOUCH_ANY); fn(); any = true; }
         }
-        return timed.run_due(now) || any;
+        VTimed::Call call;
+        void* self;
+        uint8_t touches;
+        while (!timed.empty() && timed.next_at() <= now) {
+            if (timed.take_call(now, call, self, touches)) {
+                VTimed::run_call(call, self, touches);
+                any = true;
+                continue;
+            }
+            VTimed next = timed.pop();
+            any |= next.run();
+        }
+        return any;
     }
 
     bool has_active() const {
@@ -4179,7 +4225,7 @@ struct VDelaySched {
     }
 
     uint64_t next_time(uint64_t now) const {
-        if (has_active() || has_zero() || !nba_events.empty()) return now;
+        if (busy && (has_active() || has_zero() || !nba_events.empty())) return now;
         uint64_t best = timed.next_live();
         if (!timed_events.empty()) best = std::min(best, timed_events.begin()->first);
         return best;
@@ -4214,6 +4260,7 @@ struct VDelaySched {
         for (auto& dt : batch) {
             if (dt.waiter.dead()) continue;
             if (dt.poll && dt.poll()) {
+                busy = true;
                 dyn_ready.push_back(std::move(dt.waiter));
             } else if (!dt.waiter.dead()) {
                 dyn_trigs.push_back(std::move(dt));
@@ -4222,6 +4269,8 @@ struct VDelaySched {
     }
 
     bool resume_dyn_triggers() { return batches.run(dyn_ready); }
+
+    bool queues_empty() const { return deferred.empty() && zero_delay.empty() && dyn_ready.empty() && nba_events.empty(); }
 
     void clear() {
         clearing = true;
@@ -4279,6 +4328,7 @@ struct VTriggerSched {
     VWaitList waiting;
     std::vector<VCoroHandle> ready_q;
     VResumeBatch batches;
+    VDelaySched* sched = nullptr; // Learns that something is ready
     uint64_t last_fire_time = ~uint64_t{0};
 
     template <class Proc> struct TriggerAwaitable {
@@ -4302,7 +4352,9 @@ struct VTriggerSched {
 
     void fire(uint64_t now = ~uint64_t{0}) {
         if (now != ~uint64_t{0}) last_fire_time = now;
-        if (!waiting.empty()) waiting.move_live_to(ready_q);
+        if (waiting.empty()) return;
+        if (sched) sched->busy = true;
+        waiting.move_live_to(ready_q);
     }
 
     bool resume_ready() { return batches.run(ready_q); }
@@ -4516,8 +4568,10 @@ struct VEvent {
         st->has_triggered = true;
         st->triggered_at = now;
         std::vector<VCoroHandle> dropped;
-        if (sched && !sched->clearing) st->waiters.move_live_to(sched->deferred);
-        else dropped = st->waiters.take();
+        if (sched && !sched->clearing) {
+            sched->busy = true;
+            st->waiters.move_live_to(sched->deferred);
+        } else dropped = st->waiters.take();
         auto obs = st->observers;
         std::erase_if(st->observers, [](const std::weak_ptr<VEventObserver>& w) { return w.expired(); });
         for (const auto& wo : obs) {
@@ -4529,6 +4583,7 @@ struct VEvent {
         auto s = st;
         if (!s || !sched || sched->clearing) return;
         if (delay_ticks == 0) {
+            sched->busy = true;
             sched->nba_events.push_back([s, now, sched]() { VEvent{s}.trigger(now, sched); });
         } else {
             const uint64_t tgt = now + delay_ticks;
