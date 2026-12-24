@@ -724,9 +724,9 @@ foreach(probe IN LISTS selected_probes)
   endif()
   execute_process(COMMAND "${CXX}" -std=c++20 -O3 -pthread ${native_flags} "-I${dir}" "-I${RUNTIME}"
     ${probe_host} ${probe_c_source} -o "${dir}/probe" TIMEOUT 360 COMMAND_ERROR_IS_FATAL ANY)
-  # Memory file probes need isolated working storage for each invocation.
+  # Probes that write or read files need isolated working storage for each invocation.
   set(probe_work "${CMAKE_CURRENT_BINARY_DIR}")
-  if(probe STREQUAL "overlay")
+  if(probe STREQUAL "overlay" OR probe STREQUAL "systemc")
     set(probe_work "${dir}")
   endif()
   set(probe_command "${dir}/probe")
