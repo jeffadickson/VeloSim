@@ -170,6 +170,10 @@ def golden_aborts(path):
         return False
 
 
+# These drivers compare against X outside Verilator, which two-state mode cannot
+# hold. They run with the reader's --four-state option, and their status says so.
+FOUR_STATE = frozenset(("t_inside", "t_math_signed5", "t_math_signed5_timing", "t_select_runtime_range"))
+
 # Front end errors that say a source is illegal, each with the wording Verilator
 # uses for the same fault. Other front end errors mean "not supported" and can
 # never satisfy a driver that expects its source to be refused.
@@ -318,6 +322,7 @@ def install(namespace):
             self.not_applicable = False
             self.accepted = []
             self.differs = False
+            self.four_state = False
             self.limit_golden = None
             self.translated = None
             self.trace_format = "vcd-c"
@@ -348,6 +353,8 @@ def install(namespace):
                 row["not_applicable"] = INTERNALS[self.name][0]
             if self.accepted:
                 row["accepted_against_verilator"] = self.accepted
+            if self.four_state:
+                row["four_state"] = True
             if self.differs:
                 row["intentional_difference"] = DIFFERENCES[self.name][0]
             if self.limit_golden:
@@ -1244,6 +1251,9 @@ def install(namespace):
                 # Verilator inlines such logic into the process that reads it.
                 generate.append("--settle-reads")
                 runtime = ["-I" + os.environ["VELOSIM_CSHARP_RUNTIME"]]
+                if self.name in FOUR_STATE:
+                    generate.append("--four-state")
+                    self.four_state = True
                 if public_flat:
                     generate.append("--public-flat-rw")
                 if has_trace:

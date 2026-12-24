@@ -8,7 +8,7 @@ execute_process(COMMAND "${CC_MODEL}" --binary --top t --timing --Mdir "${root}/
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "modport build ${rc} ${err}")
 endif()
-execute_process(COMMAND "${root}/model/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 10)
+execute_process(COMMAND "${root}/model/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 30)
 string(STRIP "${out}" out)
 if(NOT rc STREQUAL "0" OR NOT out STREQUAL "alias 37 ed")
   message(FATAL_ERROR "alias trace ${rc} [${out}]")

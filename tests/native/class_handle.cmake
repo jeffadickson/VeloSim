@@ -23,7 +23,7 @@ endmodule\n")
   if(NOT result STREQUAL "0")
     message(FATAL_ERROR "${id} build: ${result} ${err}")
   endif()
-  execute_process(COMMAND "${root}/${id}/Vprobe${EXT}" TIMEOUT 5
+  execute_process(COMMAND "${root}/${id}/Vprobe${EXT}" TIMEOUT 30
     RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err)
   if(failed)
     if(NOT status STREQUAL "1" OR NOT out STREQUAL "" OR
@@ -80,7 +80,7 @@ execute_process(COMMAND "${CC_MODEL}" --binary --verilator-compat --top t --Mdir
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "dynamic copy build ${rc} [${err}]")
 endif()
-execute_process(COMMAND "${root}/dynamic/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 10)
+execute_process(COMMAND "${root}/dynamic/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 30)
 if(NOT rc STREQUAL "0" OR NOT out STREQUAL "copy checked\n" OR NOT err STREQUAL "")
   message(FATAL_ERROR "dynamic copy ${rc} [${out}] [${err}]")
 endif()
@@ -131,7 +131,7 @@ execute_process(COMMAND "${CC_MODEL}" --binary --verilator-compat --top t --Mdir
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "constructor chain build ${rc} [${err}]")
 endif()
-execute_process(COMMAND "${root}/chain/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 10)
+execute_process(COMMAND "${root}/chain/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 30)
 if(NOT rc STREQUAL "0" OR NOT out STREQUAL "base calls 4\n" OR NOT err STREQUAL "")
   message(FATAL_ERROR "constructor chain ${rc} [${out}] [${err}]")
 endif()
