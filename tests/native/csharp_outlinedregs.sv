@@ -16,7 +16,10 @@ module t;
   logic [7:0] a = 8'h1f, b, c, last;
   flop first(.clk, .d(a), .q(b));
   flop second(.clk, .d(b), .q(c));
-  always @(posedge clk) last <= c;
+  always begin
+    @(posedge clk); // Waiting inside the block makes it a coroutine, as in most testbenches
+    last <= c;
+  end
   pair low();
   pair high();
   always @(posedge clk) begin
