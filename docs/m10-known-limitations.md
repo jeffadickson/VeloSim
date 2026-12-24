@@ -1568,18 +1568,21 @@ VeloSim runs the driver suite in two-state mode. `FOUR_STATE` in `tools/M10Quali
 
 ### Drivers that expect Verilator to refuse legal code
 `tools/M10Qualification/velosim_differences.py` lists drivers that pass only when legal code is refused or warned about, which goes against VeloSim's rule to run legal code. The adapter builds the design normally instead. When it builds, and runs if it has a `$finish`, the kind is `intentional-difference` and `driver_ok` is false.
-- Counted there now: `t_timing_unset2`, `t_timing_unset3`, `t_order_wireloop`, `t_force_readwrite_unsup`, `t_fourstate_fourstate_unsup`, `t_fourstate_fourstate_hier_unsup`, `t_disable_genfor_unsup` and `t_disable_within_task_unsup`.
-- Listed but still failures, because VeloSim lacks the feature too: `t_property_s_eventually_unsup`, `t_property_unsup`, and `t_timing_unset1` (strong `s_until`).
+- Counted there now: `t_timing_unset2`, `t_timing_unset3`, `t_order_wireloop`, `t_force_readwrite_unsup`, `t_fourstate_fourstate_unsup`, `t_fourstate_fourstate_hier_unsup`, `t_disable_genfor_unsup`, `t_disable_within_task_unsup`, `t_property_s_eventually_unsup` and `t_timing_unset1`. The last two are only built: one ends while strong properties are open, which then fail (16.12.2), and the other waits for a value that nothing assigns until its own `$stop`.
+- Listed but still a failure: `t_property_unsup`. Its assertions have no clock, which 16.14.6 does not allow, so VeloSim refuses them.
 - Not listed: `t_covergroup_coverpoint_method_unsup`, which asks every other simulator to run the design, and `t_force_complex_sel_unsup`, because IEEE 1800-2023 10.6.2 does not allow `force` on a variable bit-select.
 
 ### Drivers where Verilator departs from the standard
-The same file lists 30 more drivers. VeloSim builds and runs the designs of 29, but they expect a result of Verilator's that IEEE 1800-2023 does not give or leaves open. They get the kind `intentional-difference` too.
+The same file lists 33 more drivers. VeloSim builds and runs the designs of 31, but they expect a result of Verilator's that IEEE 1800-2023 does not give or leaves open. They get the kind `intentional-difference` too.
 - A design stops at its first failed check. The adapter therefore builds a copy (`past_stops` in the driver's folder) in which each `$stop` prints its line and goes on. The copy must finish and print exactly the lines in `OUTPUTS`.
 - A driver with a golden file must differ from it in exactly the lines in `GOLDENS`, or in exactly the signal changes in `TRACES`.
 - `t_unopt_converge_run_bad` and `t_unopt_converge_initial_run_bad` expect Verilator's iteration limit. They run to the time limit as described for `SELF_WAKING` above, and no longer count as passes.
-- `t_infinite_recursion` contains illegal code: `pre_randomize` must be a void function (18.6.2). It counts only when that is the one message with which VeloSim refuses it (`REFUSALS`).
+- `t_infinite_recursion` contains illegal code: `pre_randomize` must be a void function (18.6.2). It counts only when that is the one message with which VeloSim refuses it (`REFUSALS`). The same holds for `t_config_rules`, whose configuration names two missing modules.
 - Anything else is a failure. When a listed driver no longer fails, it counts as a pass.
 - Not listed, and still failures: `t_sequence_within` (VeloSim reads `disable iff` as Verilator does, so one count is not the standard's), `t_tri_assigndly_nba` (the last nonblocking assignment wins, 10.4.2), `t_split_var_2_trace` (its waveform differs too), `t_constraint_global_cls_arr` (VeloSim refuses the design) and `t_assert_elab_p` (the text of a message of Verilator's).
+
+### Messages during elaboration
+`$info` and `$warning` outside procedures print their file, line, scope and text on the standard error stream of `vfe-cs` (20.11). A graph that is reused without elaboration prints nothing again.
 
 ### Mixed blocking and nonblocking writes
 In the two-state coroutine and cycle backends a blocking write keeps the bits that are already scheduled for the same variable. The four-state backend still loses the scheduled bits, as do two-state variables reached through a virtual interface.
@@ -1644,7 +1647,7 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
   - `t_assert_pre`: the pass action of a negated property runs too, giving 9 passes. Verilator leaves those out.
 
 ### Assertion control and `disable iff`
-- `$assertcontrol` and its named tasks apply every control type, assertion type and directive type. Levels and scope arguments are ignored: the whole model is controlled. The pass and fail controls do not reach `s_eventually` and `until` properties.
+- `$assertcontrol` and its named tasks apply every control type, assertion type and directive type. Levels and scope arguments are ignored: the whole model is controlled. The pass and fail controls do not reach `s_eventually` and `until` properties. `s_eventually` takes one Boolean expression, with constant cycle delays in front of it, and no longer sequence.
 - As in Verilator, a vacuous success does not run the pass action, except for an `if` or `case` property without a matching branch. IEEE 1800 runs it unless `$assertvacuousoff` is called.
 - `disable iff` is read at each clock tick after the blocking writes and before the nonblocking updates of that step, as in Verilator, and again whenever the logic settles. IEEE 1800-2023 16.12 reads it after the nonblocking updates. The two differ only when the condition changes at the clock edge itself; `t_assert_cover_off` depends on Verilator's reading.
 - With several worker threads, `disable iff` is read only when the logic has settled.
@@ -1658,9 +1661,9 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - `full_case` and `parallel_case` work as comments and in a `.vlt` file, as do `timing_off` and `timing_on`. Other directives in a `.vlt` file are refused.
 
 - `t_timing_osc`: `a <= #d b` takes the value of `b` when the statement runs (9.4.5); the expected output takes it when the delay ends.
-- `t_display`, `t_display_noopt`: a backslash before a line break in a string joins the lines (5.9); the expected output keeps the break. VeloSim also still formats some items differently there: the space after `%v`, the widths in `%6b`, `%03t` and `%-8t`, a real passed to `%d`, and x or z literals in two-state mode.
+- `t_display`, `t_display_noopt`: `\r` is not an escape sequence and a backslash before a line break in a string joins the lines (5.9), and each null argument prints a space (21.2.1). The expected output differs in all three.
 - `t_gen_upscope`, `t_genfor_signed`: only the order of `initial` processes in different instances differs, which 4.7 leaves open.
-- `t_config_rules`: a configuration names module `m42alt`, which the test never declares, so VeloSim refuses it (33.4.1.5).
+- `t_config_rules`: a configuration names the modules `m42alt` and `m43alt`, which the test never declares, so VeloSim refuses it (33.4.1.5). The other rules work: one source file may be compiled into several libraries.
 - `t_infinite_recursion`: declares `pre_randomize` as a task; 18.6.2 makes it a void function.
 - `t_unopt_converge_run_bad`, `t_unopt_converge_initial_run_bad`: expect Verilator's own iteration limit to stop code that settles by itself.
 
