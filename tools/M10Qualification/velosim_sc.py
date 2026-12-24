@@ -16,6 +16,7 @@ from velosim_vpi import Refused, words
 # Accepted without effect: optimizer choices and the layout of names in waveforms.
 IGNORED = {"-fno-slice", "--trace-structs"}
 PINS = {"--pins-sc-uint", "--pins-sc-uint-bool", "--pins-sc-biguint", "--pins-uint8"}
+COVERAGE = {"--coverage-line", "--coverage-toggle", "--coverage-user"}
 
 
 def wanted(p):
@@ -56,7 +57,7 @@ class Request(velosim_vpi.Request):
     """The options of one compile() call that asks for SystemC."""
 
     def __init__(self, p):
-        self.stats = self.vpi = False
+        self.stats = self.vpi = self.coverage = False
         super().__init__({"verilator_flags2": [], "v_flags2": [], **p})
         if self.binary:
             raise Refused("--binary with --sc")
@@ -76,6 +77,9 @@ class Request(velosim_vpi.Request):
             if not value or value.startswith("-"):
                 raise Refused("missing operand of " + name)
             self.reader.extend(("--" + name.lstrip("-"), value))
+        elif word in COVERAGE:
+            self.coverage = True
+            self.reader.append(word)
         elif word == "--stats":
             self.stats = True
         elif word == "-trace":
@@ -153,7 +157,7 @@ def compile(test, p):  # pylint: disable=redefined-builtin
     includes = [out.resolve(), Path(os.environ["VELOSIM_CSHARP_RUNTIME"]).resolve(), Path(library.include)]
     defines = [*library.defines, "-DVERILATOR=1", "-DVM_PREFIX=" + prefix, f"-DVM_PREFIX_INCLUDE=<{prefix}.h>",
                "-DTEST_OBJ_DIR=" + str(test.obj_dir), f"-DVM_TRACE={int(request.trace)}", "-DVM_TRACE_FST=0",
-               "-DVM_COVERAGE=0", "-DVM_SC=1", "-D" + test.name.upper(), *request.defines]
+               f"-DVM_COVERAGE={int(request.coverage)}", "-DVM_SC=1", "-D" + test.name.upper(), *request.defines]
     if request.vpi:
         defines.append("-DVELOSIM_VPI_OBJECTS")
     compiler = ["env", "TMPDIR=" + str(out.resolve()), "clang++-19", "-std=c++20", "-O2", "-pthread",
@@ -167,7 +171,7 @@ def compile(test, p):  # pylint: disable=redefined-builtin
     if not own_main:
         # The settings that the upstream compile() derives from the options before it writes the program.
         test.sc, test.trace, test.trace_format, test.timing = True, request.trace, "vcd-sc", False
-        test.savable = test.coverage = False
+        test.savable, test.coverage = False, request.coverage
         test.pins_sc_uint_bool = "--pins-sc-uint-bool" in request.reader
         test.main_time_multiplier = p["main_time_multiplier"]
         test._make_main(False, p.get("main_top_name", "top"))  # pylint: disable=protected-access
