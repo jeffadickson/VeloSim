@@ -79,7 +79,7 @@ set(registered_probes
   portrace
   copyread
   onlychanged
-  directregs
+  directregs outlinedregs
   forceskip
   quietclock
   countedloops
