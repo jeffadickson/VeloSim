@@ -3454,6 +3454,12 @@ struct VCoro {
         VCoro* owner = nullptr;
         bool aborted = false;
 
+        // A wide variable of a task is aligned beyond what the default allocation promises, and the compiler
+        // places it by an offset in the frame. So the frame itself has to be aligned.
+        static constexpr std::align_val_t frame_alignment{64};
+        static void* operator new(size_t size) { return ::operator new(size, frame_alignment); }
+        static void operator delete(void* frame) noexcept { ::operator delete(frame, frame_alignment); }
+
         VCoro get_return_object() { return VCoro{this}; }
         std::suspend_never initial_suspend() noexcept { return {}; }
 

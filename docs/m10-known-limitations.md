@@ -1632,6 +1632,11 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
   on a virtual interface, a scoreboard, the configuration database, factory overrides and objections.
   Files that rely on macros from an earlier file need `vfe-cs --single-unit`.
 - UVM 2020 3.1 compiles and runs too, with and without the DPI code, checked with the same programs and testbench.
+- `python3 tools/M10Qualification/velosim_uvm.py` runs 16 checks: Verilator's hello test and six testbenches (agent, registers,
+  sequences, transaction-level ports, phases, data objects) on both libraries. These drivers aren't in the 2,238-driver
+  inventory. Constraints on the fields of a nested object, `dist` together with other constraints, `uvm_sequence_library`
+  and covergroups are not covered, because VeloSim does not support them well enough yet.
+- A character of a string inside a queue of an object (`h.names[0][1] = "x"`) can be read but not stored. That is refused.
 - A `chandle` cannot be the index of an associative array yet, and a parameterized class cannot be declared
   inside another parameterized class. A method cannot return a fixed array of real numbers. All three are refused.
 - Comparing a queue element that is a structure holding strings with another structure (`q[1] == s`) gives C++
