@@ -51,6 +51,7 @@ TOOL_OPERANDS = {
     "-LDFLAGS": r"-ggdb|-rdynamic", "--expand-limit": r"[0-9]{1,10}",
     "--output-split": r"[0-9]{1,10}", "--output-split-cfuncs": r"[0-9]{1,10}",
     "--reloop-limit": r"[0-9]{1,10}", "--fslice-element-limit": r"[0-9]{1,10}",
+    "--dumpi-V3AssertProp": r"[0-9]",
     "--dumpi-V3SchedAcyclic": r"[0-9]",
     "--public": r"--private",  # the second one cancels the first
 }
@@ -60,10 +61,16 @@ REPORT_OPTIONS = (["--stats"], ["--make", "json"])
 # Configuration directives that only steer Verilator's optimizer or visibility.
 VLT_DIRECTIVES = frozenset(("inline", "no_inline", "public", "clocker", "no_clocker",
                             "split_var"))
+# Directives that vfe-cs applies. It rejects any other line in the file itself.
+VLT_CASE_DIRECTIVES = frozenset(("full_case", "parallel_case"))
 
 
-def tool_only_config(path):
-    """Accept a .vlt file only when every directive in it is tool-only."""
+class VltAll(int):
+    """The false value of test.vlt_all, which stays recognizable as fails=test.vlt_all."""
+
+
+def config_contains_only(path, directives):
+    """Accept a .vlt file only when it holds no directive outside the given set."""
     try:
         text = Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeError):
@@ -71,7 +78,17 @@ def tool_only_config(path):
     lines = [line.strip() for line in re.sub(r"//[^\n]*|/\*.*?\*/", "", text, flags=re.S).splitlines()]
     lines = [line for line in lines if line]
     return (lines[:1] == ["`verilator_config"]
-            and all(line.split()[0] in VLT_DIRECTIVES for line in lines[1:]))
+            and all(line.split()[0] in directives for line in lines[1:]))
+
+
+def tool_only_config(path):
+    """Accept a .vlt file only when every directive in it is tool-only."""
+    return config_contains_only(path, VLT_DIRECTIVES)
+
+
+def case_config(path):
+    """Accept a .vlt file whose directives are tool-only or select case checks."""
+    return path.endswith(".vlt") and config_contains_only(path, VLT_DIRECTIVES | VLT_CASE_DIRECTIVES)
 
 
 def split_tool_options(groups):
@@ -278,6 +295,7 @@ def install(namespace):
             self.trace_format = "vcd-c"
             self.binary = None
             self.phase = "driver"
+            self.vlt_all = VltAll()
             try:
                 super()._read()
             except Exception as exc:
@@ -805,6 +823,8 @@ def install(namespace):
                     continue
                 elif csharp and arg.startswith("--D") and len(arg) > 3:
                     continue
+                elif csharp and not arg.startswith(("-", "+")) and case_config(arg):
+                    continue
                 elif not arg.startswith(("+incdir+", "+define+", "+libext+", "-I", "-D", "-U", "-y", *lang_ext_prefixes)) and not arg.endswith((".v", ".sv", ".vh", ".svh", ".vg")):
                     self.unsupported("compile argument " + arg)
             if flag_exe != flag_main:
@@ -1047,7 +1067,7 @@ def install(namespace):
                         idx += 1
                     elif flag.startswith("-U") and len(flag) > 2:
                         args.extend(["-U", flag[2:]])
-                    elif flag.endswith((".v", ".sv", ".vh", ".svh", ".vg")):
+                    elif flag.endswith((".v", ".sv", ".vh", ".svh", ".vg")) or case_config(flag):
                         args.append(managed(flag) if os.path.isabs(flag) else flag)
                     elif flag.endswith(dpi_exts):
                         continue
@@ -1248,8 +1268,11 @@ def install(namespace):
             # Drivers write fails=test.vlt_all, which is false in this scenario
             # even though the golden records a fatal stop. Take the expectation
             # from the golden: the exact log and exit status 1 are both required.
+            # Without a golden, the driver's own fails=test.vlt_all still asks for
+            # exit status 1.
+            unrecorded_stop = isinstance(fails, VltAll) and not p.get("expect_filename")
             expected_stop = ("VELOSIM_CSHARP_CLI" in os.environ and not fails
-                             and golden_aborts(p.get("expect_filename")))
+                             and (unrecorded_stop or golden_aborts(p.get("expect_filename"))))
             bug = VERILATOR_BUG_GOLDENS.get(self.name) if expected_stop else None
             if bug:
                 expected_stop = False
@@ -1261,7 +1284,7 @@ def install(namespace):
                       expect_filename=p.get("expect_filename"), fails=fails,
                       aslr_off=p.get("aslr_off", False), tee=p.get("tee", True))
             if expected_stop:
-                self.events[-1]["expected_stop"] = "golden"
+                self.events[-1]["expected_stop"] = "driver" if unrecorded_stop else "golden"
             if bug:
                 self.events[-1]["verilator_bug_golden"] = bug
 
