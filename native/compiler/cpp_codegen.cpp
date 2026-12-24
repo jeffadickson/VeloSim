@@ -13517,6 +13517,13 @@ protected:
                             sva_refresh_ += "    " + name + " = " + name + "_next; " + name + "_next = static_cast<uint64_t>(" + value + ");\n";
                             return name;
                         }
+                        if (sva_in_disable_ && !opts_.early_disable && (a.w <= 64 || !opts_.four_state)) {
+                            // The condition is read after the updates of the clock tick, but $sampled is the value before them.
+                            const std::string value = gen(args[0], a.w, a.s), name = "_svasample" + std::to_string(next_name_++);
+                            sva_decl_ += "  " + (a.w <= 64 ? std::string("uint64_t") : ty(a.w)) + " " + name + "{};\n";
+                            sva_keep_ += "    " + name + " = " + value + ";\n";
+                            return name;
+                        }
                         return gen(args[0], a.w, a.s);
                     }
                     if (fnm == "$shortrealtobits" && !args.empty())
@@ -20943,6 +20950,8 @@ protected:
     // The values sampled for it are those of the start of this one, so they are kept until then.
     std::string sva_refresh_;
     bool sva_holds_samples_ = false; // $sampled reads a kept value.
+    bool sva_in_disable_ = false;    // The expression is a disable condition.
+    std::string sva_keep_;           // Keeps $sampled values before anything runs in a time step.
 
     static bool stmt_has_concurrent_sva(Node* s) {
         if (!s) return false;
@@ -21308,35 +21317,39 @@ protected:
         return true;
     }
 
+    static bool temporal_op(int64_t op) {
+        switch (op) {
+            case V::VpiAlwaysOp:
+            case V::VpiSAlwaysOp:
+            case V::VpiEventuallyOp:
+            case V::VpiSEventuallyOp:
+            case V::VpiUntilOp:
+            case V::VpiSUntilOp:
+            case V::VpiUntilWithOp:
+            case V::VpiSUntilWithOp:
+            case V::VpiNexttimeOp:
+            case V::VpiSNexttimeOp:
+            case V::VpiOverlapImplyOp:
+            case V::VpiNonOverlapImplyOp:
+            case V::VpiCycleDelayOp:
+            case V::VpiOverlapFollowedByOp:
+            case V::VpiNonOverlapFollowedByOp:
+                return true;
+            default:
+                return false;
+        }
+    }
     static bool has_temporal_op(Node* n) {
         if (!n) return false;
         if (n->object_type() == OT::ClockedProperty) return true;
         if (n->object_type() == OT::Operation) {
-            switch (n->get_field_int("VpiOpType")) {
-                case V::VpiAlwaysOp:
-                case V::VpiSAlwaysOp:
-                case V::VpiEventuallyOp:
-                case V::VpiSEventuallyOp:
-                case V::VpiUntilOp:
-                case V::VpiSUntilOp:
-                case V::VpiUntilWithOp:
-                case V::VpiSUntilWithOp:
-                case V::VpiNexttimeOp:
-                case V::VpiSNexttimeOp:
-                case V::VpiOverlapImplyOp:
-                case V::VpiNonOverlapImplyOp:
-                case V::VpiCycleDelayOp:
-                case V::VpiOverlapFollowedByOp:
-                case V::VpiNonOverlapFollowedByOp:
-                    return true;
-                default:
-                    break;
-            }
+            if (temporal_op(n->get_field_int("VpiOpType"))) return true;
             for (Node* ch : lst(n, "Operands"))
                 if (has_temporal_op(ch)) return true;
         }
         return false;
     }
+#include "cpp_codegen_properties.inc"
 
     bool gen_until(Node* a, Node* pe, const SvaClkTerm& clock, const std::string& dis, int idx) {
         if (!pe || pe->object_type() != OT::Operation) return false;
@@ -21659,13 +21672,18 @@ protected:
                 clk_terms[0].kind = 3;
                 clk_terms.pop_back();
             }
-            if (clk_terms.empty()) { err("unsupported SVA clocking event"); continue; }
+            if (clk_terms.empty()) {
+                if (ev) err("unsupported SVA clocking event");
+                else unsupported(item.node, "SVA_NO_CLOCK: a concurrent assertion needs a clocking event");
+                continue;
+            }
             const bool all_ev_clk = std::all_of(clk_terms.begin(), clk_terms.end(),
                                                 [](const SvaClkTerm& t) { return t.kind == 5; });
             const bool holds_samples = !use_coro_ && clk_terms.size() == 1 && clk_terms[0].written && prop_local_vars.empty();
             std::string dis = "nullptr";
             if (!dc_nodes.empty()) {
                 sva_holds_samples_ = holds_samples;
+                sva_in_disable_ = true;
                 std::string dc_all;
                 for (Node* dn : dc_nodes) {
                     SW sw = self(dn);
@@ -21673,7 +21691,7 @@ protected:
                     dc_all = dc_all.empty() ? part : (dc_all + " || " + part);
                 }
                 dis = "[this]() -> bool { return " + dc_all + "; }";
-                sva_holds_samples_ = false;
+                sva_holds_samples_ = sva_in_disable_ = false;
             }
             auto bool_raw = [&](Node* cond_expr) -> std::string {
                 SW sw = self(cond_expr);
@@ -21681,6 +21699,7 @@ protected:
             };
             struct SvaAbortItem { bool accept = false; bool sync = false; std::string cond; };
             std::vector<SvaAbortItem> abort_list;
+            Node* const whole = pe;
             std::string acc_raw, rej_raw;
             bool sync_abort = false;
             while (pe && pe->object_type() == OT::Operation) {
@@ -21780,6 +21799,32 @@ protected:
                 }
                 branches.push_back({cg, bp, -1});
             };
+            // What this assertion adds, to take it back when only a formula can hold the property.
+            std::string* const parts[] = {&sva_decl_, &sva_init_, &sva_tick_, &sva_tick_ev_, &sva_actions_,
+                                          &sva_observe_, &sva_disable_, &sva_final_, &sva_refresh_};
+            std::array<size_t, std::size(parts)> written{};
+            for (size_t i = 0; i < written.size(); ++i) written[i] = parts[i]->size();
+            const size_t errors = res_.errors.size(), repeats = repeated_errors_;
+            const int first_idx = idx;
+            const auto take_back = [&] {
+                for (size_t i = errors; i < res_.errors.size(); ++i) errset_.erase(res_.errors[i]);
+                res_.errors.resize(errors);
+                repeated_errors_ = repeats;
+                for (size_t i = 0; i < written.size(); ++i) parts[i]->resize(written[i]);
+            };
+            const auto as_formula = [&] {
+                if (clk_terms.size() != 1 || !abort_list.empty() || !prop_local_vars.empty() || !item.proc_guard.empty()) return false;
+                take_back();
+                SvaCtx cx;
+                cx.idx = first_idx;
+                sva_ctx_ = &cx;
+                const bool ok = gen_formula(a, whole, clk_terms[0], dis, first_idx) && res_.errors.size() == errors && repeated_errors_ == repeats;
+                sva_ctx_ = &base_cx;
+                if (!ok) take_back();
+                return ok;
+            };
+            // Separate checks of the parts below would report one attempt more than once.
+            if (splits_attempts(whole) && as_formula()) { ++idx; continue; }
             collect_branches(pe, item.proc_guard);
 
             const int kind = a->object_type() == OT::Cover ? 2 : ((a->object_type() == OT::Assume || has_attr(a, "vfe.assume.1")) ? 1 : 0);
@@ -22055,6 +22100,16 @@ protected:
                 }
                 tick_dst += "      }\n    }\n";
                 ++idx;
+            }
+            if (res_.errors.size() + repeated_errors_ != errors + repeats && has_property_op(whole)) {
+                const std::vector<std::string> refused(res_.errors.begin() + static_cast<std::ptrdiff_t>(errors), res_.errors.end());
+                const size_t refused_again = repeated_errors_;
+                if (as_formula()) {
+                    idx = first_idx + 1;
+                } else {
+                    for (const auto& error : refused) err(error);
+                    repeated_errors_ = refused_again;
+                }
             }
         }
         sva_ctx_ = nullptr;
@@ -27950,7 +28005,7 @@ protected:
             o += "      bool _nba_step = false;\n";
             o += "      if (_coro_nba_pending) {\n";
             o += "        _coro_nba_pending = false;\n" + cov_committed("        ", false);
-            if (!sva_disable_.empty()) o += "        _sva_disable();\n";
+            if (opts_.early_disable && !sva_disable_.empty()) o += "        _sva_disable();\n";
             o += "        commit0();\n";
             o += "        snap0();\n";
             o += "        eval_comb0();\n";
@@ -28394,6 +28449,15 @@ template <unsigned Bits> struct Wide {
   static Wide from_sext(uint64_t v, unsigned sw) { const int64_t s = sext64(v, sw); Wide r; r.w[0] = static_cast<uint64_t>(s); if (s < 0) for (unsigned i = 1; i < Words; ++i) r.w[i] = ~0ULL; r.norm(); return r; }
   template <class... A> static Wide fromw(A... a) { Wide r; const uint64_t t[] = {static_cast<uint64_t>(a)...}; for (unsigned i = 0; i < sizeof...(A) && i < Words; ++i) r.w[i] = t[i]; r.norm(); return r; }
   uint64_t low64() const { return w[0]; }
+  // C++ programs around the model read and write such a port in words of 32 bits, as in Verilator.
+  struct Word {
+    Wide& of; std::size_t i;
+    operator uint32_t() const { return static_cast<const Wide&>(of)[i]; }
+    Word& operator=(uint32_t v) { const unsigned at = (i & 1u) * 32u; uint64_t& x = of.w[i >> 1]; x = (x & ~(0xFFFFFFFFULL << at)) | (static_cast<uint64_t>(v) << at); of.norm(); return *this; }
+    Word& operator=(const Word& v) { return *this = static_cast<uint32_t>(v); }
+  };
+  Word operator[](std::size_t i) { return {*this, i}; }
+  uint32_t operator[](std::size_t i) const { return static_cast<uint32_t>(w[i >> 1] >> ((i & 1u) * 32u)); }
   // The full unsigned RHS determines whether a shift exceeds the width.
   // Saturate high words instead of wrapping them to small host counts.
   uint64_t shift_amount() const {
@@ -29494,6 +29558,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             o += "  }\n";
         }
         if (!sva_tick_.empty()) o += "  void _sva_tick() {\n" + sva_tick_ + sva_refresh_ + "  }\n";
+        if (!sva_keep_.empty()) o += "  void _sva_keep() {\n" + sva_keep_ + "  }\n";
         if (!sva_tick_ev_.empty()) o += "  void _sva_tick_ev() {\n" + sva_tick_ev_ + "  }\n";
         if (!sva_disable_.empty())
             o += "  bool _sva_ticked = false;\n  void _sva_disable() {\n    if (!_sva_ticked) return;\n    _sva_ticked = false;\n" + sva_disable_ + "  }\n";
@@ -29945,7 +30010,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 if (cov_active_) o += "        _vcov_quiet = false;\n";
                 o += "      }\n";
                 const std::string cmt = (use_coro_ && coro_has_nba_ && k == 0) ? "if (!_coro_nba_pending) commit0();"
-                    : (k == 0 && !sva_disable_.empty() ? "_sva_disable(); " : "") + ("commit" + K + "();");
+                    : (k == 0 && opts_.early_disable && !sva_disable_.empty() ? "_sva_disable(); " : "") + ("commit" + K + "();");
                 o += "      if (!_did_snap) break;\n      " + cmt + "\n" + cov_committed("      ", use_coro_) + "      eval_comb" + K + "();\n    }\n";
             }
             o += "  }\n";
@@ -29978,7 +30043,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         const std::string vsync = std::string(any_oop_ ? "_Owner _owner(this); " : "") +
             (inputs.empty() ? "" : "_input_sync(); ") + (opts_.root_access ? "_host_sync(); " : "") + (vpi() ? "_vpi_sync(); " : "") +
             (oscillators_.empty() && inertial_.empty() ? "" : "_osc_tick(); if (_finished) return; ") +
-            (sva_tick_.empty() ? "" : "_sva_tick(); ");
+            (sva_keep_.empty() ? "" : "_sva_keep(); ") + (sva_tick_.empty() ? "" : "_sva_tick(); ");
         if (!mt) {
             const std::string drained = drains_finish() ? "\n      _drained = true;" : "";
             const std::string finishing = drains_finish() ? "    if (_finishing) _finished = true;\n" : "";

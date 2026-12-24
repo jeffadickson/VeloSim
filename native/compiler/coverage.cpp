@@ -184,6 +184,7 @@ public:
     bool read(const std::string& path, std::string& error);
 
     bool on(const std::string& file, uint32_t line, uint32_t column) const {
+        if (file.starts_with("<covergroup ")) return false;  // What the front end wrote for a covergroup is not the user's code.
         for (const auto& r : off_)
             if (wild_match(file, r.file) && line >= r.first && line <= r.last) return false;
         const auto it = regions_.find(file);

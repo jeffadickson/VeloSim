@@ -173,7 +173,7 @@ file(WRITE "${root}/list_activation.sv" "${plain}\nmodule t; C c; int changed; i
   if (!changed) $stop;
   $display(\"activation checked\"); $finish; end endmodule\n")
 simulate(list_activation 0 "^activation checked\n$")
-reject(selection_missing "${plain}" "if(c.randomize(x,missing)) $stop;" "RAND_ACTIVATION")
+reject(selection_missing "${plain}" "if(c.randomize(x,missing)) $stop;" "RAND_ARGUMENT")
 reject(selection_static "class C; static int x; endclass" "if(c.randomize(x)) $stop;" "RAND_ACTIVATION")
 file(WRITE "${root}/selection_constraint.sv" "class C; rand int x; constraint fixed_x {x==4;} endclass
 module t; C c; initial begin

@@ -58,6 +58,7 @@ INTERNALS = {
     "t_case_inside_call_count": (LIFTED, (figure("LiftExpr, lifted calls"),)),
     "t_display_merge": ("counts the $display nodes in Verilator's syntax tree after each pass",
                         (figure("Node count, DISPLAY"),)),
+    "t_embed1": ("builds the inner one of its two models with Verilator's own makefile (velosim_builds.py)", ()),
     "t_event_control_expr": ("looks for temporary variables in the C++ files that Verilator writes",
                              (absent(r"/Vt_event_control_expr\*\.cpp"),)),
     "t_flag_build_jobs_and_j": ("looks for the number of parallel jobs that Verilator uses to compile its C++ files",
@@ -74,6 +75,8 @@ INTERNALS = {
                   (r"File_grep_not: \S+\.cpp: Regexp found: '(index_|\[\^a-zA-Z\]sum\[\^a-zA-Z\])'",)),
     "t_gate_chained": ("counts the signals that Verilator's gate pass inlines",
                        (figure("Gate signals inlined"),)),
+    "t_hier_block_cmake": ("builds the design with Verilator's own CMake package, which it also inspects (velosim_builds.py)",
+                           (absent(r"/Vsub[012]/sub[012]\.sv"), absent(r"/Vt_hier_block__stats\.txt"))),
     "t_hier_block_int": (HIERARCHY, (absent(r"/Vsub/sub\.sv"), figure("Hierarchical blocks"))),
     "t_hier_block_signed_logic": (HIERARCHY, (absent(r"/Vsub/sub\.sv"), figure("Hierarchical blocks"))),
     "t_hier_block_struct": (HIERARCHY, (absent(r"/VTest/Test\.sv"),)),
@@ -94,6 +97,8 @@ INTERNALS = {
                           (absent(r"___024root\*\.cpp"), absent(r"___024root__0__Slow\.cpp"))),
     "t_opt_const_cond_redundant": ("counts the conditions that Verilator's constant pass removes",
                                    (figure("ond redundant expressions"),)),
+    "t_opt_dead": ("looks for the C++ header that Verilator writes for a public class",
+                   (absent(r"/Vt_opt_dead_Pkg_public_kpt\.h"),)),
     "t_opt_ifjumpgo": ("counts the jump nodes in Verilator's syntax tree",
                        (figure("Node count, JUMPGO"),)),
     "t_opt_redor": ("checks that a signal is missing from the C++ files of Verilator's root class",
@@ -129,6 +134,13 @@ INTERNALS = {
     "t_unroll_nested_unroll": ("counts the loops that Verilator's unroll pass unrolls",
                                (figure("Loop unrolling, Unrolled"),)),
 }
+
+# driver: (C++ source, the name that its check has to find in VeloSim, the one that Verilator has made up).
+# vpiDefName is the name of the module (IEEE 1800-2023 37.10). Verilator shortens a long one with a hash.
+APPLICATION_NAMES = {
+    "t_vpi_escape": ("t/t_vpi_escape.cpp", "sub_with_very__very__very__very__very__very__very__very__very__very__very__very__very__very__very__very__very__very__very__very__very__very__very__very__very__very_long_name", "sub_with_very___05Fvery_____VhshsmH6BYHIAHq4mnPF8T3lXnhhONMT1I4ouBvkJk58"),
+}
+INTERNALS["t_vpi_escape"] = ("compares a long module name with the hash that Verilator makes of it", ())
 
 # These drivers never run their design. The first prints no finish message, and the program that the driver writes for
 # the other two leaves their array pins unconnected, which SystemC refuses (the packed probe "systemc" runs such pins).
