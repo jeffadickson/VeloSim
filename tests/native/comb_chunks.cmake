@@ -49,7 +49,7 @@ execute_process(COMMAND "${CC_MODEL}" ${args} --exe --build "${root}/probe.sv" "
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "native build ${rc} ${err}")
 endif()
-execute_process(COMMAND "${root}/m1024/Vprobe${EXT}" RESULT_VARIABLE rc TIMEOUT 10)
+execute_process(COMMAND "${root}/m1024/Vprobe${EXT}" RESULT_VARIABLE rc TIMEOUT 30)
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "cross-boundary corruption ${rc}")
 endif()

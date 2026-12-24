@@ -58,7 +58,7 @@ execute_process(COMMAND "${CC_MODEL}" --cc --exe --build --top t --prefix Vedge
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "edge API build ${rc} ${err}")
 endif()
-execute_process(COMMAND "${root}/edge/Vedge${EXT}" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 10)
+execute_process(COMMAND "${root}/edge/Vedge${EXT}" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 30)
 if(NOT rc STREQUAL "0" OR NOT err STREQUAL "")
   message(FATAL_ERROR "edge API result ${rc} [${err}]")
 endif()

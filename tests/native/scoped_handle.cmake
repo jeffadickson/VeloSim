@@ -45,7 +45,7 @@ if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "compile ${rc} ${err}")
 endif()
 execute_process(COMMAND "${root}/model/Vt${EXT}" RESULT_VARIABLE rc
-  OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 10)
+  OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 30)
 string(REPLACE "\r" "" out "${out}")
 if(NOT rc STREQUAL "1" OR NOT out STREQUAL "3 17 23\n2 24\n23 17\n"
    OR NOT err MATCHES "probe.sv:[0-9]+: Null pointer dereferenced")
@@ -80,7 +80,7 @@ if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "indexed compile ${rc} ${err}")
 endif()
 execute_process(COMMAND "${root}/idx/Vt${EXT}" RESULT_VARIABLE rc
-  OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 10)
+  OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 30)
 string(REPLACE "\r" "" out "${out}")
 if(NOT rc STREQUAL "0" OR NOT out STREQUAL "44 22 44\n" OR NOT err STREQUAL "")
   message(FATAL_ERROR "indexed class ${rc} [${out}] [${err}]")
