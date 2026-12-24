@@ -3824,6 +3824,11 @@ struct VResumeBatch {
 
 private:
     bool resume_all(std::vector<VCoroHandle>& queue) {
+        if (queue.size() == 1) {
+            VCoroHandle only = std::move(queue.front());
+            queue.clear();
+            return only.resume();
+        }
         auto batch = std::move(storage);
         batch.swap(queue);
         bool any = false;
@@ -3939,13 +3944,16 @@ struct VTimed {
     bool dead() const { return !call && process.dead(); }
     bool run() {
         if (!call) return process.resume();
+        run_call(call, self, touches);
+        return true;
+    }
+    static void run_call(Call call, void* self, uint8_t touches) {
         const uint8_t outer = g_touches.running;
         g_touches.add(outer);
         g_touches.running = touches;
         call(self);
         g_touches.add(touches);
         g_touches.running = outer;
-        return true;
     }
 };
 
@@ -3967,6 +3975,29 @@ struct VTimedQueue {
         if (!first.empty()) insert(rest.begin(), first_at, std::move(first));
         first_at = deadline;
         first = std::move(h);
+    }
+
+    // The same for a function, which a lone clock can store without building an entry.
+    void add_call(uint64_t deadline, VTimed::Call fn, void* self, uint8_t touches) {
+        if (!empty()) return add(deadline, VTimed{fn, self, touches});
+        first_at = deadline;
+        first.call = fn;
+        first.self = self;
+        first.touches = touches;
+    }
+
+    // Runs everything due by `now`, including what is added meanwhile.
+    bool run_due(uint64_t now) {
+        bool any = false;
+        while (!empty() && next_at() <= now) {
+            if (first.call) {
+                VTimed::run_call(std::exchange(first.call, nullptr), first.self, first.touches);
+                any = true;
+            } else {
+                any |= pop().run();
+            }
+        }
+        return any;
     }
 
     VTimed pop() {
@@ -4086,7 +4117,7 @@ struct VDelaySched {
     // Calls fn(self) after `ticks` (more than 0), in turn with the processes that wake at that time.
     // To repeat, fn calls this again. The caller keeps `self` alive until then or until clear().
     void call_after(uint64_t now, uint64_t ticks, VTimed::Call fn, void* self, uint8_t touches = TOUCH_ANY) {
-        if (!clearing) timed.add(now + ticks, VTimed{fn, self, touches});
+        if (!clearing) timed.add_call(now + ticks, fn, self, touches);
     }
 
     void defer_handle(VCoroHandle&& h) {
@@ -4134,11 +4165,7 @@ struct VDelaySched {
             timed_events.erase(it);
             if (fn) { g_touches.add(TOUCH_ANY); fn(); any = true; }
         }
-        while (!timed.empty() && timed.next_at() <= now) {
-            VTimed next = timed.pop();
-            any |= next.run();
-        }
-        return any;
+        return timed.run_due(now) || any;
     }
 
     bool has_active() const {
