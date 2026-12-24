@@ -58,6 +58,8 @@ INTERNALS = {
     "t_case_inside_call_count": (LIFTED, (figure("LiftExpr, lifted calls"),)),
     "t_display_merge": ("counts the $display nodes in Verilator's syntax tree after each pass",
                         (figure("Node count, DISPLAY"),)),
+    "t_event_control_expr": ("looks for temporary variables in the C++ files that Verilator writes",
+                             (absent(r"/Vt_event_control_expr\*\.cpp"),)),
     "t_flag_build_jobs_and_j": ("looks for the number of parallel jobs that Verilator uses to compile its C++ files",
                                 (figure("Build jobs"),)),
     "t_flag_csplit_pch": ("looks for Verilator's precompiled header, split C++ files and makefile",
