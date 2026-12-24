@@ -1547,7 +1547,18 @@ The adapter drops options that only tune, report on or debug Verilator, instead 
 ### Mixed blocking and nonblocking writes
 In the two-state coroutine and cycle backends a blocking write keeps the bits that are already scheduled for the same variable. Two cases remain: `string` variables take a nonblocking assignment immediately, and the four-state backend still loses the scheduled bits, as do two-state variables reached through a virtual interface.
 
+### VPI programs (C# path)
+A model built with `--vpi` describes its visible scopes, variables and parameters to `native/compiler/velosim_vpi_objects.hpp`, which implements the VPI routines. The adapter (`velosim_vpi.py`) compiles the driver's own C++ against it, with the driver's `main()` when it has one.
+- The adapter asks for Verilator's product name and turns on `--unrounded-time-literals`. With the product name set, VeloSim also copies four Verilator behaviours: `vpi_get_value_array` and `vpi_put_value_array` count a descending range from its mirror image, some error messages name Verilator's internals (`vl_check_format`, `__VforceVal`), and a time unit of 10 s or 100 s reads back as 100 ms or 10 ms. Any other product name keeps the IEEE 1800-2023 behaviour.
+- As in Verilator, only declarations made public can be found: by comment, by control file, or by `--public-flat-rw`, `--public-depth` or `--public-params`.
+- `t_vpi_escape` fails on one check. It expects `vpiDefName` to be the shortened, hashed name that Verilator gives a long module name. VeloSim returns the name in the source.
+- The four-state backend has no VPI objects. X and Z written through VPI become 0.
+- Not visible: class objects, dynamic arrays, queues, associative arrays, events and interface handles.
+- A whole unpacked struct has no value-change callback. A whole array has one, which reports the first element that changed.
+- Forcing an element of an unpacked array through VPI is refused.
+
 ### IEEE 1800 vs. Verilator divergences preserved intentionally
+- Time literals: IEEE 1800-2023 5.8 rounds `1.2345678us` to the time precision, and VeloSim does so by default. Verilator keeps every digit. `vfe-cs --unrounded-time-literals` does the same. The eight `t_time_vpi_*` drivers pass only with that option.
 - `t_string_byte`: a string literal shorter than the unpacked `byte` array it initializes is left-justified and zero-filled on the right (5.9); Verilator right-justifies it.
 - `t_array_mda`: an out-of-range row of a two-state array reads 0 (7.4.5); Verilator reads row 0.
 - `t_emit_constw`: the in-range bits of a partly out-of-range `data[i +: 8]` are kept (11.5.1); Verilator returns different ones.
