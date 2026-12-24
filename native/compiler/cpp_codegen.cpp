@@ -448,14 +448,11 @@ public:
         : db_(db), opts_(opts), general_timing_(general_timing) {}
     EmitResult run();
     bool general_timing() const { return general_timing_; }
-    // Folded wires that the finished model still refers to, which must then keep their storage.
-    std::unordered_set<std::string> folded_in(const EmitResult& result) const {
-        std::unordered_set<std::string> names;
-        find_folded(result.header_source, names);
-        find_folded(result.initial_source, names);
-        find_folded(result.systemc_source, names);
-        for (const auto& source : result.class_sources) find_folded(source.source, names);
-        return names;
+    // Wires without storage that the finished model still refers to, which must then keep it.
+    std::unordered_set<std::string> misplaced_wires(const EmitResult& result) const {
+        std::vector<std::string_view> texts{result.header_source, result.initial_source, result.systemc_source};
+        for (const auto& source : result.class_sources) texts.push_back(source.source);
+        return misplaced_wires(texts);
     }
     void keep_wires(const std::unordered_set<std::string>& names) { fold_keep_ = &names; }
     // True when every error came from the compile-time calendar, so the
@@ -29179,6 +29176,12 @@ protected:
         constexpr size_t target = 64 * 1024;
         std::vector<std::string> code(cells_.size());
         for (size_t j = 0; j < bodies.size(); ++j) code[static_cast<size_t>(cell_of_.at(firsts[j]))] += bodies[j];
+        std::vector<Block> blocks(code.size());
+        for (int i : parts_[0].comb) blocks[static_cast<size_t>(cell_of_.at(i))].items.push_back(i);
+        for (size_t c = 0; c < code.size(); ++c) blocks[c].code = code[c];
+        const std::vector<Block> cells = blocks; // Without local wires
+        keep_wires_local(blocks);
+        for (size_t c = 0; c < code.size(); ++c) code[c] = std::move(blocks[c].code);
         cell_bit_.clear();
         std::vector<uint64_t> used; // Bits of each word
         size_t bytes = 0;
@@ -29249,15 +29252,25 @@ protected:
         };
         if (two_versions_) {
             // The plain version: neighbors with the same causes share a test.
-            std::vector<std::string> blocks(1);
+            std::vector<Block> plain;
+            std::vector<uint64_t> masks;
             std::map<uint64_t, uint64_t> costs; // Instructions behind each set of causes
             for (size_t c = 0; c < code.size();) {
                 const uint64_t mask = cause_mask(c);
-                std::string text;
-                for (; c < code.size() && cause_mask(c) == mask; ++c) text += code[c];
-                costs[mask] += instructions(text);
+                Block block;
+                for (; c < code.size() && cause_mask(c) == mask; ++c) {
+                    block.items.insert(block.items.end(), cells[c].items.begin(), cells[c].items.end());
+                    block.code += cells[c].code;
+                }
+                costs[mask] += instructions(block.code);
+                plain.push_back(std::move(block));
+                masks.push_back(mask);
+            }
+            keep_wires_local(plain);
+            std::vector<std::string> blocks(1);
+            for (size_t n = 0; n < plain.size(); ++n) {
                 if (blocks.back().size() > target) blocks.emplace_back();
-                blocks.back() += "    if (_moved " + (mask ? "& " + lit(mask) : std::string("== ~0ULL")) + ") {\n" + text + "    }\n";
+                blocks.back() += "    if (_moved " + (masks[n] ? "& " + lit(masks[n]) : std::string("== ~0ULL")) + ") {\n" + plain[n].code + "    }\n";
             }
             std::string calls;
             for (size_t n = 0; n < blocks.size(); ++n) {
@@ -29274,12 +29287,14 @@ protected:
             for (const auto& row : rows) o += "\n      {" + row + "},";
             o += "\n    };\n    uint64_t _cost = 0;\n    for (uint64_t _bits = _run[_word]; _bits; _bits &= _bits - 1) _cost += _costs[_word][std::countr_zero(_bits)];\n    return _cost;\n  }\n";
             // Between two steps nothing is marked or due, so the version can change there.
+            // The plain version may leave wires that it keeps in local variables out of date in the model.
+            o += "  void _use_checks(const bool _on) {\n" + std::string(outdated_wires() ? "    if (_on && !_checks) _run.fill(~0ULL);\n" : "") + "    _checks = _on;\n  }\n";
             o += "  void _choose_version() {\n"
                  "    if (_steps < _next_sample || _due || _woken) return;\n"
-                 "    if (_steps == _next_sample) {\n      _checks = true;\n      _cost_checked = _cost_plain = 0;\n      return;\n    }\n"
+                 "    if (_steps == _next_sample) {\n      _use_checks(true);\n      _cost_checked = _cost_plain = 0;\n      return;\n    }\n"
                  "    if (_steps < _next_sample + 32) return;\n"
-                 "#ifdef VELOSIM_CHECK_SETTLE\n    _checks = (_next_sample >> 6) & 1;\n    _next_sample += 64;\n#else\n"
-                 "    _checks = _cost_checked < _cost_plain;\n    _next_sample = _steps + (_next_sample < 1024 ? 512 : 8192);\n#endif\n  }\n";
+                 "#ifdef VELOSIM_CHECK_SETTLE\n    _use_checks((_next_sample >> 6) & 1);\n    _next_sample += 64;\n#else\n"
+                 "    _use_checks(_cost_checked < _cost_plain);\n    _next_sample = _steps + (_next_sample < 1024 ? 512 : 8192);\n#endif\n  }\n";
         }
         o += "  void _settle_after(const uint64_t _moved) {\n    _changed = 0;\n    _woken = false;\n"
              "    _seen_any = vsim_rt::g_touches.any;\n    _seen_clock = vsim_rt::g_touches.clock;\n";
@@ -29311,12 +29326,13 @@ protected:
         for (int i : parts_[0].comb) made.insert(items_[static_cast<size_t>(i)]->rw.writes.begin(), items_[static_cast<size_t>(i)]->rw.writes.end());
         std::string save, compare;
         for (const auto& s : sigs_)
-            if (made.count(s->id)) {
+            if (made.count(s->id) && !local_wires_.contains(s->id)) {
                 const std::string id = std::to_string(s->id);
                 save += "      const auto _was" + id + " = " + s->cpp + ";\n";
                 compare += "      if (!(_was" + id + " == " + s->cpp + ")) { std::fputs(\"VELOSIM_CHECK_SETTLE " + cstr(s->cpp) + "\\n\", stderr); std::abort(); }\n";
             }
         o += save + "      eval_comb0();\n" + compare + "    }\n#endif\n  }\n";
+        count_outdated_wires(o);
         return o;
     }
 
@@ -31223,8 +31239,10 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         for (auto& pi : parts_)
             for (Sig* s : pi.nba_sigs)
                 if (!s->top_port) in_struct.insert(s);
+        // Which wires the settled logic can keep in local variables is known at the end, so their storage is added there.
+        const bool wires_later = may_drop_wires();
         for (Sig* s : members_in_order()) {
-            if (s->local || s->copy_of || in_struct.count(s) || s->top_port || folds_.contains(s->id)) continue;
+            if (s->local || s->copy_of || in_struct.count(s) || s->top_port || (wires_later && plain_wire(*s))) continue;
             if (s->mixed_record) o += "  " + sig_cpp_type(s) + " " + s->cpp + "{};\n";
             else if (s->vkind == 6) o += "  " + vif_struct_name(s->vif_def) + " " + s->cpp + ";\n";
             else if (s->vkind == 5) o += "  vsim_rt::VEvent " + s->cpp + ";\n";
@@ -31233,6 +31251,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             else if (s->vkind == 7) o += "  void* " + s->cpp + " = nullptr;\n";
             else o += "  " + stype(s->w) + " " + s->cpp + (s->w > 64 ? "{};\n" : " = 0;\n");
         }
+        const size_t wires_at = o.size();
         for (auto& s : sigs_) {
             if (!s->forced) continue;
             if (s->w > 64 && s->vkind == 0) o += "  " + ty(s->w) + " fz" + std::to_string(s->id) + "{}, fv" + std::to_string(s->id) + "{};\n";
@@ -32122,6 +32141,12 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             o += gen_dpi_export_wrappers(cls);
         }
         // Wide constants/temporaries can appear without any wide signal; emit the runtime on demand.
+        if (wires_later) {
+            std::string wires;
+            for (const Sig* s : members_in_order())
+                if (plain_wire(*s) && has_storage(s)) wires += "  " + wire_declaration(*s);
+            o.insert(wires_at, wires);
+        }
         if (!any_wide_ && o.find("vsim_rt::Wide<") != std::string::npos) {
             std::string rt;
             emit_wide_runtime(rt);
@@ -32837,13 +32862,13 @@ EmitResult emit_cpp26_model(const UhdmDatabase& db, const EmitOptions& opts) {
     // limits when the coroutine scheduler cannot run the design either.
     const auto generate = [&](Gen& g) {
         EmitResult result = g.run();
-        std::unordered_set<std::string> keep = g.folded_in(result);
+        std::unordered_set<std::string> keep = g.misplaced_wires(result);
         if (keep.empty()) return result;
-        // Something outside the combinational logic refers to a folded wire. Keep those wires.
+        // Something outside the combinational logic refers to a wire without storage. Keep those wires.
         Gen again(db, opts, g.general_timing());
         again.keep_wires(keep);
         result = again.run();
-        if (again.folded_in(result).empty()) return result;
+        if (again.misplaced_wires(result).empty()) return result;
         EmitOptions plain = opts;
         plain.fold_wires = false;
         Gen last(db, plain, g.general_timing());
