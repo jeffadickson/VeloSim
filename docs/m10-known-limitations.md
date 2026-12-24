@@ -1518,15 +1518,19 @@ Wave 227 resolved the 3 coroutine class `native-failure`s (`t_scheduling_7`, `t_
 - Reporting/coverage/debug: the `--coverage*`, `--debug*` and `--dump*` options not listed under "Ignored tool-only options" below.
 - Alternate backends/hosts: `--sc` / `-sc`, `--structs-packed`, `--public`, `--protect-lib`, `.vlt` config files with any directive not listed below, custom C++/PLI/SystemC hosts, and `compile-golden` expectations other than the two kinds described below.
 - Fatal/semantic warning overrides: `-Werror-*`, `--Werror-*`, `-Wno-fatal`, `--Wno-fatal`, `-Wno-CONSTRAINTIGN`, `--Wno-CONSTRAINTIGN`.
-- Verilator-internal extensions: `$c(...)` inline C++ escapes and defining the `VERILATOR` preprocessor macro, except for drivers that compile their own DPI C sources. Those sources are already built with `-DVERILATOR`, so the SystemVerilog side must agree with them.
+- Verilator-internal extensions: `$c(...)` text that uses Verilator's own C++ model (see "Inline C++" below) and defining the `VERILATOR` preprocessor macro, except for drivers that compile their own DPI C sources. Those sources are already built with `-DVERILATOR`, so the SystemVerilog side must agree with them.
 
 ### DPI-C arguments (C# path)
 Every IEEE 1800-2023 Annex H argument type is passed: C numbers, `chandle`, `string`, packed vectors of any width, fixed arrays with any number of dimensions, and open arrays. `--dpi-hdr` writes the matching C prototypes.
 - An exported task returns `void`, as Verilator's does. IEEE gives it an `int` disable status. Imported tasks do return `int`.
 - An open array accepts one dynamic dimension, which must be the outermost.
-- `t_dpi_qw` still fails: a continuous assignment read right after an import in the same `initial` block has not settled yet.
+- After a context import that called an export, the nets settle before the calling `initial` block goes on (4.7 allows it). Calls from other processes, functions and class methods do not do this.
 - `/*verilator sformat*/` on the last argument of a subroutine, `sformat -task -var` in a control file and `vfe-cs --format-argument task.argument` let that argument take a format and its values, as `$sformatf` does.
 - An import declared in `$unit` runs in the scope `$unit`. With Verilator's product name set it runs in the scope of its caller, as in Verilator.
+
+### Inline C++ (`$c`)
+`$c`, `$c32` and the other `$c` forms work in two-state mode. After `this->`, the text may name a variable, port, task or function of the enclosing instance, and it reads, writes and calls the real object.
+- Refused: any other `this->` name, `vlSymsp`, `vlSelf`, and `VL_` macros other than `VL_ASSIGN_W`. Text inside a C++ string literal is checked in the same way.
 
 ### Ignored tool-only options (C# path)
 The adapter drops options that only tune, report on or debug Verilator, instead of rejecting the driver. `TOOL_FLAGS`, `TOOL_OPERANDS` and `VLT_DIRECTIVES` in `velosim_backend.py` are the complete list. Each drop is recorded as `ignored_options` in the driver's `velosim.json`.
@@ -1551,6 +1555,10 @@ The adapter drops options that only tune, report on or debug Verilator, instead 
 - Such a driver has the kind `not-applicable` and `driver_ok` false. It is never a pass. If its design breaks, it is a failure again.
 - `summary.json` counts `passed`, `failed`, `skipped`, `not_applicable` and `intentional_difference`. They add up to 2,238.
 - Not listed, because something else is missing or it is a choice: `t_opt_dead` (the DPI header lacks the imported functions), `t_flag_make_cmake`, `t_embed1` and `t_hier_block_cmake` (they run Verilator's build tools), and `t_opt_slice` and `t_opt_slice_no` (they need SystemC).
+
+### Drivers that run in four-state mode
+VeloSim runs the driver suite in two-state mode. `FOUR_STATE` in `tools/M10Qualification/velosim_backend.py` names the only four exceptions: `t_inside`, `t_math_signed5`, `t_math_signed5_timing` and `t_select_runtime_range`. Outside Verilator they check for X (for example `0/0` in 11.4.3), which two-state mode reads as 0. The adapter gives the reader `--four-state` for them and writes `"four_state": true` in `velosim.json`.
+- In four-state mode a comparison or `inside` with a real operand needs constants on both sides. Anything else is refused.
 
 ### Drivers that expect Verilator to refuse legal code
 `tools/M10Qualification/velosim_differences.py` lists drivers that pass only when legal code is refused or warned about, which goes against VeloSim's rule to run legal code. The adapter builds the design normally instead. When it builds, and runs if it has a `$finish`, the kind is `intentional-difference` and `driver_ok` is false.
@@ -1597,13 +1605,14 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - `t_opt_expand_keep_widths`: `$monitor` prints once for a time step (21.2.3); Verilator's golden has the line twice.
 - `t_constraint_global_cls_arr`: a class handle compared with an integer is refused (8.4).
 - `t_math_div.v:109-110`: division by a run-time zero is X, which two-state mode shows as 0.
+- `t_display_p_elab`: outside Verilator it expects `$sformatf(">%p<", Q)` of a queue to be the text `x`, a placeholder that no simulator prints.
+- `t_randsequence_svtests`: outside Verilator it defines one production twice and uses productions `sub_a` and `sub_b` that do not exist. The source is refused.
 - `t_param_type5`: the expected `$typename` text is Verilator's own spelling, not the one in 20.6.1.
 - `t_typename`: 6.6 and 20.6.1 leave the spelling of enum and class names to the tool; the golden has Verilator's.
 - `t_split_var_0`, `t_split_var_2_trace`: both read element 1 of an array declared `[-1:0]`. That index is out of range and gives X (7.4.5), or 0 in two-state mode; Verilator returns a neighbouring element.
 - `t_param_in_func`, `t_param_in_func_noinline`: `4'(8)` of a signed constant is -8 (6.24.1), so the index is out of range; Verilator reads element 8.
 - `t_math_shortreal.v:85`: IEEE 32-bit `shortreal` precision preserved.
 - `t_select_plus.v:65`: IEEE 1800 §11.5.1 partial out-of-bounds write yields `80'h0f` (Verilator produces `80'h0e`).
-- `t_math_signed5.v:150-152`: two-state mode evaluates `0/0 == 0` (`4'he`) without fabricating X; four-state mode produces `4'bxxxx`.
 - `t_process`: `'{m_process:process}` vs `'{}` representation difference.
 - `t_queue_slice.v:131`: IEEE 1800-2023 §7.10.1 defines `int qi[$:5]` as max index `5` = **6** elements (`VsimBoundedQueue<..., 6>`), whereas Verilator truncates to size `5`.
 - `t_multidriven_simple`: reads the output of a combinational process immediately after a blocking write to its input, with no delay in between. IEEE 1800-2023 4.5 lets that process run only once the writer suspends. Verilator passes because it inlines the logic.
