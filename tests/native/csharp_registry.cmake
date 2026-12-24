@@ -93,6 +93,7 @@ set(registered_probes
   recordindex rowslices observedclock recordtext recordrows streambits sampledclock
   mixedwrites modelstats wavescope objectnba
   mathformats storedtwo_4state strongdelays
+  constvectors vectorpatterns ifacerecords onebitvector startupwaits
   libstrings libclasses libarrays librandom libresults libforks softbases
 )
 

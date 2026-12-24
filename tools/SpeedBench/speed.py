@@ -137,7 +137,7 @@ def rtlmeter_design(src: Path, name: str) -> Design:
         return gather(section, "args"), [folder / f for f in gather(section, "files")], last(section, "postHook")
 
     # Some designs choose code by the names that Verilator defines. Both simulators must read the same code.
-    shared = {"VERILATOR": 1, "verilator": 1}
+    shared = {"VERILATOR": 1, "verilator": 1, "VERILATOR_TIMING": 1}
     long_args, long_files, _ = test(program)
     check_args, check_files, script = test("hello")
     return Design(name, last(parts, "topModule"), last(parts, "mainClock"),
