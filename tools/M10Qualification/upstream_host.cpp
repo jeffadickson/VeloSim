@@ -29,12 +29,23 @@ int exercise(Model& model, VerilatedContext& context) {
 #if VS_TRACE
     [[maybe_unused]] bool trace_open = false;
     [[maybe_unused]] VerilatedVcdC tfp;
+    // Verilator's own main program leaves tracing to the design. The file
+    // then starts at the time step that calls $dumpvars, not at time zero.
+    constexpr bool design_opens = VS_SELF_DRIVEN && requires { context.dumpPath(); };
     if constexpr (requires { model.trace(&tfp, 99); }) {
         model.trace(&tfp, 99);
-        tfp.open(VS_TRACE_FILE);
-        trace_open = tfp.isOpen();
+        if constexpr (!design_opens) {
+            tfp.open(VS_TRACE_FILE);
+            trace_open = tfp.isOpen();
+        }
     }
     auto trace_dump = [&]() {
+        if constexpr (design_opens) {
+            if (!trace_open && context.dumpPath()) {
+                tfp.open(VS_TRACE_FILE);
+                trace_open = tfp.isOpen();
+            }
+        }
         if (trace_open) tfp.dump(context.time());
     };
     auto trace_close = [&]() {
