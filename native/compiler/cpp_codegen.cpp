@@ -28777,6 +28777,10 @@ protected:
         for (const Node* p = subroutine->parent; p; p = p->parent)
             if (p->object_type() == OT::ClassDefn) return false;
         if (!variable->parent || variable->parent->object_type() == OT::ForStmt || ref1(variable, "Expr")) return false;
+        // A formal may be listed as a variable too.
+        if (variable->parent == subroutine && std::ranges::any_of(lst(subroutine, "Io_decls"), [&](Node* formal) {
+                return ref1(formal, "Expr") == variable || formal->name() == variable->name();
+            })) return false;
         Assigned known = follow_assignments(variable, -1);
         return keeps_value_[variable] = !assigns_before_reading(ref1(subroutine, "Stmt"), known);
     }
