@@ -15,23 +15,25 @@ Models can be built for any CPU of the same kind, or for the instructions of one
 
 ## Is `native` faster?
 
-Not on the designs measured so far (December 24, 2026). A cloud Xeon at 2.1 GHz with AVX-512, Clang 19, `-O3 -fvectorize -fslp-vectorize`, two-state models, one thread, runs
+Barely, on the designs measured (December 24, 2026). A cloud Xeon at 2.1 GHz with AVX-512, Clang 19, `-O3 -fvectorize -fslp-vectorize`, two-state models, one thread, runs
 interleaved. Each figure is the median speed relative to the portable build of the same simulator. The machine is shared and single
 runs vary by about 20%, so only larger differences mean something.
 
 | Design | VeloSim x86-64-v3 | VeloSim native | Verilator x86-64-v3 | Verilator native |
 |---|---|---|---|---|
-| PicoRV32, Dhrystone | 0.96 | 0.92 | 0.99 | 1.02 |
-| SERV, CoreMark | 1.12 | 1.19 | 0.99 | 1.00 |
-| 64-tap FIR filter and 512-bit logic | 1.02 | 0.79 | 1.17 | 1.16 |
-| VeeR EH1, first 120 cycles of CoreMark | 0.77 | 0.76 | 1.03 | 1.07 |
-| XuanTie E902, first 100 cycles of CoreMark | 0.90 | 0.94 | 0.99 | 1.01 |
+| PicoRV32, Dhrystone | 1.01 | 0.85 | 0.99 | 1.02 |
+| SERV, CoreMark | 1.03 | 1.04 | 0.99 | 1.00 |
+| 64-tap FIR filter and 512-bit logic | 0.98 | 0.97 | 1.17 | 1.16 |
+| VeeR EH1, CoreMark | 1.06 and 1.09 | 1.01 and 1.07 | 1.03 | 1.07 |
+| XuanTie E902, CoreMark | 1.00 | 1.01 | 0.99 | 1.01 |
 
-Verilator ran the first 60,000 cycles of the two larger cores. For each simulator, the program output was the same for every setting.
+VeeR EH1 has two VeloSim runs. For each simulator, the program output was the same for every setting.
 
-SERV's gain did not repeat: an earlier run gave 0.93 and 1.04. The clear differences are losses: VeeR EH1 with either setting, and the wide design with `native`. With the AVX2 code of the generated `Wide`
-type switched off, VeeR EH1 with `x86-64-v3` ran at 0.90 to 0.99 of the portable speed in two runs. Most time goes to scalar combinational logic
-(`eval_comb0` takes 84% of the instructions on SERV), which wider vectors don't help.
+Before models recalculated only what a change reaches, VeeR EH1 ran at 0.77 with either setting. The AVX2 code for registers of 65 to 191
+bits was the main cause, so the generated `Wide` type now uses it from 193 bits on, and shorter values have no padding.
+That made XuanTie E902 5 to 14% faster with every setting. The other designs didn't change measurably.
+
+Much larger gains need loops that the compiler can vectorize in the first place. Array loops in the generated code aren't in that form yet.
 
 ## std::simd
 
