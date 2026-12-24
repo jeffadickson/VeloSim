@@ -390,6 +390,7 @@ private:
         p.scope = scope_.node;
         if (opts_.trace && !trace.empty() && !scope_.in_class) {
             p.trace = "vlCoverageLineTrace_" + std::filesystem::path(at.file).stem().string() + "__" + std::to_string(at.line) + "_" + trace;
+            if (kind == "user") p.trace = trace + "_vlCoverageUserTrace";
             if (const int n = trace_names_[scope_.hier + "." + p.trace]++) p.trace += "_" + std::to_string(n);
         }
         plan_.points.push_back(std::move(p));
@@ -1133,7 +1134,7 @@ void Planner::cover(Node* n, Node* condition, Node* action) {
         // Verilator reports the names of enclosing blocks in their mangled form.
         const std::string path = scope_.blocks.substr(0, scope_.blocks.empty() ? 0 : scope_.blocks.size() - 1);
         const std::string name = tail_name(path);
-        const int point = add("user", path.empty() ? "cover" : name, at, spans(own.lines), 0, "");
+        const int point = add("user", path.empty() ? "cover" : name, at, spans(own.lines), 0, path.empty() ? "cover" : name);
         if (!path.empty()) {
             auto& hier = plan_.points[static_cast<size_t>(point)].hier;
             hier += '.';

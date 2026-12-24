@@ -95,6 +95,8 @@ template <unsigned W> struct Lv {
     template <unsigned OW> Lv<OW> slice_idx(const Idx& lo) const { return lo.x ? Lv<OW>::allx() : slice<OW>(lo.v); }
 };
 
+// The value a two-state variable takes: X and Z bits become 0 (IEEE 1800-2023 6.3.1).
+template <unsigned W> Lv<W> lv_two_state(Lv<W> x) { for (unsigned i = 0; i < Lv<W>::N; ++i) { x.a[i] &= ~x.b[i]; x.b[i] = 0; } return x; }
 template <unsigned W> Lv<W> lv_not(const Lv<W>& x) { Lv<W> r; for (unsigned i = 0; i < Lv<W>::N; ++i) { r.a[i] = ~x.a[i] | x.b[i]; r.b[i] = x.b[i]; } r.norm(); return r; }
 template <unsigned W> Lv<W> lv_and(const Lv<W>& x, const Lv<W>& y) {
     Lv<W> r;

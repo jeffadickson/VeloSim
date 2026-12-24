@@ -16,6 +16,7 @@ from velosim_vpi import Refused, words
 # Accepted without effect: optimizer choices and the layout of names in waveforms.
 IGNORED = {"-fno-slice", "--trace-structs"}
 PINS = {"--pins-sc-uint", "--pins-sc-uint-bool", "--pins-sc-biguint", "--pins-uint8"}
+COVERAGE = {"--coverage-line", "--coverage-toggle", "--coverage-user"}
 
 
 def wanted(p):
@@ -56,7 +57,7 @@ class Request(velosim_vpi.Request):
     """The options of one compile() call that asks for SystemC."""
 
     def __init__(self, p):
-        self.stats = self.vpi = False
+        self.stats = self.vpi = self.coverage = False
         super().__init__({"verilator_flags2": [], "v_flags2": [], **p})
         if self.binary:
             raise Refused("--binary with --sc")
@@ -76,6 +77,9 @@ class Request(velosim_vpi.Request):
             if not value or value.startswith("-"):
                 raise Refused("missing operand of " + name)
             self.reader.extend(("--" + name.lstrip("-"), value))
+        elif word in COVERAGE:
+            self.coverage = True
+            self.reader.append(word)
         elif word == "--stats":
             self.stats = True
         elif word == "-trace":
@@ -86,14 +90,23 @@ class Request(velosim_vpi.Request):
             super().option(word, rest)
 
 
-def cmake_project(sources, includes, defines, library):
-    """A CMake project that builds the program from the generated module."""
+def cmake_project(sources, includes, defines, libraries, flags=()):
+    """A CMake project that builds the program Vt from the generated model."""
     def quoted(items):
-        return " ".join('"' + str(item).replace("\\", "/") + '"' for item in items)
-    return (f"cmake_minimum_required(VERSION 3.13)\nproject(velosim_systemc LANGUAGES CXX)\nfind_package(Threads REQUIRED)\n"
+        return " ".join('"' + str(item).replace("\\", "/").replace('"', '\\"') + '"' for item in items)
+    return (f"cmake_minimum_required(VERSION 3.13)\nproject(velosim_model LANGUAGES CXX)\nfind_package(Threads REQUIRED)\n"
             f"add_executable(Vt {quoted(sources)})\ntarget_compile_features(Vt PRIVATE cxx_std_20)\n"
-            f"target_include_directories(Vt PRIVATE {quoted(includes)})\ntarget_compile_options(Vt PRIVATE {quoted(defines)})\n"
-            f"target_link_libraries(Vt PRIVATE {quoted([library])} Threads::Threads)\n")
+            f"target_include_directories(Vt PRIVATE {quoted(includes)})\ntarget_compile_options(Vt PRIVATE {quoted([*flags, *defines])})\n"
+            f"target_link_libraries(Vt PRIVATE {quoted(libraries)} Threads::Threads)\n")
+
+
+def build_with_cmake(test, project, out, tree):
+    """Configure and build the project in the folder `tree`, and return the program."""
+    (out / "CMakeLists.txt").write_text(project, encoding="utf-8")
+    test.step("configure", 300, ["cmake", "-S", str(out), "-B", str(tree), "-DCMAKE_CXX_COMPILER=clang++-19",
+                                 "-DCMAKE_BUILD_TYPE=Release"], str(out / "configure.log"))
+    test.step("native", 900, ["cmake", "--build", str(tree)], str(out / "native.log"))
+    return tree / "Vt"
 
 
 def compile(test, p):  # pylint: disable=redefined-builtin
@@ -153,7 +166,7 @@ def compile(test, p):  # pylint: disable=redefined-builtin
     includes = [out.resolve(), Path(os.environ["VELOSIM_CSHARP_RUNTIME"]).resolve(), Path(library.include)]
     defines = [*library.defines, "-DVERILATOR=1", "-DVM_PREFIX=" + prefix, f"-DVM_PREFIX_INCLUDE=<{prefix}.h>",
                "-DTEST_OBJ_DIR=" + str(test.obj_dir), f"-DVM_TRACE={int(request.trace)}", "-DVM_TRACE_FST=0",
-               "-DVM_COVERAGE=0", "-DVM_SC=1", "-D" + test.name.upper(), *request.defines]
+               f"-DVM_COVERAGE={int(request.coverage)}", "-DVM_SC=1", "-D" + test.name.upper(), *request.defines]
     if request.vpi:
         defines.append("-DVELOSIM_VPI_OBJECTS")
     compiler = ["env", "TMPDIR=" + str(out.resolve()), "clang++-19", "-std=c++20", "-O2", "-pthread",
@@ -167,7 +180,7 @@ def compile(test, p):  # pylint: disable=redefined-builtin
     if not own_main:
         # The settings that the upstream compile() derives from the options before it writes the program.
         test.sc, test.trace, test.trace_format, test.timing = True, request.trace, "vcd-sc", False
-        test.savable = test.coverage = False
+        test.savable, test.coverage = False, request.coverage
         test.pins_sc_uint_bool = "--pins-sc-uint-bool" in request.reader
         test.main_time_multiplier = p["main_time_multiplier"]
         test._make_main(False, p.get("main_top_name", "top"))  # pylint: disable=protected-access
@@ -175,12 +188,8 @@ def compile(test, p):  # pylint: disable=redefined-builtin
     binary = out / "Vt"
     if p.get("verilator_make_cmake"):
         project = cmake_project([Path(s).resolve() for s in sources], [d for d in includes if str(d) != "/usr/include"],
-                                [d for d in defines], library.path)
-        (out / "CMakeLists.txt").write_text(project, encoding="utf-8")
-        test.step("configure", 300, ["cmake", "-S", str(out), "-B", str(out / "cmake"), "-DCMAKE_CXX_COMPILER=clang++-19",
-                                     "-DCMAKE_BUILD_TYPE=Release"], str(out / "configure.log"))
-        test.step("native", 900, ["cmake", "--build", str(out / "cmake")], str(out / "native.log"))
-        binary = out / "cmake" / "Vt"
+                                defines, [library.path])
+        binary = build_with_cmake(test, project, out, out / "cmake")
     else:
         test.step("native", 900, [*compiler, *sources, str(library.path), "-Wl,-rpath," + str(library.path.parent),
                                   "-o", str(binary)], str(out / "native.log"))

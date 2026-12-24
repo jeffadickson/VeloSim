@@ -10499,7 +10499,7 @@ protected:
                 return static_cast<uint64_t>(a->depth) * a->ew;
             return 0;
         }
-        if (is_str_expr(o)) return 0;
+        if (std::vector<Node*> indices; is_str_expr(o) || nested_rows(o, indices)) return 0;
         return self_concat_w(o);
     }
 
@@ -10602,6 +10602,16 @@ protected:
             }
             default: return false;
         }
+    }
+    // $time, $stime and $realtime in the unit of the current scope.
+    std::string time_value(const std::string& fnm) {
+        if (!compat()) return std::string("0ULL");
+        const std::string ctx = cur_cls_ ? "_g_top->_ctx" : "_ctx";
+        const std::string ticks = "(" + ctx + " ? " + ctx + "->time() : 0ULL)";
+        const std::string scale = std::to_string(scope_ticks_per_unit()) + "ULL";
+        if (fnm == "$realtime")
+            return "std::bit_cast<uint64_t>(static_cast<double>(" + ticks + ") / " + scale + ")";
+        return "vsim_rt::sv_time_units(" + ticks + ", " + scale + ")";
     }
     // `n` as a C++ double expression (integral operands convert by value, signed-aware).
     std::string gen_real(Node* n) {
@@ -11871,6 +11881,12 @@ protected:
                 list += "vsim_rt::FmtArg::string_value(" + gen_str_expr(a) + ")";
                 continue;
             }
+            if (is_unsized_stream(a)) {
+                if (const std::string bits = bit_stream_of(a); !bits.empty()) {
+                    list += bits + ".number()";
+                    continue;
+                }
+            }
             if (i == first && a->object_type() == OT::Operation && a->get_field_int("VpiOpType") == V::VpiConcatOp) {
                 // A concatenation whose pieces are string literals / strings is a (format) string.
                 bool all_str = true;
@@ -11917,8 +11933,18 @@ protected:
             }
             SW sw = self(a);
             const uint32_t W = std::max<uint32_t>(sw.w, 1);
-            std::string e = gen(a, W, sw.s);
             const std::string sg = sw.s ? "true" : "false";
+            if (a->object_type() == OT::Constant) {
+                // Only a literal can hold X or Z in a two-state model. It is printed as written.
+                if (const ConstVal k = eval_const_4state(a); !k.fill && const_has_xz(k)) {
+                    const auto [data, mask] = ext4_const(k, W, sw.s);
+                    list += "vsim_rt::FmtArg::unknown({";
+                    for (const auto& plane : {data, mask}) for (uint64_t word : plane) list += lit(word) + ", ";
+                    list += "}, " + std::to_string(W) + ", " + sg + ")";
+                    continue;
+                }
+            }
+            std::string e = gen(a, W, sw.s);
             if (W > 64 && pre_out) {
                 const std::string t = "_pa" + std::to_string(k++);
                 *pre_out += I + "  const auto " + t + " = " + e + ";\n";
@@ -13016,19 +13042,16 @@ protected:
                         if (fnm == "$inferred_disable") return "0ULL";
                     }
                     if (fnm == "$time" || fnm == "$stime" || fnm == "$realtime") {
-                        if (!compat()) return std::string("0ULL");
-                        const std::string ctx = cur_cls_ ? "_g_top->_ctx" : "_ctx";
-                        const std::string ticks = "(" + ctx + " ? " + ctx + "->time() : 0ULL)";
-                        const std::string scale = std::to_string(scope_ticks_per_unit()) + "ULL";
-                        if (fnm == "$realtime")
-                            return "std::bit_cast<uint64_t>(static_cast<double>(" + ticks + ") / " + scale + ")";
-                        return "vsim_rt::sv_time_units(" + ticks + ", " + scale + ")";
+                        return time_value(fnm);
                     }
                     if (fnm == "$onehot" || fnm == "$onehot0" || fnm == "$countones" || fnm == "$isunknown" || fnm == "$clog2" || fnm == "$bits" ||
                         fnm == "$past" || fnm == "$rose" || fnm == "$fell" || fnm == "$stable" || fnm == "$changed") {
                         if (args.empty()) return zeroc(sw.w);
                         SW a = self(args[0]);
-                        if (fnm == "$bits") return std::to_string(a.w) + "ULL";
+                        if (fnm == "$bits") {
+                            if (std::string bits = unsized_bits(args[0]); !bits.empty()) return bits;
+                            return std::to_string(a.w) + "ULL";
+                        }
                         if (fnm == "$isunknown") {
                             if (ConstVal cv = eval_const_4state(args[0]); cv.ok) {
                                 const uint32_t cw = std::max<uint32_t>(a.w, 1u);
@@ -13218,16 +13241,13 @@ protected:
                     if ((fnm == "$ceil" || fnm == "$floor" || fnm == "$sqrt" || fnm == "$ln" || fnm == "$log10" || fnm == "$exp" ||
                          fnm == "$sin" || fnm == "$cos" || fnm == "$tan" || fnm == "$asin" || fnm == "$acos" || fnm == "$atan" ||
                          fnm == "$sinh" || fnm == "$cosh" || fnm == "$tanh" || fnm == "$asinh" || fnm == "$acosh" || fnm == "$atanh") && !args.empty()) {
-                        SW a = self(args[0]);
-                        std::string x = "std::bit_cast<double>(static_cast<uint64_t>(" + gen(args[0], std::max<uint32_t>(a.w, 1), a.s) + "))";
+                        // An integral argument is converted to real (IEEE 1800-2023 20.8.2).
+                        const std::string x = gen_real(args[0]);
                         std::string fn = (fnm == "$ln") ? "std::log" : ("std::" + fnm.substr(1));
                         return "std::bit_cast<uint64_t>(" + fn + "(" + x + "))";
                     }
                     if ((fnm == "$pow" || fnm == "$atan2" || fnm == "$hypot") && args.size() >= 2) {
-                        SW a0 = self(args[0]), a1 = self(args[1]);
-                        std::string x = "std::bit_cast<double>(static_cast<uint64_t>(" + gen(args[0], std::max<uint32_t>(a0.w, 1), a0.s) + "))";
-                        std::string y = "std::bit_cast<double>(static_cast<uint64_t>(" + gen(args[1], std::max<uint32_t>(a1.w, 1), a1.s) + "))";
-                        return "std::bit_cast<uint64_t>(std::" + fnm.substr(1) + "(" + x + ", " + y + "))";
+                        return "std::bit_cast<uint64_t>(std::" + fnm.substr(1) + "(" + gen_real(args[0]) + ", " + gen_real(args[1]) + "))";
                     }
                     if ((fnm == "$sformatf" || fnm == "$psprintf") && compat()) {
                         const std::string ctx_t = cur_cls_ ? "(Verilated::threadContextp() ? Verilated::threadContextp()->time() : 0ULL)" : "(_ctx ? _ctx->time() : 0ULL)";
@@ -14034,6 +14054,12 @@ protected:
                         t == V::VpiNeqOp || t == V::VpiCaseNeqOp,
                         t == V::VpiCaseEqOp || t == V::VpiCaseNeqOp); !comparison.empty())
                     return comparison;
+                if ((t == V::VpiEqOp || t == V::VpiNeqOp || t == V::VpiCaseEqOp || t == V::VpiCaseNeqOp) &&
+                    (is_unsized_stream(op(0)) || is_unsized_stream(op(1)))) {
+                    const std::string a = bit_stream_of(op(0)), b = bit_stream_of(op(1));
+                    if (!a.empty() && !b.empty())
+                        return std::string("static_cast<uint64_t>(") + (t == V::VpiNeqOp || t == V::VpiCaseNeqOp ? "!" : "") + a + ".same_number(" + b + "))";
+                }
                 // Compare the whole mapping before scalar, string or class
                 // lowering can substitute a scalar for a container operand.
                 Arr* left = resolve_arr_expr(op(0));
@@ -15130,7 +15156,8 @@ protected:
             if (o->object_type() == OT::HierPath) {
                 if (MixedRecAccess ma = resolve_mixed_rec_access(o); ma.ok && (ma.nested_rec || ma.seq_akind != 0)) return true;
             }
-            if (resolve_arr_expr(o) || is_str_expr(o) || is_unpacked_stream(o)) return true;
+            std::vector<Node*> indices;
+            if (resolve_arr_expr(o) || is_str_expr(o) || is_unpacked_stream(o) || nested_rows(o, indices)) return true;
         }
         return false;
     }
@@ -15326,8 +15353,35 @@ protected:
         }
     }
 
+    // A whole array with dynamic or queue dimensions below the first, or one of its rows.
+    Arr* nested_rows(Node* n, std::vector<Node*>& indices) {
+        indices.clear();
+        if (!n) return nullptr;
+        if (n->object_type() == OT::BitSelect) {
+            Arr* a = sequence_chain_arr(n, indices);
+            return a && indices.size() < a->axes.size() ? a : nullptr;
+        }
+        Arr* a = resolve_arr_expr(n);
+        return a && a->axes.size() > 1 && std::none_of(a->axes.begin(), a->axes.end(), [](const auto& axis) { return axis.kind == V::VpiAssocArray; }) ? a : nullptr;
+    }
+
     bool emit_stream_pack(Node* item, const std::string& bs, std::string& o, const std::string& I) {
         if (!item) return true;
+        std::vector<Node*> indices;
+        if (Arr* a = nested_rows(item, indices)) {
+            if (a->elem_cls || a->elem_is_event || !a->elem_vif_def.empty()) return false;
+            if (cur_rw_) cur_rw_->reads.insert(a->id);
+            std::string source = indices.empty() ? arr_expr_cpp(item) : acc_arr(a), pad = I;
+            for (size_t k = 0; k < indices.size(); ++k) source = "vsim_at(" + source + ", " + axis_offset_at(a, k, indices[k]) + ")";
+            for (size_t level = indices.size(); level < a->axes.size(); ++level, pad += "  ") {
+                const std::string row = tmp();
+                o += pad + "for (const auto& " + row + " : " + source + ") {\n";
+                source = row;
+            }
+            emit_stream_push_elem(a, source, bs, o, pad);
+            for (size_t level = indices.size(); level < a->axes.size(); ++level) o += I + "}\n";
+            return true;
+        }
         if (item->object_type() == OT::SysFuncCall && item->name() == "vfe.stream.with_range") {
             auto args = lst(item, "Tf_call_args");
             if (args.empty()) return false;
@@ -15714,6 +15768,36 @@ protected:
         }
         o += I + "}\n";
         return true;
+    }
+
+    // A stream over strings, queues or dynamic arrays, whose width is known only at run time.
+    bool is_unsized_stream(Node* n) {
+        if (!is_unpacked_stream(n)) return false;
+        const auto items = lst(n, "Operands");
+        return std::any_of(items.begin(), items.end(), [&](Node* item) { return stream_item_w(item) == 0 || is_unsized_stream(item); });
+    }
+
+    // The bits of `n` as a runtime stream. Empty when it can't be streamed.
+    std::string bit_stream_of(Node* n) {
+        std::string body = "[&]() { vsim_rt::VBitStream _bs;\n";
+        if (!compat() || !emit_stream_pack(n, "_bs", body, "  ")) return {};
+        return body + "  return _bs; }()";
+    }
+
+    // Number of bits in a value that changes size (20.6.2). Empty for a value with a fixed size.
+    std::string unsized_bits(Node* n) {
+        if (!n || n->object_type() == OT::Constant) return {};
+        const Arr* array = resolve_arr_expr(n);
+        std::vector<Node*> indices;
+        bool unsized = (array && (array->akind == 1 || array->akind == 2 || array->elem_is_str || !array->axes.empty())) || is_unsized_stream(n) || is_str_expr(n) || nested_rows(n, indices);
+        if (!unsized && (n->object_type() == OT::RefObj || n->object_type() == OT::HierPath || n->object_type() == OT::BitSelect)) {
+            const MixedRecAccess member = resolve_mixed_rec_access(n);
+            const Ref whole = n->object_type() == OT::RefObj ? resolve_ref(n) : Ref{};
+            unsized = (member.ok && (member.seq_akind != 0 || member.nested_rec)) || (whole.sig && whole.sig->mixed_record);
+        }
+        if (!unsized) return {};
+        const std::string bits = bit_stream_of(n);
+        return bits.empty() ? bits : "static_cast<uint64_t>(" + bits + ".size())";
     }
 
     std::string gen_unpacked_stream_expr(Node* n, SW sw, bool reverse, bool exact_target_w = false) {
@@ -20632,11 +20716,48 @@ protected:
         }
         steps.push_back({pmin, pmax, sva_leaf(n), 1, 1});
     }
+    struct SvaClkTerm {
+        int kind = 0; // 1=posedge, 2=negedge, 3=edge(1-bit), 4=bare value change, 5=VEvent
+        std::string expr;
+        std::string iff;
+        std::string prev_ty;
+        bool wide = false;
+        bool written = false; // A variable of the design, not an input of the model.
+    };
+
+    // Clocks a property that keeps its own counters. `sample` is set in the
+    // steps where the clock ticks, and `sampled` then stores the sampled values.
+    // It stays set until the counters are updated in the Observed region, because
+    // the clock can be checked several times before that.
+    void sva_clock(const SvaClkTerm& clock, const std::string& p, const std::vector<std::pair<std::string, std::string>>& values) {
+        std::string sampled;
+        for (const auto& [target, value] : values) {
+            std::string source = "(" + value + ")";
+            if (!use_coro_ && clock.written) {
+                // The write that moves such a clock can come with other writes.
+                source = target + "_kept";
+                sva_decl_ += "  bool " + source + " = false;\n";
+                sva_refresh_ += "    " + source + " = (" + value + ");\n";
+            }
+            sampled += target + " = " + source + "; ";
+        }
+        const auto prev = p + "_prev", sample = p + "_sample";
+        const bool event = clock.kind == 5;
+        const std::string type = clock.kind >= 4 ? clock.prev_ty : "bool";
+        const std::string value = event ? "(" + clock.expr + ").gen()" : "static_cast<" + type + ">(" + clock.expr + ")";
+        const std::string edge = clock.kind == 1 ? "!" + prev + " && c" : clock.kind == 2 ? prev + " && !c" : "!(" + prev + " == c)";
+        sva_decl_ += "  " + type + " " + prev + "{}; bool " + sample + " = false;\n";
+        sva_init_ += "    " + prev + " = " + value + ";\n";
+        (event ? sva_tick_ev_ : sva_tick_) += "    { const " + type + " c = " + value + "; const bool ticked = _ctx->assertOn() && (" + edge + ")" +
+            (clock.iff.empty() ? std::string() : " && (" + clock.iff + ")") + "; " + prev + " = c; if (ticked) { " + sample + " = true; " + sampled + "} }\n";
+    }
+
     // For unbounded strong eventually of a single Boolean sample,
     // every outstanding attempt has the same future success condition.
     // Store the multiplicity so each attempt still runs its own action.
-    bool gen_eventually(Node* a, Node* pe, const std::string& clk, int edge,
-                        const std::string& clk_iff, const std::string& dis, int idx) {
+    // A leading delay ##N only keeps an attempt from ending in its first N
+    // ticks. The upper bound of ##[N:M] adds nothing to "eventually".
+    bool gen_eventually(Node* a, Node* pe, const SvaClkTerm& clock, const std::string& dis, int idx) {
         if (!pe || pe->object_type() != OT::Operation ||
             pe->get_field_int("VpiOpType") != V::VpiSEventuallyOp) return false;
         auto args = lst(pe, "Operands");
@@ -20648,14 +20769,30 @@ protected:
         }
         const auto I = std::to_string(idx);
         const auto p = "_eventual" + I;
-        const auto prev = p + "_prev";
         const auto sample = p + "_sample";
         const auto hit = p + "_hit";
+        const auto line = p + "_line";
         const auto ready = p + "_ready";
         const auto kseq = p + "_kseq";
         const auto disabled = dis == "nullptr" ? std::string("false") : "(" + dis + ")()";
-        const auto sw = self(args[0]);
-        const auto expr = nz(gen(args[0], std::max(1u, sw.w), false), std::max(1u, sw.w));
+        int delay = 0;
+        Node* operand = args[0];
+        while (operand->object_type() == OT::Operation && operand->get_field_int("VpiOpType") == V::VpiCycleDelayOp) {
+            auto parts = lst(operand, "Operands");
+            const int lo = parts.size() == 2 && parts[1] ? sva_const(ref1(parts[0], "Left_expr"), -1) : -1;
+            if (lo < 0 || lo > 4096 - delay) {
+                unsupported(pe, "strong eventually of a sequence");
+                return true;
+            }
+            delay += lo;
+            operand = parts[1];
+        }
+        if (has_temporal_op(operand)) {
+            unsupported(pe, "strong eventually of a sequence");
+            return true;
+        }
+        const auto sw = self(operand);
+        const auto expr = nz(gen(operand, std::max(1u, sw.w), false), std::max(1u, sw.w));
         if (!sva_ctx_->hist.empty()) {
             unsupported(pe, "sample history inside strong eventually");
             return true;
@@ -20668,22 +20805,23 @@ protected:
             fail = "        std::fputs(\"VSIM_SVA_UNFINISHED " + cstr(label) + "\\n\", stderr); "
                    "_aborted = _finished = true; _ctx->recordError(); _ctx->gotFinish(true);\n";
         }
-        sva_decl_ += "  uint64_t " + p + " = 0, " + ready + " = 0, " + kseq + " = 0; bool " + prev +
-                     " = false, " + sample + " = false, " + hit + " = false;\n";
-        sva_init_ += "    " + kseq + " = _ctx ? _ctx->assertKillSeq() : 0ULL;\n    " + prev + " = " + clk + ";\n";
-        const auto transition = "(" + (edge == 1 ? "!" + prev + " && c" : edge == 3 ? prev + " != c" : prev + " && !c") + ")" +
-                                (clk_iff.empty() ? std::string() : " && (" + clk_iff + ")");
-        sva_tick_ += "    { const bool c = " + clk + "; " + sample + " = _ctx->assertOn() && " +
-                     transition + "; " + prev + " = c; " + hit + " = " + sample + " && (" + expr + "); }\n";
+        const std::string clear = p + " = 0;" + (delay ? " " + line + ".fill(0);" : std::string());
+        sva_decl_ += "  uint64_t " + p + " = 0, " + ready + " = 0, " + kseq + " = 0; bool " + hit + " = false;\n";
+        if (delay) sva_decl_ += "  std::array<uint64_t, " + std::to_string(delay) + "> " + line + "{};\n";
+        sva_init_ += "    " + kseq + " = _ctx ? _ctx->assertKillSeq() : 0ULL;\n";
+        sva_clock(clock, p, {{hit, expr}});
         // disable iff is unsampled. Observe it after the design NBA batch,
         // including evaluations at which no property clock fired.
-        sva_observe_ += "    if (_ctx && _ctx->assertKillSeq() != " + kseq + ") { " + kseq + " = _ctx->assertKillSeq(); " + p + " = 0; " + ready + " = 0; }\n"
-                        "    if (" + disabled + ") " + p + " = 0; else if (" + sample + ") {\n"
-                        "      ++" + p + "; if (" + hit + ") { " + ready + " = " + p +
-                        "; " + p + " = 0; _sva_pending = true; }\n    }\n";
+        const std::string start = !delay ? "++" + p + ";" :
+            p + " += " + line + ".back(); std::move_backward(" + line + ".begin(), " + line + ".end() - 1, " + line + ".end()); " + line + "[0] = 1;";
+        sva_observe_ += "    if (_ctx && _ctx->assertKillSeq() != " + kseq + ") { " + kseq + " = _ctx->assertKillSeq(); " + clear + " " + ready + " = 0; }\n"
+                        "    if (" + disabled + ") { " + clear + " } else if (" + sample + ") {\n"
+                        "      " + start + " if (" + hit + ") { " + ready + " = " + p +
+                        "; " + p + " = 0; if (" + ready + ") _sva_pending = true; }\n    }\n    " + sample + " = false;\n";
         sva_actions_ += "    while (" + ready + ") { --" + ready + "; ++_sva_pass_count;\n" + pass + "    }\n";
         // A finish is not another sample. Outstanding strong attempts fail
         // even when the final value would have satisfied the expression.
+        if (delay) sva_final_ += "    for (const uint64_t n : " + line + ") " + p + " += n;\n    " + line + ".fill(0);\n";
         sva_final_ += "    while (" + p + ") { --" + p + "; ++_sva_fail_count;\n" + fail + "    }\n";
         return true;
     }
@@ -20718,8 +20856,7 @@ protected:
         return false;
     }
 
-    bool gen_until(Node* a, Node* pe, const std::string& clk, int edge,
-                   const std::string& clk_iff, const std::string& dis, int idx) {
+    bool gen_until(Node* a, Node* pe, const SvaClkTerm& clock, const std::string& dis, int idx) {
         if (!pe || pe->object_type() != OT::Operation) return false;
         bool nonov = false;
         Node* ante_node = nullptr;
@@ -20771,7 +20908,7 @@ protected:
         const auto p = "_svu" + I;
         const auto act = p + "_act", nxt = p + "_next", pcnt = p + "_pass", fcnt = p + "_fail";
         const auto kseq = p + "_kseq";
-        const auto prev = p + "_prev", sample = p + "_sample";
+        const auto sample = p + "_sample";
         const auto va = p + "_ante", vp = p + "_p", vq = p + "_q";
         const auto disabled = dis == "nullptr" ? std::string("false") : "(" + dis + ")()";
         const bool strong = (ct == V::VpiSUntilOp || ct == V::VpiSUntilWithOp);
@@ -20787,14 +20924,10 @@ protected:
         }
 
         sva_decl_ += "  uint64_t " + act + " = 0, " + nxt + " = 0, " + pcnt + " = 0, " + fcnt + " = 0, " + kseq + " = 0;\n"
-                     "  bool " + prev + " = false, " + sample + " = false, " + va + " = false, " +
+                     "  bool " + va + " = false, " +
                      vp + " = false, " + vq + " = false;\n";
-        sva_init_ += "    " + kseq + " = _ctx ? _ctx->assertKillSeq() : 0ULL;\n    " + prev + " = " + clk + ";\n";
-        const auto transition = "(" + (edge == 1 ? "!" + prev + " && c" : edge == 3 ? prev + " != c" : prev + " && !c") + ")" +
-                                (clk_iff.empty() ? std::string() : " && (" + clk_iff + ")");
-        sva_tick_ += "    { const bool c = " + clk + "; " + sample + " = _ctx->assertOn() && " +
-                     transition + "; " + prev + " = c; if (" + sample + ") { " +
-                     va + " = (" + ante_expr + "); " + vp + " = (" + p_expr + "); " + vq + " = (" + q_expr + "); } }\n";
+        sva_init_ += "    " + kseq + " = _ctx ? _ctx->assertKillSeq() : 0ULL;\n";
+        sva_clock(clock, p, {{va, ante_expr}, {vp, p_expr}, {vq, q_expr}});
 
         std::string obs;
         obs += "    if (_ctx && _ctx->assertKillSeq() != " + kseq + ") { " + kseq + " = _ctx->assertKillSeq(); " + act + " = 0; " + nxt + " = 0; " + pcnt + " = 0; " + fcnt + " = 0; }\n";
@@ -20812,7 +20945,7 @@ protected:
         obs += "      }\n";
         if (nonov) obs += "      if (" + va + ") ++" + nxt + ";\n";
         obs += "      if (" + pcnt + " || " + fcnt + ") _sva_pending = true;\n";
-        obs += "    }\n";
+        obs += "    }\n    " + sample + " = false;\n";
         sva_observe_ += obs;
 
         sva_actions_ += "    while (" + pcnt + ") { --" + pcnt + "; ++_sva_pass_count;\n" + pass + "    }\n";
@@ -20844,7 +20977,6 @@ protected:
             SvaCtx base_cx; base_cx.idx = idx; sva_ctx_ = &base_cx;
             Node* pspec = ref1(a, "VpiProperty");
             if (!pspec) { err("assertion without a property"); continue; }
-            std::string clk, clk_iff; int edge = 0;
             Node* ev = ref1(pspec, "VpiClockingEvent");
             if (!ev) ev = ref1(a, "Clocking_event");
             std::vector<Node*> dc_nodes;
@@ -20924,14 +21056,6 @@ protected:
                     }
                 }
             }
-            struct SvaClkTerm {
-                int kind = 0; // 1=posedge, 2=negedge, 3=edge(1-bit), 4=bare value change, 5=VEvent
-                std::string expr;
-                std::string iff;
-                std::string prev_ty;
-                bool wide = false;
-                bool written = false; // A variable of the design, not an input of the model.
-            };
             std::vector<SvaClkTerm> clk_terms;
             auto resolve_sva_clk_bind = [&](Node* e, Node* sc) -> std::pair<Node*, Node*> {
                 for (int hop = 0; hop < 16 && e && e->object_type() == OT::RefObj; ++hop) {
@@ -21056,13 +21180,6 @@ protected:
             if (clk_terms.empty()) { err("unsupported SVA clocking event"); continue; }
             const bool all_ev_clk = std::all_of(clk_terms.begin(), clk_terms.end(),
                                                 [](const SvaClkTerm& t) { return t.kind == 5; });
-            if (clk_terms.size() == 1) {
-                if (clk_terms[0].kind != 5) {
-                    clk = clk_terms[0].expr;
-                    edge = clk_terms[0].kind;
-                }
-                clk_iff = clk_terms[0].iff;
-            }
             const bool holds_samples = !use_coro_ && clk_terms.size() == 1 && clk_terms[0].written && prop_local_vars.empty();
             std::string dis = "nullptr";
             if (!dc_nodes.empty()) {
@@ -21218,9 +21335,9 @@ protected:
                     cx.cons.push_back({0, 0, 0, 1, 1, true, 0});
                 } else {
                     if (br.guard.empty() && abort_list.empty() && br.shift_d < 0 &&
-                        clk_terms.size() == 1 && clk_terms[0].kind >= 1 && clk_terms[0].kind <= 3 && prop_local_vars.empty()) {
-                        if (gen_eventually(a, br.pe, clk, edge, clk_iff, dis, idx)) { ++idx; continue; }
-                        if (gen_until(a, br.pe, clk, edge, clk_iff, dis, idx)) { ++idx; continue; }
+                        clk_terms.size() == 1 && prop_local_vars.empty()) {
+                        if (gen_eventually(a, br.pe, clk_terms[0], dis, idx)) { ++idx; continue; }
+                        if (gen_until(a, br.pe, clk_terms[0], dis, idx)) { ++idx; continue; }
                     }
                     const int d0 = br.shift_d >= 0 ? br.shift_d : 0;
                     Node* bpe = br.pe;
@@ -29412,6 +29529,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             o += "    rt.add_param(" + std::to_string(pm.scope) + ", \"" + cstr(pm.name) + "\", " + lit(pm.val) + ", " + std::to_string(pm.w) + ", " + (pm.sgn ? "true" : "false") + ");\n";
             if (pm.real) o += "    rt.sigs.back().kind = 1;\n";
         }
+        if (!deferred_start()) o += cov_traced_counters();
         o += "  }\n";
         return o;
     }

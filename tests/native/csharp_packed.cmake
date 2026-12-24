@@ -670,7 +670,7 @@ foreach(probe IN LISTS selected_probes)
   elseif(probe STREQUAL "settlereads")
     set(emission --settle-reads)
   elseif(probe STREQUAL "wavescope")
-    set(emission --trace)
+    set(emission --trace --coverage-user --trace-coverage)
     # The campaign host opens the file when the design asks for a dump.
     set(probe_host "${CMAKE_CURRENT_LIST_DIR}/../../tools/M10Qualification/upstream_host.cpp")
     set(native_flags -DVS_TRACE=1 -DVS_TRACE_FILE="wavescope.vcd" -DVS_TIMING_LOOP=1 -DVS_SELF_DRIVEN=1
@@ -1986,6 +1986,22 @@ RECORDROWS_OK]=])
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
       message(FATAL_ERROR "Nested rows of a structure member mismatch ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "streambits")
+    set(expected [=[
+24 32 0 99
+96 96 192 64
+129 32 64 3
+32 24 24 258
+00000007 3758096384 00000000000000000000000000000111
+2000000180000000a000000540000001600000000000000000000000000000006
+0200000001000000
+1 0 0
+1 0
+0 1
+STREAMBITS_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Size of a dynamic value or stream mismatch ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "observedclock")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "'{v:top.t.b0, w:'{null, top.t.b0}}\ntop.t.b0.who\nOBSERVEDCLOCK_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Clocking block event mismatch ${rc} ${out} ${err}")
@@ -2061,7 +2077,7 @@ RECORDROWS_OK]=])
        NOT "${out}" MATCHES "WAVE230_4STATE_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Wave 230 4-state probe mismatch ${rc} ${out} ${err}")
     endif()
-  elseif(probe MATCHES "^(streamfit|textcalls|ifacehandles|ifacesched|genclass|statictask|classevents|pulls|consolidated|insidebounds_4state|xvalues_4state|embeddedc|hiermembers|eventorder|portnets|svaforms|forcelive|cycledelays|attempts|assertcontrol|disableiff)$")
+  elseif(probe MATCHES "^(streamfit|textcalls|ifacehandles|ifacesched|genclass|statictask|classevents|pulls|consolidated|insidebounds_4state|xvalues_4state|embeddedc|hiermembers|eventorder|portnets|svaforms|forcelive|cycledelays|attempts|assertcontrol|disableiff|mathformats|storedtwo_4state|strongdelays)$")
     # These probes check themselves and print their own name.
     string(TOUPPER "${probe}_OK" expected)
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
@@ -2106,7 +2122,8 @@ RECORDROWS_OK]=])
     endif()
     file(READ "${probe_work}/wavescope.vcd" wave)
     foreach(entry "scope module u " "var wire 4 [^ ]+ x " "var wire 8 [^ ]+ word " "var real 64 [^ ]+ level "
-        "rows.0. " "rows.1. " "scope [a-z]+ g " "scope [a-z]+ unnamedblk1 " " bare " "count " "r1.5 " "b0*1011010 ")
+        "rows.0. " "rows.1. " "scope [a-z]+ g " "scope [a-z]+ unnamedblk1 " " bare " "count " "r1.5 " "b0*1011010 "
+        "var wire 32 [^ ]+ seen_vlCoverageUserTrace ")
       if(NOT wave MATCHES "${entry}")
         message(FATAL_ERROR "Waveform lacks '${entry}':\n${wave}")
       endif()
