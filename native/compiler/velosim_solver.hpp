@@ -283,11 +283,12 @@ public:
     // Sizes are chosen first, then the elements (18.5.8.1).
     template <class C> void array(C& a, unsigned w, bool sgn, bool enabled, const std::vector<uint64_t>& labels = {}) {
         if (!enabled) return;
-        if (!sizing_) {
+        constexpr bool resizes = requires { a.resize(1); };
+        if (!sizing_ || !resizes) {
             for (size_t i = 0; i < a.size(); ++i) field(a[i], w, sgn, true, labels);
             return;
         }
-        if constexpr (requires { a.resize(1); }) {
+        if constexpr (resizes) {
             if (at_.contains(&a)) return;
             Var v;
             v.sgn = true;
@@ -689,7 +690,8 @@ private:
         const uint64_t mask = w >= 64 ? ~uint64_t{0} : (uint64_t{1} << w) - 1;
         if (!v.touched) { v.result = draw() & mask; return; }
         const size_t base = fixed.size();
-        const std::vector<Lit> high_first(v.b.rbegin(), v.b.rend());
+        std::vector<Lit> high_first(v.b.rbegin(), v.b.rend());
+        for (auto& other : vars_) if (&other != &v) high_first.insert(high_first.end(), other.b.rbegin(), other.b.rend());
         for (int tries = 0; tries < 4; ++tries) {
             const uint64_t want = draw();
             fixed.resize(base);

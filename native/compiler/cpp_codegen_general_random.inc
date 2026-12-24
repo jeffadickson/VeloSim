@@ -16,10 +16,13 @@
         std::string expr;          // The scalar, or the container.
         Sig* sig = nullptr;
         Arr* arr = nullptr;
-        Node* index = nullptr;     // Element of arr.
+        Node* index = nullptr;     // Element of arr, or bit of the part.
+        Node* range = nullptr;     // Part select of the value.
+        int64_t low = 0;           // Declared index of the lowest bit.
         uint32_t w = 0, lo = 0;    // Width of the stored value, and the selected part.
         uint32_t part = 0;
-        bool sgn = false, random = false, ok = false;
+        bool sgn = false, ok = false;
+        bool random = false;       // Set even when the path is not supported, so that it is refused.
     };
 
     static bool random_kind(Node* v) {
@@ -34,11 +37,21 @@
         return nullptr;
     }
 
+    static Node* selected_path(Node* n) {
+        const auto kind=n->object_type();
+        if (kind!=OT::BitSelect && kind!=OT::PartSelect && kind!=OT::IndexedPartSelect) return nullptr;
+        auto* path=ref1(n,"Actual_group");
+        return path && path->object_type()==OT::HierPath ? path : nullptr;
+    }
+
     RandomPlace random_place(Node* n) {
         RandomPlace out;
         const auto kind=n->object_type();
-        if (kind!=OT::RefObj && kind!=OT::BitSelect && kind!=OT::HierPath) return out;
-        auto steps=kind==OT::HierPath ? path_elems(n) : std::vector<Node*>{n};
+        const auto part=[](const Node* step) { return step->object_type()==OT::PartSelect || step->object_type()==OT::IndexedPartSelect; };
+        if (kind!=OT::RefObj && kind!=OT::BitSelect && kind!=OT::HierPath && !part(n)) return out;
+        // `object.member[i]` can arrive as a selection whose operand is the whole path.
+        Node* outer=selected_path(n) ? n : nullptr;
+        auto steps=kind==OT::HierPath || outer ? path_elems(outer ? selected_path(n) : n) : std::vector<Node*>{n};
         if (steps.empty()) return out;
         Cls* c=cur_cls_;
         std::string object="this->";
@@ -59,25 +72,32 @@
             auto* step=steps[at];
             const bool last=at+1==steps.size();
             if (auto* a=c->find_arr_field(step->name())) {
+                out.random=random_kind(array_node(c,a));
                 if (a->static_prop || !a->axes.empty() || !a->fixed_axes.empty() || a->akind==3) return out;
                 out.arr=a;
                 out.expr=object+a->cpp;
-                out.random=random_kind(array_node(c,a));
                 out.w=a->ew;
                 out.part=a->ew;
                 out.sgn=a->esgn;
+                if (last && outer) {
+                    if (step->object_type()!=OT::RefObj) return out;
+                    step=outer;
+                }
                 if (step->object_type()==OT::RefObj) { out.ok=last; return out; }
                 if (step->object_type()!=OT::BitSelect) return out;
                 out.index=ref1(step,"VpiIndex");
                 if (last) { out.ok=!a->elem_cls && !a->elem_is_str && !a->elem_is_real; return out; }
-                if (!a->elem_cls || may_be_random(out.index)) return out;
+                if (!a->elem_cls) return out;
+                if (may_be_random(out.index)) { out.random=true; return out; }
                 object=checked_instance(n,"vsim_solve::element("+out.expr+", "+as_i64(out.index)+" - "+std::to_string(a->lo)+")")+"->";
                 c=a->elem_cls;
                 out=RandomPlace{};
                 continue;
             }
             auto* f=c->find_field(step->name());
-            if (!f || f->static_prop || (step->object_type()!=OT::RefObj && step->object_type()!=OT::BitSelect)) return out;
+            if (!f) return out;
+            if (f->vkind!=3 || step->object_type()!=OT::RefObj) out.random=random_kind(f->node);
+            if (f->static_prop || (step->object_type()!=OT::RefObj && step->object_type()!=OT::BitSelect && !part(step))) return out;
             if (f->vkind==3 && !last) {
                 object=checked_instance(n,object+f->cpp)+"->";
                 c=f->cls;
@@ -86,17 +106,47 @@
             if (f->vkind) return out;
             out.sig=f;
             out.expr=object+f->cpp;
-            out.random=random_kind(f->node);
-            out.w=f->w;
-            out.part=f->w;
+            out.w=out.part=f->w;
             out.sgn=f->sgn;
-            if (step->object_type()==OT::BitSelect) { out.index=ref1(step,"VpiIndex"); out.ok=last; return out; }
-            if (last) { out.ok=true; return out; }
-            const std::span<Node* const> rest(steps.data()+at+1,steps.size()-at-1);
-            out.ok=struct_slice(f->node->get_field_ref("Typespec"),rest,out.lo,out.part,out.sgn);
+            auto* final=steps.back();
+            if (outer) {
+                if (final->object_type()!=OT::RefObj) return out; // A bit of a bit.
+                final=outer;
+            }
+            if (last) {
+                // Bits are numbered from the right bound of one descending range.
+                if (final->object_type()!=OT::RefObj &&
+                    (f->packed_ranges.size()>1 || (f->has_range && f->left_range<f->right_range))) return out;
+                out.low=f->has_range ? f->right_range : 0;
+            } else {
+                const std::span<Node* const> rest(steps.data()+at+1,steps.size()-at-1);
+                for (auto* member:rest) if (member!=steps.back() && member->object_type()!=OT::RefObj) return out;
+                if (!struct_slice(f->node->get_field_ref("Typespec"),rest,out.lo,out.part,out.sgn)) return out;
+                if (final->object_type()!=OT::RefObj && !zero_based(f->node->get_field_ref("Typespec"),rest)) return out;
+            }
+            if (final->object_type()==OT::BitSelect) out.index=ref1(final,"VpiIndex");
+            else if (part(final)) out.range=final;
+            out.ok=true;
             return out;
         }
         return out;
+    }
+
+    // Whether the last member of a path is a plain vector [n:0].
+    bool zero_based(Node* type, std::span<Node* const> path) {
+        for (auto* step:path) {
+            type=unwrap_ts(type);
+            if (!type) return false;
+            Node* next=nullptr;
+            for (auto* member:lst(type,"Members")) if (member->name()==step->name()) next=ref1(member,"Typespec");
+            type=next;
+        }
+        type=unwrap_ts(type);
+        if (!type) return false;
+        const auto ranges=lst(type,"Ranges");
+        if (ranges.size()!=1) return false;
+        const auto left=parse_const(ref1(ranges[0],"Left_expr")),right=parse_const(ref1(ranges[0],"Right_expr"));
+        return left.ok && right.ok && right.v()==0 && left.v()+1==static_cast<uint64_t>(ts_width(type));
     }
 
     // Whether the value can change during the draw. Anything else is an ordinary expression.
@@ -104,35 +154,23 @@
         if (!n || depth>256) return false;
         switch (n->object_type()) {
             case OT::Constant: return false;
-            case OT::RefObj: case OT::HierPath: case OT::BitSelect: {
-                if (auto p=random_place(n); p.ok) return p.random || may_be_random(p.index,depth+1);
-                if (n->object_type()==OT::HierPath)
-                    for (auto* step:path_elems(n)) if (step!=n && may_be_random(ref1(step,"VpiIndex"),depth+1)) return true;
-                return n->object_type()==OT::BitSelect && may_be_random(ref1(n,"VpiIndex"),depth+1);
+            case OT::RefObj: case OT::HierPath: case OT::BitSelect: case OT::PartSelect: case OT::IndexedPartSelect: {
+                if (fold_iterator(n)) return true;
+                if (random_place(n).random) return true;
+                if (auto* path=selected_path(n); path && may_be_random(path,depth+1)) return true;
+                const auto steps=n->object_type()==OT::HierPath ? path_elems(n) : std::vector<Node*>{n};
+                for (auto* step:steps)
+                    if (step->object_type()!=OT::RefObj && step->object_type()!=OT::HierPath)
+                        for (const char* field:{"VpiIndex","Base_expr"}) if (may_be_random(ref1(step,field),depth+1)) return true;
+                return false;
             }
-            case OT::PartSelect: case OT::IndexedPartSelect:
-                return part_place(n).random || may_be_random(ref1(n,"Base_expr"),depth+1);
             default: break;
         }
         for (const char* field:{"Operands","Tf_call_args"})
             for (auto* child:lst(n,field)) if (may_be_random(child,depth+1)) return true;
-        for (const char* field:{"Prefix","Left_expr","Right_expr"})
+        for (const char* field:{"Prefix","Left_expr","Right_expr","With"})
             if (may_be_random(ref1(n,field),depth+1)) return true;
         return false;
-    }
-
-    // The variable of a part select is named by the select itself.
-    RandomPlace part_place(Node* n) {
-        RandomPlace out;
-        auto* target=ref1(n,"Actual_group");
-        if (!cur_cls_ || !target) return out;
-        auto* f=cur_cls_->find_field(n->name());
-        if (!f || f->node!=target || f->static_prop || f->vkind) return out;
-        out={"this->"+f->cpp,f};
-        out.w=out.part=f->w;
-        out.random=random_kind(f->node);
-        out.ok=true;
-        return out;
     }
 
     std::string general_reject(Node* n, const std::string& why) {
@@ -153,13 +191,22 @@
         }
         auto value="_s.read("+p.expr+", "+width_text(p.w)+")";
         if (p.lo || p.part!=p.w) value=std::string(solver())+"slice("+value+", "+std::to_string(p.lo)+", "+width_text(p.part)+")";
+        if (p.range) {
+            Node* start=nullptr;
+            std::string low;
+            if (p.range->object_type()==OT::PartSelect) start=ref1(p.range,"Right_range") ? ref1(p.range,"Right_range") : ref1(p.range,"Right_expr");
+            else start=ref1(p.range,"Base_expr");
+            if (!start || may_be_random(start)) return general_reject(n,"a part select has a random or unknown position");
+            low=as_i64(start)+" - "+std::to_string(p.low);
+            const auto w=self(p.range).w;
+            if (p.range->object_type()==OT::IndexedPartSelect && p.range->get_field_int("VpiIndexedPartSelectType")==V::VpiNegIndexed)
+                low+=" - "+std::to_string(w-1);
+            return std::string(solver())+"slice("+value+", "+low+", "+width_text(w)+")";
+        }
         if (!p.index) return value;
-        const int64_t low=p.sig->has_range ? std::min(p.sig->left_range,p.sig->right_range) : 0;
-        if (p.sig->packed_ranges.size()>1 || (p.sig->has_range && p.sig->left_range<p.sig->right_range))
-            return general_reject(n,"a bit of a packed array or of an ascending vector is selected");
         if (!may_be_random(p.index))
-            return std::string(solver())+"slice("+value+", "+as_i64(p.index)+" - "+std::to_string(low)+", 1)";
-        if (low) return general_reject(n,"a random index selects a bit of a vector that does not start at 0");
+            return std::string(solver())+"slice("+value+", "+as_i64(p.index)+" - "+std::to_string(p.low)+", 1)";
+        if (p.low) return general_reject(n,"a random index selects a bit of a vector that does not start at 0");
         return std::string(solver())+"slice(_s.shift("+value+", "+solve_value(p.index,32,false)+", false, false), 0, 1)";
     }
 
@@ -177,35 +224,63 @@
         }
     }
 
+    // The iterator of a with clause, while its method is being generated.
+    static Node* fold_iterator(Node* n) {
+        const auto kind=n->object_type();
+        if (kind!=OT::RefObj && kind!=OT::BitSelect && kind!=OT::PartSelect && kind!=OT::IndexedPartSelect) return nullptr;
+        auto* target=ref1(n,"Actual_group");
+        return target && target->parent && target->parent->object_type()==OT::MethodFuncCall &&
+            ref1(target->parent,"With") && !target->name().ends_with(".index") ? target : nullptr;
+    }
+
+    // sum, product, and, or, xor over the elements (7.12.3). Their number is known here.
+    std::string solve_fold(Node* n, const RandomPlace& place, uint32_t w, bool s) {
+        const std::string name(n->name());
+        const char* step=name=="sum" ? "add" : name=="product" ? "mul" : name=="and" ? "bit_and" : name=="or" ? "bit_or" : name=="xor" ? "bit_xor" : nullptr;
+        if (!step || !place.ok || !place.arr || place.index || !lst(n,"Tf_call_args").empty())
+            return general_reject(n,"unsupported method of a random variable: "+name);
+        const auto id=std::to_string(general_serial_++);
+        auto* with=ref1(n,"With");
+        std::unordered_set<Node*> seen;
+        const std::function<void(Node*)> bind=[&](Node* at) {
+            if (!at || !seen.insert(at).second) return;
+            if (auto* target=ref1(at,"Actual_group"); target && target->parent==n) {
+                const bool position=target->name().ends_with(".index");
+                const auto cpp=(position ? "_fp" : "_fv")+id;
+                if (auto it=sig_by_node_.find(target); it!=sig_by_node_.end()) it->second->cpp=cpp;
+                else new_sig(target,cpp,position ? 32 : place.w,position || place.sgn,true);
+            }
+            for (const char* list:{"Operands","Path_elems","Tf_call_args"}) for (auto* child:lst(at,list)) bind(child);
+            for (const char* one:{"VpiIndex","Left_range","Right_range","Base_expr","Width_expr","Prefix","With"}) bind(ref1(at,one));
+        };
+        bind(with);
+        const auto shape=with ? self(with) : SW{place.w,place.sgn};
+        const auto width=width_text(shape.w);
+        const auto item=with ? solve_value(with,shape.w,shape.s) : "_fv"+id;
+        const auto initial=name=="and" ? "~0ULL" : name=="product" ? "1ULL" : "0ULL";
+        return extended("[&]{ auto _fa"+id+" = "+solver()+"constant("+initial+", "+width+"); for (size_t _fi"+id+" = 0; _fi"+id+" < "+place.expr+
+            ".size(); ++_fi"+id+") { const uint64_t _fp"+id+" = _fi"+id+" + "+std::to_string(place.arr->lo)+"; (void)_fp"+id+"; const auto _fv"+id+
+            " = _s.read("+place.expr+"[_fi"+id+"], "+width_text(place.w)+"); (void)_fv"+id+"; _fa"+id+" = _s."+step+"(_fa"+id+", "+item+"); } return _fa"+id+"; }()",
+            shape.w,w,s);
+    }
+
     // The value at the width and signedness of its context, as gen does for ordinary expressions.
     std::string solve_value(Node* n, uint32_t w, bool s) {
         if (!n || w>64) return general_reject(n,"an expression is wider than 64 bits");
         if (!may_be_random(n)) return std::string(solver())+"constant("+gen(n,w,s)+", "+width_text(w)+")";
         const auto own=self(n);
+        if (auto* iterator=fold_iterator(n)) {
+            const auto& sig=*sig_by_node_.at(iterator);
+            if (n->object_type()==OT::RefObj) return extended(sig.cpp,sig.w,w,s);
+            auto* index=ref1(n,"VpiIndex");
+            if (n->object_type()!=OT::BitSelect || !index || may_be_random(index)) return general_reject(n,"unsupported select of an iterator");
+            return extended(std::string(solver())+"slice("+sig.cpp+", "+as_i64(index)+", 1)",1,w,s);
+        }
         switch (n->object_type()) {
-            case OT::RefObj: case OT::HierPath: case OT::BitSelect: {
+            case OT::RefObj: case OT::HierPath: case OT::BitSelect: case OT::PartSelect: case OT::IndexedPartSelect: {
                 const auto p=random_place(n);
-                const uint32_t from=p.sig && p.index ? 1 : p.part;
-                return extended(read_place(p,n),from,w,s);
-            }
-            case OT::PartSelect: case OT::IndexedPartSelect: {
-                const auto p=part_place(n);
-                if (!p.ok || p.w>64 || p.sig->packed_ranges.size()>1 || (p.sig->has_range && p.sig->left_range<p.sig->right_range))
-                    return general_reject(n,"unsupported part select");
-                const int64_t base=p.sig->has_range ? p.sig->right_range : 0;
-                std::string low;
-                if (n->object_type()==OT::PartSelect) {
-                    auto* right=ref1(n,"Right_range") ? ref1(n,"Right_range") : ref1(n,"Right_expr");
-                    if (!right) return general_reject(n,"unsupported part select");
-                    low=as_i64(right);
-                } else {
-                    auto* start=ref1(n,"Base_expr");
-                    if (!start || may_be_random(start)) return general_reject(n,"a random index starts a part select");
-                    low=as_i64(start);
-                    if (n->get_field_int("VpiIndexedPartSelectType")==V::VpiNegIndexed) low+=" - "+std::to_string(own.w-1);
-                }
-                return extended(std::string(solver())+"slice(_s.read("+p.expr+", "+width_text(p.w)+"), "+low+" - "+std::to_string(base)+", "+
-                                width_text(own.w)+")",own.w,w,s);
+                if (!p.ok) return general_reject(n,"unsupported path to a random variable");
+                return extended(read_place(p,n),p.range ? self(p.range).w : p.sig && p.index ? 1 : p.part,w,s);
             }
             case OT::SysFuncCall: {
                 const auto args=lst(n,"Tf_call_args");
@@ -222,7 +297,7 @@
                 const auto place=ref1(n,"Prefix") ? random_place(ref1(n,"Prefix")) : RandomPlace{};
                 if (n->name()=="size" && place.ok && place.arr && !place.index && place.arr->akind)
                     return extended("_s.size("+place.expr+")",32,w,s);
-                return general_reject(n,"unsupported method of a random variable: "+n->name());
+                return solve_fold(n,place,w,s);
             }
             case OT::Operation: break;
             default: return general_reject(n,"unsupported expression of a random variable");
@@ -372,7 +447,7 @@
         if (kind==OT::MethodFuncCall && n->name()=="size") return false;
         for (const char* field:{"Operands","Tf_call_args"})
             for (auto* child:lst(n,field)) if (reads_element(child,depth+1)) return true;
-        return false;
+        return kind==OT::MethodFuncCall && ref1(n,"Prefix") && reads_element(ref1(n,"Prefix"),depth+1);
     }
 
     void general_items(std::span<Node* const> items, const std::string& guard, std::string& out, const std::string& pad) {
