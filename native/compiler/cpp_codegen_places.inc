@@ -282,15 +282,6 @@
         return ref;
     }
 
-    static void replace_item(Node* owner, std::string_view field, size_t index, Node* value) {
-        const auto items = owner->get_field_list(field);
-        for (auto& stored : owner->flat_values())
-            if (auto* list = std::get_if<std::vector<Node*>>(&stored); list && list->data() == items.data() && index < list->size()) {
-                (*list)[index] = value;
-                return;
-            }
-    }
-
     // The formal directions of a call, when its target is known.
     const std::vector<int>* call_directions(Node* call) {
         Fn* fn = resolve_any_fn_call(call);
@@ -310,7 +301,7 @@
         const auto children = [&](const char* field, auto how) {
             for (size_t i = 0; i < lst(n, field).size(); ++i) {
                 Node* old = lst(n, field)[i];
-                if (Node* now = name_places(old, how(i), depth + 1, changed); now != old) replace_item(n, field, i, now);
+                if (Node* now = name_places(old, how(i), depth + 1, changed); now != old) n->replace_list_ref(field, i, now);
             }
         };
         const auto read = [](size_t) { return ElementUse::read; };
