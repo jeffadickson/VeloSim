@@ -102,7 +102,7 @@
     // is read. This only decides. The final pass then generates the driver in place of the reference,
     // see rd(), and folded_in() checks that nothing else mentions the wire.
     void fold_wires() {
-        if (!opts_.fold_wires || opts_.four_state || vpi() || opts_.root_access || opts_.savable || cov_active_ ||
+        if (!opts_.fold_wires || !opts_.inline_processes || opts_.four_state || vpi() || opts_.root_access || opts_.savable || cov_active_ ||
             any_force_ || opts_.x_initial_mode || opts_.x_assign_mode)
             return;
         constexpr size_t max_value = 4096; // Larger values gain nothing and make long lines.
