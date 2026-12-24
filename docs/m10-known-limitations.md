@@ -1516,7 +1516,7 @@ Wave 227 resolved the 3 coroutine class `native-failure`s (`t_scheduling_7`, `t_
 
 ### Out-of-scope CLI / host / PLI buckets (remain honestly rejected)
 - Reporting/coverage/debug: the `--coverage*`, `--debug*` and `--dump*` options not listed under "Ignored tool-only options" below.
-- Alternate backends/hosts: `--sc` / `-sc`, `--structs-packed`, `--public`, `--protect-lib`, `.vlt` config files with any directive not listed below, custom C++/PLI/SystemC hosts, and `compile-golden` expectations other than the two kinds described below.
+- Alternate backends/hosts: `--sc` / `-sc`, `--public`, `--protect-lib`, `.vlt` config files with any directive not listed below, custom C++/PLI/SystemC hosts, and `compile-golden` expectations other than the two kinds described below.
 - Fatal/semantic warning overrides: `-Werror-*`, `--Werror-*`, `-Wno-fatal`, `--Wno-fatal`, `-Wno-CONSTRAINTIGN`, `--Wno-CONSTRAINTIGN`.
 - Verilator-internal extensions: `$c(...)` inline C++ escapes and defining the `VERILATOR` preprocessor macro, except for drivers that compile their own DPI C sources. Those sources are already built with `-DVERILATOR`, so the SystemVerilog side must agree with them.
 
@@ -1528,9 +1528,11 @@ Every IEEE 1800-2023 Annex H argument type is passed: C numbers, `chandle`, `str
 - `t_dpi_display` still fails: it needs Verilator's `/*verilator sformat*/` extension.
 
 ### Ignored tool-only options (C# path)
-The adapter drops options that only tune, report on or debug Verilator, instead of rejecting the driver. `TOOL_FLAGS`, `TOOL_OPERANDS` and `VLT_DIRECTIVES` in `velosim_backend.py` are the complete list. Each drop is recorded as `ignored_options` in the driver's `velosim.json`.
+The adapter drops options that only tune, report on or debug Verilator, instead of rejecting the driver. `TOOL_FLAGS`, `TOOL_OPERANDS`, `TOOL_LEVELS` and `VLT_DIRECTIVES` in `velosim_backend.py` are the complete list. Each drop is recorded as `ignored_options` in the driver's `velosim.json`.
 - An ignored option is not an implemented one. `--coverage*` produces no coverage data and `--trace-fst` writes no FST file. Drivers that inspect such output still fail their own check.
 - Options that can change simulation results, such as `--converge-limit`, are still rejected.
+- `--structs-packed` is ignored. It gives unpacked structures the packed layout Verilator used before 5.006, which code that is legal under IEEE 1800-2023 7.2 can't tell apart.
+- `timing_off` and `timing_on` in a `.vlt` file are not ignored. The front end reads them through `--timing-control` and drops the delays on those lines.
 - A driver whose compile golden records illegal code passes only if the C# front end refuses the same source lines for the same reasons. `ILLEGAL_SOURCE` in `velosim_backend.py` pairs each front end error with Verilator's wording. An extra error, a missing one or an error that means "not supported" fails the driver.
 - A compile golden that records only a Verilator limit (`%Error-UNSUPPORTED` or an internal error) is set aside when the driver writes `fails=test.vlt_all`, as upstream does for other simulators (approved by Jeff, 2026-12-23). The code is legal, so VeloSim must build it, and run it if the driver does. The driver's `velosim.json` records the golden as `verilator_limit_golden_sha256`. Many of these drivers never run a simulation, so a pass can mean only that the code builds. Drivers that write `fails=True` are still rejected.
 - `VERILATOR_LIMIT` lists the plain errors with which Verilator refuses legal code. A golden with only the `UNOPTFLAT` warning is also set aside for `fails=test.vlt_all`, because that warning is about speed.
@@ -1591,6 +1593,18 @@ Strings, class handles, events, class properties, records with such members, and
 - `t_var_types`: `--x-assign 1` / strict 2-state vs 4-state mode distinction preserved (never silently substituted).
 - `t_tri_struct_packed`: a child driving one struct member through an `inout` port must reach the parent. Verilator records its own failure to do so (its issue 4925) as the expected `$stop`; VeloSim passes the test's check, so the driver reports a failure.
 - `t_tri_assigndly_nba`: two `always` blocks assign one variable, and Verilator resolves those assignments like the drivers of a net. Under §10.4.2 the last nonblocking update wins.
+
+- `t_timing_osc`: `a <= #d b` takes the value of `b` when the statement runs (9.4.5); the expected output takes it when the delay ends.
+- `t_display`, `t_display_noopt`: a backslash before a line break in a string joins the lines (5.9); the expected output keeps the break. VeloSim also still formats some items differently there: the space after `%v`, the widths in `%6b`, `%03t` and `%-8t`, a real passed to `%d`, and x or z literals in two-state mode.
+- `t_gen_upscope`, `t_genfor_signed`: only the order of `initial` processes in different instances differs, which 4.7 leaves open.
+- `t_config_rules`: a configuration names module `m42alt`, which the test never declares, so VeloSim refuses it (33.4.1.5).
+- `t_infinite_recursion`: declares `pre_randomize` as a task; 18.6.2 makes it a void function.
+- `t_unopt_converge_run_bad`, `t_unopt_converge_initial_run_bad`: expect Verilator's own iteration limit to stop code that settles by itself.
+
+### Waveforms
+- The root scope takes the name the host gives the model's constructor. An empty name, as in a generated main program, adds no scope.
+- `$dumpvars` accepts depth 0 with the top module or with one instance or generate block below the calling scope. Other depths and several scopes are rejected.
+- Arrays of up to 32 elements are recorded element by element. Larger ones are left out.
 
 ### High impedance in the two-state backend
 `cpp_codegen_nets.inc` resolves every net that has a pull, a strength, a wired type or a driver that can release it. A net with bits that can float has a second signal, `<net>__en`, holding a one for each driven bit. `===`, `!==` and exact `case` read it; other operators see a floating bit as zero.

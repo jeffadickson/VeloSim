@@ -705,7 +705,7 @@ int main(int argc, char** argv) {
                     "int main(int argc, char** argv) {\n"
                     "  VerilatedContext context;\n"
                     "  context.commandArgs(argc, argv);\n"
-                    "  " + cls + " model(&context);\n"
+                    "  " + cls + " model(&context, \"\");\n"
                     + (trace ? "  VerilatedVcdC trace;\n  model.trace(&trace);\n" : "") +
                     "  for (;;) {\n"
                     "    if (!context.gotFinish()) model.eval();\n"

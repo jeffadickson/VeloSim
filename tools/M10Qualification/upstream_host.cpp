@@ -1,7 +1,14 @@
 // Diagnostic host for plain simulator drivers only. Mirror the default v5.050
 // fixed-step and event-driven schedules. No exit status or printed marker grants M10 credit.
 #include "Vt.h"
+#include <cstddef>
 #include <cstdio>
+#include <type_traits>
+#ifdef VS_RUNTIME_TIMEOUT
+#include <chrono>
+#include <cstdlib>
+#include <thread>
+#endif
 
 // Standalone screening callers retain the original defaults.
 #ifndef VS_TIMING_LOOP
@@ -141,8 +148,26 @@ int main(int argc, char** argv) {
     VerilatedContext context;
     context.commandArgs(argc, argv);
     configure_assertions(context);
+#ifdef VS_RUNTIME_TIMEOUT
+    // Same contract as Verilator's --debug-runtime-timeout. A detached thread
+    // also ends a run that is blocked in $system, and needs no POSIX alarm.
+    std::thread([] {
+        std::this_thread::sleep_for(std::chrono::seconds(VS_RUNTIME_TIMEOUT));
+        std::printf("\n%%Error: Alarm signal received, '--debug-runtime-timeout %d' exceeded\n\nAborting...\n",
+                    VS_RUNTIME_TIMEOUT);
+        std::fflush(stdout);
+        std::_Exit(1);
+    }).detach();
+#endif
     if (context.gotError()) return 1; // Invalid reset options must not start simulation.
     vsim_rt::sv_srandom(0);
-    Vt model(&context);
-    return exercise(model, context);
+    // Verilator's test wrapper names its model "top". A generated main leaves it unnamed.
+    // A null pointer, unlike a literal, can't stand for a bool member of an aggregate.
+    if constexpr (std::is_constructible_v<Vt, VerilatedContext*, std::nullptr_t>) {
+        Vt model(&context, VS_SELF_DRIVEN ? "" : "top");
+        return exercise(model, context);
+    } else {
+        Vt model(&context);
+        return exercise(model, context);
+    }
 }

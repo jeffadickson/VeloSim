@@ -43,6 +43,8 @@ TOOL_FLAGS = frozenset((
     "-fno-const-bit-op-tree", "-fno-dedup", "-fno-dfg-peephole", "-fno-dfg-push-down-sels",
     "-fno-inline-cfuncs", "-fno-life-post", "-fno-reloop", "-fno-subst", "-fno-subst-const",
     "-fno-table", "-fno-assemble", "--runtime-debug", "--no-decoration", "-no-l2name", "-no-dump-tree",
+    "-bbox-unsup", "--bbox-unsup", "-no-MMD", "--no-MMD", "--no-unlimited-stack",
+    "-structs-packed", "--structs-packed",
     "-fno-dfg", "--report-unoptflat",
     "+access+rwc",  # another simulator's debug visibility, given to every simulator but Verilator
 ))
@@ -51,27 +53,36 @@ TOOL_OPERANDS = {
     "-LDFLAGS": r"-ggdb|-rdynamic", "--expand-limit": r"[0-9]{1,10}",
     "--output-split": r"[0-9]{1,10}", "--output-split-cfuncs": r"[0-9]{1,10}",
     "--reloop-limit": r"[0-9]{1,10}", "--fslice-element-limit": r"[0-9]{1,10}",
-    "--dumpi-V3SchedAcyclic": r"[0-9]",
+    "--output-split-ctrace": r"-1|[0-9]{1,10}", "--debugi": r"[0-9]{1,2}",
     "--public": r"--private",  # the second one cancels the first
 }
+# Per-pass verbosity, such as --dumpi-tree 0 or --dumpi-V3LinkDot 6.
+TOOL_LEVELS = re.compile(r"--(?:debugi|dumpi)-[A-Za-z0-9-]+")
 # Reports that VeloSim writes itself. They hold only what VeloSim really counts,
 # so a driver that looks for a figure of a Verilator pass still fails.
 REPORT_OPTIONS = (["--stats"], ["--make", "json"])
 # Configuration directives that only steer Verilator's optimizer or visibility.
 VLT_DIRECTIVES = frozenset(("inline", "no_inline", "public", "clocker", "no_clocker",
                             "split_var"))
+VLT_TIMING = frozenset(("timing_off", "timing_on"))
 
 
-def tool_only_config(path):
-    """Accept a .vlt file only when every directive in it is tool-only."""
+def config_kind(path):
+    """Classify a .vlt file whose every directive is understood, or return None.
+
+    "tool" only steers Verilator itself. "timing" also has timing_off or
+    timing_on lines, which the front end applies through --timing-control.
+    """
     try:
         text = Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeError):
-        return False
+        return None
     lines = [line.strip() for line in re.sub(r"//[^\n]*|/\*.*?\*/", "", text, flags=re.S).splitlines()]
     lines = [line for line in lines if line]
-    return (lines[:1] == ["`verilator_config"]
-            and all(line.split()[0] in VLT_DIRECTIVES for line in lines[1:]))
+    words = {line.split()[0] for line in lines[1:]}
+    if lines[:1] != ["`verilator_config"] or not words <= VLT_DIRECTIVES | VLT_TIMING:
+        return None
+    return "timing" if words & VLT_TIMING else "tool"
 
 
 def split_tool_options(groups):
@@ -82,11 +93,14 @@ def split_tool_options(groups):
     while index < len(words):
         word = words[index]
         index += 1
-        if word in TOOL_FLAGS or (word.endswith(".vlt") and not word.startswith(("-", "+"))
-                                  and tool_only_config(word)):
+        config = config_kind(word) if word.endswith(".vlt") and not word.startswith(("-", "+")) else None
+        if word in TOOL_FLAGS or config == "tool":
             dropped.append(word)
-        elif (word in TOOL_OPERANDS and index < len(words)
-              and re.fullmatch(TOOL_OPERANDS[word], words[index])):
+        elif config == "timing":
+            kept.extend(("--timing-control", word))
+        elif (index < len(words)
+              and (word in TOOL_OPERANDS and re.fullmatch(TOOL_OPERANDS[word], words[index])
+                   or TOOL_LEVELS.fullmatch(word) and re.fullmatch(r"[0-9]{1,2}", words[index]))):
             dropped.extend((word, words[index]))
             index += 1
         else:
@@ -386,7 +400,7 @@ def install(namespace):
                         p[group] = [shlex.quote(word) for word in kept]
                         reports |= found
                     kept, dropped = split_tool_options(p.get(group, []))
-                    if dropped:
+                    if dropped or "--timing-control" in kept:
                         p[group] = [shlex.quote(word) for word in kept]
                         self.ignored_options.extend(dropped)
             # Drivers write fails=test.vlt_all, which is false in this scenario even
@@ -432,6 +446,7 @@ def install(namespace):
             x_initial_mode = None
             top_module = None
             timescale_override = None
+            runtime_timeout = None
             extra_frontend_flags = []
             lang_ext_prefixes = (
                 "+1800-2009ext+", "+1800-2012ext+", "+1800-2017ext+", "+1800-2023ext+",
@@ -556,6 +571,14 @@ def install(namespace):
                         rejected_opts.append(opt)
                     else:
                         x_initial_mode = val
+                elif csharp and opt == "--debug-runtime-timeout":
+                    # Verilator's generated main stops the run after this many wall-clock seconds.
+                    val = options[oi] if oi < len(options) else ""
+                    oi += 1
+                    if not re.fullmatch(r"[1-9][0-9]{0,4}", val):
+                        rejected_opts.append(opt)
+                    else:
+                        runtime_timeout = val
                 elif csharp and base_opt in ("--language", "-language"):
                     val = eq_val if eq else (options[oi] if oi < len(options) else "")
                     if not eq and oi < len(options):
@@ -577,7 +600,7 @@ def install(namespace):
                         rejected_opts.append(opt)
                     else:
                         extra_frontend_flags.extend(["-G", val])
-                elif csharp and base_opt in ("--work", "-work", "-libmap", "--libmap"):
+                elif csharp and base_opt in ("--work", "-work", "-libmap", "--libmap", "--timing-control"):
                     val = eq_val if eq else (options[oi] if oi < len(options) else "")
                     if not eq and oi < len(options):
                         oi += 1
@@ -634,8 +657,11 @@ def install(namespace):
                 if "--dpi-hdr-only" in words and "-Mdir" in words[:-1]:
                     header_dir = Path(words[words.index("-Mdir") + 1])
             if lint:
+                # A language version changes how the source is read, not what a lint run does.
+                reads_only = (len(options) == 2 and options[0] in ("--language", "-language")
+                              and options[1] in valid_langs)
                 if (p["make_main"] or p["make_top_shell"] or p.get("verilator_make_gmake", True)
-                        or not refusal and (options or p.get("expect_filename") or p.get("fails"))
+                        or not refusal and (options and not reads_only or p.get("expect_filename") or p.get("fails"))
                         or p.get("timing_loop") or p.get("verilator_flags3") or p.get("driver_verilator_flags")):
                     self.unsupported("unsupported positive lint contract")
             bad_make_flags = any(
@@ -734,7 +760,7 @@ def install(namespace):
                     if "=" not in val or val.startswith("="):
                         self.unsupported("compile argument " + arg + " " + val)
                     continue
-                elif csharp and base_arg in ("--work", "-work", "-libmap", "--libmap"):
+                elif csharp and base_arg in ("--work", "-work", "-libmap", "--libmap", "--timing-control"):
                     val = eq_val if eq else next(remaining, "")
                     if not val or val.startswith("-"):
                         self.unsupported("compile argument " + arg + " " + val)
@@ -855,8 +881,7 @@ def install(namespace):
                 keep_calls = sum(flag in function_flags for flag in [*options, *flags])
                 public_flat = options.count("--public-flat-rw")
                 if (keep_calls > 1 or public_flat > 1 or
-                        (public_flat and (self_driven or any(
-                            f in ("-fno-inline", "--fno-inline") for f in flags)))):
+                        (public_flat and any(f in ("-fno-inline", "--fno-inline") for f in flags))):
                     self.unsupported("combined or repeated C# emission options")
                     return
             out = Path(self.obj_dir, f"build{len(self.events)}")
@@ -953,14 +978,14 @@ def install(namespace):
                             return
                         args.extend(["-G", val])
                         continue
-                    if base_flag in ("--work", "-work", "-libmap", "--libmap"):
+                    if base_flag in ("--work", "-work", "-libmap", "--libmap", "--timing-control"):
                         val = fval if feq else (rest[idx] if idx < len(rest) else "")
                         if not feq and idx < len(rest):
                             idx += 1
                         if not val or val.startswith("-"):
                             self.unsupported("C# standalone option " + flag)
                             return
-                        if base_flag in ("-libmap", "--libmap"):
+                        if base_flag in ("-libmap", "--libmap", "--timing-control"):
                             args.extend([base_flag, managed(val) if os.path.isabs(val) else val])
                         else:
                             args.extend([base_flag, val])
@@ -1216,6 +1241,7 @@ def install(namespace):
                       "-fslp-vectorize", "-pthread", "-I" + str(out), *runtime, *dpi_defs,
                       f"-DVS_TIMING_LOOP={int((timed and not no_timing_opt) or self_driven)}", f"-DVS_SELF_DRIVEN={int(self_driven)}",
                       f"-DVS_SIM_TIME={limit}ULL",
+                      *([f"-DVS_RUNTIME_TIMEOUT={runtime_timeout}"] if runtime_timeout else []),
                       f"-DVS_MULT={scale}ULL", "upstream_host.cpp", *dpi_objs,
                       "-o", binary], str(out / "native.log"))
             self.binary = binary

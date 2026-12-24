@@ -111,7 +111,8 @@ class Contracts(unittest.TestCase):
                         "split_var -module \"l*\" -var \"v\"\n")
         accepted = [*sorted(backend.TOOL_FLAGS), "--compiler msvc", "--make gmake", "--output-split 10",
                     "--output-split-cfuncs 1", "--reloop-limit 63", "-CFLAGS -Wno-unused", "--expand-limit 5",
-                    "-CFLAGS -ggdb", "-LDFLAGS -ggdb", "-LDFLAGS -rdynamic", str(safe)]
+                    "-CFLAGS -ggdb", "-LDFLAGS -ggdb", "-LDFLAGS -rdynamic",
+                    "--output-split-ctrace -1", "--debugi 3", "--dumpi-tree 0", "--debugi-V3Width 9", str(safe)]
         with patch.dict(backend.os.environ, env):
             for group in ("verilator_flags2", "v_flags2"):
                 for option in accepted:
@@ -130,17 +131,28 @@ class Contracts(unittest.TestCase):
             self.assertEqual(row["ignored_options"], accepted[-1].split())
             unsafe = []
             for index, text in enumerate(("`verilator_config\nfull_case -file \"t.v\"\n",
-                                          "`verilator_config\ninline -module \"a\"\ntiming_off -file \"t.v\"\n",
+                                          "`verilator_config\ntiming_off -file \"t.v\"\nlint_off -file \"t.v\"\n",
                                           "inline -module \"a\"\n", "")):
                 path = self.root / f"unsafe{index}.vlt"
                 path.write_text(text)
                 unsafe.append(str(path))
-            for option in ("--converge-limit 5", "--sc", "-Werror-WIDTH", "-Wno-fatal", "--structs-packed",
+            for option in ("--converge-limit 5", "--sc", "-Werror-WIDTH", "-Wno-fatal", "--dumpi-tree x",
                            "--compiler other", "--compiler", "--output-split -1", "-CFLAGS -DX=1", "-LDFLAGS -lother",
                            "--stats --unknown", str(self.root / "missing.vlt"), *unsafe):
                 for group in ("verilator_flags2", "v_flags2"):
                     with self.subTest(group=group, option=option), self.assertRaises(RuntimeError):
                         t.compile(**{group: [option]})
+            # Where delays are off changes results, so the front end gets the file.
+            timing = self.root / "timing.vlt"
+            timing.write_text("`verilator_config\ninline -module \"a\"\ntiming_off -file \"t.v\"\n")
+            for group in ("verilator_flags2", "v_flags2"):
+                with self.subTest(group=group, option="timing"):
+                    t.ignored_options = []
+                    start = len(t.events)
+                    t.compile(**{group: [str(timing)]})
+                    argv = t.events[start]["argv"]
+                    self.assertEqual(argv[argv.index("--timing-control") + 1], str(timing))
+                    self.assertEqual(t.ignored_options, [])
             # Reports are written by the generator, never recorded as ignored.
             for options, option, name in ((["--stats", "+define+KEPT=1"], "--stats", "__stats.txt"),
                                           (["--make json +define+KEPT=1"], "--make-json", ".json")):
@@ -709,7 +721,7 @@ class Contracts(unittest.TestCase):
         t = self.test
         with patch.dict(backend.os.environ, env):
             for wrong in ("--public-flat-rwx", "--public-flat-rw --public-flat-rw",
-                          "--public-flat-rw --binary", "--public-flat-rw -fno-inline",
+                          "--public-flat-rw -fno-inline",
                           "-fno-inline-funcs --fno-inline-funcs"):
                 with self.assertRaises(RuntimeError):
                     t.compile(verilator_flags2=[wrong])

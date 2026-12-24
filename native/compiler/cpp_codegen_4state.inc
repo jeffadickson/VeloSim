@@ -1027,7 +1027,7 @@ private:
                 if (c) o += I + "    if (!" + truth4(c) + ") break;\n";
                 loop_labels_.push_back(label);
                 o += I + "    {\n";
-                gen_stmt4(ref1(s, "VpiStmt"), o, in + 3, comb);
+                gen_loop_body(s, [&](Node* body) { gen_stmt4(body, o, in + 3, comb); });
                 o += I + "    }\n";
                 loop_labels_.pop_back();
                 o += I + "    " + label + ":;\n";
@@ -1638,8 +1638,8 @@ private:
         o += "  void eval_step() { eval(); }\n";
         if (!vpi4()) return o;
         o += "  void trace(VerilatedVcdC* tfp, int = 99) { if (tfp) tfp->attach(&vsim_rt::Runtime::instance()); }\n";
-        o += "  void _register_vpi() {\n    auto& rt = vsim_rt::Runtime::instance();\n";
-        o += "    rt.attach(_ctx, [this] { eval(); }, this, \"" + cstr(opts_.vpi_product) + "\");\n";
+        o += "  void _register_vpi(const char* nm) {\n    auto& rt = vsim_rt::Runtime::instance();\n";
+        o += "    rt.attach(_ctx, [this] { eval(); }, this, \"" + cstr(opts_.vpi_product) + "\");\n    rt.model_name = nm ? nm : \"\";\n";
         for (const ScopeMeta& sm : scope_meta_)
             o += "    rt.add_scope(\"" + cstr(sm.name) + "\", \"" + cstr(sm.def) + "\", " + std::to_string(sm.parent) + (sm.pkg ? ", true, " : ", false, ") + std::to_string(sm.timeunit) + ", " + std::to_string(sm.timeprec) + ");\n";
         for (auto& s : sigs_) {
@@ -1655,9 +1655,12 @@ private:
                  std::to_string(a->ew) + ", sizeof(" + LT(a->ew) + "), " + std::to_string(a->lo) + ", " + std::to_string(a->depth) + ", " + BL(a->esgn) +
                  ", sizeof(uint64_t) * " + LT(a->ew) + "::N);\n" +
                  "    rt.arrs.back().left = " + std::to_string(a->left) + "; rt.arrs.back().right = " + std::to_string(a->right) + ";\n";
+            o += array_shape(*a);
         }
-        for (const ParamMeta& pm : param_meta_)
+        for (const ParamMeta& pm : param_meta_) {
             o += "    rt.add_param(" + std::to_string(pm.scope) + ", \"" + cstr(pm.name) + "\", " + lit(pm.val) + ", " + std::to_string(pm.w) + ", " + (pm.sgn ? "true" : "false") + ");\n";
+            if (pm.real) o += "    rt.sigs.back().kind = 1;\n";
+        }
         o += "  }\n";
         return o;
     }
@@ -1729,7 +1732,7 @@ private:
         o += "    if (!_finished) settle();\n    } catch (const ModelExit&) {}\n";
         for (const Arr* a : comb_arrs_) o += "    p_" + a->cpp + " = " + a->cpp + ";\n";
         for (size_t i = 0; i < edge_code4_.size(); ++i) o += "    prev_e" + std::to_string(i) + " = " + edge_code4_[i] + ";\n";
-        if (vpi4()) o += "    _register_vpi();\n";
+        if (vpi4()) o += "    _register_vpi(nm);\n";
         o += "  }\n";
         if (vpi4()) o += "  ~" + cls + "() { vsim_rt::Runtime::instance().detach(this); }\n";
         o += "  void init_var_values() {\n" + init_code4_ + "  }\n";
