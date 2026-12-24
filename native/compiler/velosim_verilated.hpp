@@ -346,9 +346,12 @@ public:
         const auto leaf = file.substr(file.find_last_of("/\\") + 1);
         const char* k = kind ? kind : "unique";
         const bool is_synth = (std::strncmp(k, "synthesis", 9) == 0);
-        std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: %s%s, but multiple matches found for '%u'h%llx'\n",
+        std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: %s%s, but multiple matches found",
                     static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line,
-                    scope ? scope : "", k, is_synth ? "" : " case", width, static_cast<unsigned long long>(val));
+                    scope ? scope : "", k, is_synth ? "" : " case");
+        // A string selector has no width and no value to show.
+        if (width) std::printf(" for '%u'h%llx'", width, static_cast<unsigned long long>(val));
+        std::printf("\n");
         if (stop) {
             std::printf("%%Error: %.*s:%u: Verilog $stop\nAborting...\n",
                         static_cast<int>(file.size()), file.data(), line);
@@ -359,13 +362,17 @@ public:
         const auto leaf = file.substr(file.find_last_of("/\\") + 1);
         const char* k = kind ? kind : "unique";
         if (std::strncmp(k, "synthesis", 9) == 0) {
-            std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: %s, but non-match found for '%u'h%llx'\n",
+            std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: %s, but non-match found",
                         static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line,
-                        scope ? scope : "", k, width, static_cast<unsigned long long>(val));
+                        scope ? scope : "", k);
+            if (width) std::printf(" for '%u'h%llx'", width, static_cast<unsigned long long>(val));
+            std::printf("\n");
         } else if (std::strcmp(k, "priority") == 0) {
-            std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: priority case, but non-match found\n",
+            std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: priority case, but non-match found",
                         static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line,
                         scope ? scope : "");
+            if (width) std::printf(" for '%u'h%llx'", width, static_cast<unsigned long long>(val));
+            std::printf("\n");
         } else {
             std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: %s case, but none matched\n",
                         static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line,

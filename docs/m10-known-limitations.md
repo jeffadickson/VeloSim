@@ -1532,7 +1532,7 @@ The adapter drops options that only tune, report on or debug Verilator, instead 
 - An ignored option is not an implemented one. `--coverage*` produces no coverage data and `--trace-fst` writes no FST file. Drivers that inspect such output still fail their own check.
 - Options that can change simulation results, such as `--converge-limit`, are still rejected.
 - `--structs-packed` is ignored. It gives unpacked structures the packed layout Verilator used before 5.006, which code that is legal under IEEE 1800-2023 7.2 can't tell apart.
-- `timing_off` and `timing_on` in a `.vlt` file are not ignored. The front end reads them through `--timing-control` and drops the delays on those lines.
+- `timing_off` and `timing_on` in a `.vlt` file are not ignored. The front end reads the file and drops the delays on those lines, as it does for `full_case` and `parallel_case` checks.
 - A driver whose compile golden records illegal code passes only if the C# front end refuses the same source lines for the same reasons. `ILLEGAL_SOURCE` in `velosim_backend.py` pairs each front end error with Verilator's wording. An extra error, a missing one or an error that means "not supported" fails the driver.
 - A compile golden that records only a Verilator limit (`%Error-UNSUPPORTED` or an internal error) is set aside when the driver writes `fails=test.vlt_all`, as upstream does for other simulators (approved by Jeff, 2026-12-23). The code is legal, so VeloSim must build it, and run it if the driver does. The driver's `velosim.json` records the golden as `verilator_limit_golden_sha256`. Many of these drivers never run a simulation, so a pass can mean only that the code builds. Drivers that write `fails=True` are still rejected.
 - `VERILATOR_LIMIT` lists the plain errors with which Verilator refuses legal code. A golden with only the `UNOPTFLAT` warning is also set aside for `fails=test.vlt_all`, because that warning is about speed.
@@ -1581,18 +1581,31 @@ Strings, class handles, events, class properties, records with such members, and
 - `t_constraint_global_cls_arr`: a class handle compared with an integer is refused (8.4).
 - `t_math_div.v:109-110`: division by a run-time zero is X, which two-state mode shows as 0.
 - `t_param_type5`: the expected `$typename` text is Verilator's own spelling, not the one in 20.6.1.
+- `t_math_shortreal`: `shortreal` has 32 bits (6.12). Verilator documents that it reads `shortreal` as `real`. `vfe-cs --shortreal-as-real` does the same, and the test adapter passes it. The default keeps 32 bits.
 - `t_typename`: 6.6 and 20.6.1 leave the spelling of enum and class names to the tool; the golden has Verilator's.
 - `t_split_var_0`, `t_split_var_2_trace`: both read element 1 of an array declared `[-1:0]`. That index is out of range and gives X (7.4.5), or 0 in two-state mode; Verilator returns a neighbouring element.
 - `t_param_in_func`, `t_param_in_func_noinline`: `4'(8)` of a signed constant is -8 (6.24.1), so the index is out of range; Verilator reads element 8.
-- `t_math_shortreal.v:85`: IEEE 32-bit `shortreal` precision preserved.
 - `t_select_plus.v:65`: IEEE 1800 §11.5.1 partial out-of-bounds write yields `80'h0f` (Verilator produces `80'h0e`).
 - `t_math_signed5.v:150-152`: two-state mode evaluates `0/0 == 0` (`4'he`) without fabricating X; four-state mode produces `4'bxxxx`.
-- `t_process`: `'{m_process:process}` vs `'{}` representation difference.
 - `t_queue_slice.v:131`: IEEE 1800-2023 §7.10.1 defines `int qi[$:5]` as max index `5` = **6** elements (`VsimBoundedQueue<..., 6>`), whereas Verilator truncates to size `5`.
 - `t_multidriven_simple`: reads the output of a combinational process immediately after a blocking write to its input, with no delay in between. IEEE 1800-2023 4.5 lets that process run only once the writer suspends. Verilator passes because it inlines the logic.
 - `t_var_types`: `--x-assign 1` / strict 2-state vs 4-state mode distinction preserved (never silently substituted).
-- `t_tri_struct_packed`: a child driving one struct member through an `inout` port must reach the parent. Verilator records its own failure to do so (its issue 4925) as the expected `$stop`; VeloSim passes the test's check, so the driver reports a failure.
+- `t_tri_struct_packed`: a child driving one struct member through an `inout` port must reach the parent. Verilator records its own failure to do so (its issue 4925) as the expected `$stop`. `VERILATOR_BUG_GOLDENS` in `velosim_backend.py` lists such drivers. They pass only when the design's own checks hold and it finishes.
 - `t_tri_assigndly_nba`: two `always` blocks assign one variable, and Verilator resolves those assignments like the drivers of a net. Under §10.4.2 the last nonblocking update wins.
+- `t_assert_unique_case`: `unique`, `unique0` and `priority` violations are reported once per time step, after the logic settles (12.4.2.1), so its lines come out in a different order than Verilator's.
+- `t_force_release`: a released variable keeps the forced value until its next assignment (10.6.2). Verilator restores the old value, and prints the same `%Error` that the driver's empty `stop` macro hides.
+- `t_assign_dff`: at cycle 5 two processes on the same clock edge race, one writing and one reading. Both orders are legal (4.7).
+- Assertion counts. VeloSim counts one result for each attempt and agrees with the Questa counts written in the drivers where there are any:
+  - `t_prop_followed_by` (28, Verilator 29), `t_property_accept_reject_on` (14, Verilator 28), `t_sequence_sexpr_throughout` (`count_fail5` 36, Verilator 25).
+  - `t_property_until_implication`: 8 failures by an independent evaluation of the sampled values, Verilator 7.
+  - `t_assert_pre`: the pass action of a negated property runs too, giving 9 passes. Verilator leaves those out.
+
+### Procedural checks, `force` and `assign`
+- A `force` or procedural `assign` follows its expression. A blocking write in the same step reaches the target before the next statement; a source changed by a continuous assignment reaches it when the logic settles.
+- A real forced onto an integer is rounded (6.12.2).
+- Not supported: a force of a concatenation from a variable, a live force inside `always_comb`, and a force whose expression reads a local variable or a net. These are refused.
+- Messages in a combinational process are printed once for each change of the values it reads. The four-state backend still prints on each evaluation.
+- `full_case` and `parallel_case` work as comments and in a `.vlt` file, as do `timing_off` and `timing_on`. Other directives in a `.vlt` file are refused.
 
 - `t_timing_osc`: `a <= #d b` takes the value of `b` when the statement runs (9.4.5); the expected output takes it when the delay ends.
 - `t_display`, `t_display_noopt`: a backslash before a line break in a string joins the lines (5.9); the expected output keeps the break. VeloSim also still formats some items differently there: the space after `%v`, the widths in `%6b`, `%03t` and `%-8t`, a real passed to `%d`, and x or z literals in two-state mode.
@@ -1612,6 +1625,7 @@ Strings, class handles, events, class properties, records with such members, and
 - Not tracked: `z` read through a virtual interface, elements of unpacked net arrays that are also used whole or sliced, `z` stored by a procedural assignment, `casez` with a floating selector, and `%b` or `%h` output, which print a zero.
 - An unpacked array of `tri`, `wand`, `wor` or similar nets is stored as a vector when its module only selects single elements. Drivers then resolve per element, and VPI and traces show one vector.
 - A subroutine that an interface declares `extern`, or that a modport exports with its full prototype, runs the body given in the exporting module. `extern forkjoin` is refused.
+- `force` and `release` with a variable index in the target are refused (IEEE 1800-2023 10.6.2), as in Verilator. Constant selects of a variable are accepted, which is an extension in both.
 - A net that also has a delayed driver keeps the older per-item lowering.
 
 ### Timing and suspension

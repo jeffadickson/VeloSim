@@ -68,14 +68,14 @@ set(registered_probes
   badelementorder tuples shapes words wordbudget wordcast retained
   badretained columns protected stream each rows soft
   graphstate methods bits pure badpure externals resetx
-  generalsched arraydelay finishstep firstevent dottedcalls functask arraylocals untimedmailbox recordhandle modportexport
+  generalsched arraydelay finishstep firstevent dottedcalls functask arraylocals untimedmailbox recordhandle modportexport disablegenerate
   latetarget
   quotient badquotient uniqslots badslot memberread statecheck badcheck
   wildstate badwild wildsweep binary64 badrealkey empty forwarded
   typebase functionbounds functioncycle scopeset seeded badseed process
   forkstate detached badfork proctimed procfinal bitlimit coupled
   sequence ordered unsigned frontfix backfix impure stop quiescent
-  forcerelease badforce procassign badprocstmt namedfork_sync baddisable
+  forcerelease sliceforce badforce procassign badprocstmt namedfork_sync baddisable
   alias_live priorityb badargs coro_fork_disable coro_4state_reject
   realargs killedwait
   rowargs dpimarshal
@@ -83,6 +83,7 @@ set(registered_probes
   streamfit textcalls ifacehandles ifacesched genclass statictask classevents
   pulls consolidated insidebounds_4state unique0_fail unique0_fail_4state
   objectprint hiermembers eventorder portnets svaforms
+  forcelive settledchecks cycledelays
   localarrays recordvalues displaytext vifmember
   recordindex rowslices observedclock
   mixedwrites modelstats wavescope objectnba
