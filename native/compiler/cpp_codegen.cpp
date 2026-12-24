@@ -31683,6 +31683,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             // Only scalar inputs have a stored copy to compare with.
             o += "  void _inputs_changed() {";
             for (size_t k = 0; k < parts_.size(); ++k) o += " _dirty" + std::to_string(k) + " = true;";
+            if (skips_settle_) o += " _changed = ~0ULL;"; // Nothing else tells which array changed
             o += " }\n";
         }
         if (!registry()) return o;
