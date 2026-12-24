@@ -4353,10 +4353,7 @@ protected:
                 found.counts |= effects.counts;
                 found.shows |= effects.shows;
             }
-            for (const auto& value : n->flat_values()) {
-                if (auto* one = std::get_if<Node*>(&value)) add(*one);
-                else if (auto* many = std::get_if<std::vector<Node*>>(&value)) std::ranges::for_each(*many, add);
-            }
+            for (const auto& slot : n->slots()) std::ranges::for_each(slot.links(), add);
         }
         return found;
     }
