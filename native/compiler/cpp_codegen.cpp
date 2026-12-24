@@ -31580,6 +31580,9 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             std::vector<std::string> bodies;
             bodies.reserve(order.size());
             std::vector<int> body_items; // The first item of each body
+            constexpr size_t target = 32 * 1024;
+            std::string loop_parts; // Functions that hold the pieces of large loops
+            size_t loop_part = 0;
             for (size_t j = 0; j < order.size(); ++j) {
                 const auto found = whole ? loop_of_.end() : loop_of_.find(order[j]);
                 body_items.push_back(order[j]);
@@ -31590,15 +31593,30 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 const int loop = found->second;
                 std::string text;
                 std::set<int> written;
+                std::vector<size_t> cuts; // Where items end that are `target` bytes apart
                 size_t items = 0;
                 for (; j < order.size(); ++j, ++items) {
                     const auto same = loop_of_.find(order[j]);
                     if (same == loop_of_.end() || same->second != loop) break;
                     text += items_[static_cast<size_t>(order[j])]->code;
+                    if (text.size() - (cuts.empty() ? 0 : cuts.back()) >= target) cuts.push_back(text.size());
                     const auto& w = items_[static_cast<size_t>(order[j])]->rw.writes;
                     written.insert(w.begin(), w.end());
                 }
                 --j;
+                // A model that skips logic weighs the text of small models, so only a very large loop is divided there.
+                if (text.size() > (skips_settle_ ? 48 : 4) * target) {
+                    if (cuts.back() != text.size()) cuts.push_back(text.size());
+                    std::string calls;
+                    size_t from = 0;
+                    for (size_t cut : cuts) {
+                        const std::string part = "_loop_part" + K + "_" + std::to_string(loop_part++) + "()";
+                        calls += "    " + part + ";\n";
+                        loop_parts += "  void " + part + " {\n" + text.substr(from, cut - from) + "  }\n";
+                        from = cut;
+                    }
+                    text = std::move(calls);
+                }
                 // A block may write a default and then the real value. Compare what a pass
                 // leaves behind, so that such a write does not count as a change.
                 std::string save, same;
@@ -31620,7 +31638,6 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 bodies.push_back("    for (int _it = 0; _it < " + limit + "; ++_it) {\n" + save + text + "    if (" + same + ") break;\n    }\n");
             }
             auto body = [&](size_t j) -> const std::string& { return bodies[j]; };
-            constexpr size_t target = 32 * 1024;
             size_t total = 0;
             for (size_t j = 0; j < bodies.size(); ++j) total += body(j).size();
             std::vector<size_t> ends;
@@ -31636,7 +31653,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 if (!ends.empty()) ends.push_back(bodies.size());
             }
             if (skips_settle_) {
-                o += "    _settle_after(~0ULL);\n  }\n" + settle_members(bodies, body_items);
+                o += "    _settle_after(~0ULL);\n  }\n" + settle_members(bodies, body_items) + loop_parts;
                 continue;
             }
             const auto helper = [&](size_t n) {
@@ -31656,6 +31673,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 while (first < ends[n]) o += body(first++);
                 o += "  }\n";
             }
+            o += loop_parts;
         }
         o += apply_live_forces + sense_members() + qual_members();
         if (any_force_) {
@@ -31890,7 +31908,14 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 }
                 o += wait_processes_ ? "      for (;;) {\n"
                                      : "      for (int _act = 0; _act < 8; ++_act) {\n";
-                for (size_t i = 0; i < P.edge_code.size(); ++i) o += "        const uint8_t c" + std::to_string(i) + " = " + P.edge_code[i] + ";\n";
+                // With thousands of clocks one function takes a compiler very long, so their values and what they
+                // start are kept in arrays that several functions share.
+                const bool many = P.edge_code.size() > 1024 && P.chg_code.empty() && !skips_settle_ && !wait_processes_ && !delayed_edges_ &&
+                    !startup_edges_ && !(has_delay_ && !oscillators_.empty());
+                const auto clock = [&](size_t i) { return many ? "_clocks" + K + "[" + std::to_string(i) + "]" : "c" + std::to_string(i); };
+                const auto start = [&](int i) { return many ? "_starts" + K + "[" + std::to_string(i) + "]" : "t" + std::to_string(i); };
+                const size_t sensed = o.size();
+                for (size_t i = 0; i < P.edge_code.size(); ++i) o += (many ? "        " : "        const uint8_t ") + clock(i) + " = " + P.edge_code[i] + ";\n";
                 for (size_t i = 0; i < P.chg_code.size(); ++i) o += "        const " + P.chg_types[i] + " cc" + std::to_string(i) + " = " + P.chg_code[i] + ";\n";
                 int j = 0;
                 std::string any;
@@ -31905,8 +31930,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                         if (!t.empty()) t += " || ";
                         const auto prev = it.wait_process >= 0 ? "_wait_last" + std::to_string(it.wait_process)
                                                               : "prev_e" + K + "_" + std::to_string(id);
-                        t += pos ? "(c" + std::to_string(id) + " && !" + prev + ")"
-                                 : "(!c" + std::to_string(id) + " && " + prev + ")";
+                        t += pos ? "(" + clock(id) + " && !" + prev + ")"
+                                 : "(!" + clock(id) + " && " + prev + ")";
                     }
                     for (int cid : it.chg_use) {
                         if (!t.empty()) t += " || ";
@@ -31931,8 +31956,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                             continue;
                         }
                     }
-                    const auto trigger = "t" + std::to_string(j);
-                    o += std::string(arm ? "        bool " : "        const bool ") +
+                    const auto trigger = start(j);
+                    o += std::string(many ? "        _any |= " : arm ? "        bool " : "        const bool ") +
                          trigger + " = " + (t.empty() ? "false" : t) + ";\n";
                     if (it.wait_process >= 0 && !it.edge_use.empty()) {
                         const auto wid = std::to_string(it.wait_process);
@@ -31942,14 +31967,31 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     if (arm)
                         arm_delays += "        if (" + trigger + " && !_edge_pc" + std::to_string(it.delayed_edge) +
                                       ") { seq" + std::to_string(seq_id[ii]) + "(); " + trigger + " = false; }\n";
-                    any += (any.empty() ? "" : " || ") + std::string("t") + std::to_string(j);
+                    if (!many) any += (any.empty() ? "" : " || ") + trigger;
                     run.push_back({j, seq_id[ii], ii});
                     ++j;
                 }
                 for (size_t i = 0; i < P.edge_code.size(); ++i) {
                     if (has_seq_udp_)
                         o += "        old_e" + K + "_" + std::to_string(i) + " = prev_e" + K + "_" + std::to_string(i) + ";\n";
-                    o += "        prev_e" + K + "_" + std::to_string(i) + " = c" + std::to_string(i) + ";\n";
+                    o += "        prev_e" + K + "_" + std::to_string(i) + " = " + clock(i) + ";\n";
+                }
+                std::string divided; // The functions of a model with many clocks
+                if (many) {
+                    const std::string sense = o.substr(sensed);
+                    o.resize(sensed);
+                    o += "        bool _any = false;\n";
+                    size_t parts = 0;
+                    for (size_t from = 0; from < sense.size(); ++parts) {
+                        const size_t line = sense.find('\n', std::min(from + 32 * 1024, sense.size() - 1)) + 1;
+                        const std::string name = "_sense" + K + "_" + std::to_string(parts) + "()";
+                        o += "        _any |= " + name + ";\n";
+                        divided += "  bool " + name + " {\n        bool _any = false;\n" + sense.substr(from, line - from) + "        return _any;\n  }\n";
+                        from = line;
+                    }
+                    divided += "  std::array<uint8_t, " + std::to_string(P.edge_code.size()) + "> _clocks" + K + "{};\n  std::array<bool, " +
+                               std::to_string(std::max(j, 1)) + "> _starts" + K + "{};\n";
+                    any = "_any";
                 }
                 for (size_t i = 0; i < P.chg_code.size(); ++i) o += "        prev_c" + K + "_" + std::to_string(i) + " = cc" + std::to_string(i) + ";\n";
                 if (!P.chg_code.empty()) o += "        _first_change" + K + " = false;\n";
@@ -32049,15 +32091,28 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     for (auto& [key, g] : last) finish(key.first, key.second, g, true);
                     std::erase_if(run, [&](const Run& ready) { return gone.count(ready.item) != 0; });
                 }
+                std::string dispatch;
+                size_t dispatches = 0;
+                const auto divide = [&] {
+                    if (dispatch.empty()) return;
+                    const std::string name = "_dispatch" + K + "_" + std::to_string(dispatches++) + "()";
+                    o += "        " + name + ";\n";
+                    divided += "  void " + name + " {\n" + dispatch + "  }\n";
+                    dispatch.clear();
+                };
                 for (size_t r = 0; r < run.size(); ++r) {
+                    std::string& o_run = many ? dispatch : o;
                     const bool opens = r == 0 || run[r - 1].trigger != run[r].trigger;
                     const bool closes = r + 1 == run.size() || run[r + 1].trigger != run[r].trigger;
-                    o += opens ? "        if (t" + std::to_string(run[r].trigger) + ") { " : std::string("          ");
-                    if (peers) o += "_startup_peer_pending = --ready != 0; ";
-                    if (cov_active_) o += "_vcov_next |= " + lit(cov_triggers_[run[r].item]) + "; ";
+                    o_run += opens ? "        if (" + start(run[r].trigger) + ") { " : std::string("          ");
+                    if (peers) o_run += "_startup_peer_pending = --ready != 0; ";
+                    if (cov_active_) o_run += "_vcov_next |= " + lit(cov_triggers_[run[r].item]) + "; ";
                     const auto group = joined.find(run[r].item);
-                    o += (group != joined.end() ? group->second : run_process("seq" + std::to_string(run[r].seq) + "();")) + (closes ? " }\n" : "\n");
+                    o_run += (group != joined.end() ? group->second : run_process("seq" + std::to_string(run[r].seq) + "();")) + (closes ? " }\n" : "\n");
+                    if (many && closes && dispatch.size() >= 32 * 1024) divide();
                 }
+                divide();
+                joined_seqs += divided;
                 if (calendar) o += "        if (slot_due) { _startup_peer_pending = false; _run_startup_slot(); }\n";
                 // Values between two regions of one step are not worth counting.
                 if (cov_active_) o += "        _vcov_quiet = true;\n";

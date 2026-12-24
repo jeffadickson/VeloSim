@@ -6662,7 +6662,7 @@ static void wave250_regressions() {
         if (target) r->set_ref("Actual_group", target);
         return r;
     };
-    // W250-1: wide (>64-bit) part-select force/release emits per-word fz/fv.
+    // W250-1: wide (>64-bit) part-select force/release changes that part of fz/fv.
     section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
@@ -6694,8 +6694,8 @@ static void wave250_regressions() {
         init->set_ref("Stmt", beg);
         top->add_list_ref("Process", init);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.header_source, "fz0{}, fv0{}") && contains(r.header_source, ".w[1]"),
-              "W250-1: wide part-select force/release emits per-word fz/fv");
+        CHECK(r.ok() && contains(r.header_source, "fz0{}, fv0{}") && contains(r.header_source, "fz0.set_wide("),
+              "W250-1: wide part-select force/release changes that part of fz/fv");
     });
     // W250-2: live force from non-startup driver is accepted (no rejection).
     section([&] {
@@ -6736,7 +6736,7 @@ static void wave250_regressions() {
         CHECK(r.ok() && contains(r.header_source, "_force_from"),
               "W250-2: live force from non-startup driver compiles cleanly");
     });
-    // W250-3: live slice force on <=64-bit scalar emits _sfact_.
+    // W250-3: a live slice force on a scalar of up to 64 bits emits _sfact_.
     section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
@@ -6757,8 +6757,8 @@ static void wave250_regressions() {
         init->set_ref("Stmt", f);
         top->add_list_ref("Process", init);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.header_source, "bool _sfact_"),
-              "W250-3: live slice force emits _sfact_ flag and applies in eval_comb");
+        CHECK(r.ok() && contains(r.header_source, "uint64_t _sfact_"),
+              "W250-3: live slice force emits a mask of the bits that follow it and applies in eval_comb");
     });
     // W250-4 is simulated by csharp_eventorder.sv.
 }

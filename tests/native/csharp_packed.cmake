@@ -2349,6 +2349,31 @@ ALWAYSPROCESS_OK]=])
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
       message(FATAL_ERROR "Wrong always process result ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "largeloop")
+    set(expected [=[
+0 12131415 400
+57 1a1d1c1f 400
+114 46474445 400
+171 eeedece3 400
+228 b2b3bcbd 400
+285 7a757477 400
+342 2e2f2c2d 400
+399 06050403 400
+LARGELOOP_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong large loop result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "manyclocks")
+    set(expected [=[
+0 1 7 76 133486
+1 2 8 76 133012
+2 3 9 76 133379
+3 4 9 76 133142
+6 75
+MANYCLOCKS_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong many clocks result ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "recordrows")
     set(expected [=[
 3 1

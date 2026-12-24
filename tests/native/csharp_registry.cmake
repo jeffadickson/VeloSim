@@ -108,7 +108,7 @@ set(registered_probes
   recordindex rowslices portelements observedclock recordtext recordrows streambits sampledclock
   mixedwrites modelstats wavescope objectnba
   mathformats storedtwo_4state strongdelays
-  constvectors vectorpatterns ifacerecords onebitvector startupwaits upwardnames partforces widepast longchains alwaysprocess
+  constvectors vectorpatterns ifacerecords onebitvector startupwaits upwardnames partforces widepast longchains alwaysprocess largeloop manyclocks
   libstrings libclasses libarrays librandom libresults libforks softbases
 )
 
