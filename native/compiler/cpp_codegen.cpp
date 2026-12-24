@@ -6718,6 +6718,16 @@ protected:
                 return;
             }
         }
+        if (rhs->object_type() == OT::MethodFuncCall && (rhs->name() == "pop_front" || rhs->name() == "pop_back") &&
+            lst(rhs, "Tf_call_args").empty()) {
+            if (Arr* queue = resolve_arr_expr(ref1(rhs, "Prefix"));
+                queue && queue->akind == 2 && queue->axes.empty() && !queue->row && same_mixed_record(queue->elem_mixed_rec, ts)) {
+                if (cur_rw_) cur_rw_->writes.insert(queue->id);
+                o += I + lhs_cpp + " = vsim_q_" + rhs->name() + "(" + arr_expr_cpp(ref1(rhs, "Prefix")) + ");\n";
+                cur_scope_ = saved_sc;
+                return;
+            }
+        }
         if (rhs->object_type() == OT::FuncCall || rhs->object_type() == OT::MethodFuncCall) {
             if (Fn* rf = resolve_any_fn_call(rhs); rf && rf->ret && same_mixed_record(rf->ret->mixed_record, ts)) {
                 o += I + lhs_cpp + " = " + gen_self(rhs, self(rhs)) + ";\n";
@@ -8078,9 +8088,9 @@ protected:
                 Ref b = base_of(n);
                 if (b.arr && b.arr->elem_cls) {
                     Node* idx = ref1(n, "VpiIndex");
-                    if (b.arr->akind == 0) return "vsim_ard_w(" + acc_arr(b.arr) + ", " + arr_index_i64(b.arr, idx, n) + ", " + std::to_string(b.arr->lo) + ")";
-                    if (b.arr->akind == 1 || b.arr->akind == 2) return "vsim_seq_rd(" + acc_arr(b.arr) + ", " + as_i64(idx) + ")";
-                    return "vsim_map_rd(" + acc_arr(b.arr) + ", " + array_key(b.arr, idx) + ")";
+                    if (b.arr->akind == 0) return "vsim_ard_w(" + selected_storage(n, b.arr) + ", " + arr_index_i64(b.arr, idx, n) + ", " + std::to_string(b.arr->lo) + ")";
+                    if (b.arr->akind == 1 || b.arr->akind == 2) return "vsim_seq_rd(" + selected_storage(n, b.arr) + ", " + as_i64(idx) + ")";
+                    return "vsim_map_rd(" + selected_storage(n, b.arr) + ", " + array_key(b.arr, idx) + ")";
                 }
                 return "nullptr";
             }
@@ -8111,7 +8121,7 @@ protected:
                     if (std::any_of(f->param_dirs.begin(), f->param_dirs.end(), [](int dir) { return dir != 1; }))
                         return gen(n, 64, false);
                     gen_fn(f);
-                    std::string call = ((f->owner_cls && f->is_static && cur_cls_ != f->owner_cls) ? (f->owner_cls->cpp + "::" + f->cpp) : f->cpp) + "(";
+                    std::string call = callee(f, n) + "(";
                     for (size_t i = 0; i < f->params.size(); ++i) {
                         if (i) call += ", ";
                         if (sequence_input(f,i)) {
@@ -10600,9 +10610,9 @@ protected:
             if (b.arr && b.arr->elem_is_event) {
                 if (cur_rw_) cur_rw_->reads.insert(b.arr->id);
                 if (b.arr->akind == 1 || b.arr->akind == 2)
-                    return "vsim_seq_rd(" + acc_arr(b.arr) + ", " + array_key(b.arr, idx) + ")";
+                    return "vsim_seq_rd(" + selected_storage(n, b.arr) + ", " + array_key(b.arr, idx) + ")";
                 if (b.arr->akind == 3)
-                    return "vsim_map_rd(" + acc_arr(b.arr) + ", " + array_key(b.arr, idx) + ")";
+                    return "vsim_map_rd(" + selected_storage(n, b.arr) + ", " + array_key(b.arr, idx) + ")";
                 return "([&]() -> vsim_rt::VEvent { const int64_t _ix = (" + arr_index_i64(b.arr, idx, n) + ") - " +
                        std::to_string(b.arr->lo) + "; return (_ix >= 0 && _ix < " + std::to_string(b.arr->depth) +
                        ") ? " + acc_arr(b.arr) + "[static_cast<size_t>(_ix)] : vsim_rt::VEvent::null_event(); }())";
@@ -11157,6 +11167,12 @@ protected:
     // the caller's scope instead, and C++ written for Verilator looks up its signals there.
     bool caller_scoped(const Fn* f) const {
         return f->is_dpi_import && f->dpi_context && f->dpi_scope_name == "$unit" && opts_.vpi_objects && opts_.vpi_product == "Verilator";
+    }
+
+    // The array that an element select reads. A path names the object that holds it.
+    std::string selected_storage(Node* select, Arr* a) {
+        Node* base = ref1(select, "Actual_group");
+        return base && base->object_type() == OT::HierPath ? arr_expr_cpp(base) : acc_arr(a);
     }
 
     std::string callee(const Fn* f, const Node* call) const {
@@ -12221,9 +12237,9 @@ protected:
             }
             if (b.arr && b.arr->axes.empty() && b.arr->elem_is_str) {
                 std::string k = array_key(b.arr, idx);
-                if (b.arr->akind == 1 || b.arr->akind == 2) return "vsim_seq_rd(" + acc_arr(b.arr) + ", " + k + ")";
-                if (b.arr->akind == 3) return "vsim_map_rd(" + acc_arr(b.arr) + ", " + k + ")";
-                return "vsim_ard_w(" + acc_arr(b.arr) + ", " + arr_index_i64(b.arr, idx, n) + ", " + std::to_string(b.arr->lo) + ")";
+                if (b.arr->akind == 1 || b.arr->akind == 2) return "vsim_seq_rd(" + selected_storage(n, b.arr) + ", " + k + ")";
+                if (b.arr->akind == 3) return "vsim_map_rd(" + selected_storage(n, b.arr) + ", " + k + ")";
+                return "vsim_ard_w(" + selected_storage(n, b.arr) + ", " + arr_index_i64(b.arr, idx, n) + ", " + std::to_string(b.arr->lo) + ")";
             }
         }
         if (n->object_type() == OT::HierPath) {
@@ -13092,21 +13108,21 @@ protected:
                         return "(static_cast<bool>(" + gen_cls_expr(n, b.arr->elem_cls) + ") ? 1ULL : 0ULL)";
                     std::string k = (b.arr->akind == 0) ? arr_index_i64(b.arr, idx, n) : array_key(b.arr, idx);
                     if (b.arr->elem_is_str) {
-                        std::string sr = (b.arr->akind == 1 || b.arr->akind == 2) ? ("vsim_seq_rd(" + acc_arr(b.arr) + ", " + k + ")")
-                                       : (b.arr->akind == 3) ? ("vsim_map_rd(" + acc_arr(b.arr) + ", " + k + ")")
-                                       : ("vsim_ard_w(" + acc_arr(b.arr) + ", " + k + ", " + std::to_string(b.arr->lo) + ")");
+                        std::string sr = (b.arr->akind == 1 || b.arr->akind == 2) ? ("vsim_seq_rd(" + selected_storage(n, b.arr) + ", " + k + ")")
+                                       : (b.arr->akind == 3) ? ("vsim_map_rd(" + selected_storage(n, b.arr) + ", " + k + ")")
+                                       : ("vsim_ard_w(" + selected_storage(n, b.arr) + ", " + k + ", " + std::to_string(b.arr->lo) + ")");
                         return compat() ? ("vsim_rt::sv_str_to_u64(" + sr + ")") : "0ULL";
                     }
                     if (b.arr->akind == 1 || b.arr->akind == 2)
-                        return b.arr->ew > 64 ? ("vsim_seq_rd(" + acc_arr(b.arr) + ", " + k + ")") : ("static_cast<uint64_t>(vsim_seq_rd(" + acc_arr(b.arr) + ", " + k + "))");
+                        return b.arr->ew > 64 ? ("vsim_seq_rd(" + selected_storage(n, b.arr) + ", " + k + ")") : ("static_cast<uint64_t>(vsim_seq_rd(" + selected_storage(n, b.arr) + ", " + k + "))");
                     // Sparse record maps have no user default. A missing value
                     // warns at the source selection, unlike a membership query.
                     if (b.arr->sparse_rows)
-                        return "static_cast<uint64_t>(vsim_sparse_rd(" + acc_arr(b.arr) + ", " + k + ", \"" +
+                        return "static_cast<uint64_t>(vsim_sparse_rd(" + selected_storage(n, b.arr) + ", " + k + ", \"" +
                                cstr(n->file) + "\", " + std::to_string(n->line_no) + "))";
                     if (b.arr->akind == 3)
-                        return b.arr->ew > 64 ? ("vsim_map_rd(" + acc_arr(b.arr) + ", " + k + ")") : ("static_cast<uint64_t>(vsim_map_rd(" + acc_arr(b.arr) + ", " + k + "))");
-                    return (b.arr->ew > 64 ? "vsim_ard_w(" : "vsim_ard(") + acc_arr(b.arr) + ", " + k + ", " + std::to_string(b.arr->lo) + ")";
+                        return b.arr->ew > 64 ? ("vsim_map_rd(" + selected_storage(n, b.arr) + ", " + k + ")") : ("static_cast<uint64_t>(vsim_map_rd(" + selected_storage(n, b.arr) + ", " + k + "))");
+                    return (b.arr->ew > 64 ? "vsim_ard_w(" : "vsim_ard(") + selected_storage(n, b.arr) + ", " + k + ", " + std::to_string(b.arr->lo) + ")";
                 }
                 if (b.sig && b.sig->vkind == 2)  // s[i] on a string: byte at index i
                     return "static_cast<uint64_t>(vsim_rt::sv_str_getc_s(" + rd_raw(b.sig) + ", " + as_i64(idx) + "))";

@@ -88,7 +88,7 @@ set(registered_probes
   recordindex rowslices observedclock recordtext recordrows streambits sampledclock
   mixedwrites modelstats wavescope objectnba
   mathformats storedtwo_4state strongdelays
-  libstrings libclasses libarrays librandom
+  libstrings libclasses libarrays librandom libresults
 )
 
 function(check_probe_list variable)
