@@ -325,7 +325,6 @@
     struct Accumulation {
         Node* target = nullptr;
         Node* value = nullptr;
-        LV lv;
         SW context;
     };
     std::optional<Accumulation> accumulation(Node* body) {
