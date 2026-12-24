@@ -127,6 +127,33 @@ public sealed class SlangFrontendRv32iTests
     }
 
     [Test]
+    public void EndlessToolOutputIsRefusedNotCollected()
+    {
+        if (OperatingSystem.IsWindows()) { Assert.Ignore("Needs /bin/sh."); return; }
+        // slang, the mutation runner and the fault injection runner all read a child's output.
+        string root = Path.Combine(Path.GetTempPath(), "velosim-endless-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            string tool = Path.Combine(root, "endless");
+            File.WriteAllText(tool, "#!/bin/sh\nexec yes\n");
+            File.SetUnixFileMode(tool, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            Assert.ThrowsAsync<ProcessOutputLimitException>(() => SlangAstLowerer.LowerSystemVerilogAsync(["a.sv"], "top", tool));
+            Assert.ThrowsAsync<ProcessOutputLimitException>(() => ProcessRunner.RunToolAsync(tool, [], root, default));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Test]
+    public async Task ToolRunnerReturnsOutputAndReportsFailures()
+    {
+        if (OperatingSystem.IsWindows()) { Assert.Ignore("Needs /bin/sh."); return; }
+        Assert.That(await ProcessRunner.RunToolAsync("printf", ["%s|%s", "a b", "c\"d"], Path.GetTempPath(), default), Is.EqualTo("a b|c\"d"));
+        var failure = Assert.ThrowsAsync<InvalidOperationException>(() => ProcessRunner.RunToolAsync("sh", ["-c", "echo out; echo err >&2; exit 3"], Path.GetTempPath(), default));
+        Assert.That(failure!.Message, Does.Contain("exited with 3").And.Contain("out\n").And.Contain("err\n"));
+    }
+
+    [Test]
     public async Task Rv32iCoreExecutesRealMachineCodeIdenticallyAcrossCSharpRustCppAndSimd()
     {
         const int Iters = 250;

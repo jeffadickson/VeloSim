@@ -69,6 +69,14 @@ public sealed partial class ProcessRunner : IProcessRunner
         if (Volatile.Read(ref exceeded) != 0) throw new ProcessOutputLimitException($"{executable} exceeded the {MaxCharactersPerStream} character per-stream output limit.", outputText.ToString(), errorText.ToString());
         return new(process.ExitCode, outputText.ToString(), errorText.ToString());
     }
+    // Runs a build tool or generated program to completion with the widest limits this class accepts.
+    internal static async Task<string> RunToolAsync(string executable, IReadOnlyList<string> arguments, string workingDirectory, CancellationToken cancellationToken)
+    {
+        var result = await new ProcessRunner(64 * 1024 * 1024).RunAsync(executable, arguments, workingDirectory, TimeSpan.FromDays(1), cancellationToken).ConfigureAwait(false);
+        if (result.ExitCode != 0)
+            throw new InvalidOperationException($"{executable} {string.Join(' ', arguments)} exited with {result.ExitCode}:\n{result.StandardOutput}\n{result.StandardError}");
+        return result.StandardOutput;
+    }
     private static async Task DrainAsync(StreamReader reader, StringBuilder destination, int maximum, Action exceeded, CancellationToken cancellationToken)
     {
         var buffer = System.Buffers.ArrayPool<char>.Shared.Rent(4096);
