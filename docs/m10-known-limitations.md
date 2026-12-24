@@ -1654,7 +1654,6 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - `t_gen_upscope`, `t_genfor_signed`: only the order of `initial` processes in different instances differs, which 4.7 leaves open.
 - `t_config_rules`: a configuration names module `m42alt`, which the test never declares, so VeloSim refuses it (33.4.1.5).
 - `t_infinite_recursion`: declares `pre_randomize` as a task; 18.6.2 makes it a void function.
-- `t_unopt_converge_run_bad`, `t_unopt_converge_initial_run_bad`: expect Verilator's own iteration limit to stop code that settles by itself.
 
 ### Waveforms
 - The root scope takes the name the host gives the model's constructor. An empty name, as in a generated main program, adds no scope.
