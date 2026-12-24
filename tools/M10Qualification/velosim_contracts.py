@@ -600,6 +600,7 @@ class Contracts(unittest.TestCase):
                                 (("%Warning-UNOPTFLAT: t/a.v:3:1: Signal unoptimizable: x", end), True),
                                 (("%Warning-UNOPTFLAT: t/a.v:3:1: Signal unoptimizable: x", illegal, end), False),
                                 (("%Error: t/a.v:4:1: Expecting a data type, not DOT: ''", end), True),
+                                (("%Error-UNSUPPORTED: t/a.v:3:1: Unsupported: Force / release statement with complex select expression", end), False),
                                 ((unsupported, "%Error: t/a.v:3:1: Modport item not found: 'p'",
                                   "%Error: t/a.v:9:1: Can't find definition of 'p' in dotted variable/method: 'i.p'", end), True),
                                 ((unsupported, "%Error: t/a.v:9:1: Can't find definition of 'p' in dotted variable/method: 'i.p'", end), False)):
