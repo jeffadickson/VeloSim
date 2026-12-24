@@ -933,7 +933,7 @@ private:
                     const char* qkind = (sfull && spar) ? "synthesis full_case parallel_case"
                                       : sfull ? "synthesis full_case"
                                       : spar ? "synthesis parallel_case"
-                                      : (qual == 2 ? "priority" : "unique");
+                                      : (qual == 2 ? "priority" : qual == 3 ? "unique0" : "unique");
                     const char* stop_s = opts_.stop_fail ? "true" : "false";
                     auto emit_case_violation4 = [&](std::string& dst, int d, bool multi = false) {
                         const std::string D = ind_s(d);
@@ -951,10 +951,13 @@ private:
                                 dst += D + "  _ctx->qualifierViolation(\"" + qkind + "\", \"case\", \"" +
                                        cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\", " + stop_s + ");\n";
                             }
-                            if (opts_.stop_fail) dst += D + "  _aborted = true;\n" + D + "  _ctx->recordError();\n";
+                            // Leave the process as $stop does, before a branch runs.
+                            if (opts_.stop_fail)
+                                dst += D + "  _finished = _aborted = true;\n" + D + "  _ctx->recordError();\n" +
+                                       D + "  _ctx->gotFinish(true);\n" + D + "  throw ModelExit{};\n";
                             dst += D + "}\n";
                         } else if (opts_.stop_fail) {
-                            dst += D + "_aborted = true;\n";
+                            dst += D + "_finished = _aborted = true;\n" + D + "throw ModelExit{};\n";
                         }
                     };
                     if (qual == 2 && !spar) {
@@ -977,7 +980,7 @@ private:
                         o += I + "  int " + qm + " = 0, " + qpick + " = -1;\n";
                         for (size_t ai = 0; ai < arms.size(); ++ai)
                             o += I + "  if (" + arms[ai].first + ") { if (" + qpick + " < 0) " + qpick + " = " + std::to_string(ai) + "; ++" + qm + "; }\n";
-                        if (qual == 1 || spar) {
+                        if (qual == 1 || qual == 3 || spar) {
                             o += I + "  if (" + qm + " > 1) {\n";
                             emit_case_violation4(o, in + 2, true);
                             o += I + "  }";
@@ -1148,7 +1151,10 @@ private:
                         if (arg->object_type() == OT::Constant) {
                             const auto value = arg->get_field_string("VpiValue");
                             if (value.starts_with("STRING:")) {
-                                list += "vsim_rt::FmtArg::str(\"" + clit(value.substr(7)) + "\")";
+                                list += "vsim_rt::FmtArg::str(\"" + clit(value.substr(7)) + "\"";
+                                if (i == first && value.find('%') != std::string::npos && value.find_first_of("mM") != std::string::npos)
+                                    list += ", \"" + cstr(format_scope()) + "\"";
+                                list += ")";
                                 continue;
                             }
                         }

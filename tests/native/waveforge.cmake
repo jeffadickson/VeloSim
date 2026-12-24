@@ -148,10 +148,21 @@ endfunction()
 reject(depth "initial $dumpvars(2,t);")
 reject(control "initial $dumpoff;" --4state)
 reject(inactive "initial #0 $finish;" --4state)
-reject(driver "initial #1 $finish;" --vpi)
 reject(output_arg "logic a; task automatic get(output logic y); y = 1; endtask initial get(a);" --4state)
 reject(nba "logic a; initial #2 a <= 1;" --4state)
 reject(disabled_delay "initial #1 $finish;" --4state --no-timing)
+
+# Timed startup also runs when the model registers with VPI.
+file(WRITE "${root}/driver.sv" "module t; bit c; int n; always #2 c = ~c; always @(posedge c) n++; initial begin #9 $display(\"%0d\", n); $finish; end endmodule\n")
+execute_process(COMMAND "${CC_MODEL}" --binary --vpi --top t --Mdir "${root}/driver" "${root}/driver.sv"
+  RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 1200)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "VPI timing build ${rc} ${err}")
+endif()
+execute_process(COMMAND "${root}/driver/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 10)
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL "2\n" OR NOT err STREQUAL "")
+  message(FATAL_ERROR "VPI timing result ${rc} [${out}] [${err}]")
+endif()
 
 # Trace observation must coexist with timed clock generation. The source
 # unit differs from the precision. Only rising edges publish a bin hit.
