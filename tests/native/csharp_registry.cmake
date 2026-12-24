@@ -85,7 +85,7 @@ set(registered_probes
   objectprint hiermembers eventorder portnets svaforms
   localarrays recordvalues displaytext vifmember
   recordindex rowslices observedclock
-  mixedwrites modelstats
+  mixedwrites modelstats objectnba
 )
 
 function(check_probe_list variable)
