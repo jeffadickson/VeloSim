@@ -59,7 +59,9 @@ TOOL_OPERANDS = {
     "-LDFLAGS": r"-ggdb|-rdynamic", "--expand-limit": r"[0-9]{1,10}",
     "--output-split": r"[0-9]{1,10}", "--output-split-cfuncs": r"[0-9]{1,10}",
     "--reloop-limit": r"[0-9]{1,10}", "-j": r"[0-9]{1,4}", "-MAKEFLAGS": r"-p", "--build-jobs": r"[0-9]{1,4}",
-    "--fslice-element-limit": r"[0-9]{1,10}", "--dumpi-V3SchedAcyclic": r"[0-9]",
+    "--fslice-element-limit": r"[0-9]{1,10}",
+    "--dumpi-V3AssertProp": r"[0-9]",
+    "--dumpi-V3SchedAcyclic": r"[0-9]",
     "--public": r"--private",  # the second one cancels the first
 }
 # Reports that VeloSim writes itself. They hold only what VeloSim really counts,
@@ -68,10 +70,16 @@ REPORT_OPTIONS = (["--stats"], ["--make", "json"])
 # Configuration directives that only steer Verilator's optimizer or visibility.
 VLT_DIRECTIVES = frozenset(("inline", "no_inline", "public", "clocker", "no_clocker",
                             "split_var"))
+# Directives that vfe-cs applies. It rejects any other line in the file itself.
+VLT_CASE_DIRECTIVES = frozenset(("full_case", "parallel_case"))
 
 
-def tool_only_config(path):
-    """Accept a .vlt file only when every directive in it is tool-only."""
+class VltAll(int):
+    """The false value of test.vlt_all, which stays recognizable as fails=test.vlt_all."""
+
+
+def config_contains_only(path, directives):
+    """Accept a .vlt file only when it holds no directive outside the given set."""
     try:
         text = Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeError):
@@ -79,7 +87,17 @@ def tool_only_config(path):
     lines = [line.strip() for line in re.sub(r"//[^\n]*|/\*.*?\*/", "", text, flags=re.S).splitlines()]
     lines = [line for line in lines if line]
     return (lines[:1] == ["`verilator_config"]
-            and all(line.split()[0] in VLT_DIRECTIVES for line in lines[1:]))
+            and all(line.split()[0] in directives for line in lines[1:]))
+
+
+def tool_only_config(path):
+    """Accept a .vlt file only when every directive in it is tool-only."""
+    return config_contains_only(path, VLT_DIRECTIVES)
+
+
+def case_config(path):
+    """Accept a .vlt file whose directives are tool-only or select case checks."""
+    return path.endswith(".vlt") and config_contains_only(path, VLT_DIRECTIVES | VLT_CASE_DIRECTIVES)
 
 
 def split_tool_options(groups):
@@ -132,6 +150,13 @@ def pinned_environment(text):
 # process cannot wake itself (IEEE 1800-2023 9.4.2). A correct model runs quietly.
 SELF_WAKING = frozenset(("t/t_unopt_converge.v", "t/t_unopt_converge_initial.v"))
 
+# Run goldens that record a stop caused by a bug in Verilator itself. The design
+# checks its own result, so these drivers pass only if every check in it holds
+# and it reaches its finish message. A stop as in the golden is a failure.
+VERILATOR_BUG_GOLDENS = {
+    "t_tri_struct_packed": "issue 4925: a value driven through an inout struct member is lost",
+}
+
 
 def golden_aborts(path):
     """Report whether an upstream golden ends in Verilator's fatal-stop banner."""
@@ -153,6 +178,7 @@ ILLEGAL_SOURCE = {
     "VFE_STREAM_WIDTH": r"Stream target requires|is narrower than the stream",
     "VFE_NO_TIMING": r"requires? --timing",
     "VFE_COVERGROUP_METHOD": r"syntax error, unexpected function",
+    "VFE_FORCE_SELECT": r"must not have variable bit/part select|statement with complex select expression",
     "VFE_USER_FATAL": None,
     "VFE_USER_ERROR": None,
 }
@@ -166,6 +192,11 @@ LINT_SOURCE = {
     "STMTDLY": r"Ignoring (?:delay|timing control) on this \S+ due to --no-timing",
     "ASSIGNDLY": r"Ignoring (?:delay|timing control) on this \S+ due to --no-timing",
 }
+
+
+# Illegal code that Verilator reports only as something it does not support.
+# IEEE 1800-2023 10.6.2 does not allow a variable select there.
+ILLEGAL_ANYWAY = r"Unsupported: Force / release statement with complex select expression"
 
 
 # Plain errors in which Verilator meets legal code that it does not handle.
@@ -194,7 +225,8 @@ def golden_refusals(path):
     if any(kind == "Error" for kind, *_ in entries):
         entries = [entry for entry in entries if entry[0] == "Error"]
     limits = {where for _, code, where, message in entries
-              if code == "UNSUPPORTED" or re.search(VERILATOR_LIMIT, message)}
+              if (code == "UNSUPPORTED" and not re.search(ILLEGAL_ANYWAY, message))
+              or re.search(VERILATOR_LIMIT, message)}
     # A name whose declaration was dropped that way is also unknown where it is used.
     lost = {name for _, _, where, message in entries if where in limits
             for name in re.findall(r"Modport item not found: '(\w+)'", message)}
@@ -288,6 +320,7 @@ def install(namespace):
             self.binary = None
             self.vpi_linked = False  # The driver's VPI application is part of the binary.
             self.phase = "driver"
+            self.vlt_all = VltAll()
             try:
                 super()._read()
             except Exception as exc:
@@ -679,10 +712,12 @@ def install(namespace):
             if has_exe and not has_main:
                 rejected_opts.append("--exe")
                 model_main_ok = False
-            if has_main and not has_exe:
+            # Upstream's CMake flow links the generated main without --exe.
+            cmake = csharp and bool(p.get("verilator_make_cmake"))
+            if has_main and not has_exe and not cmake:
                 rejected_opts.append("--main")
                 model_main_ok = False
-            exe_main = has_exe and has_main
+            exe_main = has_main and (has_exe or cmake)
             # --binary or --exe --main without a harness requests a model-driven clock.
             # Never substitute this path for external mains, PLI, or unsupported flags.
             model_main = (("--binary" in options) or exe_main) and model_main_ok and not rejected_opts
@@ -864,6 +899,8 @@ def install(namespace):
                     continue
                 elif csharp and arg.startswith("--D") and len(arg) > 3:
                     continue
+                elif csharp and not arg.startswith(("-", "+")) and case_config(arg):
+                    continue
                 elif not arg.startswith(("+incdir+", "+define+", "+libext+", "-I", "-D", "-U", "-y", *lang_ext_prefixes)) and not arg.endswith((".v", ".sv", ".vh", ".svh", ".vg")):
                     self.unsupported("compile argument " + arg)
             if flag_exe != flag_main:
@@ -960,12 +997,17 @@ def install(namespace):
                 graph = out / "source.uhdm"
                 args = [dotnet, managed(os.environ["VELOSIM_CSHARP_CLI"]),
                         "--no-skip-identical", "--uhdm", managed(graph), "-I", managed("t"),
-                        "-y", managed("t"), "+libext+.v"]
+                        "-y", managed("t"), "+libext+.v",
+                        # Verilator documents shortreal as an alias of real, and its tests rely on it.
+                        "--shortreal-as-real"]
                 if top_module is not None:
                     args.extend(["--top-module", top_module])
                 if dpi_sources:
                     # The C half is compiled with -DVERILATOR. Both halves must take the same branch.
                     args.extend(["-D", "VERILATOR", "-D", "verilator"])
+                if "--timing" in options:
+                    # Verilator defines this for an explicit --timing. It says only that delays run, as they do here.
+                    args.extend(["-D", "VERILATOR_TIMING"])
                 no_inline = any(flag in ("-fno-inline", "--fno-inline") for flag in flags[2:])
                 rest = [*extra_frontend_flags, *flags[2:]]
                 idx = 0
@@ -1101,7 +1143,7 @@ def install(namespace):
                         idx += 1
                     elif flag.startswith("-U") and len(flag) > 2:
                         args.extend(["-U", flag[2:]])
-                    elif flag.endswith((".v", ".sv", ".vh", ".svh", ".vg")):
+                    elif flag.endswith((".v", ".sv", ".vh", ".svh", ".vg")) or case_config(flag):
                         args.append(managed(flag) if os.path.isabs(flag) else flag)
                     elif flag.endswith(dpi_exts):
                         continue
@@ -1311,8 +1353,15 @@ def install(namespace):
             # Drivers write fails=test.vlt_all, which is false in this scenario
             # even though the golden records a fatal stop. Take the expectation
             # from the golden: the exact log and exit status 1 are both required.
+            # Without a golden, the driver's own fails=test.vlt_all still asks for
+            # exit status 1.
+            unrecorded_stop = isinstance(fails, VltAll) and not p.get("expect_filename")
             expected_stop = ("VELOSIM_CSHARP_CLI" in os.environ and not fails
-                             and golden_aborts(p.get("expect_filename")))
+                             and (unrecorded_stop or golden_aborts(p.get("expect_filename"))))
+            bug = VERILATOR_BUG_GOLDENS.get(self.name) if expected_stop else None
+            if bug:
+                expected_stop = False
+                p.update(expect_filename=None, check_finished=True)
             fails = fails or expected_stop
             check = p.get("check_finished", False)
             self.step("simulate", 120, [*placement, self.binary, *flags], p.get("logfile", self.run_log_filename),
@@ -1320,7 +1369,9 @@ def install(namespace):
                       expect_filename=p.get("expect_filename"), fails=fails,
                       aslr_off=p.get("aslr_off", False), tee=p.get("tee", True))
             if expected_stop:
-                self.events[-1]["expected_stop"] = "golden"
+                self.events[-1]["expected_stop"] = "driver" if unrecorded_stop else "golden"
+            if bug:
+                self.events[-1]["verilator_bug_golden"] = bug
 
         def passes(self, *args, **kwargs):
             # Some drivers run their failing check only when test.vlt_all is
@@ -1342,6 +1393,7 @@ def install(namespace):
                 return
             if ("VELOSIM_CSHARP_CLI" in os.environ and golden_aborts(golden)
                     and not any(event["checks"].get("expect_filename") == golden
+                                or event.get("verilator_bug_golden")
                                 for event in self.events)):
                 self.error("VSIM_ORACLE: expected fatal stop was never simulated")
                 return
