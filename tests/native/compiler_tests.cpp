@@ -300,7 +300,7 @@ void sva_assertions() {
     CHECK(contains(r.header_source, "vsim_rt::sva::Prop _sva0;"), "concurrent assertion state emitted");
     CHECK(contains(r.header_source, "P.nonoverlap = true"), "non-overlapping implication recorded");
     CHECK(contains(r.header_source, "void _sva_tick()"), "assertion tick emitted");
-    CHECK(contains(r.header_source, "edge && _ctx->assertOn()"), "clocked assertions respect the host context");
+    CHECK(contains(r.header_source, "edge && _ctx->assertions().enabled(1u)"), "clocked assertions respect the host context");
     auto four = o;
     four.four_state = true;
     auto missing = emit_text("module a(input clk, input d); assert property (@(posedge clk) d); endmodule", "a", four);
