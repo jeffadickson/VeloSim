@@ -1,5 +1,6 @@
 // Runs Dhrystone on PicoRV32 (github.com/YosysHQ/picorv32), with the options of its own Dhrystone testbench:
 // barrel shifter, fast multiplier and divider, and a memory that answers in one clock. The program is dhry.hex.
+`timescale 1 ns / 1 ps
 module picorv32_tb;
     reg clk = 0;
     reg resetn = 0;

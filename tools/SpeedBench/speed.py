@@ -563,7 +563,7 @@ class Bench:
         source = (exe.parent / "Vt.h").read_text(errors="replace").splitlines()
         functions, lines = collections.Counter(), collections.Counter()
         for address, function, place in zip(places, found[::2], found[1::2]):
-            functions[re.sub(r"\(.*", "", function)] += samples[address]
+            functions[re.sub(r"^Vt::|\(.*", "", function)] += samples[address]
             path, _, number = place.split(" ")[0].rpartition(":")
             if path.endswith("/Vt.h") and number.isdigit() and int(number) > 0:
                 lines[source[int(number) - 1].strip()[:160]] += samples[address]
