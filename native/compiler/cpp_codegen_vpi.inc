@@ -92,6 +92,12 @@
                     if (it == sig_by_node_.end()) continue;
                     const VpiAccess access = vpi_access(n, def, depth, false);
                     Sig* s = it->second;
+                    // A port may also carry its comment elsewhere in the module.
+                    if (const VpiAccess any = vpi_access(n, def, depth, false, scope); any.read || any.write || any.force) {
+                        const Sig* shown = s;
+                        while (shown->alias_of) shown = shown->alias_of;
+                        vpi_visible_.insert(shown);
+                    }
                     if (opts_.root_access && access.write && !access.force && !s->local && !s->mixed_record && s->vkind <= 1) host_writes_.insert(s);
                     if (!access.force) continue;
                     if (s->local || s->mixed_record || s->vkind > 1) continue;
@@ -102,6 +108,7 @@
         }
     }
     std::unordered_set<const Sig*> vpi_forceable_;
+    std::unordered_set<const Sig*> vpi_visible_; // Need a value of their own that is always up to date
 
     // ---------------- Saved models (EmitOptions::savable) ----------------
     // Every data member of the finished class is archived, whatever part of the generator declared it. A declaration
@@ -213,7 +220,7 @@
                  "[i], _hb" + n + "[i], _he" + n + "[i], _hv" + n + "[i], _ho" + n + "[i]);\n";
         }
         // A plain write through a name leaves no trace, so a model with writable names always looks again.
-        o += std::string("    if (") + (host_writable_ ? "true" : "c") + ") vsim_rt::g_dirty = true;\n";
+        o += std::string("    if (") + (host_writable_ ? "true" : "c") + ") ++vsim_rt::g_host_writes;\n";
         if (any_force_) o += "    if (c & 2u) _force_settle();\n";
         return o + "  }\n";
     }
