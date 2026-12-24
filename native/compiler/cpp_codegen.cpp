@@ -28834,7 +28834,7 @@ protected:
         }
         if (shadowed.empty() && direct.empty()) return {};
         if (direct.empty()) return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  alignas(64) NbaRegs" + K + " R" + K + "{}, N" + K + "{};\n";
-        return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  // Aligned so that none of them lies in the padding after the others, which a commit copies too.\n  struct alignas(8) DirectRegs" + K + " {\n" + direct +
+        return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  // Aligned so that none lies in the padding after the others, which a commit copies too. No member needs more than 32.\n  struct alignas(32) DirectRegs" + K + " {\n" + direct +
                "  };\n  struct AllRegs" + K + " : NbaRegs" + K + ", DirectRegs" + K + " {};\n  alignas(64) AllRegs" + K + " R" + K +
                "{};\n  alignas(64) NbaRegs" + K + " N" + K + "{};\n" +
                (may_wait_ ? "  alignas(32) DirectRegs0 _was0{}, _next0{};\n  bool _held = false;\n" : "");
