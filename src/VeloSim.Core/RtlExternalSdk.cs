@@ -113,6 +113,14 @@ public static class RtlExternalSdk
             project(VeloSimExternal LANGUAGES C CXX)
             {{CMakeCpp26StandardBlock}}
             set(CMAKE_BUILD_RPATH_USE_ORIGIN TRUE)
+            if(WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+              # Clang does not link its 128-bit division helpers by itself here.
+              execute_process(COMMAND "${CMAKE_CXX_COMPILER}" --print-resource-dir OUTPUT_VARIABLE _clang_res OUTPUT_STRIP_TRAILING_WHITESPACE)
+              find_library(_clang_builtins NAMES clang_rt.builtins-x86_64 PATHS "${_clang_res}/lib/windows" NO_DEFAULT_PATH)
+              if(_clang_builtins)
+                link_libraries("${_clang_builtins}")
+              endif()
+            endif()
             add_library(velosim_vpi SHARED vpi.cpp)
             target_compile_definitions(velosim_vpi PRIVATE VELOSIM_VPI_BUILD){{wideDef}}
             if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")

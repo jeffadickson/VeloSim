@@ -6,7 +6,9 @@
 #include "../../native/cosim/models/static_spi_flash.hpp"
 #include "../../native/cosim/models/static_axi4lite_slave.hpp"
 #include <cassert>
+#include <chrono>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -380,8 +382,41 @@ void testFaultCatching(const std::string& faultyPluginPath) {
         }
         require(caught, "expected VS_COSIM_ERR_CRASH with exact device & time attribution");
         dev.close(true);
+
+        /* abort() is trapped too, and the guard still works after an earlier fault. */
+        for (const char* mode : {"mode=abort", "mode=crash", "mode=abort"}) {
+            dev.openPlugin("f_again", faultyPluginPath, mode, opts);
+            caught = false;
+            try {
+                dev.step(778, in, out);
+            } catch (const CosimFault& f) {
+                caught = (f.status == VS_COSIM_ERR_CRASH && f.sim_time == 778);
+            }
+            require(caught, "expected repeated faults and abort() to be trapped");
+            dev.close(true);
+        }
     }
 #endif
+
+    /* 8. A missing library and a library without the entry point are reported, not fatal. */
+    {
+        GuardedDevice dev;
+        vs_cosim_status status = VS_COSIM_OK;
+        try {
+            dev.openPlugin("f_missing", faultyPluginPath + ".missing");
+        } catch (const CosimFault& f) {
+            status = f.status;
+        }
+        require(status == VS_COSIM_ERR_INVALID_ARG, "expected VS_COSIM_ERR_INVALID_ARG for a missing plugin");
+#if defined(_WIN32)
+        try {
+            dev.openPlugin("f_symbol", "kernel32.dll");
+        } catch (const CosimFault& f) {
+            status = f.status;
+        }
+        require(status == VS_COSIM_ERR_ABI_MISMATCH, "expected VS_COSIM_ERR_ABI_MISMATCH without the entry point");
+#endif
+    }
 }
 
 void testStaticUart(const std::string& uartPlugin) {
@@ -619,6 +654,61 @@ void testIsolatedWorker(const std::string& dramPlugin, const std::string& faulty
         }
         require(caught, "isolated worker did not trap SIGSEGV crash cleanly");
         iso.close(false);
+
+        /* abort() ends only the child too, and its stderr reaches the parent's message. */
+        iso.open("iso_abort", workerExe, faultyPlugin, "mode=abort", CosimOptions{}, 1000);
+        caught = false;
+        try {
+            iso.step(901, in, out);
+        } catch (const CosimFault& f) {
+            caught = (f.status == VS_COSIM_ERR_CRASH && f.sim_time == 901 &&
+                      std::string(f.what()).find("faulty model gives up") != std::string::npos);
+        }
+        require(caught, "isolated worker did not report abort() with its stderr");
+        iso.close(false);
+    }
+
+    /* 2b. A worker that cannot start and a plugin that cannot load are reported. */
+    {
+        IsolatedDevice iso;
+        vs_cosim_status status = VS_COSIM_OK;
+        try {
+            iso.open("iso_no_worker", workerExe + ".missing", faultyPlugin, "", CosimOptions{}, 1000);
+        } catch (const CosimFault& f) {
+            status = f.status;
+        }
+        require(status == VS_COSIM_ERR_CRASH && !iso.isOpen(), "missing worker was not reported");
+        try {
+            iso.open("iso_no_plugin", workerExe, faultyPlugin + ".missing", "", CosimOptions{}, 1000);
+        } catch (const CosimFault& f) {
+            status = f.status;
+        }
+        require(status == VS_COSIM_ERR_INVALID_ARG && !iso.isOpen(), "missing plugin was not reported by the worker");
+    }
+
+    /* 2c. Paths with spaces and non-ASCII letters, given as UTF-8, reach the worker intact. */
+    {
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::temp_directory_path() /
+            (std::u8string(u8"velosim cosim \u00e9\u4e2d ") + fs::path(std::to_string(
+                std::chrono::steady_clock::now().time_since_epoch().count())).u8string());
+        fs::create_directories(dir);
+        const auto utf8 = [](const fs::path& p) {
+            const auto s = p.u8string();
+            return std::string(s.begin(), s.end());
+        };
+        const fs::path copy = dir / fs::path(dramPlugin).filename();
+        fs::copy_file(dramPlugin, copy);
+        {
+            DummyDramMaster dut;
+            CosimSession<DummyDramMaster> session(dut);
+            auto& dram = session.attachIsolatedPlugin("iso_path", isolatedProxy, workerExe, utf8(copy), "dram_");
+            dram.writeMem(3, {0x1234, 0});
+            require(dram.readMem(3).a == 0x1234, "isolated plugin in a non-ASCII folder does not work");
+            session.final();
+        }
+        std::error_code ignored;
+        fs::remove_all(dir, ignored);
     }
 
     /* 3. Infinite loop hang inside isolated worker is killed by watchdog timeout & reaped cleanly! */

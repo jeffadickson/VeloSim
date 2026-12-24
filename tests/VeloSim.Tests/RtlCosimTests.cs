@@ -175,10 +175,10 @@ public sealed class RtlCosimTests
             await File.WriteAllTextAsync(irPath, DramControllerIr);
 
             // Compile the single shared C++20 StaticDram plugin (.so/.dylib) used by ALL THREE targets!
-            string ext = OperatingSystem.IsMacOS() ? ".dylib" : ".so";
+            string ext = SharedLibraryExtension;
             string dramLib = Path.Combine(root, "libvelosim_dram" + ext);
-            var (dCode, dOut, dErr) = await RunAsync("g++", [
-                "-std=c++20", "-O2", "-shared", "-fPIC",
+            var (dCode, dOut, dErr) = await RunAsync(CxxCompiler, [
+                "-std=c++20", "-O2", "-shared", .. PositionIndependent,
                 $"-I{Path.Combine(repoRoot, "native", "cosim")}",
                 Path.Combine(repoRoot, "native", "cosim", "models", "static_dram_plugin.cpp"),
                 "-o", dramLib
@@ -191,7 +191,7 @@ public sealed class RtlCosimTests
             var err = new StringWriter();
             Assert.That(await ToolCli.RunAsync(["rtl-export", irPath, "--top", "dram_controller", "--output-dir", cppSdk, "--target", "cpp", "--cosim"], new StringWriter(), err), Is.Zero, err.ToString());
             string cppHost = Path.Combine(repoRoot, "examples", "cosim_dram_main.cpp");
-            var (cCfg, cCfgOut, cCfgErr) = await RunAsync("cmake", ["-S", cppSdk, "-B", cppBuild, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", $"-DVELOSIM_HOST_SOURCE={cppHost}"], root);
+            var (cCfg, cCfgOut, cCfgErr) = await RunAsync("cmake", ["-S", cppSdk, "-B", cppBuild, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", $"-DVELOSIM_HOST_SOURCE={cppHost.Replace('\\', '/')}", .. CMakeCompiler], root);
             Assert.That(cCfg, Is.Zero, cCfgErr + "\n" + cCfgOut);
             var (cBld, cBldOut, cBldErr) = await RunAsync("cmake", ["--build", cppBuild, "--parallel", "4"], root);
             Assert.That(cBld, Is.Zero, cBldErr + "\n" + cBldOut);
@@ -473,10 +473,10 @@ public sealed class RtlCosimTests
         Directory.CreateDirectory(root);
         try
         {
-            string ext = OperatingSystem.IsMacOS() ? ".dylib" : ".so";
+            string ext = SharedLibraryExtension;
             string faultyLib = Path.Combine(root, "libvelosim_faulty_cosim" + ext);
-            var (fCode, fOut, fErr) = await RunAsync("g++", [
-                "-std=c++20", "-O2", "-shared", "-fPIC",
+            var (fCode, fOut, fErr) = await RunAsync(CxxCompiler, [
+                "-std=c++20", "-O2", "-shared", .. PositionIndependent,
                 $"-I{Path.Combine(repoRoot, "native", "cosim")}",
                 Path.Combine(repoRoot, "tests", "native", "faulty_cosim_plugin.cpp"),
                 "-o", faultyLib
@@ -594,13 +594,12 @@ public sealed class RtlCosimTests
     [Test]
     public async Task IsolatedWorkerProcessAndExpandedMockLibraryWorkAcrossCSharpAndRust()
     {
-        if (OperatingSystem.IsWindows()) Assert.Ignore("POSIX isolated worker requires Linux/macOS.");
         string repoRoot = FindRepoRoot();
         string root = Path.Combine(Path.GetTempPath(), "velosim-cosim-iso-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
         {
-            string ext = OperatingSystem.IsMacOS() ? ".dylib" : ".so";
+            string ext = SharedLibraryExtension;
             string cosimInc = $"-I{Path.Combine(repoRoot, "native", "cosim")}";
             string dramLib = Path.Combine(root, "libvelosim_dram" + ext);
             string uartLib = Path.Combine(root, "libvelosim_uart" + ext);
@@ -608,13 +607,14 @@ public sealed class RtlCosimTests
             string axiLib = Path.Combine(root, "libvelosim_axi4lite" + ext);
             string faultyLib = Path.Combine(root, "libvelosim_faulty_cosim" + ext);
             string isoProxy = Path.Combine(root, "libvelosim_cosim_isolated" + ext);
-            string workerExe = Path.Combine(root, "velosim_cosim_worker");
+            string workerExe = Path.Combine(root, "velosim_cosim_worker" + (OperatingSystem.IsWindows() ? ".exe" : ""));
 
             async Task BuildShared(string src, string dst, bool linkDl = false)
             {
-                var args = new List<string> { "-std=c++20", "-O2", "-shared", "-fPIC", cosimInc, src, "-o", dst };
-                if (linkDl && !OperatingSystem.IsMacOS()) args.Add("-ldl");
-                var (c, o, e) = await RunAsync("g++", [.. args], root);
+                var args = new List<string> { "-std=c++20", "-O2", "-shared", cosimInc, src, "-o", dst };
+                args.AddRange(PositionIndependent);
+                if (linkDl && OperatingSystem.IsLinux()) args.Add("-ldl");
+                var (c, o, e) = await RunAsync(CxxCompiler, [.. args], root);
                 Assert.That(c, Is.Zero, e + "\n" + o);
             }
 
@@ -626,8 +626,8 @@ public sealed class RtlCosimTests
             await BuildShared(Path.Combine(repoRoot, "native", "cosim", "velosim_cosim_isolated_plugin.cpp"), isoProxy, linkDl: true);
 
             var workerArgs = new List<string> { "-std=c++20", "-O2", cosimInc, Path.Combine(repoRoot, "native", "cosim", "velosim_cosim_worker.cpp"), "-o", workerExe };
-            if (!OperatingSystem.IsMacOS()) workerArgs.Add("-ldl");
-            var (wCode, wOut, wErr) = await RunAsync("g++", [.. workerArgs], root);
+            if (OperatingSystem.IsLinux()) workerArgs.Add("-ldl");
+            var (wCode, wOut, wErr) = await RunAsync(CxxCompiler, [.. workerArgs], root);
             Assert.That(wCode, Is.Zero, wErr + "\n" + wOut);
 
             string irPath = Path.Combine(root, "dram_controller.rtl.json");
@@ -822,6 +822,26 @@ public sealed class RtlCosimTests
             try { Directory.Delete(root, recursive: true); } catch { }
         }
     }
+
+    private static string SharedLibraryExtension => OperatingSystem.IsWindows() ? ".dll" : OperatingSystem.IsMacOS() ? ".dylib" : ".so";
+
+    // Windows code is always position independent, and Clang there rejects -fPIC.
+    private static string[] PositionIndependent => OperatingSystem.IsWindows() ? [] : ["-fPIC"];
+
+    // The native Windows build uses the LLVM release, whose installer does not add itself to PATH.
+    private static string CxxCompiler
+    {
+        get
+        {
+            if (!OperatingSystem.IsWindows()) return "g++";
+            string installed = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "LLVM", "bin", "clang++.exe");
+            return File.Exists(installed) ? installed : "clang++";
+        }
+    }
+
+    // The generated runtime needs unsigned __int128, which cl.exe does not have.
+    private static string[] CMakeCompiler => OperatingSystem.IsWindows() ? 
+        ["-DCMAKE_CXX_COMPILER=" + CxxCompiler.Replace('\\', '/'), "-DCMAKE_C_COMPILER=" + CxxCompiler.Replace('\\', '/').Replace("clang++", "clang")] : [];
 
     private static string FindRepoRoot()
     {
