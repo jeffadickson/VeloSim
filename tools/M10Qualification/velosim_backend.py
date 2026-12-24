@@ -633,13 +633,15 @@ def install(namespace):
                 "--lint-only", "-Mdir", self.obj_dir, "--debug-check"]
             unlinked = csharp and p.get("verilator_make_gmake", True) is False
             header_dir = None
+            words = []
             if unlinked:
                 words = [word for group in p.get("verilator_flags", []) for word in shlex.split(group)]
                 if "--dpi-hdr-only" in words and "-Mdir" in words[:-1]:
                     header_dir = Path(words[words.index("-Mdir") + 1])
-            if unlinked and not p["make_main"] and not p["make_top_shell"] and not options:
+            if (unlinked and not p["make_main"] and not p["make_top_shell"] and not options
+                    and "--lint-only" not in words):
                 lint = True  # Only the translation is asked for, and nothing can be linked.
-            elif lint:
+            if lint:
                 if (p["make_main"] or p["make_top_shell"] or p.get("verilator_make_gmake", True)
                         or not refusal and (options or p.get("expect_filename") or p.get("fails"))
                         or p.get("timing_loop") or p.get("verilator_flags3") or p.get("driver_verilator_flags")):
