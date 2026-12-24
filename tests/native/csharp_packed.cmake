@@ -1932,6 +1932,41 @@ foreach(probe IN LISTS selected_probes)
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "ROWSLICES_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Array slice direction mismatch ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "recordtext")
+    set(expected [=[
+'{p:'{a:'h5, b:'h0}, q:'{'{'{a:'h0, b:'h0}, '{a:'h0, b:'h0}}, '{'{a:'h0, b:'h1}, '{a:'h0, b:'h0}}}, w:'h12340000000000000001}
+'{a:'h5, b:'h0}
+00000000a
+'{s:"a", p:'{'{a:'h1, b:'h1}, '{a:'h2, b:'h0}}, k:'{'h3, 'h4}, n:'{'{"b", "c"}, '{"d", "e"}}, r:1.5, v:'{'h3fffffffffffffffff, 'h2}}
+'{'{a:'h1, b:'h1}, '{a:'h2, b:'h0}}
+'{a:'h2, b:'h0}
+'{p:'{a:'h0, b:'h0}, f:'{p:'{a:'h0, b:'h0}, q:'{'{'{a:'h0, b:'h0}, '{a:'h0, b:'h0}}, '{'{a:'h0, b:'h0}, '{a:'h0, b:'h0}}}, w:'h0}, m:'{s:"", p:'{'{a:'h0, b:'h0}, '{a:'h0, b:'h0}}, k:'{'h0, 'h0}, n:'{'{"", ""}, '{"", ""}}, r:0, v:'{'h0, 'h0}}, l:'{null, t::Leaf}, n:'{'{"", ""}, '{"", ""}}, b:'{'{null}, '{top.t.b0}}, q:'{'h7}}
+RECORDTEXT_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Structure text or array member mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "recordrows")
+    set(expected [=[
+3 1
+10 4
+7 1
+8
+8
+5 0
+'{"a", "b"}
+'{'h1, 'h2, 'h0}
+'{'h2, 'h1} '{'h2, 'h1}
+'{arr:'{'{}, '{'{}, '{}, '{t::I, t::I}}}, d:'{'{'h1, 'h2}, '{'h3}}, q:'{}, s:'{'{}, '{"a", "b"}}, f:'{'h2, 'h1}}
+1 9
+10 5
+9
+5 2
+3 5
+9
+RECORDROWS_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Nested rows of a structure member mismatch ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "observedclock")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "'{v:top.t.b0, w:'{null, top.t.b0}}\ntop.t.b0.who\nOBSERVEDCLOCK_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Clocking block event mismatch ${rc} ${out} ${err}")
