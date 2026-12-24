@@ -51,19 +51,22 @@ TOOL_FLAGS = frozenset((
     "-fno-const-bit-op-tree", "-fno-dedup", "-fno-dfg-peephole", "-fno-dfg-push-down-sels",
     "-fno-inline-cfuncs", "-fno-life-post", "-fno-reloop", "-fno-subst", "-fno-subst-const",
     "-fno-table", "-fno-assemble", "--runtime-debug", "--no-decoration", "-no-l2name", "-no-dump-tree", "--build",
+    "-bbox-unsup", "--bbox-unsup", "-no-MMD", "--no-MMD", "--no-unlimited-stack",
+    "-structs-packed", "--structs-packed",
     "-fno-dfg", "--report-unoptflat",
     "+access+rwc",  # another simulator's debug visibility, given to every simulator but Verilator
 ))
 TOOL_OPERANDS = {
-    "--compiler": r"clang|gcc|msvc", "--debugi": r"[0-9]", "--make": r"gmake", "-CFLAGS": r"-W[A-Za-z0-9=-]+|-ggdb",
+    "--compiler": r"clang|gcc|msvc", "--debugi": r"[0-9]{1,2}", "--make": r"gmake", "-CFLAGS": r"-W[A-Za-z0-9=-]+|-ggdb",
     "-LDFLAGS": r"-ggdb|-rdynamic", "--expand-limit": r"[0-9]{1,10}",
     "--output-split": r"[0-9]{1,10}", "--output-split-cfuncs": r"[0-9]{1,10}",
     "--reloop-limit": r"[0-9]{1,10}", "-j": r"[0-9]{1,4}", "-MAKEFLAGS": r"-p", "--build-jobs": r"[0-9]{1,4}",
     "--fslice-element-limit": r"[0-9]{1,10}",
-    "--dumpi-V3AssertProp": r"[0-9]",
-    "--dumpi-V3SchedAcyclic": r"[0-9]",
+    "--output-split-ctrace": r"-1|[0-9]{1,10}",
     "--public": r"--private",  # the second one cancels the first
 }
+# Per-pass verbosity, such as --dumpi-tree 0 or --dumpi-V3LinkDot 6.
+TOOL_LEVELS = re.compile(r"--(?:debugi|dumpi)-[A-Za-z0-9-]+")
 # Reports that VeloSim writes itself. They hold only what VeloSim really counts,
 # so a driver that looks for a figure of a Verilator pass still fails.
 REPORT_OPTIONS = (["--stats"], ["--make", "json"])
@@ -71,7 +74,7 @@ REPORT_OPTIONS = (["--stats"], ["--make", "json"])
 VLT_DIRECTIVES = frozenset(("inline", "no_inline", "public", "clocker", "no_clocker",
                             "split_var"))
 # Directives that vfe-cs applies. It rejects any other line in the file itself.
-VLT_CASE_DIRECTIVES = frozenset(("full_case", "parallel_case"))
+VLT_SOURCE_DIRECTIVES = frozenset(("full_case", "parallel_case", "timing_off", "timing_on"))
 
 
 class VltAll(int):
@@ -95,9 +98,9 @@ def tool_only_config(path):
     return config_contains_only(path, VLT_DIRECTIVES)
 
 
-def case_config(path):
-    """Accept a .vlt file whose directives are tool-only or select case checks."""
-    return path.endswith(".vlt") and config_contains_only(path, VLT_DIRECTIVES | VLT_CASE_DIRECTIVES)
+def source_config(path):
+    """Accept a .vlt file whose directives are tool-only or apply to source lines."""
+    return path.endswith(".vlt") and config_contains_only(path, VLT_DIRECTIVES | VLT_SOURCE_DIRECTIVES)
 
 
 def split_tool_options(groups):
@@ -111,8 +114,9 @@ def split_tool_options(groups):
         if word in TOOL_FLAGS or (word.endswith(".vlt") and not word.startswith(("-", "+"))
                                   and tool_only_config(word)):
             dropped.append(word)
-        elif (word in TOOL_OPERANDS and index < len(words)
-              and re.fullmatch(TOOL_OPERANDS[word], words[index])):
+        elif (index < len(words)
+              and (word in TOOL_OPERANDS and re.fullmatch(TOOL_OPERANDS[word], words[index])
+                   or TOOL_LEVELS.fullmatch(word) and re.fullmatch(r"[0-9]{1,2}", words[index]))):
             dropped.extend((word, words[index]))
             index += 1
         else:
@@ -536,6 +540,7 @@ def install(namespace):
             x_initial_mode = None
             top_module = None
             timescale_override = None
+            runtime_timeout = None
             extra_frontend_flags = []
             lang_ext_prefixes = (
                 "+1800-2009ext+", "+1800-2012ext+", "+1800-2017ext+", "+1800-2023ext+",
@@ -660,6 +665,14 @@ def install(namespace):
                         rejected_opts.append(opt)
                     else:
                         x_initial_mode = val
+                elif csharp and opt == "--debug-runtime-timeout":
+                    # Verilator's generated main stops the run after this many wall-clock seconds.
+                    val = options[oi] if oi < len(options) else ""
+                    oi += 1
+                    if not re.fullmatch(r"[1-9][0-9]{0,4}", val):
+                        rejected_opts.append(opt)
+                    else:
+                        runtime_timeout = val
                 elif csharp and base_opt in ("--language", "-language"):
                     val = eq_val if eq else (options[oi] if oi < len(options) else "")
                     if not eq and oi < len(options):
@@ -699,7 +712,8 @@ def install(namespace):
                         rejected_opts.append(opt)
                     else:
                         extra_frontend_flags.extend(["--replication-limit", val])
-                elif csharp and not opt.startswith(("-", "+")) and opt.endswith((".v", ".sv", ".vh", ".svh", ".vg")):
+                elif csharp and not opt.startswith(("-", "+")) and (
+                        opt.endswith((".v", ".sv", ".vh", ".svh", ".vg")) or source_config(opt)):
                     extra_frontend_flags.append(opt)
                 elif csharp and not opt.startswith(("-", "+")) and opt.endswith(dpi_exts):
                     dpi_sources.append(opt)
@@ -744,8 +758,11 @@ def install(namespace):
                     and "--lint-only" not in words):
                 lint = True  # Only the translation is asked for, and nothing can be linked.
             if lint:
+                # A language version changes how the source is read, not what a lint run does.
+                reads_only = (len(options) == 2 and options[0] in ("--language", "-language")
+                              and options[1] in valid_langs)
                 if (p["make_main"] or p["make_top_shell"] or p.get("verilator_make_gmake", True)
-                        or not refusal and (options or p.get("expect_filename") or p.get("fails"))
+                        or not refusal and (options and not reads_only or p.get("expect_filename") or p.get("fails"))
                         or p.get("timing_loop") or p.get("verilator_flags3") or p.get("driver_verilator_flags")):
                     self.unsupported("unsupported positive lint contract")
             bad_make_flags = any(
@@ -906,7 +923,7 @@ def install(namespace):
                     continue
                 elif csharp and arg.startswith("--D") and len(arg) > 3:
                     continue
-                elif csharp and not arg.startswith(("-", "+")) and case_config(arg):
+                elif csharp and not arg.startswith(("-", "+")) and source_config(arg):
                     continue
                 elif not arg.startswith(("+incdir+", "+define+", "+libext+", "-I", "-D", "-U", "-y", *lang_ext_prefixes)) and not arg.endswith((".v", ".sv", ".vh", ".svh", ".vg")):
                     self.unsupported("compile argument " + arg)
@@ -968,8 +985,7 @@ def install(namespace):
                 keep_calls = sum(flag in function_flags for flag in [*options, *flags])
                 public_flat = options.count("--public-flat-rw")
                 if (keep_calls > 1 or public_flat > 1 or
-                        (public_flat and (self_driven or any(
-                            f in ("-fno-inline", "--fno-inline") for f in flags)))):
+                        (public_flat and any(f in ("-fno-inline", "--fno-inline") for f in flags))):
                     self.unsupported("combined or repeated C# emission options")
                     return
             out = Path(self.obj_dir, f"build{len(self.events)}")
@@ -1150,7 +1166,7 @@ def install(namespace):
                         idx += 1
                     elif flag.startswith("-U") and len(flag) > 2:
                         args.extend(["-U", flag[2:]])
-                    elif flag.endswith((".v", ".sv", ".vh", ".svh", ".vg")) or case_config(flag):
+                    elif flag.endswith((".v", ".sv", ".vh", ".svh", ".vg")) or source_config(flag):
                         args.append(managed(flag) if os.path.isabs(flag) else flag)
                     elif flag.endswith(dpi_exts):
                         continue
@@ -1341,6 +1357,7 @@ def install(namespace):
                       "-fslp-vectorize", "-pthread", "-I" + str(out), *runtime, *dpi_defs,
                       f"-DVS_TIMING_LOOP={int((timed and not no_timing_opt) or self_driven)}", f"-DVS_SELF_DRIVEN={int(self_driven)}",
                       f"-DVS_SIM_TIME={limit}ULL",
+                      *([f"-DVS_RUNTIME_TIMEOUT={runtime_timeout}"] if runtime_timeout else []),
                       f"-DVS_MULT={scale}ULL",
                       *([f'-DVS_SAVE_FILE="{self.obj_dir}/saved.vltsv"'] if savable else []), "upstream_host.cpp", *dpi_objs,
                       "-o", binary], str(out / "native.log"))
