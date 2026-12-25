@@ -29221,7 +29221,11 @@ protected:
         if (any_oop_) start_body += "    _Owner _own(this);\n";
         start_body += "    _coro_sample_init();\n";
         if (coro_has_nba_) start_body += "    snap0();\n";
+        std::unordered_map<const Node*, uint64_t> started; // Processes of each module instance
         for (size_t i = 0; i < coro_init_launches_.size(); ++i) {
+            const Node* instance = coro_launch_items_[i].first->lscope;
+            while (instance && (instance->object_type() == OT::GenScope || instance->object_type() == OT::GenScopeArray)) instance = instance->parent;
+            const uint64_t place = started[instance]++;
             const std::string& hn = coro_init_launches_[i];
             start_body += "    if (!_finished) {\n";
             if (const std::string name = clock_timer(hn); !name.empty()) {
@@ -29229,6 +29233,8 @@ protected:
                 continue;
             }
             start_body += "      auto _rp = vsim_rt::VProc::spawn(nullptr, &_coro_sched);\n";
+            // Each static process has its own random numbers, and each instance the same ones (IEEE 1800-2023 18.14.1).
+            if (place) start_body += "      _rp->rng.seed(vsim_rt::process_seed(" + std::to_string(place) + "));\n";
             if (skips_settle_) start_body += "      _rp->touches = " + std::to_string(static_cast<int>(coro_touches_[i])) + ";\n";
             start_body += "      _coro_roots.push_back(_rp);\n";
             start_body += "      { vsim_rt::VProcActiveGuard _ag(_rp); (void)" + hn + "(std::move(_rp)); }\n";
