@@ -4043,7 +4043,7 @@ protected:
     struct Carried {
         std::unordered_set<Node*> read, written, ignored;
         Node* subroutine = nullptr; // Its own variables start afresh in each call
-        const Listed* listed = nullptr; // What the event list names. Then a read of anything else is
+        const Listed* listed = nullptr;   // What the event list names. Then a read of anything else is
         bool unlisted = false;                 // noted here
     };
 
