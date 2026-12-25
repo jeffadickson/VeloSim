@@ -685,6 +685,100 @@ void test_killed_waiters_do_not_fire() {
     for (const auto& p : procs) assert(p.use_count() == 1);
 }
 
+// A loop that only waits goes back to its list without being resumed, in turn with processes that are.
+void test_loops_wait_in_place() {
+    VDelaySched sched;
+    VTriggerSched trig{.sched = &sched};
+    std::vector<std::string> log;
+    auto loop = [&](std::shared_ptr<VProc> p, int id, int left) -> VCoro {
+        VProcFinishGuard fg{p};
+        auto stays = [&](bool changed) {
+            log.push_back("ask " + std::to_string(id) + (changed ? "+" : ""));
+            return --left != 0;
+        };
+        co_await trig.await_loop(p.get(), stays);
+        if (p->state == VProc::KILLED) co_return;
+        log.push_back("run " + std::to_string(id));
+    };
+    auto plain = [&](std::shared_ptr<VProc> p) -> VCoro {
+        VProcFinishGuard fg{p};
+        co_await trig.await_trigger(p.get());
+        if (p->state == VProc::KILLED) co_return;
+        log.push_back("plain");
+    };
+    auto start = [&](auto&& body, auto... args) {
+        auto p = VProc::spawn(nullptr, &sched);
+        VProcActiveGuard guard(p);
+        (void)body(p, args...);
+        return p;
+    };
+    const auto a = start(loop, 0, 2), b = start(loop, 1, 3), c = start(plain), d = start(loop, 2, 2), e = start(loop, 3, 9);
+    trig.fire();
+    assert(trig.resume_ready());
+    // Only the first question and those after a resumed process say that something may have changed.
+    assert((log == std::vector<std::string>{"ask 0+", "ask 1", "plain", "ask 2+", "ask 3"}));
+    assert(trig.waiting.items.size() == 4 && trig.ready_q.empty() && !g_active_vproc);
+    log.clear();
+    b->suspend(); // Isn't asked while it is suspended
+    e->kill_tree();
+    trig.fire();
+    trig.resume_ready();
+    assert((log == std::vector<std::string>{"ask 0+", "run 0", "ask 2+", "run 2"}));
+    assert(a->state == VProc::FINISHED && c->state == VProc::FINISHED && d->state == VProc::FINISHED && trig.waiting.empty());
+    b->resume();
+    sched.resume_deferred();
+    assert(log.back() == "run 1" && b->state == VProc::FINISHED);
+    // Alone in the list
+    const auto f = start(loop, 4, 2);
+    log.clear();
+    for (int i = 0; i < 2; ++i) {
+        trig.fire();
+        assert(trig.resume_ready());
+    }
+    assert((log == std::vector<std::string>{"ask 4+", "ask 4+", "run 4"}) && f->state == VProc::FINISHED);
+}
+
+// Of the processes on `wait (x)`, only those whose condition holds are resumed. The others keep their order.
+void test_conditions_without_resuming() {
+    VDelaySched sched;
+    VWaitSched waits;
+    std::vector<int> log;
+    bool flags[5]{};
+    auto waiter = [&](std::shared_ptr<VProc> p, int id) -> VCoro {
+        VProcFinishGuard fg{p};
+        const auto holds = [&]() -> bool { return flags[id]; };
+        while (!holds()) {
+            co_await waits.await_until(p.get(), holds);
+            if (p->state == VProc::KILLED) co_return;
+        }
+        log.push_back(id);
+    };
+    std::vector<std::shared_ptr<VProc>> procs;
+    for (int i = 0; i < 5; ++i) {
+        procs.push_back(VProc::spawn(nullptr, &sched));
+        VProcActiveGuard guard(procs.back());
+        (void)waiter(procs.back(), i);
+    }
+    assert(!waits.any_to_run());
+    waits.resume_all();
+    assert(log.empty() && waits.waiting.size() == 5);
+    flags[1] = flags[3] = true;
+    assert(waits.any_to_run());
+    waits.resume_all();
+    assert((log == std::vector<int>{1, 3}) && waits.waiting.size() == 3);
+    procs[0]->suspend();
+    procs[2]->kill_tree();
+    waits.resume_all();
+    assert(waits.waiting.size() == 1); // The suspended one is held by its process, the killed one is gone
+    flags[0] = flags[4] = true;
+    waits.resume_all();
+    assert((log == std::vector<int>{1, 3, 4}) && waits.waiting.empty());
+    procs[0]->resume();
+    sched.resume_deferred();
+    assert((log == std::vector<int>{1, 3, 4, 0}));
+    for (const auto& p : procs) assert(p->is_dead());
+}
+
 } // namespace
 
 int main() {
@@ -703,6 +797,8 @@ int main() {
     test_waits_by_plain_pointer();
     test_slot_references();
     test_killed_waiters_do_not_fire();
+    test_loops_wait_in_place();
+    test_conditions_without_resuming();
     std::puts("CORO_RUNTIME_TESTS_OK");
     return 0;
 }

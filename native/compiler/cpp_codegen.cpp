@@ -27165,11 +27165,13 @@ protected:
                 Node* cond = ref1(s, "VpiCondition");
                 SW csw = self(cond);
                 std::string ce = nz(gen(cond, std::max<uint32_t>(csw.w, 1), false), std::max<uint32_t>(csw.w, 1));
+                const bool pure = only_reads(ce);
                 o += I + "{\n";
+                if (pure) o += I + "  const auto _holds = [&]() -> bool { return " + ce + "; };\n";
                 o += I + "  bool _waited = false;\n";
-                o += I + "  while (!(" + ce + ")) {\n";
+                o += I + "  while (!" + (pure ? "_holds()" : "(" + ce + ")") + ") {\n";
                 o += I + "    _waited = true;\n";
-                o += I + "    co_await " + top + "_coro_wait_sched.await_poll(_proc);\n";
+                o += I + "    co_await " + top + "_coro_wait_sched." + (pure ? "await_until(_proc.get(), _holds)" : "await_poll(_proc)") + ";\n";
                 o += I + "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
                 o += I + "  }\n";
                 o += I + "  if (_waited) " + top + "_coro_wait_advanced = true;\n";
@@ -27289,22 +27291,29 @@ protected:
             case OT::WhileStmt: {
                 Node* c = ref1(s, "VpiCondition");
                 SW sc = self(c);
-                o += I + "while (!(" + top + "_finished) && _proc->state != vsim_rt::VProc::KILLED && (" + nz(gen(c, sc.w, false), sc.w) + ")) {\n";
+                const std::string holds = nz(gen(c, sc.w, false), sc.w);
+                std::string body;
                 loop_labels_.push_back("");
-                gen_coro_stmt(ref1(s, "VpiStmt"), o, in + 1);
+                gen_coro_stmt(ref1(s, "VpiStmt"), body, in + 1);
                 loop_labels_.pop_back();
-                o += I + "}\n";
+                const std::string stays = wait_in_place(body, I + "  ", top, only_reads(holds) ? "!(" + holds + ")" : "");
+                o += stays + I + "while (!(" + top + "_finished) && _proc->state != vsim_rt::VProc::KILLED && (" + holds + ")) {\n" + body + I + "}\n";
+                if (!stays.empty()) o += I + "}\n";
                 return;
             }
             case OT::DoWhile: {
                 Node* c = ref1(s, "VpiCondition");
                 SW sc = self(c);
-                o += I + "do {\n";
-                o += I + "  if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                std::string body;
                 loop_labels_.push_back("");
-                gen_coro_stmt(ref1(s, "VpiStmt"), o, in + 1);
+                gen_coro_stmt(ref1(s, "VpiStmt"), body, in + 1);
                 loop_labels_.pop_back();
-                o += I + "} while (!(" + top + "_finished) && _proc->state != vsim_rt::VProc::KILLED && (" + nz(gen(c, sc.w, false), sc.w) + "));\n";
+                const std::string holds = nz(gen(c, sc.w, false), sc.w);
+                const std::string stays = wait_in_place(body, I + "  ", top, only_reads(holds) ? "!(" + holds + ")" : "");
+                o += stays + I + "do {\n";
+                o += I + "  if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n" + body;
+                o += I + "} while (!(" + top + "_finished) && _proc->state != vsim_rt::VProc::KILLED && (" + holds + "));\n";
+                if (!stays.empty()) o += I + "}\n";
                 return;
             }
             case OT::Repeat: {
@@ -27314,12 +27323,17 @@ protected:
                 const std::string cnt = (sc.s && sc.w <= 64)
                     ? "static_cast<uint64_t>(std::max<int64_t>(0, " + as_i64(c) + "))"
                     : to64(gen(c, sc.w, false), sc.w);
-                o += I + "for (uint64_t " + r + " = 0, " + n + " = " + cnt + "; " + r + " < " + n + "; ++" + r + ") {\n";
-                o += I + "  if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                std::string body;
                 loop_labels_.push_back("");
-                gen_coro_stmt(ref1(s, "VpiStmt"), o, in + 1);
+                gen_coro_stmt(ref1(s, "VpiStmt"), body, in + 1);
                 loop_labels_.pop_back();
-                o += I + "}\n";
+                const std::string dead = I + "  if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                if (const std::string stays = wait_in_place(body, I + "  ", top, "--" + r + " == 0"); !stays.empty()) {
+                    // Counts down. A process that was resumed for another reason, after a suspend, counts here.
+                    o += I + "{ uint64_t " + r + " = " + cnt + ";\n" + stays + I + "while (" + r + ") {\n" + dead + body + I + "  if (" + r + ") --" + r + ";\n" + I + "} } }\n";
+                    return;
+                }
+                o += I + "for (uint64_t " + r + " = 0, " + n + " = " + cnt + "; " + r + " < " + n + "; ++" + r + ") {\n" + dead + body + I + "}\n";
                 return;
             }
             case OT::ForeverStmt: {
@@ -28432,6 +28446,33 @@ protected:
         }
         return true;
     }
+    // Whether an expression only reads: it calls nothing but the arithmetic helpers and the bit selects of wide values.
+    static bool only_reads(std::string_view code) {
+        if (code.find("[&]") != std::string_view::npos || code.find('"') != std::string_view::npos) return false;
+        for (size_t p = code.find('('); p != std::string_view::npos; p = code.find('(', p + 1)) {
+            size_t start = p;
+            while (start > 0 && ident_char(code[start - 1])) --start;
+            const std::string_view name = code.substr(start, p - start);
+            if (!name.empty() && !name.starts_with("vsim_") && name != "bit") return false;
+        }
+        return code.find("++") == std::string_view::npos && code.find("--") == std::string_view::npos;
+    }
+    // The body of a loop that does nothing but wait for an event, as in `repeat (10) @(posedge clk);`. Changes it to a
+    // wait that stays in the list until `ends` holds and returns the function for that, in a block that the caller
+    // closes. Returns nothing, and leaves the body alone, for every other loop.
+    std::string wait_in_place(std::string& body, const std::string& I, const std::string& top, const std::string& ends) {
+        const std::string dead = I + "if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n",
+                          check = top + "_coro_check_triggers();\n", wait = I + "co_await " + top + "_ctrig_", await = ".await_trigger(_proc.get());\n";
+        const std::string head = I + check + dead + wait;
+        if (ends.empty() || !body.starts_with(head)) return {};
+        size_t p = head.size();
+        while (p < body.size() && std::isdigit(static_cast<unsigned char>(body[p]))) ++p;
+        if (p == head.size() || body.compare(p, std::string::npos, await + dead) != 0) return {};
+        const std::string name = "_stays" + tmp();
+        body.replace(p, await.size(), ".await_loop(_proc.get(), " + name + ");\n");
+        return I.substr(2) + "{ auto " + name + " = [&](bool _changed_since) -> bool {\n" + I + "if (" + top + "_finished || " + ends + ") return false;\n" +
+               I + "if (_changed_since) " + check + I + "return !" + top + "_finished;\n" + I.substr(2) + "};\n";
+    }
     // Clocks that do more than schedule an update, as `always #5 clk <= ~clk;` does. Until that commits, nothing changes.
     bool clocks_store_ = false;
     std::optional<std::string> clock_without_process(int id, const std::string& code) {
@@ -28718,7 +28759,7 @@ protected:
         o += ";\n  }\n";
         if (commits_early()) // Whether no process is left to run before the scheduled updates.
             o += "  bool _coro_quiet() {\n    _coro_check_triggers();\n    return !_finished && !_coro_busy()" +
-                 std::string(coro_has_wait_ ? " && _coro_wait_sched.waiting.empty()" : "") + ";\n  }\n";
+                 std::string(coro_has_wait_ ? " && !_coro_wait_sched.any_to_run()" : "") + ";\n  }\n";
         o += "  bool _coro_resume_triggers() {\n";
         o += "    bool any = false;\n";
         for (const auto& tr : coro_trigs_)
@@ -32707,7 +32748,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                                 std::string(clocks_store_ || !inertial_.empty() ? "        _coro_check_triggers();\n        if (_coro_sched.busy) _coro_settle();\n" :
                                             "        if (_coro_nba_pending) _coro_settle(0);\n") + "        else if (!_finished) {\n"
                                 "          const int _left = eval_p0();\n          if (_left != 1 && (_left || _coro_nba_pending || _coro_sched.busy" +
-                                std::string(coro_has_wait_ ? " || !_coro_wait_sched.waiting.empty()" : "") + ")) _coro_settle(_left);\n        }\n      } else {\n      ";
+                                std::string(coro_has_wait_ ? " || _coro_wait_sched.any_to_run()" : "") + ")) _coro_settle(_left);\n        }\n      } else {\n      ";
                 o += std::string(still ? "if (_moved || !_coro_sched.dyn_trigs.empty()) " : "") + "_coro_check_triggers();\n"
                      "      if (!_finished) { " + std::string(coro_has_nba_ ? "snap0(); " : "") + "_coro_sched.resume_timed(_now); _coro_settle(); }\n" + (clocks ? "      }\n" : "")
                      + (commits_early() ? "" : "      if (!_finished) eval_p0();\n") +

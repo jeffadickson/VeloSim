@@ -3424,6 +3424,11 @@ struct VCoroSlot {
     std::shared_ptr<VProc> proc;
     uint32_t strong = 1;
     uint32_t weak = 1;  // weak references, plus one held by all strong references together
+    // For a loop that only waits for the same event again, such as `repeat (10) @(posedge clk);`: does what the
+    // coroutine would do between two waits, and tells whether it waits again. Then it needn't be resumed.
+    // The second argument tells whether another process has run since this last looked for changes.
+    bool (*stays)(void*, bool) = nullptr;
+    void* loop = nullptr; // Lives in the suspended coroutine
 };
 
 struct VSlotRef {
@@ -3824,6 +3829,7 @@ inline VSlotRef VSlotRef::make(std::coroutine_handle<> c, std::shared_ptr<VProc>
     VSlotRef ref;
     ref.p = proc && proc->spare_slot ? proc->spare_slot.release() : new VCoroSlot;
     ref.p->coro = c;
+    ref.p->stays = nullptr;
     ref.p->proc = std::move(proc);
     return ref;
 }
@@ -3965,19 +3971,36 @@ struct VWaitList {
 struct VResumeBatch {
     std::vector<VCoroHandle> storage;
 
-    bool run(std::vector<VCoroHandle>& queue) { return !queue.empty() && resume_all(queue); }
+    // Processes in a loop that only waits go back to `again`, if there is such a list.
+    bool run(std::vector<VCoroHandle>& queue, VWaitList* again = nullptr) { return !queue.empty() && resume_all(queue, again); }
 
 private:
-    bool resume_all(std::vector<VCoroHandle>& queue) {
+    static bool stays(const VCoroHandle& h, bool changed) {
+        const auto* s = h.slot.get();
+        if (!s || !s->stays || !s->coro || !s->proc || s->proc->state != VProc::WAITING) return false;
+        return s->proc->owner()->state != VProc::SUSPENDED && s->stays(s->loop, changed);
+    }
+    bool resume_all(std::vector<VCoroHandle>& queue, VWaitList* again) {
         if (queue.size() == 1) {
             VCoroHandle only = std::move(queue.front());
             queue.clear();
-            return only.resume();
+            if (!again || !stays(only, true)) return only.resume();
+            again->add(std::move(only));
+            return true;
         }
         auto batch = std::move(storage);
         batch.swap(queue);
-        bool any = false;
-        for (auto& h : batch) any |= h.resume();
+        bool any = false, changed = true;
+        for (auto& h : batch) {
+            if (again && stays(h, changed)) {
+                again->add(std::move(h));
+                any = true;
+                changed = false;
+            } else {
+                any |= h.resume();
+                changed = true;
+            }
+        }
         batch.clear();
         if (batch.capacity() > storage.capacity()) storage.swap(batch);
         return any;
@@ -4485,6 +4508,24 @@ struct VTriggerSched {
     }
     TriggerAwaitable<VProc*> await_trigger(VProc* p) { return {*this, p}; }
 
+    // The wait of a loop that does nothing else, see VCoroSlot::stays. `stays` must stay in place while the process waits.
+    template <class Stays> struct LoopAwaitable {
+        VTriggerSched& s;
+        VProc* proc;
+        Stays& stays;
+        bool await_ready() const noexcept { return false; }
+        bool await_suspend(std::coroutine_handle<> h) {
+            if (proc && proc->state == VProc::KILLED) return false;
+            VCoroHandle handle{h, wait_owner(proc)};
+            handle.slot->stays = [](void* loop, bool changed) -> bool { return (*static_cast<Stays*>(loop))(changed); };
+            handle.slot->loop = &stays;
+            s.waiting.add(std::move(handle));
+            return true;
+        }
+        void await_resume() const noexcept {}
+    };
+    template <class Stays> LoopAwaitable<Stays> await_loop(VProc* p, Stays& stays) { return {*this, p, stays}; }
+
     void fire(uint64_t now = ~uint64_t{0}) {
         if (now != ~uint64_t{0}) last_fire_time = now;
         if (waiting.empty()) return;
@@ -4492,7 +4533,7 @@ struct VTriggerSched {
         waiting.move_live_to(ready_q);
     }
 
-    bool resume_ready() { return batches.run(ready_q); }
+    bool resume_ready() { return batches.run(ready_q, &waiting); }
 
     void clear() {
         auto w = waiting.take();
@@ -4500,9 +4541,22 @@ struct VTriggerSched {
     }
 };
 
+// Processes on `wait (condition)`. All of them look at their condition again after each step. One that hands over a
+// function for it is resumed only when that holds, since otherwise it would wait again at once.
 struct VWaitSched {
-    std::vector<VCoroHandle> waiting;
-    VResumeBatch batches;
+    struct Waiter {
+        VCoroHandle process;
+        bool (*holds)(const void*) = nullptr;
+        const void* condition = nullptr; // Lives in the suspended coroutine
+
+        bool may_run() const {
+            const auto* slot = process.slot.get();
+            if (!holds || !slot || !slot->coro || !slot->proc || slot->proc->state != VProc::WAITING) return true;
+            return slot->proc->owner()->state == VProc::SUSPENDED || holds(condition);
+        }
+    };
+    std::vector<Waiter> waiting;
+    std::vector<Waiter> storage;
 
     struct WaitAwaitable {
         VWaitSched& s;
@@ -4512,7 +4566,19 @@ struct VWaitSched {
             if (proc && proc->state == VProc::KILLED) {
                 return false;
             }
-            s.waiting.emplace_back(h, std::move(proc));
+            s.waiting.push_back({VCoroHandle{h, std::move(proc)}});
+            return true;
+        }
+        void await_resume() const noexcept {}
+    };
+    template <class Condition> struct ConditionAwaitable {
+        VWaitSched& s;
+        VProc* proc;
+        const Condition& condition;
+        bool await_ready() const noexcept { return false; }
+        bool await_suspend(std::coroutine_handle<> h) {
+            if (proc && proc->state == VProc::KILLED) return false;
+            s.waiting.push_back({VCoroHandle{h, wait_owner(proc)}, [](const void* c) -> bool { return (*static_cast<const Condition*>(c))(); }, &condition});
             return true;
         }
         void await_resume() const noexcept {}
@@ -4521,8 +4587,33 @@ struct VWaitSched {
     WaitAwaitable await_poll(std::shared_ptr<VProc> p) {
         return WaitAwaitable{*this, std::move(p)};
     }
+    // The condition must stay in place while the process waits, and calling it must change nothing.
+    template <class Condition> ConditionAwaitable<Condition> await_until(VProc* p, const Condition& condition) {
+        return {*this, p, condition};
+    }
 
-    bool resume_all() { return batches.run(waiting); }
+    size_t first_to_run() const {
+        size_t n = 0;
+        while (n < waiting.size() && !waiting[n].may_run()) ++n;
+        return n;
+    }
+    bool any_to_run() const { return first_to_run() != waiting.size(); }
+
+    bool resume_all() {
+        const size_t first = first_to_run();
+        if (first == waiting.size()) return false;
+        bool any = false;
+        auto batch = std::move(storage);
+        batch.assign(std::make_move_iterator(waiting.begin() + static_cast<std::ptrdiff_t>(first)), std::make_move_iterator(waiting.end()));
+        waiting.resize(first);
+        for (size_t n = 0; n < batch.size(); ++n) {
+            if (n == 0 || batch[n].may_run()) any |= batch[n].process.resume();
+            else waiting.push_back(std::move(batch[n]));
+        }
+        batch.clear();
+        if (batch.capacity() > storage.capacity()) storage.swap(batch);
+        return any;
+    }
 
     void clear() {
         auto w = std::move(waiting); waiting.clear();
