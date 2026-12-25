@@ -96,7 +96,7 @@ set(registered_probes
   signedparts intresults defaultparts onesigned doublewidth portpatterns partpatterns buspatterns busarrays
   consttypes constranges constpatterns constsizes enumsigns selfsized laterdefault genvarsigns importedtop instanceslices arraywaits calledparts constupdates
   hiersigned
-  directregs outlinedregs paddedregs viflogic manyregs
+  directregs outlinedregs paddedregs viflogic manyregs startmarks
   partloops dividedloop partlyloop recordfields chosenfields followtests wholedefault
   startvalues startvalues_4state ownvalues_4state
   sharedcode sharedwire portarrays portnumbers bitproduct searchloops
