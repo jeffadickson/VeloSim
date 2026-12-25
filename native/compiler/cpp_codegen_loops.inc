@@ -580,6 +580,7 @@ template <class T, size_t N> struct History {
   static constexpr bool Moves = N <= 2;
   std::array<T, N> kept{};
   size_t newest = 0;
+  void start(const T& value) { kept.fill(value); }
   const T& operator[](size_t age) const {
     if constexpr (Moves) return kept[age];
     else { const size_t at = newest + age; return kept[at < N ? at : at - N]; }

@@ -75,8 +75,10 @@ set(registered_probes
   graphstate methods bits pure badpure externals resetx
   generalsched arraydelay finishstep firstevent dottedcalls functask arraylocals untimedmailbox recordhandle modportexport disablegenerate
   settleloop
+  looppasses
   settleskip
   portrace
+  savestate
   manyprocesses
   deepnest
   copyread
@@ -85,9 +87,10 @@ set(registered_probes
   splitblocks
   splitkeeps
   consttables consttableonly waitskip manyclocks manyedges wholearrays manymemories latestores plaindelays manyparts idleclocks idlepins splitbus sharedreset localwires
+  partlydriven
   splitflow wholebits boolasserts trackedasserts
   directregs outlinedregs paddedregs viflogic manyregs
-  partloops
+  partloops dividedloop partlyloop
   sharedcode portarrays bitproduct
   forceskip
   quietclock briefsteps
@@ -103,7 +106,7 @@ set(registered_probes
   typebase functionbounds functioncycle scopeset seeded badseed process
   forkstate detached badfork proctimed procfinal
   sequence ordered unsigned frontfix backfix impure stop quiescent
-  forcerelease sliceforce settlereads covergroups covergroupforms crossbins covergroupcounts pastenable classcovergroups moduleclasses nestedprops disablecurrent disableearly
+  forcerelease sliceforce settlereads covergroups covergroupforms crossbins covergroupcounts pastenable sampledclocks pastinitial globalclock bindlist nettypes classcovergroups moduleclasses nestedprops disablecurrent disableearly
   changeblocks badforce procassign badprocstmt namedfork_sync baddisable
   alias_live priorityb badargs coro_fork_disable coro_4state_reject
   realargs killedwait

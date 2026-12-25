@@ -165,8 +165,8 @@ void sink_into_clocked() {
             process.rw.reads.erase(w);
             sunk_wires_.insert(w);
         }
-        process.rw.reads.insert(it.rw.reads.begin(), it.rw.reads.end());
         for (int r : it.rw.reads) {
+            process.rw.reads.join(it.rw.reads, r, r);
             const auto from = reader.find(r); // The process reads it now. Another reader of the same signal stays.
             if (from == reader.end() || from->second == *at) reader[r] = to;
             else if (from->second != to) from->second = -1;
