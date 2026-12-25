@@ -82,6 +82,7 @@ set(registered_probes
   buspieces
   splitblocks
   splitkeeps
+  splitbus
   directregs outlinedregs paddedregs viflogic manyregs waitskip
   forceskip
   quietclock

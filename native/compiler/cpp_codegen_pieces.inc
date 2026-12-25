@@ -50,6 +50,11 @@ public:
                 if (alo < bhi && blo < ahi) return true;
         return false;
     }
+    // The bits touched of a signal, or null if it is used whole.
+    const std::vector<std::pair<int64_t, int64_t>>* ranges(int id) const {
+        const auto known = bits_.find(id);
+        return known == bits_.end() ? nullptr : &known->second;
+    }
 
 private:
     std::map<int, std::vector<std::pair<int64_t, int64_t>>> bits_; // no entry for a signal that is used whole

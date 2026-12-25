@@ -862,6 +862,7 @@ protected:
 #include "cpp_codegen_nets.inc"
 #include "cpp_codegen_coverage.inc"
 #include "cpp_codegen_fold.inc"
+#include "cpp_codegen_bus.inc"
 #include "cpp_codegen_split.inc"
 
     int next_force_expr_id_ = 1000000;
@@ -13401,6 +13402,7 @@ protected:
                 SW bw;
                 const std::string ixm = map_idx(b, as_sel_i64(idx));
                 std::string base = gen_base_value(b, n, bw, ixm, 1);
+                if (const auto piece = read_of_piece(base, ixm, 1)) return *piece;
                 if (bw.w > 64) return "(" + base + ").bit(" + ixm + ")";
                 if (!range_remap(b) && idx && idx->object_type() == OT::Constant) {
                     ConstVal ci = parse_const(idx);
@@ -13844,9 +13846,34 @@ protected:
         }
     }
 
+    // A piece at a constant position of a value that is itself such a piece, `(X).extract<BASE_W>(AT)`,
+    // is a piece of X. Returns X and the position in it, so that the larger piece is never copied.
+    static std::optional<std::pair<std::string, std::string>> wide_piece(std::string_view base, uint32_t base_w, const std::string& lo, uint32_t width) {
+        const auto inner = constant_index(lo);
+        if (!inner || *inner < 0 || *inner + width > base_w || !base.starts_with('(') || !base.ends_with(')')) return std::nullopt;
+        const std::string call = ").extract<" + std::to_string(base_w) + ">(";
+        const size_t end = base.rfind(call);
+        if (end == std::string_view::npos) return std::nullopt;
+        const size_t at = end + call.size();
+        const auto outer = constant_index(std::string(base.substr(at, base.size() - at - 1)));
+        if (!outer || *outer < 0) return std::nullopt;
+        // The first bracket must close right before the call.
+        int level = 0;
+        for (size_t i = 0; i <= end; ++i) {
+            if (base[i] == '"' || base[i] == '\'') return std::nullopt;
+            if (base[i] == '(') ++level;
+            else if (base[i] == ')' && --level == 0 && i != end) return std::nullopt;
+        }
+        if (level != 0) return std::nullopt;
+        return std::pair(std::string(base.substr(1, end - 1)), std::to_string(*outer + *inner));
+    }
+
     // Reads `width` bits starting at bit `lo` (C++ int64 expression) of a value of `base_w` bits; result type ty(width).
     static std::string slice_read(const std::string& base, uint32_t base_w, const std::string& lo, uint32_t width) {
+        if (const auto piece = read_of_piece(base, lo, width)) return *piece;
         if (base_w > 64) {
+            if (width == base_w && lo == "0") return "(" + base + ")";
+            if (const auto outer = wide_piece(base, base_w, lo, width)) return slice_read(outer->first, UINT32_MAX, outer->second, width);
             if (width <= 64) return "(" + base + ").extract_u64(" + lo + ", " + std::to_string(width) + ")";
             return "(" + base + ").extract<" + std::to_string(width) + ">(" + lo + ")";
         }
@@ -13859,6 +13886,8 @@ protected:
     // SEL is the select itself. If only a part of it is wanted, only that part counts.
     std::string rd_piece(Sig* s, const Node* sel, const std::string& lo, uint32_t w) {
         const auto at = select_piece(sel, lo, w);
+        if (const BusPiece* piece = at ? bus_piece(s, at->first, at->second) : nullptr)
+            return piece_text(rd(piece->sig), piece->lo, piece->sig->w, s->cpp);
         const auto outer = std::exchange(read_piece_, at ? std::optional<ReadPiece>({s, at->first, at->second}) : std::nullopt);
         std::string value = rd(s);
         read_piece_ = outer;
@@ -15218,6 +15247,16 @@ protected:
         }
         if (lv.sig) {
             Sig* s = lv.sig;
+            if (const auto at = lv.slice && buses_.contains(s->id) ? constant_index(lv.lo) : std::nullopt)
+                if (const BusPiece* piece = bus_piece(s, *at, lv.w)) {
+                    LV part;
+                    part.sig = piece->sig;
+                    part.w = lv.w;
+                    part.slice = lv.w != piece->sig->w;
+                    if (part.slice) part.lo = std::to_string(*at - piece->lo);
+                    emit_raw_store(part, val, nba, comb, o, in);
+                    return;
+                }
             if (s->is_scalar_ref) {
                 const std::string tgt = (cur_cls_ && !s->local) ? ("_g_top->" + s->cpp) : s->cpp;
                 if (!lv.slice) {
@@ -29913,6 +29952,12 @@ protected:
             if (it->lhs && net_controls_.contains(ref1(it->lhs, "Actual_group"))) continue; // The net has a delay of its own
             Sig* copy = whole(it->lhs, it->rw.writes);
             Sig* source = whole(it->rhs, it->rw.reads);
+            // Only the text shows that a piece of a split bus is renamed: the source has the bus itself.
+            if ((!copy || !source) && !buses_.empty() && it->rw.writes.size() == 1 && it->rw.reads.size() == 1) {
+                copy = sigs.contains(*it->rw.writes.begin()) ? sigs.at(*it->rw.writes.begin()) : nullptr;
+                source = sigs.contains(*it->rw.reads.begin()) ? sigs.at(*it->rw.reads.begin()) : nullptr;
+                if (copy && source && !renames(it->code, *copy, *source)) continue;
+            }
             if (!copy || !source || !plain(copy) || !plain(source) || copy->w != source->w) continue;
             if (copy->top_port || copy->nba || copy->init || writers[copy->id] != 1) continue;
             source = storage(source);
@@ -31271,7 +31316,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             for (Sig* s : pi.nba_sigs)
                 if (!s->top_port) in_struct.insert(s);
         for (Sig* s : members_in_order()) {
-            if (s->local || s->copy_of || in_struct.count(s) || s->top_port || folds_.contains(s->id)) continue;
+            if (s->local || s->copy_of || in_struct.count(s) || s->top_port || folds_.contains(s->id) || buses_.contains(s->id)) continue;
             if (s->mixed_record) o += "  " + sig_cpp_type(s) + " " + s->cpp + "{};\n";
             else if (s->vkind == 6) o += "  " + vif_struct_name(s->vif_def) + " " + s->cpp + ";\n";
             else if (s->vkind == 5) o += "  vsim_rt::VEvent " + s->cpp + ";\n";
@@ -32855,6 +32900,12 @@ EmitResult Gen::run() {
     for (auto& f : fns_)
         if (f->is_dpi_export || f->is_dpi_import) gen_fn(f.get());
     gen_all();
+    if (split_buses()) {
+        reset_coro_emit();
+        proven_cases_.clear();
+        for (auto& a : arrs_) a->forget_stores();
+        gen_all();
+    }
     // A net written by a process or a task is not left floating.
     for (const auto& it : items_) note_net_writes(it->rw, it->k == IK::Cont || it->k == IK::Bind);
     for (const auto& f : fns_) note_net_writes(f->rwset, false);
