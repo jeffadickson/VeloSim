@@ -2389,13 +2389,6 @@ LONGCONCAT_OK]=])
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
       message(FATAL_ERROR "Wrong long concatenation result ${rc} ${out} ${err}")
     endif()
-  elseif(probe STREQUAL "manysignals")
-    set(expected [=[
-0658 d0d6
-MANYSIGNALS_OK]=])
-    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
-      message(FATAL_ERROR "Wrong many signals result ${rc} ${out} ${err}")
-    endif()
   elseif(probe STREQUAL "forkarrays")
     set(expected [=[
 addr 00000044

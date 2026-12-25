@@ -13080,38 +13080,6 @@ protected:
             std::to_string(width)+", "+std::to_string(parts.size())+", "+std::to_string(step)+
             ", "+std::to_string(bit)+">()";
     }
-    // Moves plain members of a class into structs that it inherits. Clang counts the members that a constructor sets
-    // in 17 bits, so with more of them it silently leaves most unset (a class of 140,000 bytes shows it with clang 19).
-    static void divide_class(std::string& o, size_t class_at, const std::string& cls) {
-        constexpr size_t kMost = 50000;
-        const auto plain = [](std::string_view line) {
-            const bool type = line.starts_with("  uint") || line.starts_with("  vsim_rt::Wide<") || line.starts_with("  std::array<uint") ||
-                line.starts_with("  std::array<vsim_rt::Wide<");
-            return type && (line.ends_with(" = 0;") || line.ends_with("{};")) && line.find('(') == line.npos && line.find(';') + 1 == line.size() &&
-                line.find('=') == line.rfind('=');
-        };
-        std::string kept, moved;
-        size_t members = 0, structs = 0;
-        std::string bases;
-        const size_t body = o.find('\n', class_at) + 1;
-        for (size_t at = body; at < o.size();) {
-            const size_t end = std::min(o.find('\n', at), o.size() - 1);
-            const std::string_view line(o.data() + at, end - at);
-            if (plain(line)) {
-                if (members++ % kMost == 0) {
-                    const std::string name = cls + "_Values" + std::to_string(structs++);
-                    moved += (moved.empty() ? "struct " : "};\nstruct ") + name + " {\n";
-                    bases += (bases.empty() ? " : " : ", ") + name;
-                }
-                moved.append(line).push_back('\n');
-            } else kept.append(line).push_back('\n');
-            at = end + 1;
-        }
-        if (members <= kMost) return;
-        o.resize(class_at);
-        o += moved + "};\nstruct " + cls + bases + " {\n" + kept;
-    }
-
     // The value of parts and their widths, the most significant one first. Each part is a call on the result of the
     // one before it, and a compiler runs out of stack on thousands of them, so a long list is joined in groups.
     std::string joined_parts(std::vector<std::pair<std::string, uint32_t>> parts, uint32_t total) {
@@ -30777,7 +30745,6 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             res_.dpi_header_source = dpi_header(fns_, ext);
             if (!ext.empty()) o += "extern \"C\" {\n" + ext + "}\n\n";
         }
-        const size_t class_at = o.size();
         o += "struct " + cls + " {\n";
         if (any_oop_) o += "  static inline thread_local " + cls + "* _g_top = nullptr;\n";
         const std::string bind_owner = any_oop_ ? "    _Owner _owner(this);\n" : "";
@@ -31497,7 +31464,6 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             if (a->nba && a->akind == 0 && !a->function_local && !a->block_array && a->cpp.rfind("f_", 0) != 0) o += nba_member(*a);
         o += skips_settle_ ? "  // Recalculates only logic whose inputs changed.\n" : "  // Recalculates all logic after each change: " + settle_note_ + ".\n";
         for (size_t k = parts_.size(); k--;) o.insert(registers_at[k], register_storage(k));
-        divide_class(o, class_at, cls);
         // The scheduler owns ordering, edge snapshots and NBA commits.
         // Keep each instance's executable processes and port transfers
         // out of the caller, including resumed startup segments. Do this
