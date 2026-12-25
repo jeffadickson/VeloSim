@@ -33365,7 +33365,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             std::string changed, equal; // `equal` checks those that initial blocks store to both places
             for (Sig* s : P.nba_sigs) {
                 if (s->top_port || direct_regs_.count(s->id)) continue;
-                if (s->vkind || s->mixed || s->blk_process || (s->blk_initial && s->lone_store) || unlisted_.count(s->id) || host_writes(s))
+                if (s->vkind || s->mixed || s->blk_process || (s->blk_initial && (s->lone_store || s->partly_driven)) || unlisted_.count(s->id) || host_writes(s))
                     changed += "      " + s->shadow + " = " + s->cpp + ";\n";
                 else if (once && s->blk_initial)
                     equal += "      if (!(" + s->shadow + " == " + s->cpp + ")) { std::fputs(\"VELOSIM_CHECK_SETTLE shadow " + cstr(s->cpp) + "\\n\", stderr); std::abort(); }\n";
