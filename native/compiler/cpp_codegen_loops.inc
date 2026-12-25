@@ -210,7 +210,7 @@
         loop.index = resolve_ref(target).sig;
         // Another loop or a task can share a static variable. This one belongs to the loop.
         const Sig* i = loop.index;
-        if (!i || i->w != 32 || !i->sgn || i->vkind != 0 || i->nba || i->forced || i->top_port || i->is_scalar_ref ||
+        if (!i || i->w != 32 || i->vkind != 0 || i->nba || i->forced || i->top_port || i->is_scalar_ref ||
             i->copy_of || i->alias_of || host_writes(i) || loop_indices_.contains(i)) return std::nullopt;
         const auto first = constant(ref1(starts[0], "Rhs"));
         const auto sides = lst(test, "Operands");
@@ -234,7 +234,7 @@
             if (!by) return std::nullopt;
             loop.step = op == V::VpiAddOp ? *by : -*by;
         }
-        if (!loop.step || (loop.step < 0 && !self(sides[1]).s)) return std::nullopt;
+        if (!loop.step || (loop.step < 0 && (!i->sgn || !self(sides[1]).s))) return std::nullopt;
 
         int64_t end = *bound; // First value on the far side of the bound
         switch (test->get_field_int("VpiOpType")) {
@@ -379,6 +379,85 @@
         return true;
     }
 
+    // Bits that a loop selects one by one from a vector, such as `v[31 - i]`.
+    struct BitRun {
+        Sig* sig = nullptr;
+        int64_t low = 0;
+        bool down = false; // From the highest bit to the lowest
+    };
+    std::optional<BitRun> bit_run(Node* n, const CountedLoop& loop) {
+        if (!n || n->object_type() != OT::BitSelect) return std::nullopt;
+        BitRun run;
+        const Ref base = base_of(n);
+        run.sig = base.sig;
+        const Sig* v = run.sig;
+        if (!v || base.arr || v->vkind != 0 || !v->has_range || v->packed_ranges.size() > 1 || v->right_range != 0 ||
+            v->left_range < 0 || static_cast<uint32_t>(v->left_range) + 1 != v->w || self(n).w != 1) return std::nullopt;
+        const auto at = affine(ref1(n, "VpiIndex"));
+        if (!at || at->low < 0 || at->high >= v->w) return std::nullopt;
+        int64_t factor = 0;
+        for (const auto& [index, by] : at->factors) {
+            if (!by) continue;
+            if (index != loop.index) return std::nullopt;
+            factor = by;
+        }
+        if (factor != 1 && factor != -1) return std::nullopt;
+        run.low = at->low;
+        run.down = (factor * loop.step) < 0;
+        return run;
+    }
+
+    // The value a loop gives to a run of bits when every bit follows from the bits of other vectors at one
+    // position each, or nothing. `down` is the direction of the target.
+    std::string run_value(Node* n, const CountedLoop& loop, const Sig* target, bool down, uint32_t bits, int depth = 0) {
+        if (!n || depth > 32) return {};
+        if (n->object_type() == OT::Operation) {
+            const auto parts = lst(n, "Operands");
+            const int64_t op = n->get_field_int("VpiOpType");
+            const char* sign = op == V::VpiBitAndOp ? " & " : op == V::VpiBitOrOp ? " | " : op == V::VpiBitXorOp ? " ^ " : nullptr;
+            if (op == V::VpiBitNegOp && parts.size() == 1) {
+                const std::string value = run_value(parts[0], loop, target, down, bits, depth + 1);
+                if (value.empty()) return {};
+                return bits <= 64 ? and_mask("(~" + value + ")", bits) : "(~" + value + ")";
+            }
+            if (!sign || parts.size() != 2) return {};
+            const std::string left = run_value(parts[0], loop, target, down, bits, depth + 1);
+            const std::string right = left.empty() ? left : run_value(parts[1], loop, target, down, bits, depth + 1);
+            return right.empty() ? right : "(" + left + sign + right + ")";
+        }
+        const auto run = bit_run(n, loop);
+        if (!run) return {};
+        const auto storage = [](const Sig* s) {
+            for (int hops = 0; hops < 64 && (s->copy_of || s->alias_of); ++hops) s = s->copy_of ? s->copy_of : s->alias_of;
+            return s;
+        };
+        if (storage(run->sig) == storage(target)) return {};
+        const std::string value = slice_read(rd(run->sig), run->sig->w, std::to_string(run->low), bits);
+        if (run->down == down) return value;
+        any_bits_back_ = true;
+        return bits <= 64 ? "vsim_bits_back(" + value + ", " + std::to_string(bits) + "u)" : "vsim_bits_back(" + ty(bits) + "(" + value + "))";
+    }
+    bool any_bits_back_ = false;
+
+    // `for (...) a[i] = b[31 - i] & c[i];` moves and combines whole vectors.
+    bool gen_bit_runs(Node* s, const CountedLoop& loop, uint64_t turns, std::string& o, int in, bool comb) {
+        Node* body = only_statement(ref1(s, "VpiStmt"));
+        if (!body || body->object_type() != OT::Assignment || turns < 2 || (loop.step != 1 && loop.step != -1)) return false;
+        const int64_t op = body->get_field_int("VpiOpType");
+        if (op != 0 && op != V::VpiAssignmentOp) return false;
+        const auto target = bit_run(ref1(body, "Lhs"), loop);
+        if (!target || target->sig->is_scalar_ref || target->sig->forced || target->sig->copy_of || target->sig->alias_of) return false;
+        const uint32_t bits = static_cast<uint32_t>(turns);
+        const std::string value = run_value(ref1(body, "Rhs"), loop, target->sig, target->down, bits);
+        if (value.empty()) return false;
+        LV whole;
+        whole.sig = target->sig;
+        whole.w = target->sig->w;
+        const bool all = bits == whole.w;
+        emit_store(all ? whole : compose(whole, std::to_string(target->low), bits), value, !body->get_field_bool("VpiBlocking"), comb, o, in);
+        return true;
+    }
+
     bool gen_counted_loop(Node* s, std::string& o, int in, bool comb) {
         const auto loop = counted_loop(s);
         if (!loop) return false;
@@ -397,10 +476,14 @@
         const Sig* const outer = std::exchange(innermost_, loop->index);
         loop_indices_[loop->index] = {index, std::min(loop->first, loop->last), std::max(loop->first, loop->last)};
 
+        Node* const scope_before = std::exchange(cur_scope_, s);
+        std::string moved;
+        const bool runs = gen_bit_runs(s, *loop, turns, moved, in, comb);
+        cur_scope_ = scope_before;
         std::string head = "for (int32_t " + index + " = " + std::to_string(loop->first) + "; " + index +
             (loop->step > 0 ? " <= " : " >= ") + std::to_string(loop->last) + "; " + index +
             (loop->step > 0 ? " += " : " -= ") + std::to_string(std::llabs(loop->step)) + ") {\n";
-        const auto sum = accumulation(body);
+        const auto sum = runs ? std::nullopt : accumulation(body);
         std::string value;
         if (sum) {
             // Its own scope, as gen_loop_body would set.
@@ -410,7 +493,9 @@
             const Sig* to = resolve_ref(sum->target).sig;
             if (names(value, to->cpp) || value.find("[&]") != std::string::npos) value.clear();
         }
-        if (!value.empty()) {
+        if (runs) {
+            o += moved;
+        } else if (!value.empty()) {
             Sig* to = resolve_ref(sum->target).sig;
             const std::string total = "_sum" + std::to_string(next_tmp_++), type = to->w <= 32 ? "uint32_t" : "uint64_t";
             o += I + "{\n" + I + "  " + type + " " + total + " = static_cast<" + type + ">(" + rd(to) + ");\n" + I + "  " + head;
