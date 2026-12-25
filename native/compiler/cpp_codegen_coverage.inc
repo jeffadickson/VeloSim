@@ -275,11 +275,38 @@ std::set<int> cov_clocked_only() const {
     return stays;
 }
 
+/// The cells of settled logic that are the only place where each signal is written, as bits of each word of cells.
+/// Such a signal needs no comparison unless one of its cells ran.
+std::map<int, std::map<int, uint64_t>> cov_written_by_cells() const {
+    std::map<int, std::map<int, uint64_t>> cells;
+    if (!skips_settle_ || cell_bit_.empty()) return cells;
+    std::set<int> elsewhere;
+    for (const auto& s : sigs_)
+        if (s->top_port || s->forced || s->alias_of) elsewhere.insert(s->id);
+    const std::set<int> settled(parts_[0].comb.begin(), parts_[0].comb.end());
+    for (size_t i = 0; i < items_.size(); ++i)
+        for (int w : items_[i]->rw.writes) {
+            const int item = static_cast<int>(i);
+            if (!settled.contains(item)) elsewhere.insert(w);
+            else {
+                const auto [word, bit] = cell_bit_[static_cast<size_t>(cell_of_.at(item))];
+                cells[w][word] |= uint64_t{1} << bit;
+            }
+        }
+    for (const auto& f : fns_) elsewhere.insert(f->rwset.writes.begin(), f->rwset.writes.end());
+    for (const auto& c : classes_)
+        for (const Fn* m : c->methods) elsewhere.insert(m->rwset.writes.begin(), m->rwset.writes.end());
+    for (int id : elsewhere) cells.erase(id);
+    return cells;
+}
+
 /// Compares every covered signal with its last value, which is 0 at first, and follows the state machines that were clocked.
 std::string cov_toggle_method() const {
     if (!cov_active_) return {};
     std::string fields, machines, body, clocked;
     const std::set<int> clocked_only = cov_clocked_only();
+    const auto by_cells = cov_written_by_cells();
+    std::map<std::map<int, uint64_t>, std::string> settled; // Comparisons for each set of cells
     size_t number = 0;
     for (const auto& t : cov_.toggles) {
         const auto signal = sig_by_node_.find(t.variable);
@@ -296,7 +323,9 @@ std::string cov_toggle_method() const {
             for (; i < t.bits.size() && t.bits[i].element == element && t.bits[i].bit / 64 == word; ++i) mask |= uint64_t{1} << (t.bits[i].bit % 64);
             std::string value = s ? s->cpp : a->cpp + "[" + std::to_string(element) + "]";
             value = width > 64 ? "(" + value + ").w[" + std::to_string(word) + "]" : "static_cast<uint64_t>(" + value + ")";
-            (clocked_only.contains(s ? s->id : a->id) ? clocked : body) +=
+            const int id = s ? s->id : a->id;
+            const auto cells = by_cells.find(id);
+            (cells != by_cells.end() ? settled[cells->second] : clocked_only.contains(id) ? clocked : body) +=
                     "    vsim_rt::cover_toggles(_vcov + " + std::to_string(static_cast<size_t>(t.point) + 2 * first) + ", " + value + ", _vcov_last[" +
                     std::to_string(number++) + "], " + lit(mask) + ");\n";
         }
@@ -333,6 +362,12 @@ std::string cov_toggle_method() const {
         body += "    }\n";
     }
     if (number) fields = "  uint64_t _vcov_last[" + std::to_string(number) + "] = {};\n";
+    for (const auto& [cells, compares] : settled) {
+        std::string test;
+        for (const auto& [word, bits] : cells) test += (test.empty() ? "" : " || ") + ("(_vcov_cells[" + std::to_string(word) + "] & " + lit(bits)) + ")";
+        body += "    if (" + test + ") {\n" + compares + "    }\n";
+    }
+    if (skips_settle_) body += "    _vcov_cells.fill(0);\n";
     return fields + machines + "  bool _vcov_quiet = false;\n  void _vcov_toggles([[maybe_unused]] bool _ran = true) {\n" + body +
            (clocked.empty() ? "" : "    if (_ran) {\n" + clocked + "    }\n") + "  }\n";
 }
