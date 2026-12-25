@@ -338,6 +338,141 @@
         return plain(body, plain);
     }
 
+    // ---- Search loops ----
+    // `for (...) if (!found && request[i]) begin found = 1; ... end` does nothing after the first hit, so the
+    // loop can end there. Apart from that statement a turn may only set variables of its own. Returns the
+    // statement with its flag. Expects a body that plain_body accepts.
+    struct Search { Node* hit = nullptr; Node* flag = nullptr; };
+    std::unordered_map<const Node*, Node*> loop_exits_; // By the statement after which a loop can end, its flag
+
+    // The variables that an expression reads, or nothing if there are others.
+    bool collect_reads(Node* n, std::unordered_set<const Sig*>& reads, int depth = 0) {
+        if (!n) return true;
+        if (depth > 32) return false;
+        switch (n->object_type()) {
+            case OT::Constant: case OT::Parameter: return true;
+            case OT::RefObj: case OT::BitSelect: {
+                const Ref base = base_of(n);
+                if (base.arr || (base.expr ? !collect_reads(base.expr, reads, depth + 1) : !base.sig)) return false;
+                if (base.sig) reads.insert(base.sig);
+                return n->object_type() == OT::RefObj || collect_reads(ref1(n, "VpiIndex"), reads, depth + 1);
+            }
+            case OT::Operation:
+                for (Node* part : lst(n, "Operands")) if (!collect_reads(part, reads, depth + 1)) return false;
+                return true;
+            default: return false;
+        }
+    }
+    // The variables that a statement sets at once, or nothing if there are others.
+    bool collect_writes(Node* s, std::unordered_set<const Sig*>& writes, int depth = 0) {
+        if (!s) return true;
+        if (depth > 64) return false;
+        switch (s->object_type()) {
+            case OT::Begin:
+                for (Node* part : lst(s, "Stmts")) if (!collect_writes(part, writes, depth + 1)) return false;
+                return true;
+            case OT::IfStmt: case OT::IfElse:
+                return collect_writes(ref1(s, "VpiStmt"), writes, depth + 1) && collect_writes(ref1(s, "VpiElseStmt"), writes, depth + 1);
+            case OT::Assignment: {
+                Node* target = ref1(s, "Lhs");
+                const OT kind = target ? target->object_type() : OT::Constant;
+                if (kind != OT::RefObj && kind != OT::BitSelect && kind != OT::PartSelect && kind != OT::IndexedPartSelect) return false;
+                const Sig* to = variable_of(target);
+                if (to && s->get_field_bool("VpiBlocking")) writes.insert(to);
+                return to || base_of(target).arr;
+            }
+            default: return false;
+        }
+    }
+    std::optional<Search> search_loop(Node* body, const Sig* index) {
+        std::unordered_set<const Sig*> own;
+        Node* last = body;
+        for (int depth = 0; last && last->object_type() == OT::Begin && depth < 64; ++depth) {
+            for (Node* variable : lst(last, "Variables")) {
+                const auto sig = sig_by_node_.find(variable);
+                if (sig == sig_by_node_.end() || !variable->get_field_bool("VpiAutomatic")) return std::nullopt;
+                own.insert(sig->second);
+            }
+            const auto statements = lst(last, "Stmts");
+            if (statements.empty()) return std::nullopt;
+            for (size_t n = 0; n + 1 < statements.size(); ++n) {
+                Node* s = statements[n];
+                Node* target = s && s->object_type() == OT::Assignment ? ref1(s, "Lhs") : nullptr;
+                if (!target || target->object_type() != OT::RefObj || !own.contains(resolve_ref(target).sig)) return std::nullopt;
+            }
+            last = statements.back();
+        }
+        if (!last || (last->object_type() != OT::IfStmt && last->object_type() != OT::IfElse) || ref1(last, "VpiElseStmt")) return std::nullopt;
+        std::unordered_set<const Sig*> writes;
+        if (!collect_writes(ref1(last, "VpiStmt"), writes)) return std::nullopt;
+        std::vector<Node*> conditions{ref1(last, "VpiCondition")};
+        while (!conditions.empty()) {
+            Node* n = conditions.back();
+            conditions.pop_back();
+            if (!n || n->object_type() != OT::Operation) continue;
+            const int64_t op = n->get_field_int("VpiOpType");
+            const auto operands = lst(n, "Operands");
+            if (op == V::VpiLogAndOp) {
+                conditions.insert(conditions.end(), operands.begin(), operands.end());
+                continue;
+            }
+            if ((op != V::VpiNotOp && op != V::VpiBitNegOp) || operands.size() != 1) continue;
+            Node* flag = operands[0];
+            if (!flag || (flag->object_type() != OT::RefObj && flag->object_type() != OT::BitSelect)) continue;
+            const Sig* found = variable_of(flag);
+            if (!found || found->vkind != 0 || !writes.contains(found) || own.contains(found) || self(flag).w != 1) continue;
+            // It must be the same flag on every turn. After the hit nothing else changes its place.
+            std::unordered_set<const Sig*> place;
+            if (flag->object_type() == OT::BitSelect && !collect_reads(flag, place)) continue;
+            if (std::ranges::any_of(place, [&](const Sig* s) { return s == index || own.contains(s); })) continue;
+            return Search{last, flag};
+        }
+        return std::nullopt;
+    }
+
+    // In a loop, `if (a && b) begin x = c; y[i] = d; end` runs both assignments and then selects the old or the new
+    // values. That takes a few instructions more than a branch but none that the processor can guess wrong.
+    bool gen_selected(Node* s, std::string& o, int in, bool comb) {
+        if (!comb || loop_indices_.empty() || cur_fn_ || cur_cls_ ||
+            ref1(s, "VpiElseStmt") || stmt_has_concurrent_sva(s) || loop_exits_.contains(s)) return false;
+        Node* c = ref1(s, "VpiCondition");
+        int left = 24;
+        if (!c || c->object_type() != OT::Operation || !few_bits(c, left)) return false;
+        std::vector<Node*> stores{ref1(s, "VpiStmt")};
+        while (stores.size() == 1 && stores[0] && stores[0]->object_type() == OT::Begin) {
+            if (!lst(stores[0], "Variables").empty()) return false;
+            const auto statements = lst(stores[0], "Stmts");
+            stores.assign(statements.begin(), statements.end());
+        }
+        if (stores.empty() || stores.size() > 3) return false;
+        std::vector<Sig*> targets;
+        for (Node* store : stores) {
+            if (!store || store->object_type() != OT::Assignment || !store->get_field_bool("VpiBlocking") ||
+                ref1(store, "Delay_control") || ref1(store, "Event_control")) return false;
+            const int64_t op = store->get_field_int("VpiOpType");
+            if (op && op != V::VpiAssignmentOp) return false;
+            Node* target = ref1(store, "Lhs");
+            int parts = 12;
+            if (!few_bits(target, parts) || target->object_type() == OT::Constant || target->object_type() == OT::Parameter ||
+                target->object_type() == OT::Operation || !few_bits(ref1(store, "Rhs"), parts)) return false;
+            Sig* to = variable_of(target);
+            if (!to || to->forced || to->nba || to->top_port || to->is_scalar_ref || to->copy_of || to->alias_of || host_writes(to)) return false;
+            if (std::ranges::find(targets, to) == targets.end()) targets.push_back(to);
+        }
+        const std::string I = ind_s(in), selects = "_sel" + std::to_string(next_tmp_++);
+        const SW sw = self(c);
+        o += I + "{\n" + I + "  const bool " + selects + " = " + nz(gen(c, sw.w, false), sw.w) + ";\n";
+        std::string after;
+        for (Sig* to : targets) {
+            const std::string before = "_old" + std::to_string(next_tmp_++);
+            o += I + "  const auto " + before + " = " + to->cpp + ";\n";
+            after += I + "  " + to->cpp + " = VSIM_ONE_BRANCH(" + selects + ") ? " + to->cpp + " : " + before + ";\n";
+        }
+        for (Node* store : stores) gen_stmt(store, o, in + 1, comb);
+        o += after + I + "}\n";
+        return true;
+    }
+
     // `sum = sum + value` as the only statement of a loop.
     struct Accumulation {
         Node* target = nullptr;
@@ -534,7 +669,10 @@
         } else {
             std::string text;
             const size_t outer_size = std::exchange(unrolled_size_, 0);
+            const auto search = turns > 1 ? search_loop(body, loop->index) : std::nullopt;
+            if (search) loop_exits_[search->hit] = search->flag;
             gen_loop_body(s, [&](Node* statement) { gen_stmt(statement, text, in + 1, comb); });
+            if (search) loop_exits_.erase(search->hit);
             const size_t size = (text.size() + unrolled_size_) * turns;
             const bool unroll = turns > 1 && turns <= 64 && size <= kUnrolledSize && gains_from_unrolling(text, index);
             unrolled_size_ = outer_size + (unroll ? size : unrolled_size_);
