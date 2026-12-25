@@ -81,6 +81,10 @@ set(registered_probes
   savestate
   manyprocesses
   deepnest
+  widejoin
+  manylevels
+  splitfold
+  plainstarts
   copyread
   onlychanged
   buspieces
