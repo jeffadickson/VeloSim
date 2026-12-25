@@ -40,13 +40,6 @@ set(registered_probes
   memberaxis
   filtered caller graph alignment tuple scoped associative
   widemap entries iterator handles state corrupt sets
-  choices joins nulldraw nullmethod callbacks nested cyclic badcycle modes badmode
-  sharedmode badshared guardedpin powers mixedgraph chain badchain members
-  wholeunique objectarray queuebounds shiftlimit badshiftlimit objectpins previous
-  contractclass badcontractclass widecycle largecycle reductions dispatch family
-  childcycle structvalue distguard disttables badtable tailseq publicflat vpiobjects
-  rootaccess systemc savedmodel timeprint equalchoice queuegrowth >>
-=======
   choices joins nulldraw nullmethod callbacks nested
   cyclic badcycle modes badmode sharedmode
   badshared guardedpin powers mixedgraph chain
@@ -55,7 +48,6 @@ set(registered_probes
   contractclass badcontractclass widecycle largecycle reductions
   dispatch family childcycle structvalue distguard
   disttables badtable tailseq publicflat vpiobjects rootaccess systemc savedmodel timeprint equalchoice queuegrowth vpilate vpimemory
->>>>>>> theirs
   ragged rowstate rowsize rowrecursion livestate baddefault missingqueue
   forevernested mixedforeach badtypednew externdefault typednew pkgextern unitimports
   wordkey externfactory externtype externmethod inheritedtype methodexit methodfork
@@ -83,8 +75,6 @@ set(registered_probes
   graphstate methods bits pure badpure externals resetx
   generalsched arraydelay finishstep firstevent dottedcalls functask arraylocals untimedmailbox recordhandle modportexport disablegenerate
   settleloop
-  consttables
-  consttableonly
   settleskip
   portrace
   copyread
@@ -92,13 +82,13 @@ set(registered_probes
   buspieces
   splitblocks
   splitkeeps
-  directregs outlinedregs paddedregs viflogic manyregs waitskip splitbus sharedreset
+  consttables consttableonly waitskip splitbus sharedreset localwires
+  directregs outlinedregs paddedregs viflogic manyregs
   forceskip
   quietclock
   countedloops
   sharedcopies
   foldedwires
-  localwires
   latetarget
   quotient badquotient uniqslots memberread statecheck badcheck
   wildstate badwild wildsweep binary64 badrealkey empty forwarded
