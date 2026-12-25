@@ -29899,7 +29899,8 @@ protected:
             if (cause != ~uint64_t{0}) o += "    }\n";
         }
         for (const Arr* a : P.nba_arrs)
-            if (const auto r = readers_.find(a->id); r != readers_.end()) o += wake_cells(r->second, "    ", a->nba_copy && a->nba_whole ? "q_" + a->cpp + ".differs(" + a->cpp + ")" : "!q_" + a->cpp + ".empty()");
+            if (const auto r = readers_.find(a->id); a->nba_copy && r != readers_.end())
+                o += wake_cells(r->second, "    ", a->nba_whole ? "q_" + a->cpp + ".differs(" + a->cpp + ")" : "!q_" + a->cpp + ".empty()");
         return o + "    }\n";
     }
 
@@ -31497,7 +31498,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                  "    return h;\n"
                  "  }\n";
         }
-        o += "  using Nba = vsim_rt::Nba;\n  template <uint64_t Mask> using NbaQueue = vsim_rt::NbaQueue<Mask>;\n  template <class T, size_t N, bool Whole> using NbaCopy = vsim_rt::NbaCopy<T, N, Whole>;\n";
+        o += "  using Nba = vsim_rt::Nba;\n  template <class T> using MarkedQueue = vsim_rt::MarkedQueue<T>;\n  template <uint64_t Mask, class Queue = std::vector<Nba>> using NbaQueue = vsim_rt::NbaQueue<Mask, Queue>;\n  template <class T, size_t N, bool Whole> using NbaCopy = vsim_rt::NbaCopy<T, N, Whole>;\n";
         if (object_nba_)
             o += "  std::vector<std::function<void()>> _nba_objs;\n"
                  "  void _nba_put(std::function<void()> store) { _nba_objs.push_back(std::move(store)); }\n"
@@ -32221,6 +32222,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         o += "\n";
         plan_settle();
         plan_copies();
+        o += plan_queue_marks();
         for (const auto& a : arrs_)
             if (a->nba && a->akind == 0 && !a->function_local && !a->block_array && a->cpp.rfind("f_", 0) != 0) o += nba_member(*a);
         o += skips_settle_ ? "  // Recalculates only logic whose inputs changed.\n" : "  // Recalculates all logic after each change: " + settle_note_ + ".\n";
@@ -32631,8 +32633,22 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     o += "    " + s->cpp + " = static_cast<" + stype(s->w) + ">((static_cast<uint64_t>(" + s->cpp + ") & ~fz" + id + ") | (fv" + id + " & fz" + id + "));\n";
                 }
             }
-            for (Arr* a : P.nba_arrs) {
+            std::vector<Arr*> stored = P.nba_arrs; // The ones with marked queues last, in the order of their marks
+            std::stable_partition(stored.begin(), stored.end(), [&](const Arr* a) { return !queue_marks_.contains(a->id); });
+            size_t queued = 0; // Words of marks that were tested
+            for (Arr* a : stored) {
+                const auto mark = queue_marks_.find(a->id);
+                if (mark != queue_marks_.end() && mark->second % 64 == 0) {
+                    const std::string word = "_queued[" + std::to_string(mark->second / 64) + "]";
+                    o += (queued++ ? "    }\n" : "") + ("    if (const uint64_t _stores = " + word + ") {\n    " + word) + " = 0;\n";
+                }
                 const std::string aid = std::to_string(a->id);
+                // One test covers all that a store causes.
+                if (!a->nba_copy) {
+                    o += "    if (" + (mark != queue_marks_.end() ? "_stores & " + lit(uint64_t{1} << (mark->second % 64)) : "!q_" + a->cpp + ".empty()") + ") {\n";
+                    if (const auto r = readers_.find(a->id); skips_settle_ && r != readers_.end())
+                        o += two_versions_ ? "    if (_checks) {" + wake_cells(r->second, " ") + "    }\n" : wake_cells(r->second, "    ");
+                }
                 if (a->nba_copy) o += "    q_" + a->cpp + ".commit(" + a->cpp + ");\n";
                 else if (a->forced && a->akind == 0) {
                     if (a->elem_is_real) {
@@ -32650,7 +32666,9 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     else o += "    for (const Nba& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = static_cast<" + stype(a->ew) + ">((static_cast<uint64_t>(" + a->cpp + "[w.idx]) & ~w.mask) | w.val);\n";
                 }
                 if (once) o += "    q_" + a->cpp + ".clear();\n";
+                if (!a->nba_copy) o += "    }\n";
             }
+            if (queued) o += "    }\n";
             o += "  }\n";
             std::string joined_seqs; // Bodies of joined processes, after the function that calls them
             if (commits_early()) o += "  // What it leaves: 0 it did nothing, 1 nothing is left to do in this step, 2 maybe more\n";
