@@ -621,7 +621,7 @@ foreach(probe IN LISTS selected_probes)
   execute_process(COMMAND ${probe_command} WORKING_DIRECTORY "${probe_work}"
     RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
   string(STRIP "${out}" out)
-  if(probe MATCHES "^(searchloops|sharedcode|portarrays|bitproduct|partloops|directregs)$")
+  if(probe MATCHES "^(startvalues|searchloops|sharedcode|portarrays|bitproduct|partloops|directregs)$")
     # A model may have two versions of its settled logic. Kept on either one, it has to do the same.
     foreach(version IN ITEMS checked plain)
       execute_process(COMMAND "${CMAKE_COMMAND}" -E env "VELOSIM_SETTLE=${version}" ${probe_command} WORKING_DIRECTORY "${probe_work}"
@@ -1901,27 +1901,27 @@ foreach(probe IN LISTS selected_probes)
       message(FATAL_ERROR "A loop that turns a vector around still moves single bits")
     endif()
   elseif(probe STREQUAL "trackedasserts")
-    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0: 238 685
-1: 475 446
-2: 659 263
-3: 533 391
-4: 131 792
-5: 62 861
-6: 43 879
-7: 131 107
-8: 106 131
-9: 119 334
-10: 919 0
-11: 239 684
-12: 576 229
-13: 799 0
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0: 1204 685
+1: 1441 446
+2: 1625 263
+3: 1499 391
+4: 1097 792
+5: 1028 861
+6: 1009 879
+7: 1782 107
+8: 1757 131
+9: 1554 334
+10: 1885 0
+11: 1205 684
+12: 1487 229
+13: 1710 0
 14: 238 1651
 15: 1651 237
-16: 226 641
-17: 237 623
-18: 72 852
-19: 208 607
-20: 204 199
+16: 1192 641
+17: 1203 623
+18: 1038 852
+19: 1118 607
+20: 1498 199
 236")
       message(FATAL_ERROR "Sequences of fixed length count something else ${rc} ${out} ${err}")
     endif()
@@ -1929,19 +1929,39 @@ foreach(probe IN LISTS selected_probes)
     if(NOT model MATCHES "_sva16.open" OR model MATCHES "_sva17.open")
       message(FATAL_ERROR "Attempts must be bits of a word if, and only if, one is long enough")
     endif()
+  elseif(probe STREQUAL "vacuouspass")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "default: 4/0 4/0 4/0 3/0 2/0 0/4 4/0 4/0 4/0 4/0 4/0 4/0 0/4 4/0 4/0 0/4 0/4 cover 0 4 0
+vacuous off: 0/0 0/0 0/0 0/0 0/0 0/4 0/0 0/0 0/0 0/0 0/0 4/0 0/4 0/0 0/0 0/4 0/4 cover 0 4 0
+pass on: 4/0 4/0 4/0 4/0 4/0 0/4 4/0 4/0 4/0 4/0 4/0 4/0 0/4 4/0 4/0 0/4 0/4 cover 0 4 0
+pass off: 0/0 0/0 0/0 0/0 0/0 0/4 0/0 0/0 0/0 0/0 0/0 0/0 0/4 0/0 0/0 0/4 0/4 cover 0 4 0
+nonvacuous on: 0/0 0/0 0/0 0/0 0/0 0/4 0/0 0/0 0/0 0/0 0/0 4/0 0/4 0/0 0/0 0/4 0/4 cover 0 4 0
+disabled: 4/0 4/0 4/0 4/0 4/0 0/4 0/0 4/0 4/0 0/4 4/0 4/0 0/4 4/0 4/0 0/4 0/4 cover 0 4 0
+matched: 4/0 3/0 3/0 4/0 4/0 0/4 4/0 4/0 4/0 4/0 4/0 4/0 4/0 4/0 4/0 0/4 0/4 cover 4 4 3
+off: 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 cover 0 0 0")
+      message(FATAL_ERROR "Implications without a match have another result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "vacuousnested")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0: 10 0
+1: 10 0
+2: 9 0
+3: 10 0
+4: 0 10
+5: 0 0")
+      message(FATAL_ERROR "Implications without a match have another result ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "boolasserts")
-    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0: 687 237
-1: 677 246
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0: 1653 237
+1: 1643 246
 2: 1622 268
-3: 551 208
-4: 604 213
-5: 724 199
-6: 555 368
-7: 471 452
-8: 361 326
+3: 1395 208
+4: 1448 213
+5: 1690 199
+6: 1411 478
+7: 1437 452
+8: 1564 326
 9: 1203 687
-10: 677 246
-11: 551 208")
+10: 1643 246
+11: 1395 208")
       message(FATAL_ERROR "A Boolean property counts something else ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "splitflow")
@@ -2274,6 +2294,19 @@ TOTAL 877ff379" OR NOT err STREQUAL "")
     if(NOT tables EQUAL 10)
       message(FATAL_ERROR "${tables} tables for checksums instead of 10")
     endif()
+  elseif(probe STREQUAL "startvalues")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "STARTS ffee b852 36a2 99c93ae6\nSTARTS 7afb16ff 122" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A variable misses its start value ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "startvalues_4state")
+    string(CONCAT expected
+      "00010100 00111100 00000101 xxxx0011 00100110 2\n"
+      "01000011 11001001 xxxxxxxx xxxx0010 10000100 2\n"
+      "xxxxxxxx xxxxxxxx xxxxxxxx xxxx001x 000001x0 2\n"
+      "00010110 01000010 00000101 xxxx0101 00101010 2")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A four-state variable misses its start value ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "searchloops")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "SEARCH 34f32cb8 64c552ef 20c1" OR NOT err STREQUAL "")
       message(FATAL_ERROR "A loop that looks for the first hit is wrong ${rc} ${out} ${err}")
@@ -2522,7 +2555,7 @@ TOTAL 877ff379" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Bound instance mismatch ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "pastenable")
-    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "PAST_ENABLE 684 0 50 0" OR NOT err STREQUAL "")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "PAST_ENABLE 684 0 60 0" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Past value mismatch ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "classcovergroups")
@@ -2893,6 +2926,18 @@ STREAMBITS_OK]=])
   elseif(probe STREQUAL "processseeds")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "PROCESSSEEDS_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Initial blocks draw the same random numbers ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "wildconst")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "WILDCONST e1e4c9ccd6280d50" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Don't care digits of a constant were lost ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "wildrepeat")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "WILDREPEAT_OK" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Don't care digits of a repeated part were lost ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "wildparts")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "WILDPARTS_OK" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Don't care digits of a chosen part were lost ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "rowargs")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "ROWARGS_OK" OR NOT err STREQUAL "")

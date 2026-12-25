@@ -236,7 +236,7 @@
         } else fail = sva_default_fail_code(a, a->object_type() == OT::Assume || has_attr(a, "vfe.assume.1") ? 1 : 0, "      ");
         sva_decl_ += "  vsim_rt::sva::Formula " + f + ";\n  uint64_t " + kseq + " = 0, " + passed + " = 0, " + failed + " = 0;\n"
                      "  bool " + values + "[" + std::to_string(std::max<size_t>(code.values.size(), 1)) + "] = {};\n";
-        sva_init_ += "    {\n" + code.build + "      " + f + ".root = " + root + ";\n      " + kseq + " = _ctx ? _ctx->assertKillSeq() : 0ULL;\n    }\n";
+        sva_init_ += "    {\n" + code.build + "      " + f + ".root = " + root + ";\n" + (pass.empty() ? "" : "      " + f + ".counts_vacuous = true;\n") + "      " + kseq + " = _ctx ? _ctx->assertKillSeq() : 0ULL;\n    }\n";
         std::vector<std::pair<std::string, std::string>> sampled;
         for (size_t i = 0; i < code.values.size(); ++i) {
             const std::string name = f + "_v" + std::to_string(i);
