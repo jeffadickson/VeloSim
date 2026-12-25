@@ -285,6 +285,9 @@
                     for (Node* part : lst(n, "Tf_call_args")) if (!again(part, again, depth + 1)) return false;
                     return true;
                 }
+                case OT::HierPath: // A field of a structure
+                    for (Node* part : path_elems(n)) if (!again(part, again, depth + 1)) return false;
+                    return true;
                 default: return false;
             }
         };
@@ -319,9 +322,16 @@
                     Node* target = ref1(s, "Lhs");
                     if (!target || mentions(target, mentions)) return false;
                     const OT kind = target->object_type();
-                    if (kind != OT::RefObj && kind != OT::BitSelect && kind != OT::PartSelect && kind != OT::IndexedPartSelect) return false;
+                    if (kind != OT::RefObj && kind != OT::BitSelect && kind != OT::PartSelect && kind != OT::IndexedPartSelect && kind != OT::HierPath) return false;
                     return plain_value(target, plain_value) && plain_value(ref1(s, "Rhs"), plain_value);
                 }
+                case OT::CaseStmt:
+                    if (s->get_field_int("VpiRandType") == 2 || !plain_value(ref1(s, "VpiCondition"), plain_value)) return false;
+                    for (Node* item : lst(s, "Case_items")) {
+                        for (Node* label : lst(item, "VpiExprs")) if (!plain_value(label, plain_value)) return false;
+                        if (!again(ref1(item, "Stmt"), again, depth + 1)) return false;
+                    }
+                    return true;
                 default: return false;
             }
         };

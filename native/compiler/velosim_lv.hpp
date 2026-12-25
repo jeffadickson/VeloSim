@@ -11,19 +11,22 @@
 #include <cstring>
 #include <initializer_list>
 #include <vector>
-#if defined(_MSC_VER)
+#if !defined(__SIZEOF_INT128__)
 #include <intrin.h>
 #endif
 
 namespace vsim_rt {
 
 inline uint64_t lv_mul64(uint64_t x, uint64_t y, uint64_t& hi) {
-#if defined(_MSC_VER)
-    return _umul128(x, y, &hi);
-#else
+#if defined(__SIZEOF_INT128__)
     unsigned __int128 p = static_cast<unsigned __int128>(x) * y;
     hi = static_cast<uint64_t>(p >> 64);
     return static_cast<uint64_t>(p);
+#elif defined(_M_ARM64)
+    hi = __umulh(x, y);
+    return x * y;
+#else
+    return _umul128(x, y, &hi);
 #endif
 }
 
