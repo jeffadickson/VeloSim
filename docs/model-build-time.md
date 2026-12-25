@@ -38,7 +38,7 @@ The parts are kept in `<model>.pieces` beside the model, with the messages of th
 not compiled again.
 
 It needs Clang. With another compiler, or if a part can't be compiled, `velosim_build` says so and runs the original
-command. Models with VPI access to their objects and SystemC models are still compiled as one file by the adapter.
+command. 
 
 Two things differ from the original command. The constructor of a very large model isn't optimized, because it runs once.
 And two internal LLVM settings limit work that takes long on large generated functions. Each one is tried out once per
@@ -71,3 +71,13 @@ within 0.1%.
 With waveforms (`--trace`), VeeR EL2 compiles in 35 seconds. It took 161 while one function registered all 76,000 names.
 The generator now writes several functions for them, and also for the calls of a clock when a design has more than 5,000
 separate processes.
+
+## UVM
+
+A model with a class library is divided differently: all functions of its classes move, and neighbors stay in one part,
+because every part compiles the templates of the classes that it uses. That takes about twice the work of one file, so
+with fewer than three jobs the model stays in one file. The UVM checks in `tools/M10Qualification` run several at a time
+and divide only if three processors are free for each.
+
+`uvm/agent.sv` with UVM 2017 and 4 processors: 45 seconds instead of 63 without optimization, about 150 instead of 287
+with `-O2`. Verilator writes 1,740 files for it, and compiling them with 4 jobs and `-O0` wasn't done after 500 seconds.

@@ -88,6 +88,15 @@ int main(int argc, char** argv) {
         const auto g = balance(f, 2);
         check(g.size() == 2 && g[0].size() + g[1].size() == 5, "every function lands in a group");
         check(balance(f, 9).size() == 5 && balance({}, 3).size() == 1, "no empty groups");
+        const auto o = in_order(f, 2);
+        check(o.size() == 2 && o[0] == std::vector<size_t>{0, 1} && o[1] == std::vector<size_t>{2, 3, 4}, "neighbors stay together");
+        check(in_order(f, 9).size() == 5 && in_order({}, 3).empty(), "no empty groups in order");
+    }
+    {
+        PieceOptions options;
+        options.min_nested_tokens = 1;
+        const auto p = divide_header("struct M { int a() { return 1; } struct C { virtual int b() { return 2; } }; };", options);
+        check(p.error.empty() && p.moved.size() == 1 && has(all(p), "M::C::b"), "only functions of nested classes move");
     }
     if (argc > 1) {
         std::ifstream in(argv[1], std::ios::binary);
