@@ -29634,7 +29634,7 @@ protected:
         for (int w : late_writes_) causes[w] |= kProcessRan;
         skips_settle_ = true;
         open_loops();
-        group_clocks(settled_use);
+        group_clocks(used);
         std::set<int> timed;
         for (const auto& [i, cause] : item_causes_)
             if (cause) timed.insert(i);
