@@ -512,6 +512,7 @@ protected:
     bool has_dpi_export_ = false;
     Cls* process_type_ = nullptr;
     std::set<std::string> always_processes_; // The always blocks that have a process object
+    std::unordered_map<std::string, const Fn*> fn_by_name_; // By the name in the generated code
     Node* process_site_ = nullptr;
     bool str_ret_raw_ = false;
     bool any_container_ = false;
@@ -28843,18 +28844,42 @@ protected:
             const size_t digits = end;
             while (end < p && std::isdigit(static_cast<unsigned char>(text[end]))) ++end;
             const bool numbered = end > digits && (kind == "s" || kind == "a" || kind == "fn" || kind == "ca");
-            if (end >= p || text[end] != '_' || !(numbered || (kind == "f" && end == digits))) return true;
+            if (end > p || text[end] != '_' || !(numbered || (kind == "f" && end == digits))) return true;
         }
         return false;
     }
 
+    static bool uses_process(const std::string& text) {
+        for (size_t p = text.find("->"); p != std::string::npos; p = text.find("->", p + 2))
+            if (p < 4 || text.compare(p - 4, 4, "_ctx") != 0) return true;
+        for (const char* part : {"_process", "vproc", "VProc", "spawn", "rand", "dist_", "_rng", "cls_", "_coro", "_dpi"})
+            if (uses(text, part)) return true;
+        return false;
+    }
+
     // Whether an always block's code can use its process: ask for it, fork from it or draw its random numbers.
-    // A function, a method or an object may do any of these.
-    static bool needs_process(const std::string& text) {
-        for (const char* part : {"_process", "vproc", "VProc", "spawn", "rand", "cls_", "->", "_coro", "_dpi"})
-            if (text.find(part) != std::string::npos) return true;
-        for (size_t p = text.find("fn"); p != std::string::npos; p = text.find("fn", p + 2))
-            if (p + 2 < text.size() && std::isdigit(static_cast<unsigned char>(text[p + 2]))) return true;
+    // A method or an object may do any of these. A function does what its own code does.
+    bool needs_process(const std::string& text) {
+        if (uses_process(text)) return true;
+        const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+        std::set<const Fn*> seen;
+        std::vector<const std::string*> left{&text};
+        while (!left.empty()) {
+            const std::string& code = *left.back();
+            left.pop_back();
+            for (size_t p = code.find("fn"); p != std::string::npos; p = code.find("fn", p + 2)) {
+                if ((p && word(code[p - 1])) || p + 2 >= code.size() || !std::isdigit(static_cast<unsigned char>(code[p + 2]))) continue;
+                size_t end = p;
+                while (end < code.size() && word(code[end])) ++end;
+                if (fn_by_name_.size() != fns_.size()) {
+                    fn_by_name_.clear();
+                    for (const auto& f : fns_) fn_by_name_[f->cpp] = f.get();
+                }
+                const auto f = fn_by_name_.find(code.substr(p, end - p));
+                if (f == fn_by_name_.end() || !f->second->generated || uses_process(f->second->code)) return true;
+                if (seen.insert(f->second).second) left.push_back(&f->second->code);
+            }
+        }
         return false;
     }
 
