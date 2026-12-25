@@ -68,6 +68,67 @@ static bool assigns_first(const std::string& code, const std::string& name) {
     return true;
 }
 
+// ---- Processes that only report ----
+// Checkers test their conditions at every clock edge and nearly always find nothing to say. When nothing that such a
+// process reads has changed since it was silent, it would be silent again. One that said something is due again at the
+// next edge, because it repeats its text for as long as the condition holds.
+std::set<int> reports_;
+
+static bool is_report(std::string_view line) {
+    while (!line.empty() && line.front() == ' ') line.remove_prefix(1);
+    if (!line.ends_with(");")) return false;
+    for (const std::string_view start : {"vsim_rt::sv_print(", "vsim_rt::sv_fwrite(", "std::fflush(", "_record_task("})
+        if (line.starts_with(start)) return true;
+    return false;
+}
+
+// Calls `take` for each line of the code. `first`: a report after something else.
+template<class Take> static void each_report(const std::string& code, const Take& take) {
+    bool before = false;
+    for (size_t at = 0; at < code.size();) {
+        const size_t end = std::min(code.find('\n', at), code.size() - 1) + 1;
+        const std::string_view line = std::string_view(code).substr(at, end - at);
+        const bool report = is_report(line.substr(0, line.find_last_not_of('\n') + 1));
+        take(line, report, report && !before);
+        before = report;
+        at = end;
+    }
+}
+
+static std::string without_reports(const std::string& code) {
+    std::string out;
+    bool whole = true; // Whether each report is a statement of a block
+    char last = '{';
+    each_report(code, [&](std::string_view line, bool report, bool) {
+        if (report && last != '{' && last != '}' && last != ';') whole = false;
+        if (const size_t at = line.find_last_not_of(" \n"); at != std::string_view::npos) last = line[at];
+        if (!report) out += line;
+    });
+    return whole ? out : code;
+}
+
+std::string report_bit(int item, const char* change) const {
+    const auto [word, bit] = cell_bit_[static_cast<size_t>(clocked_cell_.at(item))];
+    return "_run[" + std::to_string(word) + "] " + change + lit(uint64_t{1} << bit);
+}
+
+std::string marks_reports(int item) const {
+    std::string out;
+    each_report(items_[static_cast<size_t>(item)]->code, [&](std::string_view line, bool, bool first) {
+        if (first) out += "      _due_again" + std::to_string(item) + "();\n";
+        out += line;
+    });
+    return out;
+}
+
+std::string due_again(int item) const { return "  void _due_again" + std::to_string(item) + "() { " + report_bit(item, "|= ") + "; }\n"; }
+
+std::string report_call(int item, const std::string& call) const {
+    const std::string due = report_bit(item, "& ");
+    return "if (" + std::string(two_versions_ ? "!_checks || " : "") + "(" + due + ")) { " + report_bit(item, "&= ~") + "; " + call + " }"
+           "\n#ifdef VELOSIM_CHECK_SETTLE\n          else { " + call + " if (" + due + ") { std::fputs(\"VELOSIM_CHECK_SETTLE report\\n\", stderr); std::abort(); } }\n#endif\n         ";
+}
+
 // What the process reads when it runs. Its clock, which moves at each edge, only starts it.
 std::set<int> clocked_reads(const Item& it, const std::unordered_map<int, const Sig*>& sigs) const {
     std::set<int> reads = it.rw.reads;
@@ -102,6 +163,7 @@ void plan_clocked_cells(const std::unordered_map<int, const Sig*>& sigs, const s
     clocked_cell_.clear();
     clocked_owner_.clear();
     preset_cells_.clear();
+    reports_.clear();
     clocked_cells_ = 0;
     if (!may_skip_clocked() || !keeps_shadows()) return;
     std::unordered_map<int, int> writers;
@@ -134,21 +196,24 @@ void plan_clocked_cells(const std::unordered_map<int, const Sig*>& sigs, const s
     for (const auto& f : fns_)
         if (f->generated)
             for (int x : f->rwset.reads) readers[x] += 2;
-    struct Open { int cell = -1; size_t size = 0; };
+    struct Open { int cell = -1; size_t size = 0; std::set<int> near; };
     std::map<std::vector<std::pair<int, bool>>, Open> open; // By clock
     for (int i : parts_[0].seq) {
         const Item& it = *items_[static_cast<size_t>(i)];
-        if (!quiet_seqs_.count(i) || !it.chg_use.empty() || it.wait_process >= 0 || reached_code(it.code) != it.code || !only_computes(it.code) || names(it.code, "return")) continue;
+        if (!quiet_seqs_.count(i) || !it.chg_use.empty() || it.wait_process >= 0 || names(it.code, "return") || without_counts(it.code) != it.code) continue;
+        const std::string silent = without_reports(it.code);
+        const bool reports = silent != it.code;
+        if (reached_code(it.code) != it.code || !only_computes(silent)) continue;
         const bool stays = std::all_of(it.rw.writes.begin(), it.rw.writes.end(), [&](int w) {
             if (writers[w] > 1) return false;
             if (const auto s = sigs.find(w); s != sigs.end()) {
                 if (s->second->vkind != 0 || s->second->mixed || s->second->top_port) return false;
-                if (!stored_at_once_.count(w)) return !s->second->shadow.empty();
+                if (!stored_at_once_.count(w)) return !reports && !s->second->shadow.empty();
                 // A temporary. Another process that reads it may depend on which of the two runs first.
                 return readers[w] == (it.rw.reads.count(w) ? 1 : 0) && assigns_first(it.code, s->second->cpp);
             }
             const auto a = arrs.find(w);
-            return a != arrs.end() && a->second->nba && a->second->akind == 0 && !stored_at_once_.count(w);
+            return !reports && a != arrs.end() && a->second->nba && a->second->akind == 0 && !stored_at_once_.count(w);
         });
         const auto reads = clocked_reads(it, sigs);
         const bool marked = std::all_of(reads.begin(), reads.end(), [&](int r) {
@@ -157,8 +222,23 @@ void plan_clocked_cells(const std::unordered_map<int, const Sig*>& sigs, const s
             return s == sigs.end() ? arrs.count(r) != 0 : s->second->vkind == 0 && !s->second->mixed;
         });
         if (!stays || !marked) continue;
+        if (reports) { // Alone and in its place, so that texts keep their order
+            clocked_cell_[i] = first_clocked() + clocked_cells_++;
+            reports_.insert(i);
+            continue;
+        }
+        // Processes that share variables tend to run together, and unrelated ones only keep each other running. So a
+        // group of some size ends where the next process shares none with it. Those that many read, such as a reset, don't count.
+        constexpr int few = 16;
+        std::set<int> near;
+        for (const auto* ids : {&it.rw.reads, &it.rw.writes})
+            for (int x : *ids)
+                if (const auto r = readers.find(x); r == readers.end() || r->second <= few) near.insert(x);
         Open& group = open[it.edge_use];
-        if (group.cell < 0 || group.size + it.code.size() > opts_.clocked_group) group = {first_clocked() + clocked_cells_++, 0};
+        const bool full = group.size + it.code.size() > opts_.clocked_group;
+        const bool apart = group.size >= opts_.clocked_group * 2 / 5 && !intersects(near, group.near);
+        if (group.cell < 0 || full || apart) group = {first_clocked() + clocked_cells_++, 0, {}};
+        group.near.insert(near.begin(), near.end());
         group.size += it.code.size();
         clocked_cell_[i] = group.cell;
         if (intersects(it.rw.writes, preset)) preset_cells_.insert(group.cell);
