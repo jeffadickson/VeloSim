@@ -13818,6 +13818,15 @@ protected:
                 if (std::string ro = gen_real_op(n); !ro.empty()) return ro;
                 if (std::string rc = gen_real_cast(n); !rc.empty()) return rc;
             }
+            struct Depth {
+                int& at;
+                explicit Depth(int& depth) : at(depth) { ++at; }
+                ~Depth() { --at; }
+            } depth_guard(expr_depth_);
+            // One pair of parentheses is enough: these operators all bind tighter than &.
+            const auto masked = [&](const std::string& c) {
+                return expr_depth_ > kDeep && W < 64 ? "(" + c + " & " + lit(maskv(W)) + ")" : and_mask("(" + c + ")", W);
+            };
             auto ops = lst(n, "Operands");
             int64_t t = n->get_field_int("VpiOpType");
             auto op = [&](size_t i) { return i < ops.size() ? ops[i] : nullptr; };
@@ -13840,15 +13849,15 @@ protected:
                 case V::VpiPlusOp:
                     return gen(op(0), W, S);
                 case V::VpiMinusOp:
-                    return wide ? "(-" + gen(op(0), W, S) + ")" : and_mask("(0ULL - " + gen(op(0), W, S) + ")", W);
+                    return wide ? "(-" + gen(op(0), W, S) + ")" : masked("0ULL - " + gen(op(0), W, S));
                 case V::VpiBitNegOp:
-                    return wide ? "(~" + gen(op(0), W, S) + ")" : and_mask("(~" + gen(op(0), W, S) + ")", W);
+                    return wide ? "(~" + gen(op(0), W, S) + ")" : masked("~" + gen(op(0), W, S));
                 case V::VpiAddOp:
-                    return wide ? "(" + gen(op(0), W, S) + " + " + gen(op(1), W, S) + ")" : and_mask("(" + gen(op(0), W, S) + " + " + gen(op(1), W, S) + ")", W);
+                    return wide ? "(" + gen(op(0), W, S) + " + " + gen(op(1), W, S) + ")" : masked(gen(op(0), W, S) + " + " + gen(op(1), W, S));
                 case V::VpiSubOp:
-                    return wide ? "(" + gen(op(0), W, S) + " - " + gen(op(1), W, S) + ")" : and_mask("(" + gen(op(0), W, S) + " - " + gen(op(1), W, S) + ")", W);
+                    return wide ? "(" + gen(op(0), W, S) + " - " + gen(op(1), W, S) + ")" : masked(gen(op(0), W, S) + " - " + gen(op(1), W, S));
                 case V::VpiMultOp:
-                    return wide ? "(" + gen(op(0), W, S) + " * " + gen(op(1), W, S) + ")" : and_mask("(" + gen(op(0), W, S) + " * " + gen(op(1), W, S) + ")", W);
+                    return wide ? "(" + gen(op(0), W, S) + " * " + gen(op(1), W, S) + ")" : masked(gen(op(0), W, S) + " * " + gen(op(1), W, S));
                 case V::VpiBitAndOp:
                     return "(" + gen(op(0), W, S) + " & " + gen(op(1), W, S) + ")";
                 case V::VpiBitOrOp:
@@ -20207,6 +20216,19 @@ protected:
         });
     }
 
+    // Compilers limit nested brackets, and Clang for Windows can't get a stack for more than 744. Generated code that nests
+    // deeper than this leaves out the brackets that it can do without.
+    static constexpr int kDeep = 64;
+    Node* branch_ = nullptr;  // The statement that fills a pair of braces, in deeply nested code
+    int expr_depth_ = 0;      // Operators around the expression that is being written
+
+    // A statement that `if` or `case` has put in braces of its own
+    void gen_branch(Node* s, std::string& o, int in, bool comb) {
+        Node* outer = std::exchange(branch_, in > kDeep ? s : nullptr);
+        gen_stmt(s, o, in, comb);
+        branch_ = outer;
+    }
+
     void gen_plain_stmt(Node* s, std::string& o, int in, bool comb) {
         if (!s) return;
         with_places(s, o, comb, [&] { gen_stmt_once(s, o, in, comb); });
@@ -20301,7 +20323,11 @@ protected:
                 const bool is_fork = s->object_type() == OT::ForkStmt || s->object_type() == OT::NamedFork;
                 const auto outer_arrays = active_block_arrays_;
                 const size_t outer_frames = frame_vars_.size();
-                o += I + "{\n";
+                const bool target = (s->object_type() == OT::NamedBegin || s->object_type() == OT::NamedFork) &&
+                                    ((s->object_type() == OT::NamedBegin && s->name() == "$vfe$randsequence") ||
+                                     contains_disable_of(s, s));
+                const bool braces = s != branch_ || is_fork || target || !lst(s, "Variables").empty() || !lst(s, "Named_events").empty();
+                if (braces) o += I + "{\n";
                 for (Node* bv : lst(s, "Variables")) {
                     if (auto it = arr_by_node_.find(bv); it != arr_by_node_.end() && it->second->block_array) {
                         // C++ scope handles normal exit, continue, break and unwinding.
@@ -20372,9 +20398,6 @@ protected:
                     else o += I + "  " + lcpp + " = vsim_rt::VEvent{};\n";
                     cur_scope_ = saved_scope;
                 }
-                const bool target = (s->object_type() == OT::NamedBegin || s->object_type() == OT::NamedFork) &&
-                                    ((s->object_type() == OT::NamedBegin && s->name() == "$vfe$randsequence") ||
-                                     contains_disable_of(s, s));
                 if (target) block_exits_.emplace(s, "_exit_blk_" + std::to_string(next_tmp_++));
                 Node* saved_blk_scope = cur_scope_;
                 cur_scope_ = s;
@@ -20394,7 +20417,7 @@ protected:
                 cur_scope_ = saved_blk_scope;
                 active_block_arrays_ = outer_arrays;
                 close_frame_block(outer_frames, o, I + "  ");
-                o += I + "}\n";
+                if (braces) o += I + "}\n";
                 if (target) {
                     o += I + block_exits_.at(s) + ":;\n";
                     block_exits_.erase(s);
@@ -20417,7 +20440,7 @@ protected:
                 const std::string condition = nz(gen(c, sc.w, sc.s), sc.w);
                 o += I + "if (" + (one_branch ? "VSIM_ONE_BRANCH(" + condition + ")" : condition) + ") {\n";
                 if (has_sva) proc_sva_conds_.push_back(sva_gc);
-                gen_stmt(ref1(s, "VpiStmt"), o, in + 1, comb);
+                gen_branch(ref1(s, "VpiStmt"), o, in + 1, comb);
                 if (const auto exit = loop_exits_.find(s); exit != loop_exits_.end())
                     o += I + "  if (" + nz(gen(exit->second, 1, false), 1) + ") break;\n";
                 if (has_sva) proc_sva_conds_.pop_back();
@@ -20425,7 +20448,7 @@ protected:
                 if (Node* e = ref1(s, "VpiElseStmt")) {
                     o += " else {\n";
                     if (has_sva) proc_sva_conds_.push_back("!" + sva_gc);
-                    gen_stmt(e, o, in + 1, comb);
+                    gen_branch(e, o, in + 1, comb);
                     if (has_sva) proc_sva_conds_.pop_back();
                     o += I + "}";
                 }
@@ -20632,14 +20655,14 @@ protected:
                         for (size_t ai = 0; ai < arms.size(); ++ai) {
                             o += I + "  " + (ai == 0 ? "" : "else ") + "if (" + arms[ai].first + ") {\n";
                             if (has_sva) proc_sva_conds_.push_back(sva_arm_guards[ai]);
-                            gen_stmt(arms[ai].second, o, in + 2, comb);
+                            gen_branch(arms[ai].second, o, in + 2, comb);
                             if (has_sva) proc_sva_conds_.pop_back();
                             o += I + "  }\n";
                         }
                         if (has_def) {
                             o += I + (arms.empty() ? "  {\n" : "  else {\n");
                             if (has_sva && !sva_arm_guards.back().empty()) proc_sva_conds_.push_back(sva_arm_guards.back());
-                            gen_stmt(def, o, in + 2, comb);
+                            gen_branch(def, o, in + 2, comb);
                             if (has_sva && !sva_arm_guards.back().empty()) proc_sva_conds_.pop_back();
                             o += I + "  }\n";
                         } else {
@@ -20666,14 +20689,14 @@ protected:
                         for (size_t ai = 0; ai < arms.size(); ++ai) {
                             o += (ai == 0 ? I + "  if (" : " else if (") + qpick + " == " + std::to_string(ai) + ") {\n";
                             if (has_sva) proc_sva_conds_.push_back(sva_arm_guards[ai]);
-                            gen_stmt(arms[ai].second, o, in + 2, comb);
+                            gen_branch(arms[ai].second, o, in + 2, comb);
                             if (has_sva) proc_sva_conds_.pop_back();
                             o += I + "  }";
                         }
                         if (has_def) {
                             o += arms.empty() ? (I + "  {\n") : " else {\n";
                             if (has_sva && !sva_arm_guards.back().empty()) proc_sva_conds_.push_back(sva_arm_guards.back());
-                            gen_stmt(def, o, in + 2, comb);
+                            gen_branch(def, o, in + 2, comb);
                             if (has_sva && !sva_arm_guards.back().empty()) proc_sva_conds_.pop_back();
                             o += I + "  }";
                         }
@@ -20683,14 +20706,14 @@ protected:
                     for (size_t ai = 0; ai < arms.size(); ++ai) {
                         o += I + "  " + (ai == 0 ? "" : "else ") + "if (" + arms[ai].first + ") {\n";
                         if (has_sva) proc_sva_conds_.push_back(sva_arm_guards[ai]);
-                        gen_stmt(arms[ai].second, o, in + 2, comb);
+                        gen_branch(arms[ai].second, o, in + 2, comb);
                         if (has_sva) proc_sva_conds_.pop_back();
                         o += I + "  }\n";
                     }
                     if (has_def) {
                         o += I + (arms.empty() ? "  {\n" : "  else {\n");
                         if (has_sva && !sva_arm_guards.back().empty()) proc_sva_conds_.push_back(sva_arm_guards.back());
-                        gen_stmt(def, o, in + 2, comb);
+                        gen_branch(def, o, in + 2, comb);
                         if (has_sva && !sva_arm_guards.back().empty()) proc_sva_conds_.pop_back();
                         o += I + "  }\n";
                     }
