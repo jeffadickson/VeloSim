@@ -102,7 +102,7 @@ set(registered_probes
   sharedcode sharedwire portarrays portnumbers bitproduct searchloops
   forceskip forcewake forcecopies forcefields wakeups
   loopvec loopblock looparr loopcall unreadvars decided pieceofpiece dividedbits manyactions
-  bigregs samestore rowbits heavycell farwriters
+  bigregs samestore quietstores rowbits heavycell farwriters
   quietclock briefsteps
   clocksteps clocknba waitloops
   delayedassigns delayedclock

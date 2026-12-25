@@ -30688,11 +30688,11 @@ protected:
     // that emit_array_store has entered in the array's direct_span.
     static bool stores_array(const std::string& text, const std::string& name, bool placed = false) {
         const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
-        constexpr std::string_view load = "vsim_ard(";
         for (size_t p = text.find(name); p != std::string::npos; p = text.find(name, p + 1)) {
             size_t end = p + name.size();
             if ((p && word(text[p - 1])) || (end < text.size() && word(text[end]))) continue;
-            if (p >= load.size() && text.compare(p - load.size(), load.size(), load) == 0) continue;
+            const auto loaded_by = [&](std::string_view load) { return p >= load.size() && text.compare(p - load.size(), load.size(), load) == 0; };
+            if (loaded_by("vsim_ard(") || loaded_by("vsim_ard_w(")) continue;
             if (placed && text.compare(end, 3, "[_d") == 0) continue;
             if (p > 1 && end < text.size() && text[end] == ';' && text.compare(p - 2, 2, "= ") == 0) {
                 // `other = array;` reads it, unless that binds a reference that can store.
@@ -30765,7 +30765,7 @@ protected:
     }
 
     // Whether generated code can reach storage that the read and write sets don't list.
-    static bool reaches_objects(const std::string& text, bool calls_reach = true) {
+    static bool reaches_objects(const std::string& text) {
         for (size_t p = text.find("->"); p != std::string::npos; p = text.find("->", p + 2)) {
             const auto from = [&](std::string_view owner) {
                 return p >= owner.size() && text.compare(p - owner.size(), owner.size(), owner) == 0;
@@ -30774,18 +30774,16 @@ protected:
             if (!lambda_result && !from("_proc") && !from("_ctx")) return true;
         }
         for (const char* part : {"spawn(", "_events", "ScalarRef", "_dpi", "shared_ptr<", "_sva"})
-            if ((calls_reach || part != std::string_view("_dpi")) && uses(text, part) &&
+            if (uses(text, part) &&
                 !(part == std::string_view("shared_ptr<") && text.find(part) == text.find("shared_ptr<vsim_rt::VProc> _proc")))
                 return true;
         return false;
     }
 
-    // The same for an edge-triggered process. An imported function changes only its arguments, unless it can call an
-    // exported one or write through VPI.
-    bool edge_reaches_objects(const std::string& code) const { return reaches_objects(code, has_dpi_export_ || vpi()); }
-
     // Whether a process can write to more than the variables that its code names. CODE includes the coroutines that it
-    // starts. Ending a process and counting assertions change nothing that the design reads.
+    // starts. Ending a process and counting assertions change nothing that the design reads. An imported function only
+    // changes what the call passes to it, unless it can call an exported one or write through VPI. An open array hands out
+    // the storage itself.
     bool process_reaches_objects(std::string code) const {
         const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
         for (const std::string_view harmless : {"_sva_pass_count", "_sva_fail_count", "_sva_cover_count", "_proc->process_owner()->kill_fork_children"})
@@ -30807,6 +30805,8 @@ protected:
             for (const auto& s : sigs_)
                 if (s->cls == process_type_ && !s->local) remove("_checked_instance(" + s->cpp + ", \"", kill);
         }
+        if (!has_dpi_export_ && !vpi() && code.find("SvOpenArray") == std::string::npos)
+            for (size_t p = 0; (p = code.find("_dpi", p)) != std::string::npos;) code.erase(p, 4);
         const auto count = [&](std::string_view part) {
             size_t n = 0;
             for (size_t p = code.find(part); p != std::string::npos; p = code.find(part, p + 1)) ++n;
@@ -30946,7 +30946,7 @@ protected:
         for (int i : parts_[0].seq) {
             const Item& it = *items_[static_cast<size_t>(i)];
             const std::string code = reached_code(it.code);
-            if (uses(code, "_force_set") || edge_reaches_objects(code)) continue;
+            if (uses(code, "_force_set") || process_reaches_objects(code)) continue;
             if (auto out = direct(it, code); out.empty()) quiet_seqs_.insert(i);
             else early_writes.emplace(i, std::move(out));
         }
@@ -31060,7 +31060,7 @@ protected:
             if (quiet_seqs_.count(i)) continue;
             const Item& it = *items_[static_cast<size_t>(i)];
             const std::string code = reached_code(it.code);
-            if (edge_reaches_objects(code)) return;
+            if (process_reaches_objects(code)) return;
             for (int w : it.rw.writes) {
                 const auto s = sigs.find(w);
                 const auto a = arrs.find(w);
