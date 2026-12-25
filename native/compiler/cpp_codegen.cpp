@@ -34415,6 +34415,10 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             if (!copies) o += merged;
             if (commits_groups()) o += commit_rest(copies);
             else if (st && (!copies || two_versions_)) o += std::string(copies ? "    if (!_checks)" : "   ") + " vsim_rt::copy_registers<NbaRegs" + K + ">(R" + K + ", N" + K + ");\n";
+            if (copies || commits_groups()) // Proves in a test build that nothing was left behind
+                o += "#ifdef VELOSIM_CHECK_SETTLE\n"
+                     "    if (std::memcmp(&static_cast<const NbaRegs0&>(R0), &N0, sizeof(NbaRegs0))) { std::fputs(\"VELOSIM_CHECK_SETTLE commit\\n\", stderr); std::abort(); }\n"
+                     "#endif\n";
             for (Sig* s : P.nba_sigs)
                 if (s->top_port) o += "    " + s->cpp + " = " + s->shadow + ";\n";
             for (Sig* s : P.nba_sigs) {

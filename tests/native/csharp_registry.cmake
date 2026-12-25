@@ -90,7 +90,7 @@ set(registered_probes
   partlydriven processseeds wildconst wildparts wildrepeat
   splitflow wholebits boolasserts trackedasserts vacuouspass vacuousnested partlist clockingsteps vifclocking
   hiersigned
-  idleclocks idlepins sinkchain idleorder idlestart idledelay
+  idleclocks idlepins sinkchain idleorder idlestart idledelay latchcommit
   directregs outlinedregs paddedregs viflogic manyregs
   partloops dividedloop partlyloop recordfields wholedefault
   startvalues startvalues_4state

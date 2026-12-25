@@ -196,10 +196,7 @@ std::string commit_clocked(bool large) const {
 std::string commit_rest(bool copied) const {
     const std::string first = register_member(*group_registers().begin()->second.first);
     return std::string("    if (!_checks) vsim_rt::copy_registers<NbaRegs0>(R0, N0);\n") +
-           (copied ? "" : "    else std::memcpy(static_cast<void*>(&static_cast<NbaRegs0&>(R0)), &N0, offsetof(NbaRegs0, " + first + "));\n") +
-           "#ifdef VELOSIM_CHECK_SETTLE\n"
-           "    if (std::memcmp(&static_cast<const NbaRegs0&>(R0), &N0, sizeof(NbaRegs0))) { std::fputs(\"VELOSIM_CHECK_SETTLE commit\\n\", stderr); std::abort(); }\n"
-           "#endif\n";
+           (copied ? "" : "    else std::memcpy(static_cast<void*>(&static_cast<NbaRegs0&>(R0)), &N0, offsetof(NbaRegs0, " + first + "));\n");
 }
 
 // The calls of the groups, a text for each clock. `start` gives the name of what tells whether a clock ticked.
