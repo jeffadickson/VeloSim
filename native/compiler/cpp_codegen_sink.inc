@@ -115,6 +115,17 @@ void sink_into_clocked() {
         if (fresh) at->second = only_computes(items_[static_cast<size_t>(process)]->code);
         return at->second;
     };
+    // The text of a process while logic moves into it. All of it is put together once, at the end, on one level: large
+    // processes take in thousands of items, and compilers limit how deep blocks may nest.
+    struct Text {
+        decltype(only_branches({})) split; // As long as all of the logic belongs to one of two branches
+        std::vector<std::string> before;
+    };
+    std::map<int, Text> texts;
+    std::unordered_map<std::string_view, std::string> renames; // Of all wires that moved
+    const auto joined = [](const auto& split) {
+        return "    if (" + split.condition + ") {\n" + split.yes + (split.no.empty() ? "" : "    } else {\n" + split.no) + "    }\n";
+    };
     std::set<int> moved;
     for (auto at = comb.rbegin(); at != comb.rend(); ++at) {
         Item& it = *items_[static_cast<size_t>(*at)];
@@ -159,14 +170,19 @@ void sink_into_clocked() {
             declarations += "    " + stype(s.w) + " " + local + (s.w > 64 ? "{};\n" : " = 0;\n");
         }
         if (!fits) continue;
-        const std::string code = declarations + "    {\n" + renamed(it.code, locals) + "    }\n";
+        const std::string code = declarations + "    {\n" + it.code + "    }\n";
         const auto uses = [&](const std::string& text) { return std::any_of(locals.begin(), locals.end(), [&](const auto& l) { return names(text, std::string(l.first)); }); };
-        auto split = only_branches(process.code);
-        if (split && !uses(split->condition) && uses(split->yes) != uses(split->no)) {
+        const auto [text, fresh] = texts.try_emplace(to);
+        if (fresh) text->second.split = only_branches(process.code);
+        if (auto& split = text->second.split; split && (uses(split->condition) || uses(split->yes) == uses(split->no))) {
+            process.code = joined(*split);
+            split.reset();
+        }
+        if (auto& split = text->second.split) {
             std::string& branch = uses(split->yes) ? split->yes : split->no;
-            branch = indented(code, 4) + renamed(branch, locals);
-            process.code = "    if (" + split->condition + ") {\n" + split->yes + (split->no.empty() ? "" : "    } else {\n" + split->no) + "    }\n";
-        } else process.code = "    {\n" + indented(code, 2) + renamed(process.code, locals) + "    }\n";
+            branch.insert(0, indented(code, 4));
+        } else text->second.before.push_back(code);
+        renames.merge(locals);
         for (int w : it.rw.writes) {
             process.rw.reads.erase(w);
             sunk_wires_.insert(w);
@@ -182,6 +198,12 @@ void sink_into_clocked() {
         moved.insert(*at);
     }
     if (moved.empty()) return;
+    for (auto& [i, text] : texts) {
+        std::string& code = items_[static_cast<size_t>(i)]->code;
+        std::string all;
+        for (auto before = text.before.rbegin(); before != text.before.rend(); ++before) all += *before; // The last one to move comes first
+        code = renamed(all + (text.split ? joined(*text.split) : code), renames);
+    }
     std::erase_if(comb, [&](int i) { return moved.count(i) != 0; });
     std::vector<int> place(settle_units_.size(), -1); // Of the units that stay
     std::vector<std::vector<int>> units;

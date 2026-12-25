@@ -6316,6 +6316,7 @@ protected:
         }
         s.sig = root.sig;
         s.w = root.sig->w;
+        s.sgn = start_i == elems.size() && root.sig->sgn; // A part of it has the sign of its own type
         Node* ts = unwrap_ts(ref1(root.sig->node, "Typespec"));
         for (size_t i = start_i; i < elems.size(); ++i) {
             if (elems[i]->object_type() == OT::BitSelect) {

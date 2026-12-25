@@ -86,7 +86,7 @@ set(registered_probes
   buspieces
   splitblocks
   splitkeeps
-  consttables consttableonly waitskip manyclocks manyedges wholearrays manymemories latestores plaindelays manyparts idleclocks idlepins splitbus sharedreset localwires
+  consttables consttableonly waitskip manyclocks manyedges wholearrays manymemories latestores plaindelays manyparts idleclocks idlepins sinkchain hiersigned splitbus sharedreset localwires
   partlydriven processseeds
   splitflow wholebits boolasserts trackedasserts
   directregs outlinedregs paddedregs viflogic manyregs
