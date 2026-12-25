@@ -13582,7 +13582,7 @@ protected:
                     return rd(r.sig);
                 }
                 if (r.param) {
-                    ConstVal cv = parse_const(r.param);
+                    ConstVal cv = param_const(r.param);
                     if (cv.ok) return const_expr(cv, sw.w, false);
                 }
                 return zeroc(sw.w);
@@ -13637,7 +13637,7 @@ protected:
                     case RK::ClsQuery:
                         return ca.expr;
                     case RK::Param: {
-                        ConstVal cv = parse_const(rp.sl.param);
+                        ConstVal cv = param_const(rp.sl.param);
                         if (rp.sl.lo != 0 || (rp.sl.w > 0 && rp.sl.w != cv.w))
                             return slice_read(const_expr(cv, cv.w, false), cv.w, std::to_string(rp.sl.lo), rp.sl.w);
                         return const_expr(cv, sw.w, false);
@@ -14292,7 +14292,7 @@ protected:
             return value;
         }
         if (b.param) {
-            ConstVal cv = parse_const(b.param);
+            ConstVal cv = param_const(b.param);
             if (cv.ok) {
                 bw = {std::max<uint32_t>(cv.w, 1), cv.sgn};
                 return const_expr(cv, bw.w, false);
@@ -14336,28 +14336,125 @@ protected:
         }
     }
 
-    std::string emit_wild_const_eq(const std::string& x_expr, Node* rhs_node, uint32_t Wc, bool Sc, bool neq) {
-        ConstVal k = eval_const_4state(rhs_node);
-        if (!k.ok || !const_has_xz(k)) return "";
-        if (k.fill) return neq ? "false" : "true";
-        auto [a4, b4] = ext4_const(k, Wc, Sc);
-        const size_t n = a4.size();
-        std::vector<uint64_t> care(n, 0), exp(n, 0);
-        for (size_t i = 0; i < n; ++i) {
-            care[i] = ~b4[i];
-            exp[i] = a4[i] & care[i];
+    // Which X and Z digits of an item match every value: those of ==?, inside and casex, only Z
+    // for casez, or none for case and ===, where such a digit never matches a two-state value.
+    enum class Wildcards { None, OnlyZ, All };
+
+    ConstVal item_const(Node* e) {
+        ConstVal k = eval_const_4state(e);
+        if (!k.ok && e && e->object_type() == OT::RefObj)
+            if (Node* param = resolve_ref(e).param) k = parse_const(param);
+        return k;
+    }
+
+    // An item with X or Z digits, such as 8'h1?, or a part of a parameter that has some.
+    bool holds_unknown(Node* e, int depth = 0) {
+        if (!e || depth > 64) return false;
+        if (const ConstVal k = item_const(e); k.ok) return const_has_xz(k);
+        switch (e->object_type()) {
+            case OT::BitSelect: case OT::PartSelect: case OT::IndexedPartSelect: {
+                const Ref base = base_of(e);
+                return base.param ? const_has_xz(parse_const(base.param)) : base.expr && holds_unknown(base.expr, depth + 1);
+            }
+            case OT::HierPath: {
+                const auto path = lst(e, "Path_elems");
+                Node* root = path.empty() ? nullptr : ref1(path.front(), "Actual_group");
+                return root && root->object_type() == OT::Parameter && const_has_xz(parse_const(root));
+            }
+            case OT::Operation: {
+                const auto ops = lst(e, "Operands");
+                switch (e->get_field_int("VpiOpType")) {
+                    case V::VpiConditionOp:
+                        return ops.size() == 3 && (holds_unknown(ops[1], depth + 1) || holds_unknown(ops[2], depth + 1));
+                    case V::VpiConcatOp: case V::VpiMultiConcatOp: case V::VpiCastOp: case V::VpiBitNegOp:
+                    case V::VpiBitAndOp: case V::VpiBitOrOp: case V::VpiBitXorOp: case V::VpiBitXNorOp:
+                    case V::VpiAddOp: case V::VpiSubOp: case V::VpiLShiftOp: case V::VpiRShiftOp:
+                        return std::ranges::any_of(ops, [&](Node* part) { return holds_unknown(part, depth + 1); });
+                    default: return false;
+                }
+            }
+            default: return false;
         }
-        limbs_mask(care, Wc);
-        limbs_mask(exp, Wc);
-        bool all_zero_care = true;
-        for (uint64_t c : care) if (c != 0ULL) { all_zero_care = false; break; }
-        if (all_zero_care) return neq ? "false" : "true";
-        if (Wc <= 64) {
-            return "((" + x_expr + " & " + lit(care[0]) + ") " + (neq ? "!=" : "==") + " " + lit(exp[0]) + ")";
+    }
+
+    // While set, a parameter with X or Z digits stands for the bits where it has them.
+    enum class Digits { Value, X, Z };
+    Digits param_digits_ = Digits::Value;
+    size_t digits_read_ = 0;
+
+    ConstVal digits_of(ConstVal k, Digits digits) {
+        for (size_t i = 0; i < k.words.size(); ++i) {
+            const uint64_t a = i < k.a4.size() ? k.a4[i] : 0, b = i < k.b4.size() ? k.b4[i] : 0;
+            k.words[i] = b & (digits == Digits::X ? a : ~a);
         }
-        any_wide_ = true;
-        std::string eq = "((" + x_expr + " & " + limb_const(care, Wc) + ") == " + limb_const(exp, Wc) + ")";
-        return neq ? ("!" + eq) : eq;
+        k.a4 = k.words;
+        k.b4.assign(k.words.size(), 0);
+        return k;
+    }
+
+    ConstVal param_const(Node* param) {
+        ConstVal k = parse_const(param);
+        if (param_digits_ == Digits::Value || !const_has_xz(k)) return k;
+        ++digits_read_;
+        return digits_of(std::move(k), param_digits_);
+    }
+
+    // The bits where an item has X or Z digits, as a C++ expression of type ty(W).
+    std::string unknown_digits(Node* e, uint32_t W, bool S, Digits digits) {
+        if (!holds_unknown(e)) return zeroc(W);
+        if (const ConstVal k = item_const(e); k.ok) return const_expr(digits_of(k, digits), W, S);
+        const auto type = e->object_type();
+        if (type != OT::Operation) {
+            const auto outer = std::exchange(param_digits_, digits);
+            const size_t before = digits_read_;
+            std::string bits = gen(e, W, S);
+            param_digits_ = outer;
+            if (digits_read_ != before) return bits;
+        } else if (const auto ops = lst(e, "Operands"); e->get_field_int("VpiOpType") == V::VpiConditionOp) {
+            const uint32_t w = self(ops[0]).w;
+            return "(" + nz(gen(ops[0], w, false), w) + " ? " + unknown_digits(ops[1], W, S, digits) + " : " + unknown_digits(ops[2], W, S, digits) + ")";
+        } else if (e->get_field_int("VpiOpType") == V::VpiConcatOp && self(e).w <= 64) {
+            std::string all;
+            uint32_t at = self(e).w;
+            for (Node* part : ops) {
+                const uint32_t w = self(part).w;
+                at -= w;
+                if (holds_unknown(part)) all += (all.empty() ? "(" : " | ") + unknown_digits(part, w, false, digits) + " << " + std::to_string(at);
+            }
+            return fit(all + ")", self(e).w, false, W);
+        }
+        unsupported(e, "WILDCARD_ITEM: cannot compare with the X or Z digits of this expression");
+        return zeroc(W);
+    }
+
+    // Tests X, of W bits, against an item with X or Z digits. Empty if the item has none.
+    std::string wildcard_test(const std::string& x, Node* e, uint32_t W, bool S, Wildcards wildcards) {
+        if (!holds_unknown(e)) return {};
+        if (W > 64) any_wide_ = true;
+        if (const ConstVal k = item_const(e); k.ok) {
+            auto [value, unknown] = ext4_const(k, W, S);
+            std::vector<uint64_t> care(value.size());
+            bool never = false, always = true;
+            for (size_t i = 0; i < value.size(); ++i) {
+                const uint64_t wild = wildcards == Wildcards::All ? unknown[i] : wildcards == Wildcards::OnlyZ ? unknown[i] & ~value[i] : 0;
+                never |= (unknown[i] & ~wild) != 0;
+                care[i] = ~wild;
+            }
+            limbs_mask(care, W);
+            for (size_t i = 0; i < value.size(); ++i) {
+                value[i] &= care[i];
+                always &= care[i] == 0;
+            }
+            if (never || always) return never ? "false" : "true";
+            if (W <= 64) return "((" + x + " & " + lit(care[0]) + ") == " + lit(value[0]) + ")";
+            return "((" + x + " & " + limb_const(care, W) + ") == " + limb_const(value, W) + ")";
+        }
+        const std::string is_x = unknown_digits(e, W, S, Digits::X), is_z = unknown_digits(e, W, S, Digits::Z);
+        const std::string differs = "((" + x + ") ^ (" + gen(e, W, S) + "))";
+        const std::string wrong = wildcards == Wildcards::All ? "(" + differs + " & ~(" + is_x + " | " + is_z + "))"
+            : wildcards == Wildcards::OnlyZ ? "((" + differs + " & ~" + is_z + ") | " + is_x + ")"
+            : "(" + differs + " | " + is_x + " | " + is_z + ")";
+        return "(!" + nz(wrong, W) + ")";
     }
 
     Node* resolve_const_node(Node* n) {
@@ -14952,7 +15049,7 @@ protected:
                         const bool Sc = sa.s && si.s;
                         if (Wc > 64) any_wide_ = true;
                         const std::string sx = fit("_sub", Wsub, Sc, Wc);
-                        std::string wild = emit_wild_const_eq(sx, it, Wc, Sc, false);
+                        const std::string wild = wildcard_test(sx, it, Wc, Sc, Wildcards::All);
                         if (!wild.empty()) code += "  if (" + wild + ") return 1ULL;\n";
                         else code += "  if (" + sx + " == (" + gen(it, Wc, Sc) + ")) return 1ULL;\n";
                     }
@@ -15142,6 +15239,9 @@ protected:
                         return std::string("static_cast<uint64_t>(") + (neq ? "!" : "") + eq + ")";
                     std::string ceq = emit_case_xz_const_eq(op(0), op(1), Wc, Sc, neq);
                     if (!ceq.empty()) return ceq;
+                    for (int i = 0; i < 2; ++i)
+                        if (const std::string same = wildcard_test(gen(op(1 - i), Wc, Sc), op(i), Wc, Sc, Wildcards::None); !same.empty())
+                            return std::string("static_cast<uint64_t>(") + (neq ? "!" : "") + same + ")";
                 }
                 if (t == V::VpiWildEqOp || t == V::VpiWildNeqOp) {
                     if (ConstVal wv = eval_const_4state(n); wv.ok)
@@ -15149,8 +15249,8 @@ protected:
                 }
                 std::string x = gen(op(0), Wc, Sc);
                 if (t == V::VpiWildEqOp || t == V::VpiWildNeqOp) {
-                    std::string wild = emit_wild_const_eq(x, op(1), Wc, Sc, neq);
-                    if (!wild.empty()) return "static_cast<uint64_t>(" + wild + ")";
+                    const std::string wild = wildcard_test(x, op(1), Wc, Sc, Wildcards::All);
+                    if (!wild.empty()) return std::string("static_cast<uint64_t>(") + (neq ? "!" : "") + wild + ")";
                 }
                 std::string y = gen(op(1), Wc, Sc);
                 if (Wc > 64) {
@@ -19977,7 +20077,6 @@ protected:
                                 cond += "(" + cv + " == " + gen_real(e) + ")";
                             continue;
                         }
-                        bool handled = false;
                         if (inside && e->object_type() == OT::Range) {
                             // Never reorder bounds. A descending interval is empty.
                             auto bound = [&](bool lower) {
@@ -19991,117 +20090,13 @@ protected:
                             cond += "(" + bound(true) + " && " + bound(false) + ")";
                             continue;
                         }
-                        std::function<ConstVal(Node*)> eval_case_const4 = [&](Node* node) -> ConstVal {
-                            ConstVal out;
-                            if (!node) return out;
-                            if (node->object_type() == OT::Constant) return parse_const(node);
-                            if (node->object_type() == OT::RefObj) {
-                                Ref r = resolve_ref(node);
-                                if (r.param) return parse_const(r.param);
-                                return out;
-                            }
-                            if (node->object_type() == OT::Operation) {
-                                const int64_t op = node->get_field_int("VpiOpType");
-                                auto ops = lst(node, "Operands");
-                                if (op == V::VpiConcatOp && !ops.empty()) {
-                                    uint32_t tw = 0;
-                                    uint64_t cw = 0, ca = 0, cb = 0;
-                                    for (Node* part : ops) {
-                                        ConstVal pv = eval_case_const4(part);
-                                        if (!pv.ok || pv.fill || tw + pv.w > 64) return {};
-                                        const uint64_t m = maskv(pv.w);
-                                        if (pv.w >= 64) {
-                                            cw = pv.words.empty() ? 0 : pv.words[0];
-                                            ca = pv.a4.empty() ? 0 : pv.a4[0];
-                                            cb = pv.b4.empty() ? 0 : pv.b4[0];
-                                        } else if (pv.w > 0) {
-                                            cw = (cw << pv.w) | ((pv.words.empty() ? 0 : pv.words[0]) & m);
-                                            ca = (ca << pv.w) | ((pv.a4.empty() ? 0 : pv.a4[0]) & m);
-                                            cb = (cb << pv.w) | ((pv.b4.empty() ? 0 : pv.b4[0]) & m);
-                                        }
-                                        tw += pv.w;
-                                    }
-                                    out.words = {cw}; out.a4 = {ca}; out.b4 = {cb};
-                                    out.w = tw; out.sgn = false; out.ok = (tw > 0);
-                                    return out;
-                                }
-                                if (op == V::VpiMultiConcatOp && ops.size() == 2) {
-                                    ConstVal rep = parse_const(ops[0]);
-                                    ConstVal inner = eval_case_const4(ops[1]);
-                                    if (!rep.ok || rep.fill || !inner.ok || inner.fill || inner.w == 0) return {};
-                                    const uint64_t cnt = rep.v();
-                                    if (cnt == 0 || cnt * inner.w > 64) return {};
-                                    const uint64_t m = maskv(inner.w);
-                                    uint64_t cw = 0, ca = 0, cb = 0;
-                                    const uint64_t iw = inner.words.empty() ? 0 : (inner.words[0] & m);
-                                    const uint64_t ia = inner.a4.empty() ? 0 : (inner.a4[0] & m);
-                                    const uint64_t ib = inner.b4.empty() ? 0 : (inner.b4[0] & m);
-                                    for (uint64_t i = 0; i < cnt; ++i) {
-                                        cw = (inner.w >= 64) ? iw : ((cw << inner.w) | iw);
-                                        ca = (inner.w >= 64) ? ia : ((ca << inner.w) | ia);
-                                        cb = (inner.w >= 64) ? ib : ((cb << inner.w) | ib);
-                                    }
-                                    out.words = {cw}; out.a4 = {ca}; out.b4 = {cb};
-                                    out.w = static_cast<uint32_t>(cnt * inner.w); out.sgn = false; out.ok = true;
-                                    return out;
-                                }
-                            }
-                            return out;
-                        };
                         if (ct == V::VpiCaseExact && !opts_.four_state)
                             if (const std::string eq = gen_floating_eq(c, e, W, Sg); !eq.empty()) {
                                 cond += eq;
                                 continue;
                             }
-                        ConstVal k = eval_case_const4(e);
-                        if (inside && W > 64 && k.ok) {
-                            if (std::any_of(k.b4.begin(), k.b4.end(), [](auto v) { return v != 0; })) {
-                                unsupported(e, "wide case inside wildcard"); return;
-                            }
-                        }
-                        if (ct == V::VpiCaseExact && !opts_.four_state && k.ok) {
-                            bool has_xz = false;
-                            if (k.fill) {
-                                has_xz = (!k.b4.empty() && k.b4[0] != 0);
-                            } else {
-                                const uint32_t chk_w = std::min<uint32_t>(k.w, W);
-                                for (uint32_t bi = 0; bi < chk_w; ++bi) {
-                                    const size_t wi = bi >> 6;
-                                    if (wi < k.b4.size() && ((k.b4[wi] >> (bi & 63)) & 1ULL)) { has_xz = true; break; }
-                                }
-                                if (!has_xz && k.w > 0 && k.w < W && Sg) {
-                                    const size_t swi = (k.w - 1) >> 6;
-                                    if (swi < k.b4.size() && ((k.b4[swi] >> ((k.w - 1) & 63)) & 1ULL)) has_xz = true;
-                                }
-                            }
-                            if (has_xz) {
-                                cond += "false";
-                                handled = true;
-                            }
-                        }
-                        if (!handled && (is_z || is_x || inside) && W <= 64 && k.ok && !k.fill) {
-                            uint64_t a4 = k.a4.empty() ? 0 : k.a4[0];
-                            uint64_t b4 = k.b4.empty() ? 0 : k.b4[0];
-                            if (k.w > 0 && k.w < W && Sg) {
-                                const uint64_t sb = 1ULL << (k.w - 1);
-                                const uint64_t ext = ~maskv(k.w);
-                                if (a4 & sb) a4 |= ext;
-                                if (b4 & sb) b4 |= ext;
-                            }
-                            uint64_t dc = (is_x || inside) ? b4 : (b4 & ~a4);
-                            if (is_z && !opts_.four_state && (((b4 & ~dc) & maskv(W)) != 0)) {
-                                cond += "false";
-                                handled = true;
-                            } else if (inside && !dc) {
-                                cond += "(" + cv + " == " + gen(e, W, Sg) + ")";
-                                continue;
-                            } else {
-                                uint64_t care = (~dc) & maskv(W);
-                                cond += "((" + cv + " & " + lit(care) + ") == " + lit(a4 & care) + ")";
-                                handled = true;
-                            }
-                        }
-                        if (!handled) cond += "(" + cv + " == " + gen(e, W, Sg) + ")";
+                        const std::string wild = wildcard_test(cv, e, W, Sg, is_x || inside ? Wildcards::All : is_z ? Wildcards::OnlyZ : Wildcards::None);
+                        cond += wild.empty() ? "(" + cv + " == " + gen(e, W, Sg) + ")" : wild;
                     }
                     arms.emplace_back(std::move(cond), ref1(ci, "Stmt"));
                 }
@@ -27110,7 +27105,6 @@ protected:
                         cond += "(" + cv + " == " + gen_real(e) + ")";
                     continue;
                 }
-                bool handled = false;
                 if (inside && e->object_type() == OT::Range) {
                     auto bound = [&](bool lower) {
                         std::string x = gen(ref1(e, lower ? "Left_expr" : "Right_expr"), W, Sg);
@@ -27128,28 +27122,8 @@ protected:
                         cond += eq;
                         continue;
                     }
-                if (inside && W > 64 && e->object_type() == OT::Constant) {
-                    const auto k = parse_const(e);
-                    if (std::any_of(k.b4.begin(), k.b4.end(), [](auto v) { return v != 0; })) {
-                        unsupported(e, "wide case inside wildcard"); return;
-                    }
-                }
-                if ((is_z || is_x || inside) && W <= 64 && e->object_type() == OT::Constant) {
-                    ConstVal k = parse_const(e);
-                    if (k.ok && !k.fill) {
-                        uint64_t a4 = k.a4.empty() ? 0 : k.a4[0];
-                        uint64_t b4 = k.b4.empty() ? 0 : k.b4[0];
-                        uint64_t dc = (is_x || inside) ? b4 : (b4 & ~a4);
-                        if (inside && !dc) {
-                            cond += "(" + cv + " == " + gen(e, W, Sg) + ")";
-                            continue;
-                        }
-                        uint64_t care = (~dc) & maskv(W);
-                        cond += "((" + cv + " & " + lit(care) + ") == " + lit(a4 & care) + ")";
-                        handled = true;
-                    }
-                }
-                if (!handled) cond += "(" + cv + " == " + gen(e, W, Sg) + ")";
+                const std::string wild = wildcard_test(cv, e, W, Sg, is_x || inside ? Wildcards::All : is_z ? Wildcards::OnlyZ : Wildcards::None);
+                cond += wild.empty() ? "(" + cv + " == " + gen(e, W, Sg) + ")" : wild;
             }
             arms.emplace_back(std::move(cond), ref1(ci, "Stmt"));
         }
