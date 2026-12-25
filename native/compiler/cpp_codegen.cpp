@@ -16,7 +16,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <functional>
 #include <map>
 #include <memory>
@@ -29089,6 +29088,7 @@ protected:
             }
         for (const auto& launch : coro_launch_items_)
             for (int w : launch.first->rw.writes) scheduled_by_[w] |= kProcessRan;
+        clocked_lane_.clear();
         std::map<int, std::set<int>> moved; // What each process changes before a commit
         for (int i : parts_[0].seq) {
             if (quiet_seqs_.count(i)) continue;
@@ -29258,7 +29258,7 @@ protected:
     }
 
     // Whether code only computes: no output, time, random numbers, objects or calls that are not known here.
-    bool only_computes(const std::string& code) const {
+    bool only_computes(const std::string& code, const std::unordered_set<std::string_view>* also = nullptr) const {
         static const std::unordered_set<std::string_view> known{
             "if", "for", "while", "switch", "return", "static_cast", "push_back", "set_wide", "set_u64", "from_sext", "from_u64", "extract", "extract_u64",
             "get64", "resize", "any", "Wide", "vsim_slice_shr", "vsim_sext", "vsim_shl", "vsim_shr", "vsim_sar", "vsim_ard", "vsim_bit", "vsim_rep",
@@ -29282,7 +29282,7 @@ protected:
             size_t begin = end;
             while (begin && word(code[begin - 1])) --begin;
             const std::string_view name(code.data() + begin, end - begin);
-            if (name.empty() || known.count(name)) continue;
+            if (name.empty() || known.count(name) || (also && also->count(name))) continue;
             if (std::none_of(fns_.begin(), fns_.end(), [&](const auto& f) { return f->generated && f->cpp == name; })) return false;
         }
         return true;
@@ -30449,7 +30449,6 @@ protected:
                std::any_of(it.rw.writes.begin(), it.rw.writes.end(), [&](int id) { return it.rw.reads.count(id) && it.rw.writes.overlaps(it.rw.reads, id); });
     }
 
-    std::unordered_map<int, std::set<int>> feeds_; // which items each one has to run before
 
     void topo_order() {
         std::vector<int> comb;
@@ -31248,7 +31247,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         o += "\n";
         if (!random_classes_.empty()) o += "#include <sstream>\n#include <locale>\n#include <stdexcept>\n";
         if (compat() || has_dpi_) o += "#include \"velosim_verilated.hpp\"\n\n";
-        if (divides()) o += "#include <atomic>\n#include <cstdlib>\n#include <memory>\n#include \"velosim_threads.hpp\"\n\n";
+        if (divides()) o += "#include <atomic>\n#include <cstdlib>\n#include <memory>\n#include \"velosim_threads.hpp\"\n\n// Instructions behind the first marks of a step from which on threads share it. Tests set 0.\n#ifndef VELOSIM_WORTH_DIVIDING\n#define VELOSIM_WORTH_DIVIDING 3000\n#endif\n\n";
         if (!general_rules_.empty()) o += "#include \"velosim_solver.hpp\"\n\n";
         for (const std::string& block : opts_.header_blocks) o += block + "\n";
         o += "namespace vsim_rt {\n";
@@ -32630,7 +32629,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                                     break;
                                 }
                         if (!parts) parts = Branches{"", it.code, ""};
-                        const std::tuple key{ready.trigger, parts->condition, divides() ? clocked_lane_.at(ready.item) : 0};
+                        const std::tuple key{ready.trigger, parts->condition, divides() && !clocked_lane_.empty() ? clocked_lane_.at(ready.item) : 0};
                         Group& g = (direct ? last : groups)[key];
                         if (g.yes.size() + g.no.size() > 32 * 1024 || intersects(it.rw.writes, g.writes)) finish(key, g, direct);
                         g.items.push_back(ready.item);
@@ -32646,7 +32645,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     for (auto& [key, g] : last) finish(key, g, true);
                     std::erase_if(run, [&](const Run& ready) { return gone.count(ready.item) != 0; });
                     // Whatever else only schedules updates may run on any thread as well.
-                    if (divides())
+                    if (divides() && !clocked_lane_.empty())
                         std::erase_if(run, [&](const Run& ready) {
                             const Item& it = *items_[static_cast<size_t>(ready.item)];
                             if (!quiet_seqs_.count(ready.item) || it.wait_process >= 0 || !only_computes(reached_code(it.code)) || names(it.code, "return") ||

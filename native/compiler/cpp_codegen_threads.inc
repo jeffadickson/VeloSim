@@ -27,12 +27,16 @@ std::vector<size_t> task_cost_;
 struct Outside { int task = 0; size_t first = 0; std::map<int, size_t> places; };
 std::vector<std::vector<size_t>> incoming_;
 std::vector<Outside> outside_;
-static constexpr unsigned kWorthDividing = 3000; // Instructions behind the first marks of a step that threads are used for
 
 bool divides() const { return opts_.plan_threads > 1; }
 
 // Whether an item may run on any thread: no output, time or anything else outside of the design's own variables.
-bool stays_in_order(int item) const { return !only_computes(reached_code(items_[static_cast<size_t>(item)]->code)); }
+bool stays_in_order(int item) const {
+    // More than the one-thread code counts on when it decides what it may skip.
+    static const std::unordered_set<std::string_view> also{"vsim_par", "vsim_udiv", "vsim_sdiv", "vsim_umod", "vsim_smod", "vsim_pow", "vsim_ard_w", "vsim_bits_back",
+                                                           "bit", "low64", "shl", "shr", "sar", "all", "sv_tri_resolve_u64"};
+    return !only_computes(reached_code(items_[static_cast<size_t>(item)]->code), &also);
+}
 
 // Gives each piece of the graph a task and each task a lane.
 std::vector<int> divide_pieces(const std::vector<GraphPiece>& pieces, size_t lanes) {
@@ -150,7 +154,7 @@ std::string plan_members(const std::string& cls) const {
     for (size_t cost : task_cost_) total += cost;
     o += "  void _start_threads() { _pool = std::make_unique<vsim_rt::WorkerPool>(vsim_rt::WorkerPool::usable_lanes(" + count + "u)); }\n"
          "  // Whether to divide a step. VELOSIM_THREADS=1 turns threads off, and a machine with fewer processors has none to spare.\n"
-         "  bool _divide(const uint64_t _cost) {\n    if (_cost < " + std::to_string(kWorthDividing) + "u || !_threads_wanted) return false;\n"
+         "  bool _divide(const uint64_t _cost) {\n    if (_cost < VELOSIM_WORTH_DIVIDING || !_threads_wanted) return false;\n"
          "    if (!_pool) _start_threads();\n    return _pool->lanes() == " + count + "u && !_pool->held_up();\n  }\n"
          "  void _settle_divided() {\n    _out_used = true;\n    _pool->run(" + count + "u, [](void* _model, unsigned _lane, uint64_t _number) {\n"
          "      " + cls + "& _m = *static_cast<" + cls + "*>(_model);\n      const uint64_t _base = _number * " + stride + "u;\n      try {\n        switch (_lane) {\n" + cases + "        default: break;\n        }\n"
