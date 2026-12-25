@@ -7082,12 +7082,20 @@ protected:
 #include "cpp_codegen_patterns.inc"
 
     // ---------------- self-determined width/sign ----------------
-    // The text that a select takes one character from, when a path or another select leads to it, as in h.name[i].
+    // The text that a select takes one character from, when a path, another select or a call gives it, as in h.name[i] or f()[i].
     // A plain string variable is resolved by base_of().
     Node* text_of_character(Node* n) {
         if (!n || n->object_type() != OT::BitSelect) return nullptr;
         Node* text = ref1(n, "Actual_group");
-        return text && (text->object_type() == OT::HierPath || text->object_type() == OT::BitSelect) && is_str_expr(text) ? text : nullptr;
+        if (!text) return nullptr;
+        switch (text->object_type()) {
+            case OT::HierPath:
+            case OT::BitSelect:
+            case OT::FuncCall:
+            case OT::MethodFuncCall:
+            case OT::SysFuncCall: return is_str_expr(text) ? text : nullptr;
+            default: return nullptr;
+        }
     }
 
     SW self(Node* n) {
