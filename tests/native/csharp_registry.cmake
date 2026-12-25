@@ -92,12 +92,12 @@ set(registered_probes
   splitkeeps
   consttables consttableonly waitskip manyclocks manyedges wholearrays manymemories latestores plaindelays manyparts splitbus sharedreset localwires
   partlydriven processseeds wildconst wildparts wildrepeat
-  splitflow wholebits boolasserts trackedasserts vacuouspass vacuousnested partlist callorder clockingsteps vifclocking
+  splitflow wholebits boolasserts trackedasserts vacuouspass vacuousnested checksthathold partlist callorder clockingsteps vifclocking
   signedparts intresults defaultparts onesigned doublewidth portpatterns partpatterns buspatterns busarrays
   consttypes constranges constpatterns constsizes enumsigns selfsized laterdefault genvarsigns importedtop instanceslices arraywaits calledparts constupdates
   hiersigned
   directregs outlinedregs paddedregs viflogic manyregs latchcommit twowriters actioncommit
-  partloops dividedloop partlyloop recordfields chosenfields followtests wholedefault
+  partloops dividedloop partlyloop recordfields chosenfields followtests smallfields wholedefault
   startvalues startvalues_4state ownvalues_4state
   sharedcode sharedwire portarrays portnumbers bitproduct searchloops
   forceskip forcewake forcecopies forcefields wakeups
@@ -117,7 +117,7 @@ set(registered_probes
   typebase functionbounds functioncycle scopeset seeded badseed process
   forkstate detached badfork proctimed procfinal
   sequence ordered unsigned frontfix backfix impure stop quiescent
-  forcerelease forcechain lateclocks actionblocks rootnames lateinstance delayedges specparams nestedparams sliceforce settlereads covergroups covergroupforms crossbins covergroupcounts pastenable sampledclocks pastinitial globalclock bindlist nettypes letscopes textcharacters timeliterals classcovergroups moduleclasses nestedprops disablecurrent disableearly
+  forcerelease forcechain lateclocks actionblocks rootnames lateinstance lateparts wideslices looplocals delayedges specparams nestedparams sliceforce settlereads covergroups covergroupforms crossbins covergroupcounts pastenable sampledclocks pastinitial globalclock bindlist nettypes letscopes textcharacters timeliterals classcovergroups moduleclasses nestedprops disablecurrent disableearly
   changeblocks badforce procassign badprocstmt namedfork_sync baddisable
   alias_live priorityb badargs coro_fork_disable coro_4state_reject
   realargs killedwait
