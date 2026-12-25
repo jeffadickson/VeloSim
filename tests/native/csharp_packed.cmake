@@ -2109,6 +2109,27 @@ end 716: 210 2530 29507 207 3571 3677 7038 d024adaa" OR NOT err STREQUAL "")
     if(NOT model MATCHES "_coro_settle\\(0\\)")
       message(FATAL_ERROR "A clock that only schedules its level takes the long path")
     endif()
+  elseif(probe STREQUAL "waitloops")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "15: loop 0 done, count 1
+25: loop 1 done, count 2
+35: loop 2 done, count 3
+35: do while, count 3 zero 0
+35: go seen, count 3
+45: loop 3 done, count 4
+55: polled, count 6
+65: looper done, count 6
+65: slow seen, count 6
+100: loop 3 late, count 10
+100: loop 0 late, count 10
+100: loop 1 late, count 10
+100: loop 2 late, count 10
+115: end order 1234 woke 4 never 0 turns 3 looper 0 sleeper 2" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A waiting process missed its turn ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "await_loop" OR NOT model MATCHES "await_until")
+      message(FATAL_ERROR "Processes are resumed only to wait again")
+    endif()
   elseif(probe STREQUAL "briefsteps")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "na=197 nb=141 old=13931 both=9548 falls=141
 seen=13 zero=1287 waits=1397 mix=11e10bb7 time=1975" OR NOT err STREQUAL "")
