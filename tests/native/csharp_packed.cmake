@@ -3427,6 +3427,12 @@ START_VALUES 4f9e9929718bbf3a" OR NOT err STREQUAL "")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "0a 01 0 0123456789abcdef\n0a 01 1 2\n0123456789abcdef1122334455667788266e83a0ff3ac8a0 7723456789abcdef1122334455667788266e83a00a3ac8a0\n21 21 5432\n0a 04 0020\n21 21\n0000000005 0000000164 003ab23cd4" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Part of a record in an instance that comes later mismatch ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "forcepattern")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "0262b0077fffffff0000 f000000000000000000040000008000000100050887 12ffffff 100000040000000c00100000000000000000000
+3c00000080000001ffff 04000000800000010007 01020304
+3fffffffffffffffffff 03030303" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong widths in a forced pattern ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "looplocals")
     # The loop compares what a pass leaves. Writes of a default, or to arrays of the function, don't count as changes.
     file(READ "${dir}/Vt.h" model)
