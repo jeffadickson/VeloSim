@@ -94,7 +94,7 @@ set(registered_probes
   startvalues startvalues_4state
   sharedcode portarrays bitproduct searchloops
   forceskip forcewake forcecopies forcefields wakeups
-  loopvec loopblock looparr loopcall unreadvars decided pieceofpiece dividedbits
+  loopvec loopblock looparr loopcall unreadvars decided pieceofpiece dividedbits manyactions
   bigregs samestore rowbits heavycell farwriters
   quietclock briefsteps
   clocksteps clocknba waitloops

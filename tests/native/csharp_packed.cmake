@@ -2322,6 +2322,23 @@ TOTAL 877ff379" OR NOT err STREQUAL "")
     if(NOT rc STREQUAL "0" OR NOT lines STREQUAL expected OR NOT err STREQUAL "")
       message(FATAL_ERROR "A part of an assignment is wrong ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "manyactions")
+    set(expected "75 n 7, bit 7 was 0, passes 1
+held 300 broken 9
+1075 n 107, bit 107 was 0, passes 1
+2075 n 207, bit 207 was 0, passes 1
+3075 n 307, bit 7 was 1, passes 1
+4075 n 407, bit 107 was 1, passes 1
+5075 n 507, bit 207 was 1, passes 1
+6075 n 607, bit 7 was 1, passes 1
+held 300 broken 300 passes 185383 fails 617 seen 921 898")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Actions of assertions are wrong ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "void _sva_react2\\(\\)")
+      message(FATAL_ERROR "The actions of all assertions are in one function")
+    endif()
   elseif(probe STREQUAL "pieceofpiece")
     set(expected "be727ef59d936e13b5182138b0bc05f6")
     string(MD5 lines "${out}")

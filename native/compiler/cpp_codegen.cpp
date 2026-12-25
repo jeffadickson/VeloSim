@@ -22210,6 +22210,7 @@ protected:
     std::vector<SvaItem> proc_sva_items_;
     std::vector<std::string> proc_sva_conds_;
     std::string sva_start_; // Gives the histories of assertions their values from before the first tick.
+    static constexpr char kActionEnd = '\f';  // between two assertions' actions in sva_actions_
     std::string sva_decl_, sva_init_, sva_tick_, sva_tick_ev_, sva_actions_, sva_observe_, sva_disable_, sva_final_;
     bool sva_observes() const { return !sva_observe_.empty() || !sva_disable_.empty(); } // Whether the model has _sva_observe()
     std::string sva_kill_, sva_kill_ev_; // Drop open attempts after $assertkill, for _sva_tick() and _sva_tick_ev().
@@ -22234,6 +22235,32 @@ protected:
     static std::string sva_tick_part(const std::string& condition, const std::string& code) {
         return "\x01" + condition + "\x02" + code + "\x03";
     }
+    // The actions of assertions, in functions of a moderate size: compiling one with hundreds of messages takes minutes.
+    // Adds the functions to MEMBERS and returns their calls, or the actions themselves if they are few.
+    std::string divide_actions(std::string& members) const {
+        constexpr size_t kMost = 64 * 1024;
+        const bool divide = sva_actions_.size() > kMost;
+        std::string calls, body;
+        size_t made = 0;
+        const auto finish = [&] {
+            if (!divide) calls += body;
+            else if (!body.empty()) {
+                const std::string name = "_sva_react" + std::to_string(made++);
+                members += "  void " + name + "() {\n" + body + "  }\n";
+                calls += "    " + name + "();\n";
+            }
+            body.clear();
+        };
+        for (size_t at = 0; at < sva_actions_.size();) {
+            const size_t end = std::min(sva_actions_.find(kActionEnd, at), sva_actions_.size());
+            if (body.size() + (end - at) > kMost) finish();
+            body.append(sva_actions_, at, end - at);
+            at = end + 1;
+        }
+        finish();
+        return calls;
+    }
+
     std::string sva_tick_body(const std::string& parts, const std::string& kill, bool event) const {
         std::string o;
         if (!kill.empty()) {
@@ -22634,7 +22661,7 @@ protected:
                         "    if (" + disabled + ") { " + clear + " } else if (" + sample + ") {\n"
                         "      " + start + " if (" + hit + ") { " + ready + " = " + p +
                         "; " + p + " = 0; if (" + ready + ") _sva_pending = true; }\n    }\n    " + sample + " = false;\n";
-        sva_actions_ += "    while (" + ready + ") { --" + ready + "; ++_sva_pass_count;\n" + pass + "    }\n";
+        sva_actions_ += "    while (" + ready + ") { --" + ready + "; ++_sva_pass_count;\n" + pass + "    }\n" + kActionEnd;
         // A finish is not another sample. Outstanding strong attempts fail
         // even when the final value would have satisfied the expression.
         if (delay) sva_final_ += "    for (const uint64_t n : " + line + ") " + p + " += n;\n    " + line + ".fill(0);\n";
@@ -22771,8 +22798,8 @@ protected:
         obs += "    }\n    " + sample + " = false;\n";
         sva_observe_ += obs;
 
-        sva_actions_ += "    while (" + pcnt + ") { --" + pcnt + "; ++_sva_pass_count;\n" + pass + "    }\n";
-        sva_actions_ += "    while (" + fcnt + ") { --" + fcnt + "; ++_sva_fail_count;\n" + fail + "    }\n";
+        sva_actions_ += "    while (" + pcnt + ") { --" + pcnt + "; ++_sva_pass_count;\n" + pass + "    }\n" + kActionEnd;
+        sva_actions_ += "    while (" + fcnt + ") { --" + fcnt + "; ++_sva_fail_count;\n" + fail + "    }\n" + kActionEnd;
         if (strong) {
             sva_final_ += "    { auto _rem = " + act + " + " + nxt + "; " + act + " = 0; " + nxt +
                           " = 0; while (_rem) { --_rem; ++_sva_fail_count;\n" + fail + "    } }\n";
@@ -23426,7 +23453,7 @@ protected:
                         const auto count = "_sva" + I + "." + field;
                         sva_decl_ += "  uint64_t " + done + " = 0;\n";
                         tick_dst += "        if (" + done + " != " + count + ") _sva_pending = true;\n";
-                        sva_actions_ += "    while (" + done + " != " + count + ") {\n      ++" + done + ";\n" + code + "    }\n";
+                        sva_actions_ += "    while (" + done + " != " + count + ") {\n      ++" + done + ";\n" + code + "    }\n" + kActionEnd;
                     };
                     const bool has_disable = dis != "nullptr";
                     if (kind != 2) {
@@ -33605,9 +33632,10 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         if (!sva_actions_.empty()) {
             // One reactive NBA batch after all design workers have finished.
             // A design edge need not exist for an assertion clock to fire.
+            const std::string actions = divide_actions(o);
             o += "  bool _sva_pending = false;\n  void _sva_react() {\n    _sva_pending = false;\n";
             for (size_t k = 0; k < parts_.size(); ++k) o += "    snap" + std::to_string(k) + "();\n";
-            o += sva_actions_;
+            o += actions;
             for (size_t k = 0; k < parts_.size(); ++k) o += "    commit" + std::to_string(k) + "();\n";
             for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
             // Cross-partition consumers are emitted in the serial epilogue.
