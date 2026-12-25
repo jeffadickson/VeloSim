@@ -457,6 +457,14 @@ public:
         : db_(db), opts_(opts), general_timing_(general_timing) {}
     EmitResult run();
     bool general_timing() const { return general_timing_; }
+    // Whether delays compiled into the model make it recalculate more logic after each change than a scheduler costs.
+    bool settles_too_much() const {
+        if (use_coro_ || skips_settle_ || !has_delay_ || opts_.threads != 1 || parts_.size() != 1) return false;
+        size_t code = 0;
+        for (int i : parts_[0].comb) code += items_[static_cast<size_t>(i)]->code.size();
+        return code > 16384;
+    }
+    bool skips_settle() const { return skips_settle_; }
     // Wires without storage that the finished model still refers to, which must then keep it.
     std::unordered_set<std::string> misplaced_wires(const EmitResult& result) const {
         std::vector<std::string_view> texts{result.header_source, result.initial_source, result.systemc_source};
@@ -33976,15 +33984,16 @@ EmitResult emit_cpp26_model(const UhdmDatabase& db, const EmitOptions& opts) {
     std::unordered_set<const UhdmNode*> solved;
     for (;;) {
         EmitResult attempt;
-        bool limited = false, more = false;
+        bool limited = false, more = false, better = true;
         {
             Gen g(db, opts, timing);
             g.chosen_ = &solved;
             attempt = generate(g);
-            limited = !timing && opts.enable_coroutines && g.calendar_limited(attempt);
+            limited = !timing && opts.enable_coroutines && (g.calendar_limited(attempt) || (attempt.ok() && g.settles_too_much()));
+            better = result.header_source.empty() || g.skips_settle();
             more = !limited && g.more_general(solved, attempt.ok());
         }
-        if (attempt.ok()) result = std::move(attempt);
+        if (attempt.ok() && better) result = std::move(attempt);
         else if (result.errors.empty() && result.header_source.empty()) result = std::move(attempt); // The first refusal says most.
         if (limited) timing = true;
         else if (!more) return result;
