@@ -30410,7 +30410,7 @@ protected:
 
     std::string settle_members(std::vector<std::string>& bodies, const std::vector<int>& firsts) {
         constexpr size_t target = 64 * 1024;
-        const std::string shared = share_items(bodies, firsts);
+        std::string shared = share_items(bodies, firsts);
         std::vector<std::string> code(cells_.size());
         for (size_t j = 0; j < bodies.size(); ++j) code[static_cast<size_t>(cell_of_.at(firsts[j]))] += bodies[j];
         std::vector<Block> blocks(code.size());
@@ -30418,6 +30418,10 @@ protected:
         for (size_t c = 0; c < code.size(); ++c) blocks[c].code = code[c];
         const std::vector<Block> cells = blocks; // Without local wires
         keep_wires_local(blocks);
+        const size_t total = std::accumulate(blocks.begin(), blocks.end(), size_t{0}, [](size_t n, const auto& block) { return n + block.code.size(); });
+        std::vector<std::string*> texts;
+        for (auto& block : blocks) texts.push_back(&block.code);
+        shared += share_runs(texts);
         for (size_t c = 0; c < code.size(); ++c) code[c] = std::move(blocks[c].code);
         cell_bit_.clear();
         std::vector<uint64_t> used; // Bits of each word
@@ -30561,7 +30565,6 @@ protected:
         }
         // Where nearly everything changes, checking for changes only costs time. Such a model has a
         // second version that goes by the causes alone, and times both.
-        const size_t total = std::accumulate(code.begin(), code.end(), size_t{0}, [](size_t n, const auto& text) { return n + text.size(); });
         two_versions_ = watches_.empty() && spans.empty() && total <= 2048 * 1024 && !opts_.savable && !code.empty() && !cov_active_;
         std::string o = two_versions_ ? "  bool _checks = true;\n  vsim_rt::SettleTimer _timer;\n"
                                       : "  static constexpr bool _checks = true;\n";
@@ -30596,6 +30599,9 @@ protected:
                 masks.push_back(mask);
             }
             keep_wires_local(plain);
+            std::vector<std::string*> plain_texts;
+            for (auto& block : plain) plain_texts.push_back(&block.code);
+            o += share_runs(plain_texts);
             std::vector<std::string> blocks(1);
             for (size_t n = 0; n < plain.size(); ++n) {
                 if (blocks.back().size() > target) blocks.emplace_back();
