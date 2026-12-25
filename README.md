@@ -1,6 +1,7 @@
 # VeloSim
 
 [CPU instructions for models](docs/model-cpu-setting.md) covers the `--cpu` setting.
+[Apple silicon and Windows on ARM](docs/arm-support.md) lists what was checked there and the rules for portable code.
 
 [WaveForge event tracing](docs/waveforge.md) covers source-linked notes,
 assertion outcomes, transactions and latency, coverage bins, state changes

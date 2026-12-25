@@ -124,7 +124,7 @@ void usage() {
                  "  -CFLAGS <s> -LDFLAGS <s> -O0..-O3 -j <N>   (build step)\n"
                  "  --single-file             Compile the model as one file, for profiling (default: several at once)\n"
                  "  --cpu <native|portable|name>  Instructions the built model may use (default: VELOSIM_CPU, else native).\n"
-                 "                            portable runs on any CPU of this kind; a name such as x86-64-v3 goes to the C++ compiler\n"
+                 "                            portable runs on any CPU of this kind; a name such as x86-64-v3 or apple-m1 goes to the C++ compiler\n"
                  "  --timing supports literal two-state startup delays or periodic bit toggles; --no-timing rejects delays.\n"
                  "  --timescale <unit/precision>  Two-state fallback for sources without a directive (default 1ns/1ps)\n"
                  "  --keep-unread             Generate logic whose result nothing reads, too\n"
@@ -136,12 +136,19 @@ void usage() {
 // The C++ compiler option for the --cpu setting, with a leading space, or nothing when the setting has no equivalent.
 std::optional<std::string> cpu_option(const std::string& cpu, bool is_cl) {
     if (cpu == "portable") return "";
+#if defined(__aarch64__) || defined(_M_ARM64)
+    // Here -march= takes only architectures, such as armv8.4-a, and -mcpu= the names of processors. Cl has no equivalent of native.
+    if (is_cl) return cpu == "native" ? std::optional<std::string>("") : std::nullopt;
+    const std::string option = cpu.rfind("armv", 0) == 0 ? " -march=" : " -mcpu=";
+#else
     if (cpu == "native") return is_cl ? " /arch:AVX2" : " -march=native";
+    const std::string option = " -march=";
+#endif
     // The name becomes part of a shell command.
     if (cpu.empty() || !std::isalnum(static_cast<unsigned char>(cpu[0])) ||
         !std::all_of(cpu.begin(), cpu.end(), [](unsigned char c) { return std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '+'; }))
         return std::nullopt;
-    if (!is_cl) return " -march=" + cpu;
+    if (!is_cl) return option + cpu;
     if (cpu == "x86-64" || cpu == "x86-64-v2") return "";
     if (cpu == "x86-64-v3") return " /arch:AVX2";
     if (cpu == "x86-64-v4") return " /arch:AVX512";

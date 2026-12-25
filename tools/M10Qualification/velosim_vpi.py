@@ -5,6 +5,7 @@ switch that is not known to be harmless or supported makes the driver fail as un
 """
 from pathlib import Path
 import os
+import platform
 import re
 import shlex
 import subprocess
@@ -24,13 +25,15 @@ class Refused(Exception):
 
 
 def cpu_flags():
-    """The compiler option for VELOSIM_CPU: native, portable (the default here) or a CPU name such as x86-64-v3."""
+    """The compiler option for VELOSIM_CPU: native, portable (the default here) or a CPU name such as x86-64-v3 or apple-m1."""
     cpu = os.environ.get("VELOSIM_CPU") or "portable"
     if cpu == "portable":
         return []
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", cpu):
         raise SystemExit(f"VSIM_INFRA_CPU unsupported VELOSIM_CPU {cpu!r}")
-    return ["-march=" + cpu]
+    # On ARM, -march= takes only architectures, such as armv8.4-a, and -mcpu= the names of processors.
+    arm = platform.machine().lower() in ("aarch64", "arm64") and not cpu.startswith("armv")
+    return [("-mcpu=" if arm else "-march=") + cpu]
 
 
 def words(groups):
