@@ -31945,7 +31945,7 @@ template <unsigned T> inline Wide<T> rep_u64(uint64_t v, unsigned w, uint64_t n)
   if (64u % w == 0u) { for (unsigned i = w; i < 64u; i *= 2u) v |= v << i; for (unsigned i = 0; i < Wide<T>::Words; ++i) r.w[i] = v; r.norm(); return r; }
   for (uint64_t i = 0; i < n; ++i) r.set_bits(static_cast<int64_t>(i * w), w, v); return r; }
 // The value with this number, or 0.
-template <unsigned B> inline Wide<B> pick(uint64_t i, const std::same_as<Wide<B>> auto&... values) { const Wide<B> none{}; const Wide<B>* r = &none; uint64_t k = 0; ((r = i == k++ ? &values : r), ...); return *r; }
+template <unsigned B, class... T> inline Wide<B> pick(uint64_t i, const T&... values) { const Wide<B> none{}; const Wide<B>* r = &none; uint64_t k = 0; ((r = i == k++ ? &values : r), ...); return *r; }
 template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint64_t n) { Wide<T> r; for (uint64_t i = 0; i < n; ++i) r.set_wide(static_cast<int64_t>(i * B), v); return r; }
 template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t slice_w) {
   if (slice_w == 0u || slice_w >= W) return src;
