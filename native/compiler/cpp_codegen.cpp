@@ -2,6 +2,7 @@
 // Signals up to 64 bits use native integers; wider signals use AVX2-accelerated vsim_rt::Wide<N>.
 // Independent logic cones are partitioned automatically and can be evaluated by a lock-free worker pool.
 #include "cpp_codegen.hpp"
+#include "divide_graph.hpp"
 #include "vfe/numeric/time.hpp"
 
 #include <algorithm>
@@ -15,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <memory>
@@ -28780,6 +28782,7 @@ protected:
             }
         }
         plan_direct_registers(moved, sigs);
+        divide_clocked();
     }
 
     void plan_direct_registers(const std::map<int, std::set<int>>& moved, const std::unordered_map<int, const Sig*>& sigs) {
@@ -28879,13 +28882,14 @@ protected:
         std::stable_sort(sigs.begin(), sigs.end(), [&](const Sig* a, const Sig* b) {
             const uint64_t x = scheduled_by(a->id), y = scheduled_by(b->id);
             if (x != y) return x < y;
+            if (const int k = lane_of(a->id), l = lane_of(b->id); divides() && k != l) return k < l;
             const auto &p = readers(a), &q = readers(b);
             return p != q ? p < q : a->w > b->w;
         });
         // Turning every second group around puts registers of like sizes side by side, with less padding.
         bool turn = false;
         for (auto from = sigs.begin(); from != sigs.end(); turn = !turn) {
-            const auto to = std::find_if(from, sigs.end(), [&](const Sig* s) { return scheduled_by(s->id) != scheduled_by((*from)->id) || readers(s) != readers(*from); });
+            const auto to = std::find_if(from, sigs.end(), [&](const Sig* s) { return scheduled_by(s->id) != scheduled_by((*from)->id) || readers(s) != readers(*from) || (divides() && lane_of(s->id) != lane_of((*from)->id)); });
             if (turn) std::reverse(from, to);
             from = to;
         }
@@ -28895,10 +28899,19 @@ protected:
         std::string shadowed, direct;
         std::vector<const Sig*> sorted(parts_[k].nba_sigs.begin(), parts_[k].nba_sigs.end());
         if (skips_settle_) sort_registers(sorted);
+        std::unordered_set<int> starts;
+        if (divides()) std::stable_partition(sorted.begin(), sorted.end(), [&](const Sig* s) { return !direct_regs_.count(s->id); });
+        if (divides()) {
+            // The ones without a shadow can lie in any order
+            const auto from = std::find_if(sorted.begin(), sorted.end(), [&](const Sig* s) { return direct_regs_.count(s->id) != 0; });
+            const auto own = by_lane(std::vector<const Sig*>(from, sorted.end()), starts);
+            std::copy(own.begin(), own.end(), from);
+        }
         for (const Sig* s : sorted) {
             if (s->top_port) continue;
             const std::string base = s->cpp.substr(s->cpp.find('.') + 1);
             std::string& o = k == 0 && direct_regs_.count(s->id) ? direct : shadowed;
+            if (starts.count(s->id)) o += "    alignas(128)";
             if (s->vkind == 6) o += "    " + vif_struct_name(s->vif_def) + " " + base + ";\n";
             else if (s->vkind == 5) o += "    vsim_rt::VEvent " + base + ";\n";
             else if (s->vkind == 2) o += "    std::string " + base + ";\n";
@@ -28907,10 +28920,10 @@ protected:
         }
         if (shadowed.empty() && direct.empty()) return {};
         if (direct.empty()) return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  alignas(64) NbaRegs" + K + " R" + K + "{}, N" + K + "{};\n";
-        return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  // Aligned so that none lies in the padding after the others, which a commit copies too. No member needs more than 32.\n  struct alignas(32) DirectRegs" + K + " {\n" + direct +
-               "  };\n  struct AllRegs" + K + " : NbaRegs" + K + ", DirectRegs" + K + " {};\n  alignas(64) AllRegs" + K + " R" + K +
+        return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  // Aligned so that none lies in the padding after the others, which a commit copies too. No member needs more than 32.\n  struct alignas(" + (divides() ? "128" : "32") + ") DirectRegs" + K + " {\n" + direct +
+               "  };\n  struct AllRegs" + K + " : NbaRegs" + K + ", DirectRegs" + K + " {};\n  alignas(" + (divides() ? "128" : "64") + ") AllRegs" + K + " R" + K +
                "{};\n  alignas(64) NbaRegs" + K + " N" + K + "{};\n" +
-               (may_wait_ ? "  alignas(32) DirectRegs0 _was0{}, _next0{};\n  bool _held = false;\n" : "");
+               (may_wait_ ? std::string("  alignas(") + (divides() ? "128" : "32") + ") DirectRegs0 _was0{}, _next0{};\n  bool _held = false;\n" : "");
     }
 
     // Whether code only computes: no output, time, random numbers, objects or calls that are not known here.
@@ -29130,7 +29143,7 @@ protected:
         std::vector<int> task(cells.size(), 0);
         cell_task_.clear();
         if (divides()) {
-            std::vector<Piece> pieces(line.size());
+            std::vector<GraphPiece> pieces(line.size());
             std::vector<int> at(cells.size(), 0);
             int last_ordered = -1;
             for (size_t n = 0; n < line.size(); ++n) {
@@ -29148,10 +29161,6 @@ protected:
             }
             const auto found = divide_pieces(pieces, opts_.plan_threads);
             for (size_t n = 0; n < line.size(); ++n) task[static_cast<size_t>(line[n])] = found[n];
-            task_after_.assign(line.empty() ? 0 : static_cast<size_t>(*std::max_element(found.begin(), found.end())) + 1, {});
-            for (size_t n = 0; n < line.size(); ++n)
-                for (int f : pieces[n].from)
-                    if (found[static_cast<size_t>(f)] != found[n]) task_after_[static_cast<size_t>(found[n])].insert(found[static_cast<size_t>(f)]);
             std::stable_sort(line.begin(), line.end(), [&](int a, int b) { return task[static_cast<size_t>(a)] < task[static_cast<size_t>(b)]; });
         }
         int last_task = -1;
@@ -29336,12 +29345,33 @@ protected:
             cell_bit_.emplace_back(static_cast<int>(used.size()) - 1, bit);
             used.back() |= uint64_t{1} << bit;
         }
+        std::vector<int> word_order(used.size());
+        std::iota(word_order.begin(), word_order.end(), 0);
+        if (divides()) {
+            // The words of a lane share cache lines with nobody else.
+            std::vector<int> moved(used.size(), 0);
+            std::vector<uint64_t> bits;
+            std::vector<int> tasks;
+            for (size_t lane = 0; lane < opts_.plan_threads; ++lane) {
+                bits.resize((bits.size() + 15) / 16 * 16, 0);
+                tasks.resize(bits.size(), -1);
+                for (size_t w = 0; w < used.size(); ++w) {
+                    if (task_lane_[static_cast<size_t>(word_task_[w])] != static_cast<int>(lane)) continue;
+                    moved[w] = static_cast<int>(bits.size());
+                    bits.push_back(used[w]);
+                    tasks.push_back(word_task_[w]);
+                }
+            }
+            word_order = moved;
+            for (auto& [word, bit] : cell_bit_) word = moved[static_cast<size_t>(word)];
+            used = std::move(bits);
+            word_task_ = std::move(tasks);
+        }
         std::unordered_map<int, const Sig*> sigs;
         for (const auto& s : sigs_) sigs[s->id] = s.get();
         std::vector<std::string> parts(used.size());
         std::vector<size_t> overhead(code.size(), 0); // Of the checks, in instructions
         std::vector<Outside> outside; // Of each task
-        std::vector<std::vector<size_t>> incoming(used.size()); // Places where earlier tasks mark the cells of a word
         for (size_t c = 0; c < code.size(); ++c) {
             const auto [word, bit] = cell_bit_[c];
             std::set<int> written;
@@ -29375,11 +29405,8 @@ protected:
             std::string& o = parts[static_cast<size_t>(word)];
             if (divides() && (outside.empty() || outside.back().task != cell_task_[c])) {
                 size_t first = 0;
-                if (!outside.empty()) {
-                    // Whole cache lines for each task, and two of them because processors fetch them in pairs
-                    first = (outside.back().first + outside.back().places.size() + 15) / 16 * 16;
-                    for (const auto& [to, at] : outside.back().places) incoming[static_cast<size_t>(to)].push_back(at);
-                }
+                // Whole cache lines for each task, and two of them because processors fetch them in pairs
+                if (!outside.empty()) first = (outside.back().first + outside.back().places.size() + 15) / 16 * 16;
                 outside.push_back({cell_task_[c], first, {}});
             }
             Outside* const out = divides() ? &outside.back() : nullptr;
@@ -29387,7 +29414,7 @@ protected:
             for (const auto& [others, condition] : wakes) o += wake_cells(others, "    ", condition, out);
             o += wake_cells(always, "    ", {}, out) + "    }\n";
         }
-        if (divides()) collect_marks(parts, outside, incoming, code, overhead);
+        if (divides()) collect_marks(parts, outside, code, overhead);
         // Where nearly everything changes, checking for changes only costs time. Such a model measures for some
         // steps how much really runs, and then may use a version that goes by the causes alone.
         const size_t total = std::accumulate(code.begin(), code.end(), size_t{0}, [](size_t n, const auto& text) { return n + text.size(); });
@@ -29396,9 +29423,9 @@ protected:
                                       : "  static constexpr bool _checks = true;\n";
         o += "  uint64_t _changed = ~0ULL;\n  uint64_t _due = 0;\n  bool _woken = false;\n"
                         "  uint64_t _seen_touches = 0;\n"
-                        "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size())) + "> _run{}" + (may_wait_ && !direct_regs_.empty() ? ", _later{}" : "") + ";\n";
-        for (size_t n = 0; n < parts.size(); ++n)
-            o += "  void _settle_part" + std::to_string(n) + "() {\n" + parts[n] + "    _run[" + std::to_string(n) + "] = 0;\n  }\n";
+                        "  " + std::string(divides() ? "alignas(128) " : "") + "std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size())) + "> _run{}" + (may_wait_ && !direct_regs_.empty() ? ", _later{}" : "") + ";\n";
+        for (const int n : word_order)
+            o += "  void _settle_part" + std::to_string(n) + "() {\n" + parts[static_cast<size_t>(n)] + "    _run[" + std::to_string(n) + "] = 0;\n  }\n";
         const auto cause_mask = [&](size_t c) {
             uint64_t mask = 0;
             for (int u : cells_[c])
@@ -29451,10 +29478,10 @@ protected:
         o += "    if (_moved == ~0ULL) {\n      _run.fill(~0ULL);\n    } else if (_moved) {\n";
         for (const auto& [cause, cells] : woken_) o += wake_cells(cells, "      ", "_moved & " + lit(cause));
         o += "    }\n";
-        if (divides()) o += "    if (_marked_cost() >= " + std::to_string(kWorthDividing) + "u) {\n      if (!_pool) _start_threads();\n      _settle_plan->run(this);\n      return;\n    }\n";
-        for (size_t n = 0; n < parts.size(); ++n) {
+        if (divides()) o += "    if (_divide(_marked_cost())) {\n      _settle_divided();\n      return;\n    }\n";
+        for (const int n : word_order) {
             const std::string N = std::to_string(n);
-            if (divides()) { o += "    _settle_part" + N + "();\n"; continue; } // It may have to collect marks
+            if (divides()) { o += "    _settle_alone();\n"; break; }
             o += "    if (_run[" + N + "]) " + (two_versions_ ? "{\n      if (_measures) _cost_checked += _checked_cost(" + N + ");\n      _settle_part" + N + "();\n    }\n" : "_settle_part" + N + "();\n");
         }
         if (two_versions_) o += "    if (_measures) _cost_plain += _plain_cost(_moved | _reached);\n    _reached = 0;\n    ++_steps;\n    _choose_version();\n";
@@ -31407,13 +31434,17 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         const auto members = members_in_order();
         const bool inherit = static_cast<size_t>(std::count_if(members.begin(), members.end(), own_member)) > opts_.members_per_model;
         size_t inherited = 0;
-        for (Sig* s : members) {
+        const size_t members_at = o.size();
+        std::unordered_set<int> lane_starts;
+        const auto add_members = [&](const std::vector<Sig*>& list, std::string& o) { for (Sig* s : list) {
             if (!own_member(s)) continue;
+            const std::string apart = lane_starts.count(s->id) ? "  alignas(128)" : "";
             if (inherit && !s->mixed_record && s->vkind == 0 && s->w <= 64) {
                 if (inherited++ % kMembersPerClass == 0) bases.emplace_back();
-                bases.back() += "  " + stype(s->w) + " " + s->cpp + " = 0;\n";
+                bases.back() += apart + "  " + stype(s->w) + " " + s->cpp + " = 0;\n";
                 continue;
             }
+            o += apart;
             if (s->mixed_record) o += "  " + sig_cpp_type(s) + " " + s->cpp + "{};\n";
             else if (s->vkind == 6) o += "  " + vif_struct_name(s->vif_def) + " " + s->cpp + ";\n";
             else if (s->vkind == 5) o += "  vsim_rt::VEvent " + s->cpp + ";\n";
@@ -31421,7 +31452,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             else if (s->vkind == 2) o += "  std::string " + s->cpp + ";\n";
             else if (s->vkind == 7) o += "  void* " + s->cpp + " = nullptr;\n";
             else o += "  " + stype(s->w) + " " + s->cpp + (s->w > 64 ? "{};\n" : " = 0;\n");
-        }
+        } };
+        if (!divides()) add_members(members, o); // Otherwise the lanes decide on their places
         for (auto& s : sigs_) {
             if (!s->forced) continue;
             if (s->w > 64 && s->vkind == 0) o += "  " + ty(s->w) + " fz" + std::to_string(s->id) + "{}, fv" + std::to_string(s->id) + "{};\n";
@@ -31569,10 +31601,25 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         o += "\n";
         plan_settle();
         plan_copies();
+        std::vector<const Arr*> queued;
         for (const auto& a : arrs_)
-            if (a->nba && a->akind == 0 && !a->function_local && !a->block_array && a->cpp.rfind("f_", 0) != 0) o += nba_member(*a);
+            if (a->nba && a->akind == 0 && !a->function_local && !a->block_array && a->cpp.rfind("f_", 0) != 0) queued.push_back(a.get());
+        std::unordered_set<int> queue_starts;
+        if (divides()) queued = by_lane(std::move(queued), queue_starts);
+        for (const Arr* a : queued) {
+            if (queue_starts.count(a->id)) o += "  alignas(128) char _queue_start" + std::to_string(a->id) + " = 0;\n";
+            o += nba_member(*a);
+        }
         o += skips_settle_ ? "  // Recalculates only logic whose inputs changed.\n" : "  // Recalculates all logic after each change: " + settle_note_ + ".\n";
         for (size_t k = parts_.size(); k--;) o.insert(registers_at[k], register_storage(k));
+        if (divides()) {
+            std::vector<Sig*> own;
+            std::copy_if(members.begin(), members.end(), std::back_inserter(own), own_member);
+            own = by_lane(std::move(own), lane_starts);
+            std::string text;
+            add_members(own, text);
+            o.insert(members_at, text + "  alignas(128) char _members_end = 0;\n");
+        }
         // The scheduler owns ordering, edge snapshots and NBA commits.
         // Keep each instance's executable processes and port transfers
         // out of the caller, including resumed startup segments. Do this
@@ -32134,15 +32181,15 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 std::string stores;
                 std::set<std::string> stored; // Triggers of the direct registers
                 std::unordered_map<int, std::string> joined; // Call that replaces the first process of each group
-                std::unordered_map<int, std::set<int>> joined_writes;
                 std::unordered_map<int, size_t> joined_costs;
                 clocked_tasks_.clear();
                 if (skips_settle_ && !counts) {
                     struct Group { std::vector<int> items; std::string yes, no; std::set<int> writes, words; };
-                    using Groups = std::map<std::pair<int, std::string>, Group>;
+                    using Groups = std::map<std::tuple<int, std::string, int>, Group>;
                     Groups groups, last; // The last ones store registers at once
                     std::unordered_set<int> gone;
-                    const auto finish = [&](int trigger, const std::string& condition, Group& g, bool direct) {
+                    const auto finish = [&](const std::tuple<int, std::string, int>& key, Group& g, bool direct) {
+                        const auto& [trigger, condition, lane] = key;
                         if (g.items.size() > (direct ? 0 : 1)) {
                             const std::string name = "_seq_group" + K + "_" + std::to_string(joined.size() + stores.size());
                             std::string body = "    if (" + condition + ") {\n" + g.yes + (g.no.empty() ? "" : "    } else {\n" + g.no) + "    }\n";
@@ -32158,13 +32205,11 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                             joined_seqs += (direct ? "  template<bool _checked> void " : "  void ") + name + (direct && may_wait_ ? "(const DirectRegs0& _was) {\n" : "() {\n") + body + marked + "  }\n";
                             const std::string args = may_wait_ ? "(_was)" : "()";
                             if (direct && divides())
-                                clocked_tasks_.push_back({"    if (_m._fires[" + std::to_string(trigger) + "]) _m." + name + "<true>" + (may_wait_ ? "(*_m._clocked_was)" : "()") + ";\n",
-                                                          instructions(g.yes) + instructions(g.no), trigger, g.writes});
+                                clocked_tasks_.push_back({name + "<true>" + (may_wait_ ? "(*_clocked_was)" : "()") + ";", instructions(g.yes) + instructions(g.no), trigger, lane});
                             if (direct) stores += "        if (t" + std::to_string(trigger) + ") " + (two_versions_ ? "_checks ? " + name + "<true>" + args + " : " + name + "<false>" + args : name + "<true>" + args) + ";\n";
                             if (direct) stored.insert("t" + std::to_string(trigger));
                             else {
                                 joined[g.items.front()] = name + "();";
-                                joined_writes[g.items.front()] = g.writes;
                                 joined_costs[g.items.front()] = instructions(g.yes) + instructions(g.no);
                             }
                             gone.insert(g.items.begin() + (direct ? 0 : 1), g.items.end());
@@ -32176,7 +32221,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                         const bool direct = direct_seqs_.count(ready.item) != 0;
                         auto parts = quiet_seqs_.count(ready.item) ? only_branches(it.code) : std::nullopt;
                         if (!direct && (!parts || it.wait_process >= 0 || !only_computes(reached_code(it.code)) || names(it.code, "return"))) {
-                            for (auto& [key, g] : groups) finish(key.first, key.second, g, false);
+                            for (auto& [key, g] : groups) finish(key, g, false);
                             continue;
                         }
                         // A process that waits for the commit finds the old values of its registers in another place.
@@ -32187,8 +32232,9 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                                     break;
                                 }
                         if (!parts) parts = Branches{"", it.code, ""};
-                        Group& g = (direct ? last : groups)[{ready.trigger, parts->condition}];
-                        if (g.yes.size() + g.no.size() > 32 * 1024 || intersects(it.rw.writes, g.writes)) finish(ready.trigger, parts->condition, g, direct);
+                        const std::tuple key{ready.trigger, parts->condition, divides() ? clocked_lane_.at(ready.item) : 0};
+                        Group& g = (direct ? last : groups)[key];
+                        if (g.yes.size() + g.no.size() > 32 * 1024 || intersects(it.rw.writes, g.writes)) finish(key, g, direct);
                         g.items.push_back(ready.item);
                         if (direct) {
                             parts->yes = store_registers(std::move(parts->yes), it.rw.writes, g.words);
@@ -32198,8 +32244,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                         g.no += parts->no;
                         g.writes.insert(it.rw.writes.begin(), it.rw.writes.end());
                     }
-                    for (auto& [key, g] : groups) finish(key.first, key.second, g, false);
-                    for (auto& [key, g] : last) finish(key.first, key.second, g, true);
+                    for (auto& [key, g] : groups) finish(key, g, false);
+                    for (auto& [key, g] : last) finish(key, g, true);
                     std::erase_if(run, [&](const Run& ready) { return gone.count(ready.item) != 0; });
                     // Whatever else only schedules updates may run on any thread as well.
                     if (divides() && !clocked_tasks_.empty())
@@ -32208,9 +32254,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                             if (!quiet_seqs_.count(ready.item) || it.wait_process >= 0 || !only_computes(reached_code(it.code)) || names(it.code, "return")) return false;
                             const auto group = joined.find(ready.item);
                             const std::string call = group != joined.end() ? group->second : "seq" + std::to_string(ready.seq) + "();";
-                            const std::set<int> writes = group != joined.end() ? joined_writes.at(ready.item) : std::set<int>(it.rw.writes.begin(), it.rw.writes.end());
                             const size_t cost = group != joined.end() ? joined_costs.at(ready.item) : instructions(it.code);
-                            clocked_tasks_.push_back({"    if (_m._fires[" + std::to_string(ready.trigger) + "]) _m." + call + "\n", cost, ready.trigger, writes});
+                            clocked_tasks_.push_back({call, cost, ready.trigger, clocked_lane_.at(ready.item)});
                             stores += "        if (t" + std::to_string(ready.trigger) + ") " + call + "\n";
                             stored.insert("t" + std::to_string(ready.trigger));
                             return true;
@@ -32245,12 +32290,12 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                          "          decltype(_run) _marks;\n          DirectRegs0& _regs = R0;\n"
                          "          if (_wait) {\n            _was0 = _regs;\n            if (_held) _regs = _next0;\n"
                          "            _marks = _run;\n          }\n"
-                         "          const DirectRegs0& _was = _wait ? _was0 : _regs;\n" + share_clocked(stores, j) +
+                         "          const DirectRegs0& _was = _wait ? _was0 : _regs;\n" + share_clocked(stores) +
                          "          if (_wait) {\n            _next0 = _regs;\n            _regs = _was0;\n"
                          "            for (size_t _i = 0; _i < _run.size(); ++_i) {\n              _later[_i] |= _run[_i] & ~_marks[_i];\n"
                          "              _run[_i] = _marks[_i];\n            }\n            _held = true;\n          }\n        }\n"
                          "        if (!_wait) " + (commits_early() ? "{ _quiet = true; break; }" : "break;") + "\n        _settle();\n";
-                } else if (!stores.empty()) o += share_clocked(stores, j) + "        break;\n";
+                } else if (!stores.empty()) o += share_clocked(stores) + "        break;\n";
                 else o += "        " + (skips_settle_ ? settle_call() : "eval_comb" + K + "();") + "\n";
                 if (cov_active_) o += "        _vcov_quiet = false;\n";
                 o += "      }\n";
