@@ -7,7 +7,7 @@ Set in the environment:
     CXX        clang++ with C++20, by default clang++-19
     WORK       a folder for scratch files and compiled headers, by default a folder in the system's temporary folder
 """
-import fcntl, hashlib, os, re, resource, subprocess, sys, tempfile, threading
+import fcntl, hashlib, os, re, resource, shutil, subprocess, sys, tempfile, threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -92,11 +92,12 @@ def verilator_runtime():
     return [*flags, *headers, *objects]
 
 
-def verilator(folder):
+def verilator(folder, *options):
     """Builds and runs t.sv with Verilator."""
     folder = Path(folder)
+    shutil.rmtree(folder / "verilator", ignore_errors=True)
     code, out = sh([VERILATOR, "--cc", "--main", "--exe", "--timing", "-Wno-fatal", "-Wno-lint", "-Wno-style", "--no-assert-case", "--prefix", "Vt",
-                    "--top-module", "t", "--Mdir", "verilator", "--x-assign", "0", "--x-initial", "0", "t.sv"], folder, 60)
+                    "--top-module", "t", "--Mdir", "verilator", "--x-assign", "0", "--x-initial", "0", *options, "t.sv"], folder, 60)
     if code: return "Verilator refused", out
     parts = sorted(p.name for p in (folder / "verilator").glob("*.cpp") if p.name != "Vt__ALL.cpp")
     (folder / "verilator/all.cpp").write_text("".join(f'#include "{p}"\n' for p in parts))

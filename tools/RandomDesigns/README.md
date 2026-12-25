@@ -5,6 +5,7 @@ difference. The designs are legal, free of races and never read an unset value, 
 
 ```sh
 export VFE=.../vfe-cs READER=.../velosim_csharp_uhdm VERILATOR=.../bin/verilator
+python3 -B tools/RandomDesigns/nightly.py --minutes 6 --out nightly         # new seeds each day, sorted by whose fault it is
 python3 -B tools/RandomDesigns/run.py 1 500 --out found                    # against Verilator 5.050
 python3 -B tools/RandomDesigns/run.py 1 500 --against trace,save,check,O3  # VeloSim's options against each other
 python3 -B tools/RandomDesigns/run.py 1 500 --against four                 # four-state against two-state models
@@ -15,6 +16,7 @@ python3 -B tools/RandomDesigns/shrink.py found/s17.sv                      # a s
 |---|---|
 | `gen.py SEED` | Prints one design. The same seed and size always give the same design |
 | `run.py` | Compares many designs. It exits with 1 if one differs. `--help` lists the partners |
+| `nightly.py` | Runs for a limited time, about 80 designs a minute on four processors. It prints each finding with its seed as VELOSIM (certain), VERILATOR (certain) or CHECK, counts refused designs, and writes `summary.txt`. It exits with 1 for VELOSIM or CHECK. To repeat one: `--first SEED --count 1` |
 | `shrink.py` | Removes lines and parts of expressions while the difference stays |
 | `sim.py` | Builds and runs the models. Its first lines list the environment variables |
 
