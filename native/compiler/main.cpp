@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "cpp_codegen.hpp"
+#include "deep_stack.hpp"
 #include "model_build.hpp"
 #include "stats_report.hpp"
 #include "vfe/diagnostics/diagnostics.hpp"
@@ -464,9 +465,7 @@ struct LibraryDeck {
     }
 };
 
-} // namespace
-
-int main(int argc, char** argv) {
+int run(int argc, char** argv) {
     std::vector<std::string> raw;
     for (int i = 1; i < argc; ++i) raw.emplace_back(argv[i]);
     std::vector<std::string> args;
@@ -665,7 +664,10 @@ int main(int argc, char** argv) {
                 jobs.push_back(std::async(std::launch::async, [&, k]() {
                     auto sm = std::make_shared<SourceManager>();
                     for (const auto& d : incs) sm->add_user_directory(d);
-                    return Parsed{SyntaxTree::from_file(files[k], sm, options)};
+                    // A new thread has little stack, on macOS 512 KB.
+                    Parsed parsed;
+                    velosim::compiler::on_deep_stack([&] { parsed.tree = SyntaxTree::from_file(files[k], sm, options); });
+                    return parsed;
                 }));
             }
             for (size_t k = 0; k < jobs.size(); ++k) done[base + k] = jobs[k].get();
@@ -923,4 +925,13 @@ int main(int argc, char** argv) {
     }
     std::cout << result_path << "\n";
     return 0;
+}
+
+} // namespace
+
+// The parser, the elaborator and the code generator are recursive.
+int main(int argc, char** argv) {
+    int code = 1;
+    velosim::compiler::on_deep_stack([&] { code = run(argc, argv); });
+    return code;
 }

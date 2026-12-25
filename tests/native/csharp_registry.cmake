@@ -79,6 +79,7 @@ set(registered_probes
   settleskip
   portrace
   manyprocesses
+  deepnest
   copyread
   onlychanged
   buspieces
