@@ -97,6 +97,10 @@ optimizer removed are not compared, nor are registers that nothing reads. The tw
 order of simultaneous events, so a difference needs a look before it counts as a bug. The same text in another order, and
 bits that change when VeloSim runs with another random seed, are listed as notes and don't count as differences.
 
+With `--stop-at HH:MM` there may not be time for every design. Each run starts with the designs whose last turn is longest
+ago (`ROOT/state-results/turns.json`), so all of them get their turn over a few nights. The report names the commits that
+were compared and the designs that were left out, each with the date, commit and result of its last comparison.
+
 ## Results
 
 Every night also records VeloSim's hot spots: the share of time per function of the model, and its busiest lines. They
