@@ -1245,6 +1245,11 @@ def install(namespace):
                         "-y", managed("t"), "+libext+.v",
                         # Verilator documents shortreal as an alias of real, and its tests rely on it.
                         "--shortreal-as-real"]
+                # Time literals become numbers in the front end, so it needs the scale as much as the reader does.
+                if timescale is not None:
+                    args.extend(["--timescale", timescale])
+                if timescale_override is not None:
+                    args.extend(["--timescale-override", timescale_override])
                 if self.name in TOPS:
                     args.extend(["--top-module", TOPS[self.name]])
                 if top_module is not None:
