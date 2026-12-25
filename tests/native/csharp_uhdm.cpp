@@ -49,7 +49,7 @@ int usage() {
     std::cerr << "usage: velosim_csharp_uhdm graph.uhdm fresh-output.h "
                  "[--no-inline prefix existing-class-dir] [--public-flat-rw] [--four-state] "
                  "[--split-initial basename existing-dir] [--trace] [--no-timing] [--timescale spec] "
-                 "[--timescale-override spec] [--no-assert-case] [--no-fold-wires] [--share-code characters] [--x-assign mode] [--x-initial mode] [--autoflush] [--settle-reads] [--early-disable-iff] [--self-driven] "
+                 "[--timescale-override spec] [--no-assert-case] [--no-fold-wires] [--skip-clocked] [--share-code characters] [--x-assign mode] [--x-initial mode] [--autoflush] [--settle-reads] [--early-disable-iff] [--self-driven] "
                  "[--systemc class file] [--pins-bv width] [--pins-sc-uint] [--pins-sc-uint-bool] [--pins-sc-biguint] [--pins-uint8] "
                  "[--vpi product] [--metacomments file] [--vpi-rules file] [--public-depth levels] [--public-params] [--public-ignore] "
                  "[--savable] [--save-state] [--root-access] [--model-name name] [--stats file] [--make-json file] "
@@ -304,6 +304,10 @@ int run(int argc, char** argv) {
             i += 2;
         } else if (arg == "--no-fold-wires") {
             opts.fold_wires = false;
+            ++i;
+        } else if (arg == "--skip-clocked") { // Also in small models, in small groups: for tests
+            opts.skip_clocked_from = 0;
+            opts.clocked_group = 400;
             ++i;
         } else if (arg == "--no-assert-case") {
             if (seen_no_assert_case) return usage();
