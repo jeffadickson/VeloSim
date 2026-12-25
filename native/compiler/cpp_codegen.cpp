@@ -35177,10 +35177,21 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             if (!copies) o += merged;
             if (commits_groups()) o += commit_rest(copies);
             else if (st && (!copies || two_versions_)) o += std::string(copies ? "    if (!_checks)" : "   ") + " vsim_rt::copy_registers<NbaRegs" + K + ">(R" + K + ", N" + K + ");\n";
-            if (copies || commits_groups()) // Proves in a test build that nothing was left behind
+            if (copies || commits_groups()) { // Proves in a test build that nothing was left behind
                 o += "#ifdef VELOSIM_CHECK_SETTLE\n"
-                     "    if (std::memcmp(&static_cast<const NbaRegs0&>(R0), &N0, sizeof(NbaRegs0))) { std::fputs(\"VELOSIM_CHECK_SETTLE commit\\n\", stderr); std::abort(); }\n"
+                     "    static constexpr struct { size_t at, size; const char* name; } _all[] = {\n";
+                for (const Sig* s : P.nba_sigs)
+                    if (!s->top_port && !direct_regs_.count(s->id) && s->vkind <= 1 && s->cpp.starts_with("R0.")) {
+                        const std::string field = "NbaRegs0::" + s->cpp.substr(3);
+                        o += "      {offsetof(NbaRegs0, " + s->cpp.substr(3) + "), sizeof(" + field + "), \"" + cstr(s->cpp) + "\"},\n";
+                    }
+                // Register by register, as the bytes between and after them may hold anything
+                o += "    };\n"
+                     "    for (const auto& _r : _all)\n"
+                     "      if (std::memcmp(reinterpret_cast<const char*>(&static_cast<const NbaRegs0&>(R0)) + _r.at, reinterpret_cast<const char*>(&N0) + _r.at, _r.size)) {\n"
+                     "        std::fprintf(stderr, \"VELOSIM_CHECK_SETTLE commit %s\\n\", _r.name);\n        std::abort();\n      }\n"
                      "#endif\n";
+            }
             for (Sig* s : P.nba_sigs)
                 if (s->top_port) o += "    " + s->cpp + " = " + s->shadow + ";\n";
             for (Sig* s : P.nba_sigs) {
