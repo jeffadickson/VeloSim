@@ -10,6 +10,7 @@ import platform
 import re
 import subprocess
 
+import velosim_builds
 import velosim_vpi
 from velosim_vpi import Refused, words
 
@@ -191,6 +192,7 @@ def compile(test, p):  # pylint: disable=redefined-builtin
                                 defines, [library.path], velosim_vpi.cpu_flags())
         binary = build_with_cmake(test, project, out, out / "cmake")
     else:
-        test.step("native", 900, [*compiler, *sources, str(library.path), "-Wl,-rpath," + str(library.path.parent),
+        at = compiler.index("clang++-19")
+        test.step("native", 900, [*compiler[:at], *velosim_builds.divided(out / "Vt.h"), *compiler[at:], *sources, str(library.path), "-Wl,-rpath," + str(library.path.parent),
                                   "-o", str(binary)], str(out / "native.log"))
     test.binary = str(binary)
