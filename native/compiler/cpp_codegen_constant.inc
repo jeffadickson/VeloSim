@@ -483,7 +483,7 @@
     static bool says_all(const Item& it) {
         return (it.k == IK::Cont || it.k == IK::Bind || it.k == IK::Comb || it.k == IK::Seq) && !it.prim && it.net < 0 && !it.is_inout_bind &&
                !it.is_event_init && it.delayed_edge < 0 && it.wait_process < 0 && it.seq_hists.empty() && it.extra_drivers.empty() &&
-               it.extra_prims.empty() && !(it.continuous && ref1(it.continuous, "Delay"));
+               it.extra_prims.empty() && !it.holds_assertion && !(it.continuous && ref1(it.continuous, "Delay"));
     }
 
     std::unordered_map<int, uint64_t> constants_; // Signals that never change, and their values
@@ -541,8 +541,9 @@
     }
 
     void find_constants() {
-        // Assertions are generated later, and could name what is removed here.
-        if (!may_drop() || !sva_items_.empty() || !proc_sva_items_.empty() || opts_.x_initial_mode || opts_.x_assign_mode || opts_.x_initial_edge || startup_edges_ || has_seq_udp_ || parts_.size() != 1) return;
+        if (!may_drop() || opts_.x_initial_mode || opts_.x_assign_mode || opts_.x_initial_edge || startup_edges_ || has_seq_udp_ || parts_.size() != 1) return;
+        const auto* assertions = previewed_assertions();
+        if (!assertions) return;
         Constants all;
         for (const auto& s : sigs_) {
             all.names.emplace(s->cpp, s->id);
@@ -559,11 +560,14 @@
                 if (it->k == IK::Seq) seq_written.insert(w);
             }
         for (const auto& f : fns_) open.insert(f->rwset.writes.begin(), f->rwset.writes.end());
-        for (const auto& [it, text] : coro_launch_items_)
-            each_name(reached_code(text), [&](std::string_view name, size_t) {
+        const auto open_named = [&](const std::string& code) {
+            each_name(code, [&](std::string_view name, size_t) {
                 if (const auto s = all.names.find(name); s != all.names.end()) open.insert(s->second);
                 if (const auto s = all.shadows.find(name); s != all.shadows.end()) open.insert(s->second);
             });
+        };
+        for (const auto& [it, text] : coro_launch_items_) open_named(reached_code(text));
+        open_named(reached_code(*assertions)); // Generated later, so they keep the names of what they read
         for (const auto& s : sigs_) {
             if (s->vkind != 0 || s->w > 64 || s->local || s->top_port || s->alias_of || s->is_scalar_ref || s->mixed_record || (s->init && !s->is_net) || s->forced ||
                 (s->net_type != 0 && s->net_type != V::VpiWire && s->net_type != V::VpiTri) || open.contains(s->id) || host_writes(s.get())) continue;
