@@ -21603,6 +21603,7 @@ protected:
     std::vector<SvaItem> proc_sva_items_;
     std::vector<std::string> proc_sva_conds_;
     std::string sva_decl_, sva_init_, sva_tick_, sva_tick_ev_, sva_actions_, sva_observe_, sva_disable_, sva_final_;
+    bool sva_observes() const { return !sva_observe_.empty() || !sva_disable_.empty(); } // Whether the model has _sva_observe()
     std::string sva_kill_, sva_kill_ev_; // Drop open attempts after $assertkill, for _sva_tick() and _sva_tick_ev().
     // A clock edge that assertions wait for. Assertions with the same clock test it once.
     struct SvaEdge { std::string value, edge; bool event; };
@@ -28896,7 +28897,7 @@ protected:
         }
         if (!observed_fire.empty())
             o += "      if (!_finished) {\n" + observed_fire + "        if (" + wake + "_coro_resume_triggers()) continue;\n      }\n";
-        if (!sva_observe_.empty()) o += "      if (!_finished) _sva_observe();\n";
+        if (sva_observes()) o += "      if (!_finished) _sva_observe();\n";
         if (!sva_actions_.empty()) o += "      if (!_finished && _sva_pending) { _sva_react(); continue; }\n";
         o += "      break;\n";
         o += "    }\n";
@@ -29001,7 +29002,7 @@ protected:
     // going back to the scheduler first.
     bool commits_early() const {
         return skips_settle_ && use_coro_ && coro_has_nba_ && !(has_delay_ && !oscillators_.empty()) && sva_tick_.empty() && sva_tick_ev_.empty() &&
-               sva_observe_.empty() && sva_actions_.empty() && sva_disable_.empty() && clocking_blocks_.empty() && !timed_masks_ &&
+               !sva_observes() && sva_actions_.empty() && sva_disable_.empty() && clocking_blocks_.empty() && !timed_masks_ &&
                std::none_of(coro_trigs_.begin(), coro_trigs_.end(), [](const auto& tr) { return tr.observed; });
     }
 
@@ -32108,7 +32109,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         if (!sva_tick_ev_.empty()) o += "  void _sva_tick_ev() {\n" + sva_tick_body(sva_tick_ev_, sva_kill_ev_, true) + "  }\n";
         if (!sva_disable_.empty())
             o += "  bool _sva_ticked = false;\n  void _sva_disable() {\n    if (!_sva_ticked) return;\n    _sva_ticked = false;\n" + sva_disable_ + "  }\n";
-        if (!sva_observe_.empty())
+        if (sva_observes())
             o += "  void _sva_observe() {\n" + std::string(sva_disable_.empty() ? "" : "    _sva_disable();\n") + sva_observe_ + "  }\n";
         o += "\n";
         plan_settle();
@@ -32831,13 +32832,13 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         if (!inputs.empty()) o += "  void _input_sync() {" + inputs + " }\n";
         const std::string evtick = sva_tick_ev_.empty() ? std::string() : " if (!_finished) _sva_tick_ev();";
         const std::string react = std::string(qual_reports_.empty() ? "" : " if (!_finished) _qual_report();") + evtick +
-            (sva_observe_.empty() ? "" : " if (!_finished) _sva_observe();") + (sva_actions_.empty() ? "" :
+            (!sva_observes() ? "" : " if (!_finished) _sva_observe();") + (sva_actions_.empty() ? "" :
             " if (!_finished && _sva_pending) _sva_react();");
-        const std::string finish_sva = (!qual_reports_.empty() || !sva_tick_ev_.empty() || !sva_observe_.empty() || !sva_actions_.empty())
+        const std::string finish_sva = (!qual_reports_.empty() || !sva_tick_ev_.empty() || sva_observes() || !sva_actions_.empty())
             ? ("    if (_finished && !_aborted" + std::string(drains_finish() ? " && !_drained" : "") + ") { try { " +
                std::string(qual_reports_.empty() ? "" : "_qual_report(); ") +
                std::string(sva_tick_ev_.empty() ? "" : "_sva_tick_ev(); ") +
-               std::string(sva_observe_.empty() ? "" : "_sva_observe(); ") +
+               std::string(!sva_observes() ? "" : "_sva_observe(); ") +
                std::string(sva_actions_.empty() ? "" : "if (_sva_pending) _sva_react(); ") +
                "} catch (const ModelExit&) {} }\n")
             : std::string();
