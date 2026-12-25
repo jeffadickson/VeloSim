@@ -46,6 +46,21 @@ continuous assignment that settles to 1 at time 0. VeloSim takes that as a risin
 
 A design that VeloSim can't build or run stays in the report as a failure, with the reason.
 
+## Settle loops
+
+Combinational logic that feeds itself has to run until nothing changes. A large loop of that kind once took Caliptra
+from seconds to a quarter of an hour. The generator lists the loops left in a model, with their size and the signals
+that hold them together, in its `--stats` report, and warns about those with 500 statements or more. `loops.json` has the
+loops that each design is known to have. The nightly report names any that are new or larger. To check a change to the
+generator in one or two minutes, without building models:
+
+```sh
+python3 -B tools/SpeedBench/loops.py build/bin/velosim_csharp_uhdm FOLDER
+```
+
+`FOLDER` has a folder for each design with its elaborated graph, `s.uhdm`. When a loop shrinks, save the new numbers
+with `--record`.
+
 ## Designs
 
 The core set runs every night: `FIR-direct`, `FIR-bank`, `FFT-stream`, `FFT-parallel` (in `designs/`), `RV32I`
@@ -67,6 +82,19 @@ The processors run `designs/open/firmware.c`, built with clang-19 as `--target=r
 `designs/dhry.hex` is the Dhrystone program from the PicoRV32 repository (`ef203c2`), built with its own C library and
 `-O3 -march=rv32im_zicsr`. The only change is that it reads the number of passes from address `0x3fff0`, where
 `picorv32_tb.v` puts the value of `+iterations`.
+
+## Looking for wrong results
+
+`compare_state.py` runs the same designs on both simulators and compares results instead of speed: all text, all files
+written, the number of clock cycles, and at 10% and at the end of the run the value of every register, memory element (of
+memories with up to 2,048) and stored wire. VeloSim's model is the optimized one that is timed. It has one more function,
+which writes those values to a file (`velosim_csharp_uhdm --save-state`).
+
+    python3 -B tools/SpeedBench/compare_state.py --root ~/velosim-speed --verilator /path/to/verilator --no-fetch
+
+The results go to `ROOT/state-results/latest.md` and `latest.json`. The exit status is 1 if a design differs. Wires that the
+optimizer removed are not compared, nor are registers that nothing reads. The two simulators may legally differ in the
+order of simultaneous events, so a difference needs a look before it counts as a bug.
 
 ## Results
 

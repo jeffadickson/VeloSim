@@ -43,6 +43,8 @@ struct EmitOptions {
     uint32_t plan_threads = 1;
     /// File that a model compiled with VELOSIM_COUNT_RUNS wrote: how often each part ran, for a more even plan.
     std::string plan_profile;
+    /// Models with more registers than this also share the commit among their threads.
+    uint32_t plan_commit_above = 8192;
     /// Verilator-style model API (VerilatedContext constructor, contextp(), eventsPending(), nextTimeSlot()).
     bool verilator_compat = false;
     /// Register scopes/signals/arrays with the VPI runtime (velosim_verilated.hpp).
@@ -109,6 +111,9 @@ struct EmitOptions {
     /// Let the host save the model to a file and restore it (VerilatedSave, VerilatedRestore). Models that hold
     /// suspended processes or class objects are refused, as in Verilator.
     bool savable = false;
+    /// Let the host write the value of everything the model stores to a VCD file, save_state(path), to compare it with
+    /// another simulator. The logic stays as it is without this, so wires that the model doesn't store are missing.
+    bool state_file = false;
     /// Flush stdout and file descriptors on every $display/$write/$fwrite (--autoflush).
     bool autoflush = false;
     /// Bring combinational logic up to date before an initial process reads its outputs
@@ -126,6 +131,16 @@ struct EmitOptions {
     /// Class name of a SystemC module to generate around the model. Empty for none.
     std::string systemc_name;
     SystemCPins systemc_pins;
+};
+
+/// Combinational logic that feeds itself, so that one pass over it may not be enough.
+struct SettleLoop {
+    size_t statements = 0;
+    size_t characters = 0; // of generated code
+    bool divided = false;  // Only the parts whose inputs changed run again, instead of all of it.
+    /// The signals that are read before they are made, those with the most readers first.
+    std::vector<std::string> signals;
+    std::string location;  // File and line of its first statement
 };
 
 struct EmitStats {
@@ -150,6 +165,7 @@ struct EmitStats {
     size_t zero_delays = 0;     // delays known to be #0
     size_t const_delays = 0;    // delays known to be a nonzero constant
     size_t variable_delays = 0; // delays computed at run time
+    std::vector<SettleLoop> loops; // the largest first
 };
 
 struct EmitResult {

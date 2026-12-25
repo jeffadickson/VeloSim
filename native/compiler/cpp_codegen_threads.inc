@@ -260,7 +260,7 @@ int lane_of(int id) const {
 bool shares_commit_ = false;
 void plan_commit() {
     const PartInfo& P = parts_[0];
-    shares_commit_ = divides() && !clocked_lane_.empty() && parts_.size() == 1 && P.nba_sigs.size() > 8192 && keeps_shadows() &&
+    shares_commit_ = divides() && !clocked_lane_.empty() && parts_.size() == 1 && P.nba_sigs.size() > opts_.plan_commit_above && keeps_shadows() &&
                      std::all_of(P.nba_sigs.begin(), P.nba_sigs.end(), [&](const Sig* s) { return s->vkind == 0 && !s->mixed && !s->forced && !host_forced(s); });
 }
 
