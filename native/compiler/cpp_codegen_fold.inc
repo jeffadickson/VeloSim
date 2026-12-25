@@ -217,7 +217,7 @@
             const int nesting = depth[n] + inner[n] + 2;
             if (size[n] <= max_value && nesting <= max_depth && !intersects(reader.grp >= 0 ? block_writes[reader.grp] : reader.rw.writes, it.rw.reads)) {
                 reader.rw.reads.erase(driver.wire);
-                reader.rw.reads.insert(it.rw.reads.begin(), it.rw.reads.end());
+                for (int id : it.rw.reads) reader.rw.reads.join(it.rw.reads, id, id);
                 inner[driver.reader] = std::max(inner[driver.reader], nesting);
                 size[driver.reader] += size[n];
                 // Later steps weigh items by their text, so put the value there now as well.
@@ -288,7 +288,8 @@
         int nesting = 0;
         // misplaced_wires() finds the name and has the model generated again with the wire in place.
         if (value.empty() || !pure_value(value, nesting)) return "static_cast<uint64_t>(" + s->cpp + ")";
-        if (cur_rw_) cur_rw_->reads.insert(rw.reads.begin(), rw.reads.end());
+        if (cur_rw_)
+            for (int id : rw.reads) cur_rw_->reads.join(rw.reads, id, id);
         return "static_cast<uint64_t>(static_cast<" + stype(s->w) + ">(" + std::string(value) + "))";
     }
 
