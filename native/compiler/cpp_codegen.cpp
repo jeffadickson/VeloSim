@@ -23,6 +23,7 @@
 #include <optional>
 #include <queue>
 #include <set>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -31017,15 +31018,17 @@ protected:
 #if defined(__AVX2__)
 #include <immintrin.h>
 #endif
-#if defined(_MSC_VER)
+#if !defined(__SIZEOF_INT128__)
 #include <intrin.h>
 #endif
 namespace vsim_rt {
 static inline uint64_t mul64(uint64_t a, uint64_t b, uint64_t& hi) {
-#if defined(_MSC_VER)
-  return _umul128(a, b, &hi);
-#else
+#if defined(__SIZEOF_INT128__)
   unsigned __int128 p = static_cast<unsigned __int128>(a) * b; hi = static_cast<uint64_t>(p >> 64); return static_cast<uint64_t>(p);
+#elif defined(_M_ARM64)
+  hi = __umulh(a, b); return a * b;
+#else
+  return _umul128(a, b, &hi);
 #endif
 }
 static inline int64_t sext64(uint64_t v, unsigned w) { return (w == 0u || w >= 64u) ? static_cast<int64_t>(v) : static_cast<int64_t>(v << (64u - w)) >> (64u - w); }
@@ -33089,7 +33092,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 load[b] += parts_[p].cost + 1;
             }
             o += "  alignas(64) std::atomic<uint64_t> _gen{0};\n  alignas(64) std::atomic<uint32_t> _done{0};\n  std::atomic<bool> _stop{false};\n  std::vector<std::thread> _thr;\n";
-            o += "  static inline void relax() {\n#if defined(__x86_64__) || defined(_M_X64)\n    _mm_pause();\n#else\n    std::this_thread::yield();\n#endif\n  }\n";
+            o += "  static inline void relax() {\n#if defined(__x86_64__) || defined(_M_X64)\n    _mm_pause();\n#elif defined(__aarch64__)\n    __asm__ __volatile__(\"isb\");\n#else\n    std::this_thread::yield();\n#endif\n  }\n";
             // Catch inside each bucket so even a failing worker signals
             // completion and the dispatching thread still joins the barrier.
             o += "  void run_bucket(unsigned b) {\n    try {\n    switch (b) {\n";

@@ -116,7 +116,12 @@ public static class RtlExternalSdk
             if(WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
               # Clang does not link its 128-bit division helpers by itself here.
               execute_process(COMMAND "${CMAKE_CXX_COMPILER}" --print-resource-dir OUTPUT_VARIABLE _clang_res OUTPUT_STRIP_TRAILING_WHITESPACE)
-              find_library(_clang_builtins NAMES clang_rt.builtins-x86_64 PATHS "${_clang_res}/lib/windows" NO_DEFAULT_PATH)
+              if(CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "ARM64")
+                set(_clang_arch aarch64)
+              else()
+                set(_clang_arch x86_64)
+              endif()
+              find_library(_clang_builtins NAMES clang_rt.builtins-${_clang_arch} PATHS "${_clang_res}/lib/windows" NO_DEFAULT_PATH)
               if(_clang_builtins)
                 link_libraries("${_clang_builtins}")
               endif()
