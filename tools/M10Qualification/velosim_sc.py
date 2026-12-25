@@ -77,7 +77,10 @@ class Request(velosim_vpi.Request):
             value = value if equals else next(rest, "")
             if not value or value.startswith("-"):
                 raise Refused("missing operand of " + name)
-            self.reader.extend(("--" + name.lstrip("-"), value))
+            option = ("--" + name.lstrip("-"), value)
+            self.reader.extend(option)
+            if option[0] == "--timescale":
+                self.frontend.extend(option)  # Time literals become numbers there.
         elif word in COVERAGE:
             self.coverage = True
             self.reader.append(word)

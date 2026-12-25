@@ -285,6 +285,14 @@ if(VELOSIM_BUILD_COMPILER)
         "-DRUNTIME=${CMAKE_CURRENT_SOURCE_DIR}/native/compiler" "-DOUTPUT=${CMAKE_BINARY_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/csharp_packed.cmake")
       set_tests_properties(compiler_csharp_packed PROPERTIES TIMEOUT 3200)
+      # On its own, so that CTest reports it as skipped and not as passed when SystemC isn't installed.
+      add_test(NAME compiler_csharp_systemc COMMAND "${CMAKE_COMMAND}"
+        "-DCLI=${VELOSIM_CSHARP_CLI}" "-DDOTNET=${VELOSIM_CSHARP_DOTNET}"
+        "-DREADER=$<TARGET_FILE:velosim_csharp_uhdm>" "-DCXX=${CMAKE_CXX_COMPILER}"
+        "-DHOST=${CMAKE_CURRENT_SOURCE_DIR}/tests/native/csharp_host.cpp"
+        "-DRUNTIME=${CMAKE_CURRENT_SOURCE_DIR}/native/compiler" "-DOUTPUT=${CMAKE_BINARY_DIR}"
+        -DVELOSIM_CSHARP_PROBES=systemc -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/csharp_packed.cmake")
+      set_tests_properties(compiler_csharp_systemc PROPERTIES TIMEOUT 600 SKIP_REGULAR_EXPRESSION "skipped: no SystemC library")
       add_test(NAME compiler_csharp_coverage COMMAND "${CMAKE_COMMAND}"
         "-DCLI=${VELOSIM_CSHARP_CLI}" "-DDOTNET=${VELOSIM_CSHARP_DOTNET}"
         "-DREADER=$<TARGET_FILE:velosim_csharp_uhdm>" "-DTOOL=$<TARGET_FILE:velosim_coverage>"
@@ -297,6 +305,11 @@ if(VELOSIM_BUILD_COMPILER)
       target_include_directories(velosim_csharp_string_words PRIVATE native/compiler)
       target_compile_features(velosim_csharp_string_words PRIVATE cxx_std_20)
       add_test(NAME compiler_csharp_string_words COMMAND velosim_csharp_string_words)
+    else()
+      # Hundreds of tests are missing here. Say so in every run instead of leaving them out silently.
+      add_test(NAME compiler_csharp_packed COMMAND "${CMAKE_COMMAND}" -E echo
+        "skipped: needs VELOSIM_CSHARP_CLI and a Unix system")
+      set_tests_properties(compiler_csharp_packed PROPERTIES SKIP_REGULAR_EXPRESSION "^skipped: ")
     endif()
     add_executable(velosim_solver_tests tests/native/solver_tests.cpp)
     target_link_libraries(velosim_solver_tests PRIVATE velosim_compiler)
@@ -307,6 +320,11 @@ if(VELOSIM_BUILD_COMPILER)
       target_link_options(velosim_compiler_tests PRIVATE "LINKER:/STACK:16777216")
     endif()
     add_test(NAME compiler_codegen COMMAND velosim_compiler_tests)
+    # These read designs that only some machines have. compiler_codegen passes without them.
+    foreach(design riscue_soc png_axi)
+      add_test(NAME compiler_${design} COMMAND velosim_compiler_tests ${design}_if_present)
+      set_tests_properties(compiler_${design} PROPERTIES SKIP_REGULAR_EXPRESSION "skip: ")
+    endforeach()
     add_executable(velosim_readmem_tests tests/native/readmem_tests.cpp)
     target_include_directories(velosim_readmem_tests PRIVATE native/compiler)
     target_compile_features(velosim_readmem_tests PRIVATE cxx_std_20)
