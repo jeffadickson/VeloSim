@@ -38,7 +38,7 @@ The parts are kept in `<model>.pieces` beside the model, with the messages of th
 not compiled again.
 
 It needs Clang. With another compiler, or if a part can't be compiled, `velosim_build` says so and runs the original
-command. 
+command.
 
 Two things differ from the original command. The constructor of a very large model isn't optimized, because it runs once.
 And two internal LLVM settings limit work that takes long on large generated functions. Each one is tried out once per

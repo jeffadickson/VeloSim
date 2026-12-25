@@ -90,7 +90,12 @@ int main(int argc, char** argv) {
         check(balance(f, 9).size() == 5 && balance({}, 3).size() == 1, "no empty groups");
         const auto o = in_order(f, 2);
         check(o.size() == 2 && o[0] == std::vector<size_t>{0, 1} && o[1] == std::vector<size_t>{2, 3, 4}, "neighbors stay together");
-        check(in_order(f, 9).size() == 5 && in_order({}, 3).empty(), "no empty groups in order");
+        size_t placed = 0;
+        for (const auto& group : in_order(f, 9)) {
+            check(!group.empty(), "no empty groups in order");
+            placed += group.size();
+        }
+        check(placed == 5 && in_order({}, 3).empty(), "every function lands in a group in order");
     }
     {
         PieceOptions options;
