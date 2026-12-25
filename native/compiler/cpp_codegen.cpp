@@ -30180,6 +30180,7 @@ protected:
         if (any_oop_) start_body += "    _Owner _own(this);\n";
         start_body += "    _coro_sample_init();\n";
         if (coro_has_nba_) start_body += "    snap0();\n";
+        const bool marks = skips_settle_ && std::ranges::any_of(coro_touches_, [](uint8_t t) { return t == kStarted; });
         std::unordered_map<const Node*, uint64_t> started; // Processes of each module instance
         std::vector<uint64_t> places;
         for (const auto& launch : coro_launch_items_) {
@@ -30195,6 +30196,7 @@ protected:
             while (end < coro_init_launches_.size() && plain_starts_.contains(coro_init_launches_[end])) ++end;
             // The start of each process is a lot of code for the C++ compiler, so many of them share it.
             if (end - i >= 4) {
+                const size_t first = i;
                 start_body += "    {\n      using _Self = std::remove_reference_t<decltype(*this)>;\n"
                               "      struct Start { void (_Self::*run)(std::shared_ptr<vsim_rt::VProc>); uint8_t touches; uint32_t place; };\n"
                               "      static constexpr Start _starts[] = {\n";
@@ -30204,9 +30206,11 @@ protected:
                               "        auto _rp = vsim_rt::VProc::spawn(nullptr, &_coro_sched);\n"
                               "        if (_start.place) _rp->rng.seed(vsim_rt::process_seed(_start.place));\n"
                               "        _rp->touches = _start.touches;\n"
-                              "        _coro_roots.push_back(_rp);\n"
+                              "        _coro_roots.push_back(_rp);\n" +
+                              (marks ? "        _starting = " + std::to_string(first) + " + static_cast<uint32_t>(&_start - _starts);\n" : std::string()) +
                               "        try {\n          vsim_rt::VProcActiveGuard _ag(_rp);\n          (this->*_start.run)(std::move(_rp));\n"
-                              "        } catch (const vsim_rt::VModelExit&) {}\n"
+                              "        } catch (const vsim_rt::VModelExit&) {}\n" +
+                              (marks ? "        if (_start.touches == vsim_rt::TOUCH_STARTED) _wake_started();\n" : "") +
                               "        _coro_check_triggers();\n      }\n    }\n";
                 continue;
             }
@@ -30220,8 +30224,11 @@ protected:
             if (place) start_body += "      _rp->rng.seed(vsim_rt::process_seed(" + std::to_string(place) + "));\n";
             if (skips_settle_) start_body += "      _rp->touches = " + std::to_string(static_cast<int>(coro_touches_[i])) + ";\n";
             start_body += "      _coro_roots.push_back(_rp);\n";
+            const bool marked = marks && coro_touches_[i] == kStarted;
+            if (marked) start_body += "      _starting = " + std::to_string(i) + ";\n";
             if (end > i) start_body += "      try { vsim_rt::VProcActiveGuard _ag(_rp); " + hn + "(std::move(_rp)); } catch (const vsim_rt::VModelExit&) {}\n";
             else start_body += "      { vsim_rt::VProcActiveGuard _ag(_rp); (void)" + hn + "(std::move(_rp)); }\n";
+            if (marked) start_body += "      _wake_started();\n";
             start_body += "      _coro_check_triggers();\n";
             start_body += "    }\n";
         }
@@ -30264,7 +30271,9 @@ protected:
     std::string settle_note_;  // Why not
     mutable std::unordered_multimap<std::string, const Fn*> fns_by_name_; // For reached_code
     mutable size_t fns_listed_ = 0;
-    std::vector<uint8_t> coro_touches_;  // VTouch of each launched process
+    static constexpr uint8_t kStarted = 4;     // TOUCH_STARTED
+    std::vector<uint8_t> coro_touches_;        // VTouch of each launched process
+    std::vector<std::set<int>> coro_stores_;   // What the processes with TOUCH_STARTED store at once
     std::unordered_set<int> quiet_seqs_; // Edge-triggered items without such writes
 
     // What can change the inputs of settled logic, one bit each. Every combinational item
@@ -30568,6 +30577,7 @@ protected:
     void plan_settle() {
         skips_settle_ = false;
         coro_touches_.clear();
+        coro_stores_.clear();
         quiet_seqs_.clear();
         seq_causes_.clear();
         item_causes_.clear();
@@ -30659,12 +30669,20 @@ protected:
         for (const auto& [it, text] : coro_launch_items_) {
             const std::string code = reached_code(text);
             uint8_t touch = 2;
+            coro_stores_.emplace_back();
             if (!reaches_objects(code)) {
                 const auto out = direct(*it, code);
                 const bool clock = it->k == IK::Periodic && drives_clocks(out);
                 touch = live || uses(code, "_force_set") ? 2 : out.empty() ? 0 : clock ? 1 : 2;
                 for (int w : it->rw.writes) causes[w] |= touch == 1 && out.count(w) ? kClocksMoved : kProcessRan;
                 for (int w : out) direct_causes[w] |= touch == 1 ? kClocksMoved : kProcessRan;
+                // Often there are thousands of such processes. If each of them ran all logic that some process can change,
+                // that would take longer than a short simulation.
+                const size_t launch = coro_touches_.size();
+                if (touch == 2 && !live && !uses(code, "_force_set") && plain_starts_.contains(coro_init_launches_[launch])) {
+                    touch = kStarted;
+                    coro_stores_.back() = out;
+                }
             } else process_causes_ = ~uint64_t{0};
             coro_touches_.push_back(touch);
         }
@@ -31665,6 +31683,27 @@ protected:
             o += "  void _use_checks(const bool _on) {\n" + std::string(outdated_wires() ? "    if (_on && !_checks) _run.fill(~0ULL);\n" : "") + "    _checks = _on;\n  }\n";
             o += "  void _choose_version() {\n    if (const bool _on = _timer.step(!_due && !_woken, _ctx ? _ctx->time() : 0); _on != _checks) _use_checks(_on);\n  }\n";
         }
+        const bool started = use_coro_ && std::ranges::any_of(coro_touches_, [](uint8_t t) { return t == kStarted; });
+        if (started) {
+            std::string wakes, ends;
+            size_t end = 0;
+            for (const auto& stores : coro_stores_) {
+                std::map<int, uint64_t> words;
+                for (int w : stores)
+                    if (const auto r = readers_.find(w); r != readers_.end())
+                        for (int c : r->second) words[cell_bit_[static_cast<size_t>(c)].first] |= uint64_t{1} << cell_bit_[static_cast<size_t>(c)].second;
+                for (const auto& [word, bits] : words) wakes += "      {" + std::to_string(word) + ", " + lit(bits) + "},\n";
+                ends += (ends.empty() ? "" : ", ") + std::to_string(end += words.size());
+            }
+            o += "  uint32_t _starting = 0; // The process that _coro_start() runs\n"
+                 "  // Marks the logic that reads what this process stores.\n"
+                 "  void _wake_started() {\n" + std::string(two_versions_ ? "    if (!_checks) {\n      _changed |= " + lit(process_causes_) + ";\n      return;\n    }\n" : "") +
+                 "    struct Wake { uint32_t word; uint64_t bits; };\n"
+                 "    static constexpr Wake _wakes[] = {\n" + wakes + "      {0, 0}\n    };\n"
+                 "    static constexpr uint32_t _ends[] = {" + ends + "};\n"
+                 "    for (uint32_t _w = _starting ? _ends[_starting - 1] : 0; _w < _ends[_starting]; ++_w) _run[_wakes[_w].word] |= _wakes[_w].bits;\n"
+                 "    _woken = true;\n  }\n";
+        }
         o += "  void _settle_after(const uint64_t _moved) {\n" +
              (cov_active_ ? "    _vcov_ran |= _woken || (_moved & ~" + lit(kClocksMoved | kTimePassed) + ") != 0;\n" : std::string()) + "    _changed = 0;\n    _woken = false;\n"
              "    _seen_touches = vsim_rt::g_touches.count;\n";
@@ -31701,7 +31740,7 @@ protected:
         }
         if (two_versions_) o += "    _choose_version();\n";
         if (cov_active_) o += "    _vcov_cause = 0;\n    _vcov_on = 1;\n    if (!_vcov_hold && !_vcov_quiet) {\n      _vcov_toggles(_vcov_ran);\n      _vcov_ran = false;\n      _vcov_done = true;\n    }\n";
-        o += "  }\n  void _settle() {\n" + cov_probe_code() + "    uint64_t _moved = _changed;\n";
+        o += "  }\n  void _settle() {\n" + cov_probe_code() + (started ? "    if (vsim_rt::g_touches.running == vsim_rt::TOUCH_STARTED) _wake_started();\n" : "") + "    uint64_t _moved = _changed;\n";
         // A write through VPI can change any visible signal, also in the middle of an evaluation.
         if (vpi()) o += "    if (vsim_rt::g_host_writes != _seen_writes) {\n      _seen_writes = vsim_rt::g_host_writes;\n      _moved = ~0ULL;\n    }\n";
         if (use_coro_)
