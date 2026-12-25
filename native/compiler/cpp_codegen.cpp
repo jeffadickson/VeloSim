@@ -58,6 +58,7 @@ struct Sig {
     bool blk_initial = false; // assigned without scheduling by such a block
     bool blk_process = false; // assigned without scheduling anywhere else
     bool mixed = false;       // both kinds can meet in one step; commits merge by mask
+    bool partly_driven = false; // logic drives some bits of a register; its copy for the next commit follows by mask
     bool local = false;
     bool top_port = false;
     Node* string_record = nullptr; // Nominal unpacked input, copied by value.
@@ -15626,7 +15627,7 @@ protected:
             if (timed_masks_ && shadow) {
                 const std::string pending = pfx + "_pending" + std::to_string(s->id);
                 body += " " + pending + " |= " + (lv.slice ? written_mask : "~0ULL") + ";";
-            } else if (s->mixed && shadow) {
+            } else if ((s->mixed || s->partly_driven) && shadow) {
                 const std::string pending = pfx + "_pending" + std::to_string(s->id);
                 if (s->w <= 64 || s->vkind != 0) body += " " + pending + (lv.slice ? " |= " + written_mask : " = ~0ULL") + ";";
                 else if (!lv.slice) body += " " + pending + " = ~" + stype(s->w) + "{};";
@@ -30910,6 +30911,8 @@ protected:
             for (const auto& [edge, rising] : it.edge_use) need_named(parts_[0].edge_code[static_cast<size_t>(edge)]);
             for (int change : it.chg_use) need_named(parts_[0].chg_code[static_cast<size_t>(change)]);
         }
+        for (size_t i = 0; i < items_.size(); ++i)
+            if (!live[i]) unread_.insert(items_[i]->rw.writes.begin(), items_[i]->rw.writes.end());
         size_t kept = 0;
         for (size_t i = 0; i < items_.size(); ++i)
             if (live[i]) {
@@ -30921,6 +30924,7 @@ protected:
         items_.resize(kept);
     }
     size_t dropped_ = 0; // Items whose results nothing reads
+    std::set<int> unread_; // What they would write
 
     void share_copies() {
         // Outside code can write a copy itself, and coverage counts its toggles.
@@ -31864,6 +31868,12 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         for (auto& part : parts_)
             for (Sig* s : part.nba_sigs)
                 s->mixed = s->blk_process || (s->blk_initial && s->nba_initial);
+        // Logic can run between a clocked process and its commit. It must not take back what the process scheduled.
+        for (auto& part : parts_) {
+            std::unordered_set<int> driven;
+            for (int i : part.comb) driven.insert(items_[static_cast<size_t>(i)]->rw.writes.begin(), items_[static_cast<size_t>(i)]->rw.writes.end());
+            for (Sig* s : part.nba_sigs) s->partly_driven = !s->mixed && s->vkind == 0 && !s->shadow.empty() && driven.count(s->id);
+        }
         for (const auto& def : ordered_used_vif_defs()) {
             const auto instances = ifaces_by_def_.find(def);
             if (instances == ifaces_by_def_.end()) continue;
@@ -31873,7 +31883,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 if (names == scope_names_.end()) continue;
                 for (const auto& member : layout.sigs)
                     if (const auto found = names->second.find(member.name); found != names->second.end() && found->second.sig)
-                        found->second.sig->mixed = false;
+                        found->second.sig->mixed = found->second.sig->partly_driven = false;
             }
         }
     }
@@ -32650,7 +32660,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         }
         for (const auto& part : parts_)
             for (Sig* s : part.nba_sigs)
-                if (s->mixed) o += "  " + (s->vkind == 0 && s->w > 64 ? stype(s->w) : std::string("uint64_t")) + " _pending" + std::to_string(s->id) + "{};\n";
+                if (s->mixed || s->partly_driven) o += "  " + (s->vkind == 0 && s->w > 64 ? stype(s->w) : std::string("uint64_t")) + " _pending" + std::to_string(s->id) + "{};\n";
         for (size_t k = 0; k < parts_.size(); ++k) {
             for (size_t w = 0; packs_edges(k) && w < edge_words(k); ++w) o += "  uint64_t " + edge_word("prev_e" + std::to_string(k), w) + " = 0;\n";
             for (size_t i = 0; i < parts_[k].edge_code.size() && !packs_edges(k); ++i) {
@@ -32859,7 +32869,12 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     if (const auto at = scheduled.find(id); at != scheduled.end()) places.insert(at->second.begin(), at->second.end());
                 std::string text;
                 for (size_t i : places)
-                    if (const Sig* s = parts_[k].nba_sigs[i]; !s->shadow.empty()) text += "    " + s->shadow + " = " + s->cpp + ";\n";
+                    if (const Sig* s = parts_[k].nba_sigs[i]; s->partly_driven) {
+                        const std::string mask = "_pending" + std::to_string(s->id);
+                        text += "    " + s->shadow + " = static_cast<" + stype(s->w) + ">((" + s->shadow + " & " + mask + ") | (" + s->cpp + " & ~" + mask + "));\n";
+                    } else if (!s->shadow.empty()) {
+                        text += "    " + s->shadow + " = " + s->cpp + ";\n";
+                    }
                 return text;
             };
             std::vector<std::string> bodies;
@@ -33103,7 +33118,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 for (Sig* s : P.nba_sigs)
                     o += "    _pending" + std::to_string(s->id) + " = 0;\n";
             for (Sig* s : P.nba_sigs)
-                if (s->mixed) o += "    _pending" + std::to_string(s->id) + " = {};\n";
+                if (s->mixed || s->partly_driven) o += "    _pending" + std::to_string(s->id) + " = {};\n";
             const bool once = keeps_shadows();
             if (once) o += "    if (_shadowed) {\n";
             std::string changed;
@@ -33655,6 +33670,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         }
         o += final_code();
         if (opts_.savable) o += archive_code(o + signals, cls);
+        if (opts_.state_file && compat() && !registry()) o += state_code();
         o += "};\n";
         if (has_dpi_export_) {
             o += gen_dpi_export_wrappers(cls);
@@ -33705,6 +33721,57 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
     bool deferred_start() const { return opts_.vpi_objects || !opts_.systemc_name.empty(); }
     bool compat() const { return opts_.verilator_compat || vpi(); }
 
+    // Tells the runtime every name that a waveform can show, or with `state` those whose value is up to date.
+    void register_names(Registrations& names, bool state) {
+        for (const ScopeMeta& sm : scope_meta_)
+            names.next() += "    rt.add_scope(\"" + cstr(sm.name) + "\", \"" + cstr(sm.def) + "\", " + std::to_string(sm.parent) + (sm.pkg ? ", true, " : ", false, ") + std::to_string(sm.timeunit) + ", " + std::to_string(sm.timeprec) + ");\n";
+        for (auto& s : sigs_) {
+            if ((s->local && !s->alias_of) || s->sv_name.empty() || s->mixed_record || s->vkind == 3 || s->vkind == 5 || s->vkind == 6 || s->vkind == 7) continue;
+            Sig* target = s.get();
+            while (target->alias_of) target = target->alias_of;
+            if (state && !holds_state(*target)) continue;
+            std::string ptr_arg = (target->vkind == 2) ? "nullptr" : ("static_cast<void*>(&" + target->cpp + ")");
+            names.next() += "    rt.add_sig(" + std::to_string(s->scope_idx) + ", \"" + cstr(s->sv_name) + "\", " + ptr_arg + ", " +
+                 std::to_string(s->w) + ", " + std::to_string(s->dir) + ", " + (s->sgn ? "true" : "false") + ", " + std::to_string(s->left_range) + ", " +
+                 std::to_string(s->right_range) + ", " + (s->has_range ? "true" : "false") + ", nullptr, " + (s->top_port ? "false" : "true") + ");\n";
+            if (s->trace_off) names.group += "    rt.sigs.back().traceable = false;\n";
+            if (s->vkind) names.group += "    rt.sigs.back().kind = " + std::to_string(s->vkind) + ";\n";
+            if (s->vkind == 2) names.group += "    rt.sigs.back().str_ptr = &" + target->cpp + ";\n";
+            if (s->packed_ranges.size() > 1) {
+                names.group += "    rt.sigs.back().packed_ranges = {";
+                for (size_t ri = 0; ri < s->packed_ranges.size(); ++ri) {
+                    if (ri) names.group += ", ";
+                    names.group += "{" + std::to_string(s->packed_ranges[ri].first) + ", " + std::to_string(s->packed_ranges[ri].second) + "}";
+                }
+                names.group += "};\n";
+            }
+        }
+        for (auto& a : arrs_) {
+            if (a->sv_name.empty() || a->akind != 0 || a->elem_cls || a->elem_is_str || a->elem_is_event || a->cpp.rfind("f_", 0) == 0) continue;
+            if (state && unread_.contains(a->id)) continue;
+            names.next() += "    rt.add_arr(" + std::to_string(a->scope_idx) + ", \"" + cstr(a->sv_name) + "\", static_cast<void*>(" + a->cpp + ".data()), " +
+                 std::to_string(a->ew) + ", sizeof(" + stype(a->ew) + "), " + std::to_string(a->lo) + ", " + std::to_string(a->depth) + ", " +
+                 (a->esgn ? "true" : "false") + ");\n" +
+                 "    rt.arrs.back().left = " + std::to_string(a->left) + "; rt.arrs.back().right = " + std::to_string(a->right) + ";\n";
+            names.group += array_shape(*a);
+        }
+        for (const ParamMeta& pm : param_meta_) {
+            names.next() += "    rt.add_param(" + std::to_string(pm.scope) + ", \"" + cstr(pm.name) + "\", " + lit(pm.val) + ", " + std::to_string(pm.w) + ", " + (pm.sgn ? "true" : "false") + ");\n";
+            if (pm.real) names.group += "    rt.sigs.back().kind = 1;\n";
+        }
+    }
+
+    // Whether the model stores the signal and always brings it up to date.
+    bool holds_state(const Sig& s) const { return has_storage(&s) && !local_wires_.contains(s.id) && !unread_.contains(s.id); }
+
+    // Writes the value of everything the model stores as a waveform with one time step.
+    std::string state_code() {
+        Registrations names;
+        register_names(names, true);
+        return "  void save_state(const char* path) {\n    vsim_rt::Runtime rt;\n    rt.ctx = _ctx;\n" + names.calls() +
+               "    VerilatedVcdC file;\n    file.max_array = 1 << 16;\n    file.attach(&rt);\n    file.open(path);\n    file.dump(_ctx->time());\n  }\n" + names.functions;
+    }
+
     std::string compat_members(const std::string& cls) {
         std::string o;
         o += cov_members();
@@ -33742,40 +33809,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         o += "  void _register_vpi(const char* nm) {\n    auto& rt = vsim_rt::Runtime::instance();\n";
         o += "    rt.attach(_ctx, [this] { eval(); }, this, \"" + cstr(opts_.vpi_product) + "\");\n    rt.model_name = nm ? nm : \"\";\n";
         Registrations names;
-        for (const ScopeMeta& sm : scope_meta_)
-            names.next() += "    rt.add_scope(\"" + cstr(sm.name) + "\", \"" + cstr(sm.def) + "\", " + std::to_string(sm.parent) + (sm.pkg ? ", true, " : ", false, ") + std::to_string(sm.timeunit) + ", " + std::to_string(sm.timeprec) + ");\n";
-        for (auto& s : sigs_) {
-            if ((s->local && !s->alias_of) || s->sv_name.empty() || s->mixed_record || s->vkind == 3 || s->vkind == 5 || s->vkind == 6 || s->vkind == 7) continue;
-            Sig* target = s.get();
-            while (target->alias_of) target = target->alias_of;
-            std::string ptr_arg = (target->vkind == 2) ? "nullptr" : ("static_cast<void*>(&" + target->cpp + ")");
-            names.next() += "    rt.add_sig(" + std::to_string(s->scope_idx) + ", \"" + cstr(s->sv_name) + "\", " + ptr_arg + ", " +
-                 std::to_string(s->w) + ", " + std::to_string(s->dir) + ", " + (s->sgn ? "true" : "false") + ", " + std::to_string(s->left_range) + ", " +
-                 std::to_string(s->right_range) + ", " + (s->has_range ? "true" : "false") + ", nullptr, " + (s->top_port ? "false" : "true") + ");\n";
-            if (s->trace_off) names.group += "    rt.sigs.back().traceable = false;\n";
-            if (s->vkind) names.group += "    rt.sigs.back().kind = " + std::to_string(s->vkind) + ";\n";
-            if (s->vkind == 2) names.group += "    rt.sigs.back().str_ptr = &" + target->cpp + ";\n";
-            if (s->packed_ranges.size() > 1) {
-                names.group += "    rt.sigs.back().packed_ranges = {";
-                for (size_t ri = 0; ri < s->packed_ranges.size(); ++ri) {
-                    if (ri) names.group += ", ";
-                    names.group += "{" + std::to_string(s->packed_ranges[ri].first) + ", " + std::to_string(s->packed_ranges[ri].second) + "}";
-                }
-                names.group += "};\n";
-            }
-        }
-        for (auto& a : arrs_) {
-            if (a->sv_name.empty() || a->akind != 0 || a->elem_cls || a->elem_is_str || a->elem_is_event || a->cpp.rfind("f_", 0) == 0) continue;
-            names.next() += "    rt.add_arr(" + std::to_string(a->scope_idx) + ", \"" + cstr(a->sv_name) + "\", static_cast<void*>(" + a->cpp + ".data()), " +
-                 std::to_string(a->ew) + ", sizeof(" + stype(a->ew) + "), " + std::to_string(a->lo) + ", " + std::to_string(a->depth) + ", " +
-                 (a->esgn ? "true" : "false") + ");\n" +
-                 "    rt.arrs.back().left = " + std::to_string(a->left) + "; rt.arrs.back().right = " + std::to_string(a->right) + ";\n";
-            names.group += array_shape(*a);
-        }
-        for (const ParamMeta& pm : param_meta_) {
-            names.next() += "    rt.add_param(" + std::to_string(pm.scope) + ", \"" + cstr(pm.name) + "\", " + lit(pm.val) + ", " + std::to_string(pm.w) + ", " + (pm.sgn ? "true" : "false") + ");\n";
-            if (pm.real) names.group += "    rt.sigs.back().kind = 1;\n";
-        }
+        register_names(names, false);
         if (!deferred_start()) names.group += cov_traced_counters();
         o += names.calls() + "  }\n" + names.functions;
         return o;

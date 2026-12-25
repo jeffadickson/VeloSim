@@ -83,6 +83,19 @@ The processors run `designs/open/firmware.c`, built with clang-19 as `--target=r
 `-O3 -march=rv32im_zicsr`. The only change is that it reads the number of passes from address `0x3fff0`, where
 `picorv32_tb.v` puts the value of `+iterations`.
 
+## Looking for wrong results
+
+`compare_state.py` runs the same designs on both simulators and compares results instead of speed: all text, all files
+written, the number of clock cycles, and at 10% and at the end of the run the value of every register, memory element (of
+memories with up to 2,048) and stored wire. VeloSim's model is the optimized one that is timed. It has one more function,
+which writes those values to a file (`velosim_csharp_uhdm --save-state`).
+
+    python3 -B tools/SpeedBench/compare_state.py --root ~/velosim-speed --verilator /path/to/verilator --no-fetch
+
+The results go to `ROOT/state-results/latest.md` and `latest.json`. The exit status is 1 if a design differs. Wires that the
+optimizer removed are not compared, nor are registers that nothing reads. The two simulators may legally differ in the
+order of simultaneous events, so a difference needs a look before it counts as a bug.
+
 ## Results
 
 Every night also records VeloSim's hot spots: the share of time per function of the model, and its busiest lines. They
