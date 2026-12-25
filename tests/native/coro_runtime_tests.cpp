@@ -526,7 +526,7 @@ void test_timed_queue_order() {
         if (action < (growing ? 6u : 3u)) {
             const uint64_t deadline = now + 1 + rng() % 12;
             auto p = VProc::spawn(nullptr);
-            queue.add(deadline, VCoroHandle{std::noop_coroutine(), p});
+            queue.add(deadline, VTimed{VCoroHandle{std::noop_coroutine(), p}});
             auto at = std::upper_bound(expected.begin(), expected.end(), deadline,
                                        [](uint64_t d, const auto& e) { return d < e.first; });
             expected.insert(at, {deadline, std::move(p)});
@@ -592,6 +592,80 @@ void test_call_after_keeps_turn() {
     assert(h.sched.next_time(0) == h.now);
     h.sched.clear();
     assert(h.sched.next_time(0) == ~0ULL && p.use_count() == 1);
+}
+
+struct ManyClocks {
+    RuntimeHarness h;
+    std::mt19937 rng{11};
+    std::vector<int> log;
+    std::vector<std::pair<uint64_t, int>> expected;  // by time, then in the order they were added
+
+    void expect(uint64_t deadline, int id) {
+        expected.insert(std::upper_bound(expected.begin(), expected.end(), deadline, [](uint64_t d, const auto& e) { return d < e.first; }),
+                        {deadline, id});
+    }
+    uint64_t pause(int id) { return id % 4 ? 5 * (1 + id % 3) : 1 + rng() % 12; }
+};
+struct ManyClocksOne {
+    ManyClocks& all;
+    int id;
+    void wait() {
+        const uint64_t ticks = all.pause(id);
+        all.expect(all.h.now + ticks, id);
+        all.h.sched.call_after(all.h.now, ticks, [](void* self) {
+            auto& c = *static_cast<ManyClocksOne*>(self);
+            c.all.log.push_back(c.id);
+            c.wait();
+        }, this, TOUCH_CLOCK);
+    }
+};
+
+void test_many_clocks_and_processes() {
+    // Clocks and processes of equal and random periods, against a plain sorted list.
+    for (int clocks : {1, 2, 3, 20}) {
+        for (int processes : {0, 1, 5}) {
+            ManyClocks m;
+            auto process = [&m](std::shared_ptr<VProc> p, int id) -> VCoro {
+                for (;;) {
+                    const uint64_t ticks = m.pause(id);
+                    m.expect(m.h.now + ticks, id);
+                    co_await m.h.sched.delay(m.h.now, ticks, p);
+                    if (p->state == VProc::KILLED) co_return;
+                    m.log.push_back(id);
+                }
+            };
+            std::vector<ManyClocksOne> clock;
+            for (int i = 0; i < clocks; ++i) clock.push_back({m, i + 1});
+            for (auto& c : clock) c.wait();
+            for (int i = 0; i < processes; ++i) (void)process(VProc::spawn(nullptr, &m.h.sched), 100 + i);
+            m.h.sched.busy = false;
+            size_t alone = 0;
+            for (int step = 0; step < 2000; ++step) {
+                const uint64_t next = m.expected.front().first;
+                assert(m.h.sched.next_time(m.h.now) == next && !m.h.sched.has_timed_at(next - 1));
+                m.h.now = next;
+                std::vector<int> due;
+                while (m.expected.front().first == next) {
+                    due.push_back(m.expected.front().second);
+                    m.expected.erase(m.expected.begin());
+                    if (m.expected.empty()) break;
+                }
+                const bool only_clocks = std::all_of(due.begin(), due.end(), [](int id) { return id < 100; });
+                assert(m.h.sched.clock_alone(next) == only_clocks);
+                m.log.clear();
+                if (only_clocks) {
+                    m.h.sched.run_clocks(next);
+                    ++alone;
+                } else {
+                    assert(m.h.sched.resume_timed(next));
+                }
+                assert(m.log == due && !m.h.sched.has_timed_at(next));
+            }
+            assert((processes == 0) == (alone == 2000) && (alone > 0 || clocks < 4));
+            m.h.sched.clear();
+            assert(m.h.sched.next_time(0) == ~0ULL);
+        }
+    }
 }
 
 void test_waits_by_plain_pointer() {
@@ -794,6 +868,7 @@ int main() {
     test_wait_storage_is_reused();
     test_timed_queue_order();
     test_call_after_keeps_turn();
+    test_many_clocks_and_processes();
     test_waits_by_plain_pointer();
     test_slot_references();
     test_killed_waiters_do_not_fire();

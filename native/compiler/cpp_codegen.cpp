@@ -28941,7 +28941,7 @@ protected:
         // the step and the rest are released with the model.
         const std::string wake = drains_finish() ? "!_finishing && " : "";
         const std::string woken = "_coro_busy() && " + wake;
-        // The step of a lone clock has run eval_p0() already and continues here with what that returned.
+        // A step of nothing but clocks has run eval_p0() already and continues here with what that returned.
         o += commits_early() ? "  void _coro_settle(int _ran = -1) {\n" : "  void _coro_settle() {\n";
         if (any_oop_) o += "    _Owner _own(this);\n";
         o += "    for (unsigned _it = 0; _it < 1000000u && !_finished; ++_it) {\n";
@@ -33130,10 +33130,10 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 else if (skips_settle_) o += "_changed |= " + lit(kTimePassed) + ";\n      if (pin_changed0()) _changed |= " +
                                         lit(kInputsMoved) + ";\n      ";
                 o += "const uint64_t _now = _coro_now();\n      ";
-                // Most steps only move a clock that no process waits for. They take the same steps as below, without
+                // Most steps only move clocks that no process waits for. They take the same steps as below, without
                 // looking for processes that can't be there.
                 const bool clocks = still && !clock_timers_.empty();
-                if (clocks) o += "if (!_moved && _coro_sched.clock_alone(_now)) {\n        snap0();\n        _coro_sched.run_clock(_now);\n" +
+                if (clocks) o += "if (!_moved && _coro_sched.clock_alone(_now)) {\n        snap0();\n        _coro_sched.run_clocks(_now);\n" +
                                 std::string(clocks_store_ || !inertial_.empty() ? "        _coro_check_triggers();\n        if (_coro_sched.busy) _coro_settle();\n" :
                                             "        if (_coro_nba_pending) _coro_settle(0);\n") + "        else if (!_finished) {\n"
                                 "          const int _left = eval_p0();\n          if (_left != 1 && (_left || _coro_nba_pending || _coro_sched.busy" +

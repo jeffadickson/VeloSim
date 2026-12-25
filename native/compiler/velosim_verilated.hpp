@@ -4124,94 +4124,125 @@ struct VCoro {
     }
 };
 
-// What happens at a point in time: a process wakes, or a function runs that needs no process, such
-// as a clock that inverts itself. `touches` says for a function what it does for a process.
-struct VTimed {
+// Functions to run at a point in time without a process, such as a clock that inverts itself.
+// A design has a few clocks at most and each one calls itself again, so every function has a place
+// in a small array apart from the waiting processes and takes it again the next time.
+struct VTimedCalls {
     using Call = void (*)(void*);
-    VCoroHandle process;
-    Call call = nullptr;
-    void* self = nullptr;
-    uint8_t touches = TOUCH_ANY;
 
-    VTimed() = default;
-    VTimed(VCoroHandle&& h) noexcept : process(std::move(h)) {}
-    VTimed(Call fn, void* object, uint8_t touch) noexcept : call(fn), self(object), touches(touch) {}
-    VTimed(VTimed&& o) noexcept
-        : process(std::move(o.process)), call(std::exchange(o.call, nullptr)), self(o.self), touches(o.touches) {}
-    VTimed& operator=(VTimed&& o) noexcept {
-        process = std::move(o.process);
-        call = std::exchange(o.call, nullptr);
-        self = o.self;
-        touches = o.touches;
-        return *this;
-    }
+    // Deadline of the first function, or the largest time if there is none.
+    uint64_t next_at() const noexcept { return at; }
+    bool empty() const noexcept { return at == NEVER; }
+    bool due(uint64_t now) const noexcept { return at <= now && at != NEVER; }
+    // Whether the first function precedes an entry of the queue below. `turn` orders what is due at the same time.
+    bool before(uint64_t deadline, uint64_t turn) const noexcept { return at < deadline || (at == deadline && places[next].turn < turn); }
 
-    bool empty() const noexcept { return !call && !process.slot; }
-    bool dead() const { return !call && process.dead(); }
-    bool run() {
-        if (!call) return process.resume();
-        run_call(call, self, touches);
-        return true;
+    // `touches` says what the function does for a process. `turn` must be the latest one.
+    void add(uint64_t deadline, uint64_t turn, Call call, void* self, uint8_t touches) {
+        if (free == NONE) free = find_free();
+        places[free] = {deadline, turn, call, self, touches};
+        if (deadline < at) {
+            at = deadline;
+            next = free;
+        }
+        free = NONE;
+        ++pending;
     }
-    static void run_call(Call call, void* self, uint8_t touches) {
-        const uint8_t outer = g_touches.running;
-        g_touches.add(outer);
-        g_touches.running = touches;
+    void run_first() {
+        Place& first = places[next];
+        const Call call = first.call;
+        void* const self = first.self;
+        const uint8_t touches = first.touches, outer = g_touches.running;
+        first.at = at = NEVER;
+        free = next;
+        if (--pending) find_first();
+        const bool counts = (outer | touches) != TOUCH_NONE;
+        if (counts) {
+            g_touches.add(outer);
+            g_touches.running = touches;
+        }
         call(self);
-        g_touches.add(touches);
-        g_touches.running = outer;
+        if (counts) {
+            g_touches.add(touches);
+            g_touches.running = outer;
+        }
+    }
+
+private:
+    static constexpr uint64_t NEVER = ~0ULL;
+    static constexpr size_t NONE = ~size_t{0};
+    struct Place {
+        uint64_t at = NEVER;
+        uint64_t turn = 0;
+        Call call = nullptr;
+        void* self = nullptr;
+        uint8_t touches = TOUCH_ANY;
+    };
+    std::vector<Place> places;
+    uint64_t at = NEVER;
+    size_t next = 0;
+    size_t free = NONE;  // the place of the function that ran last
+    size_t pending = 0;
+
+    [[gnu::noinline]] void find_first() {
+        uint64_t turn = 0;
+        size_t i = 0;
+        for (const Place& p : places) {
+            if (p.at < at || (p.at == at && p.turn < turn)) {
+                at = p.at;
+                turn = p.turn;
+                next = i;
+            }
+            ++i;
+        }
+    }
+    [[gnu::noinline]] size_t find_free() {
+        size_t i = 0;
+        while (i < places.size() && places[i].at != NEVER) ++i;
+        if (i == places.size()) places.emplace_back();
+        return i;
     }
 };
 
+// A process that wakes at a point in time.
+struct VTimed {
+    VCoroHandle process;
+    uint64_t turn = 0;
+
+    bool empty() const noexcept { return !process.slot; }
+    bool dead() const { return process.dead(); }
+};
+
 // Entries by deadline and then in the order they were added. The first one stays
-// outside the map, so a design whose only delay is its clock never touches the map.
+// outside the map, so a design with one waiting process never touches the map.
 struct VTimedQueue {
     bool empty() const noexcept { return first.empty() && rest.empty(); }
     size_t size() const noexcept { return rest.size() + (first.empty() ? 0 : 1); }
-    // Deadline of the first entry. The queue must not be empty.
-    uint64_t next_at() const noexcept { return first.empty() ? rest.begin()->first : first_at; }
+    // Deadline of the first entry, be it one of a killed process, or the largest time if there is none.
+    uint64_t next_at() const noexcept { return at; }
+    uint64_t next_turn() const noexcept { return first.empty() ? rest.begin()->second.turn : first.turn; }
+    bool due(uint64_t now) const noexcept { return at <= now && !empty(); }
 
     void add(uint64_t deadline, VTimed&& h) {
         if (size() >= sweep_at) sweep();
-        if (!empty() && deadline >= next_at()) {
+        if (deadline >= at && !empty()) {
             insert(rest.upper_bound(deadline), deadline, std::move(h));
             return;
         }
         // The old first one still precedes everything in the map with the same deadline.
-        if (!first.empty()) insert(rest.begin(), first_at, std::move(first));
-        first_at = deadline;
+        if (!first.empty()) insert(rest.begin(), at, std::move(first));
+        at = deadline;
         first = std::move(h);
     }
 
-    // The usual clock: a function that is due and calls itself again. It needs no entry moved around.
-    bool take_call(uint64_t now, VTimed::Call& call, void*& self, uint8_t& touches) {
-        if (!first.call || first_at > now) return false;
-        call = std::exchange(first.call, nullptr);
-        self = first.self;
-        touches = first.touches;
-        return true;
-    }
-    // Whether a function is due at `now` and nothing else is.
-    bool lone_call(uint64_t now) const noexcept {
-        return first.call && first_at <= now && (rest.empty() || rest.begin()->first > now);
-    }
-    bool first_call() const noexcept { return first.call; }
-    void add_call(uint64_t deadline, VTimed::Call call, void* self, uint8_t touches) {
-        if (!first.empty() || (!rest.empty() && deadline >= rest.begin()->first)) {
-            add(deadline, VTimed{call, self, touches});
-            return;
-        }
-        first_at = deadline;
-        first.call = call;
-        first.self = self;
-        first.touches = touches;
-    }
-
     VTimed pop() {
-        if (!first.empty()) return std::move(first);
-        auto node = rest.extract(rest.begin());
-        VTimed h = std::move(node.mapped());
-        spare = std::move(node);
+        VTimed h = std::move(first);
+        if (h.empty()) {
+            auto node = rest.extract(rest.begin());
+            h = std::move(node.mapped());
+            spare = std::move(node);
+        }
+        at = rest.empty() ? ~0ULL : rest.begin()->first;
         return h;
     }
 
@@ -4221,7 +4252,7 @@ struct VTimedQueue {
 
     // Deadline of the first live entry, or the largest time if there is none.
     uint64_t next_live() const {
-        if (!first.dead()) return first_at;
+        if (!first.dead()) return at;
         for (const auto& [deadline, h] : rest) {
             if (!h.dead()) return deadline;
         }
@@ -4235,8 +4266,8 @@ private:
 
     using Map = std::multimap<uint64_t, VTimed>;
     VTimed first;
-    uint64_t first_at = 0;
     Map rest;
+    uint64_t at = ~0ULL;
     Map::node_type spare;  // the last node taken out, for the next insertion
     size_t sweep_at = 64;
 
@@ -4259,6 +4290,7 @@ private:
             dead.push_back(std::move(it->second));
             it = rest.erase(it);
         }
+        if (first.empty()) at = rest.empty() ? ~0ULL : rest.begin()->first;
         sweep_at = std::max<size_t>(64, size() * 2);
         // Releasing a waiter can run destructors that reach this queue, so `dead` goes last.
     }
@@ -4266,6 +4298,8 @@ private:
 
 struct VDelaySched {
     VTimedQueue timed;
+    VTimedCalls calls;
+    uint64_t turns = 0;  // of `timed` and `calls` together
     VResumeBatch batches;
     std::multimap<uint64_t, std::function<void()>> timed_events;
     std::vector<VCoroHandle> deferred;
@@ -4310,7 +4344,7 @@ struct VDelaySched {
             if (is_zero) {
                 sched.busy = true;
                 sched.zero_delay.emplace_back(h, wait_owner(std::move(proc)));
-            } else sched.timed.add(deadline, VCoroHandle{h, wait_owner(std::move(proc))});
+            } else sched.timed.add(deadline, VTimed{VCoroHandle{h, wait_owner(std::move(proc))}, sched.turns++});
             return true;
         }
         void await_resume() const noexcept {}
@@ -4329,8 +4363,8 @@ struct VDelaySched {
 
     // Calls fn(self) after `ticks` (more than 0), in turn with the processes that wake at that time.
     // To repeat, fn calls this again. The caller keeps `self` alive until then or until clear().
-    void call_after(uint64_t now, uint64_t ticks, VTimed::Call fn, void* self, uint8_t touches = TOUCH_ANY) {
-        if (!clearing) timed.add_call(now + ticks, fn, self, touches);
+    void call_after(uint64_t now, uint64_t ticks, VTimedCalls::Call fn, void* self, uint8_t touches = TOUCH_ANY) {
+        if (!clearing) calls.add(now + ticks, turns++, fn, self, touches);
     }
 
     void defer_handle(VCoroHandle&& h) {
@@ -4367,7 +4401,7 @@ struct VDelaySched {
 
     bool has_timed_at(uint64_t now) {
         timed.prune_killed();
-        if (!timed.empty() && timed.next_at() <= now) return true;
+        if (calls.due(now) || timed.due(now)) return true;
         return !timed_events.empty() && timed_events.begin()->first <= now;
     }
 
@@ -4380,30 +4414,27 @@ struct VDelaySched {
             timed_events.erase(it);
             if (fn) { g_touches.add(TOUCH_ANY); fn(); any = true; }
         }
-        VTimed::Call call;
-        void* self;
-        uint8_t touches;
-        while (!timed.empty() && timed.next_at() <= now) {
-            if (timed.take_call(now, call, self, touches)) {
-                VTimed::run_call(call, self, touches);
+        for (;;) {
+            const bool process = timed.due(now);
+            if (calls.due(now) && (!process || calls.before(timed.next_at(), timed.next_turn()))) {
+                calls.run_first();
                 any = true;
-                continue;
+            } else if (process) {
+                any |= timed.pop().process.resume();
+            } else {
+                return any;
             }
-            VTimed next = timed.pop();
-            any |= next.run();
         }
-        return any;
     }
 
-    // Whether a clock is all that moves now: its function is due, and nothing else is due, queued or polled for a change.
+    // Whether clocks are all that moves now: a function is due, and nothing else is due, queued or polled for a change.
     bool clock_alone(uint64_t now) const {
-        return !busy && timed.lone_call(now) && dyn_trigs.empty() && timed_events.empty();
+        return !busy && calls.next_at() <= now && timed.next_at() > now && dyn_trigs.empty() && timed_events.empty();
     }
-    void run_clock(uint64_t now) {
-        VTimed::Call call;
-        void* self;
-        uint8_t touches;
-        if (timed.take_call(now, call, self, touches)) VTimed::run_call(call, self, touches);
+    // After clock_alone().
+    [[gnu::always_inline]] inline void run_clocks(uint64_t now) {
+        calls.run_first();
+        while (calls.next_at() <= now) [[unlikely]] calls.run_first();
     }
 
     bool has_active() const {
@@ -4417,12 +4448,12 @@ struct VDelaySched {
     }
 
     uint64_t next_time(uint64_t now) const {
-        if (!busy && timed.first_call() && timed_events.empty()) return timed.next_at();
+        if (!busy && calls.next_at() < timed.next_at() && timed_events.empty()) return calls.next_at();
         return next_time_of_any(now);
     }
     uint64_t next_time_of_any(uint64_t now) const {
         if (busy && (has_active() || has_zero() || !nba_events.empty())) return now;
-        uint64_t best = timed.next_live();
+        uint64_t best = std::min(calls.next_at(), timed.next_live());
         if (!timed_events.empty()) best = std::min(best, timed_events.begin()->first);
         return best;
     }
@@ -4471,12 +4502,13 @@ struct VDelaySched {
     void clear() {
         clearing = true;
         for (;;) {
-            if (deferred.empty() && zero_delay.empty() && timed.empty() &&
+            if (deferred.empty() && zero_delay.empty() && timed.empty() && calls.empty() &&
                 timed_events.empty() && nba_events.empty() &&
                 dyn_trigs.empty() && dyn_ready.empty()) break;
             auto d = std::move(deferred); deferred.clear();
             auto z = std::move(zero_delay); zero_delay.clear();
             auto t = std::exchange(timed, {});
+            calls = {};
             auto te = std::move(timed_events); timed_events.clear();
             auto ne = std::move(nba_events); nba_events.clear();
             auto dt = std::move(dyn_trigs); dyn_trigs.clear();
