@@ -92,7 +92,7 @@ set(registered_probes
   splitkeeps
   consttables consttableonly waitskip manyclocks manyedges wholearrays manymemories latestores plaindelays manyparts splitbus sharedreset localwires
   partlydriven processseeds wildconst wildparts wildrepeat
-  splitflow wholebits boolasserts trackedasserts vacuouspass vacuousnested partlist callorder clockingsteps vifclocking
+  splitflow wholebits boolasserts trackedasserts vacuouspass vacuousnested checksthathold partlist callorder clockingsteps vifclocking
   signedparts intresults defaultparts onesigned doublewidth portpatterns partpatterns buspatterns busarrays
   consttypes constranges constpatterns constsizes enumsigns selfsized laterdefault genvarsigns importedtop instanceslices arraywaits calledparts constupdates
   hiersigned

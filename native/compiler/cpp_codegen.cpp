@@ -330,6 +330,7 @@ struct Item {
     bool is_static = false;
     bool is_event_init = false;
     bool from_always = false;
+    bool holds_assertion = false; // a concurrent assertion in a process, which is only known from its code
     bool implicit_list = false; // `always @*`, which waits for a change before it runs
     bool is_inout_bind = false;
     bool is_shared_copy = false; // the target reads its source directly
@@ -7648,6 +7649,7 @@ protected:
         }
     }
 
+    std::vector<Node*>* self_added_ = nullptr; // Those entered in the memo since the caller asked for a list
     SW self(Node* n) {
         if (!n) return {1, false};
         if (auto it = self_memo_.find(n); it != self_memo_.end()) return it->second;
@@ -7659,6 +7661,7 @@ protected:
         }
         if (r.w > 64) any_wide_ = true;
         self_memo_[n] = r;
+        if (self_added_) self_added_->push_back(n);
         return r;
     }
 
@@ -21627,8 +21630,9 @@ protected:
             case OT::AssertStmt:
             case OT::Assume:
             case OT::Cover: {
-                if (!opts_.assertions) return;
+                if (!opts_.assertions || never_fails(s)) return;
                 // Procedural concurrent assertion: register with procedural SVA list once.
+                if (cur_item_) cur_item_->holds_assertion = true;
                 std::string pg;
                 for (const auto& g : proc_sva_conds_) {
                     if (!g.empty()) pg = pg.empty() ? g : ("(" + pg + ") && (" + g + ")");
@@ -21641,7 +21645,7 @@ protected:
             case OT::ImmediateAssert:
             case OT::ImmediateAssume:
             case OT::ImmediateCover: {
-                if (!opts_.assertions) return;
+                if (!opts_.assertions || never_fails(s)) return;
                 Node* c = ref1(s, "Expr");
                 if (!c) { unsupported(s, "missing immediate assertion expression"); return; }
                 const bool cover = s->object_type() == OT::ImmediateCover;
@@ -22626,6 +22630,7 @@ protected:
     // A clock edge that assertions wait for. Assertions with the same clock test it once.
     struct SvaEdge { std::string value, edge; bool event; };
     std::vector<SvaEdge> sva_edges_;
+    std::map<std::pair<Node*, Node*>, std::pair<Node*, Node*>> sva_clock_sources_; // Expression and scope of each clock, and those it comes from
     bool sva_in_disable_ = false; // The expression is a disable condition.
     bool sva_in_action_ = false;  // The statement belongs to an action block.
     std::string sva_action_tick_; // What actions need from the clock tick itself, such as $past.
@@ -23150,6 +23155,7 @@ protected:
         return false;
     }
 #include "cpp_codegen_properties.inc"
+#include "cpp_codegen_checks.inc"
 
     bool gen_until(Node* a, Node* pe, const SvaClkTerm& clock, const std::string& dis, int idx) {
         if (!pe || pe->object_type() != OT::Operation) return false;
@@ -23357,6 +23363,9 @@ protected:
             }
             std::vector<SvaClkTerm> clk_terms;
             auto resolve_sva_clk_bind = [&](Node* e, Node* sc) -> std::pair<Node*, Node*> {
+                // Found once: a port between a clock and its assertions may have been dropped since, as nothing reads it.
+                const std::pair<Node*, Node*> from{e, sc};
+                if (const auto known = sva_clock_sources_.find(from); known != sva_clock_sources_.end()) return known->second;
                 for (int hop = 0; hop < 16 && e && e->object_type() == OT::RefObj; ++hop) {
                     Node* saved = cur_scope_;
                     cur_scope_ = sc;
@@ -23393,6 +23402,7 @@ protected:
                     e = next_e;
                     sc = next_sc;
                 }
+                sva_clock_sources_[from] = {e, sc};
                 return {e, sc};
             };
             auto combine_iff = [](const std::string& a, const std::string& b) -> std::string {
@@ -30114,9 +30124,10 @@ protected:
         o += "        if (" + woken + "_coro_sched.resume_deferred()) _s = true;\n";
         o += "        _coro_check_triggers();\n";
         o += "        if (" + woken + "_coro_resume_triggers()) _s = true;\n";
-        if (commits_early()) o += "        }\n";
         if (!sva_tick_.empty()) o += "        if (!_finished) _sva_tick();\n";
-        if (commits_early()) o += "        if (!_finished) {\n          const int _left = _ran < 0 ? eval_p0() : std::exchange(_ran, -1);\n          if (_left == 1) return;\n"
+        if (commits_early()) o += "        }\n";
+        if (commits_early()) o += "        if (!_finished) {\n          const int _left = _ran < 0 ? eval_p0() : std::exchange(_ran, -1);\n          if (_left == 1) " +
+                                  (sva_waits().empty() ? "return" : "{ if (" + sva_waits() + ") break; return; }") + std::string(sva_waits().empty() ? ";" : "") + "\n"
                                   "          if (!_left) { if (_s) continue; break; }\n          _settle();\n        }\n";
         else o += "        if (!_finished) { eval_p0(); " + settle_call() + " }\n";
         if (!sva_tick_ev_.empty()) o += "        if (!_finished) _sva_tick_ev();\n";
@@ -30394,10 +30405,18 @@ protected:
     bool may_wait_ = false;              // Whether direct registers may have to wait for a commit after all
 
     // Whether an evaluation may commit by itself once no process is left to run, instead of
-    // going back to the scheduler first.
+    // going back to the scheduler first. Assertions look at their clocks after each commit, as they do there.
     bool commits_early() const {
-        return skips_settle_ && use_coro_ && coro_has_nba_ && !(has_delay_ && !oscillators_.empty()) && sva_tick_.empty() && sva_tick_ev_.empty() &&
-               !sva_observes() && sva_actions_.empty() && sva_disable_.empty() && clocking_blocks_.empty() && !timed_masks_;
+        return skips_settle_ && use_coro_ && coro_has_nba_ && !(has_delay_ && !oscillators_.empty()) && sva_tick_ev_.empty() &&
+               !(opts_.early_disable && !sva_disable_.empty()) && !(cov_active_ && has_assertions()) && clocking_blocks_.empty() && !timed_masks_;
+    }
+
+    bool has_assertions() const { return !sva_tick_.empty() || sva_observes() || !sva_actions_.empty(); }
+
+    // Whether assertions still have something to do at the end of a step. Empty if they never do.
+    std::string sva_waits() const {
+        if (!sva_observe_.empty()) return "true"; // They look at each step.
+        return std::string(sva_disable_.empty() ? "" : "_sva_ticked") + (sva_disable_.empty() || sva_actions_.empty() ? "" : " || ") + (sva_actions_.empty() ? "" : "_sva_pending");
     }
 
     // Whether outside code may store into a signal at any time, or look at it before a commit.
@@ -30711,7 +30730,8 @@ protected:
     static constexpr size_t kCompareInBlocks = 256; // Registers from which on a commit compares them in blocks
     void plan_direct_registers(const std::map<int, std::set<int>>& moved, const std::unordered_map<int, const Sig*>& sigs) {
         const PartInfo& P = parts_[0];
-        if (!opts_.inline_processes || cov_active_ || !live_force().empty() || has_dpi_export_ || !P.chg_code.empty() || timed_masks_ || (use_coro_ && coro_has_nba_ && !commits_early()) || (has_delay_ && !oscillators_.empty()) || !sva_disable_.empty()) return;
+        if (!opts_.inline_processes || cov_active_ || !live_force().empty() || has_dpi_export_ || !P.chg_code.empty() || timed_masks_ || (use_coro_ && coro_has_nba_ && !commits_early()) || (has_delay_ && !oscillators_.empty()) ||
+            (opts_.early_disable && !sva_disable_.empty())) return;
         // A process that can move an edge may start others before the commit, and those must see the old values.
         std::set<int> clocks; // What the edges hang on
         for (const auto& [id, s] : sigs)
@@ -30732,6 +30752,14 @@ protected:
         std::unordered_map<int, std::set<int>> users; // Processes that read it
         for (size_t i = 0; i < items_.size(); ++i)
             for (int w : items_[i]->rw.writes) ++writers[w];
+        // The action of an assertion may schedule an update, which needs the shadow.
+        if (const std::string actions = sva_actions_ + sva_final_; !actions.empty()) {
+            std::unordered_map<std::string_view, int> ids;
+            for (const auto& [id, s] : sigs) ids.emplace(std::string_view(s->cpp).substr(s->cpp.find('.') + 1), id);
+            std::set<int> named;
+            named_storage(reached_code(actions), ids, named);
+            for (int id : named) writers[id] += 2;
+        }
         for (int i : P.seq)
             for (int r : items_[static_cast<size_t>(i)]->rw.reads) users[r].insert(i);
         for (int i : P.seq) {
@@ -32138,10 +32166,18 @@ protected:
     // Removes logic whose results nothing reads, such as the text for a waveform viewer that many cores compute.
     // What prints, stops, draws a random number or has another effect stays, with all that it depends on.
     void drop_unread() {
-        // Waveforms, code that reads by name and coverage can read any signal, and assertions are generated later.
+        // Waveforms, code that reads by name and coverage can read any signal.
         if (!compat() || opts_.keep_unread || opts_.four_state || opts_.emit_trace || cov_active_ || opts_.emit_vpi || opts_.root_access ||
             has_dpi_export_ || !classes_.empty() || !used_vif_defs_.empty() || !embedded_adapters_.empty() || !opts_.systemc_name.empty() ||
-            !sva_items_.empty() || !proc_sva_items_.empty() || !clocking_blocks_.empty() || any_force_) return;
+            !clocking_blocks_.empty() || any_force_) return;
+        // Assertions are generated later, from their final names.
+        std::string assertions;
+        if (opts_.assertions && (!sva_items_.empty() || !proc_sva_items_.empty())) {
+            auto code = preview_assertions();
+            if (!code) return;
+            assertions = std::move(*code);
+            assertions_in_processes_ = proc_sva_items_.size();
+        }
         std::unordered_map<std::string_view, int> ids;
         std::set<int> outside;
         for (const auto& s : sigs_) {
@@ -32163,7 +32199,7 @@ protected:
             const Item& it = *items_[i];
             for (int w : it.rw.writes) writers[w].push_back(i);
             const bool logic = it.k == IK::Cont || it.k == IK::Bind || it.k == IK::Comb || it.k == IK::Seq;
-            if (!logic || it.rw.writes.empty() || it.prim || it.net >= 0 || it.is_inout_bind || it.is_event_init || it.delayed_edge >= 0 ||
+            if (!logic || it.rw.writes.empty() || it.holds_assertion || it.prim || it.net >= 0 || it.is_inout_bind || it.is_event_init || it.delayed_edge >= 0 ||
                 it.wait_process >= 0 || !it.seq_hists.empty() || !it.extra_drivers.empty() || !it.extra_prims.empty() ||
                 (it.continuous && ref1(it.continuous, "Delay")) || intersects(it.rw.writes, outside) || !only_computes(reached_code(it.code))) keep(i);
         }
@@ -32180,6 +32216,7 @@ protected:
         };
         for (const auto& [it, text] : coro_launch_items_) need_named(reached_code(text));
         for (const auto& tr : coro_trigs_) need_named(tr.check_code + tr.sample_init_code);
+        need_named(reached_code(assertions));
         while (!open.empty()) {
             const Item& it = *items_[open.back()];
             open.pop_back();
@@ -32201,6 +32238,7 @@ protected:
         dropped_ = items_.size() - kept;
         items_.resize(kept);
     }
+    size_t assertions_in_processes_ = 0; // When unused logic was dropped
     size_t dropped_ = 0; // Items whose results nothing reads
     std::set<int> unread_; // What they would write
 
@@ -35043,7 +35081,8 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 if (commits_early()) {
                     o += std::string("      if (!_did_snap) break;\n      _left = 2;\n      if (") + (stores.empty() ? "" : "_quiet || ") + "_coro_quiet()) {\n        _coro_nba_pending = false;\n"
                          "        if (_launched) _due |= " + lit(process_causes_) + ";\n        _launched = false;\n"
-                         "        commit0();\n" + (keeps_shadows() ? "" : "        snap0();\n") + "        _settle();\n" + late_tick("        ") + "        if (!_coro_quiet()) break;\n        if (_nba < 7) _left = 1;\n        continue;\n      }\n";
+                         "        commit0();\n" + (keeps_shadows() ? "" : "        snap0();\n") + "        _settle();\n" + late_tick("        ") + "        if (!_coro_quiet()) break;\n" +
+                         (sva_tick_.empty() || !late_tick("").empty() ? "" : "        _sva_tick();\n        if (_finished) break;\n") + "        if (_nba < 7) _left = 1;\n        continue;\n      }\n";
                 }
                 const std::string cmt = (use_coro_ && coro_has_nba_ && k == 0) ? "if (!_coro_nba_pending) commit0();"
                     : (k == 0 && opts_.early_disable && !sva_disable_.empty() ? "_sva_disable(); " : "") + ("commit" + K + "();");
@@ -35102,8 +35141,9 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 if (clocks) o += "if (!_moved && _coro_sched.clock_alone(_now)) {\n        snap0();\n        _coro_sched.run_clocks(_now);\n" +
                                 std::string(clocks_store_ || !inertial_.empty() ? "        _coro_check_triggers();\n        if (_coro_sched.busy) _coro_settle();\n" :
                                             "        if (_coro_nba_pending) _coro_settle(0);\n") + "        else if (!_finished) {\n"
-                                "          const int _left = eval_p0();\n          if (_left != 1 && (_left || _coro_nba_pending || _coro_sched.busy" +
-                                std::string(coro_has_wait_ ? " || _coro_wait_sched.any_to_run()" : "") + ")) _coro_settle(_left);\n        }\n      } else {\n      ";
+                                "          " + (sva_tick_.empty() ? "" : "_sva_tick();\n          ") + "const int _left = eval_p0();\n          if (" + (sva_waits().empty() ? "" : "(") +
+                                "_left != 1 && (_left || _coro_nba_pending || _coro_sched.busy" + std::string(coro_has_wait_ ? " || _coro_wait_sched.any_to_run()" : "") + ")" +
+                                (sva_waits().empty() ? "" : ") || " + sva_waits()) + ") _coro_settle(_left);\n        }\n      } else {\n      ";
                 o += std::string(still ? "if (_moved || !_coro_sched.dyn_trigs.empty()) " : "") + "_coro_check_triggers();\n"
                      "      if (!_finished) { " + std::string(coro_has_nba_ ? "snap0(); " : "") + "_coro_sched.resume_timed(_now); _coro_settle(); }\n" + (clocks ? "      }\n" : "")
                      + (commits_early() ? "" : "      if (!_finished) eval_p0();\n") +
@@ -35880,6 +35920,7 @@ EmitResult Gen::run() {
     }
     for (size_t i = 0; i < items_.size(); ++i) items_[i]->idx_or_id = static_cast<int>(i);
 
+    drop_checks_that_hold();
     // Pass A: discover NBA targets and read/write sets; derive evaluation order and partitions.
     reset_coro_emit();
     parts_.assign(1, PartInfo{});
@@ -35941,6 +35982,7 @@ EmitResult Gen::run() {
     // The generated comb order may differ per partition; keep the global topological order.
     gen_init_values();
     gen_sva();
+    check_dropped_logic();
     count_statistics();
     if (res_.ok()) res_.header_source = assemble(cls);
     if (res_.ok() && !opts_.systemc_name.empty()) res_.systemc_source = systemc_module(cls);
