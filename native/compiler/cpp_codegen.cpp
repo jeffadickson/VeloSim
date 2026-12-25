@@ -29089,6 +29089,7 @@ protected:
         for (const auto& launch : coro_launch_items_)
             for (int w : launch.first->rw.writes) scheduled_by_[w] |= kProcessRan;
         clocked_lane_.clear();
+        shares_commit_ = false;
         std::map<int, std::set<int>> moved; // What each process changes before a commit
         for (int i : parts_[0].seq) {
             if (quiet_seqs_.count(i)) continue;
@@ -29106,6 +29107,7 @@ protected:
         moved_early_.clear();
         for (const auto& [i, writes] : moved) moved_early_.insert(writes.begin(), writes.end());
         divide_clocked();
+        plan_commit();
     }
 
     static constexpr size_t kCompareInBlocks = 256; // Registers from which on a commit compares them in blocks
@@ -29212,8 +29214,10 @@ protected:
         };
         std::stable_sort(sigs.begin(), sigs.end(), [&](const Sig* a, const Sig* b) {
             const uint64_t x = scheduled_by(a->id), y = scheduled_by(b->id);
+            const int k = divides() ? lane_of(a->id) : 0, l = divides() ? lane_of(b->id) : 0;
+            if (k != l && shares_commit_) return k < l;
             if (x != y) return x < y;
-            if (const int k = lane_of(a->id), l = lane_of(b->id); divides() && k != l) return k < l;
+            if (k != l) return k < l;
             const auto &p = readers(a), &q = readers(b);
             return p != q ? p < q : a->w > b->w;
         });
@@ -29231,6 +29235,8 @@ protected:
         std::vector<const Sig*> sorted(parts_[k].nba_sigs.begin(), parts_[k].nba_sigs.end());
         if (skips_settle_) sort_registers(sorted);
         std::unordered_set<int> starts;
+        if (shares_commit_)
+            for (const auto& [lane, first] : lane_registers()) starts.insert(first->id);
         if (divides()) std::stable_partition(sorted.begin(), sorted.end(), [&](const Sig* s) { return !direct_regs_.count(s->id); });
         if (divides()) {
             // The ones without a shadow can lie in any order
@@ -29250,10 +29256,10 @@ protected:
             else o += "    " + stype(s->w) + " " + base + (s->w > 64 ? "{};\n" : " = 0;\n");
         }
         if (shadowed.empty() && direct.empty()) return {};
-        if (direct.empty()) return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  alignas(64) NbaRegs" + K + " R" + K + "{}, N" + K + "{};\n";
+        if (direct.empty()) return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  alignas(" + (divides() ? "128" : "64") + ") NbaRegs" + K + " R" + K + "{}, N" + K + "{};\n";
         return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  // Aligned so that none lies in the padding after the others, which a commit copies too. No member needs more than 32.\n  struct alignas(" + (divides() ? "128" : "32") + ") DirectRegs" + K + " {\n" + direct +
                "  };\n  struct AllRegs" + K + " : NbaRegs" + K + ", DirectRegs" + K + " {};\n  alignas(" + (divides() ? "128" : "64") + ") AllRegs" + K + " R" + K +
-               "{};\n  alignas(64) NbaRegs" + K + " N" + K + "{};\n" +
+               "{};\n  alignas(" + (divides() ? "128" : "64") + ") NbaRegs" + K + " N" + K + "{};\n" +
                (may_wait_ ? std::string("  alignas(") + (divides() ? "128" : "32") + ") DirectRegs0 _was0{}, _next0{};\n  bool _held = false;\n" : "");
     }
 
@@ -29526,8 +29532,8 @@ protected:
         for (int c : cells) words[cell_bit_[static_cast<size_t>(c)].first] |= uint64_t{1} << cell_bit_[static_cast<size_t>(c)].second;
         // `outside` holds the places where a task marks the cells of others.
         const auto place = [&](int word) {
-            if (!outside || word_task_[static_cast<size_t>(word)] == outside->task) return "_run[" + std::to_string(word) + "]";
-            return "_out[" + std::to_string(outside->places.emplace(word, outside->first + outside->places.size()).first->second) + "]";
+            if (!outside || (outside->lane < 0 ? word_task_[static_cast<size_t>(word)] == outside->task : lane_of_word(word) == outside->lane)) return "_run[" + std::to_string(word) + "]";
+            return outside->array + ("[") + std::to_string(outside->places.emplace(word, outside->first + outside->places.size()).first->second) + "]";
         };
         std::string marks;
         for (const auto& [word, bits] : words) marks += " " + place(word) + " |= " + lit(bits) + ";";
@@ -29597,12 +29603,13 @@ protected:
         const bool plain = std::all_of(P.nba_sigs.begin(), P.nba_sigs.end(), [](const Sig* s) { return s->top_port || s->vkind == 0; });
         for (const Sig* s : P.nba_sigs)
             if (plain && readers_.count(s->id) && !direct_regs_.count(s->id) && !s->top_port && !s->mixed && !timed_masks_ && !s->shadow.empty()) tested.push_back(s);
-        if (tested.size() < kCompareInBlocks || tested.size() > 32 * 1024) tested.clear();
+        if (tested.size() < kCompareInBlocks || tested.size() > 32 * 1024 || shares_commit_) tested.clear();
         const std::unordered_set<const Sig*> blocks(tested.begin(), tested.end());
         for (const Sig* s : P.nba_sigs) {
             const auto r = readers_.find(s->id);
             if (r == readers_.end() || direct_regs_.count(s->id) || blocks.count(s)) continue;
             const uint64_t cause = scheduled_by(s->id);
+            if (shares_commit_ && !s->top_port) continue; // See commit_lanes()
             if (s->vkind != 0 || s->mixed || timed_masks_ || s->shadow.empty()) {
                 always[cause].insert(r->second.begin(), r->second.end());
                 continue;
@@ -29655,7 +29662,7 @@ protected:
             if (cause != ~uint64_t{0}) o += "    }\n";
         }
         for (const Arr* a : P.nba_arrs)
-            if (const auto r = readers_.find(a->id); r != readers_.end()) o += wake_cells(r->second, "    ", "!q_" + a->cpp + ".empty()");
+            if (const auto r = readers_.find(a->id); r != readers_.end() && !commits_on_lane(a)) o += wake_cells(r->second, "    ", "!q_" + a->cpp + ".empty()");
         return o + "    }\n";
     }
 
@@ -32383,6 +32390,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 for (Arr* a : P.nba_arrs) o += "    q_" + a->cpp + ".clear();\n";
             o += "  }\n  void commit" + K + "() {\n";
             if (skips_settle_) o += wake_registers(P);
+            if (shares_commit_) o += "    _commit_lanes(_fired);\n";
             if (!direct_regs_.empty() && may_wait_)
                 o += "    if (_held) {\n      static_cast<DirectRegs0&>(R0) = _next0;\n      for (size_t _i = 0; _i < _run.size(); ++_i) {\n        _run[_i] |= _later[_i];\n        _later[_i] = 0;\n      }\n      _held = false;\n    }\n";
             if (object_nba_ && k == 0) o += "    _nba_flush();\n";
@@ -32400,7 +32408,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 else o += "    " + s->shadow + " = static_cast<" + stype(s->w) + ">((" + s->shadow +
                           " & " + mask + ") | (" + (host_forced(s) ? host_unforced(s, "", s->cpp) : s->cpp) + " & ~" + mask + "));\n";
             }
-            if (st) o += "    vsim_rt::copy_registers<NbaRegs" + K + ">(R" + K + ", N" + K + ");\n";
+            if (st && !shares_commit_) o += "    vsim_rt::copy_registers<NbaRegs" + K + ">(R" + K + ", N" + K + ");\n";
             for (Sig* s : P.nba_sigs)
                 if (s->top_port) o += "    " + s->cpp + " = " + s->shadow + ";\n";
             for (Sig* s : P.nba_sigs) {
@@ -32415,6 +32423,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 }
             }
             for (Arr* a : P.nba_arrs) {
+                if (commits_on_lane(a)) continue;
                 const std::string aid = std::to_string(a->id);
                 if (a->nba_copy) o += "    q_" + a->cpp + ".commit(" + a->cpp + ");\n";
                 else if (a->forced && a->akind == 0) {
@@ -32435,6 +32444,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 if (once) o += "    q_" + a->cpp + ".clear();\n";
             }
             o += "  }\n";
+            if (shares_commit_) o += commit_lanes();
             std::string joined_seqs; // Bodies of joined processes, after the function that calls them
             if (commits_early()) o += "  // What it leaves: 0 it did nothing, 1 nothing is left to do in this step, 2 maybe more\n";
             o += (commits_early() ? "  int eval_p" : "  void eval_p") + K + (startup_edges_ ? "(bool active_slot = false)" : "()") +
@@ -32573,7 +32583,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 }
                 // Processes on one clock that test the same condition, such as a reset, test it once.
                 // They only schedule updates, so it doesn't matter which of them runs first.
-                std::string stores;
+                std::string stores, updates; // `updates` only schedules and is empty in a model for one thread
                 std::set<std::string> stored; // Triggers of the direct registers
                 std::unordered_map<int, std::string> joined; // Call that replaces the first process of each group
                 std::unordered_map<int, size_t> joined_costs;
@@ -32654,8 +32664,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                             const std::string call = group != joined.end() ? group->second : "seq" + std::to_string(ready.seq) + "();";
                             const size_t cost = group != joined.end() ? joined_costs.at(ready.item) : instructions(it.code);
                             clocked_tasks_.push_back({call, cost, ready.trigger, clocked_lane_.at(ready.item)});
-                            stores += "        if (t" + std::to_string(ready.trigger) + ") " + call + "\n";
-                            stored.insert("t" + std::to_string(ready.trigger));
+                            (direct_regs_.empty() ? updates : stores) += "        if (t" + std::to_string(ready.trigger) + ") " + call + "\n";
+                            if (!direct_regs_.empty()) stored.insert("t" + std::to_string(ready.trigger));
                             return true;
                         });
                 }
@@ -32698,6 +32708,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 if (calendar) o += "        if (slot_due) { _startup_peer_pending = false; _run_startup_slot(); }\n";
                 // Values between two regions of one step are not worth counting.
                 if (cov_active_) o += "        _vcov_quiet = true;\n";
+                if (!updates.empty()) o += share_clocked(updates);
                 // What the direct registers feed must not settle before the commit.
                 if (!stores.empty() && may_wait_) {
                     // Another round before the commit, by a clock that a process has just moved,

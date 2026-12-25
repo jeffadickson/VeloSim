@@ -24,11 +24,18 @@ std::vector<ClockedTask> clocked_tasks_;         // What the plan for clocked pr
 std::vector<size_t> task_cost_;
 
 // Where a task marks the cells of later tasks: a place in `_out` for each word.
-struct Outside { int task = 0; size_t first = 0; std::map<int, size_t> places; };
+struct Outside {
+    int task = 0;
+    size_t first = 0;
+    std::map<int, size_t> places;
+    int lane = -1; // When a lane marks cells outside of any task
+    std::string array = "_out";
+};
+int lane_of_word(int word) const { return task_lane_[static_cast<size_t>(word_task_[static_cast<size_t>(word)])]; }
 std::vector<std::vector<size_t>> incoming_;
 std::vector<Outside> outside_;
 
-bool divides() const { return opts_.plan_threads > 1; }
+bool divides() const { return opts_.plan_threads > 1 && !opts_.savable; } // A saved model has no place for threads
 
 // Whether an item may run on any thread: no output, time or anything else outside of the design's own variables.
 bool stays_in_order(int item) const {
@@ -213,6 +220,99 @@ int lane_of(int id) const {
     return l == lane_of_.end() ? -1 : l->second;
 }
 
+// Whether the lanes commit the registers that they scheduled. A small design is faster with one comparison of everything.
+bool shares_commit_ = false;
+void plan_commit() {
+    const PartInfo& P = parts_[0];
+    shares_commit_ = divides() && !clocked_lane_.empty() && parts_.size() == 1 && P.nba_sigs.size() > 8192 && keeps_shadows() &&
+                     std::all_of(P.nba_sigs.begin(), P.nba_sigs.end(), [&](const Sig* s) { return s->vkind == 0 && !s->mixed && !s->forced && !host_forced(s); });
+}
+
+// Main takes the few registers that no lane schedules, and lane 0 runs on that thread.
+int commit_lane(int id) const { return std::max(0, lane_of(id)); }
+
+bool commits_on_lane(const Arr* a) const { return shares_commit_ && lane_of(a->id) >= 0 && !(a->forced && a->akind == 0) && !host_forced(a); }
+
+// The first shadowed register of each lane, in the order in which they are stored.
+std::vector<std::pair<int, const Sig*>> lane_registers() const {
+    std::vector<const Sig*> sorted(parts_[0].nba_sigs.begin(), parts_[0].nba_sigs.end());
+    sort_registers(sorted);
+    std::vector<std::pair<int, const Sig*>> first;
+    for (const Sig* s : sorted)
+        if (!s->top_port && !direct_regs_.count(s->id) && (first.empty() || first.back().first != lane_of(s->id))) first.emplace_back(lane_of(s->id), s);
+    return first;
+}
+
+// The part of a commit that each lane does: it compares its registers, marks what reads them, and stores them.
+std::string commit_lanes() const {
+    const PartInfo& P = parts_[0];
+    const size_t lanes = opts_.plan_threads;
+    std::vector<std::map<uint64_t, std::map<std::set<int>, std::string>>> compares(lanes); // By cause, then by readers
+    std::map<uint64_t, size_t> costs;
+    size_t copied = 0;
+    for (const Sig* s : P.nba_sigs) {
+        if (s->top_port || direct_regs_.count(s->id)) continue;
+        copied += s->w / 8 + 1;
+        const auto r = readers_.find(s->id);
+        if (r == readers_.end()) continue;
+        const uint64_t cause = scheduled_by(s->id);
+        auto& condition = compares[static_cast<size_t>(commit_lane(s->id))][cause][r->second];
+        condition += (condition.empty() ? "" : " | ") + ("!(" + s->cpp + " == " + s->shadow + ")");
+        costs[cause] += 4;
+    }
+    const auto first = lane_registers();
+    std::string o, calls, cases;
+    size_t most = 1;
+    for (size_t lane = 0; lane < lanes; ++lane) {
+        const std::string L = std::to_string(lane);
+        Outside out{-1, 0, {}, static_cast<int>(lane), "_woke"};
+        std::string body;
+        for (const auto& [cause, list] : compares[lane]) {
+            if (cause != ~uint64_t{0}) body += "      if (_fired & " + lit(cause) + ") {\n";
+            for (const auto& [cells, condition] : list) body += wake_cells(cells, "        ", condition, &out);
+            if (cause != ~uint64_t{0}) body += "      }\n";
+        }
+        std::string stores;
+        for (size_t n = 0; n < first.size(); ++n) {
+            if (std::max(0, first[n].first) != static_cast<int>(lane)) continue;
+            const auto at = [](const Sig* s) { return "offsetof(NbaRegs0, " + s->cpp.substr(s->cpp.find('.') + 1) + ")"; };
+            const std::string from = n ? at(first[n].second) : "0", end = n + 1 < first.size() ? at(first[n + 1].second) : "sizeof(NbaRegs0)";
+            stores += "    std::memcpy(reinterpret_cast<char*>(static_cast<NbaRegs0*>(&R0)) + " + from + ", reinterpret_cast<const char*>(&N0) + " + from + ", " + end + " - " + from + ");\n";
+        }
+        for (const Arr* a : P.nba_arrs) {
+            if (!commits_on_lane(a) || lane_of(a->id) != static_cast<int>(lane)) continue;
+            if (const auto r = readers_.find(a->id); r != readers_.end()) body += wake_cells(r->second, "      ", "!q_" + a->cpp + ".empty()", &out);
+            if (a->nba_copy) stores += "    q_" + a->cpp + ".commit(" + a->cpp + ");\n";
+            else if (a->ew > 64) stores += "    for (const auto& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = w.val;\n";
+            else stores += "    for (const Nba& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = static_cast<" + stype(a->ew) + ">((static_cast<uint64_t>(" + a->cpp + "[w.idx]) & ~w.mask) | w.val);\n";
+            stores += "    q_" + a->cpp + ".clear();\n";
+        }
+        // Few of the marks for other lanes are set, and only those travel to the thread that hands them on.
+        const std::string places = std::to_string(out.places.size());
+        if (!out.places.empty()) {
+            std::vector<int> to(out.places.size(), 0);
+            for (const auto& [word, at] : out.places) to[at] = word;
+            std::string list;
+            for (int word : to) list += (list.empty() ? "" : ", ") + std::to_string(word);
+            body = "      uint64_t _woke[" + places + "] = {};\n" + body + "      static constexpr uint32_t _to[] = {" + list + "};\n      auto& _list = _handed[" + L +
+                   "];\n      size_t _n = 0;\n      for (size_t _at = 0; _at < " + places + "u; ++_at)\n        if (_woke[_at]) _list.marks[_n++] = {_to[_at], _woke[_at]};\n      _list.count = _n;\n";
+            most = std::max(most, to.size());
+        }
+        o += "  void _commit_lane" + L + "([[maybe_unused]] const uint64_t _fired) {\n    if constexpr (_checks) {\n" + body + "    }\n" + stores + "  }\n";
+        calls += "      _commit_lane" + L + "(_fired);\n";
+        cases += "        case " + L + ": _m._commit_lane" + L + "(_m._committed); break;\n";
+    }
+    std::string due = std::to_string(copied / 32) + "u";
+    for (const auto& [cause, cost] : costs) due += " + (_fired & " + lit(cause) + " ? " + std::to_string(cost) + "u : 0u)";
+    const std::string cls = sanitize(opts_.class_name), count = std::to_string(lanes);
+    return "  struct Mark { uint64_t word, bits; };\n  struct alignas(128) Handed { size_t count = 0; std::array<Mark, " + std::to_string(most) + "> marks; };\n  std::array<Handed, " + count +
+           "> _handed{}; // Marks for the cells of other lanes\n  uint64_t _committed = 0;\n" + o +
+           "  void _commit_lanes(const uint64_t _fired) {\n    if (_divide(" + due + ")) {\n      _committed = _fired;\n      _pool->run(" + count +
+           "u, [](void* _model, unsigned _lane, uint64_t) {\n        " + cls + "& _m = *static_cast<" + cls + "*>(_model);\n        switch (_lane) {\n" + cases +
+           "        default: break;\n        }\n      }, this);\n      _pool->check_waits(std::chrono::milliseconds(1));\n    } else {\n" + calls +
+           "    }\n    for (auto& _list : _handed) {\n      for (size_t _n = 0; _n < _list.count; ++_n) _run[_list.marks[_n].word] |= _list.marks[_n].bits;\n      _list.count = 0;\n    }\n  }\n";
+}
+
 // Puts what one lane writes together. `starts` gets the first signal of each lane, which begins a cache line.
 template<class S> std::vector<S> by_lane(std::vector<S> list, std::unordered_set<int>& starts) const {
     std::stable_sort(list.begin(), list.end(), [&](const auto& a, const auto& b) { return lane_of(a->id) < lane_of(b->id); });
@@ -237,8 +337,8 @@ std::string share_clocked(const std::string& serial) const {
     std::string due = "0u", fires;
     for (const auto& [t, cost] : costs) due += " + (t" + std::to_string(t) + " ? " + std::to_string(cost) + "u : 0u)";
     for (const auto& [t, cost] : costs) fires += "          _fires[" + std::to_string(t) + "] = t" + std::to_string(t) + ";\n";
-    return "        if (" + std::string(may_wait_ ? "!_wait && " : "") + "_divide(" + due + ")) {\n" + fires +
-           (may_wait_ ? "          _clocked_was = &_was;\n" : "") + "          _run_clocked();\n        } else {\n" + serial + "        }\n";
+    return "        if (" + std::string(may_wait_ && !direct_regs_.empty() ? "!_wait && " : "") + "_divide(" + due + ")) {\n" + fires +
+           (may_wait_ && !direct_regs_.empty() ? "          _clocked_was = &_was;\n" : "") + "          _run_clocked();\n        } else {\n" + serial + "        }\n";
 }
 
 std::string clocked_plan(const std::string& cls) const {
@@ -254,7 +354,7 @@ std::string clocked_plan(const std::string& cls) const {
         o += "  }\n";
         cases += "        case " + L + ": _m._clocked_lane" + L + "(); break;\n";
     }
-    return "  std::array<bool, " + std::to_string(last + 1) + "> _fires{};\n" + (may_wait_ ? "  const DirectRegs0* _clocked_was = nullptr;\n" : "") + o +
+    return "  std::array<bool, " + std::to_string(last + 1) + "> _fires{};\n" + (may_wait_ && !direct_regs_.empty() ? "  const DirectRegs0* _clocked_was = nullptr;\n" : "") + o +
            "  void _run_clocked() {\n    _pool->run(" + std::to_string(opts_.plan_threads) + "u, [](void* _model, unsigned _lane, uint64_t) {\n      " + cls + "& _m = *static_cast<" + cls + "*>(_model);\n      switch (_lane) {\n" + cases +
            "        default: break;\n      }\n    }, this);\n    _pool->check_waits(std::chrono::milliseconds(1));\n  }\n";
 }
