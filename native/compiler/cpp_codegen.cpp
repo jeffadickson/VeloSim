@@ -465,6 +465,12 @@ public:
     void keep_wires(const std::unordered_set<std::string>& names) { fold_keep_ = &names; }
     // True when every error came from the compile-time calendar, so the
     // coroutine scheduler may still be able to run the design.
+    ~Gen() { restore_design(); }
+    // Before another attempt reads the same design.
+    void release_design() { restore_design(); }
+    // Classes that this attempt draws with the constraint solver.
+    const std::unordered_set<const UhdmNode*>* chosen_ = nullptr;
+    bool more_general(std::unordered_set<const UhdmNode*>& chosen, bool finished) { return choose_general(chosen, finished); }
     bool calendar_limited(const EmitResult& result) const {
         return calendar_limits_ != 0 && calendar_limits_ == result.errors.size();
     }
@@ -9971,7 +9977,7 @@ protected:
         // container fallback that would ignore its With field.
         if (mname == "randomize" && ref1(n, "With")) {
             auto* type = infer_cls(pfx);
-            if (!type || type->find_method(mname) || args.size()>1) {
+            if (!type || type->find_method(mname) || (args.size()>1 && !general_class(type))) {
                 unsupported(n, "inline randomization requires a built-in object randomize call");
                 return "0ULL";
             }
@@ -10512,6 +10518,7 @@ protected:
             }
             case OT::HierPath: {
                 if (string_member(n)) return {64,false};
+                if (const auto place = solved_place(n)) return *place;
                 if (VifAccess va = resolve_vif_member(n); va.ok) return {va.w, va.sgn};
                 if (MixedRecAccess ma = resolve_mixed_record_hier(n); ma.ok) {
                     if (ma.is_packed_slice) return {ma.slice_w, ma.sgn};
@@ -10524,6 +10531,7 @@ protected:
             }
             case OT::BitSelect: {
                 if (text_of_character(n)) return {8, false};
+                if (const auto place = solved_place(n)) return *place;
                 if (MixedRecAccess ma = resolve_mixed_rec_access(n); ma.ok) {
                     if (const uint32_t bits = ma.nested_rec && !ma.is_packed_slice ? record_bits(ma.nested_rec) : 0) return {bits, false};
                     return {ma.is_packed_slice ? ma.slice_w : ma.w, ma.sgn};
@@ -22674,7 +22682,7 @@ protected:
             if (a && a->static_prop && a->akind==3) continue; // initialized once by gen_init_values
             const bool fixed=a && !a->akind && a->fixed_axes.empty() && a->axes.empty() &&
                 !a->elem_cls && !a->elem_is_str && !a->elem_is_real && a->depth>0 && lst(v,"Ranges").size()==1;
-            if (!a || a->static_prop || a->ew!=32 || (!fixed && (a->akind!=2 || !plain_sequence(a)))) {
+            if (!a || a->static_prop) {
                 unsupported(v,"unsupported class array initializer");
                 continue;
             }
@@ -22682,6 +22690,24 @@ protected:
             if (init->object_type()==OT::Operation && init->get_field_int("VpiOpType")==V::VpiConcatOp)
                 for (auto* elem:lst(init,"Operands")) values.push_back(elem);
             else values.push_back(init);
+            if (a->ew!=32 || (!fixed && (a->akind!=2 || !plain_sequence(a))) ||
+                std::any_of(values.begin(),values.end(),[](Node* value) { return !interval_bound(value); })) {
+                // The same as an assignment at the start of the constructor.
+                cur_scope_ = v->parent;
+                Node* target = synth_db_.create(OT::RefObj);
+                target->set_string("VpiName", v->name());
+                target->set_ref("Actual_group", v);
+                Node* assign = synth_db_.create(OT::Assignment);
+                assign->file = v->file;
+                assign->line_no = v->line_no;
+                assign->set_bool("VpiBlocking", true);
+                assign->set_int("VpiOpType", V::VpiAssignmentOp);
+                assign->set_ref("Lhs", target);
+                assign->set_ref("Rhs", init);
+                target->parent = assign;
+                gen_stmt(assign, o, 2, false);
+                continue;
+            }
             if (fixed && int64_t(values.size())!=a->depth) {
                 unsupported(v,"RAND_ARRAY_INIT: expected one value per declared element");
                 continue;
@@ -28712,6 +28738,9 @@ protected:
                std::none_of(coro_trigs_.begin(), coro_trigs_.end(), [](const auto& tr) { return tr.observed; });
     }
 
+    // Whether outside code may store into a signal at any time, or look at it before a commit.
+    bool host_writes(const Sig* s) const { return opts_.emit_vpi || vpi_visible_.contains(s); }
+    bool host_writes(const Arr* a) const { return opts_.emit_vpi || vpi_visible_arrs_.contains(a); }
     // A register that only scheduled updates change equals its shadow after each commit. Then one copy at the start is enough.
     bool keeps_shadows() const { return skips_settle_ && !any_force_ && !timed_masks_ && !opts_.savable && !object_nba_; }
 
@@ -28832,7 +28861,7 @@ protected:
         if (live && cyclic_) return keep("forces that follow an expression, with a loop in the logic");
         if (!inertial_.empty() || wait_processes_ || delayed_edges_ || startup_edges_ ||
             (!use_coro_ && (has_delay_ || !conditional_.empty()))) return keep("delays compiled into the model");
-        if (opts_.vpi_objects || opts_.root_access) return keep("VPI or root access");
+        if (opts_.root_access) return keep("root access"); // A plain C++ write leaves no trace
         // An imported function only changes what the call passes to it. Exported ones let C code call back.
         if (has_dpi_export_ || !embedded_adapters_.empty()) return keep("exported functions or embedded C code");
         unlisted_.clear();
@@ -28986,7 +29015,7 @@ protected:
             for (int w : it.rw.writes) {
                 const auto s = sigs.find(w);
                 if (s == sigs.end() || !s->second->nba || s->second->vkind != 0 || s->second->mixed || s->second->top_port ||
-                    s->second->forced || s->second->blk_process || s->second->shadow.empty()) continue;
+                    s->second->forced || s->second->blk_process || s->second->shadow.empty() || host_writes(s->second)) continue;
                 const auto u = users.find(w);
                 if (u == users.end() || (u->second.size() == 1 && *u->second.begin() == i)) found.push_back(w);
             }
@@ -29039,16 +29068,33 @@ protected:
     }
 
     // The registers of one partition. The ones without a shadow come last.
+    // What one clock updates lies together, so a commit can skip the rest. Within that, so do registers with the same
+    // readers, which then share a comparison.
+    void sort_registers(std::vector<const Sig*>& sigs) const {
+        static const std::set<int> none;
+        const auto readers = [&](const Sig* s) -> const std::set<int>& {
+            const auto r = readers_.find(s->id);
+            return r == readers_.end() ? none : r->second;
+        };
+        std::stable_sort(sigs.begin(), sigs.end(), [&](const Sig* a, const Sig* b) {
+            const uint64_t x = scheduled_by(a->id), y = scheduled_by(b->id);
+            if (x != y) return x < y;
+            const auto &p = readers(a), &q = readers(b);
+            return p != q ? p < q : a->w > b->w;
+        });
+        // Turning every second group around puts registers of like sizes side by side, with less padding.
+        bool turn = false;
+        for (auto from = sigs.begin(); from != sigs.end(); turn = !turn) {
+            const auto to = std::find_if(from, sigs.end(), [&](const Sig* s) { return scheduled_by(s->id) != scheduled_by((*from)->id) || readers(s) != readers(*from); });
+            if (turn) std::reverse(from, to);
+            from = to;
+        }
+    }
     std::string register_storage(size_t k) const {
         const std::string K = std::to_string(k);
         std::string shadowed, direct;
         std::vector<const Sig*> sorted(parts_[k].nba_sigs.begin(), parts_[k].nba_sigs.end());
-        // What one clock updates lies together, so a commit can skip the rest.
-        if (skips_settle_)
-            std::stable_sort(sorted.begin(), sorted.end(), [&](const Sig* a, const Sig* b) {
-                const uint64_t x = scheduled_by(a->id), y = scheduled_by(b->id);
-                return x != y ? x < y : a->w > b->w;
-            });
+        if (skips_settle_) sort_registers(sorted);
         for (const Sig* s : sorted) {
             if (s->top_port) continue;
             const std::string base = s->cpp.substr(s->cpp.find('.') + 1);
@@ -29276,8 +29322,17 @@ protected:
         cell_of_.clear();
         auto& items = parts_[0].comb;
         items.clear();
+        // Neighbors in order often run together. A test of its own for a little logic is mostly a wrong branch guess,
+        // which costs as much as some fifty instructions.
+        constexpr size_t together = 5000;
+        std::vector<std::pair<size_t, std::vector<int>>> runs;
         for (int c : order()) {
-            auto& units = cells[static_cast<size_t>(c)].units;
+            const Cell& a = cells[static_cast<size_t>(c)];
+            if (runs.empty() || runs.back().first + a.size > together) runs.emplace_back();
+            runs.back().first += a.size;
+            runs.back().second.insert(runs.back().second.end(), a.units.begin(), a.units.end());
+        }
+        for (auto& [size, units] : runs) {
             std::sort(units.begin(), units.end());
             for (int u : units)
                 for (int i : settle_units_[static_cast<size_t>(u)]) {
@@ -29383,12 +29438,19 @@ protected:
         if (two_versions_) o.replace(o.find("if constexpr"), 12, "if");
         if (!tested.empty()) {
             std::string list, marks;
-            size_t count = 0;
+            size_t count = 0, first = 0;
+            sort_registers(tested);
+            const std::set<int>* last = nullptr;
             for (const Sig* s : tested) {
+                const std::set<int>& cells = readers_.at(s->id);
+                const bool shares = last && *last == cells;
+                last = &cells;
+                if (!shares) first = count;
                 const std::string base = "NbaRegs0::" + s->cpp.substr(s->cpp.find('.') + 1);
-                list += "      {offsetof(NbaRegs0, " + base.substr(10) + "), sizeof(" + base + "), " + std::to_string(count) + ", " + lit(scheduled_by(s->id)) + "},\n";
+                list += "      {offsetof(NbaRegs0, " + base.substr(10) + "), sizeof(" + base + "), " + std::to_string(first) + ", " + lit(scheduled_by(s->id)) + "},\n";
+                if (shares) continue;
                 std::map<int, uint64_t> words;
-                for (int c : readers_.at(s->id)) words[cell_bit_[static_cast<size_t>(c)].first] |= uint64_t{1} << cell_bit_[static_cast<size_t>(c)].second;
+                for (int c : cells) words[cell_bit_[static_cast<size_t>(c)].first] |= uint64_t{1} << cell_bit_[static_cast<size_t>(c)].second;
                 for (const auto& [word, bits] : words) marks += "      {" + std::to_string(word) + ", " + lit(bits) + "},\n";
                 count += words.size();
             }
@@ -29396,7 +29458,9 @@ protected:
                  "    static constexpr vsim_rt::ReaderMark _marks[] = {\n" + marks + "    };\n"
                  "    static constexpr auto _owner = vsim_rt::register_owners<sizeof(NbaRegs0)>(_regs);\n"
                  "    static constexpr auto _causes = vsim_rt::register_causes<sizeof(NbaRegs0)>(_regs);\n"
-                 "    vsim_rt::mark_changed(static_cast<const NbaRegs0&>(R0), N0, _fired, _causes, _owner, _regs, _marks, _run.data());\n";
+                 "    static constexpr auto _bytes = vsim_rt::register_bytes(_owner);\n"
+                 "    static constexpr auto _firsts = vsim_rt::first_marks(_regs, _marks);\n"
+                 "    vsim_rt::mark_changed(static_cast<const NbaRegs0&>(R0), N0, _fired, _causes, _owner, _bytes, _firsts, _marks, _run.data());\n";
         }
         for (const auto& [cause, cells] : always) o += wake_cells(cells, "    ", cause == ~uint64_t{0} ? "" : "_fired & " + lit(cause));
         for (const auto& [cause, list] : compares) {
@@ -29476,7 +29540,7 @@ protected:
         std::string o = two_versions_ ? "  bool _checks = true;\n  uint32_t _steps = 0;\n  uint32_t _next_sample = 64;\n  uint64_t _reached = 0;\n  uint64_t _cost_checked = 0;\n  uint64_t _cost_plain = 0;\n"
                                       : "  static constexpr bool _checks = true;\n";
         o += "  uint64_t _changed = ~0ULL;\n  uint64_t _due = 0;\n  bool _woken = false;\n"
-                        "  uint64_t _seen_touches = 0;\n"
+                        "  uint64_t _seen_touches = 0;\n" + std::string(vpi() ? "  uint64_t _seen_writes = 0;\n" : "") +
                         "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size())) + "> _run{}" + (may_wait_ && !direct_regs_.empty() ? ", _later{}" : "") + ";\n";
         for (size_t n = 0; n < parts.size(); ++n)
             o += "  void _settle_part" + std::to_string(n) + "() {\n" + parts[n] + "    _run[" + std::to_string(n) + "] = 0;\n  }\n";
@@ -29534,6 +29598,8 @@ protected:
         }
         if (two_versions_) o += "    if (_measures) _cost_plain += _plain_cost(_moved | _reached);\n    _reached = 0;\n    ++_steps;\n    _choose_version();\n";
         o += "  }\n  void _settle() {\n    uint64_t _moved = _changed;\n";
+        // A write through VPI can change any visible signal, also in the middle of an evaluation.
+        if (vpi()) o += "    if (vsim_rt::g_host_writes != _seen_writes) {\n      _seen_writes = vsim_rt::g_host_writes;\n      _moved = ~0ULL;\n    }\n";
         if (use_coro_)
             o += "    const auto& _t = vsim_rt::g_touches;\n    if (const uint64_t _ran = _t.count ^ _seen_touches; _ran | _t.running) {\n"
                  "      if (_t.any(_ran) || _t.running == vsim_rt::TOUCH_ANY) _moved |= " + lit(process_causes_) + ";\n"
@@ -29993,17 +30059,20 @@ protected:
     // Removes logic whose results nothing reads, such as the text for a waveform viewer that many cores compute.
     // What prints, stops, draws a random number or has another effect stays, with all that it depends on.
     void drop_unread() {
-        // Waveforms, outside code and coverage can read any signal, and assertions are generated later.
-        if (!compat() || opts_.keep_unread || opts_.four_state || opts_.emit_trace || cov_active_ || opts_.emit_vpi || opts_.vpi_objects || opts_.root_access ||
+        // Waveforms, code that reads by name and coverage can read any signal, and assertions are generated later.
+        if (!compat() || opts_.keep_unread || opts_.four_state || opts_.emit_trace || cov_active_ || opts_.emit_vpi || opts_.root_access ||
             has_dpi_export_ || !classes_.empty() || !used_vif_defs_.empty() || !embedded_adapters_.empty() || !opts_.systemc_name.empty() ||
             !sva_items_.empty() || !proc_sva_items_.empty() || !clocking_blocks_.empty() || any_force_) return;
         std::unordered_map<std::string_view, int> ids;
         std::set<int> outside;
         for (const auto& s : sigs_) {
             ids.emplace(s->cpp, s->id);
-            if (s->top_port || s->vkind != 0 || s->alias_of || s->is_scalar_ref) outside.insert(s->id);
+            if (s->top_port || s->vkind != 0 || s->alias_of || s->is_scalar_ref || host_writes(s.get())) outside.insert(s->id);
         }
-        for (const auto& a : arrs_) ids.emplace(a->cpp, a->id);
+        for (const auto& a : arrs_) {
+            ids.emplace(a->cpp, a->id);
+            if (host_writes(a.get())) outside.insert(a->id);
+        }
         std::unordered_map<int, std::vector<size_t>> writers;
         std::vector<char> live(items_.size(), 0);
         std::vector<size_t> open;
@@ -30055,7 +30124,7 @@ protected:
 
     void share_copies() {
         // Outside code can write a copy itself, and coverage counts its toggles.
-        if (opts_.four_state || opts_.threads != 1 || cov_active_ || opts_.emit_vpi || opts_.vpi_objects || opts_.root_access ||
+        if (opts_.four_state || opts_.threads != 1 || cov_active_ || opts_.emit_vpi || opts_.root_access ||
             any_force_ || has_dpi_ || !classes_.empty() || !used_vif_defs_.empty() || !embedded_adapters_.empty() ||
             !opts_.systemc_name.empty()) return;
         std::unordered_map<int, Sig*> sigs;
@@ -30106,7 +30175,7 @@ protected:
             Sig* copy = whole(it->lhs, it->rw.writes);
             Sig* source = whole(it->rhs, it->rw.reads);
             if (!copy || !source || !plain(copy) || !plain(source) || copy->w != source->w) continue;
-            if (copy->top_port || copy->nba || copy->init || writers[copy->id] != 1) continue;
+            if (copy->top_port || copy->nba || copy->init || writers[copy->id] != 1 || vpi_visible_.contains(copy)) continue;
             source = storage(source);
             if (source == copy || read_by_writer(source->id, copy->id) ||
                 ((source->blk_process || source->blk_initial) && written.count(source->id) && read.count(copy->id))) continue;
@@ -30446,8 +30515,8 @@ protected:
                 for (int w : it->rw.writes) written.insert(w);
             std::unordered_map<int, Sig*> by_id;
             for (auto& s : sigs_)
-                // With VPI/trace enabled, any never-written (externally driven) non-local signal behaves as an input.
-                if (s->top_port || (vpi() && !s->local && !s->sv_name.empty() && !written.count(s->id))) by_id[s->id] = s.get();
+                // C++ code may write any signal by name, which then behaves as an input. A write through VPI is counted instead.
+                if (s->top_port || (opts_.root_access && !s->local && !s->sv_name.empty() && !written.count(s->id))) by_id[s->id] = s.get();
             for (auto& p : parts_) {
                 std::set<int> seen;
                 for (int i : p.comb)
@@ -30913,6 +30982,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         o += "\n";
         if (!random_classes_.empty()) o += "#include <sstream>\n#include <locale>\n#include <stdexcept>\n";
         if (compat() || has_dpi_) o += "#include \"velosim_verilated.hpp\"\n\n";
+        if (!general_rules_.empty()) o += "#include \"velosim_solver.hpp\"\n\n";
         for (const std::string& block : opts_.header_blocks) o += block + "\n";
         o += "namespace vsim_rt {\n";
         o += "static inline constexpr int64_t vsim_sext_c(uint64_t v, unsigned w) { return (w == 0u || w >= 64u) ? static_cast<int64_t>(v) : static_cast<int64_t>(v << (64u - w)) >> (64u - w); }\n";
@@ -31405,10 +31475,12 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             o+=method_child_members();
         }
         if (process_type_) {
+            // Variable initializers run before any process exists, so process::self() is null in them.
+            o += "  bool _initializing = false;\n";
             if (use_coro_) {
                 o += "  std::shared_ptr<" + process_type_->cpp + "> _process_self(const char* file, unsigned line) {\n"
                      "    auto _ap = vsim_rt::g_active_vproc ? vsim_rt::g_active_vproc->process_owner() : nullptr;\n"
-                     "    if (!_ap) {\n"
+                     "    if (!_ap) {\n      if (_initializing) return nullptr;\n"
                      "      std::fprintf(stderr,\"VSIM_PROCESS_CONTEXT %s:%u: no active process\\n\",file,line);\n"
                      "      _record_task(true,true);\n"
                      "      return nullptr;\n"
@@ -31441,7 +31513,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                         o += "  std::shared_ptr<" + process_type_->cpp + "> _always_proc_" + key + ";\n";
                 }
                 o += "  std::shared_ptr<"+process_type_->cpp+"> _process_self(const char* file, unsigned line) {\n"
-                     "    if (!_current || vsim_rt::active_process_rng!=&_current->_rng) {\n"
+                     "    if (_initializing) return nullptr;\n    if (!_current || vsim_rt::active_process_rng!=&_current->_rng) {\n"
                      "      std::fprintf(stderr,\"VSIM_PROCESS_CONTEXT %s:%u: no active initial process\\n\",file,line);\n"
                      "      _record_task(true,true);\n"
                      "    }\n"
@@ -31466,6 +31538,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             if (mode_users_.contains(c) && shared_rules(c))
                 o+="  unsigned _shared_rules_"+c->cpp+" = "+std::to_string(shared_rules(c))+"u;\n";
         }
+        o+=shared_flags();
         std::unordered_set<const Sig*> in_struct;
         for (auto& pi : parts_)
             for (Sig* s : pi.nba_sigs)
@@ -31891,7 +31964,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         o += "    try {\n";
         if (!used_vif_defs_.empty()) o += "    _init_vifs();\n";
         o += cov_constructor();
-        o += "    init_var_values();\n";
+        o += process_type_ ? "    _initializing = true;\n    init_var_values();\n    _initializing = false;\n" : "    init_var_values();\n";
         // Settle constant drivers and combinational logic before time-0 initial blocks, so a delay-free
         // `initial` reads continuously-assigned nets (`wire [2:0] X = 3'b110; ... if (sub[0].x ...)`) with
         // their driven values (IEEE 1800 leaves the order unspecified; Verilator constant-folds them).
@@ -31985,7 +32058,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             if (once) o += "    if (_shadowed) {\n";
             std::string changed;
             for (Sig* s : P.nba_sigs)
-                if (!s->top_port && !direct_regs_.count(s->id) && (s->vkind || s->mixed || s->blk_process || s->blk_initial || unlisted_.count(s->id)))
+                if (!s->top_port && !direct_regs_.count(s->id) && (s->vkind || s->mixed || s->blk_process || s->blk_initial || unlisted_.count(s->id) || host_writes(s)))
                     changed += "      " + s->shadow + " = " + s->cpp + ";\n";
             if (once) o += changed + "    } else {\n      _shadowed = true;\n  ";
             bool st = false;
@@ -32054,7 +32127,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             std::string joined_seqs; // Bodies of joined processes, after the function that calls them
             if (commits_early()) o += "  // What it leaves: 0 it did nothing, 1 nothing is left to do in this step, 2 maybe more\n";
             o += (commits_early() ? "  int eval_p" : "  void eval_p") + K + (startup_edges_ ? "(bool active_slot = false)" : "()") +
-                 " {\n    if (pin_changed" + K + "()) " + (skips_settle_ && !vpi() ? "{ _changed |= " + lit(kInputsMoved) + "; _settle(); }" : "eval_comb" + K + "();") + "\n";
+                 " {\n    if (pin_changed" + K + "()) " + (skips_settle_ ? "{ _changed |= " + lit(kInputsMoved) + "; _settle(); }" : "eval_comb" + K + "();") + "\n";
             if (!P.edge_code.empty() || !P.chg_code.empty()) {
                 // IEEE 1800-2023 §4.4: settle blocking writes and blocking-derived
                 // edges in the Active region before committing queued NBAs.
@@ -32282,7 +32355,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             o += (!commits_early() ? "  }\n" : P.edge_code.empty() && P.chg_code.empty() ? "    return 0;\n  }\n" : "    return _left;\n  }\n") + joined_seqs;
         }
         if (vpi()) {
-            o += "  void _vpi_sync() {\n    if (vsim_rt::g_dirty) {\n      vsim_rt::g_dirty = false;\n";
+            o += "  uint64_t _synced_writes = 0;\n  void _vpi_sync() {\n    if (vsim_rt::g_host_writes != _synced_writes) {\n      _synced_writes = vsim_rt::g_host_writes;\n";
             for (size_t k = 0; k < parts_.size(); ++k) o += "      _dirty" + std::to_string(k) + " = true;\n";
             o += "    }\n  }\n";
         }
@@ -32318,10 +32391,10 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             if (use_coro_) {
                 const std::string wake = drains_finish() ? "!_finishing && " : "";
                 // Between two evaluations only the inputs and the time change.
-                const bool still = commits_early() && !vpi() && !woken_.count(kTimePassed);
+                const bool still = commits_early() && !woken_.count(kTimePassed);
                 if (still) o += "const bool _moved = pin_changed0();\n      if (_moved) _changed |= " + lit(kInputsMoved) + ";\n      ";
                 else if (skips_settle_) o += "_changed |= " + lit(kTimePassed) + ";\n      if (pin_changed0()) _changed |= " +
-                                        lit(vpi() ? ~uint64_t{0} : kInputsMoved) + ";\n      ";
+                                        lit(kInputsMoved) + ";\n      ";
                 o += std::string("const uint64_t _now = _coro_now();\n      ") + (still ? "if (_moved || !_coro_sched.dyn_trigs.empty()) " : "") + "_coro_check_triggers();\n"
                      "      if (!_finished) { " + std::string(coro_has_nba_ ? "snap0(); " : "") + "_coro_sched.resume_timed(_now); _coro_settle(); }\n"
                      + (commits_early() ? "" : "      if (!_finished) eval_p0();\n") +
@@ -32433,6 +32506,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             // Only scalar inputs have a stored copy to compare with.
             o += "  void _inputs_changed() {";
             for (size_t k = 0; k < parts_.size(); ++k) o += " _dirty" + std::to_string(k) + " = true;";
+            if (skips_settle_) o += " _changed = ~0ULL;"; // Nothing else tells which array changed
             o += " }\n";
         }
         if (!registry()) return o;
@@ -33104,24 +33178,38 @@ EmitResult emit_cpp26_model(const UhdmDatabase& db, const EmitOptions& opts) {
         std::unordered_set<std::string> keep = g.folded_in(result);
         if (keep.empty()) return result;
         // Something outside the combinational logic refers to a folded wire. Keep those wires.
+        g.release_design();
         Gen again(db, opts, g.general_timing());
+        again.chosen_ = g.chosen_;
         again.keep_wires(keep);
         result = again.run();
         if (again.folded_in(result).empty()) return result;
         EmitOptions plain = opts;
         plain.fold_wires = false;
+        again.release_design();
         Gen last(db, plain, g.general_timing());
+        last.chosen_ = g.chosen_;
         return last.run();
     };
     EmitResult result;
-    {
-        Gen g(db, opts);
-        result = generate(g);
-        if (!g.calendar_limited(result) || !opts.enable_coroutines) return result;
+    bool timing = false;
+    // Classes that the constraint solver draws, because no specialized plan fits all their constraints.
+    std::unordered_set<const UhdmNode*> solved;
+    for (;;) {
+        EmitResult attempt;
+        bool limited = false, more = false;
+        {
+            Gen g(db, opts, timing);
+            g.chosen_ = &solved;
+            attempt = generate(g);
+            limited = !timing && opts.enable_coroutines && g.calendar_limited(attempt);
+            more = !limited && g.more_general(solved, attempt.ok());
+        }
+        if (attempt.ok()) result = std::move(attempt);
+        else if (result.errors.empty() && result.header_source.empty()) result = std::move(attempt); // The first refusal says most.
+        if (limited) timing = true;
+        else if (!more) return result;
     }
-    Gen general(db, opts, true);
-    EmitResult retried = generate(general);
-    return retried.ok() ? std::move(retried) : std::move(result);
 }
 
 } // namespace velosim::compiler

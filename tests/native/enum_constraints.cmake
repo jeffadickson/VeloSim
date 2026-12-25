@@ -121,5 +121,17 @@ reject(unknown "typedef enum logic [3:0] { A=4'bxxxx } E; class C; rand E x; end
   "c.randomize();" "VFE_UNSUPPORTED_RAND_ENUM")
 reject(duplicate "typedef enum int { A=1, B=1 } E; class C; rand E x; endclass"
   "c.randomize();" "RAND_ENUM_VALUE")
-reject(too_wide "typedef enum bit [40:0] { A=1 } E; class C; rand E x; endclass"
-  "c.randomize();" "RAND_ENUM_TYPE")
+file(WRITE "${root}/wide.sv" "typedef enum bit [40:0] { A=1, B=41'h10000000000 } E; class C; rand E x; endclass
+module t; C c; int a, b; initial begin c=new; repeat (64) begin if (!c.randomize()) $stop;
+  if (c.x==A) a++; else if (c.x==B) b++; else $stop; end
+  if (a==0 || b==0) $stop; $display(\"wide enum ok\"); $finish; end endmodule\n")
+execute_process(COMMAND "${CC_MODEL}" --binary --top t --Mdir "${root}/wide" "${root}/wide.sv"
+  RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 1200)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "wide enum build ${rc} ${err}")
+endif()
+execute_process(COMMAND "${root}/wide/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 120)
+string(REPLACE "\r" "" out "${out}")
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL "wide enum ok\n")
+  message(FATAL_ERROR "wide enum trace ${rc} [${out}]")
+endif()

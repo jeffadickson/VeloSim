@@ -103,6 +103,9 @@ def campaign_hashes(root, backend):
                       "csharp/cli/RailwayForge.dll", "csharp/cli/vfe-cs.deps.json",
                       "csharp/cli/vfe-cs.runtimeconfig.json", "csharp/runtime/velosim_lv.hpp",
                       "csharp/runtime/velosim_vpi_decls.h", "csharp/runtime/velosim_verilated.hpp"))
+        # A run made before the solver existed has no such file.
+        if (root / "csharp/runtime/velosim_solver.hpp").exists():
+            files.append("csharp/runtime/velosim_solver.hpp")
     else:
         raise ValueError("unknown compiler backend")
     # Only VPI and SystemC drivers need these. A run without them refuses such drivers, and their absence shows in the summary.
