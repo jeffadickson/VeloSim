@@ -3389,6 +3389,8 @@ struct VSlotRef {
     ~VSlotRef() { reset(); }
 
     inline static VSlotRef make(std::coroutine_handle<> c, std::shared_ptr<VProc> proc);
+    // Gives up the slot, whose coroutine is taken already, and returns its process.
+    inline std::shared_ptr<VProc> retire() noexcept;
     void reset() noexcept {
         if (!p) return;
         auto* s = std::exchange(p, nullptr);
@@ -3775,6 +3777,18 @@ inline VSlotRef VSlotRef::make(std::coroutine_handle<> c, std::shared_ptr<VProc>
     return ref;
 }
 
+inline std::shared_ptr<VProc> VSlotRef::retire() noexcept {
+    if (p->strong != 1 || p->weak != 1 || !p->proc || p->proc->spare_slot) {
+        auto proc = p->proc;
+        reset();
+        return proc;
+    }
+    // The usual case: nothing else names the slot, so it and the reference change hands uncounted.
+    auto proc = std::move(p->proc);
+    proc->spare_slot.reset(std::exchange(p, nullptr));
+    return proc;
+}
+
 inline void VSlotRef::release(VCoroSlot* s) noexcept {
     if (auto c = std::exchange(s->coro, nullptr)) c.destroy();
     // Dropping the process can free it, along with a slot it was just given back.
@@ -3849,13 +3863,11 @@ struct VCoroHandle {
             }
         }
         auto c = std::exchange(s->coro, nullptr);
-        auto p = s->proc;
-        if (p) {
+        if (VProc* p = s->proc.get()) {
             if (p->suspended_slot.p == s.get()) p->suspended_slot.reset();
             if (p->state != VProc::KILLED) p->state = VProc::RUNNING;
         }
-        s.reset();
-        VProcActiveGuard _active_guard{std::move(p)};
+        VProcActiveGuard _active_guard{s.retire()};
         c.resume();
         return true;
     }
@@ -3869,14 +3881,16 @@ struct VWaitList {
     size_t sweep_at = 64;
 
     void add(VCoroHandle&& h) {
-        std::vector<VCoroHandle> dead;
-        if (items.size() >= sweep_at) {
-            auto first_dead = std::stable_partition(items.begin(), items.end(),
-                                                    [](const VCoroHandle& w) { return !w.dead(); });
-            dead.assign(std::make_move_iterator(first_dead), std::make_move_iterator(items.end()));
-            items.erase(first_dead, items.end());
-            sweep_at = std::max<size_t>(64, items.size() * 2);
+        if (items.size() < sweep_at) {
+            items.push_back(std::move(h));
+            return;
         }
+        std::vector<VCoroHandle> dead;
+        auto first_dead = std::stable_partition(items.begin(), items.end(),
+                                                [](const VCoroHandle& w) { return !w.dead(); });
+        dead.assign(std::make_move_iterator(first_dead), std::make_move_iterator(items.end()));
+        items.erase(first_dead, items.end());
+        sweep_at = std::max<size_t>(64, items.size() * 2);
         items.push_back(std::move(h));
         // Releasing a waiter can run destructors that reach this list, so `dead` goes last.
     }
@@ -3885,6 +3899,10 @@ struct VWaitList {
 
     // Moves the live waiters to the end of `to`. Both lists keep their storage.
     void move_live_to(std::vector<VCoroHandle>& to) {
+        if (to.empty() && std::none_of(items.begin(), items.end(), [](const VCoroHandle& w) { return w.dead(); })) {
+            items.swap(to);
+            return;
+        }
         std::vector<VCoroHandle> dead;
         for (auto& h : items) (h.dead() ? dead : to).push_back(std::move(h));
         items.clear();
@@ -3900,6 +3918,11 @@ struct VResumeBatch {
 
 private:
     bool resume_all(std::vector<VCoroHandle>& queue) {
+        if (queue.size() == 1) {
+            VCoroHandle only = std::move(queue.front());
+            queue.clear();
+            return only.resume();
+        }
         auto batch = std::move(storage);
         batch.swap(queue);
         bool any = false;
