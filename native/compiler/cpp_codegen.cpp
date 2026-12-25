@@ -21506,6 +21506,85 @@ protected:
         const SvaStep& s = steps[0];
         return !s.dmin && !s.dmax && s.rmin == 1 && s.rmax == 1 && !s.rep_kind && s.match_fn < 0;
     }
+    // A property where every attempt is at one place at a time: delays and repetitions have a fixed length, except the
+    // last delay before the end. Then the open attempts are bits of one word that moves on with each clock tick.
+    // Bit p is the attempt whose next check comes p ticks after its start.
+    struct SvaTrack {
+        struct Check { int leaf; uint64_t at; bool ante, last; }; // Which places evaluate a leaf, and whether it ends the attempt
+        std::vector<Check> checks;
+        int end = 0;            // The last place
+        bool unbounded = false; // An attempt can wait at the last place without a limit
+    };
+    static std::optional<SvaTrack> sva_track(const std::vector<SvaStep>& ante, const std::vector<SvaStep>& cons, bool nonoverlap) {
+        SvaTrack t;
+        int at = 0;
+        const auto add = [&](const std::vector<SvaStep>& steps, bool is_ante) {
+            for (size_t i = 0; i < steps.size(); ++i) {
+                const SvaStep& s = steps[i];
+                const bool final = i + 1 == steps.size(), ranged = s.dmax != s.dmin;
+                if (s.rep_kind || s.match_fn >= 0 || s.rmin != s.rmax || s.rmin < 1 || (s.terminal && !final)) return false;
+                if (ranged && (is_ante || !final || s.rmin != 1)) return false;
+                if (s.dmin > 60 || s.rmin > 60 || at + s.dmin + s.rmin > 60) return false;
+                at += s.dmin;
+                const bool last = final && !is_ante;
+                if (ranged) {
+                    t.unbounded = s.dmax >= 1 << 28;
+                    const int more = t.unbounded ? 0 : s.dmax - s.dmin;
+                    if (more > 60 || at + more > 60) return false;
+                    t.checks.push_back({s.leaf, ((uint64_t{2} << more) - 1) << at, false, true});
+                    at += more;
+                    continue;
+                }
+                const uint64_t before = ((uint64_t{1} << (s.rmin - 1)) - 1) << at;
+                at += s.rmin - 1;
+                if (last && before) t.checks.push_back({s.leaf, before, false, false});
+                t.checks.push_back({s.leaf, last ? uint64_t{1} << at : before | uint64_t{1} << at, is_ante, last});
+            }
+            return !steps.empty();
+        };
+        if (!ante.empty()) {
+            if (!add(ante, true)) return std::nullopt;
+            at += nonoverlap;
+        }
+        if (!add(cons, false)) return std::nullopt;
+        t.end = at;
+        return t;
+    }
+    // One clock tick of such a property. Sets f if it failed.
+    std::string sva_track_tick(const SvaTrack& t, const std::string& prop, const std::vector<std::string>& leaves, const std::string& start,
+                               const std::string& count_pass, const std::string& count_fail, bool neg) const {
+        const bool stays = t.end || t.unbounded;
+        const std::string in = "          ";
+        std::string o = "        {\n" + in + "uint64_t w = " + (stays ? prop + ".open << 1 | " : std::string()) + "uint64_t{" + start + "};\n";
+        const auto result = [&](bool holds, const std::string& n) {
+            const bool passes = holds != neg;
+            const std::string& counts = passes ? count_pass : count_fail;
+            if (counts == "false") return std::string();
+            std::string add = prop + (passes ? ".passes += " : ".fails += ") + n + ";";
+            if (!passes) add += " f = true;";
+            return counts == "true" ? add + " " : "if (" + counts + ") { " + add + " } ";
+        };
+        const auto ones = [&](uint64_t at) {
+            return at & (at - 1) ? "static_cast<uint64_t>(std::popcount(w & " + lit(at) + "))" : std::string("1");
+        };
+        for (const auto& c : t.checks) {
+            const std::string at = lit(c.at), value = "(" + leaves[static_cast<size_t>(c.leaf)] + ")({})", drop = "w &= " + lit(~c.at) + ";";
+            if (c.ante) {
+                o += in + "if ((w & " + at + ") && !" + value + ") " + drop + "\n";
+            } else if (!c.last) {
+                o += in + "if ((w & " + at + ") && !" + value + ") { " + result(false, ones(c.at)) + drop + " }\n";
+            } else if (t.unbounded) {
+                o += in + "if (const uint64_t n = " + prop + ".late + ((w & " + at + ") != 0)) {\n" + in + "  " + drop + "\n" + in + "  if (" + value + ") { " +
+                     result(true, "n") + prop + ".late = 0; }\n" + in + "  else " + prop + ".late = n;\n" + in + "}\n";
+            } else {
+                const uint64_t end = uint64_t{1} << t.end;
+                o += in + "if (w & " + at + ") {\n" + in + "  if (" + value + ") { " + result(true, ones(c.at)) + drop + " }\n" + in + "  else " +
+                     (c.at == end ? "" : "if (w & " + lit(end) + ") ") + "{ " + result(false, "1") + "w &= " + lit(~end) + "; }\n" + in + "}\n";
+            }
+        }
+        if (stays) o += in + prop + ".open = w;\n";
+        return o + "        }\n";
+    }
     struct SvaHist { int depth; std::string expr; int past = 0; };
     size_t sva_past_variables_ = 0;
     struct SvaCtx {
@@ -21526,12 +21605,72 @@ protected:
     std::vector<SvaItem> proc_sva_items_;
     std::vector<std::string> proc_sva_conds_;
     std::string sva_decl_, sva_init_, sva_tick_, sva_tick_ev_, sva_actions_, sva_observe_, sva_disable_, sva_final_;
+    bool sva_observes() const { return !sva_observe_.empty() || !sva_disable_.empty(); } // Whether the model has _sva_observe()
+    std::string sva_kill_, sva_kill_ev_; // Drop open attempts after $assertkill, for _sva_tick() and _sva_tick_ev().
+    // A clock edge that assertions wait for. Assertions with the same clock test it once.
+    struct SvaEdge { std::string value, edge; bool event; };
+    std::vector<SvaEdge> sva_edges_;
     // A clocking event on a variable that the design writes is seen at the start of the next evaluation.
     // The values sampled for it are those of the start of this one, so they are kept until then.
     std::string sva_refresh_;
     bool sva_holds_samples_ = false; // $sampled reads a kept value.
     bool sva_in_disable_ = false;    // The expression is a disable condition.
     std::string sva_keep_;           // Keeps $sampled values before anything runs in a time step.
+
+    // `edge` tests the kept value (written \x01) against the new one (\x02).
+    std::string sva_edge(const std::string& value, const std::string& edge, bool event) {
+        size_t i = 0;
+        while (i < sva_edges_.size() && !(sva_edges_[i].value == value && sva_edges_[i].edge == edge && sva_edges_[i].event == event)) ++i;
+        if (i == sva_edges_.size()) sva_edges_.push_back({value, edge, event});
+        return "_sva_edge" + std::to_string(i) + "_";
+    }
+    // One part of a tick function, run if `condition` holds. sva_tick_body() joins neighbors with the same condition.
+    static std::string sva_tick_part(const std::string& condition, const std::string& code) {
+        return "\x01" + condition + "\x02" + code + "\x03";
+    }
+    std::string sva_tick_body(const std::string& parts, const std::string& kill, bool event) const {
+        std::string o;
+        if (!kill.empty()) {
+            const std::string seq = event ? "_sva_kill_seq_ev" : "_sva_kill_seq";
+            o += "    if (_ctx && _ctx->assertKillSeq() != " + seq + ") {\n      " + seq + " = _ctx->assertKillSeq();\n" + kill + "    }\n";
+        }
+        for (size_t i = 0; i < sva_edges_.size(); ++i) {
+            const auto I = std::to_string(i);
+            const auto& e = sva_edges_[i];
+            if (e.event != event || parts.find("_sva_edge" + I + "_") == std::string::npos) continue;
+            const auto now = "_sva_now" + I, kept = "_sva_clk" + I;
+            std::string test;
+            for (size_t k = 0; k < e.edge.size(); ++k) {
+                if (e.edge[k] == '\x01') test += kept;
+                else if (e.edge[k] == '\x02') test += now;
+                else test += e.edge[k];
+            }
+            o += "    const uint8_t " + now + " = static_cast<uint8_t>(" + e.value + ");\n    const bool _sva_edge" + I + "_ = " + test + ";\n    " +
+                 kept + " = " + now + ";\n";
+        }
+        std::string open;
+        for (size_t at = 0; at < parts.size();) {
+            if (parts[at] != '\x01') {
+                const size_t end = std::min(parts.find('\x01', at), parts.size());
+                if (!open.empty()) o += "    }\n";
+                open.clear();
+                o.append(parts, at, end - at);
+                at = end;
+                continue;
+            }
+            const size_t code = parts.find('\x02', at), end = parts.find('\x03', code);
+            const std::string condition = parts.substr(at + 1, code - at - 1);
+            if (condition != open) {
+                if (!open.empty()) o += "    }\n";
+                o += "    if (" + condition + ") {\n";
+                open = condition;
+            }
+            o.append(parts, code + 1, end - code - 1);
+            at = end + 1;
+        }
+        if (!open.empty()) o += "    }\n";
+        return o;
+    }
 
     static bool stmt_has_concurrent_sva(Node* s) {
         if (!s) return false;
@@ -22381,7 +22520,7 @@ protected:
             };
             // What this assertion adds, to take it back when only a formula can hold the property.
             std::string* const parts[] = {&sva_decl_, &sva_init_, &sva_tick_, &sva_tick_ev_, &sva_actions_,
-                                          &sva_observe_, &sva_disable_, &sva_final_, &sva_refresh_};
+                                          &sva_observe_, &sva_disable_, &sva_final_, &sva_refresh_, &sva_kill_, &sva_kill_ev_};
             std::array<size_t, std::size(parts)> written{};
             for (size_t i = 0; i < written.size(); ++i) written[i] = parts[i]->size();
             const size_t errors = res_.errors.size(), repeats = repeated_errors_;
@@ -22491,17 +22630,25 @@ protected:
                     ante_isolate |= stp.rep_kind != 0 || stp.dmax > stp.dmin || stp.rmax > stp.rmin ||
                                     (stp.terminal && i + 1 < cx.ante.size());
                 }
-                // Properties made of Booleans are checked in place, without calls through a table.
+                // Properties with simple sequences are checked in place, without calls through a table.
                 const bool every_match = kind == 2 && a->get_field_bool("VpiIsCoverSequence") && !has_ante && !has_and_rhs && !neg;
-                const bool in_place = !followed_by && !ante_isolate && !has_and_rhs && !every_match && abort_list.empty() && acc_cond.empty() &&
-                                      rej_cond.empty() && cx.local_inits.empty() && one_boolean(cx.cons) && (!has_ante || one_boolean(cx.ante));
+                std::optional<SvaTrack> track;
+                if (!followed_by && !ante_isolate && !has_and_rhs && !every_match && abort_list.empty() && acc_cond.empty() && rej_cond.empty() &&
+                    cx.local_inits.empty() && cx.match_fns.empty() && has_ante == !cx.ante.empty())
+                    track = sva_track(cx.ante, cx.cons, nonov);
+                const bool in_place = track.has_value();
                 std::vector<std::string> leaf_code = cx.leaves;
                 std::string guard_code = br.guard;
                 const std::string I = std::to_string(idx);
                 std::string name = a->name().empty() ? (std::string("assert") + I) : a->name();
-                std::string& tick_dst = all_ev_clk ? sva_tick_ev_ : sva_tick_;
+                std::string& tick_parts = all_ev_clk ? sva_tick_ev_ : sva_tick_;
+                std::string tick_dst, tick_if;
+                const bool shares_edge = clk_terms.size() == 1 && clk_terms[0].kind >= 1 && clk_terms[0].kind <= 3;
+                // Such a property never has an attempt open between two ticks.
+                const bool ends_at_once = in_place && !track->end && !track->unbounded;
                 sva_decl_ += "  vsim_rt::sva::Prop _sva" + I + ";\n";
-                if (clk_terms.size() == 1) {
+                if (shares_edge) {
+                } else if (clk_terms.size() == 1) {
                     const auto& ct = clk_terms[0];
                     if (ct.kind == 5) sva_decl_ += "  uint64_t _svaev" + I + " = 0;\n";
                     else sva_decl_ += "  " + ct.prev_ty + " _svaprev" + I + "{};\n";
@@ -22565,29 +22712,31 @@ protected:
                     guard_code = guard;
                     sva_init_ += "      P.enabled = [this]() -> bool { return " + guard + "; };\n";
                 }
-                sva_init_ += "      P.last_kill_seq = _ctx ? _ctx->assertKillSeq() : 0ULL;\n";
                 auto emit_term_init = [&](const SvaClkTerm& ct, const std::string& ts) {
                     if (ct.kind == 5) sva_init_ += "      _svaev" + ts + " = (" + ct.expr + ").gen();\n";
                     else if (ct.kind == 4) sva_init_ += "      _svaprev" + ts + " = static_cast<" + ct.prev_ty + ">(" + ct.expr + ");\n";
                     else sva_init_ += "      _svaprev" + ts + " = static_cast<uint8_t>(" + ct.expr + ");\n";
                 };
-                if (clk_terms.size() == 1) emit_term_init(clk_terms[0], I);
+                if (shares_edge) {}
+                else if (clk_terms.size() == 1) emit_term_init(clk_terms[0], I);
                 else for (size_t ti = 0; ti < clk_terms.size(); ++ti) emit_term_init(clk_terms[ti], I + "_" + std::to_string(ti));
                 sva_init_ += "    }\n";
                 const std::string kind_bit = "(" + std::to_string(1u << (kind == 2 ? 8 : kind == 1 ? 16 : 0)) + "u)";
-                std::string tick_call = "_sva" + I + (in_place ? ".tick_boolean(" : ".tick(");
-                if (kind != 2 && assert_actions())
-                    tick_call += assertions() + (br.vacuous ? ".vacuous" : ".pass") + kind_bit + ", " + assertions() + ".fail" + kind_bit;
-                else if (in_place) tick_call += "true, true";
-                if (in_place) {
-                    const auto value = [&](const std::vector<SvaStep>& steps) { return "[&] { return (" + leaf_code[static_cast<size_t>(steps[0].leaf)] + ")({}); }"; };
-                    tick_call += ", " + (guard_code.empty() ? std::string("true") : "static_cast<bool>(" + guard_code + ")") + ", " +
-                                 (has_ante ? value(cx.ante) : std::string("[] { return true; }")) + ", " + value(cx.cons);
+                std::string count_pass = "true", count_fail = "true";
+                if (kind != 2 && assert_actions()) {
+                    count_pass = assertions() + (br.vacuous ? ".vacuous" : ".pass") + kind_bit;
+                    count_fail = assertions() + ".fail" + kind_bit;
                 }
-                tick_call += ")";
+                std::string tick_call = "_sva" + I + ".tick(" + (kind != 2 && assert_actions() ? count_pass + ", " + count_fail : std::string()) + ")";
+                // Nothing reads the number of passes without a pass action.
+                if (in_place && kind != 2 && !ref1(a, "Stmt")) count_pass = "false";
                 if (cx.uses_future) tick_call = "(_svf_valid" + I + " ? " + tick_call + " : false)";
-                tick_dst += "    {\n";
-                if (clk_terms.size() == 1) {
+                if (!shares_edge) tick_dst += "    {\n";
+                if (shares_edge) {
+                    const auto& ct = clk_terms[0];
+                    const std::string raw_e = ct.kind == 1 ? "(!\x01 && \x02)" : ct.kind == 3 ? "(\x01 != \x02)" : "(\x01 && !\x02)";
+                    tick_if = sva_edge(ct.expr, raw_e + (ct.iff.empty() ? std::string() : " && (" + ct.iff + ")"), all_ev_clk);
+                } else if (clk_terms.size() == 1) {
                     const auto& ct = clk_terms[0];
                     if (ct.kind == 5) {
                         const std::string cond = "(_g != _svaev" + I + ")" + (ct.iff.empty() ? std::string() : " && (" + ct.iff + ")");
@@ -22596,12 +22745,6 @@ protected:
                         const std::string cmp = ct.wide ? ("!(c == _svaprev" + I + ")") : ("(c != _svaprev" + I + ")");
                         const std::string cond = cmp + (ct.iff.empty() ? std::string() : " && (" + ct.iff + ")");
                         tick_dst += "      const " + ct.prev_ty + " c = static_cast<" + ct.prev_ty + ">(" + ct.expr + ");\n      const bool edge = " + cond + ";\n      _svaprev" + I + " = c;\n";
-                    } else {
-                        const std::string raw_e = ct.kind == 1 ? ("(!_svaprev" + I + " && c)")
-                                                : ct.kind == 3 ? ("(_svaprev" + I + " != c)")
-                                                : ("(_svaprev" + I + " && !c)");
-                        const std::string cond = raw_e + (ct.iff.empty() ? std::string() : " && (" + ct.iff + ")");
-                        tick_dst += "      const uint8_t c = static_cast<uint8_t>(" + ct.expr + ");\n      const bool edge = " + cond + ";\n      _svaprev" + I + " = c;\n";
                     }
                 } else {
                     std::string any_e;
@@ -22628,7 +22771,17 @@ protected:
                     }
                     tick_dst += "      const bool edge = " + any_e + ";\n";
                 }
-                tick_dst += "      if (_ctx && _ctx->assertKillSeq() != _sva" + I + ".last_kill_seq) { _sva" + I + ".last_kill_seq = _ctx->assertKillSeq(); _sva" + I + ".kill(); }\n      if (edge && " + assertions() + ".enabled" + kind_bit + ") {\n        const bool f = " + tick_call + ";\n";
+                if (!ends_at_once) (all_ev_clk ? sva_kill_ev_ : sva_kill_) += "      _sva" + I + ".kill();\n";
+                const std::string enabled = assertions() + ".enabled" + kind_bit;
+                if (shares_edge) tick_dst += "      {\n";
+                else tick_dst += "      if (edge && " + enabled + ") {\n";
+                if (in_place) {
+                    const std::string start = guard_code.empty() ? "true" : "static_cast<bool>(" + guard_code + ")";
+                    tick_dst += "        bool f = false;\n" + (cx.uses_future ? "        if (_svf_valid" + I + ")\n" : std::string()) +
+                                sva_track_tick(*track, "_sva" + I, leaf_code, start, count_pass, count_fail, neg);
+                } else {
+                    tick_dst += "        const bool f = " + tick_call + ";\n";
+                }
                 if (cx.uses_future) tick_dst += "        _svf_valid" + I + " = true;\n";
                 const auto hist_now = [&](size_t k) {
                     if (!holds_samples) return cx.hist[k].expr;
@@ -22675,9 +22828,16 @@ protected:
                         const std::string prop = "_sva" + I;
                         const std::string passes = !pass_code.empty() ? "_sva_done_passes" + I : kind == 2 ? "_sva_cov_done" + I : prop + ".passes";
                         const std::string fails = kind != 2 ? "_sva_done_fails" + I : prop + ".fails";
-                        tick_dst += "        _sva_ticked = true;\n";
+                        // check_disable() only has something to do for an open attempt or a new result.
+                        std::string result;
+                        if (in_place) {
+                            if (!ends_at_once) result = prop + ".open || " + prop + ".late";
+                            if (passes != prop + ".passes") result += (result.empty() ? "" : " || ") + passes + " != " + prop + ".passes";
+                            if (fails != prop + ".fails") result += (result.empty() ? "" : " || ") + fails + " != " + prop + ".fails";
+                        }
+                        tick_dst += result.empty() ? "        _sva_ticked = true;\n" : "        if (" + result + ") _sva_ticked = true;\n";
                         sva_disable_ += "    " + prop + ".check_disable(" + passes + ", " + fails + (in_place ? ", " + dis : std::string()) + ");\n";
-                        sva_observe_ += "    " + prop + ".observe_disable(" + (in_place ? dis : std::string()) + ");\n";
+                        if (!ends_at_once) sva_observe_ += "    " + prop + ".observe_disable(" + (in_place ? dis : std::string()) + ");\n";
                         if (kind == 2) sva_observe_ += "    " + cover;
                     }
                 }
@@ -22707,7 +22867,8 @@ protected:
                         sva_observe_ += obs;
                     }
                 }
-                tick_dst += "      }\n    }\n";
+                tick_dst += shares_edge ? "      }\n" : "      }\n    }\n";
+                tick_parts += shares_edge ? sva_tick_part(tick_if + " && " + enabled, tick_dst) : tick_dst;
                 ++idx;
             }
             if (res_.errors.size() + repeated_errors_ != errors + repeats && has_property_op(whole)) {
@@ -28790,7 +28951,7 @@ protected:
         }
         if (!observed_fire.empty())
             o += "      if (!_finished) {\n" + observed_fire + "        if (" + wake + "_coro_resume_triggers()) continue;\n      }\n";
-        if (!sva_observe_.empty()) o += "      if (!_finished) _sva_observe();\n";
+        if (sva_observes()) o += "      if (!_finished) _sva_observe();\n";
         if (!sva_actions_.empty()) o += "      if (!_finished && _sva_pending) { _sva_react(); continue; }\n";
         o += "      break;\n";
         o += "    }\n";
@@ -28895,7 +29056,7 @@ protected:
     // going back to the scheduler first.
     bool commits_early() const {
         return skips_settle_ && use_coro_ && coro_has_nba_ && !(has_delay_ && !oscillators_.empty()) && sva_tick_.empty() && sva_tick_ev_.empty() &&
-               sva_observe_.empty() && sva_actions_.empty() && sva_disable_.empty() && clocking_blocks_.empty() && !timed_masks_ &&
+               !sva_observes() && sva_actions_.empty() && sva_disable_.empty() && clocking_blocks_.empty() && !timed_masks_ &&
                std::none_of(coro_trigs_.begin(), coro_trigs_.end(), [](const auto& tr) { return tr.observed; });
     }
 
@@ -29194,7 +29355,9 @@ protected:
                 const auto u = users.find(w);
                 if (u == users.end() || (u->second.size() == 1 && *u->second.begin() == i)) found.push_back(w);
             }
-            if (found.empty()) continue;
+            // A process with many registers seldom changes them all, and a commit compares them faster together.
+            constexpr size_t most = 6;
+            if (found.empty() || found.size() > most) continue;
             direct_seqs_.insert(i);
             direct_regs_.insert(found.begin(), found.end());
             for (int w : found) direct_sigs_[w] = sigs.at(w);
@@ -29353,9 +29516,26 @@ protected:
     }
 
     // Groups the units of settled logic into cells and puts the cells in order.
+    // How much work generated code is, on the scale of its length. Casts and parentheses are most of the text, but do nothing.
+    static size_t work(const std::string& code) {
+        size_t n = 0;
+        for (size_t i = 0; i < code.size(); ++i) {
+            if (code[i] == 's' && code.compare(i, 12, "static_cast<") == 0) {
+                int depth = 0;
+                for (i += 11; i < code.size(); ++i) {
+                    if (code[i] == '<') ++depth;
+                    else if (code[i] == '>' && --depth == 0) break;
+                }
+                continue;
+            }
+            n += code[i] != ' ' && code[i] != '(' && code[i] != ')' && code[i] != '\n';
+        }
+        return n * 23 / 10;
+    }
+
     void plan_cells() {
         const size_t count = settle_units_.size();
-        std::vector<size_t> size(count, 0);
+        std::vector<size_t> size(count, 0), work_of(count, 0);
         std::vector<int> all(count);
         std::unordered_map<int, std::set<int>> next;
         std::unordered_map<int, std::vector<int>> writers, readers;
@@ -29365,6 +29545,7 @@ protected:
             for (int i : settle_units_[u]) {
                 const Item& it = *items_[static_cast<size_t>(i)];
                 size[u] += it.code.size();
+                work_of[u] += work(it.code);
                 for (int w : it.rw.writes) if (auto& list = writers[w]; list.empty() || list.back() != all[u]) list.push_back(all[u]);
                 for (int r : it.rw.reads) if (auto& list = readers[r]; list.empty() || list.back() != all[u]) list.push_back(all[u]);
             }
@@ -29387,7 +29568,7 @@ protected:
         };
         contract(all);
         // Works on groups from here: weight, successors and what each one reads.
-        struct Cell { std::vector<int> units; size_t size = 0; std::set<int> to, from; std::set<int> sources; uint64_t causes = 0; bool gone = false; };
+        struct Cell { std::vector<int> units; size_t size = 0, work = 0; std::set<int> to, from; std::set<int> sources; uint64_t causes = 0; bool gone = false; };
         std::vector<Cell> cells(members.size());
         std::vector<int> cell(count);
         for (size_t g = 0; g < members.size(); ++g)
@@ -29396,6 +29577,7 @@ protected:
             Cell& c = cells[static_cast<size_t>(cell[u])];
             c.units.push_back(static_cast<int>(u));
             c.size += size[u];
+            c.work += work_of[u];
             for (int v : next[static_cast<int>(u)])
                 if (cell[static_cast<size_t>(v)] != cell[u]) {
                     c.to.insert(cell[static_cast<size_t>(v)]);
@@ -29433,6 +29615,7 @@ protected:
             Cell& b = cells[static_cast<size_t>(into)];
             b.units.insert(b.units.end(), a.units.begin(), a.units.end());
             b.size += a.size;
+            b.work += a.work;
             b.sources.insert(a.sources.begin(), a.sources.end());
             b.causes |= a.causes;
             for (int v : a.to) {
@@ -29472,13 +29655,32 @@ protected:
         }
         // A cell pays only if what it can skip outweighs comparing what it wrote. Its first reader in order can
         // always take it in: a path between the two through another cell would make that one the first.
-        std::vector<std::set<int>> unit_writes(count);
+        std::vector<std::set<int>> unit_writes(count), unit_reads(count);
         for (size_t u = 0; u < count; ++u)
             for (int i : settle_units_[u]) {
-                const auto& w = items_[static_cast<size_t>(i)]->rw.writes;
-                unit_writes[u].insert(w.begin(), w.end());
+                const auto& rw = items_[static_cast<size_t>(i)]->rw;
+                unit_writes[u].insert(rw.writes.begin(), rw.writes.end());
+                unit_reads[u].insert(rw.reads.begin(), rw.reads.end());
             }
         constexpr size_t per_compare = 360; // Characters of code that cost as much as one comparison
+        // The part of what `b` reads from elsewhere that `a` neither reads nor writes, in percent. The more it is, the
+        // more often `b` runs while `a` could have been skipped.
+        const auto foreign = [&](const Cell& a, const Cell& b) {
+            std::set<int> known, own, inputs;
+            for (int u : a.units)
+                for (const auto* ids : {&unit_reads[static_cast<size_t>(u)], &unit_writes[static_cast<size_t>(u)]}) known.insert(ids->begin(), ids->end());
+            for (int u : b.units) {
+                own.insert(unit_writes[static_cast<size_t>(u)].begin(), unit_writes[static_cast<size_t>(u)].end());
+                inputs.insert(unit_reads[static_cast<size_t>(u)].begin(), unit_reads[static_cast<size_t>(u)].end());
+            }
+            size_t all = 0, others = 0;
+            for (int id : inputs)
+                if (!own.count(id)) {
+                    ++all;
+                    others += !known.count(id);
+                }
+            return all ? others * 100 / all : 0;
+        };
         for (int round = 0; round < 6; ++round) {
             const auto sorted = order();
             std::vector<int> at(cells.size(), 0);
@@ -29495,9 +29697,11 @@ protected:
                     for (int w : unit_writes[static_cast<size_t>(u)])
                         if (const auto r = readers.find(w); r != readers.end())
                             compared += std::any_of(r->second.begin(), r->second.end(), [&](int v) { return cell[static_cast<size_t>(v)] != c; });
-                if (a.size >= per_compare * (compared + 1)) continue;
                 const int first = *std::min_element(a.to.begin(), a.to.end(), [&](int x, int y) { return at[static_cast<size_t>(x)] < at[static_cast<size_t>(y)]; });
-                if (touched.count(first) || a.size + cells[static_cast<size_t>(first)].size > twin) continue;
+                const Cell& b = cells[static_cast<size_t>(first)];
+                if (touched.count(first) || a.work + b.work > twin) continue;
+                // Joined, `a` also runs when only `b` had to, and now and then the other way around.
+                if (a.work * (100 + foreign(a, b)) / 200 + b.work / 10 >= per_compare * (compared + 1)) continue;
                 join(c, first);
                 touched.insert(first);
                 changed = true;
@@ -31363,6 +31567,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         const bool mt = parts_.size() >= 2;
         std::string o;
         o += "// Generated by velosim_cc (direct C++26 RTL compiler). Do not edit.\n#pragma once\n";
+        o += "#if defined(__clang__) && defined(__OPTIMIZE__)\n#define VSIM_UNROLL _Pragma(\"clang loop unroll(full)\")\n#else\n#define VSIM_UNROLL\n#endif\n";
         o += "#include <array>\n#include <bit>\n#include <cmath>\n#include <cstddef>\n#include <cstdint>\n#include <vector>\n";
         if (any_oop_ || any_container_ || use_coro_) o += "#include <algorithm>\n#include <deque>\n#include <map>\n#include <set>\n#include <memory>\n#include <numeric>\n#include <utility>\n";
         if (method_fork_site_) o+="#include <functional>\n#include <utility>\n";
@@ -32101,6 +32306,9 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             for (const auto& [ft, fnm] : f->static_formal_decls)
                 o += "  " + ft + " " + fnm + "{};\n";
         o += sva_decl_;
+        if (!sva_kill_.empty()) o += "  uint64_t _sva_kill_seq = 0;\n";
+        if (!sva_kill_ev_.empty()) o += "  uint64_t _sva_kill_seq_ev = 0;\n";
+        for (size_t i = 0; i < sva_edges_.size(); ++i) o += "  uint8_t _sva_clk" + std::to_string(i) + "{};\n";
         if (!sva_actions_.empty()) {
             // One reactive NBA batch after all design workers have finished.
             // A design edge need not exist for an assertion clock to fire.
@@ -32113,12 +32321,12 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             if (mt) o += "    eval_epi();\n";
             o += "  }\n";
         }
-        if (!sva_tick_.empty()) o += "  void _sva_tick() {\n" + sva_tick_ + sva_refresh_ + "  }\n";
+        if (!sva_tick_.empty()) o += "  void _sva_tick() {\n" + sva_tick_body(sva_tick_, sva_kill_, false) + sva_refresh_ + "  }\n";
         if (!sva_keep_.empty()) o += "  void _sva_keep() {\n" + sva_keep_ + "  }\n";
-        if (!sva_tick_ev_.empty()) o += "  void _sva_tick_ev() {\n" + sva_tick_ev_ + "  }\n";
+        if (!sva_tick_ev_.empty()) o += "  void _sva_tick_ev() {\n" + sva_tick_body(sva_tick_ev_, sva_kill_ev_, true) + "  }\n";
         if (!sva_disable_.empty())
             o += "  bool _sva_ticked = false;\n  void _sva_disable() {\n    if (!_sva_ticked) return;\n    _sva_ticked = false;\n" + sva_disable_ + "  }\n";
-        if (!sva_observe_.empty())
+        if (sva_observes())
             o += "  void _sva_observe() {\n" + std::string(sva_disable_.empty() ? "" : "    _sva_disable();\n") + sva_observe_ + "  }\n";
         o += "\n";
         plan_settle();
@@ -32457,6 +32665,10 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         o += "    _init_done = true;\n" + wake_visible();
         if (cov_active_) o += "    _vcov_static = 1;\n";
         o += "    init_static();\n";
+        if (!sva_kill_.empty()) o += "    _sva_kill_seq = _ctx ? _ctx->assertKillSeq() : 0ULL;\n";
+        if (!sva_kill_ev_.empty()) o += "    _sva_kill_seq_ev = _ctx ? _ctx->assertKillSeq() : 0ULL;\n";
+        for (size_t i = 0; i < sva_edges_.size(); ++i)
+            o += "    _sva_clk" + std::to_string(i) + " = static_cast<uint8_t>(" + sva_edges_[i].value + ");\n";
         o += sva_init_ + sva_refresh_;
         if (cov_active_) o += "    _vcov_hold = false;\n    _vcov_cause = " + lit(~uint64_t{0}) + ";\n";
         for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
@@ -32852,13 +33064,13 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         if (!inputs.empty()) o += "  void _input_sync() {" + inputs + " }\n";
         const std::string evtick = sva_tick_ev_.empty() ? std::string() : " if (!_finished) _sva_tick_ev();";
         const std::string react = std::string(qual_reports_.empty() ? "" : " if (!_finished) _qual_report();") + evtick +
-            (sva_observe_.empty() ? "" : " if (!_finished) _sva_observe();") + (sva_actions_.empty() ? "" :
+            (!sva_observes() ? "" : " if (!_finished) _sva_observe();") + (sva_actions_.empty() ? "" :
             " if (!_finished && _sva_pending) _sva_react();");
-        const std::string finish_sva = (!qual_reports_.empty() || !sva_tick_ev_.empty() || !sva_observe_.empty() || !sva_actions_.empty())
+        const std::string finish_sva = (!qual_reports_.empty() || !sva_tick_ev_.empty() || sva_observes() || !sva_actions_.empty())
             ? ("    if (_finished && !_aborted" + std::string(drains_finish() ? " && !_drained" : "") + ") { try { " +
                std::string(qual_reports_.empty() ? "" : "_qual_report(); ") +
                std::string(sva_tick_ev_.empty() ? "" : "_sva_tick_ev(); ") +
-               std::string(sva_observe_.empty() ? "" : "_sva_observe(); ") +
+               std::string(!sva_observes() ? "" : "_sva_observe(); ") +
                std::string(sva_actions_.empty() ? "" : "if (_sva_pending) _sva_react(); ") +
                "} catch (const ModelExit&) {} }\n")
             : std::string();
