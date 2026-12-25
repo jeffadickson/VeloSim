@@ -23943,16 +23943,19 @@ protected:
     int chg_id(Node* expr, Node* scope) {
         Node* save = cur_scope_;
         cur_scope_ = scope;
-        bool is_s = is_str_expr(expr);
-        SW s = is_s ? SW{1, false} : self(expr);
-        std::string c = is_s ? gen_str_expr(expr) : gen(expr, s.w, s.s);
-        std::string t = is_s ? "std::string" : stype(s.w);
+        std::string c, t;
         // A whole fixed array changes when any of its elements does.
-        if (expr->object_type() == OT::RefObj)
-            if (const Arr* a = resolve_ref(expr).arr; a && a->akind == 0) {
-                c = acc_arr(a);
-                t = "decltype(" + c + ")";
-            }
+        const Arr* whole = expr->object_type() == OT::RefObj ? resolve_ref(expr).arr : nullptr;
+        if (expr->object_type() == OT::HierPath && !resolve_vif_member(expr).ok && !resolve_cls_hier(expr).ok) whole = resolve_arr_expr(expr);
+        if (whole && whole->akind == 0) {
+            c = acc_arr(whole);
+            t = "decltype(" + c + ")";
+        } else {
+            const bool is_s = is_str_expr(expr);
+            const SW s = is_s ? SW{1, false} : self(expr);
+            c = is_s ? gen_str_expr(expr) : gen(expr, s.w, s.s);
+            t = is_s ? "std::string" : stype(s.w);
+        }
         cur_scope_ = save;
         std::string key = t + ":" + c;
         PartInfo& p = parts_[static_cast<size_t>(cur_part_)];
