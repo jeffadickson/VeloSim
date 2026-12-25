@@ -21498,6 +21498,12 @@ protected:
 
     // ---------------- SVA (concurrent assertions) ----------------
     struct SvaStep { int dmin, dmax, leaf, rmin, rmax; bool terminal = false; int rep_kind = 0; int match_fn = -1; };
+    // One Boolean, checked at the clock tick where the sequence begins.
+    static bool one_boolean(const std::vector<SvaStep>& steps) {
+        if (steps.size() != 1) return false;
+        const SvaStep& s = steps[0];
+        return !s.dmin && !s.dmax && s.rmin == 1 && s.rmax == 1 && !s.rep_kind && s.match_fn < 0;
+    }
     struct SvaHist { int depth; std::string expr; int past = 0; };
     size_t sva_past_variables_ = 0;
     struct SvaCtx {
@@ -22456,6 +22462,21 @@ protected:
                             followed_by = (t == V::VpiOverlapFollowedByOp || t == V::VpiNonOverlapFollowedByOp);
                             nonov = (t == V::VpiNonOverlapImplyOp || t == V::VpiNonOverlapFollowedByOp);
                             sva_seq(ops[0], cx.ante, d0, d0);
+                            // a |-> (b |-> c) says the same as a && b |-> c, also about attempts without a result.
+                            for (Node* rest = unwrap_prop(ops[1]); !followed_by && !nonov && cx.ok && one_boolean(cx.ante) && rest &&
+                                                                   rest->object_type() == OT::Operation; rest = unwrap_prop(ops[1])) {
+                                const int64_t inner = rest->get_field_int("VpiOpType");
+                                auto parts = lst(rest, "Operands");
+                                if ((inner != V::VpiOverlapImplyOp && inner != V::VpiNonOverlapImplyOp) || parts.size() != 2) break;
+                                std::vector<SvaStep> second;
+                                sva_seq(parts[0], second, 0, 0);
+                                if (!cx.ok || !one_boolean(second)) { cx.ok = false; break; }
+                                cx.leaves.push_back("[this](const std::vector<uint64_t>& _lv) -> bool { return (" + cx.leaves[static_cast<size_t>(cx.ante[0].leaf)] +
+                                                    ")(_lv) && (" + cx.leaves[static_cast<size_t>(second[0].leaf)] + ")(_lv); }");
+                                cx.ante[0].leaf = static_cast<int>(cx.leaves.size()) - 1;
+                                nonov = inner == V::VpiNonOverlapImplyOp;
+                                ops = parts;
+                            }
                             lower_cons_seq(ops[1], 0);
                         } else lower_cons_seq(bpe, d0);
                     } else lower_cons_seq(bpe, d0);
@@ -22468,6 +22489,12 @@ protected:
                     ante_isolate |= stp.rep_kind != 0 || stp.dmax > stp.dmin || stp.rmax > stp.rmin ||
                                     (stp.terminal && i + 1 < cx.ante.size());
                 }
+                // Properties made of Booleans are checked in place, without calls through a table.
+                const bool every_match = kind == 2 && a->get_field_bool("VpiIsCoverSequence") && !has_ante && !has_and_rhs && !neg;
+                const bool in_place = !followed_by && !ante_isolate && !has_and_rhs && !every_match && abort_list.empty() && acc_cond.empty() &&
+                                      rej_cond.empty() && cx.local_inits.empty() && one_boolean(cx.cons) && (!has_ante || one_boolean(cx.ante));
+                std::vector<std::string> leaf_code = cx.leaves;
+                std::string guard_code = br.guard;
                 const std::string I = std::to_string(idx);
                 std::string name = a->name().empty() ? (std::string("assert") + I) : a->name();
                 std::string& tick_dst = all_ev_clk ? sva_tick_ev_ : sva_tick_;
@@ -22498,7 +22525,8 @@ protected:
                         sva_refresh_ += "    " + kept + " = (" + leaf + ")({});\n";
                         leaf = "[this](const std::vector<uint64_t>&) -> bool { return " + kept + "; }";
                     }
-                    sva_init_ += "      P.leaf.push_back(" + leaf + ");\n";
+                    leaf_code[k] = leaf;
+                    if (!in_place) sva_init_ += "      P.leaf.push_back(" + leaf + ");\n";
                 }
                 for (auto& li : cx.local_inits) sva_init_ += "      P.init_locals.push_back(" + li + ");\n";
                 for (auto& mf : cx.match_fns) sva_init_ += "      P.match_fns.push_back(" + mf + ");\n";
@@ -22517,7 +22545,7 @@ protected:
                              "; P.sync_abort = " + (sync_abort ? "true" : "false") +
                              "; P.ante_isolate = " + (ante_isolate ? "true" : "false") +
                              "; P.has_and_rhs = " + (has_and_rhs ? "true" : "false") +
-                             (kind == 2 && a->get_field_bool("VpiIsCoverSequence") && !has_ante && !has_and_rhs && !neg ? "; P.every_match = true" : "") +
+                             (every_match ? "; P.every_match = true" : "") +
                              ";\n      P.disable = " + dis + ";\n";
                 if (!acc_cond.empty()) sva_init_ += "      P.accept_cond = " + acc_cond + ";\n";
                 if (!rej_cond.empty()) sva_init_ += "      P.reject_cond = " + rej_cond + ";\n";
@@ -22532,6 +22560,7 @@ protected:
                         sva_decl_ += "  bool " + guard + " = false;\n";
                         sva_refresh_ += "    " + guard + " = " + br.guard + ";\n";
                     }
+                    guard_code = guard;
                     sva_init_ += "      P.enabled = [this]() -> bool { return " + guard + "; };\n";
                 }
                 sva_init_ += "      P.last_kill_seq = _ctx ? _ctx->assertKillSeq() : 0ULL;\n";
@@ -22544,10 +22573,16 @@ protected:
                 else for (size_t ti = 0; ti < clk_terms.size(); ++ti) emit_term_init(clk_terms[ti], I + "_" + std::to_string(ti));
                 sva_init_ += "    }\n";
                 const std::string kind_bit = "(" + std::to_string(1u << (kind == 2 ? 8 : kind == 1 ? 16 : 0)) + "u)";
-                std::string tick_call = "_sva" + I + ".tick()";
+                std::string tick_call = "_sva" + I + (in_place ? ".tick_boolean(" : ".tick(");
                 if (kind != 2 && assert_actions())
-                    tick_call = "_sva" + I + ".tick(" + assertions() + (br.vacuous ? ".vacuous" : ".pass") + kind_bit + ", " +
-                                assertions() + ".fail" + kind_bit + ")";
+                    tick_call += assertions() + (br.vacuous ? ".vacuous" : ".pass") + kind_bit + ", " + assertions() + ".fail" + kind_bit;
+                else if (in_place) tick_call += "true, true";
+                if (in_place) {
+                    const auto value = [&](const std::vector<SvaStep>& steps) { return "[&] { return (" + leaf_code[static_cast<size_t>(steps[0].leaf)] + ")({}); }"; };
+                    tick_call += ", " + (guard_code.empty() ? std::string("true") : "static_cast<bool>(" + guard_code + ")") + ", " +
+                                 (has_ante ? value(cx.ante) : std::string("[] { return true; }")) + ", " + value(cx.cons);
+                }
+                tick_call += ")";
                 if (cx.uses_future) tick_call = "(_svf_valid" + I + " ? " + tick_call + " : false)";
                 tick_dst += "    {\n";
                 if (clk_terms.size() == 1) {
@@ -22639,8 +22674,8 @@ protected:
                         const std::string passes = !pass_code.empty() ? "_sva_done_passes" + I : kind == 2 ? "_sva_cov_done" + I : prop + ".passes";
                         const std::string fails = kind != 2 ? "_sva_done_fails" + I : prop + ".fails";
                         tick_dst += "        _sva_ticked = true;\n";
-                        sva_disable_ += "    " + prop + ".check_disable(" + passes + ", " + fails + ");\n";
-                        sva_observe_ += "    " + prop + ".observe_disable();\n";
+                        sva_disable_ += "    " + prop + ".check_disable(" + passes + ", " + fails + (in_place ? ", " + dis : std::string()) + ");\n";
+                        sva_observe_ += "    " + prop + ".observe_disable(" + (in_place ? dis : std::string()) + ");\n";
                         if (kind == 2) sva_observe_ += "    " + cover;
                     }
                 }
