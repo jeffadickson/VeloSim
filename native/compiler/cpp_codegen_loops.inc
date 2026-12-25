@@ -529,6 +529,22 @@
   void put(int64_t i, uint64_t v) { push_back({static_cast<uint32_t>(i), Mask, v}); }
   void wrote(int64_t, int64_t) {}
 };
+// The last N samples of a value, for $past and its relatives. [0] is the newest. Three samples or more stay where they
+// are, and only the place of the newest moves.
+template <class T, size_t N> struct History {
+  static constexpr bool Moves = N <= 2;
+  std::array<T, N> kept{};
+  size_t newest = 0;
+  const T& operator[](size_t age) const {
+    if constexpr (Moves) return kept[age];
+    else { const size_t at = newest + age; return kept[at < N ? at : at - N]; }
+  }
+  void push(const T& value) {
+    if constexpr (Moves) { if constexpr (N == 2) kept[1] = kept[0]; }
+    else newest = newest == 0 ? N - 1 : newest - 1;
+    kept[newest] = value;
+  }
+};
 template <class T, size_t N, bool Whole> struct NbaCopy {
   std::array<T, N> next{};
   uint32_t first = N, end = 0;

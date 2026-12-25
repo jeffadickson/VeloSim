@@ -336,7 +336,7 @@ struct Item {
     Node* arm_signal = nullptr; // sample at suspension, after the preceding blocking writes
     uint64_t wait_count = 1;
     std::vector<Node*> segment;
-    struct SeqHist { std::string var; int depth = 1; std::string expr; int past = 0; }; // $past reads the first `past` samples
+    struct SeqHist { std::string var; int depth = 1; std::string expr; int past = 0; uint32_t w = 64; std::string gate; }; // $past reads the first `past` samples
     std::vector<SeqHist> seq_hists;
     std::vector<std::pair<Node*, Node*>> extra_drivers;
     std::vector<std::pair<Node*, Node*>> extra_prims;
@@ -377,6 +377,7 @@ std::string stype(uint32_t w) {
 }
 
 std::string ty(uint32_t w) { return w <= 64 ? "uint64_t" : "vsim_rt::Wide<" + std::to_string(w) + ">"; }
+std::string history_type(uint32_t w, int depth) { return "vsim_rt::History<" + ty(w) + ", " + std::to_string(std::max(depth, 1)) + ">"; }
 
 std::string sanitize(std::string s) {
     for (char& c : s) {
@@ -8299,8 +8300,8 @@ protected:
                         return "nullptr";
                     }
                     if (expected_cls && expected_cls != cur_cls_)
-                        return "std::dynamic_pointer_cast<" + expected_cls->cpp + ">(this->shared_from_this())";
-                    return "std::dynamic_pointer_cast<" + cur_cls_->cpp + ">(this->shared_from_this())";
+                        return own_handle(expected_cls);
+                    return own_handle(cur_cls_);
                 }
                 Ref r = resolve_ref(n);
                 if (r.sig) {
@@ -10654,7 +10655,7 @@ protected:
                 if (nm == "$time" || nm == "$realtime") return {64, false};
                 if (nm == "$test$plusargs" || nm == "$value$plusargs") return {32, false};
                 if (nm == "$rising_gclk" || nm == "$falling_gclk" || nm == "$changing_gclk" || nm == "$steady_gclk" || nm == "$stable_gclk" || nm == "$changed_gclk" || nm == "$rose_gclk" || nm == "$fell_gclk" || nm == "$inferred_disable") return {1, false};
-                if ((nm == "$past_gclk" || nm == "$future_gclk") && !args.empty()) { SW a = self(args[0]); return {a.w, false}; }
+                if ((nm == "$past_gclk" || nm == "$future_gclk") && !args.empty()) return self(args[0]);
                 if (nm == "$onehot" || nm == "$onehot0" || nm == "$isunknown" || nm == "$rose" || nm == "$fell" || nm == "$stable" || nm == "$changed") return {1, false};
                 if (nm == "$countones" || nm == "$clog2" || nm == "$bits" || nm == "$cast") return {32, false};
                 if (nm == "$random" || nm == "$rtoi") return {32, true};
@@ -10676,7 +10677,7 @@ protected:
                 if (nm == "$ceil" || nm == "$floor" || nm == "$sqrt" || nm == "$ln" || nm == "$log10" || nm == "$exp" || nm == "$pow" ||
                     nm == "$sin" || nm == "$cos" || nm == "$tan" || nm == "$asin" || nm == "$acos" || nm == "$atan" || nm == "$atan2" ||
                     nm == "$sinh" || nm == "$cosh" || nm == "$tanh" || nm == "$asinh" || nm == "$acosh" || nm == "$atanh" || nm == "$hypot") return {64, true};
-                if (nm == "$past" && !args.empty()) { SW a = self(args[0]); return {a.w, false}; }
+                if (nm == "$past" && !args.empty()) return self(args[0]);
                 if (nm == "vfe.event.wait_order") return {1, false};
                 if (nm == "vfe.process.self") return {64, false};
                 if (nm == "vfe.stream.with_range") {
@@ -13755,7 +13756,8 @@ protected:
                                 return "0ULL";
                             }
                         }
-                        if (a.w > 64) {
+                        const bool sampled = fnm == "$past" || fnm == "$rose" || fnm == "$fell" || fnm == "$stable" || fnm == "$changed";
+                        if (a.w > 64 && !sampled) {
                             const std::string wx = gen(args[0], a.w, a.s);
                             if (fnm == "$isunknown") return "0ULL";
                             if (fnm == "$countones") return "static_cast<uint64_t>((" + wx + ").popcnt())";
@@ -13764,26 +13766,44 @@ protected:
                             err("unsupported system function \x27" + fnm + "\x27 on a value wider than 64 bits");
                             return zeroc(sw.w);
                         }
-                        const std::string x = "static_cast<uint64_t>(" + gen(args[0], std::max<uint32_t>(a.w, 1), a.s) + ")";
+                        // $rose and $fell look at the lowest bit only.
+                        const bool wide = a.w > 64 && fnm != "$rose" && fnm != "$fell";
+                        std::string x = gen(args[0], std::max<uint32_t>(a.w, 1), a.s);
+                        if (a.w > 64 && !wide) x = "(" + x + ").w[0]";
+                        x = (wide ? ty(a.w) + "(" : "static_cast<uint64_t>(") + x + ")";
+                        const uint32_t kept = wide ? a.w : 64;
                         if (fnm == "$isunknown") return "0ULL";
                         if (fnm == "$countones") return "vsim_rt::sv_popcnt(" + x + ")";
                         if (fnm == "$onehot") return "(vsim_rt::sv_popcnt(" + x + ") == 1ULL ? 1ULL : 0ULL)";
                         if (fnm == "$onehot0") return "(vsim_rt::sv_popcnt(" + x + ") <= 1ULL ? 1ULL : 0ULL)";
                         if (fnm == "$clog2") return "vsim_rt::sv_clog2(" + x + ")";
                         int depth = 1;
-                        if (fnm == "$past" && args.size() > 1) { ConstVal nc = parse_const(args[1]); if (nc.ok) depth = std::max<int>(1, static_cast<int>(nc.v())); }
+                        // $past(value, ticks, enable) counts only the ticks at which the enable is true.
+                        std::string gate;
+                        const auto given = [&](size_t i) {
+                            return i < args.size() && args[i] && !(args[i]->object_type() == OT::Operation && args[i]->get_field_int("VpiOpType") == V::VpiNullOp);
+                        };
+                        if (fnm == "$past" && given(2)) {
+                            const uint32_t gw = std::max<uint32_t>(self(args[2]).w, 1);
+                            gate = nz(gen(args[2], gw, false), gw);
+                        }
+                        if (fnm == "$past" && given(1)) {
+                            const ConstVal ticks = eval_const_4state(args[1]);
+                            if (ticks.ok && ticks.v() >= 1 && ticks.v() <= 1u << 20) depth = static_cast<int>(ticks.v());
+                            else unsupported(n, "$past with a number of ticks that is not a constant from 1 to 1048576");
+                        }
                         std::string h;
                         if (sva_ctx_) {
                             const size_t k = sva_ctx_->hist.size();
-                            sva_ctx_->hist.push_back({depth, x, fnm == "$past" ? depth : 0});
+                            sva_ctx_->hist.push_back({depth, x, fnm == "$past" ? depth : 0, kept, gate});
                             h = "_svh" + std::to_string(sva_ctx_->idx) + "_" + std::to_string(k);
                         } else if (cur_item_ && cur_item_->k == IK::Seq) {
                             // One process samples all its histories together, so
                             // equal expressions share one, as deep as any needs.
                             auto& hists = cur_item_->seq_hists;
-                            auto hist = std::ranges::find(hists, x, &Item::SeqHist::expr);
+                            auto hist = std::ranges::find_if(hists, [&](const Item::SeqHist& h) { return h.expr == x && h.gate == gate; });
                             if (hist == hists.end())
-                                hist = hists.insert(hists.end(), {"_sh_" + std::to_string(next_seq_hist_id_++), depth, x});
+                                hist = hists.insert(hists.end(), {"_sh_" + std::to_string(next_seq_hist_id_++), depth, x, 0, kept, gate});
                             hist->depth = std::max(hist->depth, depth);
                             if (fnm == "$past") hist->past = std::max(hist->past, depth);
                             h = hist->var;
@@ -21504,7 +21524,7 @@ protected:
         const SvaStep& s = steps[0];
         return !s.dmin && !s.dmax && s.rmin == 1 && s.rmax == 1 && !s.rep_kind && s.match_fn < 0;
     }
-    struct SvaHist { int depth; std::string expr; int past = 0; };
+    struct SvaHist { int depth; std::string expr; int past = 0; uint32_t w = 64; std::string gate; };
     size_t sva_past_variables_ = 0;
     struct SvaCtx {
         int idx = 0;
@@ -22515,7 +22535,7 @@ protected:
                 if (kind == 2) sva_decl_ += "  uint64_t _sva_cov_done" + I + " = 0;\n";
                 for (const auto& hist : cx.hist) sva_past_variables_ += static_cast<size_t>(hist.past);
                 for (size_t k = 0; k < cx.hist.size(); ++k)
-                    sva_decl_ += "  uint64_t _svh" + I + "_" + std::to_string(k) + "[" + std::to_string(std::max(cx.hist[k].depth, 1)) + "] = {};\n";
+                    sva_decl_ += "  " + history_type(cx.hist[k].w, cx.hist[k].depth) + " _svh" + I + "_" + std::to_string(k) + ";\n";
                 sva_init_ += "    {\n      auto& P = _sva" + I + ";\n      P.kind = " + std::to_string(kind) + "; P.name = \"" + cstr(name) + "\";\n";
                 for (size_t k = 0; k < cx.leaves.size(); ++k) {
                     std::string leaf = cx.leaves[k];
@@ -22628,16 +22648,18 @@ protected:
                 }
                 tick_dst += "      if (_ctx && _ctx->assertKillSeq() != _sva" + I + ".last_kill_seq) { _sva" + I + ".last_kill_seq = _ctx->assertKillSeq(); _sva" + I + ".kill(); }\n      if (edge && " + assertions() + ".enabled" + kind_bit + ") {\n        const bool f = " + tick_call + ";\n";
                 if (cx.uses_future) tick_dst += "        _svf_valid" + I + " = true;\n";
-                const auto hist_now = [&](size_t k) {
-                    if (!holds_samples) return cx.hist[k].expr;
-                    const std::string kept = "_svahist" + I + "_" + std::to_string(k);
-                    sva_decl_ += "  uint64_t " + kept + " = 0;\n";
-                    sva_refresh_ += "    " + kept + " = " + cx.hist[k].expr + ";\n";
+                const auto held = [&](const std::string& kept, const std::string& type, const std::string& now) {
+                    if (!holds_samples) return now;
+                    sva_decl_ += "  " + type + " " + kept + "{};\n";
+                    sva_refresh_ += "    " + kept + " = " + now + ";\n";
                     return kept;
                 };
                 for (size_t k = 0; k < cx.hist.size(); ++k) {
-                    const std::string h = "_svh" + I + "_" + std::to_string(k);
-                    tick_dst += "        for (int j = " + std::to_string(std::max(cx.hist[k].depth, 1) - 1) + "; j > 0; --j) " + h + "[j] = " + h + "[j - 1];\n        " + h + "[0] = " + hist_now(k) + ";\n";
+                    const auto& hist = cx.hist[k];
+                    const std::string place = I + "_" + std::to_string(k);
+                    const std::string value = held("_svahist" + place, ty(hist.w), hist.expr);
+                    const std::string when = hist.gate.empty() ? "" : "if (" + held("_svagate" + place, "bool", hist.gate) + ") ";
+                    tick_dst += "        " + when + "_svh" + place + ".push(" + value + ");\n";
                 }
                 tick_dst += "        (void)f;\n";
                 const std::string cover = (kind == 2 ? cov_cover(a, "_sva" + I + ".passes - _sva_cov_done" + I) : std::string()) + "_sva_cover_count += (_sva" + I + ".passes - _sva_cov_done" + I + "); _sva_cov_done" + I + " = _sva" + I + ".passes;\n";
@@ -23880,10 +23902,13 @@ protected:
                     for (size_t k = 0; k < it.seq_hists.size(); ++k) {
                         const auto& sh = it.seq_hists[k];
                         const std::string ctmp = "_shc_" + std::to_string(k);
-                        cap_pre += "    const uint64_t " + ctmp + " = " + sh.expr + ";\n";
-                        for (int j = std::max(sh.depth, 1) - 1; j > 0; --j)
-                            sh_post += "    " + sh.var + "[" + std::to_string(j) + "] = " + sh.var + "[" + std::to_string(j - 1) + "];\n";
-                        sh_post += "    " + sh.var + "[0] = " + ctmp + ";\n";
+                        cap_pre += "    const " + ty(sh.w) + " " + ctmp + " = " + sh.expr + ";\n";
+                        std::string when;
+                        if (!sh.gate.empty()) {
+                            cap_pre += "    const bool " + ctmp + "_on = " + sh.gate + ";\n";
+                            when = "if (" + ctmp + "_on) ";
+                        }
+                        sh_post += "    " + when + sh.var + ".push(" + ctmp + ");\n";
                     }
                     it.code = cap_pre + it.code + sh_post;
                 }
@@ -26548,10 +26573,15 @@ protected:
         return sig;
     }
 
+    // A handle to the object whose method runs. Its type is known here, so nothing has to be looked up.
+    static std::string own_handle(const Cls* type) {
+        return "std::shared_ptr<" + type->cpp + ">(this->shared_from_this(), this)";
+    }
+
     std::string coro_helper_params_args(const std::string& proc_expr, bool with_self) const {
         std::string args;
         if (with_self && cur_cls_)
-            args += "std::dynamic_pointer_cast<" + cur_cls_->cpp + ">(this->shared_from_this()), ";
+            args += own_handle(cur_cls_) + ", ";
         args += proc_expr;
         for (const CoroDynScope* ds : active_dyn_scopes_)
             args += ", " + ds->var_name;
@@ -28309,7 +28339,7 @@ protected:
 
         std::string c = sig + ") {\n";
         if (f->owner_cls && !f->is_static) {
-            c += "    auto _self = std::dynamic_pointer_cast<" + f->owner_cls->cpp + ">(this->shared_from_this());\n";
+            c += "    auto _self = " + own_handle(f->owner_cls) + ";\n";
             c += "    (void)_self;\n";
         }
         if (is_disabled_task) {
@@ -31864,7 +31894,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         for (const auto& it : items_) {
             if (it->k != IK::Seq) continue;
             for (const auto& sh : it->seq_hists)
-                o += "  std::array<uint64_t, " + std::to_string(std::max(sh.depth, 1)) + "> " + sh.var + "{};\n";
+                o += "  " + history_type(sh.w, sh.depth) + " " + sh.var + ";\n";
         }
         {
             std::set<int> force_targets;
