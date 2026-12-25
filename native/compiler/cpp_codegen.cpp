@@ -11928,6 +11928,11 @@ protected:
                 }
             }
             if (settles_exports()) o += "  _m->_dpi_export_ran = true;\n";
+            // C code doesn't say what it changed, so all logic has to settle again.
+            if (skips_settle_) {
+                o += "  _m->_changed = ~0ULL;\n";
+                post = "  _m->_changed = ~0ULL;\n" + post;
+            }
             std::string call;
             for (size_t k = 0; k + 1 < group.size(); ++k)
                 call += "_which == " + std::to_string(k) + " ? _m->" + group[k]->cpp + "(" + call_args + ") : ";
@@ -23971,8 +23976,7 @@ protected:
             p.chg_ids.clear();
         }
         // Only a settle loop needs to see its writes.
-        const bool all = cov_active_ || !force_links_.empty() || !force_exprs_.empty() || !force_slice_exprs_.empty() ||
-                         !force_sources_.empty();
+        const bool all = cov_active_;
         for (size_t i = 0; i < items_.size(); ++i) {
             track_ = cyclic_ && (all || loop_of_.count(static_cast<int>(i)));
             gen_item(*items_[i]);
@@ -28914,12 +28918,11 @@ protected:
         if (opts_.threads != 1 || parts_.size() != 1) return keep("threads or partitions");
         if (cov_active_) return keep("coverage");
         const bool live = !live_force().empty();
-        if (live && cyclic_) return keep("forces that follow an expression, with a loop in the logic");
         if (!inertial_.empty() || wait_processes_ || delayed_edges_ || startup_edges_ ||
             (!use_coro_ && (has_delay_ || !conditional_.empty()))) return keep("delays compiled into the model");
         if (opts_.root_access) return keep("root access"); // A plain C++ write leaves no trace
-        // An imported function only changes what the call passes to it. Exported ones let C code call back.
-        if (has_dpi_export_ || !embedded_adapters_.empty()) return keep("exported functions or embedded C code");
+        // An imported function only changes what the call passes to it. An exported one marks everything as changed.
+        if (!embedded_adapters_.empty()) return keep("embedded C code");
         unlisted_.clear();
         // A system task may store into a variable without listing it. Whatever a process names but doesn't list, it may write.
         std::unordered_map<std::string_view, int> ids;
@@ -29040,7 +29043,7 @@ protected:
 
     void plan_direct_registers(const std::map<int, std::set<int>>& moved, const std::unordered_map<int, const Sig*>& sigs) {
         const PartInfo& P = parts_[0];
-        if (!opts_.inline_processes || !live_force().empty() || !P.chg_code.empty() || timed_masks_ || (use_coro_ && coro_has_nba_ && !commits_early()) || (has_delay_ && !oscillators_.empty()) || !sva_disable_.empty()) return;
+        if (!opts_.inline_processes || !live_force().empty() || has_dpi_export_ || !P.chg_code.empty() || timed_masks_ || (use_coro_ && coro_has_nba_ && !commits_early()) || (has_delay_ && !oscillators_.empty()) || !sva_disable_.empty()) return;
         // A process that can move an edge may start others before the commit, and those must see the old values.
         std::set<int> clocks; // What the edges hang on
         for (const auto& [id, s] : sigs)
@@ -29667,9 +29670,13 @@ protected:
         // A force or release can change any signal, and a force that follows an expression may do so at any time.
         if (any_force_) {
             const std::string live = live_force();
-            o += "    if (_force_set" + (live.empty() ? "" : " || " + live) + ") {\n      _force_set = false;\n      eval_comb0();\n    } else";
-        }
-        o += "    if (_moved || _woken) _settle_after(_moved);\n";
+            // Whatever it follows, a value that has moved shows here, before or after the logic has settled.
+            if (!live.empty()) o += "    const bool _live = " + live + ";\n    if (_live) _apply_live_forces();\n";
+            o += "    if (_force_set" + std::string(live.empty() ? "" : " || _live_moved") + ") {\n      _force_set = false;\n      eval_comb0();\n    } else";
+            if (!live.empty())
+                o += " {\n      if (_moved || _woken) _settle_after(_moved);\n      if (_live) _apply_live_forces();\n      if (_live_moved) eval_comb0();\n    }\n";
+            else o += "    if (_moved || _woken) _settle_after(_moved);\n";
+        } else o += "    if (_moved || _woken) _settle_after(_moved);\n";
         // Build with this defined to prove that skipped logic would have changed nothing.
         o += "#ifdef VELOSIM_CHECK_SETTLE\n    {\n";
         std::set<int> made;
@@ -31818,14 +31825,16 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             // Sample procedural sources after active/inactive work and NBA
             // commit, before continuous drivers and their consumers settle.
             std::string live_forces_code, live_exprs_code;
+            const auto force_moved = [](const std::string& target, const std::string& value) {
+                return "const auto _new = " + value + "; if (!(" + target + " == _new)) { " + target + " = _new; _live_moved = true; }";
+            };
             if (!force_links_.empty()) {
                 for (int target : force_order_) {
                     const auto& links = force_links_.at(target);
                     const auto tid = std::to_string(target);
                     for (const auto& [id, link] : links) {
                         live_forces_code += "    if (_force_from" + tid + " == " + std::to_string(id) + ") { fv" + tid +
-                             " = " + link.second->cpp + "; " + link.first->cpp + " = static_cast<" +
-                             stype(link.first->w) + ">(fv" + tid + "); }\n";
+                             " = " + link.second->cpp + "; " + force_moved(link.first->cpp, "static_cast<" + stype(link.first->w) + ">(fv" + tid + ")") + " }\n";
                     }
                 }
             }
@@ -31843,8 +31852,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                         cur_fn_ = fe.fn;
                         const std::string val = force_value(fe.rhs, fe.target->w);
                         live_exprs_code += "    if (_force_from" + tid + " == " + std::to_string(eid) + ") { fv" + tid +
-                             " = " + val + "; " + fe.target->cpp + " = static_cast<" +
-                             stype(fe.target->w) + ">(fv" + tid + "); }\n";
+                             " = " + val + "; " + force_moved(fe.target->cpp, "static_cast<" + stype(fe.target->w) + ">(fv" + tid + ")") + " }\n";
                     }
                 }
                 if (!force_slice_exprs_.empty()) live_exprs_code += "    if (_sf_live) { bool _any = false;\n";
@@ -31858,14 +31866,14 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     live_exprs_code += "    if (" + nz(live, fse.w) + ") { _any = true; const int64_t _fl = " + fse.lo + "; ";
                     if (fse.target->w > 64) {
                         const std::string put = fse.w <= 64 ? ".set_u64(_fl, " + std::to_string(fse.w) + ", _sv); " : ".set_wide(_fl, _sv); ";
-                        live_exprs_code += "const " + ty(fse.w) + " _sv = (" + slice_read("fv" + tid, fse.target->w, "_fl", fse.w) + " & ~" + live + ") | (" + val + " & " + live + "); fv" +
+                        live_exprs_code += "const " + ty(fse.w) + " _sv = (" + slice_read("fv" + tid, fse.target->w, "_fl", fse.w) + " & ~" + live + ") | (" + val + " & " + live + "); if (!(" + slice_read(seen, fse.target->w, "_fl", fse.w) + " == _sv)) _live_moved = true; fv" +
                              tid + put + seen + put + "}\n";
                         continue;
                     }
                     live_exprs_code += "const uint64_t _fm = (" + live + " << _fl) & " + lit(maskv(fse.target->w)) +
                          "; const uint64_t _sv = (static_cast<uint64_t>(" + val + ") << _fl) & _fm; fv" + tid +
-                         " = (fv" + tid + " & ~_fm) | _sv; " + seen + " = static_cast<" +
-                         stype(fse.target->w) + ">((static_cast<uint64_t>(" + seen + ") & ~_fm) | _sv); }\n";
+                         " = (fv" + tid + " & ~_fm) | _sv; " +
+                         force_moved(seen, "static_cast<" + stype(fse.target->w) + ">((static_cast<uint64_t>(" + seen + ") & ~_fm) | _sv)") + " }\n";
                 }
                 if (!force_slice_exprs_.empty()) live_exprs_code += "    _sf_live = _any; }\n";
                 cur_fn_ = saved_fn;
@@ -31875,12 +31883,18 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             }
             // An expression can feed a link and a link can feed an expression.
             live_forces_code = live_exprs_code + live_forces_code + (live_forces_code.empty() ? "" : live_exprs_code);
-            if (k == 0 && !force_sources_.empty()) {
-                apply_live_forces = "  void _apply_live_forces() {\n" + live_forces_code + "  }\n";
+            const bool follows = k == 0 && !live_force().empty();
+            if (follows || (k == 0 && !force_sources_.empty())) {
+                apply_live_forces = "  bool _live_moved = false; // Whether a force has followed its expression\n"
+                                    "  void _apply_live_forces() {\n" + live_forces_code + "  }\n";
                 live_forces_code = "    _apply_live_forces();\n";
             }
             if (!live_forces_code.empty()) o += live_forces_code;
-            const bool whole = cyclic_ && (!live_forces_code.empty() || cov_active_);
+            const bool whole = cyclic_ && cov_active_;
+            // What a force follows may depend on logic, also on what the force drives.
+            const bool again = follows && !whole;
+            if (again) o += "    for (int _pass = 0; _pass < 32; ++_pass) {\n    _live_moved = false;\n";
+            const std::string settled_forces = again ? "    _apply_live_forces();\n    if (!_live_moved) break;\n    }\n" : "";
             if (whole) {
                 o += "    for (int _it = 0; _it < 32; ++_it) {\n    _chg" + K + " = false;\n";
                 if (!live_forces_code.empty()) o += live_forces_code;
@@ -31976,7 +31990,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 if (!ends.empty()) ends.push_back(bodies.size());
             }
             if (skips_settle_) {
-                o += "    _settle_after(~0ULL);\n  }\n" + settle_members(bodies, body_items) + loop_parts;
+                o += "    _settle_after(~0ULL);\n" + settled_forces + "  }\n" + settle_members(bodies, body_items) + loop_parts;
                 continue;
             }
             const auto helper = [&](size_t n) {
@@ -31987,7 +32001,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             } else {
                 for (size_t n = 0; n < ends.size(); ++n) o += "    " + helper(n) + ";\n";
             }
-            if (whole) o += std::string(cov_active_ ? "    _vcov_cause = 0;\n" : "") + "    if (!_chg" + K + ") break;\n    }\n";
+            if (whole) o += "    _vcov_cause = 0;\n    if (!_chg" + K + ") break;\n    }\n";
+            o += settled_forces;
             if (cov_active_) o += "    _vcov_cause = 0;\n    _vcov_on = 1;\n    if (!_vcov_hold && !_vcov_quiet) _vcov_toggles();\n";
             o += "  }\n";
             size_t first = 0;
