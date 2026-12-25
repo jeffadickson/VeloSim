@@ -2015,6 +2015,20 @@ ffff 44 93939999
 993939 5a5a")
       message(FATAL_ERROR "A default value did not reach every element of an array ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "portnumbers")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0 00000000 00000000 00
+'{'h7, 'h8, 'h9, 'ha} '{'{'h7, 'h8}, '{'h9, 'ha}}
+1 10213243 113264a7 56
+'{'he, 'hf, 'h10, 'h11} '{'{'he, 'hf}, '{'h10, 'h11}}
+2 1728394a 184079c3 5f
+'{'h15, 'h16, 'h17, 'h18} '{'{'h15, 'h16}, '{'h17, 'h18}}
+3 1e2f4051 1f4e8edf 44
+'{'h1c, 'h1d, 'h1e, 'h1f} '{'{'h1c, 'h1d}, '{'h1e, 'h1f}}
+4 25364758 265ca3fb 4d
+'{'h23, 'h24, 'h25, 'h26} '{'{'h23, 'h24}, '{'h25, 'h26}}
+5 2c3d4e5f 2d6ab817 4a")
+      message(FATAL_ERROR "An element of an array read through a port was out of date ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "partlist")
     if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "all: 0000 1, 03 03 03 02 12, 34 30
 x: 0000 1, 03 03 03 02 12, 34 30

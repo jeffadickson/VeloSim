@@ -94,7 +94,7 @@ set(registered_probes
   directregs outlinedregs paddedregs viflogic manyregs
   partloops dividedloop partlyloop recordfields wholedefault
   startvalues startvalues_4state
-  sharedcode portarrays bitproduct searchloops
+  sharedcode portarrays portnumbers bitproduct searchloops
   forceskip
   quietclock briefsteps
   clocksteps clocknba waitloops

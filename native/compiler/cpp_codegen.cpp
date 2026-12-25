@@ -12938,6 +12938,7 @@ protected:
                     list += enum_value_format(rd(ar.sig),{ar.sig->w,ar.sig->sgn},ar.sig->enum_vals);
                     continue;
                 }
+                if (ar.arr && cur_rw_) cur_rw_->reads.insert(ar.arr->id);
                 if (ar.arr && ar.arr->akind == 3) {
                     // Keep the two types independent. A string key says nothing
                     // about the value and must not trigger scalar lowering.
@@ -12967,18 +12968,15 @@ protected:
                     continue;
                 }
                 if (ar.arr && needs_array_text(ar.arr)) {
-                    if (cur_rw_) cur_rw_->reads.insert(ar.arr->id);
                     list += "vsim_rt::FmtArg::raw_str(" + array_text(ar.arr, array_access) + ")";
                     continue;
                 }
                 if (ar.arr && !ar.arr->axes.empty()) {
-                    if (cur_rw_) cur_rw_->reads.insert(ar.arr->id);
                     list += "vsim_rt::FmtArg::raw_str(vsim_rt::sequence_pattern(" + array_access +
                             ", " + std::to_string(ar.arr->ew) + "))";
                     continue;
                 }
                 if (ar.arr && ar.arr->akind<=2 && ar.arr->elem_is_str) {
-                    if (cur_rw_) cur_rw_->reads.insert(ar.arr->id);
                     list += "vsim_rt::FmtArg::raw_str([&]() { std::string _s = \"'{\"; bool _f = true; for (const auto& _e : " + array_access +
                             ") { if (!_f) _s += \", \"; _f = false; _s += vsim_rt::pattern_string(_e); } return _s + \"}\"; }())";
                     continue;
@@ -12988,7 +12986,6 @@ protected:
                         ? "vsim_rt::fmt_digits(vsim_rt::FmtArg::wide(_e.w, " + std::to_string(ar.arr->ew) + ", false), 'h', true, 0)"
                         : "vsim_rt::fmt_digits(vsim_rt::FmtArg::u64(static_cast<uint64_t>(_e), " + std::to_string(ar.arr->ew) + ", false), 'h', true, 0)";
                     if (ar.arr->akind == 0 && ar.arr->fixed_axes.size() >= 2) {
-                        if (cur_rw_) cur_rw_->reads.insert(ar.arr->id);
                         std::string body = "const auto& _a = " + array_access + "; std::string _s; size_t _off = 0; ";
                         const size_t nd = ar.arr->fixed_axes.size();
                         for (size_t d = 0; d < nd; ++d) {
@@ -16026,10 +16023,11 @@ protected:
     void note_write(int id) {
         if (cur_rw_) cur_rw_->writes.insert(id);
     }
-    // An element of an unpacked array at a constant index. Positions count elements here, not bits.
+    // An element of an unpacked array at a constant index. Positions count elements here, not bits, from the first one
+    // stored: a port may name the elements of the same array with other numbers.
     static void note_element(Access& access, const Arr* a, const std::string& index) {
         const auto at = a->akind == 0 && !index.empty() ? constant_index(index) : std::nullopt;
-        if (at) access.insert_bits(a->id, *at, 1);
+        if (at) access.insert_bits(a->id, *at - a->lo, 1);
         else access.insert(a->id);
     }
     void note_store(const LV& lv) {
