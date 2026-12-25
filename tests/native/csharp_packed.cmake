@@ -2015,6 +2015,76 @@ ffff 44 93939999
 993939 5a5a")
       message(FATAL_ERROR "A default value did not reach every element of an array ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "onesigned")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "wires 00ff 01fe 007f 00ffffffff 101
+text 255 4294967295 255 4294967295 2361183241434822606846 252 255
+call 00ff, cast 00ff, signed -1
+arrays -1 -1 1 xy")
+      message(FATAL_ERROR "A concatenation of one signed value was taken as signed ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "doublewidth")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "000000000000000000085a123456789abcdef1
+000000000000000000085a123456789abcdef1
+fffffffffffffffffff85a123456789abcdef1
+85a123456789abcdef185a123456789abcdef1
+0000000000000000000 0000000000000000001
+0000000000000000000 0000000000000000001
+00000000000000000010000000000000000001")
+      message(FATAL_ERROR "A port of twice the width of its value was filled wrongly ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "portpatterns")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "3c008 0180f 00000 00802
+07 08 03
+07 01 09 09
+0701 0109
+ffff 000f 0001
+0000100000000000000000001 0000100000000000000000001
+1.0 1.5 ab x 3 3
+-1 5 -1 5
+3c00f 3c00f
+01 01 07
+01 ffff
+ffff 0001 0000
+0000000000000000000000707 fffffffffffffffffffffffff 0.5 q -1 7 4
+3c009 0181f 00000 01802
+85 86 07
+85 03 1b 1b
+8503 0309
+0002 0002 0003
+0000300000000000000000001 0000300000000000000000001
+3.0 1.5 cd x 3 3
+2 5 2 5
+3c01d 3c01d
+03 03 85
+01 ffff
+0002 0001 0000
+0000000000000000000008585 0000000000000000000000002 0.5 q 2 -123 9")
+      message(FATAL_ERROR "A pattern on an array port lost the type of its elements ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "partpatterns")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0701 0109
+0501 0109
+0701 0109
+0701 0109
+0101 0707
+01c80f 004809
+0107
+1 0007 0007
+2 0102 0102
+3 0707 0101
+4 0707 0003
+5 ff ff
+6 01 01
+7 000801 000801
+8 004809 01c83f
+9 0707
+10 0101
+11 0007 0007 0701 0701
+13 000005 000005
+14 002805
+15 ffff")
+      message(FATAL_ERROR "An item of a pattern lost the width of its part ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "partlist")
     if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "all: 0000 1, 03 03 03 02 12, 34 30
 x: 0000 1, 03 03 03 02 12, 34 30

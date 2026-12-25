@@ -31690,7 +31690,7 @@ protected:
             Sig* copy = whole(it->lhs, it->rw.writes);
             Sig* source = whole(it->rhs, it->rw.reads);
             // Only the text shows that a piece of a split bus is renamed: the source has the bus itself.
-            if ((!copy || !source) && !buses_.empty() && it->rw.writes.size() == 1 && it->rw.reads.size() == 1) {
+            if ((!copy || !source || it->piece_w) && !buses_.empty() && it->rw.writes.size() == 1 && it->rw.reads.size() == 1) {
                 copy = sigs.contains(*it->rw.writes.begin()) ? sigs.at(*it->rw.writes.begin()) : nullptr;
                 source = sigs.contains(*it->rw.reads.begin()) ? sigs.at(*it->rw.reads.begin()) : nullptr;
                 if (copy && source && !renames(it->code, *copy, *source)) continue;
