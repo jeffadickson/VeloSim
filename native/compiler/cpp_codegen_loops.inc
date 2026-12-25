@@ -285,6 +285,9 @@
                     for (Node* part : lst(n, "Tf_call_args")) if (!again(part, again, depth + 1)) return false;
                     return true;
                 }
+                case OT::HierPath: // A field of a structure
+                    for (Node* part : path_elems(n)) if (!again(part, again, depth + 1)) return false;
+                    return true;
                 default: return false;
             }
         };
@@ -319,9 +322,16 @@
                     Node* target = ref1(s, "Lhs");
                     if (!target || mentions(target, mentions)) return false;
                     const OT kind = target->object_type();
-                    if (kind != OT::RefObj && kind != OT::BitSelect && kind != OT::PartSelect && kind != OT::IndexedPartSelect) return false;
+                    if (kind != OT::RefObj && kind != OT::BitSelect && kind != OT::PartSelect && kind != OT::IndexedPartSelect && kind != OT::HierPath) return false;
                     return plain_value(target, plain_value) && plain_value(ref1(s, "Rhs"), plain_value);
                 }
+                case OT::CaseStmt:
+                    if (s->get_field_int("VpiRandType") == 2 || !plain_value(ref1(s, "VpiCondition"), plain_value)) return false;
+                    for (Node* item : lst(s, "Case_items")) {
+                        for (Node* label : lst(item, "VpiExprs")) if (!plain_value(label, plain_value)) return false;
+                        if (!again(ref1(item, "Stmt"), again, depth + 1)) return false;
+                    }
+                    return true;
                 default: return false;
             }
         };
@@ -551,6 +561,9 @@
         return R"(template <uint64_t Mask> struct NbaQueue : std::vector<Nba> {
   void put(int64_t i, uint64_t v) { push_back({static_cast<uint32_t>(i), Mask, v}); }
   void wrote(int64_t, int64_t) {}
+  template <class From> void assign(const From& from) {
+    for (uint32_t i = 0; i < from.size(); ++i) put(i, static_cast<uint64_t>(from[i]));
+  }
 };
 template <class T, size_t N, bool Whole> struct NbaCopy {
   std::array<T, N> next{};
@@ -564,7 +577,16 @@ template <class T, size_t N, bool Whole> struct NbaCopy {
     next[w.idx] = static_cast<T>((static_cast<uint64_t>(next[w.idx]) & ~w.mask) | w.val);
     wrote(w.idx, w.idx);
   }
+  template <class From> void assign(const From& from) {
+    std::copy_n(from.begin(), N, next.begin());
+    first = 0;
+    end = N;
+  }
   bool empty() const { return first >= end; }
+  // A next state usually starts as a copy of the old one, and often stays that.
+  bool differs(const std::array<T, N>& now) const {
+    return !empty() && !std::equal(next.begin() + first, next.begin() + end, now.begin() + first);
+  }
   void clear() {}
   void align(const std::array<T, N>& now) { next = now; first = N; end = 0; }
   void commit(std::array<T, N>& now) {
@@ -583,6 +605,11 @@ template <class T, size_t N, bool Whole> struct NbaCopy {
         if (opts_.savable) return "  std::vector<Nba> q_" + a.cpp + ";\n";
         return "  " + (a.nba_copy ? "NbaCopy<" + arr_elem_cpp_type(&a) + ", " + std::to_string(a.depth) + (a.nba_apart ? ", false>" : ", true>") : "NbaQueue<" + lit(maskv(a.ew)) + ">") +
                " q_" + a.cpp + ";\n";
+    }
+
+    static void schedules_whole(Arr* a) {
+        a->nba = true;
+        a->nba_span = {std::min<int64_t>(a->nba_span.first, 0), std::max<int64_t>(a->nba_span.second, a->depth)};
     }
 
     void plan_copies() {

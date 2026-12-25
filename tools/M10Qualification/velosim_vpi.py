@@ -5,9 +5,12 @@ switch that is not known to be harmless or supported makes the driver fail as un
 """
 from pathlib import Path
 import os
+import platform
 import re
 import shlex
 import subprocess
+
+import velosim_builds
 
 SOURCES = (".c", ".cpp", ".cc", ".cxx")
 HDL = (".v", ".sv", ".vh", ".svh", ".vg")
@@ -24,13 +27,15 @@ class Refused(Exception):
 
 
 def cpu_flags():
-    """The compiler option for VELOSIM_CPU: native, portable (the default here) or a CPU name such as x86-64-v3."""
+    """The compiler option for VELOSIM_CPU: native, portable (the default here) or a CPU name such as x86-64-v3 or apple-m1."""
     cpu = os.environ.get("VELOSIM_CPU") or "portable"
     if cpu == "portable":
         return []
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", cpu):
         raise SystemExit(f"VSIM_INFRA_CPU unsupported VELOSIM_CPU {cpu!r}")
-    return ["-march=" + cpu]
+    # On ARM, -march= takes only architectures, such as armv8.4-a, and -mcpu= the names of processors.
+    arm = platform.machine().lower() in ("aarch64", "arm64") and not cpu.startswith("armv")
+    return [("-mcpu=" if arm else "-march=") + cpu]
 
 
 def words(groups):
@@ -265,7 +270,10 @@ def compile(test, p):  # pylint: disable=redefined-builtin
         if request.trace:
             host += ["-DVS_TRACE=1", f'-DVS_TRACE_FILE="{test.trace_filename}"']
     binary = str(out / "Vt")
-    test.step("native", 900, [*common, *host, *objects, *request.link, "-o", binary], str(out / "native.log"))
+    # Without a host the application's objects already contain the model.
+    at = common.index("clang++-19")
+    tool = velosim_builds.divided(out / "Vt.h") if host else []
+    test.step("native", 900, [*common[:at], *tool, *common[at:], *host, *objects, *request.link, "-o", binary], str(out / "native.log"))
     if p["make_pli"] and "-ldl" in request.link:
         # This driver's main() opens the application at run time instead of using the linked copy.
         test.step("library", 900, [*common, "-DIS_VPI", "-fPIC", "-shared", test.pli_filename,

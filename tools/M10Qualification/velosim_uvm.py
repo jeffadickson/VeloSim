@@ -103,7 +103,11 @@ def run(row, args):
             objects = [out / "uvm_dpi.o"]
             step("application", [*compiler, "-c", tests / f"t/uvm/{library}/dpi/uvm_dpi.cc", "-o", objects[0]],
                  out / "application.log", 600)
-        step("native", [*compiler, *host, HERE / "upstream_host.cpp", *objects, "-ldl", "-o", out / "Vt"],
+        # Divided models finish sooner, but take twice the work. That pays only with idle processors for each check.
+        spare = (os.cpu_count() or 1) // min(args.j, args.checks)
+        tool = args.reader.with_name("velosim_build")
+        divide = [tool, "--model", out / "Vt.h", "-j", str(spare), "--"] if spare > 2 and tool.is_file() else []
+        step("native", [*divide, *compiler, *host, HERE / "upstream_host.cpp", *objects, "-ldl", "-o", out / "Vt"],
              out / "native.log", 1200)
         text = step("simulate", [out / "Vt", "+UVM_NO_RELNOTES"], out / "run.log", 300)
         reason = verdict(text)
@@ -141,6 +145,7 @@ def main(argv=None):
         return 2
     for name in ("cli", "reader", "runtime", "verilator", "out"):
         setattr(args, name, Path(getattr(args, name)).resolve())
+    args.checks = len(rows)
     args.out.mkdir(parents=True)  # Never mix with the results of an earlier run.
     start = time.monotonic()
     with concurrent.futures.ThreadPoolExecutor(args.j) as pool:
