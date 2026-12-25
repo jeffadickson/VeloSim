@@ -2480,6 +2480,121 @@
      "11908: if (_sva_edge3_ && _ctx->assertions().enabled(1u)) {": 0.4,
      "137165: const bool t8 = (((_rose & 0x4ULL) | (_fell & 0x100ULL)) != 0);": 0.4
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.52,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.33,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 28507,
+    "only_velosim": 3430,
+    "only_verilator": 0,
+    "bytes": 3017306
+   }
+  },
+  "VeeR-EL2": {
+   "program": "cmark",
+   "started": "00:49",
+   "build": {
+    "velosim": {
+     "elaborate": 7.8,
+     "generate": 6.1,
+     "compile": 20.2
+    },
+    "verilator": {
+     "verilate": 8.8,
+     "compile": 23.4
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    22,
+    2
+   ],
+   "check": {
+    "cycles": 2229
+   },
+   "speed": {
+    "velosim": {
+     "rate": 115972.9706486715,
+     "slowest": 112093.24963107907,
+     "fastest": 117144.5728508823,
+     "cycles": 633812,
+     "seconds": 5.465,
+     "start": 0.044,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 96664.25823743343,
+     "slowest": 71988.80894875272,
+     "fastest": 113986.51260112217,
+     "cycles": 478954,
+     "seconds": 4.955,
+     "start": 0.065,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 3.04,
+    "windows_before": 29.0,
+    "windows_between": [
+     29.0,
+     55.0,
+     28.0,
+     49.0
+    ],
+    "others": 0.02,
+    "windows_after": 20.0
+   },
+   "hot": {
+    "samples": 1208,
+    "functions": {
+     "void vsim_rt::mark_changed<Vt::NbaRegs0, 2266ul, 1309ul>": 8.1,
+     "_settle_part26": 6.0,
+     "_settle_part43": 3.6,
+     "library (library)": 3.5,
+     "_settle_part20": 3.0,
+     "_settle_part51": 3.0,
+     "_settle_after": 2.8,
+     "_settle_part6": 2.6,
+     "_settle_part48": 2.3,
+     "_settle_part44": 2.2
+    },
+    "lines": {
+     "38072: N0.s41844_rdata = static_cast<uint64_t>((static_cast<uint64_t>(vsim_map_rd(a41863_mem, static_cast<uint64_t>(static_cast<uint64_t>(s41865_read_address)))) | (static_cast<uint64_t>(vsim_map_rd(a41863_mem, static_cast<uint64_t>(((static_cast<": 2.0,
+     "517: else return std::less<K>{}(x, y);": 0.7,
+     "57409: void _settle_part21() {": 0.3,
+     "12363: _settle();": 0.3,
+     "59303: s4110_j = static_cast<uint32_t>(((static_cast<uint64_t>(s4110_j) + 0x1ULL) & 0xffffffffULL));": 0.3,
+     "13391: _coro_sched.call_after(_coro_now(), 5ULL, [](void* m) { static_cast<_Self*>(m)->_clock_3(); }, this, _clock_3_touches);": 0.3,
+     "91687: const uint64_t _levels = static_cast<uint64_t>(c0) | static_cast<uint64_t>(c1) << 1 | static_cast<uint64_t>(c2) << 2 | static_cast<uint64_t>(c3) << 3 | static_cast<uint64_t>(c4) << 4 | static_cast<uint64_t>(c5) << 5 | static_cast<uint64_t>(": 0.3,
+     "57986: s35067_din = static_cast<uint8_t>(((static_cast<uint64_t>(s34311_lsu_busm_clken) != 0) ? static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>(((static_cast<uint64_t>((((static_cast<uint64_t>(s34684_bus_cmd_s": 0.2,
+     "12374: if (_cprev_1_e0 && !_cur_e0) _hit = true;": 0.2,
+     "79408: if (_run[64]) _settle_part64();": 0.2
+    }
    }
   }
  },
