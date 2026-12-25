@@ -1906,6 +1906,118 @@
      "677: if (_moved || _woken) _settle_after(_moved);": 2.0,
      "853: if (t2) { _startup_peer_pending = false; try { seq4(); } catch (const ModelExit&) { if (_finished) throw; } }": 1.9
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.15,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.02,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 32,
+    "only_velosim": 4,
+    "only_verilator": 0,
+    "bytes": 20728106
+   }
+  },
+  "NoC-8x8": {
+   "program": "random flits through 64 routers",
+   "started": "00:36",
+   "build": {
+    "velosim": {
+     "elaborate": 1.8,
+     "generate": 1.0,
+     "compile": 15.6
+    },
+    "verilator": {
+     "verilate": 3.4,
+     "compile": 23.9
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 1028
+   },
+   "speed": {
+    "velosim": {
+     "rate": 52654.270044422934,
+     "slowest": 50792.62642689558,
+     "fastest": 53306.518641581104,
+     "cycles": 220690,
+     "seconds": 4.191,
+     "start": 0.001,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 50204.668151345664,
+     "slowest": 49611.55511242171,
+     "fastest": 50694.522004084065,
+     "cycles": 219235,
+     "seconds": 4.367,
+     "start": 0.001,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.51,
+    "windows_before": 20.0,
+    "windows_between": [
+     29.0,
+     24.0,
+     22.0,
+     30.0
+    ],
+    "others": 0.03,
+    "windows_after": 18.0
+   },
+   "hot": {
+    "samples": 1038,
+    "functions": {
+     "_shared0": 36.8,
+     "_settle_plain0": 21.3,
+     "commit0": 6.8,
+     "_seq_group0_0": 2.3,
+     "_seq_group0_2": 2.0,
+     "_seq_group0_1": 1.7,
+     "library (library)": 1.5,
+     "_seq_group0_71": 1.2,
+     "void vsim_rt::mark_changed<Vt::NbaRegs0, 961ul, 333ul>": 1.1,
+     "_seq_group0_72": 1.1
+    },
+    "lines": {
+     "40: [[gnu::always_inline]] void push_back(T&& w) { word_ |= bit_; std::vector<T>::push_back(std::move(w)); }": 2.0,
+     "91989: if ((static_cast<uint64_t>((static_cast<uint64_t>(s4433_get) != 0) && (static_cast<uint64_t>(!(static_cast<uint64_t>(s4435_empty) != 0)) != 0)) != 0)) {": 0.3,
+     "91165: if ((static_cast<uint64_t>((static_cast<uint64_t>(s3914_put) != 0) && (static_cast<uint64_t>(!(static_cast<uint64_t>(s3916_full) != 0)) != 0)) != 0)) {": 0.2,
+     "93865: if ((static_cast<uint64_t>((static_cast<uint64_t>(s5462_put) != 0) && (static_cast<uint64_t>(!(static_cast<uint64_t>(s5464_full) != 0)) != 0)) != 0)) {": 0.2,
+     "83043: for (const Nba& w : q_a2738_mem) a2738_mem[w.idx] = static_cast<uint64_t>((static_cast<uint64_t>(a2738_mem[w.idx]) & ~w.mask) | w.val);": 0.2,
+     "51888: s804_head.set_u64(_t30338, 44, static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint64_t>(vsim_ard(a835_mem, static_cast<int64_t>((vsim_slice_shr(static_cast<uint64_t>(R0.s836_head), static_cast<int64_t>(0)) & 0x3ULL)), 0)))));": 0.2,
+     "91340: if ((static_cast<uint64_t>((static_cast<uint64_t>(s4022_put) != 0) && (static_cast<uint64_t>(!(static_cast<uint64_t>(s4024_full) != 0)) != 0)) != 0)) {": 0.2,
+     "89241: void _seq_group0_28() {": 0.2,
+     "71300: s2927_in = static_cast<uint64_t>((s2862_in).extract_u64(176, 44));": 0.2,
+     "96518: N0.s4920_count = static_cast<uint32_t>(((static_cast<uint64_t>(R0.s4920_count) + 0x1ULL) & 0xffffffffULL));": 0.2
+    }
    }
   }
  },
