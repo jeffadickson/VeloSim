@@ -53,7 +53,12 @@
         if (n->object_type() == OT::RefObj) {
             const Ref r = resolve_ref(n);
             if (r.sig) {
-                if (!loop_indices_.contains(r.sig)) return std::nullopt;
+                const auto index = loop_indices_.find(r.sig);
+                if (index == loop_indices_.end()) return std::nullopt;
+                if (index->second.low == index->second.high) { // A single turn, or one that is written out
+                    a.constant = a.low = a.high = index->second.low;
+                    return a;
+                }
                 a.factors[r.sig] = 1;
                 return affine_range(a) ? std::optional(a) : std::nullopt;
             }
@@ -397,6 +402,7 @@
     }
 
     static constexpr size_t kUnrolledSize = 256 * 1024; // Characters of code that a loop may turn into
+    bool selects_record_ = false;                       // the current loop selects bits of a wide wire at a position it calculates
     size_t unrolled_size_ = 0;                          // of the unrolled loops within the current one
 
     // Whether a loop body reads or writes parts of a vector at places that depend on the index. Such a part needs
@@ -534,11 +540,30 @@
         } else {
             std::string text;
             const size_t outer_size = std::exchange(unrolled_size_, 0);
+            const bool outer_selects = std::exchange(selects_record_, false);
+            const RW before = cur_rw_ ? *cur_rw_ : RW{};
+            const auto indexed = indexed_;
             gen_loop_body(s, [&](Node* statement) { gen_stmt(statement, text, in + 1, comb); });
             const size_t size = (text.size() + unrolled_size_) * turns;
             const bool unroll = turns > 1 && turns <= 64 && size <= kUnrolledSize && gains_from_unrolling(text, index);
+            if (unroll && comb && selects_record_ && turns <= 16 && may_drop_wires()) {
+                // Written out, every turn uses parts of a record or a wide bus at constant positions. See split_buses().
+                *cur_rw_ = before;
+                indexed_ = indexed;
+                text.clear();
+                for (int64_t turn = loop->first;; turn += loop->step) {
+                    loop->index->cpp = std::to_string(turn);
+                    loop_indices_[loop->index] = {loop->index->cpp, turn, turn};
+                    text += I + "{\n";
+                    gen_loop_body(s, [&](Node* statement) { gen_stmt(statement, text, in + 1, comb); });
+                    text += I + "}\n";
+                    if (turn == loop->last) break;
+                }
+                o += text;
+            }
+            else o += I + (unroll ? "VSIM_UNROLL " : "") + head + text + I + "}\n";
             unrolled_size_ = outer_size + (unroll ? size : unrolled_size_);
-            o += I + (unroll ? "VSIM_UNROLL " : "") + head + text + I + "}\n";
+            selects_record_ |= outer_selects;
         }
         loop_indices_.erase(loop->index);
         innermost_ = outer;
