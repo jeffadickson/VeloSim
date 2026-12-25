@@ -21,7 +21,7 @@
     }
     std::string formula_leaf(FormulaCode& code, Node* n) {
         const uint32_t w = std::max<uint32_t>(self(n).w, 1);
-        code.values.push_back(nz(gen(n, w, false), w));
+        code.values.push_back(nz(gen(n, w, self(n).s), w));
         return formula_node(code, "leaf(" + std::to_string(code.values.size() - 1) + ")");
     }
 
@@ -229,10 +229,10 @@
         const std::string& f = code.id;
         const std::string kseq = f + "_kseq", values = f + "_values", passed = f + "_passed", failed = f + "_failed";
         std::string pass, fail;
-        if (Node* stmt = ref1(a, "Stmt")) gen_stmt(stmt, pass, 5, false);
-        if (Node* stmt = ref1(a, "Else_stmt")) {
+        gen_action(a, "Stmt", pass, 5);
+        if (ref1(a, "Else_stmt")) {
             fail = "      ++_sva_fail_count;\n";
-            gen_stmt(stmt, fail, 5, false);
+            gen_action(a, "Else_stmt", fail, 5);
         } else fail = sva_default_fail_code(a, a->object_type() == OT::Assume || has_attr(a, "vfe.assume.1") ? 1 : 0, "      ");
         sva_decl_ += "  vsim_rt::sva::Formula " + f + ";\n  uint64_t " + kseq + " = 0, " + passed + " = 0, " + failed + " = 0;\n"
                      "  bool " + values + "[" + std::to_string(std::max<size_t>(code.values.size(), 1)) + "] = {};\n";

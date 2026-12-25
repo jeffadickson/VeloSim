@@ -374,6 +374,16 @@ struct VsimAssertControl {
     }
 };
 
+namespace vsim_rt {
+inline uint64_t run_seed = 0; // From +verilator+seed+ or randSeed(), or 0 if none was given
+// Where the generator of the static process number `place` of a module instance starts
+inline uint64_t process_seed(uint64_t place) { return 0x9e3779b97f4a7c15ULL * (place + 1) + 0xbf58476d1ce4e5b9ULL * run_seed; }
+// Random numbers drawn outside a process that has its own
+inline std::mt19937_64& shared_rng() {
+    static std::mt19937_64 rng(process_seed(0));
+    return rng;
+}
+} // namespace vsim_rt
 class VerilatedContext {
 public:
     VerilatedContext() { newest_here() = this; newest().store(this, std::memory_order_release); }
@@ -503,6 +513,8 @@ public:
         }
         reset_seed_=seed;
         reset_rng_.reset();
+        vsim_rt::run_seed=static_cast<uint64_t>(seed);
+        vsim_rt::shared_rng().seed(vsim_rt::process_seed(0));
     }
     int randSeed() const { return reset_seed_; }
     // Produce low bits in the target storage width, including width 64.
@@ -2040,11 +2052,8 @@ public:
     ~ProcessRngScope() { active_process_rng = previous_; }
 };
 inline std::mt19937_64& sv_rng() {
-    static std::mt19937_64 rng(0x9e3779b97f4a7c15ULL);
-    return active_process_rng ? *active_process_rng : rng;
+    return active_process_rng ? *active_process_rng : shared_rng();
 }
-// Where the generator of the static process number `place` of a module instance starts
-inline uint64_t process_seed(uint64_t place) { return 0x9e3779b97f4a7c15ULL * (place + 1); }
 inline void sv_srandom(uint64_t seed) { sv_rng().seed(seed); }
 inline uint64_t sv_rand() { return sv_rng()(); }
 inline uint64_t sv_urandom_range(uint64_t hi, uint64_t lo) {
@@ -3556,11 +3565,12 @@ struct VSlotWeakRef {
 // What a process can change that combinational logic reads: nothing, only the clocks a
 // model keeps a short settle path for, or anything. A model compares the counts with the
 // ones it saw when it last settled, so it settles again only after something ran that matters.
-enum VTouch : uint8_t { TOUCH_NONE = 0, TOUCH_CLOCK = 1, TOUCH_ANY = 2 };
+// TOUCH_STARTED: a process that never waits. Only its start runs it, and marks what reads its variables.
+enum VTouch : uint8_t { TOUCH_NONE = 0, TOUCH_CLOCK = 1, TOUCH_ANY = 2, TOUCH_STARTED = 4 };
 struct VTouches {
     uint64_t count = 0; // both counts, the one for TOUCH_ANY in the upper half
     uint8_t running = TOUCH_NONE; // the process that runs now, which may have written already
-    void add(uint8_t touch) { count += static_cast<uint64_t>(touch >> 1) << 32 | (touch & 1u); }
+    void add(uint8_t touch) { count += static_cast<uint64_t>(touch >> 1 & 1) << 32 | (touch & 1u); }
     // What differs between two counts. A carry out of the lower half only settles too much.
     static bool any(uint64_t moved) { return moved >> 32 != 0; }
     static bool clock(uint64_t moved) { return static_cast<uint32_t>(moved) != 0; }
@@ -3926,7 +3936,7 @@ struct VProc : std::enable_shared_from_this<VProc> {
     bool done_notified = false;
     uint8_t touches = TOUCH_ANY;
 
-    explicit VProc(uint64_t seed = 0x9e3779b97f4a7c15ULL) : rng(seed) {}
+    explicit VProc(uint64_t seed = process_seed(0)) : rng(seed) {}
 
     bool is_dead() const { return state == KILLED || state == FINISHED; }
 

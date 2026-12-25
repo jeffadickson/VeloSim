@@ -503,7 +503,7 @@ foreach(probe IN LISTS selected_probes)
     get_filename_component(src "${HOST}" DIRECTORY)
     set(probe_host "${src}/csharp_changewatch_host.cpp")
     set(emission --settle-reads)
-  elseif(probe MATCHES "^(sampledclock|elementparts_4state|tied_4state)$")
+  elseif(probe MATCHES "^(sampledclock|elementparts_4state|ownvalues_4state|tied_4state)$")
     get_filename_component(src "${HOST}" DIRECTORY)
     set(probe_host "${src}/csharp_clock_host.cpp")
     if(probe MATCHES "_4state$")
@@ -526,7 +526,7 @@ foreach(probe IN LISTS selected_probes)
     set(emission --autoflush)
   elseif(probe STREQUAL "manyprocesses")
     set(emission --trace)
-  elseif(probe MATCHES "^(settlereads|partlydriven|wakeups)$")
+  elseif(probe MATCHES "^(settlereads|partlydriven|wakeups|startmarks|startmany)$")
     set(emission --settle-reads)
   elseif(probe STREQUAL "outlinedregs")
     set(emission --no-inline Vcase "${dir}")
@@ -631,7 +631,7 @@ foreach(probe IN LISTS selected_probes)
   execute_process(COMMAND ${probe_command} WORKING_DIRECTORY "${probe_work}"
     RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
   string(STRIP "${out}" out)
-  if(probe MATCHES "^(startvalues|searchloops|sharedcode|portarrays|bitproduct|partloops|directregs|clockedges|earlywrites|idleclocks|idleorder|idlestart|idledelay|sinkchain)$")
+  if(probe MATCHES "^(startvalues|searchloops|sharedcode|sharedwire|portarrays|bitproduct|partloops|directregs|clockedges|earlywrites|idleclocks|idleorder|idlestart|idledelay|sinkchain)$")
     # A model may have two versions of its settled logic. Kept on either one, it has to do the same.
     foreach(version IN ITEMS checked plain)
       execute_process(COMMAND "${CMAKE_COMMAND}" -E env "VELOSIM_SETTLE=${version}" ${probe_command} WORKING_DIRECTORY "${probe_work}"
@@ -1081,6 +1081,32 @@ foreach(probe IN LISTS selected_probes)
   elseif(probe STREQUAL "startupedge")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "STARTUP_EDGE_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Incorrect clock edges or case at time zero ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "runseed")
+    set(samples "")
+    foreach(seed IN ITEMS 1 2 1)
+      execute_process(COMMAND "${dir}/probe" "+verilator+seed+${seed}" RESULT_VARIABLE result OUTPUT_VARIABLE drawn
+        ERROR_VARIABLE diagnostic TIMEOUT 120 OUTPUT_STRIP_TRAILING_WHITESPACE)
+      string(REPEAT " ([0-9a-f]+)" 5 numbers)
+      if(NOT result STREQUAL "0" OR NOT diagnostic STREQUAL "" OR NOT drawn MATCHES "^RUNSEED ${seed}:${numbers} 1$")
+        message(FATAL_ERROR "Seed ${seed} failed ${result} ${drawn} ${diagnostic}")
+      endif()
+      list(APPEND samples "${CMAKE_MATCH_1};${CMAKE_MATCH_2};${CMAKE_MATCH_3};${CMAKE_MATCH_4};${CMAKE_MATCH_5}")
+    endforeach()
+    # Each of the five numbers changes with the seed and comes back with it.
+    foreach(i RANGE 4)
+      math(EXPR j "${i} + 5")
+      math(EXPR k "${i} + 10")
+      list(GET samples ${i} first)
+      list(GET samples ${j} second)
+      list(GET samples ${k} replay)
+      if(NOT first STREQUAL replay OR first STREQUAL second)
+        message(FATAL_ERROR "Number ${i} ignores the seed or doesn't repeat: ${samples}")
+      endif()
+    endforeach()
+  elseif(probe STREQUAL "startuplogic")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "STARTUP_LOGIC_OK" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Incorrect edges of logic at time zero ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "queuegrowth")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "QUEUE_OK" OR NOT err STREQUAL "")
@@ -2008,6 +2034,365 @@ foreach(probe IN LISTS selected_probes)
 bus,bus1 4 1")
       message(FATAL_ERROR "A virtual interface used the clocking block or arrays of another instance ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "signedparts")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "parts 01f0 f9f9 f80
+conditions 0 1 0 0 0 0
+select 0003 shift 0002
+functions 5 8 0 ff
+stores 000fff80 000fff80
+case 0
+wide ffff8ffff8ffff8ffff8 ffffffffffffffffe0
+again again 8f")
+      message(FATAL_ERROR "A signed operand lost its sign in an expression with a size of its own ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "intresults")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "counts 1 1 1 1
+sizes 1 1 1 1
+less 1 1 1 1
+status 1 1 1 1
+extended 0001, unsigned 1")
+      message(FATAL_ERROR "A result of type int was compared as an unsigned value ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "defaultparts")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "3939 3939 9393 33
+ffff 44 93939999
+993939 5a5a")
+      message(FATAL_ERROR "A default value did not reach every element of an array ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "portnumbers")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0 00000000 00000000 00
+'{'h7, 'h8, 'h9, 'ha} '{'{'h7, 'h8}, '{'h9, 'ha}}
+1 10213243 113264a7 56
+'{'he, 'hf, 'h10, 'h11} '{'{'he, 'hf}, '{'h10, 'h11}}
+2 1728394a 184079c3 5f
+'{'h15, 'h16, 'h17, 'h18} '{'{'h15, 'h16}, '{'h17, 'h18}}
+3 1e2f4051 1f4e8edf 44
+'{'h1c, 'h1d, 'h1e, 'h1f} '{'{'h1c, 'h1d}, '{'h1e, 'h1f}}
+4 25364758 265ca3fb 4d
+'{'h23, 'h24, 'h25, 'h26} '{'{'h23, 'h24}, '{'h25, 'h26}}
+5 2c3d4e5f 2d6ab817 4a")
+      message(FATAL_ERROR "An element of an array read through a port was out of date ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "onesigned")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "wires 00ff 01fe 007f 00ffffffff 101
+text 255 4294967295 255 4294967295 2361183241434822606846 252 255
+call 00ff, cast 00ff, signed -1
+arrays -1 -1 1 xy")
+      message(FATAL_ERROR "A concatenation of one signed value was taken as signed ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "doublewidth")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "000000000000000000085a123456789abcdef1
+000000000000000000085a123456789abcdef1
+fffffffffffffffffff85a123456789abcdef1
+85a123456789abcdef185a123456789abcdef1
+0000000000000000000 0000000000000000001
+0000000000000000000 0000000000000000001
+00000000000000000010000000000000000001")
+      message(FATAL_ERROR "A port of twice the width of its value was filled wrongly ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "buspatterns")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "163 163
+163 163 175, ff01
+075 163, 163 163
+163 163, 163 163, 3501
+58d63 00c03, 163 075")
+      message(FATAL_ERROR "A pattern written to an element of an interface lost the type of its items ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "consttypes")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0007fff9 0007fff9 00000033 00000003 fffffffa 003f1299 e0 0e fffffff9
+0007fff9 0007fff9 00000033 00000003 fffffffa 003f1299 e0 0e fffffff9
+fff9 fff9 fff9 fff9 ffff 8
+fff9 fff9 fff9 ffff ffff fff9 00f9 0009")
+      message(FATAL_ERROR "A constant function lost the size or sign of an array of a named type ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "constranges")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "03bbc37d ad234533 fedc56ec 1255a7ab5c 00055bff
+03bbc37d ad234533 fedc56ec 1255a7ab5c 00055bff
+00002233 00002233 00003456 00000034 00002233 00002233 00002233 00002233 00001122 00003344 0000abcd 000000cd 00005678 00000007 0000009a
+2233 2233 3456 2233 2233 2233 1122 3344 abcd 5678
+56 56 5678 5678 6
+36fc11c3 36fc11c3
+22 2 3 9")
+      message(FATAL_ERROR "A constant function used the wrong bits for a range of an outer dimension ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "constpatterns")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "91066a57 9cea33672fe13880 00c8a4 00000576 33073308
+91066a57 9cea33672fe13880 00c8a4 00000576 33073308
+1234 12a3 0534 1634 3434 09ff 2807 8324 00000010 00033422 00000090 00000013
+1234 12a3 0534 1634 3434 09ff 2807 8324 00000010 00033422 00000090 00000013
+010000000e930000004d 01000000004d0000009a 03000000004d000004d0 01000000000dfffffff8
+00000000000000c974 00000000000001404d 00000000000000004d 00000000000000000d 00009a00000000004c
+010000000e930000004d 01000000004d0000009a 03000000004d000004d0 01000000000dfffffff8
+00000000000000c974 00000000000001404d 00000000000000004d 00000000000000000d 00009a00000000004c")
+      message(FATAL_ERROR "A constant function read an assignment pattern wrongly ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "constsizes")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "a1 00000000000040000000000 040000000000
+a2 0000000000000fffffffff2 00fffffffff2
+a3 000000000000000001fff20 0000001fff20
+a4 000000000000000001fff20 00001fff20
+a5 0000000000000003f200000 003f200000
+a6 0000000000000001e400000 001e400000
+a8 000000000000000000fffe4 00000fffe4
+a9 3c000000000000000003ff8 3c000000000000000003ff8
+b1 000000000001efffffffff3 1efffffffff3
+b2 0000000000000fffffffff2 fffffffff2
+b3 000000000000000000ffffe 00000ffffe
+b5 0000000000000ffffffffe4 ffffffffe4
+b6 00000000000000000000009 00000009
+a1 1 1
+a2 3 3
+a3 3 3
+a4 2 2
+a5 2 2
+a9 22 22
+b1 6 6
+d
+1 2 1 2")
+      message(FATAL_ERROR "A constant function gave a value the wrong size before storing or comparing it ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "enumsigns")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "1 ffff
+2 ffff
+3 ffff
+4 ffff
+5 ffff
+6 ffff
+7 ff9c
+8 000c
+9 ffff
+10 ffff
+11 00ff
+12 fffe
+13 ffff
+14 fffe
+15 ffff
+16 ffff
+17 ffff
+18 ffff
+19 ffff
+20 ffff
+21 ffff
+22 fffe
+23 ffff
+24 ffff
+25 ffff
+26 ffff
+27 ffff
+28 00ff
+29 fffe
+30 ffff
+31 ffff
+32 00ff
+33 000f
+34 ffff
+35 fffc
+36 fffc
+37 ffff
+38 ffff
+39 ffff
+40 ffff
+41 ffff
+42 ffff
+43 ffff
+44 ffff
+45 1 1 1 1
+46 -1 -1 -1 -1 -1
+47 ffff
+48 00ff
+49 000f
+50 000f
+51 0001
+1 1 1
+1 1 1
+00 0 0 0")
+      message(FATAL_ERROR "An element or member of a signed named type lost its sign ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "selfsized")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0000000000000000000000007
+000000000000000fffffffffd
+0000000fffffffffffffffffd
+0000000fffffffffffffffffe
+0000000007
+007 007 007 007 03f 000
+3 007 3 007 ab
+'{'h6, 'h4} 007 1
+ok
+7
+0000000000000000000000000ffffffff0000000000000000000000005
+3fffffff0000000000000000000000005 0000000000000000000000005 fffff
+000000040000000000000000000000005
+ffffca 000018 000018 ffff03 000001")
+      message(FATAL_ERROR "An expression in braces took the size of its surroundings or lost a sign ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "laterdefault")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "'{'h0, 'h0, 'h0, 'h0} '{'h0, 'h0, 'h0} '{'h0, 'h0, 'h0, 'h0, 'h0, 'h0, 'h0, 'h0} '{'{'h0, 'h0, 'h0}, '{'h0, 'h0, 'h0}}
+'{'h0, 'h0, 'h0, 'h0} '{'h0, 'h0, 'h0} '{'h0, 'h0, 'h0, 'h0, 'h0, 'h0, 'h0, 'h0} '{'{'h0, 'h0, 'h0}, '{'h0, 'h0, 'h0}}
+'{'h1, 'h1, 'h1, 'h1} '{'h5, 'h5, 'h5} '{'h1, 'h1, 'h1, 'h1, 'h1, 'h1, 'h1, 'h1} '{'{'h1, 'h1, 'h1}, '{'h1, 'h1, 'h1}}
+'{'h2, 'h2, 'h2, 'h2} '{'h55, 'h55, 'h55} '{'h2, 'h2, 'h2, 'h2, 'h2, 'h2, 'h2, 'h2} '{'{'h2, 'h2, 'h2}, '{'h2, 'h2, 'h2}}
+'{'h4, 'h4, 'h4, 'h4} '{'h550, 'h550, 'h550} '{'h4, 'h4, 'h4, 'h4, 'h9, 'h4, 'h4, 'h4} '{'{'h4, 'h4, 'h4}, '{'h4, 'h4, 'h4}}")
+      message(FATAL_ERROR "A nonblocking default pattern was stored at once ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "genvarsigns")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0000 1111 0000 fffffffd ffffffff
+3 -1 1 0000000000000003
+1 0 1 0000000000000001
+-1 0 1 ffffffffffffffff")
+      message(FATAL_ERROR "A genvar was read as unsigned ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "importedtop")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "a 1
+2 5 6 20")
+      message(FATAL_ERROR "An import at the top of a file was not seen ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "arraywaits")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "2 2 2
+3 3 2
+4 4 3
+7654 12
+b2a1")
+      message(FATAL_ERROR "A block missed a change of an array of an interface, or a stream was reordered wrongly ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "calledparts")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0003 11 0 0
+0006 11 0 0
+000d 00 0 0
+001a 11 1 1
+0035 00 3 3
+006b 11 6 6
+00d6 11 d d
+01ac 00 a a
+0358 11 5 5
+06b0 11 b b
+0d60 00 6 6
+1ac1 11 c c
+3583 11 8 8
+6b06 11 0 0
+d60d 11 0 0
+ac1b 11 1 1")
+      message(FATAL_ERROR "A block with a function call missed a change of a variable that it writes itself ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "constupdates")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "a 0000000000000000001a 0000000000000000001a
+b 000000000021ffff00c8 000000000021ffff00c8
+c 00000000000096003200 00000000000096003200
+d 00000000000000552ecd 00000000000000552ecd
+e 00000000000000aafff0 00000000000000aafff0
+1 0 1 1 00000000000000000017 000000000000007f0001 00000000000000000003
+1 0 1 1 00000000000000000017 000000000000007f0001 00000000000000000003")
+      message(FATAL_ERROR "A compound assignment in a constant function used the wrong size or sign ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "instanceslices")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "000a2ef29 926c26326 0ab455eab fc9fc9fc9
+000823aaa 726726326 caa454daa a12a13a13")
+      message(FATAL_ERROR "An expression was divided wrongly between instances ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "busarrays")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "1 2 3 4, 00000 00000, 0000000000000000000000002 0000000000000000000000001, 00f
+9 3 7 a 6 5
+2 3, 00000 00000, 00f 010
+5 6
+1 53 3 4, 00000 35800, 00000001a8000000000000002 0000000000000000000000001, 140
+9 3 7 a 6 5
+53 54, 35800 36800, 140 073
+5 6
+1 53 198 4, c6800 35800, 0000000630000000000000002 0000000000000000000000001, 20c
+9 c 7 9 6 6
+53 54, 35800 36800, 20c 05d
+6 7")
+      message(FATAL_ERROR "A module did not write an array of an interface through its port ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "portpatterns")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "3c008 0180f 00000 00802
+07 08 03
+07 01 09 09
+0701 0109
+ffff 000f 0001
+0000100000000000000000001 0000100000000000000000001
+1.0 1.5 ab x 3 3
+-1 5 -1 5
+3c00f 3c00f
+01 01 07
+01 ffff
+ffff 0001 0000
+0000000000000000000000707 fffffffffffffffffffffffff 0.5 q -1 7 4
+3c009 0181f 00000 01802
+85 86 07
+85 03 1b 1b
+8503 0309
+0002 0002 0003
+0000300000000000000000001 0000300000000000000000001
+3.0 1.5 cd x 3 3
+2 5 2 5
+3c01d 3c01d
+03 03 85
+01 ffff
+0002 0001 0000
+0000000000000000000008585 0000000000000000000000002 0.5 q 2 -123 9")
+      message(FATAL_ERROR "A pattern on an array port lost the type of its elements ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "partpatterns")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0701 0109
+0501 0109
+0701 0109
+0701 0109
+0101 0707
+01c80f 004809
+0107
+1 0007 0007
+2 0102 0102
+3 0707 0101
+4 0707 0003
+5 ff ff
+6 01 01
+7 000801 000801
+8 004809 01c83f
+9 0707
+10 0101
+11 0007 0007 0701 0701
+13 000005 000005
+14 002805
+15 ffff")
+      message(FATAL_ERROR "An item of a pattern lost the width of its part ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "callorder")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "concatenation: 1 2 
+wide concatenation: 1 2 3 
+three wide parts: 1 2 3 
+stream from the right: 1 2 
+stream from the left: 1 2 
+two targets: 1 2 
+packed structure: 1 2 3 
+named fields: 2 3 1 
+operators: 1 2 3 
+array element: 2 1 
+added to an element: 1 2 
+nonblocking: 2 1 
+two indices: 3 1 2 
+bit: 2 1 
+part: 2 1 
+two elements: 3 4 1 2 
+1 2 3
+arguments: 1 2 3 
+1 0000000000000000000000002 3
+wide arguments: 1 2 3 
+element '{'h0, 'h7, 'h0, 'h0, 'h0, 'h0, 'h0, 'h0}
+bit 00000000000000000000000000000010
+part 00000092
+wide part 0000000000000000000000090
+queue '{'h0, 'h7, 'h0, 'h0}
+associative '{'h1:'h7}
+two dimensions '{'{'h0, 'h0, 'h0, 'h0}, '{'h0, 'h7, 'h0, 'h0}, '{'h0, 'h0, 'h0, 'h0}, '{'h0, 'h0, 'h0, 'h0}}
+field 00000700
+real 0.000000 1.500000
+character aQcd
+nonblocking '{'h0, 'h3, 'h0, 'h0, 'h0, 'h0, 'h0, 'h0}
+two targets '{'h0, 'h3, 'h3, 'h0, 'h0, 'h0, 'h0, 'h0} 4
+index first '{'h0, 'h3, 'h3, 'h0, 'h0, 'h6, 'h0, 'h0} 5
+object '{'h0, 'h5, 'h0, 'h0} 1 0
+dynamic array 0 3")
+      message(FATAL_ERROR "Functions ran in another order or a store used an old index ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "partlist")
     if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "all: 0000 1, 03 03 03 02 12, 34 30
 x: 0000 1, 03 03 03 02 12, 34 30
@@ -2023,6 +2408,20 @@ bus[3]: 1010 7, 06 06 06 03 17, 3c 30
 w: 1010 7, 06 06 06 03 17, 3c 30
 bus[0]: 1010 7, 06 06 06 03 17, 3d 36")
       message(FATAL_ERROR "A block must run only when its event list changes ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "checksthathold")
+    set(expected "925d5f25950fb744abcad99534814717")
+    string(MD5 lines "${out}")
+    if(NOT rc STREQUAL "0" OR NOT lines STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Assertions report something else ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    string(REGEX MATCHALL "sva::Prop _sva[0-9]+" checks "${model}")
+    list(LENGTH checks checks)
+    string(REGEX MATCHALL "_only_x[^a-z]" mentions "${model}")
+    list(LENGTH mentions mentions)
+    if(NOT checks EQUAL 9 OR mentions GREATER 1)
+      message(FATAL_ERROR "Assertions that can't fail are still checked: ${checks} assertions, ${mentions} mentions of what only they read")
     endif()
   elseif(probe STREQUAL "vacuouspass")
     if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "default: 4/0 4/0 4/0 3/0 2/0 0/4 4/0 4/0 4/0 4/0 4/0 4/0 0/4 4/0 4/0 0/4 0/4 cover 0 4 0
@@ -2148,6 +2547,41 @@ child 9
 self 10 9 seen 5
 child 9" OR NOT err STREQUAL "")
       message(FATAL_ERROR "A copy showed a value too early ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "plainstarts")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "co_return; co_await 'x' \"co_return;\"\nPLAIN_OK 8 2" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Initial blocks without waits mismatch ${rc} ${out} ${err}")
+    endif()
+    file(STRINGS "${dir}/Vt.h" built REGEX "void _coro_init_[0-9]+[(]")
+    list(LENGTH built count)
+    if(count LESS 11)
+      message(FATAL_ERROR "Initial blocks without waits are still coroutines")
+    endif()
+  elseif(probe STREQUAL "splitfold")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "SPLITFOLD 35cb2f12" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Divided block with folded wires mismatch ${rc} ${out} ${err}")
+    endif()
+    file(STRINGS "${dir}/Vt.h" built REGEX "s[0-9]+_kind = ")
+    if(built)
+      message(FATAL_ERROR "A folded wire that a divided block reads got its storage back")
+    endif()
+  elseif(probe STREQUAL "manylevels")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "0 0\nMANYLEVELS 0 86 200" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "First levels of many clocks mismatch ${rc} ${out} ${err}")
+    endif()
+    file(STRINGS "${dir}/Vt.h" built REGEX "void _first_levels0_[0-9]+[(]")
+    list(LENGTH built count)
+    if(count LESS 2)
+      message(FATAL_ERROR "One function reads the first level of every clock")
+    endif()
+  elseif(probe STREQUAL "widejoin")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "WIDEJOIN_OK" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Long concatenation mismatch ${rc} ${out} ${err}")
+    endif()
+    file(STRINGS "${dir}/Vt.h" built REGEX "WideJoin<(1200|1792|1620)>[(][)][.]")
+    list(LENGTH built count)
+    if(count LESS 3)
+      message(FATAL_ERROR "Long concatenations are copied for every part")
     endif()
   elseif(probe STREQUAL "deepnest")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "DEEPNEST_OK" OR NOT err STREQUAL "")
@@ -2388,7 +2822,7 @@ TOTAL 877ff379" OR NOT err STREQUAL "")
     set(expected_looparr "b7c2a238255890aa79a4e3124be37e5f")
     set(expected_loopcall "e289ad9192e2671786d6e30863b22f6f")
     set(expected_unreadvars "c76d5e1217aeb8bfe748bfb2136514bc")
-    set(expected_decided "4a742fb0d391316eeca94d01ff66347e")
+    set(expected_decided "3cd3961396dbd3ce40ff1e829402d700")
     set(expected "${expected_${probe}}")
     string(MD5 lines "${out}")
     if(NOT rc STREQUAL "0" OR NOT lines STREQUAL expected OR NOT err STREQUAL "")
@@ -2537,6 +2971,14 @@ held 300 broken 300 passes 185383 fails 617 seen 921 898")
     if(NOT model MATCHES "for [(]int _it = 0; _run")
       message(FATAL_ERROR "The loop beside the registers isn't divided")
     endif()
+  elseif(probe STREQUAL "foldedreads")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "FOLDEDREADS e6283fb4d9127dfc" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A record passed between modules is wrong ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(model MATCHES "int _it = 0")
+      message(FATAL_ERROR "A wire that is generated where it is read counts as a read of more bits than it takes")
+    endif()
   elseif(probe STREQUAL "wholedefault")
     set(expected "438b0cdce0f3193e0ccf7b6f60fce4a9")
     string(MD5 lines "${out}")
@@ -2551,6 +2993,30 @@ held 300 broken 300 passes 185383 fails 617 seen 921 898")
     if(NOT model MATCHES "s[0-9]+_mixed_[0-9]+ = " OR model MATCHES "s[0-9]+_mixed = ")
       message(FATAL_ERROR "The fields of a record that only passes through must be variables of their own")
     endif()
+  elseif(probe STREQUAL "followtests")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "FOLLOWTESTS 514e234046e03400fb3200f4653ab28c" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A value that follows from others is out of date ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "_new = [^\n]*== s[0-9]+_above\\)" OR model MATCHES "_new = [^\n]*== s[0-9]+_tree\\)")
+      message(FATAL_ERROR "A value that changes only with a tested one must not have a test of its own")
+    endif()
+  elseif(probe STREQUAL "smallfields")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "SMALLFIELDS 08f4e98756c19f8fbd0ca3d4b" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A record of many small fields has a wrong value ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "Wide<99> s[0-9]+_first" OR model MATCHES "Wide<99> s[0-9]+_passed")
+      message(FATAL_ERROR "A record of many small fields must stay whole only where several places use it whole")
+    endif()
+  elseif(probe STREQUAL "chosenfields")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "CHOSENFIELDS 031ee43c22c99a92d519cb628611b0abec12b020" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A field of a record chosen at run time has a wrong value ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "vsim_pick\\(" OR model MATCHES "s[0-9]+_replies = ")
+      message(FATAL_ERROR "The fields of records of which one is chosen must be variables of their own")
+    endif()
   elseif(probe STREQUAL "dividedloop")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "DIVIDEDLOOP 0a8896b2" OR NOT err STREQUAL "")
       message(FATAL_ERROR "A divided loop gets something else than a whole one ${rc} ${out} ${err}")
@@ -2562,6 +3028,16 @@ held 300 broken 300 passes 185383 fails 617 seen 921 898")
   elseif(probe STREQUAL "sharedcode")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "SHARED 66833437 b96833cb 61d5766f ed345c3c" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Instances that share their code are wrong ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    string(REGEX MATCHALL "\n    _shared0\\(" calls "${model}")
+    list(LENGTH calls calls)
+    if(calls LESS 11)
+      message(FATAL_ERROR "${calls} calls of the shared code")
+    endif()
+  elseif(probe STREQUAL "sharedwire")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "WIRE 9e203647 589a81be 8be999d8 f4f5383c" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Shared code reads an outdated wire ${rc} ${out} ${err}")
     endif()
     file(READ "${dir}/Vt.h" model)
     string(REGEX MATCHALL "\n    _shared0\\(" calls "${model}")
@@ -2601,6 +3077,22 @@ held 300 broken 300 passes 185383 fails 617 seen 921 898")
       "00010110 01000010 00000101 xxxx0101 00101010 2")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
       message(FATAL_ERROR "A four-state variable misses its start value ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "ownvalues_4state")
+    string(CONCAT expected
+      "0 start 21 3f shifted 00 8a\n"
+      "task 02 01\n"
+      "cast fd ff 2\n"
+      "00 00 00 | 01 02 03 04\n"
+      "12 55 | -1 -2 -3 -3 | 7 8 | xxxx\n"
+      "1 start 23 3f shifted 0b 8b\n"
+      "task 03 02\n"
+      "cast fd ff 2\n"
+      "2 start xx xx shifted 12 88\n"
+      "task 04 03\n"
+      "cast fd ff 2")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A four-state subroutine or array misses its start value ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "searchloops")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "SEARCH 34f32cb8 64c552ef 20c1" OR NOT err STREQUAL "")
@@ -2880,6 +3372,26 @@ neg 290" OR NOT err STREQUAL "")
     if(NOT model MATCHES "mark_changed<true>")
       message(FATAL_ERROR "The commit copies all registers, so this tests nothing")
     endif()
+  elseif(probe STREQUAL "startmarks")
+    # The order of initial blocks is free. This is the result with all logic run after each of them.
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "6f12b834 f007c534 401cdb9b 1
+914c25f3 5b478bcf" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Logic missed what an initial block stored ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "_wake_started")
+      message(FATAL_ERROR "The model doesn't mark what its initial blocks store")
+    endif()
+  elseif(probe STREQUAL "startmany")
+    # Verilator's result
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "310c01ae087299fc
+START_VALUES 4f9e9929718bbf3a" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A commit or the logic left out what an initial block stored ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "mark_changed<true>" OR NOT model MATCHES "_wake_started")
+      message(FATAL_ERROR "The commit copies all registers or the starts mark nothing, so this tests nothing")
+    endif()
   elseif(probe STREQUAL "manyregs")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "MANY_REGS 9c7e4940cab8bb5e" OR NOT err STREQUAL "")
       message(FATAL_ERROR "A commit missed readers of changed registers ${rc} ${out} ${err}")
@@ -2943,6 +3455,53 @@ neg 290" OR NOT err STREQUAL "")
   elseif(probe STREQUAL "timeliterals")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "TIMES 20 20.0 40 7.0 7.0 9.0 3000 20 1" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Time literal mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "forcechain")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "0 1 1 9 1 0000000000000000000000000\n5 6 6 e 2 5555555555555555555555555\n1 2 2 a 2\n7 8 2 a 2\n0 8" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Force that follows a net mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "delayedges")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "n 1 35\nk 0 41\nk 1 61\nn 2 75\nk 2 81\nk 3 101\n2 2 4" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Delay after a clock edge mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "specparams")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "0 y=0 z=0 y3=0 z3=0\n4000 y=0 z=1 y3=0 z3=1\n12000 y=1 z=1 y3=0 z3=1\n14000 y=1 z=0 y3=0 z3=0\n16000 y=1 z=0 y3=1 z3=0\n33500 y=0 z=0 y3=1 z3=0\n34000 y=0 z=1 y3=1 z3=1\n37500 y=0 z=1 y3=0 z3=1\n5 -3 2.500000 11111 4" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Specify parameter mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "nestedparams")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "705707 3533707 1008707\n1f 1ffffffff ff\nffffffffffffffffffffffff8 3ffffffffffffffff7 ffffffffffffffffffff" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Type of a nested parameterized class mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "lateclocks")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "top.t.u.a_wide 5 00000000000000000000\ntop.t.u.a_past 25 2\ntop.t.u.a_quarter 45 2 3\ntop.t.u.a_half 45 4 5\ntop.t.u.c_half 65\ntop.t.u.a_gated 75 7\ntop.t.u.a_clk.note 95 9 10\ntop.t.u.a_sum 125 9 11" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Assertion on a clock of the design mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "actionblocks")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "edge 0010 1\npast 0 0 0 0 0 1 2\nedge 0010 0\nedge 0010 0\nnext 1 2\nhalf 2 0 0 1\nproc 11 top.t.a_proc.say\nvar 42 35\npast 2 0 2 4 1 4 2\nedge 1001 0\nedge 0010 0\nhalf 2 2 1 1\nuntil 3 4\nuntil 3 4\nuntil 3 4\nuntil 3 4\nuntil 3 4\npast 4 0 4 8 3 10 2\nedge 0101 0\ncover 10\nuntil 4 5\nnow 6\nedge 0010 0\nhalf 2 4 2 1\nuntil 5 6\npast 6 0 6 12 5 40 2\nuntil 6 7\nhalf 2 6 3 1\nuntil 7 8" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Action block mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "rootnames")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "6 8 7\n21 20 8\n9 3c f 4\n6 12 5\n10 5\n11\n3 12 5\n50 7 52\n77\n21 66 66 22\n7 14\n3 bc 3\n9 4 20\n1 12\n6\nB 2 8\nzz 3 3.0\n8 10 81\n1 3\n5 6 9 \n15" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Name that starts at \$root mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "lateinstance")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "36 34 565 12 12\n0 2 92345670 f0\n900800 9 c6 11\n77 e late 2.5 4\n70 fd 3f f 36\n5 11 8 11\n11 6 1\n5" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Select in an instance that comes later mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "lateparts")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "0a 01 0 0123456789abcdef\n0a 01 1 2\n0123456789abcdef1122334455667788266e83a0ff3ac8a0 7723456789abcdef1122334455667788266e83a00a3ac8a0\n21 21 5432\n0a 04 0020\n21 21\n0000000005 0000000164 003ab23cd4" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Part of a record in an instance that comes later mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "looplocals")
+    # The loop compares what a pass leaves. Writes of a default, or to arrays of the function, don't count as changes.
+    file(READ "${dir}/Vt.h" model)
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "0a 0a 00 00, 0a 0a 0b 00" OR NOT err STREQUAL "" OR
+       NOT model MATCHES "_old[0-9]+ == a[0-9]+_table_" OR model MATCHES "!_chg0")
+      message(FATAL_ERROR "Settle loop with arrays of a function mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "wideslices")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "'{'h2000000000000000000000000, 'h3, 'hfffffffffffffffffffffffff} '{'h2000000000000000000000000, 'h3, 'hfffffffffffffffffffffffff}\n'{'h9, 'h3, 'hfffffffffffffffffffffffff, 'ha, 'hb} '{'h3, 'h2000000000000000000000000, 'h1}\n'{'{'h0, 'h0}, '{'h0, 'h7000000000000000000000001}, '{'h0, 'h0}} '{'h503, 'h5, 'h7}\n'{'h3, 'hfffffffffffffffffffffffff, 'h3, 'hfffffffffffffffffffffffff} '{'h3, 'hfffffffffffffffffffffffff, 'h3} '{'hfffffffffffffffffffffffff, 'h3} '{'h603, 'h6, 'h7}\n1 0" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Part of an array of wide elements mismatch ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "nettypes")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "NETTYPES 03 05 aa 0102 04 ac 3.75 5 8 82 84 8002 83 2.00" OR NOT err STREQUAL "")

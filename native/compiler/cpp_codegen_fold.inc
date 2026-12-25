@@ -28,7 +28,7 @@
     // `depth` receives its deepest bracket nesting.
     static bool pure_value(std::string_view e, int& depth) {
         static const std::unordered_set<std::string_view> calls = {
-            "vsim_ard", "vsim_bit", "vsim_par", "vsim_rep", "vsim_sar", "vsim_sdiv", "vsim_sext", "vsim_shl",
+            "vsim_ard", "vsim_bit", "vsim_par", "vsim_pick", "vsim_rep", "vsim_sar", "vsim_sdiv", "vsim_sext", "vsim_shl",
             "vsim_shr", "vsim_slice_shr", "vsim_smod", "vsim_udiv", "vsim_umod"};
         int level = 0;
         depth = 0;
@@ -218,7 +218,7 @@
             const int nesting = depth[n] + inner[n] + 2;
             if (size[n] <= max_value && nesting <= max_depth && !intersects(reader.grp >= 0 ? block_writes[reader.grp] : reader.rw.writes, it.rw.reads)) {
                 reader.rw.reads.erase(driver.wire);
-                reader.rw.reads.insert(it.rw.reads.begin(), it.rw.reads.end());
+                for (int id : it.rw.reads) reader.rw.reads.join(it.rw.reads, id, id);
                 inner[driver.reader] = std::max(inner[driver.reader], nesting);
                 size[driver.reader] += size[n];
                 // Later steps weigh items by their text, so put the value there now as well.
@@ -290,7 +290,8 @@
         int nesting = 0;
         // misplaced_wires() finds the name and has the model generated again with the wire in place.
         if (value.empty() || !pure_value(value, nesting)) return "static_cast<uint64_t>(" + s->cpp + ")";
-        if (cur_rw_) cur_rw_->reads.insert(rw.reads.begin(), rw.reads.end());
+        if (cur_rw_)
+            for (int id : rw.reads) cur_rw_->reads.join(rw.reads, id, id);
         return "static_cast<uint64_t>(static_cast<" + stype(s->w) + ">(" + std::string(value) + "))";
     }
 
@@ -352,12 +353,14 @@
     // that is local in some is out of date in the model after those have run.
     // Wires over 64 bits stay in the model: clang reads a part at a variable position of a local one
     // through far more code.
-    void keep_wires_local(std::vector<Block>& blocks) {
+    // Functions that several blocks call (`shared`) use wires by name, so those stay in the model too.
+    void keep_wires_local(std::vector<Block>& blocks, std::string_view shared) {
         ++block_plans_;
         if (!may_drop_wires()) return;
         std::unordered_map<std::string_view, const Sig*> wires;
         for (const auto& s : sigs_)
             if (s->w <= 64 && !folds_.contains(s->id) && !buses_.contains(s->id) && !turns_back_.contains(s->id) && plain_wire(*s)) wires.emplace(s->cpp, s.get());
+        each_name(shared, [&](std::string_view name, size_t) { wires.erase(name); });
         std::unordered_map<int, int> user; // the only block that uses a wire, or -1
         const auto use = [&](const RW& rw, int block) {
             for (const auto* list : {&rw.reads, &rw.writes})
