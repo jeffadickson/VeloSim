@@ -1136,6 +1136,52 @@ class Contracts(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             self.test.compile()
 
+    def test_uvm_verdict(self):
+        """A UVM run passes only with a clean report summary and the testbench's own message."""
+        import velosim_uvm as uvm
+        clean = "UVM_ERROR :    0\nUVM_FATAL :    0\n"
+        self.assertEqual(uvm.verdict(clean + uvm.PASSED), "")
+        self.assertIn("didn't print", uvm.verdict(clean))
+        self.assertIn("no report summary for UVM_ERROR", uvm.verdict(uvm.PASSED))
+        self.assertIn("no report summary for UVM_FATAL", uvm.verdict("UVM_ERROR :    0\n" + uvm.PASSED))
+        self.assertIn("no report summary for UVM_ERROR", uvm.verdict(clean + clean + uvm.PASSED))
+        for kind in ("UVM_ERROR", "UVM_FATAL"):
+            text = kind + " tb.sv(3) @ 5: top [T] wrong\n" + clean.replace(kind + " :    0", kind + " :    1") + uvm.PASSED
+            self.assertEqual(uvm.verdict(text), f"1 {kind}: {kind} tb.sv(3) @ 5: top [T] wrong")
+
+    def test_uvm_exit_status(self):
+        """One failed step or verdict fails the whole UVM run, and so does a run that can't start."""
+        import contextlib
+        import io
+        import velosim_uvm as uvm
+        clean = "UVM_ERROR :    0\nUVM_FATAL :    0\n" + uvm.PASSED
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            (root / "verilator/test_regress/t/uvm").mkdir(parents=True)
+            (root / "velosim_verilated.hpp").write_text("")
+            base = ["--verilator", str(root / "verilator"), "--cli", __file__, "--reader", __file__, "--runtime", tmp,
+                    "--dotnet", "sh", "--cxx", "sh", "--only", "^hello-2017-"]
+            def steps(kind, *_):
+                if kind == broken:
+                    raise uvm.Failed("crash", kind)
+                return "" if broken == "verdict" else clean
+            for broken, status in [(None, 0), ("elaborate", 1), ("generate", 1), ("native", 1), ("simulate", 1), ("verdict", 1)]:
+                with patch.object(uvm, "step", steps), patch.object(uvm, "checks", lambda: [("hello-2017-nodpi", "2017", False, None)]):
+                    self.assertEqual(uvm.main([*base, "--out", str(root / str(broken))]), status, broken)
+            self.assertEqual(uvm.main([*base, "--out", str(root / "none"), "--only", "no such check"]), 2)
+            self.assertEqual(uvm.main([*base, "--out", str(root / "gone"), "--cxx", "no-such-compiler"]), 2)
+
+    def test_uvm_steps(self):
+        """A step that exits with an error, dies or hangs ends its check."""
+        import velosim_uvm as uvm
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp, "log")
+            self.assertEqual(uvm.step("ok", ["sh", "-c", "echo fine"], log, 20), "fine\n")
+            for command, kind in [("exit 3", "run"), ("kill -SEGV $$", "crash"), ("sleep 20", "run-timeout")]:
+                with self.assertRaises(uvm.Failed) as caught:
+                    uvm.step("run", ["sh", "-c", command], log, 1)
+                self.assertEqual(caught.exception.args[0], kind)
+
     def test_wait_word_through_driver(self):
         # Exercise the generated sibling driver's actual PTY and waitpid.
         # Signal only its disposable bash child, never the test runner.
