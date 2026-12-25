@@ -873,6 +873,7 @@ protected:
 #include "cpp_codegen_coverage.inc"
 #include "cpp_codegen_fold.inc"
 #include "cpp_codegen_bus.inc"
+#include "cpp_codegen_product.inc"
 #include "cpp_codegen_split.inc"
 
     int next_force_expr_id_ = 1000000;
@@ -23990,6 +23991,10 @@ protected:
                     gen_prim_item(it);
                     break;
                 }
+                if (const auto product = products_.find(&it); product != products_.end()) {
+                    gen_product(it, product->second);
+                    break;
+                }
                 if (lower_inertial(it)) break;
                 [[fallthrough]];
             case IK::Bind: {
@@ -29464,7 +29469,7 @@ protected:
             "if", "for", "while", "switch", "return", "static_cast", "push_back", "set_wide", "set_u64", "from_sext", "from_u64", "extract", "extract_u64",
             "get64", "resize", "any", "Wide", "vsim_slice_shr", "vsim_sext", "vsim_shl", "vsim_shr", "vsim_sar", "vsim_ard", "vsim_bit", "vsim_rep",
             "vsim_map_rd", "rep_u64", "rep_wide", "zero", "ones", "fromw", "put_u64", "put_wide", "vsim_smod", "vsim_umod", "vsim_sdiv", "vsim_udiv", "vsim_par",
-            "vsim_ard_w", "vsim_bits_back", "bit", "shl", "shr", "low64", "parity", "put", "sv_tri_resolve_u64"};
+            "vsim_ard_w", "vsim_bits_back", "bit_product", "bit", "shl", "shr", "low64", "parity", "put", "sv_tri_resolve_u64"};
         if (reaches_objects(code) || code.find("_ctx") != std::string::npos || code.find("throw") != std::string::npos || code.find("static ") != std::string::npos) return false;
         const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
         for (size_t p = code.find('('); p != std::string::npos; p = code.find('(', p + 1)) {
@@ -31177,6 +31182,27 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
   }
   return out;
 }
+// A matrix of single bits, for products with a vector: bit r of the result is the parity of the vector under row r.
+template <unsigned W, class T, size_t Rows> struct BitProduct {
+  std::array<std::array<T, 16>, (W + 3u) / 4u> sums{}; // of the columns that four bits of the vector select
+  constexpr explicit BitProduct(const std::array<std::array<uint64_t, (W + 63u) / 64u>, Rows>& rows) {
+    for (size_t n = 0; n < sums.size(); ++n)
+      for (size_t r = 0; r < Rows; ++r) {
+        const unsigned columns = static_cast<unsigned>(rows[r][n / 16u] >> (n % 16u * 4u)) & 15u;
+        for (unsigned v = 0; v < 16u; ++v) sums[n][v] = static_cast<T>(sums[n][v] | static_cast<T>(static_cast<T>(std::popcount(columns & v) & 1) << r));
+      }
+  }
+};
+template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduct<W, T, Rows>& m, uint64_t v) {
+  T sum = 0;
+  for (size_t n = 0; n < m.sums.size(); ++n) sum = static_cast<T>(sum ^ m.sums[n][v >> (n * 4u) & 15u]);
+  return sum;
+}
+template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduct<W, T, Rows>& m, const Wide<W>& v) {
+  T sum = 0;
+  for (size_t n = 0; n < m.sums.size(); ++n) sum = static_cast<T>(sum ^ m.sums[n][v.w[n / 16u] >> (n % 16u * 4u) & 15u]);
+  return sum;
+}
 }
 )RT";
     }
@@ -32185,6 +32211,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         o += "\n";
         plan_settle();
         plan_copies();
+        o += product_members();
         for (const auto& a : arrs_)
             if (a->nba && a->akind == 0 && !a->function_local && !a->block_array && a->cpp.rfind("f_", 0) != 0) o += nba_member(*a);
         o += skips_settle_ ? "  // Recalculates only logic whose inputs changed.\n" : "  // Recalculates all logic after each change: " + settle_note_ + ".\n";
@@ -33694,6 +33721,7 @@ EmitResult Gen::run() {
     for (const auto& c : classes_)
         for (const Fn* m : c->methods) note_net_writes(m->rwset, false);
     discover_sva_writes();
+    find_products();
     drop_unread();
     share_copies();
     fold_wires();
