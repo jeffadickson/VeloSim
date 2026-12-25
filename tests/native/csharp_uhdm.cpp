@@ -1,6 +1,7 @@
 // Qualification adapter for externally produced packed VFE graphs.
 // No source parser or elaborator fallback is linked into the call path.
 #include "cpp_codegen.hpp"
+#include "deep_stack.hpp"
 #include "stats_report.hpp"
 #include "vfe/uhdm/uhdm_graph.hpp"
 #include <charconv>
@@ -126,9 +127,7 @@ bool write_new(const std::filesystem::path& path, const std::string& text) {
     return static_cast<bool>(out);
 }
 
-} // namespace
-
-int main(int argc, char** argv) {
+int run(int argc, char** argv) {
     using namespace vfe::uhdm;
     if (argc < 3) return usage();
     velosim::compiler::EmitOptions opts;
@@ -416,4 +415,12 @@ int main(int argc, char** argv) {
         std::cerr << e.what() << '\n';
         return 6;
     }
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    int code = 1;
+    velosim::compiler::on_deep_stack([&] { code = run(argc, argv); });
+    return code;
 }

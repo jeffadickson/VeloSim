@@ -2,6 +2,7 @@
 // Signals up to 64 bits use native integers; wider signals use AVX2-accelerated vsim_rt::Wide<N>.
 // Independent logic cones are partitioned automatically and can be evaluated by a lock-free worker pool.
 #include "cpp_codegen.hpp"
+#include "deep_stack.hpp"
 #include "vfe/numeric/time.hpp"
 
 #include <algorithm>
@@ -34046,9 +34047,7 @@ EmitResult Gen::run() {
 
 #include "cpp_codegen_4state.inc"
 
-} // namespace
-
-EmitResult emit_cpp26_model(const UhdmDatabase& db, const EmitOptions& opts) {
+EmitResult generate_model(const UhdmDatabase& db, const EmitOptions& opts) {
     if (opts.four_state) {
         if (!opts.inline_processes) {
             EmitResult r;
@@ -34101,6 +34100,14 @@ EmitResult emit_cpp26_model(const UhdmDatabase& db, const EmitOptions& opts) {
         if (limited) timing = true;
         else if (!more) return result;
     }
+}
+
+} // namespace
+
+EmitResult emit_cpp26_model(const UhdmDatabase& db, const EmitOptions& opts) {
+    EmitResult result;
+    on_deep_stack([&] { result = generate_model(db, opts); });
+    return result;
 }
 
 } // namespace velosim::compiler
