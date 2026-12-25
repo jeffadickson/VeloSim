@@ -131,6 +131,7 @@ struct Arr {
     Cls* elem_cls = nullptr;
     uint64_t nba_writes = 0; // Elements its nonblocking assignments can write in one step
     uint64_t nba_moving = 0; // Assignments whose element depends on more than loop counters
+    bool nba_parts = false;  // A nonblocking assignment changes only some bits of a wide element
     bool nba_whole = false;  // A nonblocking assignment copies another array to it
     bool nba_copy = false;   // Nonblocking assignments go to a second array instead of a queue
     // Elements that nonblocking assignments and other statements can reach, for the ones whose element is known.
@@ -15755,17 +15756,27 @@ protected:
                 const std::string apply_afw = afgd && !nba
                     ? ("for (size_t _wi = 0; _wi < " + std::to_string(anw) + "; ++_wi) _nxt_aw.w[_wi] = (_nxt_aw.w[_wi] & ~" + afm + ".w[_wi]) | (" + afv + ".w[_wi] & " + afm + ".w[_wi]); ")
                     : std::string();
-                if (lv.slice) {
+                if (lv.slice && nba) {
+                    // Several of these can meet in one element, so each queues only its own bits.
+                    a->nba_parts = true;
+                    const std::string e = tmp(), l = tmp();
+                    o += I + "    auto& " + e + " = " + wide_part(a, apfx + "q_" + a->cpp, i) + ";\n";
+                    o += I + "    const int64_t " + l + " = " + lv.lo + ";\n";
+                    if (lv.w <= 64) {
+                        o += I + "    " + e + ".val.set_u64(" + l + ", " + std::to_string(lv.w) + ", " + staged + ");\n";
+                        o += I + "    " + e + ".mask.set_u64(" + l + ", " + std::to_string(lv.w) + ", ~0ULL);\n";
+                    } else {
+                        o += I + "    " + e + ".val.set_wide(" + l + ", " + staged + ");\n";
+                        o += I + "    " + e + ".mask.set_wide(" + l + ", " + stype(lv.w) + "::ones());\n";
+                    }
+                } else if (lv.slice) {
                     const std::string nt = tmp();
                     o += I + "    " + T + " " + nt + " = " + acc_arr(a) + "[" + i + "];\n";
                     if (lv.w <= 64) o += I + "    " + nt + ".set_u64(" + lv.lo + ", " + std::to_string(lv.w) + ", " + staged + ");\n";
                     else o += I + "    " + nt + ".set_wide(" + lv.lo + ", " + staged + ");\n";
                     if (!apply_afw.empty()) o += I + "    { auto& _nxt_aw = " + nt + "; " + apply_afw + "}\n";
-                    if (nba) o += I + "    " + apfx + "q_" + a->cpp + ".push_back({static_cast<uint32_t>(" + i + "), " + nt + "});\n";
-                    else {
-                        if (track_ && comb) o += I + "    if (!(" + acc_arr(a) + "[" + i + "] == " + nt + ")) { " + acc_arr(a) + "[" + i + "] = " + nt + "; " + chg_ + " = true; }\n";
-                        else o += I + "    " + acc_arr(a) + "[" + i + "] = " + nt + ";\n";
-                    }
+                    if (track_ && comb) o += I + "    if (!(" + acc_arr(a) + "[" + i + "] == " + nt + ")) { " + acc_arr(a) + "[" + i + "] = " + nt + "; " + chg_ + " = true; }\n";
+                    else o += I + "    " + acc_arr(a) + "[" + i + "] = " + nt + ";\n";
                 } else {
                     const std::string nt = tmp();
                     o += I + "    " + T + " " + nt + " = " + staged + ";\n";
@@ -32640,14 +32651,14 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                         o += "    for (const auto& w : q_" + a->cpp + ") if (!_afm_" + aid + "[w.idx]) " + a->cpp + "[w.idx] = static_cast<" + arr_elem_cpp_type(a) + ">(w.val);\n";
                     } else if (a->ew > 64) {
                         const size_t anw = (a->ew + 63) / 64;
-                        o += "    for (const auto& w : q_" + a->cpp + ") { auto _nv = w.val; for (size_t _wi = 0; _wi < " + std::to_string(anw) + "; ++_wi) _nv.w[_wi] = (_nv.w[_wi] & ~_afm_" + aid + "[w.idx].w[_wi]) | (_afv_" + aid + "[w.idx].w[_wi] & _afm_" + aid + "[w.idx].w[_wi]); " + a->cpp + "[w.idx] = _nv; }\n";
+                        o += "    for (const auto& w : q_" + a->cpp + ") { auto _nv = " + (a->nba_parts ? "w.over(" + a->cpp + "[w.idx])" : std::string("w.val")) + "; for (size_t _wi = 0; _wi < " + std::to_string(anw) + "; ++_wi) _nv.w[_wi] = (_nv.w[_wi] & ~_afm_" + aid + "[w.idx].w[_wi]) | (_afv_" + aid + "[w.idx].w[_wi] & _afm_" + aid + "[w.idx].w[_wi]); " + a->cpp + "[w.idx] = _nv; }\n";
                     } else {
                         if (host_forced(a))
                             o += "    for (const Nba& w : q_" + a->cpp + ") { auto& _b = " + host_base(a) + "[w.idx]; _b = static_cast<" + stype(a->ew) + ">((vsim_rt::host_unforced(" + a->cpp + "[w.idx], _afm_" + aid + "[w.idx], _b) & ~w.mask) | w.val); }\n";
                         o += "    for (const Nba& w : q_" + a->cpp + ") { const uint64_t _cv = (static_cast<uint64_t>(" + a->cpp + "[w.idx]) & ~w.mask) | w.val; " + a->cpp + "[w.idx] = static_cast<" + stype(a->ew) + ">((_cv & ~_afm_" + aid + "[w.idx]) | (_afv_" + aid + "[w.idx] & _afm_" + aid + "[w.idx])); }\n";
                     }
                 } else {
-                    if (a->ew > 64) o += "    for (const auto& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = w.val;\n";
+                    if (a->ew > 64) o += "    for (const auto& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = " + (a->nba_parts ? "w.over(" + a->cpp + "[w.idx])" : std::string("w.val")) + ";\n";
                     else o += "    for (const Nba& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = static_cast<" + stype(a->ew) + ">((static_cast<uint64_t>(" + a->cpp + "[w.idx]) & ~w.mask) | w.val);\n";
                 }
                 if (once) o += "    q_" + a->cpp + ".clear();\n";

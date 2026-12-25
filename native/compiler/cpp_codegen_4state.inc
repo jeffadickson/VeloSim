@@ -839,6 +839,16 @@ private:
             o += I + "  if (!" + i + ".x && " + i + ".v >= " + base + " && " + k + " < " + std::to_string(a->depth) + ") {\n";
             const std::string v = stored4(a, val);
             const std::string elem = a->cpp + "[static_cast<size_t>(" + k + ")]";
+            if (lv.slice && nba) {
+                // Several of these can meet in one element, so each queues only its own bits.
+                a->nba_parts = true;
+                const std::string l = tmp();
+                o += I + "    auto& " + nv + " = " + wide_part(a, "q_" + a->cpp, k) + ";\n    " + I + "const vsim_rt::Idx " + l + " = " + lv.lo + ";\n";
+                o += I + "    " + nv + ".val = " + nv + ".val.put_idx(" + l + ", " + v + ");\n";
+                o += I + "    " + nv + ".mask = " + nv + ".mask.put_idx(" + l + ", " + LT(lv.w) + "::ones());\n";
+                o += I + "  }\n" + I + "}\n";
+                return;
+            }
             if (lv.slice) o += I + "    const " + LT(a->ew) + " " + nv + " = " + elem + ".put_idx(" + lv.lo + ", " + v + ");\n";
             else o += I + "    const " + LT(a->ew) + " " + nv + " = " + v + ";\n";
             if (nba) o += I + "    q_" + a->cpp + ".push_back({static_cast<uint32_t>(" + k + "), " + nv + "});\n";
@@ -1743,7 +1753,8 @@ private:
         for (const Sig* s : comb_sigs_) o += "  " + LT(s->w) + " p_" + s->cpp + " = " + initv(s) + ";\n";
         for (auto& a : arrs_) {
             o += "  std::vector<" + LT(a->ew) + "> " + a->cpp + ";\n";
-            if (a->nba) o += "  struct NbaW_" + a->cpp + " { uint32_t idx; " + LT(a->ew) + " v; };\n  std::vector<NbaW_" + a->cpp + "> q_" + a->cpp + ";\n";
+            if (a->nba && a->nba_parts) o += wide_parts_queue(*a, LT(a->ew), "ab");
+            else if (a->nba) o += "  struct NbaW_" + a->cpp + " { uint32_t idx; " + LT(a->ew) + " v; };\n  std::vector<NbaW_" + a->cpp + "> q_" + a->cpp + ";\n";
         }
         for (const Arr* a : comb_arrs_) o += "  std::vector<" + LT(a->ew) + "> p_" + a->cpp + ";\n";
         for (size_t i = 0; i < edge_code4_.size(); ++i) o += "  uint8_t prev_e" + std::to_string(i) + " = 2;\n";
@@ -1772,7 +1783,7 @@ private:
         for (auto& a : arrs_) if (a->nba) o += "    q_" + a->cpp + ".clear();\n";
         o += "  }\n  void commit() {\n";
         for (auto& s : sigs_) if (!s->local && s->nba) o += "    " + s->cpp + " = " + s->shadow + ";\n";
-        for (auto& a : arrs_) if (a->nba) o += "    for (const auto& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = w.v;\n";
+        for (auto& a : arrs_) if (a->nba) o += "    for (const auto& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = " + (a->nba_parts ? "w.over(" + a->cpp + "[w.idx])" : std::string("w.v")) + ";\n";
         o += "  }\n";
         if (compat4()) {
             o += "  explicit " + cls + "(const char* nm = \"TOP\") : " + cls + "(nullptr, nm) {}\n";
