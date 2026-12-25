@@ -2043,6 +2043,8 @@ inline std::mt19937_64& sv_rng() {
     static std::mt19937_64 rng(0x9e3779b97f4a7c15ULL);
     return active_process_rng ? *active_process_rng : rng;
 }
+// Where the generator of the static process number `place` of a module instance starts
+inline uint64_t process_seed(uint64_t place) { return 0x9e3779b97f4a7c15ULL * (place + 1); }
 inline void sv_srandom(uint64_t seed) { sv_rng().seed(seed); }
 inline uint64_t sv_rand() { return sv_rng()(); }
 inline uint64_t sv_urandom_range(uint64_t hi, uint64_t lo) {
