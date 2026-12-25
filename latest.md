@@ -7,6 +7,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 |---|---|---|---|---|---|---|---|
 | OpenPiton | dhry | 73.5K | 2.0K | 37.2x slower (uncertain) | first time | recalculated: combinational logic uses objects | same |
 | AXI-Crossbar | random bursts, 8 masters, 8 memories | 298.0K | 62.1K | 4.8x slower (uncertain) | first time | skipped | same |
+| XiangShan | cmark | 1.6K | 458 | 3.4x slower (uncertain) | first time | skipped | not compared |
 | Vortex | sgemm | 23.4K | 7.0K | 3.3x slower (uncertain) | first time | skipped | differ |
 | XuanTie-C906 | cmark | 27.9K | 16.9K | 1.7x slower (uncertain) | first time | skipped | same |
 | HummingbirdV2-E203 | cmark | 469.3K | 303.6K | 1.5x slower (uncertain) | first time | skipped | same |
@@ -22,7 +23,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | PicoRV32 | Dhrystone | 3.92M | 5.34M | 1.36x faster (uncertain) | +994% | skipped | same |
 | FFT-parallel | 64 points, 1 block per clock | 498.7K | 700.1K | 1.40x faster (uncertain) | first time | skipped | same |
 | Ethernet10G | random packets, two clocks | 1.59M | 2.30M | 1.45x faster (uncertain) | first time | skipped | same |
-| XuanTie-C910 | cmark | 461 | 693 | 1.50x faster (uncertain) | first time | skipped | not compared |
+| XuanTie-C910 | cmark | 461 | 693 | 1.50x faster (uncertain) | first time | skipped | same |
 | biRISC-V | sorting, CRC, matrices, primes | 1.14M | 1.72M | 1.50x faster (uncertain) | first time | skipped | same |
 | JPEG | decodes a 256 x 192 picture | 1.91M | 2.87M | 1.51x faster (uncertain) | first time | skipped | same |
 | FIR-bank | 32 taps, 16 channels | 2.80M | 4.56M | 1.63x faster (uncertain) | first time | skipped | same |
@@ -51,6 +52,13 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.3%, line `39509: s64_mst_ports_req_o.set_wide(_t34077, s6837_slv_req_i);`
   - 0.3%, line `39475: if (!(_was2065 == s1972_mst_reqs_o)) { _run[13] |= 0x80ULL; _run[16] |= 0x4000ULL; _run[20] |= 0x80ULL; _run[23] |= 0x4000ULL; _run[27] |= 0x80ULL; _run[30] |= 0x4000ULL; }`
   - 0.3%, line `66274: { const uint64_t _new = -static_cast<uint64_t>((!(_was8786 == s8693_mst_req_o)) != 0); _run[42] |= _new & 0x200ULL; }`
+- **XiangShan**, 0.29 of Verilator's speed. Functions: `library (library)` 2%, `void vsim_rt::mark_changed<Vt::NbaRegs0, 55986ul, 18317ul>` 2%, `vsim_rt::differing_bytes` 1%
+  - 0.7%, line `219: uint64_t bit(int64_t i) const { return (i >= 0 && i < static_cast<int64_t>(Bits)) ? ((w[i >> 6] >> (i & 63)) & 1ULL) : 0ULL; }`
+  - 0.5%, line `318: r.w[wi] = (r.w[wi] & ~(m << off)) | (v << off);`
+  - 0.4%, line `925811: s166395_io_out = static_cast<uint16_t>((static_cast<uint64_t>(((static_cast<uint64_t>(R0.s166396_age_0_0) | (static_cast<uint64_t>(R0.s166397_age_0_1) << 1) | (static_cast<uint64_t>(R0.s166398_age_0_2) << 2) | (static_cast<uint64_t>(R0.s166`
+  - 0.3%, line `943964: s282469__GEN = vsim_rt::Wide<2048>::zero().put_wide(0, vsim_rt::Wide<128>::zero().put_u64(0, 2, static_cast<uint64_t>(R0.s281436_data_0)).put_u64(2, 2, static_cast<uint64_t>(R0.s281437_data_1)).put_u64(4, 2, static_cast<uint64_t>(R0.s281438`
+  - 0.2%, line `745424: p0 = vsim_rt::Wide<4096>::zero().put_u64(0, 64, (static_cast<uint64_t>(s79265_data_next_0) | (static_cast<uint64_t>(s79266_data_next_1) << 1) | (static_cast<uint64_t>(s79267_data_next_2) << 2) | (static_cast<uint64_t>(s79268_data_next_3) <<`
+  - 0.2%, line `302: uint64_t get64(int64_t pos) const { if (pos < 0) return (-pos >= 64) ? 0ULL : (w[0] << static_cast<unsigned>(-pos)); if (pos >= static_cast<int64_t>(Bits)) return 0; const unsigned wi = static_cast<unsigned>(pos >> 6), off = static_cast<uns`
 - **Vortex**, 0.30 of Verilator's speed. Functions: `eval_p0` 10%, `void vsim_rt::mark_changed<Vt::NbaRegs0, 1191ul, 932ul>` 4%, `library (library)` 4%
   - 0.3%, line `52438: s6162_rdata_w = ((static_cast<uint64_t>((static_cast<uint64_t>(R0.s6152_prev_write) != 0) && (static_cast<uint64_t>(static_cast<uint64_t>(R0.s6151_prev_waddr) == static_cast<uint64_t>(s6160_raddr)) != 0)) != 0) ? R0.s6150_prev_data : vsim_a`
   - 0.2%, line `173822: const uint64_t _levelsw3 = static_cast<uint64_t>(c192) | static_cast<uint64_t>(c193) << 1 | static_cast<uint64_t>(c194) << 2 | static_cast<uint64_t>(c195) << 3 | static_cast<uint64_t>(c196) << 4 | static_cast<uint64_t>(c197) << 5 | static_c`
@@ -123,6 +131,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - XuanTie-C906 (17.5 MB): wavetools same in 4.82 s, WaveForge same in 2.18 s. Values written twice at one time: VeloSim 0, Verilator 0
 - Vortex (31.2 MB): wavetools differ in 0.76 s, WaveForge differ in 0.32 s. Values written twice at one time: VeloSim 0, Verilator 0
 - OpenPiton (46.7 MB): wavetools same in 1.68 s, WaveForge same in 0.83 s. Values written twice at one time: VeloSim 0, Verilator 0
+- XuanTie-C910 (63.0 MB): wavetools same in 35.23 s, WaveForge same in 9.28 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -242,6 +251,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.4%, line `40: [[gnu::always_inline]] void push_back(T&& w) { word_ |= bit_; std::vector<T>::push_back(std::move(w)); }`
   - 0.2%, line `2083690: if (!(t0 || t1 || t2 || t3 || t4 || t5 || t6 || t7 || t8 || t9 || t10 || t11 || t12 || t13 || t14 || `
   - 0.1%, line `2462652: N0.s432801_PortADataOut = static_cast<uint8_t>(vsim_ard(a432800_mem, static_cast<int64_t>(static_cast`
+- **XiangShan**: `library (library)` 2%, `void vsim_rt::mark_changed<Vt::NbaRegs0, 55986ul, 18317ul>` 2%, `vsim_rt::differing_bytes` 1%, `_sense0_9` 1%, `_settle_part398` 0%
+  - 0.7%, line `219: uint64_t bit(int64_t i) const { return (i >= 0 && i < static_cast<int64_t>(Bits)) ? ((w[i >> 6] >> (i & 6`
+  - 0.5%, line `318: r.w[wi] = (r.w[wi] & ~(m << off)) | (v << off);`
+  - 0.4%, line `925811: s166395_io_out = static_cast<uint16_t>((static_cast<uint64_t>(((static_cast<uint64_t>(R0.s166396_age_0`
 
 ## Uncertain timings
 
@@ -274,5 +287,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - Vortex: Windows was 39% busy before the runs, Windows was 100% busy after the runs, Windows was up to 100% busy between the runs, VeloSim's runs went from 4.9K to 9.1K, Verilator's runs went from 15.4K to 43.7K
 - OpenPiton: Windows was 26% busy before the runs, Windows was 28% busy after the runs, Windows was up to 37% busy between the runs, Verilator's runs went from 58.9K to 75.9K
 - XuanTie-C910: Windows was 28% busy before the runs, Windows was 87% busy after the runs, Windows was up to 99% busy between the runs, VeloSim's runs went from 499 to 2.8K, Verilator's runs went from 380 to 3.6K
+- XiangShan: Windows was 60% busy before the runs, Windows was 47% busy after the runs, Windows was up to 91% busy between the runs, VeloSim's runs went from 217 to 549, Verilator's runs went from 1.4K to 2.9K
 
 The run was still going when this was written.

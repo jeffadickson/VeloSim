@@ -3448,6 +3448,118 @@
      "2448809: N0.s195310_PortADataOut = static_cast<uint8_t>(vsim_ard(a195309_mem, static_cast<int64_t>(static_cast<uint64_t>(s194953_addr)), 0));": 0.1,
      "2447422: void _seq_group0_960() {": 0.1
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 35.23,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 9.28,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 465595,
+    "only_velosim": 16151,
+    "only_verilator": 3,
+    "bytes": 63028484
+   }
+  },
+  "XiangShan": {
+   "program": "cmark",
+   "started": "03:18",
+   "build": {
+    "velosim": {
+     "elaborate": 27.8,
+     "generate": 184.1,
+     "compile": 1260.6
+    },
+    "verilator": {
+     "verilate": 82.8,
+     "compile": 609.8
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 4804
+   },
+   "speed": {
+    "velosim": {
+     "rate": 457.7490602907329,
+     "slowest": 216.93355677954366,
+     "fastest": 548.6506394505575,
+     "cycles": 2023,
+     "seconds": 4.419,
+     "start": 1.801,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 1561.834035823588,
+     "slowest": 1378.053080971758,
+     "fastest": 2910.955281688752,
+     "cycles": 16237,
+     "seconds": 10.396,
+     "start": 0.006,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.05,
+    "windows_before": 60.0,
+    "windows_between": [
+     64.0,
+     18.0,
+     91.0,
+     41.0
+    ],
+    "others": 0.03,
+    "windows_after": 47.0
+   },
+   "hot": {
+    "samples": 1681,
+    "functions": {
+     "library (library)": 2.4,
+     "void vsim_rt::mark_changed<Vt::NbaRegs0, 55986ul, 18317ul>": 2.0,
+     "vsim_rt::differing_bytes": 1.0,
+     "_sense0_9": 1.0,
+     "_settle_part398": 0.5,
+     "_settle_part543": 0.5,
+     "_settle_part515": 0.5,
+     "_settle_part509": 0.5,
+     "_settle_part445": 0.5,
+     "_settle_part453": 0.5
+    },
+    "lines": {
+     "219: uint64_t bit(int64_t i) const { return (i >= 0 && i < static_cast<int64_t>(Bits)) ? ((w[i >> 6] >> (i & 63)) & 1ULL) : 0ULL; }": 0.7,
+     "318: r.w[wi] = (r.w[wi] & ~(m << off)) | (v << off);": 0.5,
+     "925811: s166395_io_out = static_cast<uint16_t>((static_cast<uint64_t>(((static_cast<uint64_t>(R0.s166396_age_0_0) | (static_cast<uint64_t>(R0.s166397_age_0_1) << 1) | (static_cast<uint64_t>(R0.s166398_age_0_2) << 2) | (static_cast<uint64_t>(R0.s166": 0.4,
+     "943964: s282469__GEN = vsim_rt::Wide<2048>::zero().put_wide(0, vsim_rt::Wide<128>::zero().put_u64(0, 2, static_cast<uint64_t>(R0.s281436_data_0)).put_u64(2, 2, static_cast<uint64_t>(R0.s281437_data_1)).put_u64(4, 2, static_cast<uint64_t>(R0.s281438": 0.3,
+     "745424: p0 = vsim_rt::Wide<4096>::zero().put_u64(0, 64, (static_cast<uint64_t>(s79265_data_next_0) | (static_cast<uint64_t>(s79266_data_next_1) << 1) | (static_cast<uint64_t>(s79267_data_next_2) << 2) | (static_cast<uint64_t>(s79268_data_next_3) <<": 0.2,
+     "302: uint64_t get64(int64_t pos) const { if (pos < 0) return (-pos >= 64) ? 0ULL : (w[0] << static_cast<unsigned>(-pos)); if (pos >= static_cast<int64_t>(Bits)) return 0; const unsigned wi = static_cast<unsigned>(pos >> 6), off = static_cast<uns": 0.2,
+     "948867: s300528__GEN_30 = vsim_rt::Wide<32768>::zero().put_wide(0, vsim_rt::Wide<4096>::zero().put_u64(0, 64, static_cast<uint64_t>(R0.s298928_latencyRecord_0_timeStamp)).put_u64(64, 64, static_cast<uint64_t>(R0.s298930_latencyRecord_1_timeStamp)).": 0.2,
+     "935542: s213158_deqResp_mask_5_2 = static_cast<uint8_t>((static_cast<uint64_t>(s212493_io_deqResp_2_valid) & ((static_cast<uint64_t>(s212494_io_deqResp_2_bits_rsMask) >> 5) & 1ULL)));": 0.2,
+     "958685: s314277_io_out_bits_aMergeTask_sourceId = static_cast<uint8_t>((((((((((((((((((((static_cast<uint64_t>(s314285_chosenOH) >> 0) & 1ULL) != 0) ? static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>(static_cast<uint64_t>(static_cas": 0.1,
+     "973274: s346327_nestC = static_cast<uint8_t>(((static_cast<uint64_t>((((static_cast<uint64_t>(s346295_c_match_vec_0) | (static_cast<uint64_t>(s346296_c_match_vec_1) << 1) | (static_cast<uint64_t>(s346297_c_match_vec_2) << 2) | (static_cast<uint64_t": 0.1
+    }
    }
   }
  },
