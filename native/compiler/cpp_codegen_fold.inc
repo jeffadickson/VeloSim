@@ -102,7 +102,7 @@
     // Whether wires may lose their storage: nothing outside the model can look at them.
     bool may_drop_wires() const {
         return opts_.fold_wires && opts_.inline_processes && !opts_.four_state && !registry() && !opts_.root_access && !opts_.savable &&
-               !cov_active_ && !any_force_ && !opts_.x_initial_mode && !opts_.x_assign_mode;
+               !cov_active_ && !opts_.x_initial_mode && !opts_.x_assign_mode;
     }
 
     // An internal variable that holds a plain number.
@@ -263,7 +263,7 @@
     Item* folded_driver(Sig* s) const {
         if (folds_.empty() || !cur_item_) return nullptr;
         const auto fold = folds_.find(storage(s)->id);
-        return fold != folds_.end() && fold->second.reader == cur_item_ ? fold->second.driver : nullptr;
+        return fold != folds_.end() && (fold->second.reader == cur_item_ || fold->second.reader == cur_item_->origin) ? fold->second.driver : nullptr;
     }
 
     // The value of a folded wire, generated in the driver's own scope.

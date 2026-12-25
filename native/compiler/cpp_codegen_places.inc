@@ -502,6 +502,13 @@
             replaced_.pop_back();
         }
     }
+    // The new variables have the names that the model's variables had then. Code that is generated again
+    // starts from the design itself, so that it finds their present names and notes what it reads.
+    void forget_places() {
+        if (replaced_.empty()) return;
+        restore_design();
+        self_memo_.clear();
+    }
     void replace_ref(Node* owner, const char* field, Node* value) {
         replaced_.push_back([owner, field, old = ref1(owner, field)] { owner->set_ref(field, old); });
         owner->set_ref(field, value);
