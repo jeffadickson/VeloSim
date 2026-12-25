@@ -10,6 +10,7 @@ VeloSim's models are the optimized ones, without waveforms: the state is read ou
 that the optimizer removed can't be compared. Their values show in whatever they feed.
 The simulators draw different random numbers. Where results differ, VeloSim runs again with other seeds, and what changes
 with the seed is reported as a note. So is the same text in another order.
+With --stop-at there may not be time for all designs. Each run starts with the designs that were compared longest ago.
 """
 import argparse
 import concurrent.futures
@@ -221,7 +222,25 @@ class Comparison:
         except (Failure, OSError, ValueError, subprocess.SubprocessError) as failure:
             result["failure"] = str(failure)[:300]
         result["seconds"] = round(time.time() - start)
+        # Steps that were cut short can look like failures or like differences, for example if no other seed could be tried.
+        result["out_of_time"] = speed.deadline.left() <= 1
         return result
+
+
+def oldest_first(designs: list, history: dict) -> list:
+    """The designs whose last turn is longest ago come first, those that never had one before all others."""
+    return sorted(designs, key=lambda d: history.get(d.name, {}).get("turn", ""))
+
+
+def remember(history: dict, name: str, result: dict, commits: dict, available: float) -> None:
+    """Record a design's turn. One that ran out of time is tried again first, unless it had half of the time for itself."""
+    if result["out_of_time"] and result["seconds"] < available / 2:
+        return
+    entry = history.setdefault(name, {})
+    entry["turn"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    if not result["out_of_time"] and "failure" not in result:
+        entry["compared"] = {"date": datetime.date.today().isoformat(), "commits": {k: commits[k] for k in ("VeloSim", "velosim-frontend")},
+                             "result": verdict(result)}
 
 
 def verdict(result: dict) -> str:
@@ -234,7 +253,9 @@ def report(night: dict) -> str:
     count = [verdict(r) for r in night["designs"].values()]
     lines = [f"# VeloSim against Verilator, {night['date']}", "",
              f"VeloSim `{night['commits']['VeloSim']}`, front end `{night['commits']['velosim-frontend']}`, Verilator {speed.VERILATOR_VERSION}. "
-             f"{count.count('same')} designs the same, {count.count('different')} different, {count.count('not compared')} not compared.", "",
+             f"{count.count('same')} designs the same, {count.count('different')} different, {count.count('not compared')} not compared, "
+             f"{len(night['left_out'])} left out for lack of time.", "",
+             *(line for note in night["notes"] for line in (note, "")),
              "| Design | Result | Cycles | Names compared | Bits | Only in VeloSim | Only in Verilator | Build and run |",
              "|---|---|---|---|---|---|---|---|"]
     for name, r in sorted(night["designs"].items(), key=lambda e: (["different", "not compared", "same"].index(verdict(e[1])), e[0])):
@@ -243,6 +264,14 @@ def report(night: dict) -> str:
                  *(f"{s[k]:,}" if s else "" for k in ("compared", "bits", "only_velosim", "only_verilator")), f"{r['seconds']} s"]
         lines.append("| " + " | ".join(cells) + " |")
     lines.append("")
+    if night["left_out"]:
+        lines += ["## Left out for lack of time", "", "The next run starts with these.", ""]
+        for name, last in sorted(night["left_out"].items()):
+            lines.append(f"- {name}: " + (f"last compared {last['date']}, VeloSim `{last['commits']['VeloSim']}`, front end "
+                                          f"`{last['commits']['velosim-frontend']}`: {last['result']}" if last else "never compared yet"))
+        lines.append("")
+    if night["without"]:
+        lines += [f"Not part of this run: {', '.join(night['without'])}.", ""]
     for name, r in sorted(night["designs"].items()):
         found = [f"- not compared: {r['failure']}"] if "failure" in r else []
         found += [f"- {d}" for d in r["differences"]]
@@ -299,18 +328,36 @@ def main():
 
     folder = options.root / "state-results"
     folder.mkdir(exist_ok=True)
-    night = {"date": datetime.date.today().isoformat(), "commits": bench.commits, "designs": {}, "notes": bench.notes}
-    comparison, saving = Comparison(bench, options.seconds), threading.Lock()
+    turns = folder / "turns.json"
+    history = json.loads(turns.read_text()) if turns.is_file() else {}
+    # What isn't finished counts as left out, also if this program is stopped from outside.
+    night = {"date": datetime.date.today().isoformat(), "commits": bench.commits, "designs": {}, "notes": bench.notes,
+             "left_out": {d.name: history.get(d.name, {}).get("compared") for d in designs},
+             "without": sorted(names - {d.name for d in designs})}
+    comparison, saving, available = Comparison(bench, options.seconds), threading.Lock(), speed.deadline.left()
+
+    def save():
+        (folder / "latest.json").write_text(json.dumps(night, indent=1))
+        (folder / "latest.md").write_text(report(night))
 
     def one(design):
+        if speed.deadline.left() <= 1:
+            return
         result = comparison.design(design)
         with saving:
-            night["designs"][design.name] = result
-            print(f"{datetime.datetime.now():%H:%M:%S} {design.name}: {verdict(result)} {result.get('failure', '')}", flush=True)
-            (folder / "latest.json").write_text(json.dumps(night, indent=1))
-            (folder / "latest.md").write_text(report(night))
+            remember(history, design.name, result, bench.commits, available)
+            written = turns.with_suffix(".new")
+            written.write_text(json.dumps(history, indent=1))
+            written.replace(turns)
+            if not result["out_of_time"]:
+                night["designs"][design.name] = result
+                del night["left_out"][design.name]
+            outcome = "left out, no time left" if result["out_of_time"] else f"{verdict(result)} {result.get('failure', '')}"
+            print(f"{datetime.datetime.now():%H:%M:%S} {design.name}: {outcome}", flush=True)
+            save()
+    save()
     with concurrent.futures.ThreadPoolExecutor(options.parallel) as pool:
-        list(pool.map(one, designs))
+        list(pool.map(one, oldest_first(designs, history)))
     print(report(night))
     if any(verdict(r) == "different" for r in night["designs"].values()):
         sys.exit(1)
