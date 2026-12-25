@@ -90,6 +90,7 @@ set(registered_probes
   partlydriven processseeds wildconst wildparts wildrepeat
   splitflow wholebits boolasserts trackedasserts vacuouspass vacuousnested partlist clockingsteps vifclocking
   signedparts intresults defaultparts onesigned doublewidth portpatterns partpatterns buspatterns busarrays
+  consttypes constranges constpatterns constsizes enumsigns selfsized laterdefault genvarsigns importedtop instanceslices arraywaits calledparts constupdates
   hiersigned
   directregs outlinedregs paddedregs viflogic manyregs
   partloops dividedloop partlyloop recordfields wholedefault
