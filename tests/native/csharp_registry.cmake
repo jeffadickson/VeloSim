@@ -92,7 +92,7 @@ set(registered_probes
   clocksteps clocknba
   delayedassigns delayedclock
   elementparts elementparts_4state
-  countedloops
+  countedloops widework
   sharedcopies
   foldedwires
   latetarget
