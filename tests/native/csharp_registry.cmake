@@ -87,10 +87,12 @@ set(registered_probes
   splitflow wholebits boolasserts trackedasserts
   directregs outlinedregs paddedregs viflogic manyregs
   partloops
+  sharedcode portarrays bitproduct
   forceskip
   quietclock briefsteps
   clocksteps clocknba
   delayedassigns delayedclock
+  elementparts elementparts_4state
   countedloops widework
   sharedcopies
   foldedwires

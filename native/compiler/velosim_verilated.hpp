@@ -11,6 +11,7 @@
 #include <array>
 #include <bit>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstdarg>
 #include <cstdint>
@@ -3549,6 +3550,76 @@ template<class T> inline void copy_registers(T& to, const T& from) {
 #endif
     to = from;
 }
+
+// A clock for short times, in ticks of any length.
+inline uint64_t cpu_ticks() {
+#if defined(__x86_64__) && !defined(_MSC_VER)
+    return __builtin_ia32_rdtsc();
+#elif defined(__aarch64__) && !defined(_MSC_VER)
+    uint64_t ticks;
+    __asm__ volatile("mrs %0, cntvct_el0" : "=r"(ticks));
+    return ticks;
+#else
+    return static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+#endif
+}
+
+// Chooses between two versions of the settled logic with the same results: one looks for changes and skips what
+// has none, the other goes by the clocks alone. Now and then it times both in turns and keeps the faster one.
+class SettleTimer {
+    static constexpr uint32_t Unmeasured = 4, Measured = 32; // Steps
+    static constexpr size_t Turns = 8;
+    uint32_t steps_ = 0, next_ = 64, pause_ = 512, from_ = 0;
+    size_t turn_ = Turns;
+    bool timing_ = false, checks_ = true;
+    uint64_t start_ = 0, start_time_ = 0;
+    std::array<double, Turns> times_{}; // With and without checks in turns
+
+    void begin_turn() {
+        checks_ = turn_ % 2 == 0;
+        timing_ = false;
+        next_ = steps_ + Unmeasured; // The first steps after a change are slower
+    }
+    static double middle(const std::array<double, Turns>& times, size_t first) {
+        std::array<double, Turns / 2> sorted;
+        for (size_t i = 0; i < sorted.size(); ++i) sorted[i] = times[first + 2 * i];
+        std::sort(sorted.begin(), sorted.end());
+        return sorted[Turns / 4 - 1] + sorted[Turns / 4];
+    }
+
+public:
+    // After each step, with the simulated time. `may_change` tells whether the version can change here. Returns whether
+    // to check from now on.
+    bool step(bool may_change, uint64_t now) {
+        ++steps_;
+        if (steps_ < next_ || !may_change) return checks_;
+#ifdef VELOSIM_CHECK_SETTLE
+        next_ = steps_ + 64;
+        checks_ = !checks_;
+#else
+        if (turn_ == Turns) {
+            turn_ = 0;
+            begin_turn();
+        } else if (!timing_) {
+            timing_ = true;
+            from_ = steps_;
+            next_ = steps_ + Measured;
+            start_time_ = now;
+            start_ = cpu_ticks();
+        } else {
+            // The versions may take a different number of steps for one clock, so compare by simulated time.
+            times_[turn_] = static_cast<double>(cpu_ticks() - start_) / static_cast<double>(now > start_time_ ? now - start_time_ : steps_ - from_);
+            if (++turn_ < Turns) begin_turn();
+            else {
+                checks_ = middle(times_, 0) < middle(times_, 1);
+                next_ = steps_ + pause_;
+                pause_ = std::min<uint32_t>(pause_ * 4, 32768);
+            }
+        }
+#endif
+        return checks_;
+    }
+};
 
 // Where a register lies in its struct, the first of its reader marks and what can update it.
 struct RegisterAt { uint32_t at, size, first; uint64_t causes; };
