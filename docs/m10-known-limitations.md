@@ -1699,11 +1699,12 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 
 ### Assertion control and `disable iff`
 - `$assertcontrol` and its named tasks apply every control type, assertion type and directive type. Levels and scope arguments are ignored: the whole model is controlled. The pass and fail controls do not reach `s_eventually` and `until` properties. `s_eventually` takes one Boolean expression, with constant cycle delays in front of it, and no longer sequence.
-- As in Verilator, a vacuous success does not run the pass action, except for an `if` or `case` property without a matching branch. IEEE 1800 runs it unless `$assertvacuousoff` is called.
+- An implication whose left side never matches succeeds, and its pass action runs unless `$assertvacuousoff` is called (IEEE 1800-2023 16.14.8, 20.11). Verilator does the same, but `$assertvacuousoff` has no effect there on an implication between plain Booleans. A cover directive counts matches of the left side only.
+- A true `accept_on` or `reject_on` condition decides the property whatever is inside, also `not` or an implication without a match (16.12.14). Verilator fails `accept_on (c) not p` when `c` is true.
 - `disable iff` reads the current values after the nonblocking updates of a clock tick, and again whenever the logic settles (IEEE 1800-2023 16.12). `$sampled` in the condition keeps the value from before the time step. Verilator reads the condition before the nonblocking updates; `velosim_csharp_uhdm --early-disable-iff` does the same. The two differ only when the condition changes at the clock edge itself. `EARLY_DISABLE` in `velosim_backend.py` names the drivers that need the option: `t_assert_cover`, `t_assert_cover_off` and `t_sequence_intersect_varlen`.
 - With several worker threads, `disable iff` is read only when the logic has settled.
 - Property operators may be nested in each other (`implies`, `iff`, `not`, `and`, `or`, `nexttime`, `until`, `eventually`, `always`, `if`, implications, and sequences of constant delays and repetitions) in `assert` and `assume`. Refused inside such a nest: four-state mode, `cover`, assertion control tasks, sampled value functions with a history, a second clock, `disable iff` in the middle, local variables, `case`, `accept_on` and `reject_on`, and the sequence operators `[->`, `[=`, `throughout`, `within` and `intersect`.
-- Properties that are not nested keep the older evaluation: strong operators that are still open when the simulation ends are not always reported (`s_always`, `s_nexttime`, `#=#`, `strong`), `not (a |-> b)` leaves out vacuous attempts, and `always p` counts once per clock tick.
+- Properties that are not nested keep the older evaluation: strong operators that are still open when the simulation ends are not always reported (`s_always`, `s_nexttime`, `#=#`, `strong`), and `always p` counts once per clock tick.
 - Assertions are still evaluated in the time step in which `$finish` is called.
 
 ### Constructs that used to be ignored silently (C# path)
@@ -1791,3 +1792,11 @@ adapter through `SYSTEMC_INCLUDE` and `SYSTEMC_LIBDIR` or in `/usr`. Without the
   register, `dmiBypass.bar.bypass_reg`. It has no effect there.
 - The initial blocks of one module instance draw different random numbers, and all instances of the module the same ones
   (18.14.1). Verilator draws all of them from one sequence.
+
+## Event lists that don't name everything the block reads
+
+- `always @(a) b = x;` runs when `a` changes and at no other time (IEEE 1800-2023 9.4.2). A list counts as complete, and the
+  block as ordinary combinational logic, if it names every signal that the block reads before writing it. Parts with constant
+  bounds that cover a vector together count as the whole vector.
+- Verilator runs some of these blocks more often: `@(s.f)` also when another field of `s` changes, and `@(v[0:3] or v[5:7])`
+  also when `v[4]` changes.
