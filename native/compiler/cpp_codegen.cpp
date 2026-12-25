@@ -419,13 +419,14 @@ Node* unwrap_ts(Node* ts) {
     return ts;
 }
 
-bool ts_signed(const Node* n) {
-    Node* ts = unwrap_ts(ref1(n, "Typespec"));
-    // A literal's nominal type refers to its underlying signedness.
-    if (ts && ts->object_type()==OT::EnumTypespec && n->object_type()==OT::Constant)
-        ts=unwrap_ts(ref1(ts,"Base_typespec"));
+// An enumeration has the sign of its base type.
+bool signed_type(Node* ts) {
+    ts = unwrap_ts(ts);
+    if (ts && ts->object_type() == OT::EnumTypespec) ts = unwrap_ts(ref1(ts, "Base_typespec"));
     return ts && ts->get_field_bool("VpiSigned");
 }
+
+bool ts_signed(const Node* n) { return signed_type(ref1(n, "Typespec")); }
 
 // ---- constant helpers over little-endian limb vectors ----
 void limbs_shl_or(std::vector<uint64_t>& v, unsigned bits, unsigned digit) {
@@ -819,7 +820,7 @@ protected:
                 } else {
                     const int64_t mw = ts_width(leaf_ts);
                     mf.w = static_cast<uint32_t>(std::clamp<int64_t>(mw <= 0 ? 1 : mw, 1, kMaxWidth));
-                    mf.sgn = (mf.arr_dims.empty() && !mf.seq_akind) ? ts_signed(m) : (leaf_ts && leaf_ts->get_field_bool("VpiSigned"));
+                    mf.sgn = (mf.arr_dims.empty() && !mf.seq_akind) ? ts_signed(m) : signed_type(leaf_ts);
                 }
             }
             // Whole-record operations that visit elements do not handle several resizable levels.
@@ -3307,6 +3308,32 @@ protected:
     // the parent connects (the interface instance's member, or the parent's own flattened member) instead
     // of copying through a one-way port binding (Phase 1d).
     std::unordered_set<const Node*> aliased_ports_;
+
+    // The array that a port connection names as a whole, seen from the scope of the instance.
+    Arr* whole_array_of(Node* connection, Node* scope) {
+        if (connection->object_type() == OT::RefObj) {
+            Node* actual = ref1(connection, "Actual_group");
+            const auto found = actual ? arr_by_node_.find(actual) : arr_by_node_.end();
+            return found != arr_by_node_.end() ? found->second : nullptr;
+        }
+        if (connection->object_type() != OT::HierPath) return nullptr;
+        const auto elems = path_elems(connection);
+        std::string joined;
+        for (Node* e : elems) joined += (joined.empty() ? "" : ".") + e->name();
+        if (const auto names = scope_names_.find(scope); names != scope_names_.end())
+            if (const auto named = names->second.find(joined); named != names->second.end() && named->second.arr) return named->second.arr;
+        if (elems.empty()) return nullptr;
+        Node* const saved = cur_scope_;
+        cur_scope_ = scope;
+        const size_t errors = res_.errors.size();
+        size_t used = 0;
+        const Ref root = hierarchy_root(elems, used, true);
+        // The binding path reports what can't be resolved.
+        while (res_.errors.size() > errors) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+        cur_scope_ = saved;
+        return root.arr && used == elems.size() ? root.arr : nullptr;
+    }
+
     void alias_iface_port_members(Node* child, Node* parent) {
         for (Node* port : lst(child, "Ports")) {
             if (aliased_ports_.count(port)) continue;
@@ -3561,6 +3588,13 @@ protected:
             }
             Node* lowv = low ? ref1(low, "Actual_group") : nullptr;
             if (!high || !lowv || sig_by_node_.count(lowv) || arr_by_node_.count(lowv)) continue;
+            // An array of the interface is one array too. A copy into the port would lose what the module writes.
+            if (Arr* array = lowv->object_type() == OT::ArrayVar || lowv->object_type() == OT::ArrayNet ? whole_array_of(high, parent) : nullptr) {
+                arr_by_node_[lowv] = array;
+                scope_names_[child][lowv->name()].arr = array;
+                aliased_ports_.insert(port);
+                continue;
+            }
             Sig* tgt = nullptr;
             if (high->object_type() == OT::RefObj) {
                 Node* ha = ref1(high, "Actual_group");
@@ -6027,7 +6061,7 @@ protected:
                             va.lo += is_un ? 0 : lo;
                             va.w = mw;
                             ts = unwrap_ts(m->get_field_ref("Typespec"));
-                            va.sgn = ts && ts->get_field_bool("VpiSigned");
+                            va.sgn = signed_type(ts);
                             found = true;
                             break;
                         }
@@ -6752,7 +6786,7 @@ protected:
                     s.lo += is_union ? 0 : lo;
                     s.w = mw;
                     ts = unwrap_ts(m->get_field_ref("Typespec"));
-                    s.sgn = ts && ts->get_field_bool("VpiSigned");
+                    s.sgn = signed_type(ts);
                     found = true;
                     break;
                 }
@@ -7627,7 +7661,7 @@ protected:
                     lo += is_union ? 0 : mlo;
                     w = mw;
                     ts = unwrap_ts(m->get_field_ref("Typespec"));
-                    sgn = ts && ts->get_field_bool("VpiSigned");
+                    sgn = signed_type(ts);
                     found = true;
                     break;
                 }
@@ -15195,7 +15229,7 @@ protected:
                 int64_t cw_raw = n->get_field_int("VpiSize");
                 if (cw_raw <= 0 && ts) cw_raw = ts_width(ts);
                 const uint32_t cw = cw_raw > 0 ? static_cast<uint32_t>(std::min<int64_t>(cw_raw, kMaxWidth)) : std::max<uint32_t>(ka.w, 1u);
-                const bool cs = ts ? ts->get_field_bool("VpiSigned") : ka.sgn;
+                const bool cs = ts ? signed_type(ts) : ka.sgn;
                 auto [a4, b4] = ext4_const(ka, cw, cs);
                 ConstVal out;
                 out.w = cw; out.sgn = cs; out.a4 = std::move(a4); out.b4 = std::move(b4);
@@ -18676,15 +18710,12 @@ protected:
                 auto rsub = resolve_fixed_subarray(rhs);
                 if (!rsub) rsub = mirrored_array(rhs, la);
                 if (rsub) {
-                    const bool nba_ok = !opts_.four_state && !la->function_local && !la->block_array &&
-                        la->cpp.rfind("f_", 0) != 0 && la->cpp.find("::") == std::string::npos &&
-                        !la->elem_is_str && !la->elem_is_real && !la->elem_cls && la->elem_vif_def.empty();
                     const auto dst_b = !la->fixed_bounds.empty()
                         ? std::span<const std::pair<int64_t, int64_t>>(la->fixed_bounds)
                         : std::span<const std::pair<int64_t, int64_t>>{};
                     std::pair<int64_t, int64_t> single_dst{la->left, la->right};
                     const auto eff_dst = dst_b.empty() ? std::span<const std::pair<int64_t, int64_t>>(&single_dst, 1) : dst_b;
-                    if ((!blocking && !nba_ok) || la->depth != rsub->sub_depth ||
+                    if ((!blocking && !queues_whole(la)) || la->depth != rsub->sub_depth ||
                         eff_dst.size() != rsub->rem_bounds.size() ||
                         la->ew != rsub->arr->ew || la->esgn != rsub->arr->esgn ||
                         la->elem_is_str != rsub->arr->elem_is_str ||
@@ -18732,10 +18763,7 @@ protected:
                     return;
                 }
                 if (Arr* sa = unpacked_arr_slice(rhs)) {
-                    const bool nba_ok = !opts_.four_state && !la->function_local && !la->block_array &&
-                        la->cpp.rfind("f_", 0) != 0 && la->cpp.find("::") == std::string::npos &&
-                        !la->elem_is_str && !la->elem_is_real && !la->elem_cls && !la->elem_mixed_rec && la->elem_vif_def.empty();
-                    if ((!blocking && !nba_ok) || !sa->fixed_axes.empty() || !la->fixed_axes.empty() ||
+                    if ((!blocking && !queues_whole(la)) || !sa->fixed_axes.empty() || !la->fixed_axes.empty() ||
                         sa->elem_is_str != la->elem_is_str ||
                         sa->elem_is_real != la->elem_is_real || sa->elem_is_shortreal != la->elem_is_shortreal ||
                         (!la->elem_is_real && (sa->ew != la->ew || sa->esgn != la->esgn))) {
@@ -18791,10 +18819,7 @@ protected:
                     // Both assignments and input ports pair elements by declaration
                     // position. Physical slots run from numeric low to high.
                     if (!blocking) {
-                        const bool nba_ok = !opts_.four_state && !la->function_local && !la->block_array &&
-                            la->cpp.rfind("f_", 0) != 0 && la->cpp.find("::") == std::string::npos &&
-                            !la->elem_is_str && !la->elem_is_real && !la->elem_cls && !la->elem_mixed_rec && la->elem_vif_def.empty();
-                        if (!nba_ok) {
+                        if (!queues_whole(la)) {
                             unsupported(rhs, "nonblocking fixed array copy");
                             cur_scope_ = save;
                             return;
@@ -18857,7 +18882,19 @@ protected:
                     SW rs = self(rhs);
                     uint32_t W = std::max(la->ew, rs.w);
                     std::string v = fit(gen(rhs, W, rs.s), W, false, la->ew);
-                    o += I + "{ const auto _bv = " + (la->ew > 64 ? v : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + v + ")")) + "; for (auto& _e : " + ac + ") _e = _bv; }\n";
+                    if (cur_rw_) cur_rw_->writes.insert(la->id);
+                    const std::string each = la->ew > 64 ? v : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + v + ")");
+                    if (blocking) {
+                        o += I + "{ const auto _bv = " + each + "; for (auto& _e : " + ac + ") _e = _bv; }\n";
+                    } else if (queues_whole(la)) {
+                        schedules_whole(la);
+                        la->nba_writes += loop_turns_ * static_cast<uint64_t>(la->depth);
+                        o += I + "{ const auto _bv = " + each + ";\n" + I + "  for (uint32_t _k = 0; _k < " + std::to_string(la->depth) + "u; ++_k) " +
+                             (cur_cls_ ? "_g_top->" : "") + "q_" + la->cpp + ".push_back({_k, " +
+                             (la->ew > 64 ? "_bv" : lit(maskv(la->ew)) + ", static_cast<uint64_t>(_bv)") + "}); }\n";
+                    } else {
+                        unsupported(rhs, "nonblocking fixed array pattern store");
+                    }
                     cur_scope_ = save;
                     return;
                 }
@@ -18924,10 +18961,7 @@ protected:
                         cur_scope_ = save;
                         return;
                     }
-                    const bool nba_ok = !opts_.four_state && !la->function_local && !la->block_array &&
-                        la->cpp.rfind("f_", 0) != 0 && la->cpp.find("::") == std::string::npos &&
-                        !la->elem_is_str && !la->elem_is_real && !la->elem_cls && !la->elem_mixed_rec && la->elem_vif_def.empty();
-                    if (!blocking && !nba_ok) {
+                    if (!blocking && !queues_whole(la)) {
                         unsupported(rhs, "nonblocking fixed array pattern store");
                         cur_scope_ = save;
                         return;
@@ -19834,7 +19868,9 @@ protected:
                 it.code += " }\n";
             }
         }
-        it.code += body + "    }\n";
+        it.code += body;
+        if (comb_visible_) it.code += "      if (_vis) _keep" + std::to_string(sense_ids_.at(&it)) + "();\n";
+        it.code += "    }\n";
     }
     // Blocks whose effects are seen outside wait for the end of startup, so the logic settles once more then.
     std::string wake_visible() const { return skips_settle_ && !sense_ids_.empty() ? "    _changed = ~0ULL;\n" : ""; }
@@ -19851,39 +19887,51 @@ protected:
                     reads.insert(peer->rw.reads.begin(), peer->rw.reads.end());
                     writes.insert(peer->rw.writes.begin(), peer->rw.writes.end());
                 }
+            // Of a variable that the process writes itself, only what other processes write to other parts of it counts.
+            const auto shared = [&](int id) {
+                return std::ranges::any_of(items_, [&](const auto& peer) {
+                    return peer != owned && (owned->grp < 0 || peer->grp != owned->grp) && peer->rw.writes.contains(id);
+                });
+            };
             std::vector<std::string> values;
+            std::vector<bool> own; // Written here too, so kept again after the process ran
             bool comparable = !reads.empty();
             size_t known = 0;
             for (const auto& s : sigs_)
                 if (reads.contains(s->id)) {
                     ++known;
                     // Triggering an event is not reading a value.
-                    if (writes.contains(s->id) || s->local || s->vkind == 5) continue;
+                    if (s->local || s->vkind == 5 || (writes.contains(s->id) && !shared(s->id))) continue;
                     comparable = comparable && !s->mixed_record && (s->vkind == 0 || s->vkind == 1 || s->vkind == 2);
                     values.push_back(s->cpp);
+                    own.push_back(writes.contains(s->id));
                 }
             for (const auto& a : arrs_)
                 if (reads.contains(a->id)) {
                     ++known;
-                    if (writes.contains(a->id)) continue;
+                    if (writes.contains(a->id) && !shared(a->id)) continue;
                     comparable = comparable && a->akind == 0 && a->depth <= 1024 && !a->elem_cls && !a->elem_is_event &&
                                  !a->elem_mixed_rec && a->elem_vif_def.empty() && !a->function_local && !a->block_array;
                     values.push_back(a->cpp);
+                    own.push_back(writes.contains(a->id));
                 }
             const std::string id = std::to_string(found->second);
             o += "  bool _ran" + id + " = false;\n";
             comparable = comparable && known == reads.size() && !values.empty();
-            std::string same, keep;
+            std::string same, keep, after;
             for (size_t i = 0; comparable && i < values.size(); ++i) {
                 const std::string last = "_last" + id + "_" + std::to_string(i);
                 o += "  std::remove_cvref_t<decltype(" + values[i] + ")> " + last + "{};\n";
                 same += " && " + last + " == " + values[i];
-                keep += "    " + last + " = " + values[i] + ";\n";
+                const std::string store = last + " = " + values[i] + ";";
+                keep += "    " + store + "\n";
+                if (own[i]) after += " " + store;
             }
             o += "  static constexpr bool _senses" + id + " = " + (comparable ? "true" : "false") + ";\n";
             o += "  bool _sense" + id + "() {\n    if (!_init_done) return false;\n";
             if (comparable) o += "    if (_ran" + id + same + ") return false;\n" + keep;
             o += "    _ran" + id + " = true;\n    return true;\n  }\n";
+            o += "  void _keep" + id + "() {" + after + (after.empty() ? "}\n" : " }\n");
         }
         return o;
     }
@@ -23895,16 +23943,19 @@ protected:
     int chg_id(Node* expr, Node* scope) {
         Node* save = cur_scope_;
         cur_scope_ = scope;
-        bool is_s = is_str_expr(expr);
-        SW s = is_s ? SW{1, false} : self(expr);
-        std::string c = is_s ? gen_str_expr(expr) : gen(expr, s.w, s.s);
-        std::string t = is_s ? "std::string" : stype(s.w);
+        std::string c, t;
         // A whole fixed array changes when any of its elements does.
-        if (expr->object_type() == OT::RefObj)
-            if (const Arr* a = resolve_ref(expr).arr; a && a->akind == 0) {
-                c = acc_arr(a);
-                t = "decltype(" + c + ")";
-            }
+        const Arr* whole = expr->object_type() == OT::RefObj ? resolve_ref(expr).arr : nullptr;
+        if (expr->object_type() == OT::HierPath && !resolve_vif_member(expr).ok && !resolve_cls_hier(expr).ok) whole = resolve_arr_expr(expr);
+        if (whole && whole->akind == 0) {
+            c = acc_arr(whole);
+            t = "decltype(" + c + ")";
+        } else {
+            const bool is_s = is_str_expr(expr);
+            const SW s = is_s ? SW{1, false} : self(expr);
+            c = is_s ? gen_str_expr(expr) : gen(expr, s.w, s.s);
+            t = is_s ? "std::string" : stype(s.w);
+        }
         cur_scope_ = save;
         std::string key = t + ":" + c;
         PartInfo& p = parts_[static_cast<size_t>(cur_part_)];
@@ -31690,7 +31741,7 @@ protected:
             Sig* copy = whole(it->lhs, it->rw.writes);
             Sig* source = whole(it->rhs, it->rw.reads);
             // Only the text shows that a piece of a split bus is renamed: the source has the bus itself.
-            if ((!copy || !source) && !buses_.empty() && it->rw.writes.size() == 1 && it->rw.reads.size() == 1) {
+            if ((!copy || !source || it->piece_w) && !buses_.empty() && it->rw.writes.size() == 1 && it->rw.reads.size() == 1) {
                 copy = sigs.contains(*it->rw.writes.begin()) ? sigs.at(*it->rw.writes.begin()) : nullptr;
                 source = sigs.contains(*it->rw.reads.begin()) ? sigs.at(*it->rw.reads.begin()) : nullptr;
                 if (copy && source && !renames(it->code, *copy, *source)) continue;

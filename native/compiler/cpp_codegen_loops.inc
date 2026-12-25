@@ -838,6 +838,12 @@ template <class T, size_t N, bool Whole> struct NbaCopy {
                " q_" + a.cpp + start + ";\n";
     }
 
+    // Whether the queue of an array can take a nonblocking store to the whole array.
+    bool queues_whole(const Arr* a) const {
+        return !opts_.four_state && !a->function_local && !a->block_array && !a->cpp.starts_with("f_") && a->cpp.find("::") == std::string::npos &&
+               !a->elem_is_str && !a->elem_is_real && !a->elem_cls && !a->elem_mixed_rec && a->elem_vif_def.empty();
+    }
+
     static void schedules_whole(Arr* a) {
         a->nba = true;
         a->nba_span = {std::min<int64_t>(a->nba_span.first, 0), std::max<int64_t>(a->nba_span.second, a->depth)};
