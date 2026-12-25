@@ -28,12 +28,20 @@ from speed import Bench, Failure, simulate
 
 NOT_OUTPUT = {speed.CYCLES_FILE, "_execute", "trace.vcd", "state.vcd"}
 FILE_NUMBER = re.compile("10{22}[01]{9}")  # Each simulator numbers the files it opens in its own way.
+# Differences that both simulators may show, by design: a pattern for the full name, and the reason.
+LEGAL = {
+    # The debug clock is a constant 1. Verilator counts its first value as an edge, VeloSim doesn't.
+    "XiangShan": r"debugModule\.debug\.dmOuter\.dmiBypass\.bar\.bypass_reg$",
+    # On a write, mem_access() leaves its output argument unset. Verilator passes on what lies in memory, VeloSim zeros.
+    "Vortex": r"mem_rsp.*data|\.rsp_data(_in)?$|\.core_rsp_in_data$",
+}
 MOST = 20  # Differences listed for each design
 
 
 def values(path: Path) -> dict:
     """The last value of each name in a VCD file, by scope, name and width."""
     codes, scope, found, body = {}, [], {}, False
+    twice = set()  # A loop's variable can have the name of one in the module.
     with open(path, encoding="utf-8", errors="replace") as file:
         for line in file:
             if body:
@@ -52,9 +60,12 @@ def values(path: Path) -> dict:
             elif words[0] == "$upscope":
                 scope.pop()
             elif words[0] == "$var":
-                codes[(".".join(scope), words[4], words[2])] = words[3]
+                name = (".".join(scope), words[4], words[2])
+                if name in codes:
+                    twice.add(name)
+                codes[name] = words[3]
             body = words[0] == "$enddefinitions"
-    return {name: found[code] for name, code in codes.items() if code in found}
+    return {name: found[code] for name, code in codes.items() if code in found and name not in twice}
 
 
 def first_time(path: Path) -> int:
@@ -122,7 +133,13 @@ class Comparison:
         theirs.unlink()
         (ours / "state.vcd").unlink()
         shared = a.keys() & b.keys()
-        wrong = sorted(n for n in shared if a[n] != b[n] and not (n[2] == "32" and FILE_NUMBER.fullmatch(a[n]) and FILE_NUMBER.fullmatch(b[n])))
+        legal = re.compile(LEGAL.get(design.name, "$^"))
+
+        def differs(name):
+            if a[name] == b[name] or (name[2] == "32" and FILE_NUMBER.fullmatch(a[name]) and FILE_NUMBER.fullmatch(b[name])):
+                return False
+            return not legal.search(f"{name[0]}.{name[1]}")
+        wrong = sorted(n for n in shared if differs(n))
         return {"cycles": cycles, "time": when, "compared": len(shared), "bits": sum(int(n[2]) for n in shared),
                 "only_velosim": len(a) - len(shared), "only_verilator": len(b) - len(shared), "different": len(wrong),
                 "first": [f"{scope}.{name} [{width} bits]: {a[scope, name, width][:80]}, Verilator {b[scope, name, width][:80]}"

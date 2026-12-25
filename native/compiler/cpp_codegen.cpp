@@ -345,7 +345,7 @@ struct Item {
     Node* arm_signal = nullptr; // sample at suspension, after the preceding blocking writes
     uint64_t wait_count = 1;
     std::vector<Node*> segment;
-    struct SeqHist { std::string var; int depth = 1; std::string expr; int past = 0; uint32_t w = 64; std::string gate; }; // $past reads the first `past` samples
+    struct SeqHist { std::string var; int depth = 1; std::string expr; int past = 0; uint32_t w = 64; std::string gate; bool starts = false; }; // $past reads the first `past` samples
     std::vector<SeqHist> seq_hists;
     std::vector<std::pair<Node*, Node*>> extra_drivers;
     std::vector<std::pair<Node*, Node*>> extra_prims;
@@ -2832,7 +2832,7 @@ protected:
                     register_var(n, pkg, false, nullptr);
                     if (auto nit = sig_by_node_.find(n); nit != sig_by_node_.end()) {
                         nit->second->is_net = true;
-                        nit->second->net_type = static_cast<int>(n->get_field_int("VpiNetType"));
+                        set_net_type(*nit->second, n);
                     }
                 }
                 for (Node* ca : lst(pkg, "Instance_items")) {
@@ -2988,7 +2988,7 @@ protected:
                 }
             if (auto nit = sig_by_node_.find(n); nit != sig_by_node_.end()) {
                 nit->second->is_net = true;
-                nit->second->net_type = static_cast<int>(n->get_field_int("VpiNetType"));
+                set_net_type(*nit->second, n);
             }
         }
         for (Node* cb : lst(scope, "Clocking_blocks")) {
@@ -3981,6 +3981,33 @@ protected:
         Node* base = ref1(e, "Actual_group");
         if (!base) return nullptr;
         return ref1(base, "Actual_group") ? selected_variable(base, depth + 1) : base;
+    }
+
+    // Before the first tick $past and its relatives see the values that variables get in their declarations
+    // (IEEE 1800-2023 16.9.3). Whether E reads such variables, and nothing that starts out as X. The histories start at 0.
+    bool starts_declared(Node* e) {
+        std::vector<Node*> parts{e};
+        while (!parts.empty()) {
+            Node* part = parts.back();
+            parts.pop_back();
+            if (!part) continue;
+            const auto kind = part->object_type();
+            if (kind == OT::FuncCall || kind == OT::SysFuncCall || kind == OT::MethodFuncCall || kind == OT::HierPath) return false;
+            for (Node* operand : lst(part, "Operands")) parts.push_back(operand);
+        }
+        std::unordered_set<Node*> reads;
+        collect_variables_read(e, reads);
+        bool declared = false;
+        for (Node* var : reads) {
+            const auto known = sig_by_node_.find(var);
+            if (known == sig_by_node_.end()) return false;
+            const Sig& s = *known->second;
+            if (s.is_net || s.local || s.top_port || s.blk_init || s.vkind != 0 || startup_inits_.contains(var) || (!s.init && !s.is_2state)) return false;
+            if (!s.init) continue;
+            const ConstVal value = eval_const_4state(s.init);
+            declared |= !value.ok || s.w > 64 || value.v() != 0;
+        }
+        return declared;
     }
 
     void collect_variables_read(Node* e, std::unordered_set<Node*>& reads, unsigned depth = 0) const {
@@ -10735,6 +10762,42 @@ protected:
         }
     }
 
+    // The variable that a selection takes its bits from.
+    Sig* variable_of(Node* n) {
+        for (int depth = 0; n && depth < 16; ++depth) {
+            const Ref base = base_of(n);
+            if (base.arr) return nullptr;
+            if (base.sig || base.expr == n) return base.sig;
+            n = base.expr;
+        }
+        return nullptr;
+    }
+
+    // Whether an expression only combines and compares a few bits of the model's variables. `left` limits its parts.
+    bool few_bits(Node* n, int& left) {
+        if (!n || --left < 0 || opts_.four_state) return false;
+        switch (n->object_type()) {
+            case OT::Constant: case OT::Parameter: return true;
+            case OT::RefObj: case OT::BitSelect: case OT::PartSelect: case OT::IndexedPartSelect: {
+                const Ref base = base_of(n);
+                if (base.arr || (base.expr ? !few_bits(base.expr, left) : !base.sig || base.sig->vkind != 0 || base.sig->w > 64)) return false;
+                for (const char* part : {"VpiIndex", "Base_expr"})
+                    if (Node* at = ref1(n, part); at && !few_bits(at, left)) return false;
+                return true;
+            }
+            case OT::Operation:
+                switch (n->get_field_int("VpiOpType")) {
+                    case V::VpiNotOp: case V::VpiBitNegOp: case V::VpiBitAndOp: case V::VpiBitOrOp: case V::VpiBitXorOp:
+                    case V::VpiLogAndOp: case V::VpiLogOrOp: case V::VpiEqOp: case V::VpiNeqOp:
+                    case V::VpiLtOp: case V::VpiLeOp: case V::VpiGtOp: case V::VpiGeOp: case V::VpiAddOp: case V::VpiSubOp: case V::VpiMultOp: case V::VpiCastOp:
+                        for (Node* part : lst(n, "Operands")) if (!few_bits(part, left)) return false;
+                        return true;
+                    default: return false;
+                }
+            default: return false;
+        }
+    }
+
     SW self_op(Node* n) {
         auto ops = lst(n, "Operands");
         int64_t t = n->get_field_int("VpiOpType");
@@ -13898,7 +13961,7 @@ protected:
                         std::string h;
                         if (sva_ctx_) {
                             const size_t k = sva_ctx_->hist.size();
-                            sva_ctx_->hist.push_back({depth, x, fnm == "$past" ? depth : 0, kept, gate});
+                            sva_ctx_->hist.push_back({depth, x, fnm == "$past" ? depth : 0, kept, gate, starts_declared(args[0])});
                             h = "_svh" + std::to_string(sva_ctx_->idx) + "_" + std::to_string(k);
                         } else if (cur_item_ && cur_item_->k == IK::Seq) {
                             // One process samples all its histories together, so
@@ -13906,7 +13969,7 @@ protected:
                             auto& hists = cur_item_->seq_hists;
                             auto hist = std::ranges::find_if(hists, [&](const Item::SeqHist& h) { return h.expr == x && h.gate == gate; });
                             if (hist == hists.end())
-                                hist = hists.insert(hists.end(), {"_sh_" + std::to_string(next_seq_hist_id_++), depth, x, 0, kept, gate});
+                                hist = hists.insert(hists.end(), {"_sh_" + std::to_string(next_seq_hist_id_++), depth, x, 0, kept, gate, starts_declared(args[0])});
                             hist->depth = std::max(hist->depth, depth);
                             if (fnm == "$past") hist->past = std::max(hist->past, depth);
                             h = hist->var;
@@ -15133,8 +15196,13 @@ protected:
                     return "static_cast<uint64_t>(" + chain + ")";
                 }
                 SW a = self(op(0)), b = self(op(1));
-                return "static_cast<uint64_t>(" + nz(gen(op(0), a.w, false), a.w) + (t == V::VpiLogAndOp ? " && " : " || ") +
-                       nz(gen(op(1), b.w, false), b.w) + ")";
+                const std::string first = nz(gen(op(0), a.w, false), a.w), second = nz(gen(op(1), b.w, false), b.w);
+                // In a loop the processor often guesses a branch wrong, as each turn has other data. Looking at a few
+                // more bits costs less than that.
+                int left = 12;
+                if (!loop_indices_.empty() && second.size() <= 600 && few_bits(op(1), left))
+                    return "static_cast<uint64_t>(static_cast<bool>(" + first + (t == V::VpiLogAndOp ? ") & " : ") | ") + "static_cast<bool>(" + second + "))";
+                return "static_cast<uint64_t>(" + first + (t == V::VpiLogAndOp ? " && " : " || ") + second + ")";
             }
             case V::VpiStreamLROp:
                 if (is_unpacked_stream(n)) return gen_unpacked_stream_expr(n, sw, false);
@@ -19756,7 +19824,7 @@ protected:
             }
             case OT::IfStmt:
             case OT::IfElse: {
-                if (emit_qualified_if(s, o, in, comb, false)) return;
+                if (emit_qualified_if(s, o, in, comb, false) || gen_selected(s, o, in, comb)) return;
                 Node* c = ref1(s, "VpiCondition");
                 SW sc = self(c);
                 const bool has_sva = stmt_has_concurrent_sva(s);
@@ -19764,9 +19832,15 @@ protected:
                 ++cov_mute_; // The statement itself counts its condition.
                 if (has_sva) sva_gc = "(" + nz(gen(c, sc.w, false), sc.w) + ")";
                 --cov_mute_;
-                o += I + "if (" + nz(gen(c, sc.w, false), sc.w) + ") {\n";
+                // Clang would test the parts of a condition one by one again, with a branch for each.
+                int left = 24;
+                const bool one_branch = !loop_indices_.empty() && c && c->object_type() == OT::Operation && c->get_field_int("VpiOpType") == V::VpiLogAndOp && few_bits(c, left);
+                const std::string condition = nz(gen(c, sc.w, false), sc.w);
+                o += I + "if (" + (one_branch ? "VSIM_ONE_BRANCH(" + condition + ")" : condition) + ") {\n";
                 if (has_sva) proc_sva_conds_.push_back(sva_gc);
                 gen_stmt(ref1(s, "VpiStmt"), o, in + 1, comb);
+                if (const auto exit = loop_exits_.find(s); exit != loop_exits_.end())
+                    o += I + "  if (" + nz(gen(exit->second, 1, false), 1) + ") break;\n";
                 if (has_sva) proc_sva_conds_.pop_back();
                 o += I + "}";
                 if (Node* e = ref1(s, "VpiElseStmt")) {
@@ -21531,7 +21605,7 @@ protected:
             "$dumpfile", "$dumpvars", "$dumpoff", "$dumpon", "$dumpall", "$dumpflush", "$dumplimit", "$dumpports", "$dumpportsoff", "$dumpportson",
             "$dumpportsall", "$dumpportsflush", "$dumpportslimit", "$sdf_annotate", "$stacktrace", "$setup", "$hold", "$setuphold", "$recovery", "$removal",
             "$recrem", "$skew", "$timeskew", "$fullskew", "$period", "$width", "$nochange", "$coverage_control", "$coverage_get", "$coverage_get_max",
-            "$q_initialize", "$q_add", "$q_remove", "$q_full", "$q_exam", "$coverage_merge", "$coverage_save", "$get_coverage", "$set_coverage_db_name", "$load_coverage_db"};
+            "$coverage_merge", "$coverage_save", "$get_coverage", "$set_coverage_db_name", "$load_coverage_db"};
         if (kNoop.count(fnm)) return "0ULL";
         return std::string();
     }
@@ -21692,7 +21766,7 @@ protected:
         if (stays) o += in + prop + ".open = w;\n";
         return o + "        }\n";
     }
-    struct SvaHist { int depth; std::string expr; int past = 0; uint32_t w = 64; std::string gate; };
+    struct SvaHist { int depth; std::string expr; int past = 0; uint32_t w = 64; std::string gate; bool starts = false; };
     size_t sva_past_variables_ = 0;
     struct SvaCtx {
         int idx = 0;
@@ -21711,6 +21785,7 @@ protected:
     std::vector<SvaItem> sva_items_;
     std::vector<SvaItem> proc_sva_items_;
     std::vector<std::string> proc_sva_conds_;
+    std::string sva_start_; // Gives the histories of assertions their values from before the first tick.
     std::string sva_decl_, sva_init_, sva_tick_, sva_tick_ev_, sva_actions_, sva_observe_, sva_disable_, sva_final_;
     bool sva_observes() const { return !sva_observe_.empty() || !sva_disable_.empty(); } // Whether the model has _sva_observe()
     std::string sva_kill_, sva_kill_ev_; // Drop open attempts after $assertkill, for _sva_tick() and _sva_tick_ev().
@@ -22626,7 +22701,7 @@ protected:
                 branches.push_back({cg, bp, -1});
             };
             // What this assertion adds, to take it back when only a formula can hold the property.
-            std::string* const parts[] = {&sva_decl_, &sva_init_, &sva_tick_, &sva_tick_ev_, &sva_actions_,
+            std::string* const parts[] = {&sva_start_, &sva_decl_, &sva_init_, &sva_tick_, &sva_tick_ev_, &sva_actions_,
                                           &sva_observe_, &sva_disable_, &sva_final_, &sva_refresh_, &sva_kill_, &sva_kill_ev_};
             std::array<size_t, std::size(parts)> written{};
             for (size_t i = 0; i < written.size(); ++i) written[i] = parts[i]->size();
@@ -22772,6 +22847,8 @@ protected:
                 for (const auto& hist : cx.hist) sva_past_variables_ += static_cast<size_t>(hist.past);
                 for (size_t k = 0; k < cx.hist.size(); ++k)
                     sva_decl_ += "  " + history_type(cx.hist[k].w, cx.hist[k].depth) + " _svh" + I + "_" + std::to_string(k) + ";\n";
+                for (size_t k = 0; k < cx.hist.size(); ++k)
+                    if (cx.hist[k].starts) sva_start_ += "    _svh" + I + "_" + std::to_string(k) + ".start(" + cx.hist[k].expr + ");\n";
                 sva_init_ += "    {\n      auto& P = _sva" + I + ";\n      P.kind = " + std::to_string(kind) + "; P.name = \"" + cstr(name) + "\";\n";
                 for (size_t k = 0; k < cx.leaves.size(); ++k) {
                     std::string leaf = cx.leaves[k];
@@ -29818,7 +29895,7 @@ protected:
             "if", "for", "while", "switch", "return", "static_cast", "push_back", "set_wide", "set_u64", "from_sext", "from_u64", "extract", "extract_u64",
             "get64", "resize", "any", "Wide", "vsim_slice_shr", "vsim_sext", "vsim_shl", "vsim_shr", "vsim_sar", "vsim_ard", "vsim_bit", "vsim_rep",
             "vsim_map_rd", "rep_u64", "rep_wide", "zero", "ones", "fromw", "put_u64", "put_wide", "vsim_smod", "vsim_umod", "vsim_sdiv", "vsim_udiv", "vsim_par",
-            "vsim_ard_w", "vsim_bits_back", "bit_product", "bit", "shl", "shr", "low64", "parity", "put", "sv_tri_resolve_u64"};
+            "vsim_ard_w", "vsim_bits_back", "bit_product", "VSIM_ONE_BRANCH", "bit", "shl", "shr", "low64", "parity", "put", "sv_tri_resolve_u64"};
         if (reaches_objects(code) || code.find("_ctx") != std::string::npos || code.find("throw") != std::string::npos || code.find("static ") != std::string::npos) return false;
         const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
         for (size_t p = code.find('('); p != std::string::npos; p = code.find('(', p + 1)) {
@@ -32103,7 +32180,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         const bool mt = parts_.size() >= 2;
         std::string o;
         o += "// Generated by velosim_cc (direct C++26 RTL compiler). Do not edit.\n#pragma once\n";
-        o += "#if defined(__clang__) && defined(__OPTIMIZE__)\n#define VSIM_UNROLL _Pragma(\"clang loop unroll(full)\")\n#else\n#define VSIM_UNROLL\n#endif\n#if defined(_MSC_VER)\n#define VSIM_NOINLINE __declspec(noinline)\n#else\n#define VSIM_NOINLINE __attribute__((noinline))\n#endif\n";
+        o += "#if defined(__clang__) && defined(__OPTIMIZE__)\n#define VSIM_UNROLL _Pragma(\"clang loop unroll(full)\")\n#else\n#define VSIM_UNROLL\n#endif\n#if defined(__clang__)\n#define VSIM_ONE_BRANCH(...) __builtin_unpredictable(__VA_ARGS__)\n#else\n#define VSIM_ONE_BRANCH(...) (__VA_ARGS__)\n#endif\n#if defined(_MSC_VER)\n#define VSIM_NOINLINE __declspec(noinline)\n#else\n#define VSIM_NOINLINE __attribute__((noinline))\n#endif\n";
         o += "#include <array>\n#include <bit>\n#include <cmath>\n#include <cstddef>\n#include <cstdint>\n#include <vector>\n";
         if (any_oop_ || any_container_ || use_coro_) o += "#include <algorithm>\n#include <deque>\n#include <map>\n#include <set>\n#include <memory>\n#include <numeric>\n#include <utility>\n";
         if (method_fork_site_) o+="#include <functional>\n#include <utility>\n";
@@ -33282,7 +33359,11 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         if (registry() && !deferred_start()) o += "    _register_vpi(nm);\n";
         o += "  }\n";
         if ((vpi() || use_coro_ || has_dpi_) && !mt) o += "  ~" + cls + "() { " + std::string(has_dpi_ ? "vsim_rt::DpiRuntime::instance().clear_model(this); " : "") + std::string(opts_.vpi_objects ? "vsim_vpi::Design::instance().end(this); " : "") + std::string(registry() ? "vsim_rt::Runtime::instance().detach(this); " : "") + std::string(use_coro_ ? "_coro_clear(); " : "") + "}\n";
-        o += "  void init_var_values() {\n" + init_code_ + "  }\n";
+        o += "  void init_var_values() {\n" + init_code_;
+        for (const auto& it : items_)
+            for (const auto& hist : it->seq_hists)
+                if (hist.starts) o += "    " + hist.var + ".start(" + hist.expr + ");\n";
+        o += sva_start_ + "  }\n";
         for (size_t k = 0; k < parts_.size(); ++k) {
             const std::string K = std::to_string(k);
             const PartInfo& P = parts_[k];
@@ -34022,7 +34103,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         }
         for (auto& a : arrs_) {
             if (a->sv_name.empty() || a->akind != 0 || a->elem_cls || a->elem_is_str || a->elem_is_event || a->cpp.rfind("f_", 0) == 0) continue;
-            if (state && unread_.contains(a->id)) continue;
+            if (a->function_local || a->block_array || (state && unread_.contains(a->id))) continue; // The model holds none of these.
             names.next() += "    rt.add_arr(" + std::to_string(a->scope_idx) + ", \"" + cstr(a->sv_name) + "\", static_cast<void*>(" + a->cpp + ".data()), " +
                  std::to_string(a->ew) + ", sizeof(" + stype(a->ew) + "), " + std::to_string(a->lo) + ", " + std::to_string(a->depth) + ", " +
                  (a->esgn ? "true" : "false") + ");\n" +
@@ -34141,6 +34222,11 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         std::string val = gen(s->init, W, sw.s);
         if (W > s->w) val = fit(val, W, false, s->w);
         o += "    " + s->cpp + " = " + (s->w > 64 ? val : "static_cast<" + stype(s->w) + ">(" + val + ")") + ";\n";
+    }
+
+    void set_net_type(Sig& s, Node* net) {
+        s.net_type = static_cast<int>(net->get_field_int("VpiNetType"));
+        if (s.net_type == V::VpiTriReg) unsupported(net, "trireg net '" + net->name() + "', which would have to keep its charge while nothing drives it");
     }
 
     void gen_init_values() {
