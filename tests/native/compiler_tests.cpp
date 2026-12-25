@@ -1128,6 +1128,16 @@ void wave231_regressions() {
               "B3: always @(expr) with NBA emits prev_c change detection");
     });
 
+    // A complete event list makes plain logic, however long the expression is. One missing name doesn't.
+    section([&] {
+        std::string sum = "a[0]";
+        for (int bit = 1; bit < 200; ++bit) sum += " + a[" + std::to_string(bit % 32) + "]";
+        for (const bool complete : {true, false}) {
+            auto r = emit_text("module top; int a, b, s; always @(a" + std::string(complete ? " or b" : "") + ") s = " + sum + " + b; endmodule", "top", mk_opts());
+            CHECK(r.ok() && contains(r.header_source, "prev_c0_") != complete, "event list: only an incomplete one needs change detection");
+        }
+    });
+
     // 10. P3-1: A clocking block at a named event @e marks itself at the event and samples its #0 input later.
     section([&] {
         UhdmDatabase db;

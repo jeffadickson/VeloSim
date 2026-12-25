@@ -4213,6 +4213,17 @@ protected:
     bool reads_unlisted(Node* e, const Carried& seen, unsigned depth = 0) {
         if (!e) return false;
         if (depth > 64) return true;
+        if (e->object_type() == OT::Operation) { // A long sum is nested as deep as it is long.
+            std::vector<Node*> open{e};
+            while (!open.empty()) {
+                Node* part = open.back();
+                open.pop_back();
+                if (part && part->object_type() == OT::Operation)
+                    for (Node* operand : lst(part, "Operands")) open.push_back(operand);
+                else if (reads_unlisted(part, seen, depth + 1)) return true;
+            }
+            return false;
+        }
         const auto inside = [&](const char* const* first, const char* const* last) {
             return std::any_of(first, last, [&](const char* f) { return reads_unlisted(ref1(e, f), seen, depth + 1); });
         };
