@@ -51,6 +51,9 @@ foreach(probe IN LISTS selected_probes)
     managed_path(comments "${dir}/source.meta")
     execute_process(COMMAND "${DOTNET}" "${cli_path}" --no-skip-identical --uhdm "${graph}" --metacomments "${comments}" "${source}"
       TIMEOUT 180 COMMAND_ERROR_IS_FATAL ANY)
+  elseif(probe STREQUAL "timeliterals")
+    execute_process(COMMAND "${DOTNET}" "${cli_path}" --no-skip-identical --timescale 1ns/1ns --uhdm "${graph}" "${source}"
+      TIMEOUT 180 COMMAND_ERROR_IS_FATAL ANY)
   elseif(probe STREQUAL "consttext")
     execute_process(COMMAND "${DOTNET}" "${cli_path}" --no-skip-identical --uhdm "${graph}" "${source}"
       TIMEOUT 180 COMMAND_ERROR_IS_FATAL ANY ERROR_VARIABLE messages)
@@ -478,11 +481,23 @@ foreach(probe IN LISTS selected_probes)
     set(emission --split-initial "${startup}" "${dir}")
   elseif(probe STREQUAL "tailseq")
     set(native_flags -fno-inline)
+  elseif(probe STREQUAL "timeliterals")
+    # The numbers in the graph are fixed, so another scale is refused.
+    execute_process(COMMAND "${READER}" "${dir}/input.uhdm" "${dir}/Vt.h" --timescale-override 1ps/1ps
+      TIMEOUT 180 RESULT_VARIABLE rc ERROR_VARIABLE diag)
+    if(NOT rc STREQUAL "3" OR NOT diag MATCHES "VSIM_TIME_LITERAL_SCALE" OR EXISTS "${dir}/Vt.h")
+      message(FATAL_ERROR "Time literals of another scale accepted or misreported ${rc} ${diag}")
+    endif()
+    set(emission --timescale 1ns/1ns)
   elseif(probe STREQUAL "untimedmailbox")
     set(emission --no-timing)
   elseif(probe STREQUAL "frontfix")
     get_filename_component(src "${HOST}" DIRECTORY)
     set(probe_host "${src}/csharp_frontfix_host.cpp")
+  elseif(probe STREQUAL "changewatch")
+    get_filename_component(src "${HOST}" DIRECTORY)
+    set(probe_host "${src}/csharp_changewatch_host.cpp")
+    set(emission --settle-reads)
   elseif(probe MATCHES "^(sampledclock|elementparts_4state)$")
     get_filename_component(src "${HOST}" DIRECTORY)
     set(probe_host "${src}/csharp_clock_host.cpp")
@@ -606,7 +621,7 @@ foreach(probe IN LISTS selected_probes)
   execute_process(COMMAND ${probe_command} WORKING_DIRECTORY "${probe_work}"
     RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
   string(STRIP "${out}" out)
-  if(probe MATCHES "^(searchloops|sharedcode|portarrays|bitproduct|partloops|directregs)$")
+  if(probe MATCHES "^(startvalues|searchloops|sharedcode|portarrays|bitproduct|partloops|directregs)$")
     # A model may have two versions of its settled logic. Kept on either one, it has to do the same.
     foreach(version IN ITEMS checked plain)
       execute_process(COMMAND "${CMAKE_COMMAND}" -E env "VELOSIM_SETTLE=${version}" ${probe_command} WORKING_DIRECTORY "${probe_work}"
@@ -1914,6 +1929,22 @@ foreach(probe IN LISTS selected_probes)
     if(NOT model MATCHES "_sva16.open" OR model MATCHES "_sva17.open")
       message(FATAL_ERROR "Attempts must be bits of a word if, and only if, one is long enough")
     endif()
+  elseif(probe STREQUAL "partlist")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "all: 0000 1, 03 03 03 02 12, 34 30
+x: 0000 1, 03 03 03 02 12, 34 30
+a: 1010 1, 03 03 03 02 12, 34 30
+x: 1010 1, 03 03 03 02 12, 34 30
+n: 1010 1, 03 03 03 02 12, 34 30
+w: 1010 1, 03 03 03 02 12, 34 30
+v: 1010 7, 03 03 03 02 12, 34 30
+mem[1]: 1010 7, 03 63 03 02 12, 34 30
+i: 1010 7, 06 06 06 03 12, 34 30
+s.g: 1010 7, 06 06 06 03 17, 34 30
+bus[3]: 1010 7, 06 06 06 03 17, 3c 30
+w: 1010 7, 06 06 06 03 17, 3c 30
+bus[0]: 1010 7, 06 06 06 03 17, 3d 36")
+      message(FATAL_ERROR "A block must run only when its event list changes ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "vacuouspass")
     if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "default: 4/0 4/0 4/0 3/0 2/0 0/4 4/0 4/0 4/0 4/0 4/0 4/0 0/4 4/0 4/0 0/4 0/4 cover 0 4 0
 vacuous off: 0/0 0/0 0/0 0/0 0/0 0/4 0/0 0/0 0/0 0/0 0/0 4/0 0/4 0/0 0/0 0/4 0/4 cover 0 4 0
@@ -2079,6 +2110,17 @@ in time: 6
     if(NOT model MATCHES "Recalculates only logic whose inputs changed")
       message(FATAL_ERROR "Delayed assignments make all logic run after each change")
     endif()
+  elseif(probe STREQUAL "changewatch")
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "_look_at_watches")
+      message(FATAL_ERROR "Every latch compares its inputs in each round")
+    endif()
+    # The expected output is Verilator's.
+    file(READ "${CMAKE_CURRENT_LIST_DIR}/csharp_changewatch.txt" expected)
+    string(STRIP "${expected}" expected)
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A latch missed a change of its inputs ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "elementparts")
     # The expected output is Verilator's.
     file(READ "${CMAKE_CURRENT_LIST_DIR}/csharp_elementparts.txt" expected)
@@ -2214,6 +2256,14 @@ TOTAL 877ff379" OR NOT err STREQUAL "")
     if(NOT model MATCHES "for [(]int _it = 0; _run")
       message(FATAL_ERROR "The loop beside the registers isn't divided")
     endif()
+  elseif(probe STREQUAL "recordfields")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "RECORDFIELDS 1d213eba eb72e9b6123ddae088dae643a562ed43 e872e9b6123ddae3fffffffffffffc5d" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A record kept field by field has a wrong value ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "s[0-9]+_mixed_[0-9]+ = " OR model MATCHES "s[0-9]+_mixed = ")
+      message(FATAL_ERROR "The fields of a record that only passes through must be variables of their own")
+    endif()
   elseif(probe STREQUAL "dividedloop")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "DIVIDEDLOOP 0a8896b2" OR NOT err STREQUAL "")
       message(FATAL_ERROR "A divided loop gets something else than a whole one ${rc} ${out} ${err}")
@@ -2251,6 +2301,19 @@ TOTAL 877ff379" OR NOT err STREQUAL "")
     list(LENGTH tables tables)
     if(NOT tables EQUAL 10)
       message(FATAL_ERROR "${tables} tables for checksums instead of 10")
+    endif()
+  elseif(probe STREQUAL "startvalues")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "STARTS ffee b852 36a2 99c93ae6\nSTARTS 7afb16ff 122" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A variable misses its start value ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "startvalues_4state")
+    string(CONCAT expected
+      "00010100 00111100 00000101 xxxx0011 00100110 2\n"
+      "01000011 11001001 xxxxxxxx xxxx0010 10000100 2\n"
+      "xxxxxxxx xxxxxxxx xxxxxxxx xxxx001x 000001x0 2\n"
+      "00010110 01000010 00000101 xxxx0101 00101010 2")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A four-state variable misses its start value ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "searchloops")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "SEARCH 34f32cb8 64c552ef 20c1" OR NOT err STREQUAL "")
@@ -2478,6 +2541,18 @@ TOTAL 877ff379" OR NOT err STREQUAL "")
   elseif(probe STREQUAL "globalclock")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "GLOBAL_CLOCK 5 5 5 20 3 3" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Global clock mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "letscopes")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "LET 11 36 6 52 1002 51 135 42 52 61 3 35 8" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Name in a let mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "textcharacters")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "CHARACTERS a f b 0 0 97 R q B 4 3 0110001001100001" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Character of a returned text mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "timeliterals")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "TIMES 20 20.0 40 7.0 7.0 9.0 3000 20 1" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Time literal mismatch ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "nettypes")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "NETTYPES 03 05 aa 0102 04 ac 3.75 5 8 82 84 8002 83 2.00" OR NOT err STREQUAL "")
@@ -2855,6 +2930,10 @@ STREAMBITS_OK]=])
   elseif(probe STREQUAL "partlydriven")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "PARTLYDRIVEN_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Logic undid a scheduled update of other bits ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "processseeds")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "PROCESSSEEDS_OK" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Initial blocks draw the same random numbers ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "rowargs")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "ROWARGS_OK" OR NOT err STREQUAL "")

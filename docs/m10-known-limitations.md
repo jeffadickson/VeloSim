@@ -1665,6 +1665,7 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 
 ### IEEE 1800 vs. Verilator divergences preserved intentionally
 - Time literals: IEEE 1800-2023 5.8 rounds `1.2345678us` to the time precision, and VeloSim does so by default. Verilator keeps every digit. `vfe-cs --unrounded-time-literals` does the same. The eight `t_time_vpi_*` drivers pass only with that option.
+- `--timescale` and `--timescale-override` belong on both command lines, `vfe-cs` and `velosim_csharp_uhdm`: time literals become numbers in the front end. A reader option that disagrees with them stops with `VSIM_TIME_LITERAL_SCALE`.
 - `t_string_byte`: a string literal shorter than the unpacked `byte` array it initializes is left-justified and zero-filled on the right (5.9); Verilator right-justifies it.
 - `t_array_mda`: an out-of-range row of a two-state array reads 0 (7.4.5); Verilator reads row 0.
 - `t_emit_constw`: the in-range bits of a partly out-of-range `data[i +: 8]` are kept (11.5.1); Verilator returns different ones.
@@ -1782,3 +1783,20 @@ adapter through `SYSTEMC_INCLUDE` and `SYSTEMC_LIBDIR` or in `/usr`. Without the
   queues and escaped names. `--pins-inout-enables`, FST and SAIF output, saved models and `velosim_cc --sc` are missing.
 - `%m` starts with `top` whatever the module instance is called, unless the model is generated with `--vpi`.
 - Tested on Linux with SystemC 2.3.4 only.
+
+## Nets that are constantly 1, at time 0
+
+- A net driven by a constant 1 (`assign tck = 1'b1;`) has its value before the first process runs, so `@(posedge tck)` sees
+  no edge. IEEE 1800-2023 would let the change from x to 1 count, in a race with the processes that start. Verilator counts
+  it or not depending on what it inlines: with `-fno-inline` it gives VeloSim's result. RTLMeter's XiangShan has one such
+  register, `dmiBypass.bar.bypass_reg`. It has no effect there.
+- The initial blocks of one module instance draw different random numbers, and all instances of the module the same ones
+  (18.14.1). Verilator draws all of them from one sequence.
+
+## Event lists that don't name everything the block reads
+
+- `always @(a) b = x;` runs when `a` changes and at no other time (IEEE 1800-2023 9.4.2). A list counts as complete, and the
+  block as ordinary combinational logic, if it names every signal that the block reads before writing it. Parts with constant
+  bounds that cover a vector together count as the whole vector.
+- Verilator runs some of these blocks more often: `@(s.f)` also when another field of `s` changes, and `@(v[0:3] or v[5:7])`
+  also when `v[4]` changes.
