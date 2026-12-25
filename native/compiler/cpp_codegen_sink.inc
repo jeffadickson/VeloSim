@@ -109,6 +109,12 @@ void sink_into_clocked() {
     for (const auto& unit : settle_units_)
         if (unit.size() > 1) loops.insert(unit.begin(), unit.end());
 
+    std::unordered_map<int, bool> computing; // Processes that only compute. They still do with more logic of that kind.
+    const auto computes = [&](int process) {
+        const auto [at, fresh] = computing.emplace(process, false);
+        if (fresh) at->second = only_computes(items_[static_cast<size_t>(process)]->code);
+        return at->second;
+    };
     std::set<int> moved;
     for (auto at = comb.rbegin(); at != comb.rend(); ++at) {
         Item& it = *items_[static_cast<size_t>(*at)];
@@ -125,7 +131,7 @@ void sink_into_clocked() {
         }
         if (!fits) continue;
         Item& process = *items_[static_cast<size_t>(to)];
-        if (process.wait_process >= 0 || process.iff || !only_computes(it.code) || !only_computes(process.code) || names(it.code, "return")) continue;
+        if (process.wait_process >= 0 || process.iff || !computes(to) || !only_computes(it.code) || names(it.code, "return")) continue;
         fits = std::all_of(it.rw.reads.begin(), it.rw.reads.end(), [&](int r) {
             if (at_once.count(r)) return false;
             if (it.grp < 0) return true;
