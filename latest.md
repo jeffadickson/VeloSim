@@ -11,10 +11,11 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | VeeR-EH1 | cmark | 191.3K | 219.9K | 1.15x faster (uncertain) | first time | skipped | same |
 | Servant | cmark | 2.84M | 3.30M | 1.16x faster (uncertain) | first time | skipped | same |
 | XuanTie-E902 | cmark | 347.8K | 424.0K | 1.22x faster (uncertain) | first time | skipped | same |
+| Ibex | sorting, CRC, matrices, primes | 1.65M | 2.23M | 1.35x faster (uncertain) | first time | skipped | not compared |
 | PicoRV32 | Dhrystone | 3.92M | 5.34M | 1.36x faster (uncertain) | +994% | skipped | same |
 | FFT-parallel | 64 points, 1 block per clock | 498.7K | 700.1K | 1.40x faster (uncertain) | first time | skipped | same |
 | Ethernet10G | random packets, two clocks | 1.59M | 2.30M | 1.45x faster (uncertain) | first time | skipped | same |
-| biRISC-V | sorting, CRC, matrices, primes | 1.14M | 1.72M | 1.50x faster (uncertain) | first time | skipped | not compared |
+| biRISC-V | sorting, CRC, matrices, primes | 1.14M | 1.72M | 1.50x faster (uncertain) | first time | skipped | same |
 | JPEG | decodes a 256 x 192 picture | 1.91M | 2.87M | 1.51x faster (uncertain) | first time | skipped | same |
 | FIR-bank | 32 taps, 16 channels | 2.80M | 4.56M | 1.63x faster (uncertain) | first time | skipped | same |
 | FFT-stream | 1024 points, 1 sample per clock | 3.60M | 6.05M | 1.68x faster (uncertain) | first time | skipped | same |
@@ -57,6 +58,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - ModExp (20.7 MB): wavetools same in 0.15 s, WaveForge same in 0.02 s. Values written twice at one time: VeloSim 0, Verilator 0
 - NoC-8x8 (170.2 MB): wavetools same in 1.68 s, WaveForge same in 0.73 s. Values written twice at one time: VeloSim 0, Verilator 0
 - AXI-Crossbar (325.9 MB): wavetools same in 2.39 s, WaveForge same in 0.78 s. Values written twice at one time: VeloSim 0, Verilator 0
+- biRISC-V (10.6 MB): wavetools same in 0.18 s, WaveForge same in 0.05 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -140,6 +142,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 2.7%, line `11791: vsim_rt::copy_registers<NbaRegs0>(R0, N0);`
   - 1.5%, line `8449: s937_i0 = static_cast<uint32_t>(((static_cast<uint64_t>(s937_i0) + 0x1ULL) & 0xffffffffULL));`
   - 0.9%, line `8475: s937_i0 = static_cast<uint32_t>(((static_cast<uint64_t>(s937_i0) + 0x1ULL) & 0xffffffffULL));`
+- **Ibex**: `_settle_plain2` 37%, `_settle_plain1` 23%, `eval_p0` 11%, `_settle_plain0` 6%, `void Vt::_seq_group0_0<false>` 4%
+  - 2.7%, line `17453: _settle_plain3(_moved);`
+  - 1.3%, line `17460: if (const bool _on = _timer.step(!_due && !_woken, _ctx ? _ctx->time() : 0); _on != _checks) _use_check`
+  - 1.0%, line `18210: const bool t2 = (((_rose & 0x2ULL) | (_fell & 0x4ULL)) != 0);`
 
 ## Uncertain timings
 
@@ -163,5 +169,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - NoC-8x8: Windows was 20% busy before the runs, Windows was 18% busy after the runs, Windows was up to 30% busy between the runs
 - AXI-Crossbar: Windows was 30% busy after the runs, Windows was up to 25% busy between the runs
 - biRISC-V: Windows was 20% busy before the runs, Windows was up to 32% busy between the runs
+- Ibex: Windows was 30% busy before the runs, Windows was 31% busy after the runs, Windows was up to 69% busy between the runs, VeloSim's runs went from 1.69M to 2.59M, Verilator's runs went from 1.49M to 1.92M
 
 The run was still going when this was written.
