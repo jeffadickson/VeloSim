@@ -19868,7 +19868,9 @@ protected:
                 it.code += " }\n";
             }
         }
-        it.code += body + "    }\n";
+        it.code += body;
+        if (comb_visible_) it.code += "      if (_vis) _keep" + std::to_string(sense_ids_.at(&it)) + "();\n";
+        it.code += "    }\n";
     }
     // Blocks whose effects are seen outside wait for the end of startup, so the logic settles once more then.
     std::string wake_visible() const { return skips_settle_ && !sense_ids_.empty() ? "    _changed = ~0ULL;\n" : ""; }
@@ -19885,39 +19887,51 @@ protected:
                     reads.insert(peer->rw.reads.begin(), peer->rw.reads.end());
                     writes.insert(peer->rw.writes.begin(), peer->rw.writes.end());
                 }
+            // Of a variable that the process writes itself, only what other processes write to other parts of it counts.
+            const auto shared = [&](int id) {
+                return std::ranges::any_of(items_, [&](const auto& peer) {
+                    return peer != owned && (owned->grp < 0 || peer->grp != owned->grp) && peer->rw.writes.contains(id);
+                });
+            };
             std::vector<std::string> values;
+            std::vector<bool> own; // Written here too, so kept again after the process ran
             bool comparable = !reads.empty();
             size_t known = 0;
             for (const auto& s : sigs_)
                 if (reads.contains(s->id)) {
                     ++known;
                     // Triggering an event is not reading a value.
-                    if (writes.contains(s->id) || s->local || s->vkind == 5) continue;
+                    if (s->local || s->vkind == 5 || (writes.contains(s->id) && !shared(s->id))) continue;
                     comparable = comparable && !s->mixed_record && (s->vkind == 0 || s->vkind == 1 || s->vkind == 2);
                     values.push_back(s->cpp);
+                    own.push_back(writes.contains(s->id));
                 }
             for (const auto& a : arrs_)
                 if (reads.contains(a->id)) {
                     ++known;
-                    if (writes.contains(a->id)) continue;
+                    if (writes.contains(a->id) && !shared(a->id)) continue;
                     comparable = comparable && a->akind == 0 && a->depth <= 1024 && !a->elem_cls && !a->elem_is_event &&
                                  !a->elem_mixed_rec && a->elem_vif_def.empty() && !a->function_local && !a->block_array;
                     values.push_back(a->cpp);
+                    own.push_back(writes.contains(a->id));
                 }
             const std::string id = std::to_string(found->second);
             o += "  bool _ran" + id + " = false;\n";
             comparable = comparable && known == reads.size() && !values.empty();
-            std::string same, keep;
+            std::string same, keep, after;
             for (size_t i = 0; comparable && i < values.size(); ++i) {
                 const std::string last = "_last" + id + "_" + std::to_string(i);
                 o += "  std::remove_cvref_t<decltype(" + values[i] + ")> " + last + "{};\n";
                 same += " && " + last + " == " + values[i];
-                keep += "    " + last + " = " + values[i] + ";\n";
+                const std::string store = last + " = " + values[i] + ";";
+                keep += "    " + store + "\n";
+                if (own[i]) after += " " + store;
             }
             o += "  static constexpr bool _senses" + id + " = " + (comparable ? "true" : "false") + ";\n";
             o += "  bool _sense" + id + "() {\n    if (!_init_done) return false;\n";
             if (comparable) o += "    if (_ran" + id + same + ") return false;\n" + keep;
             o += "    _ran" + id + " = true;\n    return true;\n  }\n";
+            o += "  void _keep" + id + "() {" + after + (after.empty() ? "}\n" : " }\n");
         }
         return o;
     }
