@@ -14,5 +14,6 @@ module t;
       row[0]++; q.push_back(1);
       $write("%0d %0d %0d %0d q %0d %0d f %0d; ", row[0], row[1], row[2], row[3], q.size(), q[0], first(i));
     end
+    $finish;
   end
 endmodule

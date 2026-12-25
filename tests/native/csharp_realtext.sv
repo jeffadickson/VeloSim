@@ -13,5 +13,6 @@ module t;
     s = $sformatf("%.99999999999999999999d|%s", 5, "end");
     $write("%0d ", s.len());
     $display("%0d %0d %0d %0d %0d", $rtoi(more), $rtoi(-more), $rtoi(big), $rtoi(-3.9), $rtoi(2147483647.5));
+    $finish;
   end
 endmodule
