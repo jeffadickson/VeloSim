@@ -5922,13 +5922,7 @@ protected:
                 }
             }
         }
-        if (W <= 64) return lit(ext[0]);
-        std::string s = ty(W) + "::fromw(";
-        for (size_t i = 0; i < n; ++i) {
-            if (i) s += ", ";
-            s += lit(ext[i]);
-        }
-        return s + ")";
+        return limb_const(std::move(ext), W);
     }
 
     static std::string zeroc(uint32_t W) { return W <= 64 ? "0ULL" : ty(W) + "::zero()"; }
@@ -13135,6 +13129,14 @@ protected:
     // base and the result. Keep the full exponent even for a narrow result.
     std::string gen_power(Node* base, Node* exponent, uint32_t width, bool sign) {
         const auto ew = self(exponent);
+        if (width <= 64 && ew.w <= 64) {
+            const auto two = eval_const_4state(base);
+            if (two.ok && !two.fill && !const_has_xz(two) && ext4_const(two, width, sign).first[0] == 2) {
+                // A negative exponent becomes a shift by more than 63 bits, which gives zero.
+                const auto by = gen(exponent, ew.w, ew.s);
+                return and_mask("vsim_shl(1ULL, " + (ew.s ? "vsim_sext(" + by + ", " + std::to_string(ew.w) + ")" : by) + ")", width);
+            }
+        }
         if (width > 64 || ew.w > 64) any_wide_ = true;
         auto x = gen(base, width, sign);
         if (width <= 64) x = "static_cast<uint64_t>(" + x + ")";
@@ -14133,15 +14135,7 @@ protected:
             return "((" + x_expr + " & " + lit(care[0]) + ") " + (neq ? "!=" : "==") + " " + lit(exp[0]) + ")";
         }
         any_wide_ = true;
-        auto fmt_wide = [&](const std::vector<uint64_t>& limbs) {
-            std::string s = ty(Wc) + "::fromw(";
-            for (size_t i = 0; i < n; ++i) {
-                if (i) s += ", ";
-                s += lit(limbs[i]);
-            }
-            return s + ")";
-        };
-        std::string eq = "((" + x_expr + " & " + fmt_wide(care) + ") == " + fmt_wide(exp) + ")";
+        std::string eq = "((" + x_expr + " & " + limb_const(care, Wc) + ") == " + limb_const(exp, Wc) + ")";
         return neq ? ("!" + eq) : eq;
     }
 
@@ -30588,12 +30582,12 @@ template <unsigned Bits> struct Wide {
   static constexpr unsigned VW = Blocks ? ((Words + 3u) / 4u) * 4u : Words;
   static constexpr uint64_t Top = (Bits % 64u == 0u) ? ~0ULL : ((1ULL << (Bits % 64u)) - 1ULL);
   alignas(Blocks ? 32 : 16) uint64_t w[VW] = {};
-  void norm() { w[Words - 1] &= Top; }
+  constexpr void norm() { w[Words - 1] &= Top; }
   static Wide zero() { return Wide(); }
   static Wide ones() { Wide r; for (unsigned i = 0; i < Words; ++i) r.w[i] = ~0ULL; r.norm(); return r; }
   static Wide from_u64(uint64_t v) { Wide r; r.w[0] = v; return r; }
   static Wide from_sext(uint64_t v, unsigned sw) { const int64_t s = sext64(v, sw); Wide r; r.w[0] = static_cast<uint64_t>(s); if (s < 0) for (unsigned i = 1; i < Words; ++i) r.w[i] = ~0ULL; r.norm(); return r; }
-  template <class... A> static Wide fromw(A... a) { Wide r; const uint64_t t[] = {static_cast<uint64_t>(a)...}; for (unsigned i = 0; i < sizeof...(A) && i < Words; ++i) r.w[i] = t[i]; r.norm(); return r; }
+  template <class... A> static constexpr Wide fromw(A... a) { Wide r; const uint64_t t[] = {static_cast<uint64_t>(a)...}; for (unsigned i = 0; i < sizeof...(A) && i < Words; ++i) r.w[i] = t[i]; r.norm(); return r; }
   uint64_t low64() const { return w[0]; }
   // C++ programs around the model read and write such a port in words of 32 bits, as in Verilator.
   struct Word {
@@ -30739,6 +30733,7 @@ template <unsigned Bits> struct Wide {
   Wide put_u64(int64_t lo, unsigned width, uint64_t v) const { return put_bits(lo, width, v); }
   template <unsigned B> Wide put_wide(int64_t lo, const Wide<B>& v) const { Wide r = *this; for (unsigned k = 0; k < Wide<B>::Words; ++k) { const unsigned wd = (k + 1 < Wide<B>::Words) ? 64u : (B - 64u * k); r.set_bits(lo + 64 * static_cast<int64_t>(k), wd, v.w[k]); } return r; }
 };
+template <unsigned Bits, uint64_t... Words> inline constexpr Wide<Bits> wide_const = Wide<Bits>::fromw(Words...);
 template <unsigned T> inline Wide<T> rep_u64(uint64_t v, unsigned w, uint64_t n) { Wide<T> r;
   if (64u % w == 0u) { for (unsigned i = w; i < 64u; i *= 2u) v |= v << i; for (unsigned i = 0; i < Wide<T>::Words; ++i) r.w[i] = v; r.norm(); return r; }
   for (uint64_t i = 0; i < n; ++i) r.set_bits(static_cast<int64_t>(i * w), w, v); return r; }
