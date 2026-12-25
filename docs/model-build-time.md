@@ -81,3 +81,12 @@ and divide only if three processors are free for each.
 
 `uvm/agent.sv` with UVM 2017 and 4 processors: 45 seconds instead of 63 without optimization, about 150 instead of 287
 with `-O2`. Verilator writes 1,740 files for it, and compiling them with 4 jobs and `-O0` wasn't done after 500 seconds.
+
+## Deeply nested code
+
+The code generator runs on a thread with a stack of up to 512 MB, of which only the used part takes memory. It handles the deepest nesting that
+the front end accepts, whatever stack the program itself has. The front end reports deeper code as an error.
+
+Clang stops at 256 nested brackets by default. `velosim_cc` and `velosim_build` raise that limit (`-fbracket-depth`), and on Linux and macOS
+they also raise the stack limit for the compiler. Where the stack can't grow, as on Windows, the bracket limit is 744 and Clang reports deeper
+code as an error. A build that calls `clang++` directly needs `-fbracket-depth=<n>` for models with more than 256 levels.

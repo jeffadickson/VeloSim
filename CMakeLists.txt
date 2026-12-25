@@ -180,9 +180,11 @@ if(VELOSIM_BUILD_COMPILER)
   endif()
   add_subdirectory("${VELOSIM_VFE_CPP_DIR}" "${CMAKE_BINARY_DIR}/vfe_cpp_build" EXCLUDE_FROM_ALL)
   add_library(velosim_compiler STATIC native/compiler/cpp_codegen.cpp native/compiler/coverage.cpp
-    native/compiler/coverage_machines.cpp native/compiler/cpp_pieces.cpp native/compiler/model_build.cpp)
+    native/compiler/coverage_machines.cpp native/compiler/cpp_pieces.cpp native/compiler/model_build.cpp
+    native/compiler/deep_stack.cpp)
   target_include_directories(velosim_compiler PUBLIC native/compiler)
-  target_link_libraries(velosim_compiler PUBLIC vfe_cpp)
+  find_package(Threads REQUIRED)
+  target_link_libraries(velosim_compiler PUBLIC vfe_cpp Threads::Threads)
   # Embed the Verilator-compatible runtime header into velosim_cc (regenerated when the header changes).
   set(VELOSIM_RUNTIME_HPP "${CMAKE_CURRENT_SOURCE_DIR}/native/compiler/velosim_verilated.hpp")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${VELOSIM_RUNTIME_HPP}")
@@ -251,9 +253,6 @@ if(VELOSIM_BUILD_COMPILER)
     target_compile_options(velosim_compiler PRIVATE -Wall -Wextra)
     target_compile_options(velosim_cc PRIVATE -Wall -Wextra)
   endif()
-  if(WIN32)
-    target_link_options(velosim_cc PRIVATE "LINKER:/STACK:16777216")
-  endif()
   # Reports on the coverage data that generated models write.
   add_executable(velosim_coverage native/coverage/velosim_coverage.cpp)
   if(MSVC)
@@ -299,9 +298,6 @@ if(VELOSIM_BUILD_COMPILER)
       target_include_directories(velosim_csharp_string_words PRIVATE native/compiler)
       target_compile_features(velosim_csharp_string_words PRIVATE cxx_std_20)
       add_test(NAME compiler_csharp_string_words COMMAND velosim_csharp_string_words)
-    endif()
-    if(WIN32)
-      target_link_options(velosim_csharp_uhdm PRIVATE "LINKER:/STACK:16777216")
     endif()
     add_executable(velosim_solver_tests tests/native/solver_tests.cpp)
     target_link_libraries(velosim_solver_tests PRIVATE velosim_compiler)
@@ -463,6 +459,10 @@ if(VELOSIM_BUILD_COMPILER)
       "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/model-build-test"
       "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/model_build.cmake")
     set_tests_properties(compiler_model_build PROPERTIES TIMEOUT 1200)
+    add_test(NAME compiler_deep_nesting COMMAND ${CMAKE_COMMAND}
+      "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/deep-nesting-test"
+      "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/deep_nesting.cmake")
+    set_tests_properties(compiler_deep_nesting PROPERTIES TIMEOUT 1200)
     add_test(NAME compiler_timescale COMMAND ${CMAKE_COMMAND}
       "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/timescale-test"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/timescale.cmake")
