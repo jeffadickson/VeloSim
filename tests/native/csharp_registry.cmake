@@ -94,7 +94,7 @@ set(registered_probes
   hiersigned
   directregs outlinedregs paddedregs viflogic manyregs
   partloops dividedloop partlyloop recordfields wholedefault
-  startvalues startvalues_4state
+  startvalues startvalues_4state ownvalues_4state
   sharedcode portarrays bitproduct searchloops
   forceskip
   quietclock briefsteps

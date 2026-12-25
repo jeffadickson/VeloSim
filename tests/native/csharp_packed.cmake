@@ -498,7 +498,7 @@ foreach(probe IN LISTS selected_probes)
     get_filename_component(src "${HOST}" DIRECTORY)
     set(probe_host "${src}/csharp_changewatch_host.cpp")
     set(emission --settle-reads)
-  elseif(probe MATCHES "^(sampledclock|elementparts_4state)$")
+  elseif(probe MATCHES "^(sampledclock|elementparts_4state|ownvalues_4state)$")
     get_filename_component(src "${HOST}" DIRECTORY)
     set(probe_host "${src}/csharp_clock_host.cpp")
     if(probe MATCHES "_4state$")
@@ -2688,6 +2688,22 @@ TOTAL 877ff379" OR NOT err STREQUAL "")
       "00010110 01000010 00000101 xxxx0101 00101010 2")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
       message(FATAL_ERROR "A four-state variable misses its start value ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "ownvalues_4state")
+    string(CONCAT expected
+      "0 start 21 3f shifted 00 8a\n"
+      "task 02 01\n"
+      "cast fd ff 2\n"
+      "00 00 00 | 01 02 03 04\n"
+      "12 55 | -1 -2 -3 -3 | 7 8 | xxxx\n"
+      "1 start 23 3f shifted 0b 8b\n"
+      "task 03 02\n"
+      "cast fd ff 2\n"
+      "2 start xx xx shifted 12 88\n"
+      "task 04 03\n"
+      "cast fd ff 2")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A four-state subroutine or array misses its start value ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "searchloops")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "SEARCH 34f32cb8 64c552ef 20c1" OR NOT err STREQUAL "")

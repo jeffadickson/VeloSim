@@ -670,7 +670,11 @@ private:
             case V::VpiCastOp: {
                 SW a = self(op(0));
                 int64_t sz = n->get_field_int("VpiSize");
-                if (sz > 0) return fit4(gen4(op(0), a.w, a.s), a.w, a.s, static_cast<uint32_t>(sz));
+                if (sz > 0) {
+                    // As in two-state models, the operand has the width that an assignment to the cast's size gives it.
+                    const uint32_t cw = std::max<uint32_t>(a.w, static_cast<uint32_t>(sz));
+                    return fit4(gen4(op(0), cw, a.s), cw, a.s, static_cast<uint32_t>(sz));
+                }
                 return gen4(op(0), a.w, a.s);
             }
             default:
@@ -1170,7 +1174,7 @@ private:
                     args.size() != f->params.size() || f->interface_inputs ||
                     std::ranges::any_of(f->param_dirs, [](int dir) { return dir != 1; }) ||
                     std::ranges::any_of(f->params, [](Sig* p) { return p->vkind || p->parr; }) ||
-                    std::ranges::any_of(f->locals, [](Sig* p) { return p->vkind || p->init; })) {
+                    std::ranges::any_of(f->locals, [](Sig* p) { return p->vkind; })) {
                     unsupported(s, "four-state task requires automatic lifetime and packed input arguments");
                     return;
                 }
@@ -1347,12 +1351,21 @@ private:
         cur_fn_ = f;
         cur_scope_ = f->node;
         std::string body;
+        // Variables of the subroutine itself start with their values. Those of its blocks start where the block is entered.
+        for (Node* v : lst(f->node, "Variables")) {
+            const auto own = sig_by_node_.find(v);
+            if (own == sig_by_node_.end() || !own->second->local || !own->second->init || own->second->blk_init) continue;
+            if (Node* start = start_value(f->node, v)) gen_stmt4(start, body, 2, false);
+            else unsupported(v, "four-state start value");
+        }
         gen_stmt4(ref1(f->node, "Stmt"), body, 2, false);
         std::string c = "  " + (f->is_task ? "void" : LT(f->rw)) + " " + f->cpp + "(";
         for (size_t i = 0; i < f->params.size(); ++i) {
             if (i) c += ", ";
             const auto type = LT(f->params[i]->w);
-            c += (f->is_task ? type + " " : "const " + type + "& ") + f->params[i]->cpp;
+            // A body that assigns its input works on a copy.
+            const bool copied = f->is_task || writes_name(body, f->params[i]->cpp);
+            c += (copied ? type + " " : "const " + type + "& ") + f->params[i]->cpp;
         }
         c += ") {\n";
         if (!f->is_task) c += "    " + LT(f->rw) + " _ret = " + LT(f->rw) + (two_state4(f) ? "::zero();\n" : "::allx();\n");
@@ -1667,6 +1680,30 @@ private:
         for (auto& it : items_) gen_item4(*it);
     }
 
+    // The start value of a fixed array of packed elements: a pattern with an item per element, or one value for all.
+    bool fixed_array_start4(Arr* a, Node* scope, std::string& o) {
+        Node* value = a->init;
+        if (!value || a->akind || a->elem_is_str || a->elem_is_real || a->elem_is_event || a->elem_cls || a->elem_mixed_rec) return false;
+        Node* const saved = std::exchange(cur_scope_, scope);
+        const auto element = [&](Node* item) {
+            const SW sw = self(item);
+            const uint32_t W = std::max(a->ew, sw.w);
+            return fit4(gen4(item, W, sw.s), W, false, a->ew);
+        };
+        const std::pair<int64_t, int64_t> single{a->left, a->right};
+        const auto bounds = a->fixed_bounds.empty() ? std::span(&single, 1) : std::span<const std::pair<int64_t, int64_t>>(a->fixed_bounds);
+        std::vector<Node*> items;
+        bool known = true;
+        if (value->object_type() == OT::Constant)
+            o += "    std::fill(" + a->cpp + ".begin(), " + a->cpp + ".end(), " + element(value) + ");\n";
+        else if (value->object_type() == OT::Operation && flatten_fixed_pattern(value, bounds, 0, items) && static_cast<int64_t>(items.size()) == a->depth)
+            for (size_t i = 0; i < items.size(); ++i)
+                o += "    " + a->cpp + "[" + std::to_string(map_fixed_ordinal_to_slot(bounds, static_cast<int64_t>(i))) + "] = " + element(items[i]) + ";\n";
+        else known = false;
+        cur_scope_ = saved;
+        return known;
+    }
+
     void gen_init4() {
         std::string o;
         cur_rw_ = nullptr;
@@ -1682,6 +1719,8 @@ private:
             if (W > s->w) val = fit4(val, W, false, s->w);
             o += "    " + s->cpp + " = " + val + ";\n";
         }
+        for (const auto& [array, scope] : arr_inits_)
+            if (!fixed_array_start4(array, scope, o)) unsupported(array->init, "four-state array start value");
         for (const auto& sp : sigs_) {
             if (!sp->local && sp->is_net && !sp->init && sp->vkind == 0 && !driven_cont_sigs_.contains(sp->id)) {
                 if (sp->net_type == V::VpiTri0)
