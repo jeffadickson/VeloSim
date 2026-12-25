@@ -29,7 +29,8 @@ default size take about 5 minutes against Verilator.
 - Verilator 5.050 refuses about 5% of the designs, and about 1% differ because of its own faults. Known ones: a narrow
   cast of a wide right shift, double shifts that are merged, and a signed right shift by at least the width. Check the standard for each difference.
 - Verilator takes a packed array of a signed named type for signed, although the array as a whole is unsigned (IEEE 1800-2023
-  7.4.1). The generator leaves such arrays out, unless `gen.py` gets `--signed-arrays`.
+  7.4.1). `{p.a, p.b} = {p.b, p.a}` on interface variables gives both the same value there. The generator leaves both out, unless
+  `gen.py` gets `--known-faults`.
 - Four-state models refuse many designs with arrays or records. That is a clear error and not a difference.
 - Legal differences at time 0 between two-state and four-state models, which `gen.py --four` avoids: a falling clock edge from x to 0,
   and `always @(a)` or `always @*` blocks, which don't run until something changes.
