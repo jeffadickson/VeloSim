@@ -1205,7 +1205,7 @@ class Gen:
             def text(more=()):
                 """The format and the values of one line."""
                 vs = [*more] + [r.choice([lambda: g.value(g.vec(), 1, c), lambda: o, lambda: n, lambda: h, lambda: g.value(g.vec(), 2, c)])() for _ in range(r.randint(0, 3))]
-                vs = [f"{{{v}}}" if not v.isidentifier() else v for v in vs]   # Verilator 5.050 prints too many bits of some signed values and casts
+                vs = [v if v.isidentifier() else n if "{<<" in v or "{>>" in v else f"{{{v}}}" for v in vs]   # Verilator 5.050 prints too many bits of some signed values and casts
                 return f'"RP %0t {k}{r.choice(["", ":", " %%"])}' + "".join(r.choice([" %0d", " %h", " %b", " %0h"]) if v not in more else " %0d" for v in vs) + '"' + "".join(f", {v}" for v in ["$time", *vs])
             def tell(more=()):
                 x = r.random(); f = text(more)
