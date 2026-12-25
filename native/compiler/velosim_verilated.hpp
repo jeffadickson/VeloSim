@@ -3565,11 +3565,12 @@ struct VSlotWeakRef {
 // What a process can change that combinational logic reads: nothing, only the clocks a
 // model keeps a short settle path for, or anything. A model compares the counts with the
 // ones it saw when it last settled, so it settles again only after something ran that matters.
-enum VTouch : uint8_t { TOUCH_NONE = 0, TOUCH_CLOCK = 1, TOUCH_ANY = 2 };
+// TOUCH_STARTED: a process that never waits. Only its start runs it, and marks what reads its variables.
+enum VTouch : uint8_t { TOUCH_NONE = 0, TOUCH_CLOCK = 1, TOUCH_ANY = 2, TOUCH_STARTED = 4 };
 struct VTouches {
     uint64_t count = 0; // both counts, the one for TOUCH_ANY in the upper half
     uint8_t running = TOUCH_NONE; // the process that runs now, which may have written already
-    void add(uint8_t touch) { count += static_cast<uint64_t>(touch >> 1) << 32 | (touch & 1u); }
+    void add(uint8_t touch) { count += static_cast<uint64_t>(touch >> 1 & 1) << 32 | (touch & 1u); }
     // What differs between two counts. A carry out of the lower half only settles too much.
     static bool any(uint64_t moved) { return moved >> 32 != 0; }
     static bool clock(uint64_t moved) { return static_cast<uint32_t>(moved) != 0; }
