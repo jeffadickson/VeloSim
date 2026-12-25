@@ -85,6 +85,7 @@ set(registered_probes
   directregs outlinedregs
   forceskip
   quietclock
+  delayedassigns delayedclock
   countedloops
   sharedcopies
   foldedwires
