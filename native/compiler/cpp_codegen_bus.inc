@@ -173,7 +173,7 @@
                     const uint32_t width = self_concat_w(ops[i]), to = from + width;
                     if (width && to > lo && from < lo + w) {
                         const uint32_t first = std::max(from, lo), last = std::min(to, lo + w);
-                        parts.emplace_back(gen_bits(ops[i], width, false, first - from, last - first), last - first);
+                        parts.emplace_back(gen_bits(ops[i], width, self(ops[i]).s, first - from, last - first), last - first);
                         covered += last - first;
                     }
                     from = to;
