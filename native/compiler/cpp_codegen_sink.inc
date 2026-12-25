@@ -136,7 +136,7 @@ void sink_into_clocked() {
             const auto s = sigs.find(w);
             const auto r = reader.find(w);
             fits = fits && s != sigs.end() && r != reader.end() && r->second >= 0 && role[static_cast<size_t>(r->second)] == 2 && (to == -2 || to == r->second) &&
-                   plain_wire(*s->second) && !folds_.contains(w) && !buses_.contains(w) && drivers.at(w) == 1 && !it.rw.reads.count(w);
+                   plain_wire(*s->second) && !folds_.contains(w) && !buses_.contains(w) && !pick_row_of_.contains(w) && drivers.at(w) == 1 && !it.rw.reads.count(w);
             if (!fits) break;
             to = r->second;
         }

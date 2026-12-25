@@ -31347,7 +31347,7 @@ protected:
             "if", "for", "while", "switch", "return", "static_cast", "push_back", "set_wide", "set_u64", "from_sext", "from_u64", "extract", "extract_u64", "piece_u64",
             "get64", "resize", "any", "Wide", "vsim_slice_shr", "vsim_sext", "vsim_shl", "vsim_shr", "vsim_sar", "vsim_ard", "vsim_bit", "vsim_rep",
             "vsim_map_rd", "rep_u64", "rep_wide", "zero", "ones", "fromw", "put_u64", "put_wide", "WideJoin", "u64", "wide", "value", "vsim_smod", "vsim_umod", "vsim_sdiv", "vsim_udiv", "vsim_par",
-            "vsim_ard_w", "vsim_pick", "pick", "vsim_bits_back", "bit_product", "VSIM_ONE_BRANCH", "bit", "shl", "shr", "low64", "parity", "put", "sv_tri_resolve_u64", "all",
+            "vsim_ard_w", "vsim_pick", "vsim_pick_from", "pick", "vsim_bits_back", "bit_product", "VSIM_ONE_BRANCH", "bit", "shl", "shr", "low64", "parity", "put", "sv_tri_resolve_u64", "all",
             "part", "shift_amount", "sar", "top_bit", "popcnt", "ult", "ule", "ugt", "uge", "slt", "sle", "sgt", "sge", "udiv", "umod", "sdiv", "smod"};
         if (reaches_objects(code) || code.find("_ctx") != std::string::npos || code.find("throw") != std::string::npos || code.find("static ") != std::string::npos) return false;
         const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
@@ -31760,7 +31760,7 @@ protected:
         if (marks.empty()) return {};
         if (condition.empty()) return indent.substr(0, indent.size() - 1) + marks + "\n";
         // Whether a value changed is hard to predict, so a few marks are cheaper than a branch.
-        if (words.size() <= 2) {
+        if (words.size() <= 4) {
             marks = indent + "{ const uint64_t _new = -static_cast<uint64_t>((" + condition + ") != 0);";
             for (const auto& [word, bits] : words) marks += " _run[" + std::to_string(word) + "] |= _new & " + lit(bits) + ";";
             return marks + " }\n";
@@ -32130,10 +32130,14 @@ protected:
                         (commits_groups() ? "  std::array<uint64_t, " + std::to_string((clocked_cells_ + 63) / 64) + "> _ran = " + all_groups() + "; // Groups of clocked processes since the last commit\n" : "");
         if (cov_active_) // The cells that ran since the last comparison of the covered signals
             o += "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size())) + "> _vcov_cells{};\n";
-        for (size_t n = 0; n < parts.size(); ++n)
-            o += "  void _settle_part" + std::to_string(n) + "() {\n" + parts[n] +
-                 (cov_active_ ? "    _vcov_cells[" + std::to_string(n) + "] |= _run[" + std::to_string(n) + "];\n" : std::string()) +
-                 (repeats[n] >= 0 ? "" : "    _run[" + std::to_string(n) + "] = 0;\n") + "  }\n";
+        for (size_t n = 0; n < parts.size(); ++n) {
+            // The marks of its own cells stay in a local variable, because each test waits for the marks before it.
+            const std::string run = "_run[" + std::to_string(n) + "]";
+            for (size_t at = 0; (at = parts[n].find(run, at)) != std::string::npos;) parts[n].replace(at, run.size(), "_own");
+            o += "  void _settle_part" + std::to_string(n) + "() {\n    uint64_t _own = " + run + ";\n" + parts[n] +
+                 (cov_active_ ? "    _vcov_cells[" + std::to_string(n) + "] |= _own;\n" : std::string()) +
+                 "    " + run + " = " + (repeats[n] >= 0 ? "_own" : "0") + ";\n  }\n";
+        }
         const auto cause_mask = [&](size_t c) {
             uint64_t mask = 0;
             for (int u : cells_[c])
@@ -33975,6 +33979,11 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         o += "  static inline uint64_t vsim_pick(uint64_t i, auto... values) {\n    constexpr uint64_t n = sizeof...(values);\n"
              "    if constexpr (n < 8) {\n      uint64_t r = 0, k = 0;\n      ((r = i == k++ ? static_cast<uint64_t>(values) : r), ...);\n      return r;\n    } else {\n"
              "      const uint64_t all[n + 1] = {static_cast<uint64_t>(values)..., 0};\n      return all[i < n ? i : n];\n    }\n  }\n";
+        // The same for variables of the model, which stand side by side unless something else needed them elsewhere.
+        o += "  template <class T, class... Rest> static inline uint64_t vsim_pick_from(uint64_t i, const T& first, const Rest&... rest) {\n"
+             "    if constexpr ((std::is_same_v<T, Rest> && ...)) {\n      size_t k = 0;\n"
+             "      if (((&rest == &first + ++k) && ...)) return i <= sizeof...(rest) ? static_cast<uint64_t>((&first)[i]) : 0ULL;\n    }\n"
+             "    return vsim_pick(i, first, rest...);\n  }\n";
         o += "  static inline uint64_t vsim_slice_shr(uint64_t b, int64_t l) { return l < 0 ? ((-l >= 64) ? 0ULL : (b << static_cast<unsigned>(-l))) : vsim_shr(b, static_cast<uint64_t>(l)); }\n";
         o += "  static inline int64_t vsim_sar(int64_t a, uint64_t s) { return a >> (s >= 63u ? 63u : s); }\n";
         o += "  static inline uint64_t vsim_udiv(uint64_t a, uint64_t b) { return b == 0 ? 0ULL : a / b; }\n";

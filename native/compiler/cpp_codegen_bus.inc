@@ -81,6 +81,68 @@
         return std::nullopt;
     }
 
+    // Variables that a chosen element is read from, side by side in the model in this order, see members_in_order().
+    std::vector<std::vector<int>> pick_rows_;
+    std::unordered_map<int, size_t> pick_row_of_; // Index in pick_rows_, by signal id
+
+    // Bits LO to LO + W - 1 of the chosen element, if that field has a variable of its own in each element. With those
+    // side by side one load reads the chosen one, instead of all of them. The last element may come from elsewhere,
+    // such as the answer to a request that no port takes.
+    std::string pick_in_place(Sig* s, const Element& e, uint32_t lo, uint32_t w) {
+        if (w > 64 || e.count < 4 || !may_drop_wires()) return {};
+        std::vector<int> row;
+        std::string names, form, last; // The text of a read with "@" for the variable
+        uint32_t width = 0;
+        for (uint32_t i = 0; i < e.count; ++i) {
+            // Several ports share the rows of the 2, 4, 8... others, but each has such an answer of its own.
+            if (i + 1 == e.count && std::has_single_bit(i)) {
+                last = read_bits({s, i * e.w + lo, w});
+                break;
+            }
+            last = read_bits({s, i * e.w + lo, w});
+            const Sig* variable = nullptr;
+            size_t found = 0, start = 0;
+            each_name(last, [&](std::string_view name, size_t at) {
+                if (const Sig* const v = variable_named(name)) {
+                    variable = v;
+                    start = at;
+                    ++found;
+                }
+            });
+            if (found != 1 || (start && last[start - 1] == '.') || variable->w > 64 || !plain_wire(*variable) || std::ranges::find(row, variable->id) != row.end()) break;
+            const std::string text = last.substr(0, start) + "@" + last.substr(start + variable->cpp.size());
+            if (row.empty()) {
+                form = text;
+                width = variable->w;
+            }
+            if (text != form || stype(variable->w) != stype(width)) break;
+            row.push_back(variable->id);
+            names += ", " + variable->cpp;
+        }
+        int nesting = 0;
+        if (row.size() < 4 || row.size() + 1 < e.count || !pure_value(form, nesting)) return {};
+        if (const auto known = pick_row_of_.find(row.front()); known != pick_row_of_.end()) {
+            if (pick_rows_[known->second] != row) return {};
+        } else {
+            if (std::ranges::any_of(row, [&](int id) { return pick_row_of_.contains(id); })) return {};
+            for (int id : row) pick_row_of_.emplace(id, pick_rows_.size());
+            pick_rows_.push_back(row);
+        }
+        const std::string value = form.replace(form.find('@'), 1, "vsim_pick_from(" + e.index + names + ")");
+        if (row.size() == e.count) return value;
+        return "((" + e.index + ") == " + std::to_string(e.count - 1) + "ULL ? " + last + " : " + value + ")";
+    }
+
+    // The signal of this name in the generated text.
+    const Sig* variable_named(std::string_view name) {
+        for (; named_ < sigs_.size(); ++named_)
+            if (!sigs_[named_]->cpp.empty()) by_name_.emplace(sigs_[named_]->cpp, sigs_[named_].get());
+        const auto s = by_name_.find(std::string(name));
+        return s == by_name_.end() ? nullptr : s->second;
+    }
+    std::unordered_map<std::string, const Sig*> by_name_;
+    size_t named_ = 0; // How many of sigs_ it holds
+
     // Bits LO to LO + W - 1 of the chosen element.
     std::string choose(Sig* s, const Element& e, uint32_t lo, uint32_t w) {
         // Field by field if the elements are split.
@@ -92,6 +154,11 @@
         uint32_t from = lo;
         for (uint32_t end : ends) {
             const uint32_t width = end - from;
+            if (const std::string part = pick_in_place(s, e, from, width); !part.empty()) {
+                parts.emplace_back(part, width);
+                from = end;
+                continue;
+            }
             std::string part = (width > 64 ? "vsim_rt::pick<" + std::to_string(width) + ">(" : "vsim_pick(") + e.index;
             for (uint32_t i = 0; i < e.count; ++i) part += ", " + read_bits({s, i * e.w + from, width});
             parts.emplace_back(part + ")", width);
