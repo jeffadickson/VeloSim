@@ -940,6 +940,12 @@ private:
             case OT::Begin:
             case OT::NamedBegin:
                 o += I + "{\n";
+                for (Node* v : lst(s, "Variables")) {
+                    const auto own = sig_by_node_.find(v);
+                    if (own == sig_by_node_.end() || !own->second->blk_init) continue;
+                    if (Node* start = start_value(s, v)) gen_stmt4(start, o, in + 1, comb);
+                    else unsupported(v, "four-state start value");
+                }
                 for (Node* c : lst(s, "Stmts")) gen_stmt4(c, o, in + 1, comb);
                 o += I + "}\n";
                 return;
