@@ -95,10 +95,10 @@ class Gen:
         g.structs = []; g.ustructs = []; g.unions = []; g.pkgfuncs = []; g.pkgparams = []; g.modules = []; g.n = 0
         r = g.r
         g.style = {k: r.random() for k in ("wide", "signed", "arrays", "structs", "pieces", "merge", "latch", "neg", "gate", "div", "async", "partial", "inst", "func", "genfor", "params", "loops", "usel", "enum", "mem", "iface", "task", "clk2", "delay", "ranges", "union", "pack", "math", "hoist", "genif", "instarr", "words", "named",
-            "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined", "tied", "knots", "writers", "many")}
+            "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined", "tied", "knots", "writers", "many", "clocks")}
         g.four, g.known_faults = four, known_faults   # a clock from outside and only what four-state models know
         if g.four:
-            g.style.update({k: 0 for k in ("neg", "task", "clk2", "delay", "hoist", "iface", "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined", "knots", "writers", "many")})
+            g.style.update({k: 0 for k in ("neg", "task", "clk2", "delay", "hoist", "iface", "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined", "knots", "writers", "many", "clocks")})
             # Four-state models refuse many designs with arrays, so half of the designs go without them.
             if seed % 2: g.style.update({k: 0 for k in ("arrays", "structs", "union", "mem", "words", "math", "async", "instarr", "named", "ranges")})
         # Logic that can never change is removed only in designs without assertions, so half of the designs with much of it have none.
@@ -641,6 +641,8 @@ class Gen:
             else: items.append(["always_ff @(posedge clk) begin", "  dcnt <= dcnt + 1;", "  dclk <= dcnt[1];", "end"])
         nblocks = max(2, int(r.randint(2, 7) * g.size)); combs = []; kids = list(children); insts = []
         latch_ok = g.style["latch"] > 0.4 and not g.sampled
+        ck = m["clocks"] = g.clocks(m, doms, decl, items, latch_ok)
+        sigs += ck["data"]
         for k in range(nblocks):
             if kids and g.on("inst", 0.5) or (kids and k == nblocks - 1):
                 ch = r.choice(kids)
@@ -690,6 +692,7 @@ class Gen:
             if x: items.append(g.block(*x))
         # Registers.
         left = list(regs); r.shuffle(left)
+        for make in ck["make"]: make(Ctx([x for x in sigs if not x.src & {"p", "n"}]), Ctx([x for x in sigs if x.src <= frozenset("NDn")]))
         if "G" in doms:
             decl.append("logic gen_l = 0;"); decl.append("wire gclk;")
             c = Ctx(sigs); items.append([f"always_latch if (!clk) gen_l {'<=' if not g.four and g.p(0.3) else '='} {g.bit(2, c)};"]); items.append(["assign gclk = clk & gen_l;"])
@@ -701,6 +704,7 @@ class Gen:
             ok = [x for x in sigs if x.src <= frozenset("NDn")] if dom == "D" else [x for x in sigs if {"P": "p", "G": "p", "N": "n"}.get(dom, "-") not in x.src]
             c = Ctx(ok or grp, funcs=[f for f in m["funcs"] if all(x in ok for x in f["reads"])])
             edge = {"P": "posedge clk", "N": "posedge clk" if g.four else "negedge clk", "D": "posedge dclk", "G": "posedge gclk", "Q": g.edge2}[dom]
+            if not g.four and dom in "PNDG": edge = f"{'negedge' if dom == 'N' or dom == 'D' and g.p(0.3) else 'posedge'} {r.choice(ck['P' if dom == 'N' else dom] or ['gclk'])}"
             kw = r.choice(["always_ff", "always_ff", "always"])
             rst = [f"{x.name} <= {g.delay}{start[x.name] if g.rst0 else g.init(x.t)};" for x in grp]
             reset = g.on("async", 0.7) and dom != "D"
@@ -710,6 +714,7 @@ class Gen:
                 ps = [(f"{s.name}.{n}", x) for n, x in t.fields] if isinstance(t, St) else [(f"{s.name}[{t.at(i)}]", t.e) for i in range(t.n)]
                 if not isinstance(t, St) and g.p(0.5):
                     v = g.new("g"); et = ps[0][1]; c2 = c.with_(loops=[(v, t.n)])
+                    if dom in "PNG" and ck["all"] and g.p(0.7): a, n = r.choice(ck["all"]); edge = f"{edge.split()[0]} {a}[{v} % {n}]"   # each element has its own clock
                     items.append([f"for (genvar {v} = 0; {v} < {t.n}; {v}++) begin : {g.new('gb')}", f"  {kw} @({edge})"] + ["    " + l for l in [f"if ({g.bit(2, c2)}) {s.name}[{t.at(v)}] <= {g.delay}{g.value(et, 3, c2)};"]] + ["end"])
                 else:
                     for n, x in ps: items.append([f"{kw} @({edge}) begin"] + ["  " + l for l in g.stmts([Sig(n, x)], "<=", c, 1)] + ["end"])
@@ -770,18 +775,19 @@ class Gen:
         if ch["params"] and g.p(0.6): ps.append(f".P0({g.const(ch['params'][0][1])})")
         if ch["masks"] and g.p(0.6): ps.append(f".M0({ch['masks'][0][1]}'b" + "".join(r.choice("01?") for _ in range(ch["masks"][0][1])) + ")")
         # An inverted clock behind a gated or inverted one may count an edge at time 0. The standard leaves that open.
-        clk = "gclk" if "G" in doms and not ch.get("inverts") and g.p(0.4) else "clk"
+        ck = m["clocks"]; slow = False
+        clk = r.choice(ck["G"]) if "G" in doms and not ch.get("inverts") and g.p(0.4) else "clk" if ch.get("inverts") else r.choice(ck["P"])
         if g.on("derived", 0.5) and not g.delay:
             if "D" in doms and not ch.get("latch") and not ch.get("up") and g.p(0.5):   # it changes with registers on dclk
-                clk = "dclk"; src = src.replace("P", "") + "D"; c = Ctx([s for s in sigs if s.src <= frozenset("NDn")])
-            elif not ch.get("inverts"):
+                clk = r.choice(ck["D"]); slow = True; src = src.replace("P", "") + "D"; c = Ctx([s for s in sigs if s.src <= frozenset("NDn")])
+            elif not ch.get("inverts") and not ch.get("low"):
                 clk = "nclk"; m["inverts"] = True
                 if not m.get("nclk"): m["nclk"] = True; decl.append("logic nclk = 1;"); items.append(["always @(clk) nclk = ~clk;"])
         m["up"] = m.get("up") or ch.get("up")
-        m["inverts"] = m.get("inverts") or ch.get("inverts")
+        m["inverts"] = m.get("inverts") or ch.get("inverts"); m["low"] = m.get("low") or ch.get("low")
         tie = lambda x, v="1'b0": v if g.on("tied", 0.25) else x
         # A clock that never ticks, but not where an inverted copy of it would start with an edge.
-        con = [f".clk({clk if ch.get('inverts') else tie(clk)})", ".rst_n(rs)" if m.get("rs") and clk != "dclk" and g.p(0.5) else f".rst_n({tie('rst_n', r.choice([chr(49) + chr(39) + 'b1', chr(49) + chr(39) + 'b0']))})", f".clk2({tie('clk2')})"]
+        con = [f".clk({clk if ch.get('inverts') else tie(clk)})", ".rst_n(rs)" if m.get("rs") and not slow and g.p(0.5) else f".rst_n({tie('rst_n', r.choice([chr(49) + chr(39) + 'b1', chr(49) + chr(39) + 'b0']))})", f".clk2({tie('clk2')})"]
         if ch["port"]:
             b = g.new("b"); decl.append(f"{ch['port']} {b}();"); con.append(f".p({b})")
             for s in ch["ins"]: items.append([f"assign {b}.{s.name} = {g.actual(s.t, c)};"])
@@ -893,7 +899,7 @@ class Gen:
             items += [[f"assign {z} = {{{g.const(a)}, {n}{', ' + g.const(b) if b else ''}}};"], [f"assign {m} = {z}[{b} +: {w}];"]]
         elif k == "swap": decl.append(f"logic [{w-1}:0] {z};"); items += [[f"assign {z} = {{<<{{{n}}}}};"], [f"assign {m} = {{<<{{{z}}}}};"]]
         elif k == "module":
-            if not any(x[0].startswith("module relay") for x in g.modules): g.modules.insert(0, ["module relay #(parameter int N = 1) (input logic [N-1:0] i, output logic [N-1:0] o);", "  assign o = i;", "endmodule"])
+            g.relay()
             items.append([f"relay #({w}) {g.new('u')}(.i({n}), .o({m}));"])
         elif k == "function": items += [[f"function automatic logic [{w-1}:0] {z}(input logic [{w-1}:0] a);", f"  for (int i = 0; i < {w}; i++) {z}[i] = a[{w-1} - i];", "endfunction"], [f"assign {m} = {{<<{{{z}({n})}}}};"]]
         elif k == "choose": items.append([f"assign {m} = clk2 ? {n} : {n};"])
@@ -1082,6 +1088,61 @@ class Gen:
             else: L += [f"  foreach (m[i]) z = {cast('(z << 1) ^ m[i]')};"]
             L += [f"  z = {cast('z ^ m.num()')};"]
         return f, L + ["  return z;", "endfunction"]
+
+    def clocks(g, m, doms, decl, items, latch_ok):
+        """Names for the clocks of a module. P: always ticks with clk. G: sometimes. D: divided. all: vectors of P and G clocks.
+        They are only logic of clk (and of div for D), so all registers on them read what was there before the edge."""
+        r = g.r; ck = {"P": ["clk"], "G": ["gclk"] if "G" in doms else [], "D": ["dclk"] if "D" in doms else [], "all": [], "data": [], "make": []}
+        if g.four or not g.on("clocks", 0.8): return ck
+        m["low"] = True   # must not get a clock that is 1 at time 0
+        relay = lambda n, a, b: (g.relay(), items.append([f"relay #({n}) {g.new('u')}(.i({a}), .o({b}));"]))
+        def same(n):
+            k = r.choice(["assign", "comb", "relay", "function", "and"]); w = g.new("ck"); decl.append(f"logic {w};")
+            if k == "relay": relay(1, n, w)
+            elif k == "function": f = g.new("cf"); items.extend([[f"function automatic logic {f}(input logic a); return a; endfunction"], [f"assign {w} = {f}({n});"]])
+            else: items.append([{"assign": f"assign {w} = {n};", "comb": f"always_comb {w} = {n};", "and": f"assign {w} = {n} & 1'b1;"}[k]])
+            return w
+        def gate(n, dom="P", kinds=("latch", "falling", "or")):
+            """A clock that ticks with n if a condition holds. The condition changes only while the output can't."""
+            k = r.choice(kinds); w, e = g.new("ck"), g.new("e"); decl.append(f"logic {w}, {e} = 0;"); at = 1 if dom == "D" else 0
+            if k == "or": items.append([f"assign {w} = {n} | {e};"]); ck["make"].append(lambda *c: items.append([f"always_latch if ({n}) {e} = {g.bit(2, c[at])};"]))
+            else:
+                items.append([f"assign {w} = {r.choice([f'{n} & {e}', f'{n} && {e}', f'{e} ? {n} : 1{chr(39)}b0'])};"])
+                head = f"always_latch if (!{n})" if k == "latch" else f"always_ff @(negedge {n})"
+                ck["make"].append(lambda *c: items.append([f"{head} {e} {'=' if k == 'latch' else '<='} {g.bit(2, c[at])};"]))
+            return w
+        for _ in range(r.randint(1, 3)): ck["P"].append(same(r.choice(ck["P"])))
+        if "G" in doms:
+            low = ["gclk"]   # they are 0 while clk is 0
+            for _ in range(r.randint(1, 3)): low.append(gate(r.choice(ck["P"] + low), kinds=("latch", "falling")))
+            if g.p(0.4): ck["G"].append(gate(r.choice(ck["P"]), kinds=("or",)))
+            if g.p(0.5): low.append(same(r.choice(low)))
+            def choice(width):
+                """A selection that changes at the falling edge, when all of its clocks are 0."""
+                e = g.new("e"); decl.append(f"logic [{width-1}:0] {e} = 0;"); ck["make"].append(lambda *c: items.append([f"always_ff @(negedge clk) {e} <= {g.value(Vec(width), 2, c[0])};"])); return e
+            if g.p(0.5): w = g.new("ck"); decl.append(f"logic {w};"); items.append([f"assign {w} = {choice(1)} ? {r.choice(ck['P'])} : {r.choice(low)};"]); low.append(w)
+            n = r.choice([2, 4, 4, 8]); a = g.new("cv"); parts = [r.choice(ck["P"] + low * 2) for _ in range(n)]; k = r.random()
+            if k < 0.35: decl.append(f"logic [{n-1}:0] {a};"); items.append([f"assign {a} = {{{', '.join(parts)}}};"])
+            elif k < 0.7: decl.append(f"logic {a} [{n}];" if g.p(0.5) else f"logic [{n-1}:0] {a};"); items += [[f"assign {a}[{i}] = {x};"] for i, x in enumerate(parts)]
+            else:
+                e, i = g.new("e"), g.new("i"); decl.append(f"logic [{n-1}:0] {a}, {e} = 0;"); ck["make"].append(lambda *c: items.append([f"always_latch if (!clk) {e} = {g.value(Vec(n), 2, c[0])};"]))
+                items.append([f"always_comb for (int {i} = 0; {i} < {n}; {i}++) {a}[{i}] = clk & {e}[{i}];"] if g.p(0.6) else [f"assign {a} = {{{n}{{clk}}}} & {e};"])
+            if g.p(0.4) and any(f"logic [{n-1}:0] {a}" in d for d in decl): b = g.new("cv"); decl.append(f"logic [{n-1}:0] {b};"); relay(n, a, b); a = b
+            ck["all"].append((a, n)); ck["G"] += low[1:] + [f"{a}[{i}]" for i in r.sample(range(n), 2)]
+            if g.p(0.4): w = g.new("ck"); decl.append(f"logic {w};"); items.append([f"assign {w} = {a}[{choice(n.bit_length() - 1)}];"]); ck["G"].append(w)
+        if "D" in doms:
+            d = g.new("div"); decl.append(f"logic [2:0] {d} = 0;"); items.append([f"always_ff @({'posedge'} {r.choice(ck['P'])}) {d} <= {d} + 1;"])
+            ck["D"] += [f"{d}[0]", f"{d}[1]"]
+            if g.p(0.6): ck["D"].append(gate(f"{d}[0]", "D", ("latch", "falling")))
+            if g.p(0.4): ck["D"].append(same(r.choice(ck["D"])))
+            ck["data"].append(Sig(d, Vec(3), "P"))
+        if latch_ok:   # clocks as data. They change at once with the edge, so registers on that edge don't read them.
+            ck["data"] += [Sig(x, Vec(1), "PNpn", "clock") for x in r.sample(ck["P"] + ck["G"], min(3, len(ck["P"] + ck["G"])))]; m["latch"] = True
+            if ck["all"] and "[" not in ck["all"][0][0] and any(f"logic [{ck['all'][0][1]-1}:0] {ck['all'][0][0]}" in x for x in decl): ck["data"].append(Sig(ck["all"][0][0], Vec(ck["all"][0][1]), "PNpn", "clock"))
+        return ck
+
+    def relay(g):
+        if not any(x[0].startswith("module relay") for x in g.modules): g.modules.insert(0, ["module relay #(parameter int N = 1) (input logic [N-1:0] i, output logic [N-1:0] o);", "  assign o = i;", "endmodule"])
 
     def reset_of(g, m, decl, items):
         """The event and the condition of an asynchronous reset."""

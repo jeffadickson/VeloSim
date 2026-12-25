@@ -146,6 +146,18 @@
         return code;
     }
 
+    // The same once for all passes that remove something. Empty without assertions, null if it can't be generated.
+    const std::string* previewed_assertions() {
+        if (!assertions_previewed_) {
+            assertions_previewed_ = true;
+            if (opts_.assertions && (!sva_items_.empty() || !proc_sva_items_.empty())) assertion_preview_ = preview_assertions();
+            else assertion_preview_.emplace();
+        }
+        return assertion_preview_ ? &*assertion_preview_ : nullptr;
+    }
+    bool assertions_previewed_ = false;
+    std::optional<std::string> assertion_preview_;
+
     // The final code must not read anything that was dropped because the preview didn't name it.
     void check_dropped_logic() {
         if (unread_.empty()) return;

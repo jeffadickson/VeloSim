@@ -32716,13 +32716,9 @@ protected:
     void drop_unread() {
         if (!may_drop()) return;
         // Assertions are generated later, from their final names.
-        std::string assertions;
-        if (opts_.assertions && (!sva_items_.empty() || !proc_sva_items_.empty())) {
-            auto code = preview_assertions();
-            if (!code) return;
-            assertions = std::move(*code);
-            assertions_in_processes_ = proc_sva_items_.size();
-        }
+        const auto* assertions = previewed_assertions();
+        if (!assertions) return;
+        if (!assertions->empty()) assertions_in_processes_ = proc_sva_items_.size();
         std::unordered_map<std::string_view, int> ids;
         std::set<int> outside;
         for (const auto& s : sigs_) {
@@ -32761,7 +32757,7 @@ protected:
         };
         for (const auto& [it, text] : coro_launch_items_) need_named(reached_code(text));
         for (const auto& tr : coro_trigs_) need_named(tr.check_code + tr.sample_init_code);
-        need_named(reached_code(assertions));
+        need_named(reached_code(*assertions));
         while (!open.empty()) {
             const Item& it = *items_[open.back()];
             open.pop_back();

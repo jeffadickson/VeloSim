@@ -108,7 +108,7 @@ set(registered_probes
   clocksteps clocknba waitloops
   delayedassigns delayedclock
   elementparts elementparts_4state
-  changewatch clockedges earlywrites tiedoff tiedforce tiedwrites tiedexport tiedvpi tiedroot tiedsaved tiedtrace tied_4state
+  changewatch clockedges earlywrites tiedoff tiedasserts tiedforce tiedwrites tiedexport tiedvpi tiedroot tiedsaved tiedtrace tied_4state
   countedloops widework
   sharedcopies
   foldedwires
