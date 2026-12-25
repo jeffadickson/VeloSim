@@ -4023,13 +4023,174 @@ protected:
             for (Node* child : lst(e, f)) collect_variables_read(child, reads, depth + 1);
     }
 
+    // The names in an event list, and the bits of a vector that its parts with constant bounds cover together.
+    struct Listed {
+        std::set<std::string> names;
+        std::map<const Node*, std::vector<std::pair<int64_t, int64_t>>> bits;
+        bool contains(const std::string& name) const { return names.contains(name); }
+        bool covers(const Node* var, int64_t low, int64_t high) const {
+            const auto parts = bits.find(var);
+            if (parts == bits.end()) return false;
+            for (const auto& [first, last] : parts->second) // In ascending order
+                if (first <= low && last >= low) low = last + 1;
+            return low > high;
+        }
+    };
+
     // Tell whether a block uses a value left by its previous run, as a counter
     // does. Such a block must run once per event. Other blocks give the same
     // result however often they run, so they can share combinational evaluation.
     struct Carried {
         std::unordered_set<Node*> read, written, ignored;
         Node* subroutine = nullptr; // Its own variables start afresh in each call
+        const Listed* listed = nullptr;   // What the event list names. Then a read of anything else is
+        bool unlisted = false;                 // noted here
     };
+
+    struct BitRange {
+        Node* var = nullptr;
+        int64_t low = 0, high = 0;
+    };
+    // The bits that E selects from a plain vector, numbered as declared. Without a variable if they aren't constant.
+    BitRange constant_bits(Node* e) {
+        Node* var = e;
+        const auto kind = e ? e->object_type() : OT::Constant;
+        const bool selects = kind == OT::BitSelect || kind == OT::PartSelect;
+        if (selects || kind == OT::RefObj) var = ref1(e, "Actual_group");
+        if (var && var->object_type() == OT::RefObj) var = ref1(var, "Actual_group");
+        const auto known = sig_by_node_.find(var);
+        if (known == sig_by_node_.end() || known->second->vkind != 0 || known->second->packed_ranges.size() > 1) return {};
+        const Sig& s = *known->second;
+        int64_t left = s.has_range ? s.left_range : s.w - 1, right = s.has_range ? s.right_range : 0;
+        if (std::abs(left - right) + 1 != s.w) return {};
+        if (selects) {
+            const ConstVal l = parse_const(ref1(e, kind == OT::BitSelect ? "VpiIndex" : "Left_range"));
+            const ConstVal r = kind == OT::BitSelect ? l : parse_const(ref1(e, "Right_range"));
+            if (!l.ok || !r.ok || l.fill || r.fill || e->get_field_bool("VpiStructMember")) return {};
+            left = const_s64(l);
+            right = const_s64(r);
+        }
+        return {var, std::min(left, right), std::max(left, right)};
+    }
+    bool lists_bits(Node* e, const Listed& listed) {
+        if (listed.bits.empty()) return false;
+        const BitRange read = constant_bits(e);
+        return read.var && listed.covers(read.var, read.low, read.high);
+    }
+
+    // A text that is equal for expressions that select the same thing.
+    static std::string place_text(Node* e, unsigned depth = 0) {
+        if (!e || depth > 32) return "?";
+        std::string text;
+        const auto add = [&](Node* part) { text += "," + place_text(part, depth + 1); };
+        switch (e->object_type()) {
+            case OT::RefObj: {
+                Node* var = ref1(e, "Actual_group");
+                return var ? "@" + std::to_string(reinterpret_cast<uintptr_t>(var)) : e->name();
+            }
+            case OT::HierPath: {
+                std::string path;
+                for (Node* element : lst(e, "Path_elems"))
+                    path += path.empty() ? place_text(element, depth + 1) : "." + (element->object_type() == OT::RefObj ? element->name() : place_text(element, depth + 1));
+                return path;
+            }
+            case OT::Constant: return e->get_field_string("VpiValue");
+            case OT::BitSelect:
+            case OT::PartSelect:
+            case OT::IndexedPartSelect:
+            case OT::VarSelect:
+                text = place_text(ref1(e, "Actual_group"), depth + 1) + "[" + e->name();
+                for (const char* f : {"VpiIndex", "Left_range", "Right_range", "Base_expr", "VpiBaseExpr", "Width_expr"}) add(ref1(e, f));
+                for (Node* index : lst(e, "VpiIndexes")) add(index);
+                return text + "]";
+            case OT::Operation:
+                text = "(" + std::to_string(e->get_field_int("VpiOpType"));
+                for (Node* operand : lst(e, "Operands")) add(operand);
+                return text + ")";
+            default:
+                return "@" + std::to_string(reinterpret_cast<uintptr_t>(e));
+        }
+    }
+
+    // Tell whether evaluating E reads a variable that neither the event list names nor the block has written before.
+    bool reads_unlisted(Node* e, const Carried& seen, unsigned depth = 0) {
+        if (!e) return false;
+        if (depth > 64) return true;
+        const auto inside = [&](const char* const* first, const char* const* last) {
+            return std::any_of(first, last, [&](const char* f) { return reads_unlisted(ref1(e, f), seen, depth + 1); });
+        };
+        static const char* const indices[] = {"VpiIndex", "Left_range", "Right_range", "Base_expr", "VpiBaseExpr"};
+        const auto known = [&](Node* var) { return var && (sig_by_node_.contains(var) || (arr_by_node_.contains(var) && !arr_by_node_.at(var)->constant_storage)); };
+        if (known(e)) return !seen.written.contains(e) && !seen.listed->contains(place_text(e)) && !lists_bits(e, *seen.listed);
+        switch (e->object_type()) {
+            case OT::Constant:
+            case OT::Parameter: return false;
+            case OT::RefObj: {
+                Node* var = ref1(e, "Actual_group");
+                return known(var) && !seen.written.contains(var) && !seen.listed->contains(place_text(e)) && !lists_bits(e, *seen.listed);
+            }
+            case OT::HierPath: {
+                const auto elements = lst(e, "Path_elems");
+                if (elements.empty()) return false;
+                for (Node* element : elements)
+                    if (element->object_type() != OT::RefObj)
+                        for (const char* f : indices)
+                            if (reads_unlisted(ref1(element, f), seen, depth + 1)) return true;
+                Node* var = selected_variable(e);
+                if (seen.written.contains(var)) return false;
+                if (var && (var->object_type() == OT::Parameter || !(known(var) || ref1(elements.front(), "Actual_group")))) return false;
+                // A listed path covers everything below it.
+                const std::string path = place_text(e);
+                for (size_t end = path.size(); end != std::string::npos; end = end ? path.rfind('.', end - 1) : std::string::npos)
+                    if (seen.listed->contains(path.substr(0, end))) return false;
+                return true;
+            }
+            case OT::BitSelect:
+            case OT::PartSelect:
+            case OT::IndexedPartSelect:
+            case OT::VarSelect:
+                if (inside(std::begin(indices), std::end(indices))) return true;
+                for (Node* index : lst(e, "VpiIndexes"))
+                    if (reads_unlisted(index, seen, depth + 1)) return true;
+                return !seen.listed->contains(place_text(e)) && !lists_bits(e, *seen.listed) && reads_unlisted(ref1(e, "Actual_group"), seen, depth + 1);
+            default:
+                break;
+        }
+        if (Node* callee = called_subroutine(e); callee && calls_read_unlisted(callee, *seen.listed)) return true;
+        static const char* const parts[] = {"Lhs", "Rhs", "Prefix", "VpiCondition", "Expr"};
+        if (inside(std::begin(parts), std::end(parts))) return true;
+        for (const char* f : {"Operands", "Tf_call_args"})
+            for (Node* child : lst(e, f))
+                if (reads_unlisted(child, seen, depth + 1)) return true;
+        return false;
+    }
+
+    // The same for the variables outside a subroutine that it names.
+    bool calls_read_unlisted(Node* callee, const Listed& listed) {
+        std::unordered_set<const Node*> seen{callee};
+        std::vector<std::pair<Node*, Node*>> pending{{ref1(callee, "Stmt"), callee}};
+        while (!pending.empty()) {
+            const auto [n, body] = pending.back();
+            pending.pop_back();
+            if (!n || !seen.insert(n).second) continue;
+            const auto within = [](const Node* var, const Node* scope) {
+                for (; var; var = var->parent)
+                    if (var == scope) return true;
+                return false;
+            };
+            if (Node* var = ref1(n, "Actual_group");
+                var && (sig_by_node_.contains(var) || arr_by_node_.contains(var)) && !within(var, body) && !listed.contains(place_text(var)) && !lists_bits(var, listed))
+                return true;
+            const Node* stored = n->object_type() == OT::Assignment ? ref1(n, "Lhs") : nullptr;
+            if (stored && stored->object_type() != OT::RefObj) stored = nullptr;
+            if (Node* next = called_subroutine(n); next && seen.insert(next).second) pending.emplace_back(ref1(next, "Stmt"), next);
+            for (const auto& slot : n->slots())
+                for (Node* child : slot.links())
+                    if (within(child, body) && child != stored) pending.emplace_back(child, body);
+        }
+        return false;
+    }
+
     bool carries_own_value(Node* s, Carried& seen, unsigned depth = 0) {
         if (!s || depth > 64) return false;
         const auto starts_afresh = [&](Node* var) {
@@ -4043,6 +4204,7 @@ protected:
             collect_variables_read(e, vars);
             for (Node* var : vars)
                 if (!seen.written.contains(var) && !seen.ignored.contains(var)) seen.read.insert(var);
+            if (seen.listed && !seen.unlisted) seen.unlisted = reads_unlisted(e, seen);
         };
         const auto branch = [&](Node* body, const std::unordered_set<Node*>& before,
                                 std::unordered_set<Node*>& after) {
@@ -4054,7 +4216,7 @@ protected:
         const auto write = [&](auto&& self, Node* lhs) -> bool {
             if (!lhs) return false;
             if (Node* var = selected_variable(lhs)) {
-                for (Node* index : {ref1(lhs, "VpiIndex"), ref1(lhs, "VpiBaseExpr")}) read(index);
+                for (Node* index : {ref1(lhs, "VpiIndex"), ref1(lhs, "VpiBaseExpr"), ref1(lhs, "Base_expr")}) read(index);
                 seen.written.insert(var);
                 return seen.read.contains(var) && !starts_afresh(var);
             }
@@ -4085,8 +4247,10 @@ protected:
                 read(ref1(s, "VpiCondition"));
                 const auto before = seen.written;
                 auto after = before;
-                for (Node* item : lst(s, "Case_items"))
+                for (Node* item : lst(s, "Case_items")) {
+                    for (Node* value : lst(item, "VpiExprs")) read(value);
                     if (branch(ref1(item, "Stmt"), before, after)) return true;
+                }
                 seen.written = std::move(after);
                 return false;
             }
@@ -4328,7 +4492,20 @@ protected:
                 Carried seen;
                 collect_variables_read(cond, seen.ignored);
                 if (needs_seq(needs_seq, ref1(st, "Stmt"))) return true;
-                counts_changes = carries_own_value(ref1(st, "Stmt"), seen) || effects_of_calls(ref1(st, "Stmt")).counts;
+                // A block that reads something its list leaves out keeps the value of the last listed change.
+                Listed listed;
+                const auto note = [&](auto&& self_l, Node* e) -> void {
+                    if (const auto op = e->object_type() == OT::Operation ? e->get_field_int("VpiOpType") : 0; op == V::VpiEventOrOp || op == V::VpiConcatOp) {
+                        for (Node* part : lst(e, "Operands")) self_l(self_l, part);
+                        return;
+                    }
+                    listed.names.insert(place_text(e));
+                    if (const BitRange part = constant_bits(e); part.var) listed.bits[part.var].emplace_back(part.low, part.high);
+                };
+                note(note, cond);
+                for (auto& [var, parts] : listed.bits) std::ranges::sort(parts);
+                seen.listed = &listed;
+                counts_changes = carries_own_value(ref1(st, "Stmt"), seen) || seen.unlisted || effects_of_calls(ref1(st, "Stmt")).counts;
                 return counts_changes;
             }())) {
                 it->k = IK::Seq;
@@ -6367,6 +6544,7 @@ protected:
         }
         s.sig = root.sig;
         s.w = root.sig->w;
+        s.sgn = start_i == elems.size() && root.sig->sgn; // A part of it has the sign of its own type
         Node* ts = unwrap_ts(ref1(root.sig->node, "Typespec"));
         for (size_t i = start_i; i < elems.size(); ++i) {
             if (elems[i]->object_type() == OT::BitSelect) {
@@ -17174,6 +17352,7 @@ protected:
 
     bool emit_fixed_arr_init_rhs(Arr* la, const std::string& ac, Node* rhs, Node* scope, std::string& o, const std::string& I) {
         if (!la || la->akind != 0 || !rhs) return false;
+        note_write(la->id);
         Node* saved = cur_scope_;
         if (scope) cur_scope_ = scope;
         if (rhs->object_type() == OT::Operation && rhs->get_field_int("VpiOpType") == V::VpiConditionOp) {
@@ -18096,6 +18275,7 @@ protected:
         }
         // 3. Whole array assignment (`a = new[N]`, `q = {}`, `a = b`, `a = '{...}`)
         if (Arr* la = resolve_arr_expr(lhs)) {
+            note_write(la->id); // for every form below: a default without it looks like the only driver and would run just once
             if (la->row || has_projection(rhs)) {
                 if (!blocking || la->queue_limit) unsupported(lhs, "nonblocking or bounded assignment of an array value");
                 const std::string target = arr_expr_cpp(lhs);

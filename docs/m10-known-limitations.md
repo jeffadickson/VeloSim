@@ -1796,3 +1796,11 @@ adapter through `SYSTEMC_INCLUDE` and `SYSTEMC_LIBDIR` or in `/usr`. Without the
   register, `dmiBypass.bar.bypass_reg`. It has no effect there.
 - The initial blocks of one module instance draw different random numbers, and all instances of the module the same ones
   (18.14.1). Verilator draws all of them from one sequence.
+
+## Event lists that don't name everything the block reads
+
+- `always @(a) b = x;` runs when `a` changes and at no other time (IEEE 1800-2023 9.4.2). A list counts as complete, and the
+  block as ordinary combinational logic, if it names every signal that the block reads before writing it. Parts with constant
+  bounds that cover a vector together count as the whole vector.
+- Verilator runs some of these blocks more often: `@(s.f)` also when another field of `s` changes, and `@(v[0:3] or v[5:7])`
+  also when `v[4]` changes.

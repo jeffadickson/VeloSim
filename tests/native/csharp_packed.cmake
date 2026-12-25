@@ -1933,6 +1933,22 @@ foreach(probe IN LISTS selected_probes)
     if(NOT model MATCHES "_sva16.open" OR model MATCHES "_sva17.open")
       message(FATAL_ERROR "Attempts must be bits of a word if, and only if, one is long enough")
     endif()
+  elseif(probe STREQUAL "partlist")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "all: 0000 1, 03 03 03 02 12, 34 30
+x: 0000 1, 03 03 03 02 12, 34 30
+a: 1010 1, 03 03 03 02 12, 34 30
+x: 1010 1, 03 03 03 02 12, 34 30
+n: 1010 1, 03 03 03 02 12, 34 30
+w: 1010 1, 03 03 03 02 12, 34 30
+v: 1010 7, 03 03 03 02 12, 34 30
+mem[1]: 1010 7, 03 63 03 02 12, 34 30
+i: 1010 7, 06 06 06 03 12, 34 30
+s.g: 1010 7, 06 06 06 03 17, 34 30
+bus[3]: 1010 7, 06 06 06 03 17, 3c 30
+w: 1010 7, 06 06 06 03 17, 3c 30
+bus[0]: 1010 7, 06 06 06 03 17, 3d 36")
+      message(FATAL_ERROR "A block must run only when its event list changes ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "vacuouspass")
     if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "default: 4/0 4/0 4/0 3/0 2/0 0/4 4/0 4/0 4/0 4/0 4/0 4/0 0/4 4/0 4/0 0/4 0/4 cover 0 4 0
 vacuous off: 0/0 0/0 0/0 0/0 0/0 0/4 0/0 0/0 0/0 0/0 0/0 4/0 0/4 0/0 0/0 0/4 0/4 cover 0 4 0
@@ -2244,6 +2260,12 @@ TOTAL 877ff379" OR NOT err STREQUAL "")
     if(NOT model MATCHES "for [(]int _it = 0; _run")
       message(FATAL_ERROR "The loop beside the registers isn't divided")
     endif()
+  elseif(probe STREQUAL "wholedefault")
+    set(expected "438b0cdce0f3193e0ccf7b6f60fce4a9")
+    string(MD5 lines "${out}")
+    if(NOT rc STREQUAL "0" OR NOT lines STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A default of a whole array is wrong ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "recordfields")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "RECORDFIELDS 1d213eba eb72e9b6123ddae088dae643a562ed43 e872e9b6123ddae3fffffffffffffc5d" OR NOT err STREQUAL "")
       message(FATAL_ERROR "A record kept field by field has a wrong value ${rc} ${out} ${err}")
@@ -2429,6 +2451,12 @@ TOTAL 877ff379" OR NOT err STREQUAL "")
     file(READ "${dir}/Vt.h" model)
     if(NOT model MATCHES "[.]differs[(]")
       message(FATAL_ERROR "Readers of an array run again although it was assigned what it held")
+    endif()
+  elseif(probe STREQUAL "hiersigned")
+    string(CONCAT expected "HIER_SIGNED -51 -14 32718 -100 -100 -100 156 10 -131\nHIER_SIGNED -100 -100 -300 -100 -100\n"
+      "HIER_SIGNED 49 14 50 100 100 100 100 00 131\nHIER_SIGNED 100 100 300 100 100")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A signed variable lost its sign in a hierarchical name ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "manymemories")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "MANY_MEMORIES 40ba0c05 c9cd1e4f f376aa5a0c8955a5f376aa5a8" OR NOT err STREQUAL "")
