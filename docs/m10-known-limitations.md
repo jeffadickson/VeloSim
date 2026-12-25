@@ -1816,6 +1816,16 @@ adapter through `SYSTEMC_INCLUDE` and `SYSTEMC_LIBDIR` or in `/usr`. Without the
 - Verilator runs some of these blocks more often: `@(s.f)` also when another field of `s` changes, and `@(v[0:3] or v[5:7])`
   also when `v[4]` changes.
 
+## The order in which functions are called
+
+- An assignment computes its right side before it determines the target (IEEE 1800-2023 4.9.3): `m[i] = f()` stores at the
+  new `i` if `f` changes `i`. Nonblocking assignments do the same.
+- The standard leaves the order inside an expression open (11.3.5). VeloSim calls functions from left to right, also in
+  concatenations, packed structure patterns (in the order of the members) and `$display` arguments (probe `callorder`).
+  Only a concatenation made of nothing but `$random` calls draws its numbers from right to left (probe `stream`).
+- Verilator differs in cases where any order is legal. It calls the functions of a queue pattern `{f(1), f(2)}` from right to
+  left, calls those of `a <-> b` twice, and in `i + f()` it reads `i` after the call.
+
 ## Clocking blocks
 
 - The clocking event marks its block. In the Observed region, after the nonblocking updates, the block takes its samples and
