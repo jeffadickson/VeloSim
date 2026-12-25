@@ -30779,14 +30779,22 @@ protected:
 
     // The same for an edge-triggered process. An imported function changes only its arguments, unless it can call an
     // exported one or write through VPI.
-    bool edge_reaches_objects(const std::string& code) const { return reaches_objects(code, has_dpi_export_ || vpi()); }
+    bool edge_reaches_objects(const std::string& code) const { return reaches_objects(without_counts(code), has_dpi_export_ || vpi()); }
+
+    // Counting assertions changes nothing that the design reads.
+    static std::string without_counts(std::string code) {
+        for (const std::string_view counter : {"_sva_pass_count", "_sva_fail_count", "_sva_cover_count"})
+            for (size_t p = 0; (p = code.find(counter, p)) != std::string::npos;) code.erase(p, counter.size());
+        return code;
+    }
 
     // Whether a process can write to more than the variables that its code names. CODE includes the coroutines that it
-    // starts. Ending a process and counting assertions change nothing that the design reads.
+    // starts. Ending a process changes nothing that the design reads.
     bool process_reaches_objects(std::string code) const {
         const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
-        for (const std::string_view harmless : {"_sva_pass_count", "_sva_fail_count", "_sva_cover_count", "_proc->process_owner()->kill_fork_children"})
-            for (size_t p = 0; (p = code.find(harmless, p)) != std::string::npos;) code.erase(p, harmless.size());
+        code = without_counts(std::move(code));
+        const std::string_view harmless = "_proc->process_owner()->kill_fork_children";
+        for (size_t p = 0; (p = code.find(harmless, p)) != std::string::npos;) code.erase(p, harmless.size());
         // Removes calls that start with CALL, up to the end of their arguments (a file name and a line), and AFTER behind them.
         const auto remove = [&](const std::string& call, std::string_view after) {
             for (size_t p = 0; (p = code.find(call, p)) != std::string::npos;) {
@@ -31332,7 +31340,8 @@ protected:
             "if", "for", "while", "switch", "return", "static_cast", "push_back", "set_wide", "set_u64", "from_sext", "from_u64", "extract", "extract_u64", "piece_u64",
             "get64", "resize", "any", "Wide", "vsim_slice_shr", "vsim_sext", "vsim_shl", "vsim_shr", "vsim_sar", "vsim_ard", "vsim_bit", "vsim_rep",
             "vsim_map_rd", "rep_u64", "rep_wide", "zero", "ones", "fromw", "put_u64", "put_wide", "WideJoin", "u64", "wide", "value", "vsim_smod", "vsim_umod", "vsim_sdiv", "vsim_udiv", "vsim_par",
-            "vsim_ard_w", "vsim_pick", "pick", "vsim_bits_back", "bit_product", "VSIM_ONE_BRANCH", "bit", "shl", "shr", "low64", "parity", "put", "sv_tri_resolve_u64", "all"};
+            "vsim_ard_w", "vsim_pick", "pick", "vsim_bits_back", "bit_product", "VSIM_ONE_BRANCH", "bit", "shl", "shr", "low64", "parity", "put", "sv_tri_resolve_u64", "all",
+            "part", "shift_amount", "sar", "top_bit", "popcnt", "ult", "ule", "ugt", "uge", "slt", "sle", "sgt", "sge", "udiv", "umod", "sdiv", "smod"};
         if (reaches_objects(code) || code.find("_ctx") != std::string::npos || code.find("throw") != std::string::npos || code.find("static ") != std::string::npos) return false;
         const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
         for (size_t p = code.find('('); p != std::string::npos; p = code.find('(', p + 1)) {
@@ -34730,7 +34739,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             if (items_[i]->k == IK::Seq) {
                 seq_id[static_cast<int>(i)] = sid;
                 const int id = sid++;
-                if (!direct_seqs_.count(static_cast<int>(i))) o += "  void seq" + std::to_string(id) + "() {\n" + items_[i]->code + "  }\n";
+                if (!direct_seqs_.count(static_cast<int>(i))) o += "  void seq" + std::to_string(id) + "() {\n" + (reports_.count(static_cast<int>(i)) ? marks_reports(static_cast<int>(i)) : items_[i]->code) + "  }\n";
             }
         o += "  void init_static() {\n";
         if (cov_active_) o += "    _vcov_on = _vcov_static;\n    _vcov_static = 0;\n";
@@ -35536,7 +35545,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     std::map<int, std::vector<Branches>> bodies; // Those with the same condition test it once
                     for (const auto& ready : run) {
                         const auto cell = clocked_cell_.find(ready.item);
-                        if (cell == clocked_cell_.end()) continue;
+                        if (cell == clocked_cell_.end() || reports_.count(ready.item)) continue;
                         clocked[cell->second].first = ready.trigger;
                         const std::string& code = items_[static_cast<size_t>(ready.item)]->code;
                         const auto parts = only_branches(code).value_or(Branches{"", "    {\n" + code + "    }\n", ""});
@@ -35705,6 +35714,10 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     if (cov_active_) call += "_vcov_next |= " + lit(cov_triggers_[run[r].item]) + "; ";
                     const auto group = joined.find(run[r].item);
                     call += group != joined.end() ? group->second : run_process("seq" + std::to_string(run[r].seq) + "();");
+                    if (reports_.count(run[r].item)) {
+                        call = report_call(run[r].item, call);
+                        joined_seqs += due_again(run[r].item);
+                    }
                     if (watched.contains(run[r].trigger)) {
                         // Neighbors in one word share a function, which is only called when one of them has changed.
                         const int first = watched.at(run[r].trigger), word = first / 64;
