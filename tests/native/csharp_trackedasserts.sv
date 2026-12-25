@@ -1,5 +1,6 @@
 // Properties whose attempts are each at one place at a time are followed as bits of a word. The counts are those from
-// when every attempt had a list of threads. Only in p20 that missed a disable condition during the antecedent.
+// when every attempt had a list of threads, plus a success for each attempt whose left side did not match. Only in p20 the
+// list missed a disable condition during the antecedent.
 module t;
   logic clk = 0, a = 0, b = 0, c = 0, off = 0;
   int unsigned r = 32'h1234_5678;
