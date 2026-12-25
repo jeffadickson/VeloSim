@@ -280,6 +280,7 @@ struct ConstVal {
 struct LV {
     Sig* sig = nullptr;
     Arr* arr = nullptr;
+    std::string arr_place; // Where an array of another object is
     std::string idx;
     Node* idx_node = nullptr;
     Node* element = nullptr; // Selector of a fixed array's element while `idx` is its plain value
@@ -291,6 +292,10 @@ struct LV {
     std::string mixed_lval;
     Sig* mixed_root = nullptr;
     uint32_t mixed_field_w = 0;
+    std::string owner; // The object that holds `mixed_lval`
+    bool moves = false; // `mixed_lval` is in a sequence that can move or drop it before a later store
+    Node* target = nullptr;
+    Node* record = nullptr; // `mixed_lval` is a structure stored field by field that is assigned as bits
 };
 
 enum class IK { Cont, Bind, Comb, Seq, Initial, Final, Periodic };
@@ -460,6 +465,12 @@ public:
     void keep_wires(const std::unordered_set<std::string>& names) { fold_keep_ = &names; }
     // True when every error came from the compile-time calendar, so the
     // coroutine scheduler may still be able to run the design.
+    ~Gen() { restore_design(); }
+    // Before another attempt reads the same design.
+    void release_design() { restore_design(); }
+    // Classes that this attempt draws with the constraint solver.
+    const std::unordered_set<const UhdmNode*>* chosen_ = nullptr;
+    bool more_general(std::unordered_set<const UhdmNode*>& chosen, bool finished) { return choose_general(chosen, finished); }
     bool calendar_limited(const EmitResult& result) const {
         return calendar_limits_ != 0 && calendar_limits_ == result.errors.size();
     }
@@ -4340,13 +4351,22 @@ protected:
         items_.push_back(std::move(it));
     }
 
+    // A function that calls itself. Inside it, its name is also the variable that holds the result.
+    Fn* enclosing_function(const Node* call) const {
+        for (const Node* p = call->parent; p; p = p->parent)
+            if (p->object_type() == OT::Function && p->name() == call->name())
+                if (const auto found = fn_by_node_.find(p); found != fn_by_node_.end()) return found->second;
+        return nullptr;
+    }
+
     // The function or task of a call. Tasks and void functions may be known by name only.
     Node* called_subroutine(Node* call) {
         if (call->object_type() != OT::FuncCall && call->object_type() != OT::TaskCall) return nullptr;
         for (const char* field : {"Function", "Task"})
             if (Node* callee = ref1(call, field)) return callee;
         const Ref found = lookup_name(call->name(), call);
-        return found.fn ? found.fn->node : nullptr;
+        const Fn* fn = found.fn ? found.fn : enclosing_function(call);
+        return fn ? fn->node : nullptr;
     }
 
     // What calling a subroutine again does, besides computing the same value again.
@@ -4725,6 +4745,15 @@ protected:
         if (a && a == ov_arr_ && !ov_expr_.empty()) return ov_expr_;
         if (cur_cls_ && !a->function_local && !a->block_array && a->cpp.rfind("f_", 0) != 0 && a->cpp.find("::") == std::string::npos) return "_g_top->" + a->cpp;
         return a->cpp;
+    }
+
+    static constexpr const char* kSelf = "this->weak_from_this().lock()";
+
+    // The object that holds an array property, as acc_arr names it.
+    std::string array_owner(const Arr* a) const {
+        const std::string place = acc_arr(a), member = "->" + a->cpp;
+        if (place.ends_with(member)) return place.substr(0, place.size() - member.size());
+        return cur_cls_ && place == a->cpp ? kSelf : "";
     }
 
     Ref resolve_ref(Node* r) { return resolve_actual(r->get_field_ref("Actual_group"), r->name(), r); }
@@ -5450,7 +5479,7 @@ protected:
         if (va.is_slice) {
             const uint32_t FW = va.all_sigs[0]->w;
             if (FW > 64) {
-                out += pad + dst + " = (" + dst + ").put_bits(" + std::to_string(va.lo) + ", " + std::to_string(va.w) + ", " + (va.w > 64 ? "(" + v + ").low64()" : v) + ");" + (pad.empty() ? " " : "\n");
+                out += pad + dst + " = " + with_bits("(" + dst + ")", va.lo, va.w, v) + ";" + (pad.empty() ? " " : "\n");
             } else {
                 const uint64_t m = maskv(va.w) << va.lo;
                 out += pad + dst + " = static_cast<" + stype(FW) + ">((static_cast<uint64_t>(" + dst + ") & ~" + lit(m) + ") | ((static_cast<uint64_t>(" + v + ") << " + std::to_string(va.lo) + ") & " + lit(m) + "));" + (pad.empty() ? " " : "\n");
@@ -6317,7 +6346,7 @@ protected:
         bool is_shortreal = false;
         int seq_akind = 0;
         MixedRecMember seq_mf;
-        bool whole_array = false; // A fixed array member without all of its indices. ok stays false.
+        bool whole_array = false; // A fixed array member, or a row of one. ok stays false.
         Node* nested_rec = nullptr;
         uint32_t w = 1;
         bool sgn = false;
@@ -6377,6 +6406,10 @@ protected:
             start_i = 1;
             ma.root_sig = nullptr;
             ma.stable = model_array(b.arr);
+            if (b.arr->akind == 0 && b.arr->cpp.starts_with("f_")) {
+                ma.owner = array_owner(b.arr);
+                ma.stable = !ma.owner.empty();
+            }
             if (b.arr->akind == 3) {
                 ma.expr = use == ElementUse::read ? "vsim_rt::record_entry(" + acc_arr(b.arr) + ", " + ix + ")"
                                                   : acc_arr(b.arr) + "[" + subscript(ix) + "]";
@@ -6390,7 +6423,9 @@ protected:
             if (root.sig && root.sig->mixed_record) {
                 ma.root_sig = root.sig;
                 ma.expr = (cur_cls_ && !root.sig->local) ? ("_g_top->" + root.sig->cpp) : root.sig->cpp;
-                ma.stable = !root.sig->local;
+                const bool property = root.sig->local && cur_cls_ && root.sig->node && cur_cls_->find_field(root.sig->node->name()) == root.sig;
+                ma.stable = property || !root.sig->local;
+                if (property) ma.owner = kSelf;
                 cur_ts = root.sig->mixed_record;
             } else if (cur_fn_ && cur_fn_->ret && cur_fn_->ret->mixed_record &&
                        elems[0]->object_type() == OT::RefObj &&
@@ -6506,17 +6541,19 @@ protected:
                     ma.stable = false;
                     cur_ts = found->elem_ts;
                 } else if (!found->arr_dims.empty()) {
-                    if (elem_idxs.size() != found->arr_dims.size()) {
-                        if (!elem_idxs.empty() || i + 1 != elems.size()) return {};
-                        ma.whole_array = true;
-                        ma.seq_mf = *found;
-                        return ma;
-                    }
-                    for (size_t di = 0; di < found->arr_dims.size(); ++di) {
+                    const bool whole = elem_idxs.size() < found->arr_dims.size();
+                    if (elem_idxs.size() > found->arr_dims.size() || (whole && i + 1 != elems.size())) return {};
+                    for (size_t di = 0; di < elem_idxs.size(); ++di) {
                         const auto [dl, dr] = found->arr_dims[di];
                         const std::string ix = as_i64(elem_idxs[di]);
                         ma.expr = record_element_ref(ma.expr, dl <= dr ? "(" + ix + ") - (" + std::to_string(dl) + "LL)"
                                                                        : "(" + std::to_string(dl) + "LL) - (" + ix + ")", false);
+                    }
+                    if (whole) {
+                        ma.whole_array = true;
+                        ma.seq_mf = *found;
+                        ma.seq_mf.arr_dims.erase(ma.seq_mf.arr_dims.begin(), ma.seq_mf.arr_dims.begin() + static_cast<std::ptrdiff_t>(elem_idxs.size()));
+                        return ma;
                     }
                     cur_ts = found->elem_ts;
                 } else {
@@ -6619,9 +6656,9 @@ protected:
         return ma;
     }
 
-    // A whole fixed array inside a record, such as s.names.
+    // A whole fixed array inside a record, such as s.names, or a row of one.
     std::optional<MixedRecAccess> record_array_member(Node* n) {
-        if (!n || n->object_type() != OT::HierPath) return {};
+        if (!n || (n->object_type() != OT::HierPath && n->object_type() != OT::BitSelect)) return {};
         if (auto member = resolve_mixed_rec_access(n); member.whole_array) return member;
         return {};
     }
@@ -6931,6 +6968,11 @@ protected:
                 emit_mixed_record_stream_unpack(lhs_cpp, ts, "_bs", "_pos", o, I + "  ");
             }
             o += I + "}\n";
+            cur_scope_ = saved_sc;
+            return;
+        }
+        if (std::string value = record_from_word(rhs, ts); !value.empty()) {
+            o += I + lhs_cpp + " = " + value + ";\n";
             cur_scope_ = saved_sc;
             return;
         }
@@ -8514,6 +8556,46 @@ protected:
         return slot;
     }
 
+    // The value of a wide word after `width` of its bits, from `low` on, are replaced.
+    static std::string with_bits(const std::string& word, uint32_t low, uint32_t width, const std::string& value) {
+        return word + (width > 64 ? ".put_wide(" + std::to_string(low) + ", " + value + ")"
+                                  : ".put_bits(" + std::to_string(low) + ", " + std::to_string(width) + ", " + value + ")");
+    }
+
+    // A fixed array of plain bits as one word. The leftmost element has the highest bits.
+    std::string fixed_array_bits(const Arr* a, const std::string& access) {
+        const uint32_t tot = static_cast<uint32_t>(static_cast<uint64_t>(a->depth) * a->ew);
+        const std::pair<int64_t, int64_t> single{a->left, a->right};
+        const auto bounds = !a->fixed_bounds.empty()
+            ? std::span<const std::pair<int64_t, int64_t>>(a->fixed_bounds)
+            : std::span<const std::pair<int64_t, int64_t>>(&single, 1);
+        std::string packed;
+        if (tot <= 64) {
+            const uint64_t emask = maskv(a->ew);
+            packed = "(";
+            for (int64_t k = 0; k < a->depth; ++k) {
+                const int64_t slot = map_fixed_ordinal_to_slot(bounds, k);
+                const uint32_t shift = static_cast<uint32_t>((a->depth - 1 - k) * a->ew);
+                std::string part = "(static_cast<uint64_t>(" + access + "[" + std::to_string(slot) + "]) & " + lit(emask) + ")";
+                if (shift) part = "(" + part + " << " + std::to_string(shift) + "u)";
+                if (k) packed += " | ";
+                packed += part;
+            }
+            return packed + ")";
+        }
+        any_wide_ = true;
+        packed = "[&]() { " + ty(tot) + " _p{}; ";
+        for (int64_t k = 0; k < a->depth; ++k) {
+            const int64_t slot = map_fixed_ordinal_to_slot(bounds, k);
+            const uint32_t shift = static_cast<uint32_t>((a->depth - 1 - k) * a->ew);
+            const std::string elem = access + "[" + std::to_string(slot) + "]";
+            std::string piece = fit(a->ew > 64 ? elem : ("static_cast<uint64_t>(" + elem + ")"), a->ew, false, tot);
+            if (shift) piece = "(" + piece + ").shl(" + std::to_string(shift) + "ULL)";
+            packed += "_p = _p | " + piece + "; ";
+        }
+        return packed + "return _p; }()";
+    }
+
     bool flatten_fixed_pattern(Node* pat, std::span<const std::pair<int64_t, int64_t>> bounds,
                                size_t dim_idx, std::vector<Node*>& out) {
         if (!pat) return false;
@@ -9290,6 +9372,48 @@ protected:
                ", " + base + ", {" + dims + "}).ref()";
     }
 
+    // A fixed array member of a structure keeps every dimension in declaration order, each as an
+    // array of its own. An array variable has one flat array in the order of its indices.
+    std::optional<std::string> record_array_argument(Node* arg, Arr* dst, std::span<const std::pair<int64_t, int64_t>> formal, int dir) {
+        std::string place;
+        std::vector<std::pair<int64_t, int64_t>> actual;
+        bool same = false;
+        if (const auto member = record_array_member(arg)) {
+            MixedRecMember plain = member->seq_mf;
+            Arr element = *dst;
+            const bool records = plain.nested_rec && dst->elem_mixed_rec && same_mixed_record(plain.nested_rec, dst->elem_mixed_rec);
+            if (records) { plain.nested_rec = nullptr; element.elem_mixed_rec = nullptr; element.ew = plain.w; }
+            same = same_element(plain, &element);
+            place = member->expr;
+            actual = plain.arr_dims;
+            if (member->root_sig && !member->root_sig->local && cur_rw_) {
+                cur_rw_->reads.insert(member->root_sig->id);
+                if (dir != 1) cur_rw_->writes.insert(member->root_sig->id);
+            }
+        } else if (Arr* a = arg && arg->object_type() == OT::RefObj ? resolve_ref(arg).arr : nullptr; a && a->row && !dst->row) {
+            place = acc_arr(a);
+            for (; a && !a->akind; a = a->row) {
+                actual.emplace_back(a->left, a->right);
+                if (!a->row) same = arr_elem_cpp_type(a) == arr_elem_cpp_type(dst) && a->ew == dst->ew;
+            }
+        } else {
+            return {};
+        }
+        same = same && actual.size() == formal.size();
+        std::string axes;
+        for (size_t d = 0; same && d < formal.size(); ++d) {
+            same = std::llabs(actual[d].first - actual[d].second) == std::llabs(formal[d].first - formal[d].second);
+            axes += (d ? ", {" : "{") + std::to_string(std::llabs(formal[d].first - formal[d].second) + 1) +
+                    (formal[d].first > formal[d].second ? ", true}" : ", false}");
+        }
+        if (!same) {
+            unsupported(arg, "incompatible fixed array argument");
+            return local_storage(dst) + "{}";
+        }
+        return "vsim_rt::record_array_arg<" + local_storage(dst) + ", " + std::to_string(formal.size()) + ", " +
+               (dir != 1 ? "true" : "false") + ">(" + place + ", {" + axes + "}).ref()";
+    }
+
     std::string gen_arr_arg(Node* /*call*/, Sig* param, int dir, Node* supplied) {
         Arr* dst = param ? param->parr : nullptr;
         if (!dst) return {};
@@ -9304,6 +9428,7 @@ protected:
                            return std::llabs(x.first - x.second) == std::llabs(y.first - y.second);
                        });
             };
+            if (auto text = record_array_argument(arg, dst, formal, dir)) return *text;
             if (const auto sub = resolve_fixed_subarray(arg)) {
                 const Arr* a = sub->arr;
                 if (!extents_match(sub->rem_bounds) || a->ew != dst->ew || a->elem_is_str != dst->elem_is_str ||
@@ -9333,8 +9458,14 @@ protected:
                     cur_rw_->reads.insert(ra->id);
                     cur_rw_->writes.insert(ra->id);
                 }
+                if (!ra->akind && !dst->akind && local_storage(ra) != local_storage(dst)) {
+                    unsupported(supplied, "incompatible fixed array argument");
+                    return local_storage(dst) + "{}";
+                }
             }
-            return arr_expr_cpp(supplied);
+            std::string text = arr_expr_cpp(supplied);
+            if (text.empty()) unsupported(supplied, "unsupported array argument");
+            return text;
         }
         Node* arg = supplied ? supplied : ref1(param->node, "Expr");
         if (!arg) return local_storage(dst) + "{}";
@@ -9349,6 +9480,10 @@ protected:
         };
         if (Arr* ra = resolve_arr_expr(arg)) {
             if (cur_rw_) cur_rw_->reads.insert(ra->id);
+            if (!ra->akind && !dst->akind && ra->depth != dst->depth) {
+                unsupported(arg, "incompatible fixed array argument");
+                return local_storage(dst) + "{}";
+            }
             if (dst->akind != 0 || !dst->fixed_axes.empty() || !dst->axes.empty() ||
                 (ra->akind == 0 && ra->fixed_axes.empty() && ra->depth == dst->depth &&
                  (ra->left <= ra->right) == (dst->left <= dst->right) && ra->ew == dst->ew &&
@@ -9864,7 +9999,7 @@ protected:
         // container fallback that would ignore its With field.
         if (mname == "randomize" && ref1(n, "With")) {
             auto* type = infer_cls(pfx);
-            if (!type || type->find_method(mname) || args.size()>1) {
+            if (!type || type->find_method(mname) || (args.size()>1 && !general_class(type))) {
                 unsupported(n, "inline randomization requires a built-in object randomize call");
                 return "0ULL";
             }
@@ -10392,6 +10527,8 @@ protected:
                     }
                 }
                 Ref r = resolve_ref(n);
+                if (r.sig && r.sig->mixed_record)
+                    if (const uint32_t bits = record_bits(r.sig->mixed_record)) return {bits, false};
                 if (r.sig) return {r.sig->w, r.sig->sgn};
                 if (r.param) {
                     ConstVal cv = parse_const(r.param);
@@ -10403,9 +10540,11 @@ protected:
             }
             case OT::HierPath: {
                 if (string_member(n)) return {64,false};
+                if (const auto place = solved_place(n)) return *place;
                 if (VifAccess va = resolve_vif_member(n); va.ok) return {va.w, va.sgn};
                 if (MixedRecAccess ma = resolve_mixed_record_hier(n); ma.ok) {
                     if (ma.is_packed_slice) return {ma.slice_w, ma.sgn};
+                    if (const uint32_t bits = ma.nested_rec ? record_bits(ma.nested_rec) : 0) return {bits, false};
                     return {ma.w, ma.sgn};
                 }
                 Resolved rp = resolve_path(n);
@@ -10414,7 +10553,9 @@ protected:
             }
             case OT::BitSelect: {
                 if (text_of_character(n)) return {8, false};
+                if (const auto place = solved_place(n)) return *place;
                 if (MixedRecAccess ma = resolve_mixed_rec_access(n); ma.ok) {
+                    if (const uint32_t bits = ma.nested_rec && !ma.is_packed_slice ? record_bits(ma.nested_rec) : 0) return {bits, false};
                     return {ma.is_packed_slice ? ma.slice_w : ma.w, ma.sgn};
                 }
                 Ref b = base_of(n);
@@ -12945,6 +13086,7 @@ protected:
         if (f && cur_cls_ && f->parent && f->parent->object_type() == OT::ClassDefn && !call->name().contains("::"))
             if (Fn* method = cur_cls_->find_method(call->name())) return method;
         Ref r = resolve_actual(f, call->name(), call);
+        if (!r.fn) r.fn = enclosing_function(call);
         if (!r.fn) {
             std::string nm = call->name();
             if (auto pos = nm.rfind("::"); pos != std::string::npos) {
@@ -13267,6 +13409,7 @@ protected:
                         sva_ctx_->hist.push_back({1, "static_cast<uint64_t>(" + rd(r.sig) + ")"});
                         return "_svh" + std::to_string(sva_ctx_->idx) + "_" + std::to_string(k) + "[0]";
                     }
+                    if (r.sig->mixed_record && record_bits(r.sig->mixed_record)) return record_word(r.sig->mixed_record, rd_raw(r.sig));
                     return rd(r.sig);
                 }
                 if (r.param) {
@@ -13303,6 +13446,7 @@ protected:
                         return zeroc(sw.w);
                     }
                     if (ma.nested_rec) {
+                        if (record_bits(ma.nested_rec)) return record_word(ma.nested_rec, ma.expr);
                         unsupported(n, "mixed record used as packed scalar value");
                         return zeroc(sw.w);
                     }
@@ -13345,8 +13489,16 @@ protected:
                     if (ma.cls) return "(static_cast<bool>(" + ma.expr + ") ? 1ULL : 0ULL)";
                     if (ma.is_str) return compat() ? ("vsim_rt::sv_str_to_u64(" + ma.expr + ")") : "0ULL";
                     if (ma.is_packed_slice) return slice_read(ma.expr, ma.w, std::to_string(ma.slice_lo), ma.slice_w);
+                    if (ma.nested_rec) {
+                        if (record_bits(ma.nested_rec)) return record_word(ma.nested_rec, ma.expr);
+                        unsupported(n, "mixed record used as packed scalar value");
+                        return zeroc(sw.w);
+                    }
                     if (ma.w > 64) return ma.expr;
                     return "static_cast<uint64_t>(" + ma.expr + ")";
+                } else if (ma.whole_array) {
+                    unsupported(n, "array used as a packed value");
+                    return zeroc(sw.w);
                 }
                 Ref b = base_of(n);
                 Node* idx = ref1(n, "VpiIndex");
@@ -14721,6 +14873,15 @@ protected:
                     }
                     Node* const record = mixed_record_type(op(0)) ? mixed_record_type(op(0)) : mixed_record_type(op(1));
                     if (record) {
+                        // One of the two may be stored as plain bits.
+                        if (lt || rt) {
+                            const std::string other = record_from_word(op(lt ? 1 : 0), lt ? lt : rt);
+                            if (!other.empty()) {
+                                for (Sig* side : {ls, rs}) if (side && !side->local && cur_rw_) cur_rw_->reads.insert(side->id);
+                                const bool neq = t == V::VpiNeqOp || t == V::VpiCaseNeqOp;
+                                return "static_cast<uint64_t>((" + (lt ? le : other) + ") " + (neq ? "!=" : "==") + " (" + (lt ? other : re) + "))";
+                            }
+                        }
                         const auto matches = [&](Node* e) {
                             Node* const type = mixed_record_type(e);
                             return type ? same_mixed_record(type, record)
@@ -14919,24 +15080,7 @@ protected:
     }
 
     // ---------------- lvalues ----------------
-    // An array member of another object needs that object in front of its name, which the
-    // destination of a part-select has no room for.
-    bool foreign_array(Node* n, const Arr* a) {
-        while (n && (n->object_type() == OT::BitSelect || n->object_type() == OT::PartSelect || n->object_type() == OT::IndexedPartSelect))
-            n = ref1(n, "Actual_group");
-        if (!a || !n || n->object_type() != OT::HierPath) return false;
-        const auto access = resolve_cls_hier(n);
-        return access.ok && access.field_arr == a && !a->static_prop && access.expr != a->cpp;
-    }
-
     LV parse_lv(Node* n) {
-        LV lv = parse_lv_once(n);
-        if ((n->object_type() == OT::PartSelect || n->object_type() == OT::IndexedPartSelect) && foreign_array(n, lv.arr))
-            unsupported(n, "part-select of an array element in another object");
-        return lv;
-    }
-
-    LV parse_lv_once(Node* n) {
         LV lv;
         if (!n) {
             err("missing assignment target");
@@ -14962,6 +15106,13 @@ protected:
                         unsupported(n, "rebinding virtual interface input");
                         return lv;
                     }
+                    if (const uint32_t bits = r.sig->mixed_record ? record_bits(r.sig->mixed_record) : 0) {
+                        lv.record = r.sig->mixed_record;
+                        lv.mixed_lval = (cur_cls_ && !r.sig->local ? "_g_top->" : "") + r.sig->cpp;
+                        lv.mixed_root = r.sig;
+                        lv.mixed_field_w = lv.w = bits;
+                        return lv;
+                    }
                     lv.sig = r.sig;
                     lv.w = r.sig->w;
                     return lv;
@@ -14970,11 +15121,15 @@ protected:
                 return lv;
             }
             case OT::HierPath: {
-                if (MixedRecAccess ma = resolve_mixed_rec_access(n, ElementUse::assign); ma.ok && !ma.seq_akind && !ma.is_str && !ma.nested_rec) {
+                if (MixedRecAccess ma = resolve_mixed_rec_access(n, ElementUse::assign); ma.ok && !ma.seq_akind && !ma.is_str && (!ma.nested_rec || record_bits(ma.nested_rec))) {
+                    lv.record = ma.is_packed_slice ? nullptr : ma.nested_rec;
                     lv.mixed_lval = ma.expr;
                     lv.mixed_root = ma.root_sig;
-                    lv.mixed_field_w = ma.w;
-                    lv.w = ma.is_packed_slice ? ma.slice_w : ma.w;
+                    lv.owner = ma.owner;
+                    lv.moves = !ma.stable;
+                    lv.target = n;
+                    lv.mixed_field_w = lv.record ? record_bits(lv.record) : ma.w;
+                    lv.w = ma.is_packed_slice ? ma.slice_w : lv.mixed_field_w;
                     lv.slice = ma.is_packed_slice;
                     lv.lo = ma.is_packed_slice ? std::to_string(ma.slice_lo) : "";
                     return lv;
@@ -14993,6 +15148,7 @@ protected:
                 if ((rp.kind == RK::ClsField || rp.kind == RK::ClsSlice) &&
                     rp.ca.field_sig && !rp.ca.field_sig->mixed_record && rp.ca.field_sig->vkind == 0) {
                     lv.mixed_lval = rp.ca.expr;
+                    if (const auto& at = rp.ca.field_receiver; at.ends_with("->")) lv.owner = at.substr(0, at.size() - 2);
                     lv.mixed_root = nullptr;
                     lv.mixed_field_w = rp.ca.field_sig->w;
                     if (rp.kind == RK::ClsSlice) {
@@ -15013,11 +15169,15 @@ protected:
                 return lv;
             }
             case OT::BitSelect: {
-                if (MixedRecAccess ma = resolve_mixed_rec_access(n, ElementUse::assign); ma.ok && !ma.seq_akind && !ma.is_str && !ma.nested_rec) {
+                if (MixedRecAccess ma = resolve_mixed_rec_access(n, ElementUse::assign); ma.ok && !ma.seq_akind && !ma.is_str && (!ma.nested_rec || record_bits(ma.nested_rec))) {
+                    lv.record = ma.is_packed_slice ? nullptr : ma.nested_rec;
                     lv.mixed_lval = ma.expr;
                     lv.mixed_root = ma.root_sig;
-                    lv.mixed_field_w = ma.w;
-                    lv.w = ma.is_packed_slice ? ma.slice_w : ma.w;
+                    lv.owner = ma.owner;
+                    lv.moves = !ma.stable;
+                    lv.target = n;
+                    lv.mixed_field_w = lv.record ? record_bits(lv.record) : ma.w;
+                    lv.w = ma.is_packed_slice ? ma.slice_w : lv.mixed_field_w;
                     lv.slice = ma.is_packed_slice;
                     lv.lo = ma.is_packed_slice ? std::to_string(ma.slice_lo) : "";
                     return lv;
@@ -15036,7 +15196,10 @@ protected:
                 Node* idx = ref1(n, "VpiIndex");
                 if (b.arr) {
                     lv.arr = b.arr;
-                    lv.idx = arr_index_i64(b.arr, idx, n);
+                    // The index and the value can name arrays of other objects.
+                    if (b.arr == ov_arr_) lv.arr_place = ov_expr_;
+                    if (b.arr->akind == 3) lv.idx_node = idx;
+                    else lv.idx = arr_index_i64(b.arr, idx, n);
                     lv.element = idx;
                     lv.w = b.arr->ew;
                     return lv;
@@ -15172,9 +15335,21 @@ protected:
             return;
         }
         if (!lv.mixed_lval.empty()) {
-            (void)nba;
+            if (nba) {
+                if (lv.moves) unsupported(lv.target, "nonblocking store to part of a sequence's element");
+                else schedule_field_store(lv, val, comb, o, in);
+                return;
+            }
             if (lv.mixed_root && !lv.mixed_root->local) note_write(lv.mixed_root->id);
             const uint32_t fw = lv.mixed_field_w ? lv.mixed_field_w : lv.w;
+            if (lv.record) {
+                const std::string value = tmp();
+                o += I + "{ const auto " + value + " = " + record_value(lv.record, val) + "; ";
+                if (track_ && comb && lv.mixed_root && !lv.mixed_root->local)
+                    o += "if (!(" + lv.mixed_lval + " == " + value + ")) { " + lv.mixed_lval + " = " + value + "; " + chg_ + " = true; } }\n";
+                else o += lv.mixed_lval + " = " + value + "; }\n";
+                return;
+            }
             const bool fwide = fw > 64;
             const std::string T = stype(fw);
             const bool tr = track_ && comb && lv.mixed_root && !lv.mixed_root->local;
@@ -15240,6 +15415,15 @@ protected:
         }
         if (lv.sig) {
             Sig* s = lv.sig;
+            if (nba && s->local && !s->vkind && cur_cls_ && s->node && cur_cls_->find_field(s->node->name()) == s) {
+                LV field = lv;
+                field.sig = nullptr;
+                field.mixed_lval = s->cpp;
+                field.mixed_field_w = s->w;
+                field.owner = kSelf;
+                schedule_field_store(field, val, comb, o, in);
+                return;
+            }
             if (s->is_scalar_ref) {
                 const std::string tgt = (cur_cls_ && !s->local) ? ("_g_top->" + s->cpp) : s->cpp;
                 if (!lv.slice) {
@@ -15387,14 +15571,71 @@ protected:
         }
     }
 
+    // The same for a field, or bits of one, that is stored through its place.
+    void schedule_field_store(const LV& lv, const std::string& val, bool comb, std::string& o, int in) {
+        const std::string I = ind_s(in), put = std::string(cur_cls_ ? "_g_top->" : "") + "_nba_put(";
+        const std::string owner = lv.owner == "this" ? kSelf : lv.owner;
+        LV later = lv;
+        later.mixed_lval = "(*_nd)";
+        if (lv.slice) later.lo = "_nl";
+        o += I + "{\n";
+        if (!owner.empty()) o += I + "  auto _nk = " + owner + ";\n";
+        o += I + "  auto* _nd = &" + (!owner.empty() && lv.mixed_lval.starts_with(owner) ? "_nk" + lv.mixed_lval.substr(owner.size()) : lv.mixed_lval) + ";\n";
+        if (lv.slice) o += I + "  const int64_t _nl = " + lv.lo + ";\n";
+        o += I + "  const auto _nv = " + val + ";\n";
+        o += I + "  auto _store = [=" + (cur_cls_ ? "" : ", this") + "]() mutable {\n";
+        emit_raw_store(later, "_nv", false, comb, o, in + 2);
+        o += I + "  };\n";
+        if (!owner.empty()) o += I + "  if (_nk) " + put + "[_nk, _store]() mutable { _store(); }); else { auto _now = _store; _now(); }\n";
+        else o += I + "  " + put + "_store);\n";
+        o += I + "}\n";
+        object_nba_ = true;
+    }
+
+    // A nonblocking store to an element of an object's array. The object, the element and
+    // the value are taken now, and the store happens with the other nonblocking ones.
+    void schedule_member_store(const LV& lv, const std::string& val, bool comb, std::string& o, int in) {
+        const std::string I = ind_s(in), place = acc_arr(lv.arr), member = "->" + lv.arr->cpp;
+        const std::string put = std::string(cur_cls_ ? "_g_top->" : "") + "_nba_put(";
+        const std::string owner = array_owner(lv.arr);
+        LV later = lv;
+        later.element = nullptr;
+        later.arr_place = "(*_na)";
+        later.idx = "_ni";
+        if (lv.slice) later.lo = "_nl";
+        o += I + "{\n";
+        if (!owner.empty()) o += I + "  auto _nk = " + owner + ";\n";
+        o += I + "  auto* _na = &" + (place.ends_with(member) ? "_nk" + member : place) + ";\n";
+        o += I + "  const int64_t _ni = " + lv.idx + ";\n";
+        if (lv.slice) o += I + "  const int64_t _nl = " + lv.lo + ";\n";
+        o += I + "  const auto _nv = " + val + ";\n";
+        o += I + "  const auto _store = [=" + (cur_cls_ ? "" : ", this") + "] {\n";
+        emit_array_store(later, "_nv", false, comb, o, in + 2);
+        o += I + "  };\n";
+        // A constructor has no owner to hold yet, so its store happens at once.
+        if (owner.empty()) o += I + "  " + put + "_store);\n";
+        else o += I + "  if (_nk) " + put + "[_nk, _store] { _store(); }); else _store();\n";
+        o += I + "}\n";
+        object_nba_ = true;
+    }
+
     void emit_array_store(const LV& lv, const std::string& val, bool nba, bool comb, std::string& o, int in) {
         const std::string I = ind_s(in);
         if (lv.arr) {
             Arr* a = lv.arr;
             if (cur_rw_) note_element(cur_rw_->writes, a, lv.idx);
+            const auto locate = [&] {
+                if (!lv.arr_place.empty()) { ov_arr_ = a; ov_expr_ = lv.arr_place; }
+            };
+            locate();
+            if (nba && a->akind == 0 && (a->cpp.starts_with("f_") || a->cpp.find("::") != std::string::npos)) {
+                schedule_member_store(lv, val, comb, o, in);
+                return;
+            }
             const std::string T = stype(a->ew);
             if (a->akind == 3) {
                 const std::string kexpr = lv.idx_node ? array_key(a, lv.idx_node) : lv.idx;
+                locate();
                 const std::string ktmp = tmp(), staged = tmp();
                 o += I + "{ const auto " + ktmp + " = " + kexpr + ";\n";
                 o += I + "  const auto " + staged + " = " + val + ";\n";
@@ -16606,7 +16847,7 @@ protected:
         if (!la->elem_is_str && !la->elem_cls && !la->elem_mixed_rec && la->depth >= 1 &&
             rhs->object_type() != OT::Operation && rhs->object_type() != OT::FuncCall &&
             rhs->object_type() != OT::MethodFuncCall && rhs->object_type() != OT::HierPath &&
-            !resolve_arr_expr(rhs)) {
+            !resolve_arr_expr(rhs) && word_part(rhs).bounds.empty()) {
             SW rs = self(rhs);
             uint32_t W = std::max(la->ew, rs.w);
             std::string v = fit(gen(rhs, W, rs.s), W, false, la->ew);
@@ -16752,8 +16993,7 @@ protected:
             const uint32_t W = std::max({rs.w, slice_w, 1u});
             const std::string low = "(*_nd)";
             o += I + "  const auto _nv = " + fit(gen(rhs, W, rs.s), W, false, slice_w) + ";\n";
-            const std::string wide = low + ".put_bits(" + std::to_string(slice_lo) + ", " + std::to_string(slice_w) + ", " +
-                (slice_w > 64 ? "_nv.low64()" : "_nv") + ")";
+            const std::string wide = with_bits(low, slice_lo, slice_w, "_nv");
             const std::string mask = lit(slice_lo < 64 ? maskv(slice_w) << slice_lo : 0);
             o += I + "  const auto _store = [_nd, _nv] { *_nd = " +
                  (value.w > 64 ? wide : "static_cast<std::remove_cvref_t<decltype(*_nd)>>((static_cast<uint64_t>(*_nd) & ~" + mask +
@@ -16891,7 +17131,7 @@ protected:
                     const uint32_t W = std::max({rs.w, va.w, 1u});
                     const std::string v = fit(gen(rhs, W, rs.s), W, false, va.w);
                     if (FW > 64) {
-                        o += I + dst + " = (" + dst + ").put_bits(" + std::to_string(va.lo) + ", " + std::to_string(va.w) + ", " + (va.w > 64 ? "(" + v + ").low64()" : v) + ");\n";
+                        o += I + dst + " = " + with_bits("(" + dst + ")", va.lo, va.w, v) + ";\n";
                     } else {
                         const uint64_t m = maskv(va.w) << va.lo;
                         o += I + dst + " = static_cast<" + stype(FW) + ">((static_cast<uint64_t>(" + dst + ") & ~" + lit(m) + ") | ((static_cast<uint64_t>(" + v + ") << " + std::to_string(va.lo) + ") & " + lit(m) + "));\n";
@@ -17305,8 +17545,7 @@ protected:
                     const uint32_t W = std::max({rs.w, ma.slice_w, 1u});
                     const std::string v = fit(gen(rhs, W, rs.s), W, false, ma.slice_w);
                     if (ma.w > 64) {
-                        o += I + ma.expr + " = (" + ma.expr + ").put_bits(" + std::to_string(ma.slice_lo) + ", " +
-                             std::to_string(ma.slice_w) + ", " + (ma.slice_w > 64 ? "(" + v + ").low64()" : v) + ");\n";
+                        o += I + ma.expr + " = " + with_bits("(" + ma.expr + ")", ma.slice_lo, ma.slice_w, v) + ";\n";
                     } else {
                         const uint64_t m = maskv(ma.slice_w) << ma.slice_lo;
                         o += I + ma.expr + " = static_cast<" + stype(ma.w) + ">((static_cast<uint64_t>(" + ma.expr + ") & ~" +
@@ -17331,7 +17570,7 @@ protected:
                 const uint32_t W = std::max({rs.w, ca.slice_w, 1u});
                 if (FW > 64) {
                     const std::string v = fit(gen(rhs, W, rs.s), W, false, ca.slice_w);
-                    o += I + ca.expr + " = (" + ca.expr + ").put_bits(" + std::to_string(ca.slice_lo) + ", " + std::to_string(ca.slice_w) + ", " + (ca.slice_w > 64 ? "(" + v + ").low64()" : v) + ");\n";
+                    o += I + ca.expr + " = " + with_bits("(" + ca.expr + ")", ca.slice_lo, ca.slice_w, v) + ";\n";
                 } else {
                     const std::string v = fit(gen(rhs, W, rs.s), W, false, ca.slice_w);
                     const uint64_t m = maskv(ca.slice_w) << ca.slice_lo;
@@ -17777,7 +18016,8 @@ protected:
                 }
                 // `a = '{default: v}` is lowered to the bare scalar: broadcast it to every element
                 if (rhs && !la->elem_is_str && !la->elem_cls && la->elem_vif_def.empty() && la->depth > 1 && rhs->object_type() != OT::Operation && rhs->object_type() != OT::FuncCall &&
-                    !resolve_arr_expr(rhs) && rhs->object_type() != OT::HierPath && rhs->object_type() != OT::MethodFuncCall) {
+                    !resolve_arr_expr(rhs) && rhs->object_type() != OT::HierPath && rhs->object_type() != OT::MethodFuncCall &&
+                    word_part(rhs).bounds.empty()) {
                     SW rs = self(rhs);
                     uint32_t W = std::max(la->ew, rs.w);
                     std::string v = fit(gen(rhs, W, rs.s), W, false, la->ew);
@@ -18168,37 +18408,7 @@ protected:
                 static_cast<uint64_t>(src->depth) * src->ew <= kMaxWidth) {
                 if (cur_rw_) cur_rw_->reads.insert(src->id);
                 const uint32_t tot = static_cast<uint32_t>(static_cast<uint64_t>(src->depth) * src->ew);
-                std::pair<int64_t, int64_t> single_b{src->left, src->right};
-                const auto eff_b = !src->fixed_bounds.empty()
-                    ? std::span<const std::pair<int64_t, int64_t>>(src->fixed_bounds)
-                    : std::span<const std::pair<int64_t, int64_t>>(&single_b, 1);
-                const std::string sac = acc_arr(src);
-                std::string packed;
-                if (tot <= 64) {
-                    const uint64_t emask = maskv(src->ew);
-                    packed = "(";
-                    for (int64_t k = 0; k < src->depth; ++k) {
-                        const int64_t slot = map_fixed_ordinal_to_slot(eff_b, k);
-                        const uint32_t shift = static_cast<uint32_t>((src->depth - 1 - k) * src->ew);
-                        std::string part = "(static_cast<uint64_t>(" + sac + "[" + std::to_string(slot) + "]) & " + lit(emask) + ")";
-                        if (shift) part = "(" + part + " << " + std::to_string(shift) + "u)";
-                        if (k) packed += " | ";
-                        packed += part;
-                    }
-                    packed += ")";
-                } else {
-                    any_wide_ = true;
-                    packed = "[&]() { " + ty(tot) + " _p{}; ";
-                    for (int64_t k = 0; k < src->depth; ++k) {
-                        const int64_t slot = map_fixed_ordinal_to_slot(eff_b, k);
-                        const uint32_t shift = static_cast<uint32_t>((src->depth - 1 - k) * src->ew);
-                        const std::string elem = sac + "[" + std::to_string(slot) + "]";
-                        std::string piece = fit(src->ew > 64 ? elem : ("static_cast<uint64_t>(" + elem + ")"), src->ew, false, tot);
-                        if (shift) piece = "(" + piece + ").shl(" + std::to_string(shift) + "ULL)";
-                        packed += "_p = _p | " + piece + "; ";
-                    }
-                    packed += "return _p; }()";
-                }
+                std::string packed = fixed_array_bits(src, acc_arr(src));
                 if (lv.w > 64) any_wide_ = true;
                 packed = fit(packed, tot, false, lv.w);
                 cur_scope_ = lscope;
@@ -19153,7 +19363,7 @@ protected:
 
     void gen_plain_stmt(Node* s, std::string& o, int in, bool comb) {
         if (!s) return;
-        with_places(s, o, [&] { gen_stmt_once(s, o, in, comb); });
+        with_places(s, o, comb, [&] { gen_stmt_once(s, o, in, comb); });
     }
 
     void gen_stmt_once(Node* s, std::string& o, int in, bool comb) {
@@ -22474,7 +22684,7 @@ protected:
             if (a && a->static_prop && a->akind==3) continue; // initialized once by gen_init_values
             const bool fixed=a && !a->akind && a->fixed_axes.empty() && a->axes.empty() &&
                 !a->elem_cls && !a->elem_is_str && !a->elem_is_real && a->depth>0 && lst(v,"Ranges").size()==1;
-            if (!a || a->static_prop || a->ew!=32 || (!fixed && (a->akind!=2 || !plain_sequence(a)))) {
+            if (!a || a->static_prop) {
                 unsupported(v,"unsupported class array initializer");
                 continue;
             }
@@ -22482,6 +22692,24 @@ protected:
             if (init->object_type()==OT::Operation && init->get_field_int("VpiOpType")==V::VpiConcatOp)
                 for (auto* elem:lst(init,"Operands")) values.push_back(elem);
             else values.push_back(init);
+            if (a->ew!=32 || (!fixed && (a->akind!=2 || !plain_sequence(a))) ||
+                std::any_of(values.begin(),values.end(),[](Node* value) { return !interval_bound(value); })) {
+                // The same as an assignment at the start of the constructor.
+                cur_scope_ = v->parent;
+                Node* target = synth_db_.create(OT::RefObj);
+                target->set_string("VpiName", v->name());
+                target->set_ref("Actual_group", v);
+                Node* assign = synth_db_.create(OT::Assignment);
+                assign->file = v->file;
+                assign->line_no = v->line_no;
+                assign->set_bool("VpiBlocking", true);
+                assign->set_int("VpiOpType", V::VpiAssignmentOp);
+                assign->set_ref("Lhs", target);
+                assign->set_ref("Rhs", init);
+                target->parent = assign;
+                gen_stmt(assign, o, 2, false);
+                continue;
+            }
             if (fixed && int64_t(values.size())!=a->depth) {
                 unsupported(v,"RAND_ARRAY_INIT: expected one value per declared element");
                 continue;
@@ -23502,7 +23730,13 @@ protected:
                 const Sig* held = host_held(it.lhs, it.lscope);
                 if (held) it.code += "    const auto _keep = " + held->cpp + ";\n";
                 cov_statement(it.continuous, it.code, 2, [&] {
-                    gen_assign(it.lhs, it.rhs, true, true, it.code, 2, it.lscope, it.rscope);
+                    if (Node* a = it.continuous; a && it.lscope == it.rscope && ref1(a, "Lhs") == it.lhs && ref1(a, "Rhs") == it.rhs) {
+                        with_places(a, it.code, true, [&] {
+                            it.rhs = ref1(a, "Rhs");
+                            gen_assign(it.lhs, it.rhs, true, true, it.code, 2, it.lscope, it.rscope);
+                        });
+                    }
+                    else gen_assign(it.lhs, it.rhs, true, true, it.code, 2, it.lscope, it.rscope);
                 });
                 if (held) it.code = "    {\n" + it.code + "      vsim_rt::host_hold(" + held->cpp + ", _keep, " + host_driven(held) + ");\n    }\n";
                 break;
@@ -26541,7 +26775,7 @@ protected:
 
     void gen_plain_coro_stmt(Node* s, std::string& o, int in) {
         if (!s) return;
-        with_places(s, o, [&] { gen_coro_stmt_once(s, o, in); });
+        with_places(s, o, false, [&] { gen_coro_stmt_once(s, o, in); });
     }
 
     void gen_coro_stmt_once(Node* s, std::string& o, int in) {
@@ -27560,8 +27794,7 @@ protected:
                             if (va.is_slice) {
                                 const uint32_t FW = va.all_sigs[0]->w;
                                 if (FW > 64) {
-                                    dst_out += pad + dst + " = (" + dst + ").put_bits(" + std::to_string(va.lo) + ", " +
-                                               std::to_string(va.w) + ", " + (va.w > 64 ? "(" + vname + ").low64()" : vname) + ");\n";
+                                    dst_out += pad + dst + " = " + with_bits("(" + dst + ")", va.lo, va.w, vname) + ";\n";
                                 } else {
                                     const uint64_t m = maskv(va.w) << va.lo;
                                     dst_out += pad + dst + " = static_cast<" + stype(FW) + ">((static_cast<uint64_t>(" + dst + ") & ~" +
@@ -28507,6 +28740,9 @@ protected:
                std::none_of(coro_trigs_.begin(), coro_trigs_.end(), [](const auto& tr) { return tr.observed; });
     }
 
+    // Whether outside code may store into a signal at any time, or look at it before a commit.
+    bool host_writes(const Sig* s) const { return opts_.emit_vpi || vpi_visible_.contains(s); }
+    bool host_writes(const Arr* a) const { return opts_.emit_vpi || vpi_visible_arrs_.contains(a); }
     // A register that only scheduled updates change equals its shadow after each commit. Then one copy at the start is enough.
     bool keeps_shadows() const { return skips_settle_ && !any_force_ && !timed_masks_ && !opts_.savable && !object_nba_; }
 
@@ -28627,7 +28863,7 @@ protected:
         if (live && cyclic_) return keep("forces that follow an expression, with a loop in the logic");
         if (!inertial_.empty() || wait_processes_ || delayed_edges_ || startup_edges_ ||
             (!use_coro_ && (has_delay_ || !conditional_.empty()))) return keep("delays compiled into the model");
-        if (opts_.vpi_objects || opts_.root_access) return keep("VPI or root access");
+        if (opts_.root_access) return keep("root access"); // A plain C++ write leaves no trace
         // An imported function only changes what the call passes to it. Exported ones let C code call back.
         if (has_dpi_export_ || !embedded_adapters_.empty()) return keep("exported functions or embedded C code");
         unlisted_.clear();
@@ -28781,7 +29017,7 @@ protected:
             for (int w : it.rw.writes) {
                 const auto s = sigs.find(w);
                 if (s == sigs.end() || !s->second->nba || s->second->vkind != 0 || s->second->mixed || s->second->top_port ||
-                    s->second->forced || s->second->blk_process || s->second->shadow.empty()) continue;
+                    s->second->forced || s->second->blk_process || s->second->shadow.empty() || host_writes(s->second)) continue;
                 const auto u = users.find(w);
                 if (u == users.end() || (u->second.size() == 1 && *u->second.begin() == i)) found.push_back(w);
             }
@@ -29310,7 +29546,7 @@ protected:
         std::string o = two_versions_ ? "  bool _checks = true;\n  uint32_t _steps = 0;\n  uint32_t _next_sample = 64;\n  uint64_t _reached = 0;\n  uint64_t _cost_checked = 0;\n  uint64_t _cost_plain = 0;\n"
                                       : "  static constexpr bool _checks = true;\n";
         o += "  uint64_t _changed = ~0ULL;\n  uint64_t _due = 0;\n  bool _woken = false;\n"
-                        "  uint64_t _seen_touches = 0;\n"
+                        "  uint64_t _seen_touches = 0;\n" + std::string(vpi() ? "  uint64_t _seen_writes = 0;\n" : "") +
                         "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size())) + "> _run{}" + (may_wait_ && !direct_regs_.empty() ? ", _later{}" : "") + ";\n";
         for (size_t n = 0; n < parts.size(); ++n)
             o += "  void _settle_part" + std::to_string(n) + "() {\n" + parts[n] + "    _run[" + std::to_string(n) + "] = 0;\n  }\n";
@@ -29368,6 +29604,8 @@ protected:
         }
         if (two_versions_) o += "    if (_measures) _cost_plain += _plain_cost(_moved | _reached);\n    _reached = 0;\n    ++_steps;\n    _choose_version();\n";
         o += "  }\n  void _settle() {\n    uint64_t _moved = _changed;\n";
+        // A write through VPI can change any visible signal, also in the middle of an evaluation.
+        if (vpi()) o += "    if (vsim_rt::g_host_writes != _seen_writes) {\n      _seen_writes = vsim_rt::g_host_writes;\n      _moved = ~0ULL;\n    }\n";
         if (use_coro_)
             o += "    const auto& _t = vsim_rt::g_touches;\n    if (const uint64_t _ran = _t.count ^ _seen_touches; _ran | _t.running) {\n"
                  "      if (_t.any(_ran) || _t.running == vsim_rt::TOUCH_ANY) _moved |= " + lit(process_causes_) + ";\n"
@@ -29827,17 +30065,20 @@ protected:
     // Removes logic whose results nothing reads, such as the text for a waveform viewer that many cores compute.
     // What prints, stops, draws a random number or has another effect stays, with all that it depends on.
     void drop_unread() {
-        // Waveforms, outside code and coverage can read any signal, and assertions are generated later.
-        if (!compat() || opts_.keep_unread || opts_.four_state || opts_.emit_trace || cov_active_ || opts_.emit_vpi || opts_.vpi_objects || opts_.root_access ||
+        // Waveforms, code that reads by name and coverage can read any signal, and assertions are generated later.
+        if (!compat() || opts_.keep_unread || opts_.four_state || opts_.emit_trace || cov_active_ || opts_.emit_vpi || opts_.root_access ||
             has_dpi_export_ || !classes_.empty() || !used_vif_defs_.empty() || !embedded_adapters_.empty() || !opts_.systemc_name.empty() ||
             !sva_items_.empty() || !proc_sva_items_.empty() || !clocking_blocks_.empty() || any_force_) return;
         std::unordered_map<std::string_view, int> ids;
         std::set<int> outside;
         for (const auto& s : sigs_) {
             ids.emplace(s->cpp, s->id);
-            if (s->top_port || s->vkind != 0 || s->alias_of || s->is_scalar_ref) outside.insert(s->id);
+            if (s->top_port || s->vkind != 0 || s->alias_of || s->is_scalar_ref || host_writes(s.get())) outside.insert(s->id);
         }
-        for (const auto& a : arrs_) ids.emplace(a->cpp, a->id);
+        for (const auto& a : arrs_) {
+            ids.emplace(a->cpp, a->id);
+            if (host_writes(a.get())) outside.insert(a->id);
+        }
         std::unordered_map<int, std::vector<size_t>> writers;
         std::vector<char> live(items_.size(), 0);
         std::vector<size_t> open;
@@ -29889,7 +30130,7 @@ protected:
 
     void share_copies() {
         // Outside code can write a copy itself, and coverage counts its toggles.
-        if (opts_.four_state || opts_.threads != 1 || cov_active_ || opts_.emit_vpi || opts_.vpi_objects || opts_.root_access ||
+        if (opts_.four_state || opts_.threads != 1 || cov_active_ || opts_.emit_vpi || opts_.root_access ||
             any_force_ || has_dpi_ || !classes_.empty() || !used_vif_defs_.empty() || !embedded_adapters_.empty() ||
             !opts_.systemc_name.empty()) return;
         std::unordered_map<int, Sig*> sigs;
@@ -29940,7 +30181,7 @@ protected:
             Sig* copy = whole(it->lhs, it->rw.writes);
             Sig* source = whole(it->rhs, it->rw.reads);
             if (!copy || !source || !plain(copy) || !plain(source) || copy->w != source->w) continue;
-            if (copy->top_port || copy->nba || copy->init || writers[copy->id] != 1) continue;
+            if (copy->top_port || copy->nba || copy->init || writers[copy->id] != 1 || vpi_visible_.contains(copy)) continue;
             source = storage(source);
             if (source == copy || read_by_writer(source->id, copy->id) ||
                 ((source->blk_process || source->blk_initial) && written.count(source->id) && read.count(copy->id))) continue;
@@ -30272,8 +30513,8 @@ protected:
                 for (int w : it->rw.writes) written.insert(w);
             std::unordered_map<int, Sig*> by_id;
             for (auto& s : sigs_)
-                // With VPI/trace enabled, any never-written (externally driven) non-local signal behaves as an input.
-                if (s->top_port || (vpi() && !s->local && !s->sv_name.empty() && !written.count(s->id))) by_id[s->id] = s.get();
+                // C++ code may write any signal by name, which then behaves as an input. A write through VPI is counted instead.
+                if (s->top_port || (opts_.root_access && !s->local && !s->sv_name.empty() && !written.count(s->id))) by_id[s->id] = s.get();
             for (auto& p : parts_) {
                 std::set<int> seen;
                 for (int i : p.comb)
@@ -30739,6 +30980,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         o += "\n";
         if (!random_classes_.empty()) o += "#include <sstream>\n#include <locale>\n#include <stdexcept>\n";
         if (compat() || has_dpi_) o += "#include \"velosim_verilated.hpp\"\n\n";
+        if (!general_rules_.empty()) o += "#include \"velosim_solver.hpp\"\n\n";
         for (const std::string& block : opts_.header_blocks) o += block + "\n";
         o += "namespace vsim_rt {\n";
         o += "static inline constexpr int64_t vsim_sext_c(uint64_t v, unsigned w) { return (w == 0u || w >= 64u) ? static_cast<int64_t>(v) : static_cast<int64_t>(v << (64u - w)) >> (64u - w); }\n";
@@ -31231,10 +31473,12 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             o+=method_child_members();
         }
         if (process_type_) {
+            // Variable initializers run before any process exists, so process::self() is null in them.
+            o += "  bool _initializing = false;\n";
             if (use_coro_) {
                 o += "  std::shared_ptr<" + process_type_->cpp + "> _process_self(const char* file, unsigned line) {\n"
                      "    auto _ap = vsim_rt::g_active_vproc ? vsim_rt::g_active_vproc->process_owner() : nullptr;\n"
-                     "    if (!_ap) {\n"
+                     "    if (!_ap) {\n      if (_initializing) return nullptr;\n"
                      "      std::fprintf(stderr,\"VSIM_PROCESS_CONTEXT %s:%u: no active process\\n\",file,line);\n"
                      "      _record_task(true,true);\n"
                      "      return nullptr;\n"
@@ -31267,7 +31511,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                         o += "  std::shared_ptr<" + process_type_->cpp + "> _always_proc_" + key + ";\n";
                 }
                 o += "  std::shared_ptr<"+process_type_->cpp+"> _process_self(const char* file, unsigned line) {\n"
-                     "    if (!_current || vsim_rt::active_process_rng!=&_current->_rng) {\n"
+                     "    if (_initializing) return nullptr;\n    if (!_current || vsim_rt::active_process_rng!=&_current->_rng) {\n"
                      "      std::fprintf(stderr,\"VSIM_PROCESS_CONTEXT %s:%u: no active initial process\\n\",file,line);\n"
                      "      _record_task(true,true);\n"
                      "    }\n"
@@ -31292,6 +31536,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             if (mode_users_.contains(c) && shared_rules(c))
                 o+="  unsigned _shared_rules_"+c->cpp+" = "+std::to_string(shared_rules(c))+"u;\n";
         }
+        o+=shared_flags();
         std::unordered_set<const Sig*> in_struct;
         for (auto& pi : parts_)
             for (Sig* s : pi.nba_sigs)
@@ -31717,7 +31962,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         o += "    try {\n";
         if (!used_vif_defs_.empty()) o += "    _init_vifs();\n";
         o += cov_constructor();
-        o += "    init_var_values();\n";
+        o += process_type_ ? "    _initializing = true;\n    init_var_values();\n    _initializing = false;\n" : "    init_var_values();\n";
         // Settle constant drivers and combinational logic before time-0 initial blocks, so a delay-free
         // `initial` reads continuously-assigned nets (`wire [2:0] X = 3'b110; ... if (sub[0].x ...)`) with
         // their driven values (IEEE 1800 leaves the order unspecified; Verilator constant-folds them).
@@ -31811,7 +32056,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             if (once) o += "    if (_shadowed) {\n";
             std::string changed;
             for (Sig* s : P.nba_sigs)
-                if (!s->top_port && !direct_regs_.count(s->id) && (s->vkind || s->mixed || s->blk_process || s->blk_initial || unlisted_.count(s->id)))
+                if (!s->top_port && !direct_regs_.count(s->id) && (s->vkind || s->mixed || s->blk_process || s->blk_initial || unlisted_.count(s->id) || host_writes(s)))
                     changed += "      " + s->shadow + " = " + s->cpp + ";\n";
             if (once) o += changed + "    } else {\n      _shadowed = true;\n  ";
             bool st = false;
@@ -31880,7 +32125,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             std::string joined_seqs; // Bodies of joined processes, after the function that calls them
             if (commits_early()) o += "  // What it leaves: 0 it did nothing, 1 nothing is left to do in this step, 2 maybe more\n";
             o += (commits_early() ? "  int eval_p" : "  void eval_p") + K + (startup_edges_ ? "(bool active_slot = false)" : "()") +
-                 " {\n    if (pin_changed" + K + "()) " + (skips_settle_ && !vpi() ? "{ _changed |= " + lit(kInputsMoved) + "; _settle(); }" : "eval_comb" + K + "();") + "\n";
+                 " {\n    if (pin_changed" + K + "()) " + (skips_settle_ ? "{ _changed |= " + lit(kInputsMoved) + "; _settle(); }" : "eval_comb" + K + "();") + "\n";
             if (!P.edge_code.empty() || !P.chg_code.empty()) {
                 // IEEE 1800-2023 §4.4: settle blocking writes and blocking-derived
                 // edges in the Active region before committing queued NBAs.
@@ -32128,7 +32373,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             o += (!commits_early() ? "  }\n" : P.edge_code.empty() && P.chg_code.empty() ? "    return 0;\n  }\n" : "    return _left;\n  }\n") + joined_seqs;
         }
         if (vpi()) {
-            o += "  void _vpi_sync() {\n    if (vsim_rt::g_dirty) {\n      vsim_rt::g_dirty = false;\n";
+            o += "  uint64_t _synced_writes = 0;\n  void _vpi_sync() {\n    if (vsim_rt::g_host_writes != _synced_writes) {\n      _synced_writes = vsim_rt::g_host_writes;\n";
             for (size_t k = 0; k < parts_.size(); ++k) o += "      _dirty" + std::to_string(k) + " = true;\n";
             o += "    }\n  }\n";
         }
@@ -32164,10 +32409,10 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             if (use_coro_) {
                 const std::string wake = drains_finish() ? "!_finishing && " : "";
                 // Between two evaluations only the inputs and the time change.
-                const bool still = commits_early() && !vpi() && !woken_.count(kTimePassed);
+                const bool still = commits_early() && !woken_.count(kTimePassed);
                 if (still) o += "const bool _moved = pin_changed0();\n      if (_moved) _changed |= " + lit(kInputsMoved) + ";\n      ";
                 else if (skips_settle_) o += "_changed |= " + lit(kTimePassed) + ";\n      if (pin_changed0()) _changed |= " +
-                                        lit(vpi() ? ~uint64_t{0} : kInputsMoved) + ";\n      ";
+                                        lit(kInputsMoved) + ";\n      ";
                 o += std::string("const uint64_t _now = _coro_now();\n      ") + (still ? "if (_moved || !_coro_sched.dyn_trigs.empty()) " : "") + "_coro_check_triggers();\n"
                      "      if (!_finished) { " + std::string(coro_has_nba_ ? "snap0(); " : "") + "_coro_sched.resume_timed(_now); _coro_settle(); }\n"
                      + (commits_early() ? "" : "      if (!_finished) eval_p0();\n") +
@@ -32279,6 +32524,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             // Only scalar inputs have a stored copy to compare with.
             o += "  void _inputs_changed() {";
             for (size_t k = 0; k < parts_.size(); ++k) o += " _dirty" + std::to_string(k) + " = true;";
+            if (skips_settle_) o += " _changed = ~0ULL;"; // Nothing else tells which array changed
             o += " }\n";
         }
         if (!registry()) return o;
@@ -32951,24 +33197,38 @@ EmitResult emit_cpp26_model(const UhdmDatabase& db, const EmitOptions& opts) {
         std::unordered_set<std::string> keep = g.folded_in(result);
         if (keep.empty()) return result;
         // Something outside the combinational logic refers to a folded wire. Keep those wires.
+        g.release_design();
         Gen again(db, opts, g.general_timing());
+        again.chosen_ = g.chosen_;
         again.keep_wires(keep);
         result = again.run();
         if (again.folded_in(result).empty()) return result;
         EmitOptions plain = opts;
         plain.fold_wires = false;
+        again.release_design();
         Gen last(db, plain, g.general_timing());
+        last.chosen_ = g.chosen_;
         return last.run();
     };
     EmitResult result;
-    {
-        Gen g(db, opts);
-        result = generate(g);
-        if (!g.calendar_limited(result) || !opts.enable_coroutines) return result;
+    bool timing = false;
+    // Classes that the constraint solver draws, because no specialized plan fits all their constraints.
+    std::unordered_set<const UhdmNode*> solved;
+    for (;;) {
+        EmitResult attempt;
+        bool limited = false, more = false;
+        {
+            Gen g(db, opts, timing);
+            g.chosen_ = &solved;
+            attempt = generate(g);
+            limited = !timing && opts.enable_coroutines && g.calendar_limited(attempt);
+            more = !limited && g.more_general(solved, attempt.ok());
+        }
+        if (attempt.ok()) result = std::move(attempt);
+        else if (result.errors.empty() && result.header_source.empty()) result = std::move(attempt); // The first refusal says most.
+        if (limited) timing = true;
+        else if (!more) return result;
     }
-    Gen general(db, opts, true);
-    EmitResult retried = generate(general);
-    return retried.ok() ? std::move(retried) : std::move(result);
 }
 
 } // namespace velosim::compiler
