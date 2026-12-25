@@ -2548,9 +2548,11 @@ struct Prop {
     std::vector<Thread> ante_th;
     std::vector<std::shared_ptr<Attempt>> attempts;
     std::vector<Group> groups, pending;
+    bool waits = false; // In a Boolean |=> Boolean, the second one is due at the next tick.
     uint64_t passes = 0, fails = 0;
 
     void kill() {
+        waits = false;
         ante_th.clear();
         attempts.clear();
         groups.clear();
@@ -2559,7 +2561,7 @@ struct Prop {
 
     // The number of attempts that have no result yet.
     uint64_t active() const {
-        uint64_t n = 0;
+        uint64_t n = waits;
         for (const auto& a : attempts) if (!a->decided) n += a->count;
         for (const auto* list : {&groups, &pending})
             for (const auto& g : *list) n += !g.attempt;
@@ -2743,8 +2745,63 @@ struct Prop {
         if (!fail_action) fails = f;
         return failed && fail_action;
     }
+    // Whether the sequence is one Boolean, checked at the tick where the sequence begins.
+    static bool boolean(const Seq& q) {
+        if (q.steps.size() != 1 || !q.alternatives.empty()) return false;
+        const Step& s = q.steps[0];
+        return !s.dmin && !s.dmax && s.rmin == 1 && s.rmax == 1 && !s.rep_kind && s.match_fn < 0;
+    }
+    // Ends the `n_act` open attempts if an abort condition is true at this tick.
+    bool aborted(uint64_t n_act, bool& failed) {
+        const auto end = [&](bool accept) {
+            if (accept != neg) passes += n_act;
+            else { fails += n_act; failed = true; }
+            kill();
+            return true;
+        };
+        if (!aborts.empty()) {
+            for (const auto& ab : aborts) if (ab.cond && ab.cond()) return end(ab.accept);
+            return false;
+        }
+        if (accept_cond && accept_cond()) return end(true);
+        return reject_cond && reject_cond() && end(false);
+    }
+    // The same three steps for a property that is a Boolean, or one Boolean that implies another. The caller has
+    // its expressions at hand, so nothing goes through the tables above.
+    template<class Ante, class Cons>
+    bool tick_boolean(bool pass_action, bool fail_action, bool start, Ante&& if_true, Cons&& then) {
+        bool due = std::exchange(waits, false);
+        if (start && if_true()) (nonoverlap ? waits : due) = true;
+        if (!due) return false;
+        if (then() != neg) { passes += pass_action; return false; }
+        fails += fail_action;
+        return fail_action;
+    }
+    template<class Disable> void check_disable(uint64_t passes_done, uint64_t fails_done, Disable&& disabled) {
+        if ((!waits && passes == passes_done && fails == fails_done) || !disabled()) return;
+        waits = false;
+        passes = passes_done;
+        fails = fails_done;
+    }
+    template<class Disable> void observe_disable(Disable&& disabled) {
+        if (waits && disabled()) waits = false;
+    }
+    // tick() for such a property whose expressions are in the tables. It needs no threads.
+    bool tick_boolean() {
+        bool due = std::exchange(waits, false);
+        if (!enabled || enabled()) {
+            if (!has_ante) due = true;
+            else if (leaf[static_cast<size_t>(ante.steps[0].leaf)](init_locals)) (nonoverlap ? waits : due) = true;
+        }
+        const uint64_t n_act = uint64_t{due} + waits;
+        bool failed = false;
+        if (!n_act || aborted(n_act, failed)) return failed;
+        return due && finish(leaf[static_cast<size_t>(cons.steps[0].leaf)](init_locals));
+    }
     // One clock tick on sampled values. Returns true if the property failed at this tick.
     bool tick() {
+        if (!followed_by && !ante_isolate && !has_and_rhs && !every_match && boolean(cons) && (!has_ante || boolean(ante)))
+            return tick_boolean();
         for (auto& g : pending) groups.push_back(std::move(g));
         pending.clear();
         const bool start_new = !enabled || enabled();
@@ -2764,34 +2821,7 @@ struct Prop {
             groups.push_back(fresh_group(init_locals));
         }
         const uint64_t n_act = active();
-        if (n_act > 0) {
-            if (!aborts.empty()) {
-                for (const auto& ab : aborts) {
-                    if (ab.cond && ab.cond()) {
-                        if (ab.accept) {
-                            if (neg) { fails += n_act; failed = true; } else passes += n_act;
-                        } else {
-                            if (neg) passes += n_act; else { fails += n_act; failed = true; }
-                        }
-                        kill();
-                        return failed;
-                    }
-                }
-            } else {
-                const bool ab_acc = accept_cond && accept_cond();
-                const bool ab_rej = !ab_acc && reject_cond && reject_cond();
-                if (ab_acc) {
-                    if (neg) { fails += n_act; failed = true; } else passes += n_act;
-                    kill();
-                    return failed;
-                }
-                if (ab_rej) {
-                    if (neg) passes += n_act; else { fails += n_act; failed = true; }
-                    kill();
-                    return failed;
-                }
-            }
-        }
+        if (n_act > 0 && aborted(n_act, failed)) return failed;
         std::vector<Group> keep;
         for (auto& g : groups) {
             if (g.attempt && g.attempt->decided) continue;
@@ -2858,6 +2888,18 @@ public:
     bool tick(const bool* value) {
         done_.assign(nodes_.size(), -1);
         const uint64_t before = passes + fails;
+        if (open_.empty()) {
+            // Most attempts end in the tick that starts them.
+            const int left = step(root, value);
+            if (left <= kVacuous) {
+                fails += left == kFalse;
+                passes += left == kTrue;
+                return passes + fails != before;
+            }
+            open_[left] = 1;
+            if (nodes_.size() > 65536) collect();
+            return false;
+        }
         std::map<int, uint64_t> open;
         ++open_[root];
         for (const auto& [rest, count] : open_) {
@@ -2919,10 +2961,16 @@ private:
     int step(int id, const bool* value) {
         if (id <= kVacuous) return id;
         if (id < static_cast<int>(done_.size()) && done_[id] >= 0) return done_[id];
-        const Node n = nodes_[id];
+        if (nodes_[id].op == Leaf) return value[nodes_[id].lo] ? kTrue : kFalse;
+        if (nodes_[id].op == Implies) {
+            const int then = nodes_[id].kids[1], a = step(nodes_[id].kids[0], value);
+            const int result = a == kFalse ? kVacuous : when(a, step(then, value));
+            if (id < static_cast<int>(done_.size())) done_[id] = result;
+            return result;
+        }
+        const Node n = nodes_[id]; // A copy, because step() can add nodes.
         int result = kFalse;
         switch (n.op) {
-            case Leaf: result = value[n.lo] ? kTrue : kFalse; break;
             case Not: result = negate(step(n.kids[0], value)); break;
             case And:
             case Or:
@@ -2930,7 +2978,6 @@ private:
                 for (size_t i = 1; i < n.kids.size(); ++i) result = combine(n.op, result, step(n.kids[i], value));
                 break;
             case Iff: { const int a = step(n.kids[0], value); result = same(a, step(n.kids[1], value)); break; }
-            case Implies: { const int a = step(n.kids[0], value); result = when(a, step(n.kids[1], value)); break; }
             case Next: result = n.lo ? next(n.lo - 1, n.kids[0], n.strong) : step(n.kids[0], value); break;
             case Always:
                 if (n.lo) { result = always(n.lo - 1, later(n.hi), n.kids[0], n.strong); break; }
@@ -3389,6 +3436,8 @@ struct VSlotRef {
     ~VSlotRef() { reset(); }
 
     inline static VSlotRef make(std::coroutine_handle<> c, std::shared_ptr<VProc> proc);
+    // Gives up the slot, whose coroutine is taken already, and returns its process.
+    inline std::shared_ptr<VProc> retire() noexcept;
     void reset() noexcept {
         if (!p) return;
         auto* s = std::exchange(p, nullptr);
@@ -3487,35 +3536,39 @@ template<size_t Bytes, size_t Count> constexpr std::array<RegisterBlocks, (Bytes
     return runs;
 }
 
-// One bit for each of up to 64 bytes that differ.
-inline uint64_t differing_bytes(const unsigned char* a, const unsigned char* b, size_t count) {
-    uint64_t bits = 0;
+// One bit for each of 64 bytes that differ.
+inline uint64_t differing_bytes(const unsigned char* a, const unsigned char* b) {
 #if defined(__AVX2__)
-    if (count >= 64) {
-        const auto half = [&](size_t at) {
-            const __m256i x = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + at)), y = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b + at));
-            return static_cast<uint64_t>(static_cast<uint32_t>(~_mm256_movemask_epi8(_mm256_cmpeq_epi8(x, y))));
-        };
-        return half(0) | half(32) << 32;
-    }
+    const auto half = [&](size_t at) {
+        const __m256i x = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + at)), y = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b + at));
+        return static_cast<uint64_t>(static_cast<uint32_t>(~_mm256_movemask_epi8(_mm256_cmpeq_epi8(x, y))));
+    };
+    return half(0) | half(32) << 32;
 #elif defined(__SSE2__) || defined(_M_X64)
-    if (count >= 64) {
-        const auto quarter = [&](size_t at) {
-            const __m128i x = _mm_loadu_si128(reinterpret_cast<const __m128i*>(a + at)), y = _mm_loadu_si128(reinterpret_cast<const __m128i*>(b + at));
-            return static_cast<uint64_t>(~_mm_movemask_epi8(_mm_cmpeq_epi8(x, y)) & 0xffff);
-        };
-        return quarter(0) | quarter(16) << 16 | quarter(32) << 32 | quarter(48) << 48;
-    }
-#endif
-    for (size_t at = 0; at < count; at += 8) {
-        uint64_t x = 0, y = 0;
-        const size_t size = std::min<size_t>(8, count - at);
-        std::memcpy(&x, a + at, size);
-        std::memcpy(&y, b + at, size);
+    const auto quarter = [&](size_t at) {
+        const __m128i x = _mm_loadu_si128(reinterpret_cast<const __m128i*>(a + at)), y = _mm_loadu_si128(reinterpret_cast<const __m128i*>(b + at));
+        return static_cast<uint64_t>(_mm_movemask_epi8(_mm_cmpeq_epi8(x, y)));
+    };
+    return ~(quarter(0) | quarter(16) << 16 | quarter(32) << 32 | quarter(48) << 48);
+#else
+    uint64_t bits = 0;
+    for (size_t at = 0; at < 64; at += 8) {
+        uint64_t x, y;
+        std::memcpy(&x, a + at, 8);
+        std::memcpy(&y, b + at, 8);
         if (x == y) continue;
-        for (size_t i = 0; i < size; ++i) bits |= static_cast<uint64_t>(a[at + i] != b[at + i]) << (at + i);
+        for (size_t i = 0; i < 8; ++i) bits |= static_cast<uint64_t>(a[at + i] != b[at + i]) << (at + i);
     }
     return bits;
+#endif
+}
+
+// The same for the end of a struct. Apart, because a compiler keeps less in registers around the loop over all blocks with it.
+[[gnu::noinline]] inline uint64_t differing_last_bytes(const unsigned char* a, const unsigned char* b, size_t count) {
+    unsigned char x[64]{}, y[64]{};
+    std::memcpy(x, a, count);
+    std::memcpy(y, b, count);
+    return differing_bytes(x, y);
 }
 
 // Bytes of a block that belong to registers, the last byte of each owner's share, and all before it in that share.
@@ -3575,7 +3628,7 @@ inline void mark_changed(const Regs& old_values, const Regs& new_values, uint64_
         for (size_t block = runs[n].from; block < runs[n].to; ++block) {
             const size_t at = block * 64;
             const auto [used, last, before] = blocks[block];
-            const uint64_t bytes = differing_bytes(a + at, b + at, std::min<size_t>(64, sizeof(Regs) - at)) & used;
+            const uint64_t bytes = (block < sizeof(Regs) / 64 ? differing_bytes(a + at, b + at) : differing_last_bytes(a + at, b + at, sizeof(Regs) - at)) & used;
             // Adding ones before the last byte of a register carries into it if any of them differs.
             changed[count] = {(((bytes & ~last) + before) | bytes) & last, at};
             count += changed[count].bits != 0;
@@ -3775,6 +3828,18 @@ inline VSlotRef VSlotRef::make(std::coroutine_handle<> c, std::shared_ptr<VProc>
     return ref;
 }
 
+inline std::shared_ptr<VProc> VSlotRef::retire() noexcept {
+    if (p->strong != 1 || p->weak != 1 || !p->proc || p->proc->spare_slot) {
+        auto proc = p->proc;
+        reset();
+        return proc;
+    }
+    // The usual case: nothing else names the slot, so it and the reference change hands uncounted.
+    auto proc = std::move(p->proc);
+    proc->spare_slot.reset(std::exchange(p, nullptr));
+    return proc;
+}
+
 inline void VSlotRef::release(VCoroSlot* s) noexcept {
     if (auto c = std::exchange(s->coro, nullptr)) c.destroy();
     // Dropping the process can free it, along with a slot it was just given back.
@@ -3849,13 +3914,11 @@ struct VCoroHandle {
             }
         }
         auto c = std::exchange(s->coro, nullptr);
-        auto p = s->proc;
-        if (p) {
+        if (VProc* p = s->proc.get()) {
             if (p->suspended_slot.p == s.get()) p->suspended_slot.reset();
             if (p->state != VProc::KILLED) p->state = VProc::RUNNING;
         }
-        s.reset();
-        VProcActiveGuard _active_guard{std::move(p)};
+        VProcActiveGuard _active_guard{s.retire()};
         c.resume();
         return true;
     }
@@ -3869,14 +3932,16 @@ struct VWaitList {
     size_t sweep_at = 64;
 
     void add(VCoroHandle&& h) {
-        std::vector<VCoroHandle> dead;
-        if (items.size() >= sweep_at) {
-            auto first_dead = std::stable_partition(items.begin(), items.end(),
-                                                    [](const VCoroHandle& w) { return !w.dead(); });
-            dead.assign(std::make_move_iterator(first_dead), std::make_move_iterator(items.end()));
-            items.erase(first_dead, items.end());
-            sweep_at = std::max<size_t>(64, items.size() * 2);
+        if (items.size() < sweep_at) {
+            items.push_back(std::move(h));
+            return;
         }
+        std::vector<VCoroHandle> dead;
+        auto first_dead = std::stable_partition(items.begin(), items.end(),
+                                                [](const VCoroHandle& w) { return !w.dead(); });
+        dead.assign(std::make_move_iterator(first_dead), std::make_move_iterator(items.end()));
+        items.erase(first_dead, items.end());
+        sweep_at = std::max<size_t>(64, items.size() * 2);
         items.push_back(std::move(h));
         // Releasing a waiter can run destructors that reach this list, so `dead` goes last.
     }
@@ -3885,6 +3950,10 @@ struct VWaitList {
 
     // Moves the live waiters to the end of `to`. Both lists keep their storage.
     void move_live_to(std::vector<VCoroHandle>& to) {
+        if (to.empty() && std::none_of(items.begin(), items.end(), [](const VCoroHandle& w) { return w.dead(); })) {
+            items.swap(to);
+            return;
+        }
         std::vector<VCoroHandle> dead;
         for (auto& h : items) (h.dead() ? dead : to).push_back(std::move(h));
         items.clear();
@@ -3900,6 +3969,11 @@ struct VResumeBatch {
 
 private:
     bool resume_all(std::vector<VCoroHandle>& queue) {
+        if (queue.size() == 1) {
+            VCoroHandle only = std::move(queue.front());
+            queue.clear();
+            return only.resume();
+        }
         auto batch = std::move(storage);
         batch.swap(queue);
         bool any = false;
