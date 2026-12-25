@@ -51,7 +51,7 @@ int usage() {
                  "[--timescale-override spec] [--no-assert-case] [--no-fold-wires] [--x-assign mode] [--x-initial mode] [--autoflush] [--settle-reads] [--early-disable-iff] [--self-driven] "
                  "[--systemc class file] [--pins-bv width] [--pins-sc-uint] [--pins-sc-uint-bool] [--pins-sc-biguint] [--pins-uint8] "
                  "[--vpi product] [--metacomments file] [--vpi-rules file] [--public-depth levels] [--public-params] [--public-ignore] "
-                 "[--savable] [--root-access] [--model-name name] [--stats file] [--make-json file] "
+                 "[--savable] [--save-state] [--root-access] [--model-name name] [--stats file] [--make-json file] "
                  "[--coverage-{line,toggle,user,expr,fsm,underscore}] [--trace-coverage] [--coverage-keep-modules] "
                  "[--coverage-expr-max n] [--coverage-max-width n] [--coverage-rules file.vlt]\n";
     return 2;
@@ -233,6 +233,9 @@ int run(int argc, char** argv) {
             ++i;
         } else if (arg == "--savable") {
             opts.savable = true;
+            ++i;
+        } else if (arg == "--save-state") {
+            opts.state_file = true;
             ++i;
         } else if (arg == "--root-access") {
             opts.root_access = true;

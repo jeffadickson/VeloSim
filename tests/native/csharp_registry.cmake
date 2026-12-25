@@ -77,6 +77,7 @@ set(registered_probes
   settleloop
   settleskip
   portrace
+  savestate
   manyprocesses
   deepnest
   copyread
@@ -85,6 +86,7 @@ set(registered_probes
   splitblocks
   splitkeeps
   consttables consttableonly waitskip manyclocks manyedges wholearrays manymemories latestores plaindelays manyparts splitbus sharedreset localwires
+  partlydriven
   splitflow wholebits boolasserts trackedasserts
   directregs outlinedregs paddedregs viflogic manyregs
   partloops

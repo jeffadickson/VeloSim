@@ -54,6 +54,7 @@ SKIP_NOTE = re.compile(r"^\s*// Recalculates (?:(only) logic|all logic after eac
 BUSY_PROCESSORS, BUSY_WINDOWS, UNSTEADY = 0.3, 15, 1.15
 SLOWER = 0.93  # A design whose speed against Verilator fell below this share of the last night's is listed.
 MOST_OUTPUT = 50_000_000  # Characters read from a wavediff
+MOST_ELEMENTS = 2048  # Verilator writes code for each element of a memory in a waveform, so compare_state.py skips larger ones.
 KEPT_NIGHTS = 5  # Nights whose waveforms stay on disk when the two wavediffs disagree.
 CYCLES_FILE = "_rtlmeter_cycles.txt"
 LIMITS = {"elaborate": 300, "generate": 300, "compile": 1500, "verilate": 900, "check": 150}  # seconds
@@ -466,6 +467,8 @@ def judge(tool: Path, first: Path, second: Path) -> tuple:
 # ---------------------------------------------------------------- building models
 
 class Bench:
+    state = False  # Build models that can write their whole state, for compare_state.py
+
     def __init__(self, options):
         self.options = options
         self.root = options.root
@@ -601,7 +604,25 @@ class Bench:
     # -- one model
 
     def utilities(self) -> Path:
-        return self.src / "rtlmeter/rtl/__rtlmeter_utils.sv"  # Counts cycles, and stops at +max_cycles.
+        original = self.src / "rtlmeter/rtl/__rtlmeter_utils.sv"
+        if not self.state:
+            return original
+        # For compare_state.py: "+state" with "+max_cycles" writes one time step to the waveform, the last one.
+        # "+trace" has to be there as well, because RTLMeter's main program looks for it.
+        text, stop, start = original.read_text(), "    if (cycles >= max_cycles) begin\n", 'if ($test$plusargs("trace")) begin'
+        if stop not in text or start not in text:
+            raise Failure("elaborate: RTLMeter's helper module has changed")
+        changed = self.work / "state_utils.sv"
+        self.work.mkdir(parents=True, exist_ok=True)
+        dump = """`ifdef __RTLMETER_TRACE_VCD
+      if ($test$plusargs("state")) begin
+        $dumpfile("trace.vcd");
+        $dumpvars;
+      end
+`endif
+"""
+        changed.write_text(text.replace(stop, stop + dump).replace(start, 'if ($test$plusargs("trace") && !$test$plusargs("state")) begin'))
+        return changed
 
     def includes(self, design: Design, out: Path) -> Path:
         folder = out / "include"
@@ -639,6 +660,8 @@ class Bench:
             elaborate += ["-D", f"{name}={value}"]
         if trace:
             generate.append("--trace")
+        elif self.state:
+            generate.append("--save-state")
         if design.cpp:
             generate += ["--dpi-hdr", out / "Vsim__Dpi.h"]
         times = {}
@@ -660,6 +683,8 @@ class Bench:
                 shutil.copy(f, out)
             extra = ["-DVERILATOR", *design.cpp]
         level = ["-O1"] if trace else [*CXX_OPTIONS, LINE_NUMBERS]
+        if self.state:
+            level.append('-DVS_STATE_FILE="state.vcd"')
         # Several files at once, as Verilator's makefile does. VELOSIM_SINGLE_FILE=1 keeps the model in one.
         divided = [self.builder, "--model", out / "Vt.h", "-j", self.options.jobs, "--"] if self.builder.is_file() else []
         step("compile", [*divided, CXX, "-std=c++20", *level, "-pthread", f"-I{out}", f"-I{self.runtime}", "-DVS_TIMING_LOOP=1",
@@ -675,17 +700,18 @@ class Bench:
             key.update(Path(f).read_bytes())
         threads = str(self.options.threads)
         key.update(json.dumps([VERILATOR_VERSION, CXX, CXX_OPTIONS, design.top, design.clock, design.defines,
-                               design.options, trace, threads], sort_keys=True, default=str).encode())
+                               design.options, trace, threads, *(["state"] if self.state else [])], sort_keys=True, default=str).encode())
+        kind = "state" if self.state else str(trace)
         out = self.root / "verilator-models" / f"{design.name}-{key.hexdigest()[:16]}"
         exe = out / "obj/Vsim"
         if (out / "times.json").is_file() and exe.is_file():
             return exe, json.loads((out / "times.json").read_text())
         for old in out.parent.glob(f"{design.name}-*"):  # Models of older sources or options
-            if (old / "kind").is_file() and (old / "kind").read_text() == str(trace):
+            if (old / "kind").is_file() and (old / "kind").read_text() == kind:
                 shutil.rmtree(old)
         shutil.rmtree(out, ignore_errors=True)
         out.mkdir(parents=True)
-        (out / "kind").write_text(str(trace))
+        (out / "kind").write_text(kind)
         defines = {"__RTLMETER_MAIN_CLOCK": design.clock, **design.defines}
         if trace:
             defines["__RTLMETER_TRACE_VCD"] = 1
@@ -695,6 +721,8 @@ class Bench:
                 *(o for o in design.options if o != "-Wno-USEBEFOREDECL")]  # 5.050 doesn't know that warning yet.
         if trace:
             args.append("--trace-vcd")
+        if self.state:
+            args += ["--trace-max-array", str(MOST_ELEMENTS), "--trace-max-width", "0"]
         args += [f"+define+{name}={value}" for name, value in defines.items()]
         if design.cpp_includes:
             for f in design.cpp_includes:
