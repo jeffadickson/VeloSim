@@ -25344,7 +25344,9 @@ protected:
                 break;
             case IK::Seq:
                 for (auto& e : it.edges) it.edge_use.emplace_back(edge_id(e.second, it.lscope), e.first);
-                for (Node* cn : it.chg_nodes) it.chg_use.push_back(chg_id(cn, it.lscope));
+                // Two inputs of a module can be the same signal outside.
+                for (Node* cn : it.chg_nodes)
+                    if (const int id = chg_id(cn, it.lscope); std::ranges::find(it.chg_use, id) == it.chg_use.end()) it.chg_use.push_back(id);
                 if (it.is_seq_udp && it.prim) {
                     gen_seq_udp_item(it);
                     break;
