@@ -281,6 +281,10 @@ int main(int argc, char** argv) {
             const std::string_view n = i + 1 < argc ? argv[i + 1] : "";
             if (n.empty() || std::from_chars(n.data(), n.data() + n.size(), opts.plan_threads).ptr != n.data() + n.size() || opts.plan_threads < 1 || opts.plan_threads > 64) return usage();
             i += 2;
+        } else if (arg == "--plan-profile") {
+            if (i + 1 >= argc) return usage();
+            opts.plan_profile = argv[i + 1];
+            i += 2;
         } else if (arg == "--no-assert-case") {
             if (seen_no_assert_case) return usage();
             seen_no_assert_case = true;

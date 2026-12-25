@@ -41,6 +41,8 @@ struct EmitOptions {
     uint32_t threads = 1;
     /// Threads that share the work of one clock cycle (1 = none, and the model has no code for them).
     uint32_t plan_threads = 1;
+    /// File that a model compiled with VELOSIM_COUNT_RUNS wrote: how often each part ran, for a more even plan.
+    std::string plan_profile;
     /// Verilator-style model API (VerilatedContext constructor, contextp(), eventsPending(), nextTimeSlot()).
     bool verilator_compat = false;
     /// Register scopes/signals/arrays with the VPI runtime (velosim_verilated.hpp).

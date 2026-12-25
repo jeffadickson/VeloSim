@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <memory>
@@ -29782,14 +29783,19 @@ protected:
         auto line = order();
         std::vector<int> task(cells.size(), 0);
         cell_task_.clear();
+        cell_pieces_.clear();
+        std::vector<int> key(cells.size(), 0); // First item of each piece, which is the same in every plan
         if (divides()) {
+            read_profile();
             std::vector<GraphPiece> pieces(line.size());
             std::vector<int> at(cells.size(), 0);
             int last_ordered = -1;
             for (size_t n = 0; n < line.size(); ++n) {
                 const Cell& a = cells[static_cast<size_t>(line[n])];
                 at[static_cast<size_t>(line[n])] = static_cast<int>(n);
-                pieces[n].cost = std::max<size_t>(1, a.size / 40);
+                int& first = key[static_cast<size_t>(line[n])] = INT_MAX;
+                for (int u : a.units) for (int i : settle_units_[static_cast<size_t>(u)]) first = std::min(first, i);
+                pieces[n].cost = piece_cost(first, a.size / 40);
                 for (int f : a.from) pieces[n].from.push_back(at[static_cast<size_t>(f)]);
                 if (std::any_of(a.units.begin(), a.units.end(), [&](int u) {
                         const auto& unit = settle_units_[static_cast<size_t>(u)];
@@ -29811,6 +29817,7 @@ protected:
                 if (divides()) cell_task_.push_back(task[static_cast<size_t>(c)]);
             }
             last_task = task[static_cast<size_t>(c)];
+            if (divides()) cell_pieces_.emplace_back(static_cast<int>(runs.size()) - 1, key[static_cast<size_t>(c)]);
             runs.back().first += a.size;
             runs.back().second.insert(runs.back().second.end(), a.units.begin(), a.units.end());
         }
@@ -30048,8 +30055,7 @@ protected:
                 auto& condition = wakes[others];
                 condition += (condition.empty() ? "" : " | ") + ("!(" + old + " == " + s->second->cpp + ")");
             }
-            for (const auto& [others, condition] : wakes) overhead[c] += 6;
-            overhead[c] += 6 + 4 * static_cast<size_t>(std::count(save.begin(), save.end(), '\n'));
+            overhead[c] += 6 * (1 + wakes.size()) + 4 * static_cast<size_t>(std::count(save.begin(), save.end(), '\n'));
             if (divides()) code[c] = own_flags(std::move(code[c]));
             std::string& o = parts[static_cast<size_t>(word)];
             if (divides() && (outside.empty() || outside.back().task != cell_task_[c])) {
@@ -30059,7 +30065,7 @@ protected:
                 outside.push_back({cell_task_[c], first, {}});
             }
             Outside* const out = divides() ? &outside.back() : nullptr;
-            o += "    if (_run[" + std::to_string(word) + "] & " + lit(uint64_t{1} << bit) + ") {\n" + save + code[c];
+            o += "    if (_run[" + std::to_string(word) + "] & " + lit(uint64_t{1} << bit) + ") {\n" + (divides() ? "    VELOSIM_RUNS(" + std::to_string(c) + ")\n" : std::string()) + save + code[c];
             for (const auto& [others, condition] : wakes) o += wake_cells(others, "    ", condition, out);
             o += wake_cells(always, "    ", {}, out) + "    }\n";
         }
@@ -30132,7 +30138,7 @@ protected:
                 if (const uint64_t causes = cov_waits_for(*items_[static_cast<size_t>(i)])) counting[causes].insert(cell_of_.at(i));
             for (const auto& [causes, cells] : counting) o += wake_cells(cells, "    ", "_vcov_cause & " + lit(causes));
         }
-        if (divides()) o += "    if (_divide(_marked_cost())) {\n      _settle_divided();\n      return;\n    }\n";
+        if (divides()) o += "#ifdef VELOSIM_COUNT_RUNS\n    _counts.step(_marked_cost());\n#endif\n    if (_divide(_marked_cost())) {\n      _settle_divided();\n      return;\n    }\n";
         for (const int n : word_order) {
             const std::string N = std::to_string(n);
             if (divides()) { o += "    _settle_alone();\n"; break; }
@@ -31647,7 +31653,9 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         o += "\n";
         if (!random_classes_.empty()) o += "#include <sstream>\n#include <locale>\n#include <stdexcept>\n";
         if (compat() || has_dpi_) o += "#include \"velosim_verilated.hpp\"\n\n";
-        if (divides()) o += "#include <atomic>\n#include <cstdlib>\n#include <memory>\n#include \"velosim_threads.hpp\"\n\n// Instructions behind the first marks of a step from which on threads share it. Tests set 0.\n#ifndef VELOSIM_WORTH_DIVIDING\n#define VELOSIM_WORTH_DIVIDING 3000\n#endif\n\n";
+        if (divides()) o += "#include <atomic>\n#include <cstdlib>\n#include <memory>\n#include \"velosim_threads.hpp\"\n\n// Instructions behind the first marks of a step from which on threads share it. Tests set 0, which also divides while the machine is busy.\n#ifndef VELOSIM_WORTH_DIVIDING\n#define VELOSIM_WORTH_DIVIDING 3000\n#endif\n"
+                         "// Counts for a better plan: compile with VELOSIM_COUNT_RUNS, and a run writes them to the file VELOSIM_PLAN_PROFILE names.\n"
+                         "#ifdef VELOSIM_COUNT_RUNS\n#include <cstdio>\n#define VELOSIM_RUNS(cell) _counts.cell_ran(cell);\n#else\n#define VELOSIM_RUNS(cell)\n#endif\n\n";
         if (!general_rules_.empty()) o += "#include \"velosim_solver.hpp\"\n\n";
         for (const std::string& block : opts_.header_blocks) o += block + "\n";
         o += "namespace vsim_rt {\n";
@@ -32450,7 +32458,12 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             if (items_[i]->k == IK::Seq) {
                 seq_id[static_cast<int>(i)] = sid;
                 const int id = sid++;
-                if (!direct_seqs_.count(static_cast<int>(i))) o += "  void seq" + std::to_string(id) + "() {\n" + items_[i]->code + "  }\n";
+                if (!direct_seqs_.count(static_cast<int>(i))) {
+                    // One that may run on any thread, see eval_p0().
+                    const std::string& code = items_[i]->code;
+                    const bool shares = divides() && !names(code, "return") && only_computes(reached_code(code));
+                    o += "  void seq" + std::to_string(id) + "() {\n" + (shares ? shared_flag(code) : code) + "  }\n";
+                }
             }
         o += "  void init_static() {\n";
         if (cov_active_) o += "    _vcov_on = _vcov_static;\n    _vcov_static = 0;\n";
@@ -33021,6 +33034,10 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 std::unordered_map<int, size_t> joined_costs;
                 std::unordered_set<int> joined_in_order; // Groups with a process that must keep its place
                 clocked_tasks_.clear();
+                if (divides()) {
+                    clocked_triggers_.clear();
+                    for (const auto& ready : run) clocked_triggers_.emplace_back(ready.trigger, ready.item);
+                }
                 std::unordered_set<int> gone;                // The other processes of the groups
                 // Processes that only schedule updates can run in any order. Not those that share a variable which one of
                 // them stores at once, nor those that schedule the same variable, where the last one wins.
@@ -33229,7 +33246,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                      (skips_settle_ ? settle_call() : "eval_comb" + K + "();") + "\n    }\n";
             }
             o += (!commits_early() ? "  }\n" : P.edge_code.empty() && P.chg_code.empty() ? "    return 0;\n  }\n" : "    return _left;\n  }\n") + joined_seqs;
-            if (divides() && skips_settle_) o += clocked_plan(cls);
+            if (divides() && skips_settle_) o += count_members() + clocked_plan(cls);
         }
         if (vpi()) {
             o += "  uint64_t _synced_writes = 0;\n  void _vpi_sync() {\n    if (vsim_rt::g_host_writes != _synced_writes) {\n      _synced_writes = vsim_rt::g_host_writes;\n";

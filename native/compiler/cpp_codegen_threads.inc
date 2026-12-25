@@ -21,6 +21,32 @@ std::vector<size_t> word_cost_;                  // Average cost of a cell in ea
 struct ClockedTask { std::string code; size_t cost; int trigger; int lane; };
 std::vector<ClockedTask> clocked_tasks_;         // What the plan for clocked processes runs
 std::vector<size_t> task_cost_;
+std::vector<std::pair<int, int>> cell_pieces_;     // Each cell with the pieces of the graph that it was made of
+std::vector<std::pair<int, int>> clocked_triggers_; // Each trigger with the items that it starts
+
+// How often things ran in an earlier simulation of the same design (EmitOptions::plan_profile). A wrong or outdated profile
+// makes a plan slower, never a result different.
+std::unordered_map<int, uint64_t> piece_runs_, clocked_runs_;
+uint64_t profiled_steps_ = 0;
+void read_profile() {
+    piece_runs_.clear();
+    clocked_runs_.clear();
+    profiled_steps_ = 0;
+    if (opts_.plan_profile.empty()) return;
+    std::ifstream in(opts_.plan_profile);
+    std::string kind;
+    uint64_t steps = 0, count = 0;
+    if (!(in >> kind >> steps) || kind != "steps" || steps == 0) throw std::runtime_error("VSIM_PLAN_PROFILE " + opts_.plan_profile + " is not a profile of a simulation");
+    for (int item = 0; in >> kind >> item >> count;) (kind == "piece" ? piece_runs_ : clocked_runs_)[item] = count;
+    profiled_steps_ = steps;
+}
+
+// Instructions that a piece takes in an average step
+size_t piece_cost(int first, size_t size) const {
+    const auto runs = piece_runs_.find(first);
+    if (profiled_steps_ && runs != piece_runs_.end()) size = static_cast<size_t>(static_cast<double>(size) * static_cast<double>(runs->second) / static_cast<double>(profiled_steps_));
+    return std::max<size_t>(1, size);
+}
 
 // Where a task marks the cells of later tasks: a place in `_out` for each word.
 struct Outside {
@@ -168,7 +194,7 @@ std::string plan_members(const std::string& cls) const {
     o += "  void _start_threads() { _pool = std::make_unique<vsim_rt::WorkerPool>(vsim_rt::WorkerPool::usable_lanes(" + count + "u)); }\n"
          "  // Whether to divide a step. VELOSIM_THREADS=1 turns threads off, and a machine with fewer processors has none to spare.\n"
          "  bool _divide(const uint64_t _cost) {\n    if (_cost < VELOSIM_WORTH_DIVIDING || !_threads_wanted) return false;\n"
-         "    if (!_pool) _start_threads();\n    return _pool->lanes() == " + count + "u && !_pool->held_up();\n  }\n"
+         "    if (!_pool) _start_threads();\n    return _pool->lanes() == " + count + "u && !(VELOSIM_WORTH_DIVIDING && _pool->held_up());\n  }\n"
          "  void _settle_divided() {\n    _out_used = true;\n    _pool->run(" + count + "u, [](void* _model, unsigned _lane, uint64_t _number) {\n"
          "      " + cls + "& _m = *static_cast<" + cls + "*>(_model);\n      const uint64_t _base = _number * " + stride + "u;\n      try {\n        switch (_lane) {\n" + cases + "        default: break;\n        }\n"
          "      } catch (...) {\n        _m._progress[_lane].tasks.store(_base + " + stride + "u - 1, std::memory_order_release); // Nobody may wait for it forever\n        throw;\n      }\n"
@@ -188,7 +214,11 @@ void divide_clocked() {
     for (int i : parts_[0].comb)
         for (int w : items_[static_cast<size_t>(i)]->rw.writes) lane_of_[w] = cell_lane[static_cast<size_t>(cell_of_.at(i))];
     std::vector<int> order = parts_[0].seq;
-    const auto cost = [&](int i) { return items_[static_cast<size_t>(i)]->code.size() + 1; };
+    const auto cost = [&](int i) {
+        const size_t size = items_[static_cast<size_t>(i)]->code.size() + 1;
+        const auto runs = clocked_runs_.find(i);
+        return runs == clocked_runs_.end() ? size : static_cast<size_t>(static_cast<double>(size) * static_cast<double>(runs->second) / static_cast<double>(profiled_steps_)) + 1;
+    };
     std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return cost(a) > cost(b); });
     size_t total = 0;
     for (int i : order) total += cost(i);
@@ -343,8 +373,31 @@ std::string share_clocked(const std::string& serial) const {
     std::string due = "0u", fires;
     for (const auto& [t, cost] : costs) due += " + (t" + std::to_string(t) + " ? " + std::to_string(cost) + "u : 0u)";
     for (const auto& [t, cost] : costs) fires += "          _fires[" + std::to_string(t) + "] = t" + std::to_string(t) + ";\n";
-    return "        if (" + std::string(may_wait_ && !direct_regs_.empty() ? "!_wait && " : "") + "_divide(" + due + ")) {\n" + fires +
+    std::string count;
+    for (const auto& [t, cost] : costs) count += "        _counts.fired[" + std::to_string(t) + "] += t" + std::to_string(t) + ";\n";
+    return "#ifdef VELOSIM_COUNT_RUNS\n" + count + "#endif\n        if (" + std::string(may_wait_ && !direct_regs_.empty() ? "!_wait && " : "") + "_divide(" + due + ")) {\n" + fires +
            (may_wait_ && !direct_regs_.empty() ? "          _clocked_was = &_was;\n" : "") + "          _run_clocked();\n        } else {\n" + serial + "        }\n";
+}
+
+// Counters of a model that is compiled with VELOSIM_COUNT_RUNS.
+std::string count_members() const {
+    int last = 0;
+    std::string pieces, triggers;
+    for (const auto& [cell, item] : cell_pieces_) pieces += "{" + std::to_string(cell) + "," + std::to_string(item) + "},";
+    for (const auto& [trigger, item] : clocked_triggers_) {
+        triggers += "{" + std::to_string(trigger) + "," + std::to_string(item) + "},";
+        last = std::max(last, trigger);
+    }
+    return "#ifdef VELOSIM_COUNT_RUNS\n  struct PlanCounts {\n    std::array<uint64_t, " + std::to_string(cells_.size() + 1) + "> cells;\n    std::array<uint64_t, " + std::to_string(last + 1) +
+           "> fired;\n    uint64_t steps;\n    bool counts;\n"
+           "    void step(const uint64_t _cost) {\n      counts = _cost >= VELOSIM_WORTH_DIVIDING;\n      steps += counts;\n    }\n"
+           "    void cell_ran(const size_t _cell) { cells[_cell] += counts; }\n"
+           "    ~PlanCounts() {\n      const char* const _name = std::getenv(\"VELOSIM_PLAN_PROFILE\");\n      std::FILE* const _file = _name ? std::fopen(_name, \"w\") : nullptr;\n      if (!_file) return;\n"
+           "      static constexpr int _pieces[][2] = {" + pieces + "{-1,0}};\n      static constexpr int _clocked[][2] = {" + triggers + "{-1,0}};\n"
+           "      std::fprintf(_file, \"steps %llu\\n\", static_cast<unsigned long long>(steps));\n"
+           "      for (const auto& _p : _pieces)\n        if (_p[0] >= 0) std::fprintf(_file, \"piece %d %llu\\n\", _p[1], static_cast<unsigned long long>(cells[static_cast<size_t>(_p[0])]));\n"
+           "      for (const auto& _p : _clocked)\n        if (_p[0] >= 0) std::fprintf(_file, \"clocked %d %llu\\n\", _p[1], static_cast<unsigned long long>(fired[static_cast<size_t>(_p[0])]));\n"
+           "      std::fclose(_file);\n    }\n  };\n  inline static PlanCounts _counts; // Static, so all of it starts out zero\n#endif\n";
 }
 
 std::string clocked_plan(const std::string& cls) const {
