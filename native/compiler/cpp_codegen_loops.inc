@@ -293,7 +293,14 @@
             if (depth > 200) return false;
             switch (s->object_type()) {
                 case OT::Begin:
-                    if (!lst(s, "Variables").empty()) return false;
+                    if (!lst(s, "Array_vars").empty()) return false;
+                    for (Node* variable : lst(s, "Variables")) {
+                        switch (variable->object_type()) {
+                            case OT::BitVar: case OT::LogicVar: case OT::ByteVar: case OT::ShortIntVar: case OT::IntVar: case OT::LongIntVar: break;
+                            default: return false;
+                        }
+                        if (!plain_value(ref1(variable, "Expr"), plain_value)) return false;
+                    }
                     for (Node* part : lst(s, "Stmts")) if (!again(part, again, depth + 1)) return false;
                     return true;
                 case OT::IfStmt: case OT::IfElse:
@@ -377,6 +384,18 @@
         o += ind_s(in) + "q_" + a->cpp + ".put(" + affine_text(*offset) + ", " + value + ");\n";
         loop_stores_->push_back({lv.arr, affine_text(first), affine_text(last)});
         return true;
+    }
+
+    static constexpr size_t kUnrolledSize = 256 * 1024; // Characters of code that a loop may turn into
+    size_t unrolled_size_ = 0;                          // of the unrolled loops within the current one
+
+    // Whether a loop body reads or writes parts of a vector at places that depend on the index. Such a part needs
+    // range checks, masks and shifts, and a wide vector a word address too. Once the index is a constant, they are gone.
+    static bool gains_from_unrolling(std::string_view text, std::string_view index) {
+        if (text.find("co_await") != std::string_view::npos || text.find(index) == std::string_view::npos) return false;
+        for (const std::string_view part : {".extract_u64(", ".extract<", ".set_u64(", ".set_wide(", ".get64(", "vsim_bit(", "vsim_slice_shr(", "vsim_smod("})
+            if (text.find(part) != std::string_view::npos) return true;
+        return false;
     }
 
     // Bits that a loop selects one by one from a vector, such as `v[31 - i]`.
@@ -503,9 +522,13 @@
             emit_store(parse_lv(sum->target), and_mask("static_cast<uint64_t>(" + total + ")", to->w), false, comb, o, in + 1);
             o += I + "}\n";
         } else {
-            o += I + head;
-            gen_loop_body(s, [&](Node* statement) { gen_stmt(statement, o, in + 1, comb); });
-            o += I + "}\n";
+            std::string text;
+            const size_t outer_size = std::exchange(unrolled_size_, 0);
+            gen_loop_body(s, [&](Node* statement) { gen_stmt(statement, text, in + 1, comb); });
+            const size_t size = (text.size() + unrolled_size_) * turns;
+            const bool unroll = turns > 1 && turns <= 64 && size <= kUnrolledSize && gains_from_unrolling(text, index);
+            unrolled_size_ = outer_size + (unroll ? size : unrolled_size_);
+            o += I + (unroll ? "VSIM_UNROLL " : "") + head + text + I + "}\n";
         }
         loop_indices_.erase(loop->index);
         innermost_ = outer;
@@ -528,6 +551,9 @@
         return R"(template <uint64_t Mask> struct NbaQueue : std::vector<Nba> {
   void put(int64_t i, uint64_t v) { push_back({static_cast<uint32_t>(i), Mask, v}); }
   void wrote(int64_t, int64_t) {}
+  template <class From> void assign(const From& from) {
+    for (uint32_t i = 0; i < from.size(); ++i) put(i, static_cast<uint64_t>(from[i]));
+  }
 };
 template <class T, size_t N, bool Whole> struct NbaCopy {
   std::array<T, N> next{};
@@ -541,7 +567,16 @@ template <class T, size_t N, bool Whole> struct NbaCopy {
     next[w.idx] = static_cast<T>((static_cast<uint64_t>(next[w.idx]) & ~w.mask) | w.val);
     wrote(w.idx, w.idx);
   }
+  template <class From> void assign(const From& from) {
+    std::copy_n(from.begin(), N, next.begin());
+    first = 0;
+    end = N;
+  }
   bool empty() const { return first >= end; }
+  // A next state usually starts as a copy of the old one, and often stays that.
+  bool differs(const std::array<T, N>& now) const {
+    return !empty() && !std::equal(next.begin() + first, next.begin() + end, now.begin() + first);
+  }
   void clear() {}
   void align(const std::array<T, N>& now) { next = now; first = N; end = 0; }
   void commit(std::array<T, N>& now) {
@@ -560,6 +595,11 @@ template <class T, size_t N, bool Whole> struct NbaCopy {
         if (opts_.savable) return "  std::vector<Nba> q_" + a.cpp + ";\n";
         return "  " + (a.nba_copy ? "NbaCopy<" + arr_elem_cpp_type(&a) + ", " + std::to_string(a.depth) + (a.nba_apart ? ", false>" : ", true>") : "NbaQueue<" + lit(maskv(a.ew)) + ">") +
                " q_" + a.cpp + ";\n";
+    }
+
+    static void schedules_whole(Arr* a) {
+        a->nba = true;
+        a->nba_span = {std::min<int64_t>(a->nba_span.first, 0), std::max<int64_t>(a->nba_span.second, a->depth)};
     }
 
     void plan_copies() {

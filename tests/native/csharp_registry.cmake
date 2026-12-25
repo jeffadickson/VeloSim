@@ -83,9 +83,10 @@ set(registered_probes
   buspieces
   splitblocks
   splitkeeps
-  consttables consttableonly waitskip splitbus sharedreset localwires
-  splitflow wholebits boolasserts
+  consttables consttableonly waitskip manyclocks manyedges wholearrays splitbus sharedreset localwires
+  splitflow wholebits boolasserts trackedasserts
   directregs outlinedregs paddedregs viflogic manyregs
+  partloops
   forceskip
   quietclock
   clocksteps clocknba
@@ -113,7 +114,7 @@ set(registered_probes
   recordindex rowslices portelements observedclock recordtext recordrows streambits sampledclock
   mixedwrites modelstats wavescope objectnba
   mathformats storedtwo_4state strongdelays
-  constvectors vectorpatterns ifacerecords onebitvector startupwaits upwardnames partforces forceloops widepast longchains alwaysprocess largeloop manyclocks longconcat forkarrays
+  constvectors vectorpatterns ifacerecords onebitvector startupwaits upwardnames partforces forceloops widepast longchains alwaysprocess largeloop gatedclocks longconcat forkarrays
   libstrings libclasses libarrays librandom libresults libforks softbases
   solverobjects solverrules solverforms solverlists solverelements solverlegal
 )

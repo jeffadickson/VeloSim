@@ -206,11 +206,17 @@ void cov_find_causes() {
     }
 }
 
+/// Causes that make a combinational item count, or 0 if it has nothing to count.
+uint64_t cov_waits_for(const Item& it) const {
+    if (!cov_active_ || it.code.find("_vcov") == std::string::npos) return 0;
+    const auto causes = cov_causes_.find(&it);
+    return causes == cov_causes_.end() ? kCovAll : causes->second;
+}
+
 /// Code of a combinational item, counting only if one of its causes is pending.
 std::string cov_gated(const Item& it) const {
-    if (!cov_active_ || it.code.empty()) return it.code;
-    const auto causes = cov_causes_.find(&it);
-    return "    _vcov_on = (_vcov_cause & " + lit(causes == cov_causes_.end() ? kCovAll : causes->second) + ") != 0;\n" + it.code;
+    const uint64_t causes = cov_waits_for(it);
+    return causes ? "    _vcov_on = (_vcov_cause & " + lit(causes) + ") != 0;\n" + it.code : it.code;
 }
 
 /// Notes which watched signals changed since the last evaluation.
@@ -236,16 +242,44 @@ std::string cov_members() const {
     std::string o = "  // ---- Coverage ----\n  static inline const vsim_rt::CoveragePoint _vcov_points[] = {\n";
     for (const auto& p : cov_.points) o += "    {" + quoted(p.key) + ", " + quoted(p.hier) + "},\n";
     o += "  };\n  uint32_t* _vcov = nullptr;\n  uint32_t _vcov_on = 1, _vcov_static = 0;\n"
-         "  uint64_t _vcov_cause = 0, _vcov_next = 0;\n  bool _vcov_hold = true;\n";
+         "  uint64_t _vcov_cause = 0, _vcov_next = 0;\n  bool _vcov_hold = true, _vcov_done = false, _vcov_ran = false;\n";
     if (!cov_.captures.empty()) o += "  uint64_t _vcov_kept[" + std::to_string(cov_.captures.size()) + "] = {};\n";
     for (const auto& [name, type] : cov_probe_types_) o += "  " + type + " _vcov_was_" + name + "{};\n";
     return o;
 }
 
+/// Signals and arrays that can only change when a clocked process ran. A clock that moves without that leaves them alone.
+std::set<int> cov_clocked_only() const {
+    std::set<int> stays, moves;
+    if (!skips_settle_) return stays;
+    for (const auto& s : sigs_)
+        if (s->top_port || s->forced) moves.insert(s->id);
+    std::set<const Item*> settled;
+    for (int i : parts_[0].comb) {
+        settled.insert(items_[static_cast<size_t>(i)].get());
+        if (const auto causes = item_causes_.find(i); causes != item_causes_.end() && causes->second)
+            moves.insert(items_[static_cast<size_t>(i)]->rw.writes.begin(), items_[static_cast<size_t>(i)]->rw.writes.end());
+    }
+    for (const auto& it : items_)
+        if (it->k != IK::Seq && !settled.contains(it.get())) moves.insert(it->rw.writes.begin(), it->rw.writes.end());
+    for (bool grew = true; grew;) {
+        grew = false;
+        for (const Item* it : settled)
+            if (intersects(it->rw.reads, moves))
+                for (int w : it->rw.writes) grew |= moves.insert(w).second;
+    }
+    for (const auto& s : sigs_)
+        if (!moves.contains(s->id)) stays.insert(s->id);
+    for (const auto& a : arrs_)
+        if (!moves.contains(a->id)) stays.insert(a->id);
+    return stays;
+}
+
 /// Compares every covered signal with its last value, which is 0 at first, and follows the state machines that were clocked.
 std::string cov_toggle_method() const {
     if (!cov_active_) return {};
-    std::string fields, machines, body;
+    std::string fields, machines, body, clocked;
+    const std::set<int> clocked_only = cov_clocked_only();
     size_t number = 0;
     for (const auto& t : cov_.toggles) {
         const auto signal = sig_by_node_.find(t.variable);
@@ -262,7 +296,8 @@ std::string cov_toggle_method() const {
             for (; i < t.bits.size() && t.bits[i].element == element && t.bits[i].bit / 64 == word; ++i) mask |= uint64_t{1} << (t.bits[i].bit % 64);
             std::string value = s ? s->cpp : a->cpp + "[" + std::to_string(element) + "]";
             value = width > 64 ? "(" + value + ").w[" + std::to_string(word) + "]" : "static_cast<uint64_t>(" + value + ")";
-            body += "    vsim_rt::cover_toggles(_vcov + " + std::to_string(static_cast<size_t>(t.point) + 2 * first) + ", " + value + ", _vcov_last[" +
+            (clocked_only.contains(s ? s->id : a->id) ? clocked : body) +=
+                    "    vsim_rt::cover_toggles(_vcov + " + std::to_string(static_cast<size_t>(t.point) + 2 * first) + ", " + value + ", _vcov_last[" +
                     std::to_string(number++) + "], " + lit(mask) + ");\n";
         }
     }
@@ -298,7 +333,8 @@ std::string cov_toggle_method() const {
         body += "    }\n";
     }
     if (number) fields = "  uint64_t _vcov_last[" + std::to_string(number) + "] = {};\n";
-    return fields + machines + "  bool _vcov_quiet = false;\n  void _vcov_toggles() {\n" + body + "  }\n";
+    return fields + machines + "  bool _vcov_quiet = false;\n  void _vcov_toggles([[maybe_unused]] bool _ran = true) {\n" + body +
+           (clocked.empty() ? "" : "    if (_ran) {\n" + clocked + "    }\n") + "  }\n";
 }
 
 std::string cov_constructor() const {

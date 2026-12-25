@@ -385,8 +385,9 @@ private:
         if (!in_class) moved_names.insert(text(f.name));
     }
 
-    bool movable(size_t first, const Function& f, bool in_class) const {
-        if (!f.plain || !f.body || tokens[f.body].partner - f.body < opt.min_tokens) return false;
+    bool movable(size_t first, const Function& f, bool in_class, const std::string& owner) const {
+        const bool nested = owner.find("::") != owner.npos;
+        if (!f.plain || !f.body || tokens[f.body].partner - f.body < (nested ? opt.min_nested_tokens : opt.min_tokens)) return false;
         if (!in_class && !opt.namespace_functions) return false;
         for (size_t i = first; i < f.name; ++i) {
             if (one_of(i, {"template", "constexpr", "consteval", "friend", "typedef", "using", "auto", "decltype"})) return false;
@@ -464,7 +465,7 @@ private:
                 i = past_semicolon(tokens[f.open].partner + 1, end);
                 continue;
             }
-            if (!is_template && movable(first, f, in_class)) move(first, f, place, in_class);
+            if (!is_template && movable(first, f, in_class, owner)) move(first, f, place, in_class);
             else kept.emplace(text(f.name), tokens[f.body].partner - f.body);
             i = tokens[f.body].partner + 1;
         }
@@ -517,6 +518,19 @@ std::vector<std::vector<size_t>> balance(const std::vector<MovedFunction>& moved
         loads.push({load + moved[i].tokens, g});
     }
     for (auto& g : groups) std::sort(g.begin(), g.end());
+    return groups;
+}
+
+std::vector<std::vector<size_t>> in_order(const std::vector<MovedFunction>& moved, size_t count) {
+    count = std::max<size_t>(1, std::min(count, moved.size()));
+    size_t total = 0, before = 0;
+    for (const MovedFunction& f : moved) total += f.tokens;
+    std::vector<std::vector<size_t>> groups(count);
+    for (size_t i = 0; i < moved.size(); ++i) {
+        groups[std::min(count - 1, before * count / std::max<size_t>(total, 1))].push_back(i);
+        before += moved[i].tokens;
+    }
+    std::erase_if(groups, [](const auto& g) { return g.empty(); });
     return groups;
 }
 

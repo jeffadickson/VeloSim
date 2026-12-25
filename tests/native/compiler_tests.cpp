@@ -322,7 +322,7 @@ void sva_assertions() {
     CHECK(contains(r.header_source, "vsim_rt::sva::Prop _sva0;"), "concurrent assertion state emitted");
     CHECK(contains(r.header_source, "P.nonoverlap = true"), "non-overlapping implication recorded");
     CHECK(contains(r.header_source, "void _sva_tick()"), "assertion tick emitted");
-    CHECK(contains(r.header_source, "edge && _ctx->assertions().enabled(1u)"), "clocked assertions respect the host context");
+    CHECK(contains(r.header_source, "if (_sva_edge0_ && _ctx->assertions().enabled(1u))"), "clocked assertions respect the host context");
     auto four = o;
     four.four_state = true;
     auto missing = emit_text("module a(input clk, input d); assert property (@(posedge clk) d); endmodule", "a", four);
@@ -9203,7 +9203,7 @@ static void wave276_regressions() {
             "  a_bare: assert property (@(bus) bus != 4'he);\n"
             "  a_or:   assert property (@(posedge clk1 or negedge clk2) bus != 4'hd);\n"
             "endmodule\n", "t", o);
-        CHECK(r.ok() && contains(r.header_source, "_svaprev0") &&
+        CHECK(r.ok() && contains(r.header_source, "(_sva_clk0 != _sva_now0)") &&
                   contains(r.header_source, "_svaprev1") &&
                   contains(r.header_source, "_svaprev2_0") &&
                   contains(r.header_source, "_svaprev2_1"),
