@@ -28,6 +28,21 @@ bool may_skip_clocked() const {
     return code - largest >= opts_.skip_clocked_from;
 }
 
+// The names in a piece of code: `N0.s1_a` gives `N0` and `N0.s1_a`.
+static std::unordered_set<std::string_view> names_in(std::string_view code) {
+    std::unordered_set<std::string_view> found;
+    const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '.'; };
+    for (size_t at = 0; at < code.size();) {
+        size_t end = at;
+        while (end < code.size() && word(code[end])) ++end;
+        const auto name = code.substr(at, end - at);
+        for (size_t dot = name.find('.'); dot != name.npos; dot = name.find('.', dot + 1)) found.insert(name.substr(0, dot));
+        if (!name.empty()) found.insert(name);
+        at = end + 1;
+    }
+    return found;
+}
+
 // Whether `code` always assigns the whole variable before it reads it.
 static bool assigns_first(const std::string& code, const std::string& name) {
     const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '.'; };
@@ -104,6 +119,13 @@ void plan_clocked_cells(const std::unordered_map<int, const Sig*>& sigs, const s
         if (f->generated)
             for (int w : f->rwset.writes) writers[w] += 2;
     for (int w : late_writes_) writers[w] += 2;
+    if (!sva_actions_.empty()) { // The action of an assertion may store into what a process that is left out would overwrite.
+        const auto named = names_in(sva_actions_);
+        for (const auto& [id, s] : sigs)
+            if (named.contains(s->shadow) || named.contains(s->cpp)) writers[id] += 2;
+        for (const auto& [id, a] : arrs)
+            if (named.contains(a->cpp) || named.contains("q_" + a->cpp)) writers[id] += 2;
+    }
     std::unordered_map<int, int> readers; // Processes that read each variable
     for (const auto& it : items_)
         for (int x : it->rw.reads) ++readers[x];

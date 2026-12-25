@@ -2833,6 +2833,23 @@ held 300 broken 300 passes 185383 fails 617 seen 921 898")
     if(NOT model MATCHES "_wait_pc0" OR NOT model MATCHES "Recalculates only logic whose inputs changed")
       message(FATAL_ERROR "The compile-time schedule doesn't skip unchanged logic")
     endif()
+  elseif(probe STREQUAL "idleactions")
+    # Verilator's result
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "neg 3 0 0
+7 3 0 5a5a 0081001b2d083dc7
+57 8 6 5a61 f6d8371cb7097b89
+neg 8 138 8
+107 8 11 5a5c 3d5adb302badd821
+157 13 145 5b5c 802066c0e2301539
+neg 13 20 7
+207 13 150 5b62 529750ef61c4e94a
+257 18 155 5b5c e8d44c0672e7539c
+neg 18 157 7
+307 18 160 5b9a 479b00743ed9e919
+357 123 38 5aa2 98a7ff8ff40cdc6f
+neg 23 166 23" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A clocked process next to an assertion's action went wrong ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "actioncommit")
     # Verilator's result
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "neg 256
