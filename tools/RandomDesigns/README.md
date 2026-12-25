@@ -33,6 +33,12 @@ default size take about 5 minutes against Verilator.
   (the designs copy their counters at the other edge), `cover property` never runs its action, `get` of a mailbox misses
   logic that reads the variable, arguments of `push_back` are calculated with too few bits, and `'{default: ...}` is refused
   for some arrays of enumerations.
+- A `force` on a signal of one instance sometimes reaches another instance of the module in Verilator 5.050. The generator forces
+  only signals of the module that has one instance.
+- An element of an unpacked array pattern, `'{signed >>> n, ...}`, is shifted as unsigned by Verilator 5.050 if the elements of the
+  array are unsigned. A forced signal that is the index of a nonblocking store still has its old value there.
+- Initial blocks may write one signal together, but at time 0 each writes other parts of it.
+- Some registers have no start value. Both simulators start them with 0 here, so they are not a difference in two-state models.
 - An inverted clock behind a gated or another inverted clock may count an edge at time 0. The standard leaves that open, and
   the generator avoids it.
 - Verilator takes a packed array of a signed named type for signed, although the array as a whole is unsigned (IEEE 1800-2023
