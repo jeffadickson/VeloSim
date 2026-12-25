@@ -4130,12 +4130,11 @@ struct VTimedQueue {
         touches = first.touches;
         return true;
     }
-    // Whether one such function is all that is due.
-    bool only_call_due(uint64_t now) const noexcept {
+    // Whether a function is due at `now` and nothing else is.
+    bool lone_call(uint64_t now) const noexcept {
         return first.call && first_at <= now && (rest.empty() || rest.begin()->first > now);
     }
-    bool due(uint64_t now) const noexcept { return !empty() && next_at() <= now; }
-    [[gnu::always_inline]] void run_only_call() { VTimed::run_call(std::exchange(first.call, nullptr), first.self, first.touches); }
+    bool first_call() const noexcept { return first.call; }
     void add_call(uint64_t deadline, VTimed::Call call, void* self, uint8_t touches) {
         if (!first.empty() || (!rest.empty() && deadline >= rest.begin()->first)) {
             add(deadline, VTimed{call, self, touches});
@@ -4335,9 +4334,15 @@ struct VDelaySched {
         return any;
     }
 
-    // Whether a clock is all there is to run at this time, apart from what `busy` stands for.
-    bool only_clock_due(uint64_t now) const noexcept {
-        return dyn_trigs.empty() && timed_events.empty() && timed.only_call_due(now);
+    // Whether a clock is all that moves now: its function is due, and nothing else is due, queued or polled for a change.
+    bool clock_alone(uint64_t now) const {
+        return !busy && timed.lone_call(now) && dyn_trigs.empty() && timed_events.empty();
+    }
+    void run_clock(uint64_t now) {
+        VTimed::Call call;
+        void* self;
+        uint8_t touches;
+        if (timed.take_call(now, call, self, touches)) VTimed::run_call(call, self, touches);
     }
 
     bool has_active() const {
@@ -4351,6 +4356,10 @@ struct VDelaySched {
     }
 
     uint64_t next_time(uint64_t now) const {
+        if (!busy && timed.first_call() && timed_events.empty()) return timed.next_at();
+        return next_time_of_any(now);
+    }
+    uint64_t next_time_of_any(uint64_t now) const {
         if (busy && (has_active() || has_zero() || !nba_events.empty())) return now;
         uint64_t best = timed.next_live();
         if (!timed_events.empty()) best = std::min(best, timed_events.begin()->first);
