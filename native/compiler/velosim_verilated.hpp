@@ -1928,6 +1928,22 @@ inline void sv_post_flush(uint64_t now) {
 // ---------------------------------------------------------------------------------------------------------------
 inline uint64_t sv_popcnt(uint64_t x) { return static_cast<uint64_t>(std::popcount(x)); }
 inline uint64_t sv_clog2(uint64_t x) { return x <= 1ULL ? 0ULL : static_cast<uint64_t>(std::bit_width(x - 1ULL)); }
+// Clears the bits [low, low + count) of a mask of `width` bits; the range may lie partly or wholly outside it.
+template <class Mask> [[gnu::noinline]] inline void drop_bits(Mask& mask, int64_t width, int64_t low, int64_t count) {
+    const int64_t from = std::max<int64_t>(low, 0), to = std::min(low + count, width);
+    if (from >= to) return;
+    if (from == 0 && to == width) mask = {};
+    else if constexpr (std::is_same_v<Mask, uint64_t>) mask &= ~(((1ULL << (to - from)) - 1) << from);
+    else for (int64_t bit = from; bit < to; bit = (bit | 63) + 1) {
+        const int64_t above = std::min<int64_t>((bit | 63) + 1, to) - bit;
+        mask.w[bit / 64] &= ~((above == 64 ? ~0ULL : (1ULL << above) - 1) << (bit % 64));
+    }
+}
+template <class Wide> inline uint64_t sv_clog2_wide(const Wide& x) {
+    for (size_t i = sizeof(x.w) / sizeof(x.w[0]); i-- > 0;)
+        if (x.w[i]) return 64ULL * i + static_cast<uint64_t>(std::bit_width(x.w[i])) - (x.popcnt() == 1U ? 1ULL : 0ULL);
+    return 0ULL;
+}
 // One disjoint, inclusive dist item, evaluated in the original field's
 // numeric domain. Both signed and unsigned 32-bit endpoints fit in int64_t.
 // Uniform draw over (z == x || z == y) for contiguous signed int
@@ -5852,6 +5868,12 @@ struct DpiScope {
     DpiScope& owner() { return canonical ? *canonical : *this; }
 };
 
+// A scope of a model: the row of the scope that holds it, -1 for a top module or -2 for a package.
+struct DpiScopeRow {
+    int32_t parent;
+    const char* name;
+    int32_t timeunit, timeprec;
+};
 struct DpiRuntime {
     static DpiRuntime& instance() { static DpiRuntime r; return r; }
     static DpiScope*& active_scope_slot() { thread_local DpiScope* s = nullptr; return s; }
@@ -5914,6 +5936,24 @@ struct DpiRuntime {
         register_scope(name.c_str(), from->model, from->timeunit, from->timeprec);
         link_alias(name.c_str(), canonical);
         if (DpiScope* c = find_scope(canonical)) c->shown = find_scope(name.c_str());
+    }
+    // Registers the scopes of a model. A design with one top module has two names for each scope: one that starts
+    // at "top", and one with the module's own name after it. With `named`, a third starts at the host's name.
+    template <size_t N>
+    void register_scopes(const DpiScopeRow (&rows)[N], void* model, bool one_top, const char* host, bool named) {
+        std::vector<std::string> known(N), full(one_top ? N : 0);
+        for (size_t i = 0; i < N; ++i) {
+            const DpiScopeRow& row = rows[i];
+            const bool package = row.parent == -2, top = row.parent == -1;
+            known[i] = package || (top && !one_top) ? row.name : top ? "top" : known[static_cast<size_t>(row.parent)] + "." + row.name;
+            register_scope(known[i].c_str(), model, row.timeunit, row.timeprec);
+            if (!one_top) continue;
+            full[i] = package ? row.name : (top ? "top" : full[static_cast<size_t>(row.parent)]) + "." + row.name;
+            if (package || full[i] == known[i]) continue;
+            register_scope(full[i].c_str(), model, row.timeunit, row.timeprec);
+            link_alias(full[i].c_str(), known[i].c_str());
+            if (named) name_scope(host, full[i].c_str() + 4, full[i].c_str(), known[i].c_str());
+        }
     }
     [[noreturn]] static void scope_missing(const char* cname) {
         std::fflush(stdout);
