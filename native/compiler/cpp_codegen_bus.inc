@@ -184,7 +184,7 @@
             }
             case V::VpiConditionOp: {
                 const uint32_t sc = self(ops[0]).w;
-                const std::string condition = nz(gen(ops[0], sc, false), sc);
+                const std::string condition = nz(gen(ops[0], sc, self(ops[0]).s), sc);
                 return "(" + condition + " ? " + gen_bits(ops[1], W, S, lo, w) + " : " + gen_bits(ops[2], W, S, lo, w) + ")";
             }
             case V::VpiBitAndOp: case V::VpiBitOrOp: case V::VpiBitXorOp: {

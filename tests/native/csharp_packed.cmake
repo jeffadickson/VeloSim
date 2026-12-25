@@ -2016,6 +2016,31 @@ foreach(probe IN LISTS selected_probes)
 bus,bus1 4 1")
       message(FATAL_ERROR "A virtual interface used the clocking block or arrays of another instance ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "signedparts")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "parts 01f0 f9f9 f80
+conditions 0 1 0 0 0 0
+select 0003 shift 0002
+functions 5 8 0 ff
+stores 000fff80 000fff80
+case 0
+wide ffff8ffff8ffff8ffff8 ffffffffffffffffe0
+again again 8f")
+      message(FATAL_ERROR "A signed operand lost its sign in an expression with a size of its own ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "intresults")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "counts 1 1 1 1
+sizes 1 1 1 1
+less 1 1 1 1
+status 1 1 1 1
+extended 0001, unsigned 1")
+      message(FATAL_ERROR "A result of type int was compared as an unsigned value ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "defaultparts")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "3939 3939 9393 33
+ffff 44 93939999
+993939 5a5a")
+      message(FATAL_ERROR "A default value did not reach every element of an array ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "partlist")
     if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "all: 0000 1, 03 03 03 02 12, 34 30
 x: 0000 1, 03 03 03 02 12, 34 30

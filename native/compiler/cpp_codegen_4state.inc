@@ -291,7 +291,7 @@ private:
                 case V::VpiArithRShiftOp: {
                     SW sb = self(op(1));
                     const char* f = (t == V::VpiLShiftOp || t == V::VpiArithLShiftOp) ? "lv_shl" : (t == V::VpiRShiftOp || !S) ? "lv_shr" : "lv_sar";
-                    return std::string("vsim_rt::") + f + "(" + gen4(op(0), W, S) + ", " + gen4(op(1), sb.w, false) + ")";
+                    return std::string("vsim_rt::") + f + "(" + gen4(op(0), W, S) + ", " + gen4(op(1), sb.w, sb.s) + ")";
                 }
                 case V::VpiPowerOp: {
                     SW sb = self(op(1));
@@ -313,7 +313,7 @@ private:
                 }
                 case V::VpiConditionOp: {
                     SW sc = self(op(0));
-                    return "vsim_rt::lv_cond_lazy(" + gen4(op(0), sc.w, false)
+                    return "vsim_rt::lv_cond_lazy(" + gen4(op(0), sc.w, sc.s)
                         + ", [&]() { return " + gen4(op(1), W, S)
                         + "; }, [&]() { return " + gen4(op(2), W, S) + "; })";
                 }
@@ -352,7 +352,7 @@ private:
 
     std::string base_value4(const Ref& b, Node* sel, SW& bw) {
         if (b.sig) { bw = {b.sig->w, b.sig->sgn}; return b.sig->cpp; }
-        if (b.expr) { bw = self(b.expr); return gen4(b.expr, bw.w, false); }
+        if (b.expr) { bw = self(b.expr); return gen4(b.expr, bw.w, bw.s); }
         if (b.param) {
             ConstVal cv = parse_const(b.param);
             if (cv.ok) { bw = {std::max<uint32_t>(cv.w, 1), cv.sgn}; return const_expr4(cv, bw.w, false); }
@@ -505,14 +505,14 @@ private:
         switch (t) {
             case V::VpiNotOp: {
                 SW a = self(op(0));
-                return "vsim_rt::lv_lnot(" + gen4(op(0), a.w, false) + ")";
+                return "vsim_rt::lv_lnot(" + gen4(op(0), a.w, a.s) + ")";
             }
             case V::VpiUnaryAndOp: case V::VpiUnaryNandOp: case V::VpiUnaryOrOp:
             case V::VpiUnaryNorOp: case V::VpiUnaryXorOp: case V::VpiUnaryXNorOp: {
                 SW a = self(op(0));
                 const char* f = t == V::VpiUnaryAndOp ? "lv_red_and" : t == V::VpiUnaryNandOp ? "lv_red_nand" : t == V::VpiUnaryOrOp ? "lv_red_or"
                               : t == V::VpiUnaryNorOp ? "lv_red_nor" : t == V::VpiUnaryXorOp ? "lv_red_xor" : "lv_red_xnor";
-                return std::string("vsim_rt::") + f + "(" + gen4(op(0), a.w, false) + ")";
+                return std::string("vsim_rt::") + f + "(" + gen4(op(0), a.w, a.s) + ")";
             }
             case V::VpiEqOp: case V::VpiNeqOp: case V::VpiCaseEqOp: case V::VpiCaseNeqOp: case V::VpiWildEqOp: case V::VpiWildNeqOp:
             case V::VpiGtOp: case V::VpiGeOp: case V::VpiLtOp: case V::VpiLeOp: {
@@ -546,16 +546,16 @@ private:
             case V::VpiLogAndOp: case V::VpiLogOrOp: {
                 SW a = self(op(0)), b = self(op(1));
                 return std::string("vsim_rt::lv_logic_lazy<") + (t == V::VpiLogAndOp ? "true" : "false")
-                    + ">(" + gen4(op(0), a.w, false) + ", [&]() { return " + gen4(op(1), b.w, false) + "; })";
+                    + ">(" + gen4(op(0), a.w, a.s) + ", [&]() { return " + gen4(op(1), b.w, b.s) + "; })";
             }
             case V::VpiImplyOp: {
                 SW a = self(op(0)), b = self(op(1));
-                return "vsim_rt::lv_imply_lazy(" + gen4(op(0), a.w, false) +
-                       ", [&]() { return " + gen4(op(1), b.w, false) + "; })";
+                return "vsim_rt::lv_imply_lazy(" + gen4(op(0), a.w, a.s) +
+                       ", [&]() { return " + gen4(op(1), b.w, b.s) + "; })";
             }
             case V::VpiIffOp: {
                 SW a = self(op(0)), b = self(op(1));
-                return "vsim_rt::lv_iff(" + gen4(op(0), a.w, false) + ", " + gen4(op(1), b.w, false) + ")";
+                return "vsim_rt::lv_iff(" + gen4(op(0), a.w, a.s) + ", " + gen4(op(1), b.w, b.s) + ")";
             }
             case V::VpiStreamLROp:
             case V::VpiConcatOp: {
@@ -564,7 +564,7 @@ private:
                 for (Node* o : ops) {
                     uint32_t w = self_concat_w(o);
                     if (w == 0) continue;
-                    parts.emplace_back(gen4(o, w, false), w);
+                    parts.emplace_back(gen4(o, w, self(o).s), w);
                     total += w;
                 }
                 if (total == 0) return LT(1) + "::zero()";
@@ -581,7 +581,7 @@ private:
                 uint32_t bw = self_concat_w(op(1));
                 if (!c.ok || bw == 0) return reject_value4(n,sw,"invalid replication");
                 const uint64_t total = c.v() * bw;
-                return "vsim_rt::lv_rep<" + std::to_string(total == 0 ? 1 : total) + ">(" + gen4(op(1), bw, false) + ", " + std::to_string(c.v()) + "ULL)";
+                return "vsim_rt::lv_rep<" + std::to_string(total == 0 ? 1 : total) + ">(" + gen4(op(1), bw, self(op(1)).s) + ", " + std::to_string(c.v()) + "ULL)";
             }
             case V::VpiStreamRLOp: {
                 std::vector<std::pair<std::string, uint32_t>> parts;
@@ -589,7 +589,7 @@ private:
                 for (Node* o : ops) {
                     uint32_t w = self_concat_w(o);
                     if (w == 0) continue;
-                    parts.emplace_back(gen4(o, w, false), w);
+                    parts.emplace_back(gen4(o, w, self(o).s), w);
                     total += w;
                 }
                 if (total == 0) return LT(1) + "::zero()";
@@ -886,7 +886,7 @@ private:
             }
             const int64_t sw_raw = lhs->get_field_int("VpiSize");
             const uint32_t sliceW = sw_raw > 0 ? static_cast<uint32_t>(sw_raw) : 1u;
-            std::string v = gen4(rhs, sw, false);
+            std::string v = gen4(rhs, sw, self(rhs).s);
             if (lhs_op == V::VpiStreamRLOp) {
                 v = "vsim_rt::lv_stream_rl(" + v + ", " + std::to_string(sliceW) + "u)";
             }
@@ -906,7 +906,7 @@ private:
         if (rhs_op == V::VpiStreamLROp || rhs_op == V::VpiStreamRLOp) {
             SW rs = self(rhs);
             const uint32_t sw = rs.w ? rs.w : 1u;
-            std::string v = gen4(rhs, sw, false);
+            std::string v = gen4(rhs, sw, self(rhs).s);
             if (sw > lv.w) {
                 v = "(" + v + ").template slice<" + std::to_string(lv.w) + ">(" + std::to_string(sw - lv.w) + ")";
             } else if (sw < lv.w) {
@@ -929,7 +929,7 @@ private:
     // ---------------- statements ----------------
     std::string truth4(Node* c) {
         SW sc = self(c);
-        return "vsim_rt::lv_truth(" + gen4(c, sc.w, false) + ")";
+        return "vsim_rt::lv_truth(" + gen4(c, sc.w, sc.s) + ")";
     }
 
     void gen_stmt4(Node* s, std::string& o, int in, bool comb) {
@@ -1279,9 +1279,9 @@ private:
         const SW asw = self(a);
         const uint32_t w = std::max<uint32_t>(asw.w, 1u);
         if (w <= 64u)
-            return "vsim_rt::sv_u64_to_str((" + gen4(a, w, false) + ").low64())";
+            return "vsim_rt::sv_u64_to_str((" + gen4(a, w, self(a).s) + ").low64())";
         const uint32_t nb = (w + 7u) / 8u;
-        return "[&]() -> std::string { const auto _lv = " + gen4(a, w, false) +
+        return "[&]() -> std::string { const auto _lv = " + gen4(a, w, self(a).s) +
                "; std::string _s; _s.reserve(" + std::to_string(nb) + "u); "
                "for (uint32_t _bi = " + std::to_string(nb) + "u; _bi-- > 0;) { "
                "uint8_t _ch = 0; for (uint32_t _b = 0; _b < 8u; ++_b) { "
@@ -1371,7 +1371,7 @@ private:
         Node* save = cur_scope_;
         cur_scope_ = scope;
         SW s = self(expr);
-        std::string c = "vsim_rt::lv_edge(" + gen4(expr, s.w, false) + ")";
+        std::string c = "vsim_rt::lv_edge(" + gen4(expr, s.w, s.s) + ")";
         cur_scope_ = save;
         auto it = edge_ids4_.find(c);
         if (it != edge_ids4_.end()) return it->second;

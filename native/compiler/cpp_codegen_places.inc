@@ -388,7 +388,7 @@
         if (!type || type->object_type() != OT::StructTypespec || type->get_field_bool("VpiPacked")) return {};
         const SW sw = self(n);
         if (sw.w != static_cast<uint32_t>(ts_width(type)) || record_bits(record) != sw.w) return {};
-        return record_value(record, gen(n, sw.w, false));
+        return record_value(record, gen(n, sw.w, sw.s));
     }
 
     // The width of a structure that is stored field by field although all of its members are plain
