@@ -1366,6 +1366,13 @@ protected:
         return (a->akind == 1 ? "std::vector<" : "std::deque<") + arr_elem_cpp_type(a) + ">";
     }
 
+    // The type of an argument that is a whole array.
+    std::string array_argument(const Arr* a) const {
+        if (a->akind == 1) return "std::vector<" + arr_elem_cpp_type(a) + ">";
+        if (a->akind == 2) return "std::deque<" + arr_elem_cpp_type(a) + ">";
+        return local_storage(a);
+    }
+
     std::string map_storage(const Arr* a) const {
         return "VsimMap<" + map_key_type(a) + ", " + arr_elem_cpp_type(a) +
                (a->key_width > 64 && a->key_signed ? ", true>" : ">");
@@ -13073,6 +13080,38 @@ protected:
             std::to_string(width)+", "+std::to_string(parts.size())+", "+std::to_string(step)+
             ", "+std::to_string(bit)+">()";
     }
+    // Moves plain members of a class into structs that it inherits. Clang counts the members that a constructor sets
+    // in 17 bits, so with more of them it silently leaves most unset (a class of 140,000 bytes shows it with clang 19).
+    static void divide_class(std::string& o, size_t class_at, const std::string& cls) {
+        constexpr size_t kMost = 50000;
+        const auto plain = [](std::string_view line) {
+            const bool type = line.starts_with("  uint") || line.starts_with("  vsim_rt::Wide<") || line.starts_with("  std::array<uint") ||
+                line.starts_with("  std::array<vsim_rt::Wide<");
+            return type && (line.ends_with(" = 0;") || line.ends_with("{};")) && line.find('(') == line.npos && line.find(';') + 1 == line.size() &&
+                line.find('=') == line.rfind('=');
+        };
+        std::string kept, moved;
+        size_t members = 0, structs = 0;
+        std::string bases;
+        const size_t body = o.find('\n', class_at) + 1;
+        for (size_t at = body; at < o.size();) {
+            const size_t end = std::min(o.find('\n', at), o.size() - 1);
+            const std::string_view line(o.data() + at, end - at);
+            if (plain(line)) {
+                if (members++ % kMost == 0) {
+                    const std::string name = cls + "_Values" + std::to_string(structs++);
+                    moved += (moved.empty() ? "struct " : "};\nstruct ") + name + " {\n";
+                    bases += (bases.empty() ? " : " : ", ") + name;
+                }
+                moved.append(line).push_back('\n');
+            } else kept.append(line).push_back('\n');
+            at = end + 1;
+        }
+        if (members <= kMost) return;
+        o.resize(class_at);
+        o += moved + "};\nstruct " + cls + bases + " {\n" + kept;
+    }
+
     // The value of parts and their widths, the most significant one first. Each part is a call on the result of the
     // one before it, and a compiler runs out of stack on thousands of them, so a long list is joined in groups.
     std::string joined_parts(std::vector<std::pair<std::string, uint32_t>> parts, uint32_t total) {
@@ -22599,9 +22638,7 @@ protected:
             const std::string pt = sig_cpp_type(f->params[i], false);
             const std::string aname = f->params[i]->is_static_formal || copied(i) ? ("_arg_" + std::to_string(i)) : f->params[i]->cpp;
             if (Arr* pa = f->params[i]->parr) {
-                const std::string et = arr_elem_cpp_type(pa);
-                c += (pa->akind == 0 ? local_storage(pa) : pa->akind == 1 ? "std::vector<" + et + ">" : pa->akind == 2 ? "std::deque<" + et + ">" :
-                      map_storage(pa)) + (dir != 1 ? "& " : " ") + aname;
+                c += array_argument(pa) + (dir != 1 ? "& " : " ") + aname;
             } else if (dir != 1) c += pt + "& " + aname;
             // Wide inputs are passed by value: SV functions may assign to their input formals.
             else c += ((f->params[i]->vkind == 3 || f->params[i]->vkind == 2) ? "const " + pt + "& " : pt + " ") + aname;
@@ -25406,7 +25443,8 @@ protected:
                     if (!(sc == root_scope && owner_fn)) declared_in_nested_coro_block.insert(s);
                 } else if (auto ait = arr_by_node_.find(v); ait != arr_by_node_.end()) {
                     Arr* a = ait->second;
-                    if (a->function_local || a->block_array) {
+                    const bool argument = owner_fn && std::ranges::any_of(owner_fn->params, [&](const Sig* p) { return p && p->parr == a; });
+                    if (a->function_local || a->block_array || argument) {
                         node_decl_scope[v] = sc;
                         scope_vars[sc].push_back(v);
                     }
@@ -25613,6 +25651,12 @@ protected:
             return p;
         };
 
+        // An array argument lives with the variables of its task, unless it is passed by reference or static.
+        std::unordered_set<const Arr*> kept_arrays;
+        for (const Fn* t : all_tasks)
+            for (size_t i = 0; i < t->params.size() && i < t->param_dirs.size(); ++i)
+                if (t->params[i] && t->params[i]->parr && (t->param_dirs[i] == 4 || t->params[i]->is_static_formal))
+                    kept_arrays.insert(t->params[i]->parr);
         for (auto& [sc, vars] : scope_vars) {
             for (Node* v : vars) {
                 if (auto it = sig_by_node_.find(v); it != sig_by_node_.end()) {
@@ -25632,7 +25676,7 @@ protected:
                     }
                 } else if (auto ait = arr_by_node_.find(v); ait != arr_by_node_.end()) {
                     Arr* a = ait->second;
-                    if (captured_arrs.contains(a)) {
+                    if (captured_arrs.contains(a) && !kept_arrays.contains(a)) {
                         CoroDynScope* ds = get_or_make_scope(sc);
                         std::string fname = "a_" + std::to_string(a->id) + "_" + sanitize(a->sv_name.empty() ? v->name() : a->sv_name);
                         ds->arrs.push_back(a);
@@ -27912,6 +27956,10 @@ protected:
         CoroDynScope* fn_ds = nullptr;
         if (auto dit = coro_dyn_scopes_.find(f->node); dit != coro_dyn_scopes_.end()) fn_ds = dit->second.get();
 
+        const auto in_frame = [&](Sig* p) {
+            return fn_ds && (p->parr ? fn_ds->arr_fields.contains(p->parr) : fn_ds->sig_fields.contains(p));
+        };
+
         // Parameter list: pass all input params BY VALUE (never const&) across co_await boundaries!
         std::vector<std::string> arg_names;
         std::string sig = "  " + vkw + "vsim_rt::VCoro " + f->cpp + "(";
@@ -27924,14 +27972,12 @@ protected:
                 continue;
             }
             const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
-            std::string aname = (p->is_static_formal || (fn_ds && fn_ds->sig_fields.contains(p))) ? ("_arg_" + std::to_string(i)) : p->cpp;
+            std::string aname = (p->is_static_formal || in_frame(p)) ? ("_arg_" + std::to_string(i)) : p->cpp;
             arg_names.push_back(aname);
             sig += ", ";
             const std::string pt = sig_cpp_type(p, false);
             if (Arr* pa = p->parr) {
-                const std::string et = arr_elem_cpp_type(pa);
-                sig += (pa->akind == 0 ? local_storage(pa) : pa->akind == 1 ? "std::vector<" + et + ">" : pa->akind == 2 ? "std::deque<" + et + ">" :
-                        map_storage(pa)) + (dir != 1 ? "& " : " ") + aname;
+                sig += array_argument(pa) + (dir != 1 ? "& " : " ") + aname;
             } else if (p->is_scalar_ref) {
                 sig += "vsim_rt::VScalarRef " + aname;
             } else if (dir != 1) {
@@ -27977,10 +28023,10 @@ protected:
             active_dyn_scopes_.push_back(fn_ds);
             for (size_t i = 0; i < f->params.size(); ++i) {
                 Sig* p = f->params[i];
-                if (p->is_static_formal || !fn_ds->sig_fields.contains(p) || arg_names[i].empty()) continue;
+                if (p->is_static_formal || !in_frame(p) || arg_names[i].empty()) continue;
                 const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
                 if (dir == 1 || dir == 3 || dir == 4) {
-                    c += "    " + p->cpp + " = " + arg_names[i] + ";\n";
+                    c += "    " + (p->parr ? p->parr->cpp : p->cpp) + " = " + arg_names[i] + ";\n";
                 }
             }
             for (Sig* l : f->locals) {
@@ -27988,6 +28034,7 @@ protected:
                 emit_coro_sig_init(l, f->node, c, "    ", false);
             }
             for (Arr* a : fn_ds->arrs) {
+                if (std::ranges::any_of(f->params, [&](const Sig* p) { return p->parr == a; })) continue;
                 emit_coro_arr_init(a, f->node, c, "    ", false);
             }
         }
@@ -28032,10 +28079,10 @@ protected:
         c += "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
         for (size_t i = 0; i < f->params.size(); ++i) {
             Sig* p = f->params[i];
-            if ((!p->is_static_formal && !(fn_ds && fn_ds->sig_fields.contains(p))) || arg_names[i].empty()) continue;
+            if ((!p->is_static_formal && !in_frame(p)) || arg_names[i].empty()) continue;
             const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
             if (dir != 1 && !p->is_scalar_ref) {
-                c += "    " + arg_names[i] + " = " + p->cpp + ";\n";
+                c += "    " + arg_names[i] + " = " + (p->parr ? p->parr->cpp : p->cpp) + ";\n";
             }
         }
         c += "    co_return;\n";
@@ -30730,6 +30777,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             res_.dpi_header_source = dpi_header(fns_, ext);
             if (!ext.empty()) o += "extern \"C\" {\n" + ext + "}\n\n";
         }
+        const size_t class_at = o.size();
         o += "struct " + cls + " {\n";
         if (any_oop_) o += "  static inline thread_local " + cls + "* _g_top = nullptr;\n";
         const std::string bind_owner = any_oop_ ? "    _Owner _owner(this);\n" : "";
@@ -31449,6 +31497,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             if (a->nba && a->akind == 0 && !a->function_local && !a->block_array && a->cpp.rfind("f_", 0) != 0) o += nba_member(*a);
         o += skips_settle_ ? "  // Recalculates only logic whose inputs changed.\n" : "  // Recalculates all logic after each change: " + settle_note_ + ".\n";
         for (size_t k = parts_.size(); k--;) o.insert(registers_at[k], register_storage(k));
+        divide_class(o, class_at, cls);
         // The scheduler owns ordering, edge snapshots and NBA commits.
         // Keep each instance's executable processes and port transfers
         // out of the caller, including resumed startup segments. Do this
@@ -32863,6 +32912,11 @@ EmitResult Gen::run() {
             cur_cls_ = saved_cls;
             return hit;
         };
+        const auto forks = [&](Node* task) {
+            bool found = false;
+            walk_coro_ast(ref1(task, "Stmt"), [&](Node* s) { found |= s->object_type() == OT::ForkStmt || s->object_type() == OT::NamedFork; });
+            return found;
+        };
         auto uses_static_task_formals = [&](Fn* f) -> bool {
             return f && f->is_task && !f->owner_cls && f->node &&
                    !f->node->get_field_bool("VpiAutomatic") && !fn_is_recursive(f);
@@ -32873,12 +32927,16 @@ EmitResult Gen::run() {
             for (size_t i = 0; i < f->params.size(); ++i) {
                 Sig* p = f->params[i];
                 const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
-                if (!p || dir == 4 || f->bindings.contains(p) || p->parr || p->is_scalar_ref || p->vkind > 2 || p->mixed_record)
+                if (!p || dir == 4 || f->bindings.contains(p) || (p->parr && !forks(f->node)) || p->is_scalar_ref || p->vkind > 2 || p->mixed_record)
                     continue;
                 p->is_static_formal = true;
                 const std::string sf = "_sf_" + std::to_string(f->id) + "_" + std::to_string(i) + "_" + sanitize(p->sv_name);
                 p->cpp = sf;
-                f->static_formal_decls.emplace_back(sig_cpp_type(p, false), sf);
+                if (p->parr) {
+                    p->parr->cpp = sf;
+                    p->parr->function_local = true; // Declared with the other formals
+                }
+                f->static_formal_decls.emplace_back(p->parr ? array_argument(p->parr) : sig_cpp_type(p, false), sf);
             }
         }
     }

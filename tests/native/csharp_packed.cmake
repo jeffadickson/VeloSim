@@ -2389,6 +2389,34 @@ LONGCONCAT_OK]=])
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
       message(FATAL_ERROR "Wrong long concatenation result ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "manysignals")
+    set(expected [=[
+0658 d0d6
+MANYSIGNALS_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong many signals result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "forkarrays")
+    set(expected [=[
+addr 00000044
+5 00000100 f 0
+15 00000101 f 0
+25 00000102 f 1
+3
+addr 00000048
+35 00000100 3 0
+45 00000101 5 1
+55 0000010a 1 0
+65 00000115 2 0
+75 00000120 3 1
+85 00000011 1 0
+85 00000011 1 0
+95 0000001c 2 1
+'{'h0, 'h11, 'h22, 'h33}
+FORKARRAYS_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong forked array argument result ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "recordrows")
     set(expected [=[
 3 1
