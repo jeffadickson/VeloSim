@@ -1782,3 +1782,12 @@ adapter through `SYSTEMC_INCLUDE` and `SYSTEMC_LIBDIR` or in `/usr`. Without the
   queues and escaped names. `--pins-inout-enables`, FST and SAIF output, saved models and `velosim_cc --sc` are missing.
 - `%m` starts with `top` whatever the module instance is called, unless the model is generated with `--vpi`.
 - Tested on Linux with SystemC 2.3.4 only.
+
+## Nets that are constantly 1, at time 0
+
+- A net driven by a constant 1 (`assign tck = 1'b1;`) has its value before the first process runs, so `@(posedge tck)` sees
+  no edge. IEEE 1800-2023 would let the change from x to 1 count, in a race with the processes that start. Verilator counts
+  it or not depending on what it inlines: with `-fno-inline` it gives VeloSim's result. RTLMeter's XiangShan has one such
+  register, `dmiBypass.bar.bypass_reg`. It has no effect there.
+- The initial blocks of one module instance draw different random numbers, and all instances of the module the same ones
+  (18.14.1). Verilator draws all of them from one sequence.
