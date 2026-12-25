@@ -3806,6 +3806,8 @@ template<size_t Count, size_t Marks> constexpr std::array<FirstMarks, Count> fir
 // Marks the readers of every register that differs between two structs. What changes is hard to predict, so this lists
 // the blocks with changes first and then goes through all their bits in one loop, without branches that depend on them.
 // It can store the new values too, for structs so large that copying all of them would take longer than everything else.
+// Registers with all causes are those whose writer reports none, such as a latch that only another clocked process
+// reads. They have to go over even if nothing was reported.
 template<bool Copy = false, typename Regs, size_t Count, size_t Marks>
 inline void mark_changed(Regs& old_values, const Regs& new_values, uint64_t fired,
                          const std::array<RegisterBlocks, (sizeof(Regs) + 63) / 64>& runs, const std::array<RegisterNumber<Count>, sizeof(Regs)>& owner,
@@ -3817,7 +3819,7 @@ inline void mark_changed(Regs& old_values, const Regs& new_values, uint64_t fire
     struct Changed { uint64_t bits; size_t at; } changed[total + 1];
     size_t count = 0;
     for (size_t n = 0; n < total && runs[n].to; ++n) {
-        if (!(fired & runs[n].causes)) continue;
+        if (runs[n].causes != ~uint64_t{0} && !(fired & runs[n].causes)) continue;
         for (size_t block = runs[n].from; block < runs[n].to; ++block) {
             const size_t at = block * 64;
             const auto [used, last, before] = blocks[block];
