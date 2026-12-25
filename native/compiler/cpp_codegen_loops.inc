@@ -379,6 +379,18 @@
         return true;
     }
 
+    static constexpr size_t kUnrolledSize = 256 * 1024; // Characters of code that a loop may turn into
+    size_t unrolled_size_ = 0;                          // of the unrolled loops within the current one
+
+    // Whether a loop body reads or writes parts of a vector of several words. A part at a variable place needs
+    // a range check, a word address and shifts across two words. Once the index is a constant, they are gone.
+    static bool gains_from_unrolling(std::string_view text, std::string_view index) {
+        if (text.find("co_await") != std::string_view::npos || text.find(index) == std::string_view::npos) return false;
+        for (const std::string_view part : {".extract_u64(", ".extract<", ".set_u64(", ".set_wide(", ".get64("})
+            if (text.find(part) != std::string_view::npos) return true;
+        return false;
+    }
+
     bool gen_counted_loop(Node* s, std::string& o, int in, bool comb) {
         const auto loop = counted_loop(s);
         if (!loop) return false;
@@ -418,9 +430,13 @@
             emit_store(parse_lv(sum->target), and_mask("static_cast<uint64_t>(" + total + ")", to->w), false, comb, o, in + 1);
             o += I + "}\n";
         } else {
-            o += I + head;
-            gen_loop_body(s, [&](Node* statement) { gen_stmt(statement, o, in + 1, comb); });
-            o += I + "}\n";
+            std::string text;
+            const size_t outer_size = std::exchange(unrolled_size_, 0);
+            gen_loop_body(s, [&](Node* statement) { gen_stmt(statement, text, in + 1, comb); });
+            const size_t size = (text.size() + unrolled_size_) * turns;
+            const bool unroll = turns > 1 && turns <= 64 && size <= kUnrolledSize && gains_from_unrolling(text, index);
+            unrolled_size_ = outer_size + (unroll ? size : unrolled_size_);
+            o += I + (unroll ? "VSIM_UNROLL " : "") + head + text + I + "}\n";
         }
         loop_indices_.erase(loop->index);
         innermost_ = outer;
