@@ -111,7 +111,7 @@ set(registered_probes
   forcelive settledchecks cycledelays attempts assertcontrol disableiff combeffects
   localarrays recordvalues displaytext vifmember
   recordindex rowslices portelements observedclock recordtext recordrows streambits sampledclock
-  mixedwrites modelstats wavescope objectnba
+  mixedwrites modelstats wavescope wavechanges wavechanges_4state objectnba
   mathformats storedtwo_4state strongdelays
   constvectors vectorpatterns ifacerecords onebitvector startupwaits
   libstrings libclasses libarrays librandom libresults libforks softbases
