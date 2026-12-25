@@ -1796,6 +1796,8 @@ adapter through `SYSTEMC_INCLUDE` and `SYSTEMC_LIBDIR` or in `/usr`. Without the
   register, `dmiBypass.bar.bypass_reg`. It has no effect there.
 - The initial blocks of one module instance draw different random numbers, and all instances of the module the same ones
   (18.14.1). Verilator draws all of them from one sequence.
+- `+verilator+seed+N` changes all random numbers: those of `$urandom`, `$random`, `randomize()` and unset variables. Without
+  it, each run draws the same ones. `$get_initial_random_seed` returns N, or 0 without the option.
 
 ## Event lists that don't name everything the block reads
 

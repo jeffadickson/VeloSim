@@ -22058,7 +22058,7 @@ protected:
         }
         if (fnm == "$timeunit") return r32(std::to_string(top_tunit_));
         if (fnm == "$timeprecision") return r32(std::to_string(top_tprec_));
-        if (fnm == "$get_initial_random_seed") return "0ULL";
+        if (fnm == "$get_initial_random_seed") return "vsim_rt::run_seed";
         // Each task stands for a control type (IEEE 1800-2023 Table 20-5). Levels and
         // scopes are not applied: the whole model is controlled.
         static const std::unordered_map<std::string, int> kAssertTasks = {
@@ -33093,7 +33093,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         std::vector<Cls*> sorted;
         if (!classes_.empty()) {
             if (!random_classes_.empty())
-                o += "  std::mt19937_64 _object_seeds{0x9e3779b97f4a7c15ULL};\n";
+                o += "  std::mt19937_64 _object_seeds{vsim_rt::process_seed(0)};\n";
             if (!graph_draws_.empty()) o += graph_solver();
             if (emit_pins_) o += pin_solver();
             o += "\n  // ---- SV classes ----\n";
