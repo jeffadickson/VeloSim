@@ -1719,6 +1719,17 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - Before the first clock tick `$past`, `$rose`, `$fell`, `$stable` and `$changed` see the values that variables get in their declarations (IEEE 1800-2023 16.9.3, probe `pastinitial`). Verilator starts from 0. An expression with a net, a call, or a variable that starts as X still starts from 0.
 - The stochastic queue tasks (`$q_initialize`, `$q_add` and so on) are refused. They used to return 0 and do nothing.
 
+### Forms that Verilator's `vlt` drivers use (C# path)
+- Functions, tasks, variables, parameters, named blocks and interfaces through `$root` (probe `rootnames`). Before, calls were refused.
+- An element of a variable with several dimensions in an instance that comes later in the source, or in another top module, is found when all instances are known (probe `lateinstance`). Before, it silently read 0. A `foreach` over several dimensions of a variable in another instance is refused.
+- A macro from the command line (`+define+`, `-D`) wins over a `` `define`` in the source, with a warning (`override-macro`) if the text differs. `` `undef`` removes it, `` `undefineall`` doesn't. Verilator does the same; the standard says nothing about it.
+- `"""` strings are accepted unless `--std` or `--language` names a standard before IEEE 1800-2023. Two adjacent quotes and a third have no other legal reading. A backslash before a line break inside one keeps the line break, as in Verilator.
+- Directives of other tools, such as `` `suppress_faults``, `` `uselib`` and `` `protect``, are skipped. An unknown name is still an error.
+- Specify parameters are local parameters of their module, at its level and in `specify` blocks (probe `specparams`). For a pair of pulse limits, `PATHPULSE$`, the value is the first. SDF annotation can't change them.
+- A force may follow a net, also a forced one (probe `forcechain`). When a release and another release or read follow each other without a wait in between, forces that follow the released signal keep their value until the process waits.
+- A delay in an `always_ff` is accepted, although IEEE 1800-2023 9.2.2.4 forbids it (probe `delayedges`). Verilator accepts it too.
+- `--protect-ids` covers classes, methods, delays and attributes. Built-in method names, keywords, DPI names and text stay readable; member names in `%p` output are the hidden ones, as in Verilator. A design with `%m` in a text, or with `$c` code that names signals, is refused with this option.
+
 ### Covergroups (C# path)
 A covergroup of a module, interface, program, package or class counts its bins (IEEE 1800-2023 clause 19). `get_inst_coverage()`, `get_coverage()`, `start()`, `stop()`, `sample()` with arguments, clocking events, `iff`, crosses, automatic, array, `with`, `wildcard`, `ignore_bins`, `illegal_bins`, `default` and transition bins with repetitions work, also in classes and generate blocks.
 - An object with a covergroup is kept until the simulation ends, because `get_coverage()` adds up every instance.

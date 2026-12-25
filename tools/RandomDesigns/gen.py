@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes one random SystemVerilog design that is legal, free of races and never reads an unset value.
 
-    gen.py SEED [--size 1.0] [--four] [--signed-arrays] > t.sv
+    gen.py SEED [--size 1.0] [--four] [--known-faults] > t.sv
 
 Every simulator must print the same text for it. How races are kept out:
 - Each signal carries the set of clock edges after which it can change: P (rising), N (falling), D (divided clock).
@@ -78,13 +78,13 @@ class Ctx:
 
 
 class Gen:
-    def __init__(g, seed, size, four=False, signed_arrays=False):
+    def __init__(g, seed, size, four=False, known_faults=False):
         g.r = random.Random(seed); g.seed = seed; g.size = size
         g.default_ok = True
         g.structs = []; g.ustructs = []; g.unions = []; g.pkgfuncs = []; g.pkgparams = []; g.modules = []; g.n = 0
         r = g.r
         g.style = {k: r.random() for k in ("wide", "signed", "arrays", "structs", "pieces", "merge", "latch", "neg", "gate", "div", "async", "partial", "inst", "func", "genfor", "params", "loops", "usel", "enum", "mem", "iface", "task", "clk2", "delay", "ranges", "union", "pack", "math", "hoist", "genif", "instarr", "words", "named")}
-        g.four, g.signed_arrays = four, signed_arrays   # a clock from outside and only what four-state models know
+        g.four, g.known_faults = four, known_faults   # a clock from outside and only what four-state models know
         if g.four:
             g.style.update({k: 0 for k in ("neg", "task", "clk2", "delay", "hoist", "iface")})
             # Four-state models refuse many designs with arrays, so half of the designs go without them.
@@ -121,7 +121,7 @@ class Gen:
 
     def named_array(g, sizes, t):
         """A packed array of a named type. Verilator 5.050 takes one of a signed type for signed, which it isn't (IEEE 1800-2023 7.4.1)."""
-        return t if t.signed and not g.signed_arrays else Pk(g.r.choice(sizes), 0, t)
+        return t if t.signed and not g.known_faults else Pk(g.r.choice(sizes), 0, t)
 
     def ptype0(g, param_ok=False):
         r = g.r
@@ -395,7 +395,8 @@ class Gen:
         s = r.choice(tg)
         if len(tg) > 1 and g.p(0.08):
             a, b = r.sample(tg, 2)
-            if packed(a.t) and packed(b.t) and not isinstance(a.t, En) and not isinstance(b.t, En):
+            exposed = "." in a.name + b.name   # Verilator 5.050 loses values of interface variables that such a store also reads
+            if (not exposed or g.known_faults) and packed(a.t) and packed(b.t) and not isinstance(a.t, En) and not isinstance(b.t, En):
                 return [f"{{{a.name}, {b.name}}} {op} {g.delay if op == '<=' else ''}{g.expr(3, c)[0]};"]
         n, t = g.target(s.name, s.t, c, 1 if g.delay and op == "<=" else 0.4)   # Verilator mixes up delayed stores to overlapping parts
         if op == "=" and isinstance(t, Vec) and not isinstance(t, En) and g.p(0.08):
@@ -809,6 +810,6 @@ class Gen:
 
 
 if __name__ == "__main__":
-    a = argparse.ArgumentParser(); a.add_argument("seed", type=int); a.add_argument("--size", type=float, default=1.0); a.add_argument("--four", action="store_true", help="only what four-state models accept"); a.add_argument("--signed-arrays", action="store_true", help="also packed arrays of signed named types"); a = a.parse_args()
+    a = argparse.ArgumentParser(); a.add_argument("seed", type=int); a.add_argument("--size", type=float, default=1.0); a.add_argument("--four", action="store_true", help="only what four-state models accept"); a.add_argument("--known-faults", action="store_true", help="also code that Verilator 5.050 is known to get wrong"); a = a.parse_args()
     sys.setrecursionlimit(10000)
-    sys.stdout.write(Gen(a.seed, a.size, a.four, a.signed_arrays).design())
+    sys.stdout.write(Gen(a.seed, a.size, a.four, a.known_faults).design())
