@@ -3779,29 +3779,20 @@ template<size_t Count, size_t Marks> constexpr std::array<FirstMarks, Count> fir
     return all;
 }
 
-// Marks the readers of every register that differs between two structs. What changes is hard to predict, so this lists
-// the blocks with changes first and then goes through all their bits in one loop, without branches that depend on them.
-template<typename Regs, size_t Count, size_t Marks>
-inline void mark_changed(const Regs& old_values, const Regs& new_values, uint64_t fired,
-                         const std::array<RegisterBlocks, (sizeof(Regs) + 63) / 64>& runs, const std::array<RegisterNumber<Count>, sizeof(Regs)>& owner,
-                         const std::array<RegisterBytes, (sizeof(Regs) + 63) / 64>& blocks,
-                         const std::array<FirstMarks, Count>& firsts, const ReaderMark (&marks)[Marks], uint64_t* run) {
-    const auto* a = reinterpret_cast<const unsigned char*>(&old_values);
-    const auto* b = reinterpret_cast<const unsigned char*>(&new_values);
-    constexpr size_t total = (sizeof(Regs) + 63) / 64;
-    struct Changed { uint64_t bits; size_t at; } changed[total + 1];
-    size_t count = 0;
-    for (size_t n = 0; n < total && runs[n].to; ++n) {
-        if (!(fired & runs[n].causes)) continue;
-        for (size_t block = runs[n].from; block < runs[n].to; ++block) {
-            const size_t at = block * 64;
-            const auto [used, last, before] = blocks[block];
-            const uint64_t bytes = (block < sizeof(Regs) / 64 ? differing_bytes(a + at, b + at) : differing_last_bytes(a + at, b + at, sizeof(Regs) - at)) & used;
-            // Adding ones before the last byte of a register carries into it if any of them differs.
-            changed[count] = {(((bytes & ~last) + before) | bytes) & last, at};
-            count += changed[count].bits != 0;
-        }
-    }
+// A block with registers that changed, one bit for each of them.
+struct ChangedBlock { uint64_t bits; size_t at; };
+
+// Bits of the registers of a block that `bytes` belong to. Adding ones before the last byte of a register carries into
+// it if any of them differs.
+inline uint64_t changed_registers(uint64_t bytes, const RegisterBytes& block) {
+    bytes &= block.used;
+    return (((bytes & ~block.last) + block.before) | bytes) & block.last;
+}
+
+// Goes through the bits of all changed blocks in one loop, without branches that depend on them.
+template<class Number, size_t Bytes, size_t Count, size_t Marks>
+inline void mark_readers(ChangedBlock* changed, size_t count, const std::array<Number, Bytes>& owner, const std::array<FirstMarks, Count>& firsts,
+                         const ReaderMark (&marks)[Marks], uint64_t* run) {
     for (size_t n = 0; n < count;) {
         uint64_t& bits = changed[n].bits;
         const FirstMarks& f = firsts[owner[changed[n].at + static_cast<size_t>(std::countr_zero(bits))]];
@@ -3811,6 +3802,75 @@ inline void mark_changed(const Regs& old_values, const Regs& new_values, uint64_
         bits &= bits - 1;
         n += bits == 0;
     }
+}
+
+// Marks the readers of every register that differs between two structs. What changes is hard to predict, so this lists
+// the blocks with changes first.
+template<typename Regs, size_t Count, size_t Marks>
+inline void mark_changed(const Regs& old_values, const Regs& new_values, uint64_t fired,
+                         const std::array<RegisterBlocks, (sizeof(Regs) + 63) / 64>& runs, const std::array<RegisterNumber<Count>, sizeof(Regs)>& owner,
+                         const std::array<RegisterBytes, (sizeof(Regs) + 63) / 64>& blocks,
+                         const std::array<FirstMarks, Count>& firsts, const ReaderMark (&marks)[Marks], uint64_t* run) {
+    const auto* a = reinterpret_cast<const unsigned char*>(&old_values);
+    const auto* b = reinterpret_cast<const unsigned char*>(&new_values);
+    constexpr size_t total = (sizeof(Regs) + 63) / 64;
+    ChangedBlock changed[total + 1];
+    size_t count = 0;
+    for (size_t n = 0; n < total && runs[n].to; ++n) {
+        if (!(fired & runs[n].causes)) continue;
+        for (size_t block = runs[n].from; block < runs[n].to; ++block) {
+            const size_t at = block * 64;
+            const uint64_t bytes = block < sizeof(Regs) / 64 ? differing_bytes(a + at, b + at) : differing_last_bytes(a + at, b + at, sizeof(Regs) - at);
+            changed[count] = {changed_registers(bytes, blocks[block]), at};
+            count += changed[count].bits != 0;
+        }
+    }
+    mark_readers(changed, count, owner, firsts, marks, run);
+}
+
+// The blocks with the registers of one group of clocked processes. Neighbors may share a block.
+struct RegisterRange { uint32_t from, to; };
+
+// A bit for each group, for a commit that has to look at all of them.
+template<size_t Groups> constexpr std::array<uint64_t, (Groups + 63) / 64> all_groups() {
+    std::array<uint64_t, (Groups + 63) / 64> bits{};
+    for (size_t g = 0; g < Groups; ++g) bits[g / 64] |= uint64_t{1} << (g % 64);
+    return bits;
+}
+
+// Commits the registers of the groups that ran, and marks the readers of those that change. A block goes over as a
+// whole, so whichever group comes first to a shared one marks everything in it. If many groups ran, one pass through
+// the blocks of all of them, which begin at `begin`, is faster.
+template<typename Regs, size_t Groups, size_t Count, size_t Marks>
+inline void commit_groups(Regs& old_values, const Regs& new_values, size_t begin, const RegisterRange (&groups)[Groups],
+                          std::array<uint64_t, (Groups + 63) / 64>& ran, const std::array<RegisterNumber<Count>, sizeof(Regs)>& owner,
+                          const std::array<RegisterBytes, (sizeof(Regs) + 63) / 64>& blocks, const std::array<FirstMarks, Count>& firsts,
+                          const ReaderMark (&marks)[Marks], uint64_t* run) {
+    static_assert(sizeof(Regs) % 64 == 0);
+    auto* a = reinterpret_cast<unsigned char*>(&old_values);
+    const auto* b = reinterpret_cast<const unsigned char*>(&new_values);
+    ChangedBlock changed[sizeof(Regs) / 64 + 1];
+    size_t count = 0, busy = 0;
+    const auto commit = [&](size_t from, size_t to) {
+        for (size_t block = from; block < to; ++block) {
+            const size_t at = block * 64;
+            changed[count] = {changed_registers(differing_bytes(a + at, b + at), blocks[block]), at};
+            count += changed[count].bits != 0;
+            std::memcpy(a + at, b + at, 64);
+        }
+    };
+    for (uint64_t bits : ran) busy += static_cast<size_t>(std::popcount(bits));
+    if (busy * 8 >= Groups) {
+        commit(begin, sizeof(Regs) / 64);
+        ran = {};
+    } else {
+        for (size_t word = 0; word < ran.size(); ++word)
+            for (uint64_t bits = std::exchange(ran[word], 0); bits; bits &= bits - 1) {
+                const RegisterRange& group = groups[word * 64 + static_cast<size_t>(std::countr_zero(bits))];
+                commit(group.from, group.to);
+            }
+    }
+    mark_readers(changed, count, owner, firsts, marks, run);
 }
 
 struct VProc : std::enable_shared_from_this<VProc> {

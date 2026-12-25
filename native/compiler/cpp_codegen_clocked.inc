@@ -6,6 +6,14 @@
 
 std::unordered_map<int, int> clocked_cell_;            // Of each process that can be left out: its number, after the cells and watches
 int clocked_cells_ = 0;
+std::unordered_map<int, int> clocked_owner_;           // Of each register that a group commits: the number of the group
+
+size_t clocked_word() const { return watch_word_ + watch_words(); } // Where their bits begin in `_run`
+int first_clocked() const { return static_cast<int>(cells_.size() + watches_.size()); }
+
+// Whether a commit goes through the groups that ran. A group that was left out hasn't changed its registers, so the
+// others needn't be compared or copied.
+bool commits_groups() const { return !clocked_owner_.empty(); }
 
 bool may_skip_clocked() const {
     if (!compat() || !opts_.inline_processes || cov_active_ || any_force_ || timed_masks_ || opts_.savable || object_nba_ || opts_.emit_vpi ||
@@ -76,6 +84,7 @@ void pin_clocked_inputs() {
 // Forms the groups. `unseen`: what a clock generator writes without a mark.
 void plan_clocked_cells(const std::unordered_map<int, const Sig*>& sigs, const std::unordered_map<int, const Arr*>& arrs, const std::set<int>& unseen) {
     clocked_cell_.clear();
+    clocked_owner_.clear();
     clocked_cells_ = 0;
     if (!may_skip_clocked() || !keeps_shadows()) return;
     std::unordered_map<int, int> writers;
@@ -120,10 +129,68 @@ void plan_clocked_cells(const std::unordered_map<int, const Sig*>& sigs, const s
         });
         if (!stays || !marked) continue;
         Open& group = open[it.edge_use];
-        if (group.cell < 0 || group.size + it.code.size() > opts_.clocked_group) group = {static_cast<int>(cells_.size() + watches_.size()) + clocked_cells_++, 0};
+        if (group.cell < 0 || group.size + it.code.size() > opts_.clocked_group) group = {first_clocked() + clocked_cells_++, 0};
         group.size += it.code.size();
         clocked_cell_[i] = group.cell;
     }
+}
+
+// Gives each register of the groups its place, once it is known which registers a commit compares in blocks.
+void plan_group_commits() {
+    if (!clocked_cells_ || block_registers(parts_[0]).empty()) return;
+    std::unordered_set<int> shadowed;
+    for (const Sig* s : parts_[0].nba_sigs)
+        if (!s->shadow.empty() && !direct_regs_.count(s->id)) shadowed.insert(s->id);
+    for (const auto& [i, cell] : clocked_cell_)
+        for (int w : items_[static_cast<size_t>(i)]->rw.writes)
+            if (shadowed.count(w) && !stored_at_once_.count(w)) clocked_owner_[w] = cell - first_clocked();
+}
+
+std::string all_groups() const { return "vsim_rt::all_groups<" + std::to_string(clocked_cells_) + ">()"; }
+
+int clocked_owner(int id) const {
+    const auto owner = clocked_owner_.find(id);
+    return owner == clocked_owner_.end() ? -1 : owner->second;
+}
+
+// The first and the last register of each group, in the order of the struct.
+std::map<int, std::pair<const Sig*, const Sig*>> group_registers() const {
+    std::vector<const Sig*> sorted;
+    for (const Sig* s : parts_[0].nba_sigs)
+        if (clocked_owner_.count(s->id)) sorted.push_back(s);
+    sort_registers(sorted);
+    std::map<int, std::pair<const Sig*, const Sig*>> groups;
+    for (const Sig* s : sorted) groups.try_emplace(clocked_owner(s->id), s, s).first->second.second = s;
+    return groups;
+}
+
+static std::string register_member(const Sig& s) { return s.cpp.substr(s.cpp.find('.') + 1); }
+
+// In a commit: the registers of the groups that ran.
+std::string commit_clocked() const {
+    std::string ranges;
+    const auto groups = group_registers();
+    for (int g = 0; g < clocked_cells_; ++g) {
+        const auto at = groups.find(g);
+        if (at == groups.end()) {
+            ranges += "      {0, 0},\n"; // Only memories
+            continue;
+        }
+        const std::string first = register_member(*at->second.first), last = register_member(*at->second.second);
+        ranges += "      {offsetof(NbaRegs0, " + first + ") / 64, (offsetof(NbaRegs0, " + last + ") + sizeof(NbaRegs0::" + last + ") + 63) / 64},\n";
+    }
+    return "    static constexpr vsim_rt::RegisterRange _groups[] = {\n" + ranges + "    };\n"
+           "    vsim_rt::commit_groups(static_cast<NbaRegs0&>(R0), N0, offsetof(NbaRegs0, " + register_member(*groups.begin()->second.first) + ") / 64, _groups, _ran, _owner, _bytes, _firsts, _marks, _run.data());\n";
+}
+
+// Copies the registers in front of those of the groups, or all of them after a step in which nothing was marked.
+std::string commit_rest() const {
+    const std::string first = register_member(*group_registers().begin()->second.first);
+    return "    if (_checks) std::memcpy(static_cast<void*>(&static_cast<NbaRegs0&>(R0)), &N0, offsetof(NbaRegs0, " + first + "));\n"
+           "    else vsim_rt::copy_registers<NbaRegs0>(R0, N0);\n"
+           "#ifdef VELOSIM_CHECK_SETTLE\n"
+           "    if (std::memcmp(&static_cast<const NbaRegs0&>(R0), &N0, sizeof(NbaRegs0))) { std::fputs(\"VELOSIM_CHECK_SETTLE commit\\n\", stderr); std::abort(); }\n"
+           "#endif\n";
 }
 
 // The calls of the groups, a text for each clock. `start` gives the name of what tells whether a clock ticked.
@@ -142,7 +209,8 @@ template<class Start> std::vector<std::string> clocked_calls(const std::map<int,
         if (at == calls.begin() || std::prev(at)->first.first != trigger) texts.push_back("        if (" + start(trigger) + ") {\n");
         std::string& o = texts.back();
         const std::string run = "_run[" + std::to_string(word) + "]";
-        o += "          if (const uint64_t _now = " + run + " & " + lit(masks.at(at->first)) + ";" + (two_versions_ ? " true" : " _now") + ") {\n            " + run + " &= ~_now;\n" + at->second + "          }\n";
+        o += "          if (const uint64_t _now = " + run + " & " + lit(masks.at(at->first)) + ";" + (two_versions_ ? " true" : " _now") + ") {\n            " + run + " &= ~_now;\n" +
+             (commits_groups() ? "            _ran[" + std::to_string(static_cast<size_t>(word) - clocked_word()) + "] |= _now;\n" : "") + at->second + "          }\n";
         if (std::next(at) == calls.end() || std::next(at)->first.first != trigger) o += "        }\n";
     }
     return texts;
@@ -150,15 +218,17 @@ template<class Start> std::vector<std::string> clocked_calls(const std::map<int,
 
 // Proves in a test build that a call which is left out would have changed nothing.
 std::string clocked_proof(int group, const std::string& call) const {
-    std::string compare;
+    std::string save, compare;
     for (const auto& [i, cell] : clocked_cell_) {
         if (cell != group) continue;
         for (int w : items_[static_cast<size_t>(i)]->rw.writes)
-            if (const auto s = proof_sigs_.find(w); s != proof_sigs_.end() && !stored_at_once_.count(w))
-                compare += " if (!(_n." + s->second->shadow.substr(s->second->shadow.find('.') + 1) + " == " + s->second->shadow +
-                           ")) { std::fputs(\"VELOSIM_CHECK_SETTLE " + cstr(s->second->cpp) + "\\n\", stderr); std::abort(); }";
+            if (const auto s = proof_sigs_.find(w); s != proof_sigs_.end() && !stored_at_once_.count(w)) {
+                const std::string old = "_old" + std::to_string(w);
+                save += "const auto " + old + " = " + s->second->shadow + "; ";
+                compare += " if (!(" + old + " == " + s->second->shadow + ")) { std::fputs(\"VELOSIM_CHECK_SETTLE " + cstr(s->second->cpp) + "\\n\", stderr); std::abort(); }";
+            }
     }
     if (compare.empty()) return {}; // It stores to memories only
-    return "\n#ifdef VELOSIM_CHECK_SETTLE\n            else { const auto _n = N0; " + call + compare + " }\n#endif";
+    return "\n#ifdef VELOSIM_CHECK_SETTLE\n            else { " + save + call + compare + " }\n#endif";
 }
 std::unordered_map<int, const Sig*> proof_sigs_;

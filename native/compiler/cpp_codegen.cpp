@@ -30016,6 +30016,7 @@ protected:
             }
         }
         plan_direct_registers(moved, sigs);
+        plan_group_commits();
     }
 
     static constexpr size_t kCompareInBlocks = 256; // Registers from which on a commit compares them in blocks
@@ -30123,6 +30124,8 @@ protected:
             return r == readers_.end() ? none : r->second;
         };
         std::stable_sort(sigs.begin(), sigs.end(), [&](const Sig* a, const Sig* b) {
+            const int m = clocked_owner(a->id), n = clocked_owner(b->id);
+            if (m != n) return m < n;
             const uint64_t x = scheduled_by(a->id), y = scheduled_by(b->id);
             if (x != y) return x < y;
             const auto &p = readers(a), &q = readers(b);
@@ -30131,7 +30134,7 @@ protected:
         // Turning every second group around puts registers of like sizes side by side, with less padding.
         bool turn = false;
         for (auto from = sigs.begin(); from != sigs.end(); turn = !turn) {
-            const auto to = std::find_if(from, sigs.end(), [&](const Sig* s) { return scheduled_by(s->id) != scheduled_by((*from)->id) || readers(s) != readers(*from); });
+            const auto to = std::find_if(from, sigs.end(), [&](const Sig* s) { return clocked_owner(s->id) != clocked_owner((*from)->id) || scheduled_by(s->id) != scheduled_by((*from)->id) || readers(s) != readers(*from); });
             if (turn) std::reverse(from, to);
             from = to;
         }
@@ -30139,6 +30142,7 @@ protected:
     std::string register_storage(size_t k) const {
         const std::string K = std::to_string(k);
         std::string shadowed, direct;
+        bool grouped = false;
         std::vector<const Sig*> sorted(parts_[k].nba_sigs.begin(), parts_[k].nba_sigs.end());
         if (skips_settle_) sort_registers(sorted);
         for (const Sig* s : sorted) {
@@ -30149,14 +30153,18 @@ protected:
             else if (s->vkind == 5) o += "    vsim_rt::VEvent " + base + ";\n";
             else if (s->vkind == 2) o += "    std::string " + base + ";\n";
             else if (s->vkind == 7) o += "    void* " + base + " = nullptr;\n";
-            else o += "    " + stype(s->w) + " " + base + (s->w > 64 ? "{};\n" : " = 0;\n");
+            else {
+                // A commit goes through the groups by blocks of 64 bytes, and copies what comes before them at once.
+                if (&o == &shadowed && commits_groups() && clocked_owner(s->id) >= 0 && !std::exchange(grouped, true)) o += "    alignas(64)\n";
+                o += "    " + stype(s->w) + " " + base + (s->w > 64 ? "{};\n" : " = 0;\n");
+            }
         }
         if (shadowed.empty() && direct.empty()) return {};
         if (direct.empty()) return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  alignas(64) NbaRegs" + K + " R" + K + "{}, N" + K + "{};\n";
-        return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  // Aligned so that none lies in the padding after the others, which a commit copies too. No member needs more than 32.\n  struct alignas(32) DirectRegs" + K + " {\n" + direct +
+        return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  // Aligned so that none lies in the padding after the others, which a commit copies too. No member needs more than 32.\n  struct alignas(" + (grouped ? "64" : "32") + ") DirectRegs" + K + " {\n" + direct +
                "  };\n  struct AllRegs" + K + " : NbaRegs" + K + ", DirectRegs" + K + " {};\n  alignas(64) AllRegs" + K + " R" + K +
                "{};\n  alignas(64) NbaRegs" + K + " N" + K + "{};\n" +
-               (may_wait_ ? "  alignas(32) DirectRegs0 _was0{}, _next0{};\n  bool _held = false;\n" : "");
+               (may_wait_ ? "  DirectRegs0 _was0{}, _next0{};\n  bool _held = false;\n" : "");
     }
 
     // With this many, the test of the clocks is divided into functions.
@@ -30568,16 +30576,21 @@ protected:
         return by == scheduled_by_.end() ? ~uint64_t{0} : by->second;
     }
 
-    // Before a commit: wakes the readers of each register that is about to change.
-    std::string wake_registers(const PartInfo& P) const {
-        std::map<uint64_t, std::map<std::set<int>, std::string>> compares; // By cause, then by readers
-        std::map<uint64_t, std::set<int>> always;
-        // Few registers change at a time. Many of them are compared in blocks, and only those that differ are looked up.
+    // Few registers change at a time. Many of them are compared in blocks, and only those that differ are looked up.
+    std::vector<const Sig*> block_registers(const PartInfo& P) const {
         std::vector<const Sig*> tested;
         const bool plain = std::all_of(P.nba_sigs.begin(), P.nba_sigs.end(), [](const Sig* s) { return s->top_port || s->vkind == 0; });
         for (const Sig* s : P.nba_sigs)
             if (plain && readers_.count(s->id) && !direct_regs_.count(s->id) && !s->top_port && !s->mixed && !timed_masks_ && !s->shadow.empty()) tested.push_back(s);
-        if (tested.size() < kCompareInBlocks) tested.clear();
+        if (tested.size() < (opts_.skip_clocked_from ? kCompareInBlocks : 1)) tested.clear();
+        return tested;
+    }
+
+    // Before a commit: wakes the readers of each register that is about to change.
+    std::string wake_registers(const PartInfo& P) const {
+        std::map<uint64_t, std::map<std::set<int>, std::string>> compares; // By cause, then by readers
+        std::map<uint64_t, std::set<int>> always;
+        std::vector<const Sig*> tested = block_registers(P);
         const std::unordered_set<const Sig*> blocks(tested.begin(), tested.end());
         for (const Sig* s : P.nba_sigs) {
             const auto r = readers_.find(s->id);
@@ -30604,7 +30617,7 @@ protected:
                 last = &cells;
                 if (!shares) first = count;
                 const std::string base = "NbaRegs0::" + s->cpp.substr(s->cpp.find('.') + 1);
-                list += "      {offsetof(NbaRegs0, " + base.substr(10) + "), sizeof(" + base + "), " + std::to_string(first) + ", " + lit(scheduled_by(s->id)) + "},\n";
+                list += "      {offsetof(NbaRegs0, " + base.substr(10) + "), sizeof(" + base + "), " + std::to_string(first) + ", " + lit(clocked_owner_.count(s->id) ? 0 : scheduled_by(s->id)) + "},\n"; // The groups are not part of mark_changed()
                 if (shares) continue;
                 std::map<int, uint64_t> words;
                 for (int c : cells) words[cell_bit_[static_cast<size_t>(c)].first] |= uint64_t{1} << cell_bit_[static_cast<size_t>(c)].second;
@@ -30622,6 +30635,7 @@ protected:
                  "    static " + when + " auto _bytes = vsim_rt::register_bytes(_owner);\n"
                  "    static " + when + " auto _firsts = vsim_rt::first_marks(_regs, _marks);\n"
                  "    vsim_rt::mark_changed(static_cast<const NbaRegs0&>(R0), N0, _fired, _causes, _owner, _bytes, _firsts, _marks, _run.data());\n";
+            if (commits_groups()) o += commit_clocked();
         }
         for (const auto& [cause, cells] : always) o += wake_cells(cells, "    ", cause == ~uint64_t{0} ? "" : "_fired & " + lit(cause));
         for (const auto& [cause, list] : compares) {
@@ -30807,7 +30821,8 @@ protected:
         o += shared;
         o += "  uint64_t _changed = ~0ULL;\n  uint64_t _due = 0;\n  bool _woken = false;\n"
                         "  uint64_t _seen_touches = 0;\n" + std::string(vpi() ? "  uint64_t _seen_writes = 0;\n" : "") +
-                        "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size())) + "> _run{}" + (may_wait_ && !direct_regs_.empty() ? ", _later{}" : "") + ";\n";
+                        "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size())) + "> _run{}" + (may_wait_ && !direct_regs_.empty() ? ", _later{}" : "") + ";\n" +
+                        (commits_groups() ? "  std::array<uint64_t, " + std::to_string((clocked_cells_ + 63) / 64) + "> _ran = " + all_groups() + "; // Groups of clocked processes since the last commit\n" : "");
         if (cov_active_) // The cells that ran since the last comparison of the covered signals
             o += "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size())) + "> _vcov_cells{};\n";
         for (size_t n = 0; n < parts.size(); ++n)
@@ -30848,7 +30863,7 @@ protected:
             o += "  void _settle_plain(const uint64_t _moved) {\n" + calls + "  }\n";
             // Between two steps nothing is marked or due, so the version can change there.
             // The plain version may leave wires that it keeps in local variables out of date in the model.
-            o += "  void _use_checks(const bool _on) {\n" + std::string(outdated_wires() || clocked_cells_ ? "    if (_on && !_checks) _run.fill(~0ULL);\n" : "") + "    _checks = _on;\n  }\n";
+            o += "  void _use_checks(const bool _on) {\n" + std::string(outdated_wires() || clocked_cells_ ? "    if (_on && !_checks) _run.fill(~0ULL);\n" : "") + (commits_groups() ? "    _ran = " + all_groups() + ";\n" : "") + "    _checks = _on;\n  }\n";
             o += "  void _choose_version() {\n    if (const bool _on = _timer.step(!_due && !_woken, _ctx ? _ctx->time() : 0); _on != _checks) _use_checks(_on);\n  }\n";
         }
         o += "  void _settle_after(const uint64_t _moved) {\n" +
@@ -33714,7 +33729,8 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 else o += "    " + s->shadow + " = static_cast<" + stype(s->w) + ">((" + s->shadow +
                           " & " + mask + ") | (" + (host_forced(s) ? host_unforced(s, "", s->cpp) : s->cpp) + " & ~" + mask + "));\n";
             }
-            if (st) o += "    vsim_rt::copy_registers<NbaRegs" + K + ">(R" + K + ", N" + K + ");\n";
+            if (commits_groups()) o += commit_rest();
+            else if (st) o += "    vsim_rt::copy_registers<NbaRegs" + K + ">(R" + K + ", N" + K + ");\n";
             for (Sig* s : P.nba_sigs)
                 if (s->top_port) o += "    " + s->cpp + " = " + s->shadow + ";\n";
             for (Sig* s : P.nba_sigs) {
