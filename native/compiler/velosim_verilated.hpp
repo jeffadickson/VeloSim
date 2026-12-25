@@ -2548,9 +2548,11 @@ struct Prop {
     std::vector<Thread> ante_th;
     std::vector<std::shared_ptr<Attempt>> attempts;
     std::vector<Group> groups, pending;
+    bool waits = false; // In a Boolean |=> Boolean, the second one is due at the next tick.
     uint64_t passes = 0, fails = 0;
 
     void kill() {
+        waits = false;
         ante_th.clear();
         attempts.clear();
         groups.clear();
@@ -2559,7 +2561,7 @@ struct Prop {
 
     // The number of attempts that have no result yet.
     uint64_t active() const {
-        uint64_t n = 0;
+        uint64_t n = waits;
         for (const auto& a : attempts) if (!a->decided) n += a->count;
         for (const auto* list : {&groups, &pending})
             for (const auto& g : *list) n += !g.attempt;
@@ -2743,8 +2745,63 @@ struct Prop {
         if (!fail_action) fails = f;
         return failed && fail_action;
     }
+    // Whether the sequence is one Boolean, checked at the tick where the sequence begins.
+    static bool boolean(const Seq& q) {
+        if (q.steps.size() != 1 || !q.alternatives.empty()) return false;
+        const Step& s = q.steps[0];
+        return !s.dmin && !s.dmax && s.rmin == 1 && s.rmax == 1 && !s.rep_kind && s.match_fn < 0;
+    }
+    // Ends the `n_act` open attempts if an abort condition is true at this tick.
+    bool aborted(uint64_t n_act, bool& failed) {
+        const auto end = [&](bool accept) {
+            if (accept != neg) passes += n_act;
+            else { fails += n_act; failed = true; }
+            kill();
+            return true;
+        };
+        if (!aborts.empty()) {
+            for (const auto& ab : aborts) if (ab.cond && ab.cond()) return end(ab.accept);
+            return false;
+        }
+        if (accept_cond && accept_cond()) return end(true);
+        return reject_cond && reject_cond() && end(false);
+    }
+    // The same three steps for a property that is a Boolean, or one Boolean that implies another. The caller has
+    // its expressions at hand, so nothing goes through the tables above.
+    template<class Ante, class Cons>
+    bool tick_boolean(bool pass_action, bool fail_action, bool start, Ante&& if_true, Cons&& then) {
+        bool due = std::exchange(waits, false);
+        if (start && if_true()) (nonoverlap ? waits : due) = true;
+        if (!due) return false;
+        if (then() != neg) { passes += pass_action; return false; }
+        fails += fail_action;
+        return fail_action;
+    }
+    template<class Disable> void check_disable(uint64_t passes_done, uint64_t fails_done, Disable&& disabled) {
+        if ((!waits && passes == passes_done && fails == fails_done) || !disabled()) return;
+        waits = false;
+        passes = passes_done;
+        fails = fails_done;
+    }
+    template<class Disable> void observe_disable(Disable&& disabled) {
+        if (waits && disabled()) waits = false;
+    }
+    // tick() for such a property whose expressions are in the tables. It needs no threads.
+    bool tick_boolean() {
+        bool due = std::exchange(waits, false);
+        if (!enabled || enabled()) {
+            if (!has_ante) due = true;
+            else if (leaf[static_cast<size_t>(ante.steps[0].leaf)](init_locals)) (nonoverlap ? waits : due) = true;
+        }
+        const uint64_t n_act = uint64_t{due} + waits;
+        bool failed = false;
+        if (!n_act || aborted(n_act, failed)) return failed;
+        return due && finish(leaf[static_cast<size_t>(cons.steps[0].leaf)](init_locals));
+    }
     // One clock tick on sampled values. Returns true if the property failed at this tick.
     bool tick() {
+        if (!followed_by && !ante_isolate && !has_and_rhs && !every_match && boolean(cons) && (!has_ante || boolean(ante)))
+            return tick_boolean();
         for (auto& g : pending) groups.push_back(std::move(g));
         pending.clear();
         const bool start_new = !enabled || enabled();
@@ -2764,34 +2821,7 @@ struct Prop {
             groups.push_back(fresh_group(init_locals));
         }
         const uint64_t n_act = active();
-        if (n_act > 0) {
-            if (!aborts.empty()) {
-                for (const auto& ab : aborts) {
-                    if (ab.cond && ab.cond()) {
-                        if (ab.accept) {
-                            if (neg) { fails += n_act; failed = true; } else passes += n_act;
-                        } else {
-                            if (neg) passes += n_act; else { fails += n_act; failed = true; }
-                        }
-                        kill();
-                        return failed;
-                    }
-                }
-            } else {
-                const bool ab_acc = accept_cond && accept_cond();
-                const bool ab_rej = !ab_acc && reject_cond && reject_cond();
-                if (ab_acc) {
-                    if (neg) { fails += n_act; failed = true; } else passes += n_act;
-                    kill();
-                    return failed;
-                }
-                if (ab_rej) {
-                    if (neg) passes += n_act; else { fails += n_act; failed = true; }
-                    kill();
-                    return failed;
-                }
-            }
-        }
+        if (n_act > 0 && aborted(n_act, failed)) return failed;
         std::vector<Group> keep;
         for (auto& g : groups) {
             if (g.attempt && g.attempt->decided) continue;
@@ -2858,6 +2888,18 @@ public:
     bool tick(const bool* value) {
         done_.assign(nodes_.size(), -1);
         const uint64_t before = passes + fails;
+        if (open_.empty()) {
+            // Most attempts end in the tick that starts them.
+            const int left = step(root, value);
+            if (left <= kVacuous) {
+                fails += left == kFalse;
+                passes += left == kTrue;
+                return passes + fails != before;
+            }
+            open_[left] = 1;
+            if (nodes_.size() > 65536) collect();
+            return false;
+        }
         std::map<int, uint64_t> open;
         ++open_[root];
         for (const auto& [rest, count] : open_) {
@@ -2919,10 +2961,16 @@ private:
     int step(int id, const bool* value) {
         if (id <= kVacuous) return id;
         if (id < static_cast<int>(done_.size()) && done_[id] >= 0) return done_[id];
-        const Node n = nodes_[id];
+        if (nodes_[id].op == Leaf) return value[nodes_[id].lo] ? kTrue : kFalse;
+        if (nodes_[id].op == Implies) {
+            const int then = nodes_[id].kids[1], a = step(nodes_[id].kids[0], value);
+            const int result = a == kFalse ? kVacuous : when(a, step(then, value));
+            if (id < static_cast<int>(done_.size())) done_[id] = result;
+            return result;
+        }
+        const Node n = nodes_[id]; // A copy, because step() can add nodes.
         int result = kFalse;
         switch (n.op) {
-            case Leaf: result = value[n.lo] ? kTrue : kFalse; break;
             case Not: result = negate(step(n.kids[0], value)); break;
             case And:
             case Or:
@@ -2930,7 +2978,6 @@ private:
                 for (size_t i = 1; i < n.kids.size(); ++i) result = combine(n.op, result, step(n.kids[i], value));
                 break;
             case Iff: { const int a = step(n.kids[0], value); result = same(a, step(n.kids[1], value)); break; }
-            case Implies: { const int a = step(n.kids[0], value); result = when(a, step(n.kids[1], value)); break; }
             case Next: result = n.lo ? next(n.lo - 1, n.kids[0], n.strong) : step(n.kids[0], value); break;
             case Always:
                 if (n.lo) { result = always(n.lo - 1, later(n.hi), n.kids[0], n.strong); break; }
