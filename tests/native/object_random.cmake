@@ -161,7 +161,11 @@ reject(inline_select_soft "${plain}" "c.randomize(x) with {soft x==1;};" "VFE_UN
 reject(inline_method "class C; rand int x; function int randomize(); return 1; endfunction endclass" "c.randomize() with {x==1;};" "inline randomization requires a built-in object randomize call")
 reject(base "class P;rand byte x;constraint bad {x==1;x!=2;} endclass class C extends P; endclass" "if(c.randomize()) $stop;" "requires constraint solving")
 reject(derived "${plain} class D extends C; constraint bad {x!=2;} endclass" "if(c.randomize()) $stop;" "requires constraint solving")
-reject(cyclic "class C; randc byte x; endclass" "if(c.randomize()) $stop;" "rand integral")
+file(WRITE "${root}/cyclic.sv" "class C; randc byte x; endclass
+module t; C c; bit [255:0] seen; initial begin c=new;
+  repeat (3) begin seen=0; repeat (256) begin if (!c.randomize()) $stop; seen[unsigned'(c.x)]=1; end if (seen!='1) $stop; end
+  $display(\"cycles checked\"); $finish; end endmodule\n")
+simulate(cyclic 0 "^cycles checked\n$")
 # Explicit activation includes disabled fields and restores their modes.
 file(WRITE "${root}/list_activation.sv" "${plain}\nmodule t; C c; int changed; initial begin
   c=new; c.x.rand_mode(0);
@@ -211,8 +215,12 @@ module t;
 endmodule
 ]=])
 simulate(wide_scalar 0 "^wide65 checked\n$")
-reject(wide_signed "class C; rand bit signed [64:0] x; endclass" "if(c.randomize()) $stop;" "integral fields up to 64 bits")
-reject(wide_logic "class C; rand logic [64:0] x; endclass" "if(c.randomize()) $stop;" "integral fields up to 64 bits")
+file(WRITE "${root}/wide_types.sv" "class C; rand bit signed [64:0] x; rand logic [64:0] y; endclass
+module t; C c; bit negative, positive; logic [64:0] seen; initial begin c=new; seen=0;
+  repeat (64) begin if (!c.randomize()) $stop; if (c.x<0) negative=1; else positive=1; seen|=c.y; end
+  if (!negative || !positive || seen!='1) $stop;
+  $display(\"wide types checked\"); $finish; end endmodule\n")
+simulate(wide_types 0 "^wide types checked\n$")
 reject(ordinary "class C; int x; endclass" "c.x.rand_mode(1);" "rand_mode needs a rand field")
 
 # Direct membership checks intentionally use comparisons rather than

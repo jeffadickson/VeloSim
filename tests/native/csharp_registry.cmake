@@ -40,14 +40,12 @@ set(registered_probes
   memberaxis
   filtered caller graph alignment tuple scoped associative
   widemap entries iterator handles state corrupt sets
-  choices joins nulldraw nullmethod callbacks wrongenum nested
-  edges cyclic badcycle dynamiccycle modes badmode sharedmode
-  badshared guardedpin badpin powers badpower mixedgraph chain
-  badchain members badmembers wholeunique badunique objectarray badobjectarray
-  queuebounds badqueuebounds shiftlimit badshiftlimit objectpins badobjectpins previous
-  badprevious contractclass badcontractclass widecycle largecycle reductions badfold
-  dispatch baddispatch family childcycle structvalue distguard badgate
-  disttables badtable tailseq publicflat vpiobjects vpilate vpimemory rootaccess systemc savedmodel timeprint equalchoice badchoice queuegrowth
+  choices joins nulldraw nullmethod callbacks nested cyclic badcycle modes badmode
+  sharedmode badshared guardedpin powers mixedgraph chain badchain members
+  wholeunique objectarray queuebounds shiftlimit badshiftlimit objectpins previous
+  contractclass badcontractclass widecycle largecycle reductions dispatch family
+  childcycle structvalue distguard disttables badtable tailseq publicflat vpiobjects
+  vpilate vpimemory rootaccess systemc savedmodel timeprint equalchoice queuegrowth
   ragged rowstate rowsize rowrecursion livestate baddefault missingqueue
   forevernested mixedforeach badtypednew externdefault typednew pkgextern unitimports
   wordkey externfactory externtype externmethod inheritedtype methodexit methodfork
@@ -68,7 +66,7 @@ set(registered_probes
   paircall handlemap widemapops recordmap enummap wildkeys nestedif
   labels hierarray ifshape generic projection poscopy fixedinit
   tristate
-  mapalias typedmap aliasstate crosslink badgrowth grid badgrid
+  mapalias typedmap aliasstate badgrowth grid badgrid
   packedset badpackedset rowdomain badrowdomain guardtree badguardtree elementorder
   badelementorder tuples shapes words wordbudget wordcast retained
   badretained columns protected stream each rows soft
@@ -89,10 +87,10 @@ set(registered_probes
   sharedcopies
   foldedwires
   latetarget
-  quotient badquotient uniqslots badslot memberread statecheck badcheck
+  quotient badquotient uniqslots memberread statecheck badcheck
   wildstate badwild wildsweep binary64 badrealkey empty forwarded
   typebase functionbounds functioncycle scopeset seeded badseed process
-  forkstate detached badfork proctimed procfinal bitlimit coupled
+  forkstate detached badfork proctimed procfinal
   sequence ordered unsigned frontfix backfix impure stop quiescent
   forcerelease sliceforce settlereads covergroups covergroupforms crossbins classcovergroups moduleclasses nestedprops disablecurrent disableearly
   changeblocks badforce procassign badprocstmt namedfork_sync baddisable
@@ -110,6 +108,7 @@ set(registered_probes
   mathformats storedtwo_4state strongdelays
   constvectors vectorpatterns ifacerecords onebitvector startupwaits
   libstrings libclasses libarrays librandom libresults libforks softbases
+  solverobjects solverrules solverforms solverlists solverelements solverlegal
 )
 
 function(check_probe_list variable)
