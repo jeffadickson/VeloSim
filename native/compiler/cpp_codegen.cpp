@@ -10901,6 +10901,8 @@ protected:
 #include "cpp_codegen_loops.inc"
 #include "cpp_codegen_late.inc"
 #include "cpp_codegen_share.inc"
+#include "cpp_codegen_clocked.inc"
+#include "cpp_codegen_sink.inc"
 
     // One element of an array member of a record. This only asks, so it leaves no errors behind.
     MixedRecAccess record_element(Node* n) {
@@ -29260,6 +29262,7 @@ protected:
         };
         for (int i : parts_[0].seq) list_all(*items_[static_cast<size_t>(i)], reached_code(items_[static_cast<size_t>(i)]->code));
         for (const auto& [it, text] : coro_launch_items_) list_all(*it, reached_code(text));
+        sink_into_clocked();
         std::set<int> used, made;
         for (int i : parts_[0].comb) {
             const Item& it = *items_[static_cast<size_t>(i)];
@@ -29312,6 +29315,15 @@ protected:
                 if (it->code.find("_inertial") != std::string::npos)
                     for (int w : it->rw.writes) causes[w] |= kClocksMoved;
         auto direct_causes = causes; // Without what waits for a commit
+        const std::set<int> settled_use = used;
+        std::set<int> unseen; // What only clocked processes read and a clock generator writes
+        if (may_skip_clocked()) {
+            for (int i : parts_[0].seq)
+                for (int r : items_[static_cast<size_t>(i)]->rw.reads) used.insert(r);
+            for (const auto& osc : oscillators_)
+                for (int w : osc.item->rw.writes)
+                    if (!settled_use.count(w)) unseen.insert(w);
+        }
         process_causes_ = kProcessRan;
         for (const auto& [it, text] : coro_launch_items_) {
             const std::string code = reached_code(text);
@@ -29327,7 +29339,7 @@ protected:
         }
         for (int w : late_writes_) causes[w] |= kProcessRan;
         skips_settle_ = true;
-        group_clocks(used);
+        group_clocks(settled_use);
         std::set<int> timed;
         for (const auto& [i, cause] : item_causes_)
             if (cause) timed.insert(i);
@@ -29341,6 +29353,21 @@ protected:
         scheduled_by_.clear();
         for (int i : parts_[0].comb)
             for (int r : items_[static_cast<size_t>(i)]->rw.reads) readers_[r].insert(cell_of_.at(i));
+        stored_at_once_.clear();
+        for (int i : parts_[0].seq) {
+            const Item& it = *items_[static_cast<size_t>(i)];
+            for (int w : it.rw.writes) {
+                const auto s = sigs.find(w);
+                const auto a = arrs.find(w);
+                if (s != sigs.end() ? !s->second->nba || s->second->blk_process || s->second->blk_initial
+                                    : a == arrs.end() || !a->second->nba || stores_array(it.code, a->second->cpp)) stored_at_once_.insert(w);
+            }
+        }
+        plan_clocked_cells(sigs, arrs, unseen);
+        proof_sigs_ = sigs;
+        for (const auto& [i, cell] : clocked_cell_)
+            for (int r : clocked_reads(*items_[static_cast<size_t>(i)], sigs))
+                if (!stored_at_once_.count(r)) readers_[r].insert(cell);
         const auto wake = [&](uint64_t cause, int id) {
             if (const auto r = readers_.find(id); r != readers_.end()) woken_[cause].insert(r->second.begin(), r->second.end());
         };
@@ -29356,16 +29383,6 @@ protected:
         for (const auto& launch : coro_launch_items_)
             for (int w : launch.first->rw.writes) scheduled_by_[w] |= kProcessRan;
         for (int w : late_writes_) scheduled_by_[w] |= kProcessRan;
-        stored_at_once_.clear();
-        for (int i : parts_[0].seq) {
-            const Item& it = *items_[static_cast<size_t>(i)];
-            for (int w : it.rw.writes) {
-                const auto s = sigs.find(w);
-                const auto a = arrs.find(w);
-                if (s != sigs.end() ? !s->second->nba || s->second->blk_process || s->second->blk_initial
-                                    : a == arrs.end() || !a->second->nba || stores_array(it.code, a->second->cpp)) stored_at_once_.insert(w);
-            }
-        }
         std::map<int, std::set<int>> moved; // What each process changes before a commit
         for (int i : parts_[0].seq) {
             if (quiet_seqs_.count(i)) continue;
@@ -29410,7 +29427,7 @@ protected:
             for (int r : items_[static_cast<size_t>(i)]->rw.reads) users[r].insert(i);
         for (int i : P.seq) {
             const Item& it = *items_[static_cast<size_t>(i)];
-            if (it.wait_process >= 0 || !quiet_seqs_.count(i) || reached_code(it.code) != it.code || !only_computes(it.code) || names(it.code, "return")) continue;
+            if (clocked_cell_.count(i) || it.wait_process >= 0 || !quiet_seqs_.count(i) || reached_code(it.code) != it.code || !only_computes(it.code) || names(it.code, "return")) continue;
             if (std::any_of(it.rw.writes.begin(), it.rw.writes.end(), [&](int w) { return writers[w] != 1; })) continue;
             std::vector<int> found;
             for (int w : it.rw.writes) {
@@ -29975,9 +29992,14 @@ protected:
             cell_bit_.emplace_back(static_cast<int>(used.size()) - 1, bit);
             used.back() |= uint64_t{1} << bit;
         }
+        const size_t settled_words = used.size();
+        for (int c = 0; c < clocked_cells_; ++c) {
+            if (c % 64 == 0) used.push_back(0);
+            cell_bit_.emplace_back(static_cast<int>(used.size()) - 1, c % 64);
+        }
         std::unordered_map<int, const Sig*> sigs;
         for (const auto& s : sigs_) sigs[s->id] = s.get();
-        std::vector<std::string> parts(used.size());
+        std::vector<std::string> parts(settled_words);
         for (size_t c = 0; c < code.size(); ++c) {
             const auto [word, bit] = cell_bit_[c];
             std::set<int> written;
@@ -30060,7 +30082,7 @@ protected:
             o += "  void _settle_plain(const uint64_t _moved) {\n" + calls + "  }\n";
             // Between two steps nothing is marked or due, so the version can change there.
             // The plain version may leave wires that it keeps in local variables out of date in the model.
-            o += "  void _use_checks(const bool _on) {\n" + std::string(outdated_wires() ? "    if (_on && !_checks) _run.fill(~0ULL);\n" : "") + "    _checks = _on;\n  }\n";
+            o += "  void _use_checks(const bool _on) {\n" + std::string(outdated_wires() || clocked_cells_ ? "    if (_on && !_checks) _run.fill(~0ULL);\n" : "") + "    _checks = _on;\n  }\n";
             o += "  void _choose_version() {\n    if (const bool _on = _timer.step(!_due && !_woken, _ctx ? _ctx->time() : 0); _on != _checks) _use_checks(_on);\n  }\n";
         }
         o += "  void _settle_after(const uint64_t _moved) {\n" +
@@ -32992,6 +33014,33 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     return std::none_of(it.rw.writes.begin(), it.rw.writes.end(), [&](int id) { return shared(id) || writers.at(id) > 1; }) &&
                            std::none_of(it.rw.reads.begin(), it.rw.reads.end(), shared);
                 };
+                std::map<int, std::pair<int, std::string>> clocked; // Of each group that can be left out: its clock and its call
+                if (k == 0 && !counts) {
+                    std::map<int, std::vector<Branches>> bodies; // Those with the same condition test it once
+                    for (const auto& ready : run) {
+                        const auto cell = clocked_cell_.find(ready.item);
+                        if (cell == clocked_cell_.end()) continue;
+                        clocked[cell->second].first = ready.trigger;
+                        const std::string& code = items_[static_cast<size_t>(ready.item)]->code;
+                        const auto parts = only_branches(code).value_or(Branches{"", "    {\n" + code + "    }\n", ""});
+                        auto& all = bodies[cell->second];
+                        auto same = std::find_if(all.begin(), all.end(), [&](const Branches& b) { return b.condition == parts.condition; });
+                        if (same == all.end()) same = all.insert(all.end(), Branches{parts.condition, "", ""});
+                        auto& body = *same;
+                        body.yes += parts.yes;
+                        body.no += parts.no;
+                        gone.insert(ready.item);
+                    }
+                    for (const auto& [cell, all] : bodies) {
+                        const std::string name = "_clocked" + std::to_string(cell - static_cast<int>(cells_.size()));
+                        joined_seqs += "  void " + name + "() {\n";
+                        for (const auto& b : all) joined_seqs += b.condition.empty() ? b.yes : "    if (" + b.condition + ") {\n" + b.yes + (b.no.empty() ? "" : "    } else {\n" + b.no) + "    }\n";
+                        joined_seqs += "  }\n";
+                        clocked[cell].second = name + "();";
+                    }
+                    std::erase_if(run, [&](const Run& ready) { return gone.count(ready.item) != 0; });
+                    o += clocked_calls(clocked);
+                }
                 if (skips_settle_ && !counts) {
                     struct Group { std::vector<int> items; std::string yes, no; std::set<int> writes, words; };
                     using Groups = std::map<std::pair<int, std::string>, Group>;

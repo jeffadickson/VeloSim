@@ -415,7 +415,7 @@
 
     // Final once every version of the settled logic has been through keep_wires_local().
     bool has_storage(const Sig* s) const {
-        if (folds_.contains(s->id) || buses_.contains(s->id)) return false;
+        if (folds_.contains(s->id) || buses_.contains(s->id) || sunk_wires_.contains(s->id)) return false;
         const auto wire = local_wires_.find(s->id);
         return wire == local_wires_.end() || wire->second.plans < block_plans_;
     }
@@ -442,10 +442,10 @@
     // mentions in a place that doesn't know it.
     std::unordered_set<std::string> misplaced_wires(const std::vector<std::string_view>& texts) const {
         std::unordered_set<std::string> names;
-        if (folds_.empty() && buses_.empty() && local_wires_.empty()) return names;
+        if (folds_.empty() && buses_.empty() && local_wires_.empty() && sunk_wires_.empty()) return names;
         std::unordered_map<std::string_view, size_t> expected, found;
         for (const auto& s : sigs_) {
-            if (folds_.contains(s->id) || buses_.contains(s->id)) expected.emplace(s->cpp, 0);
+            if (folds_.contains(s->id) || buses_.contains(s->id) || sunk_wires_.contains(s->id)) expected.emplace(s->cpp, 0);
             else if (local_wires_.contains(s->id)) expected.emplace(s->cpp, local_wires_.at(s->id).mentions);
         }
         for (const std::string_view text : texts)

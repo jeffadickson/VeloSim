@@ -80,6 +80,10 @@ struct EmitOptions {
     size_t members_per_model = 60000;
     /// Compute a wire that is read once where it is read, without storing it (--no-fold-wires disables).
     bool fold_wires = true;
+    /// From this much code of clocked processes on (without the largest one), a group of them runs only after something it reads
+    /// has changed. The code of a smaller model stays in the processor's cache, where the tests cost more than they save.
+    size_t skip_clocked_from = 128 * 1024;
+    size_t clocked_group = 20000; // Code of such a group
     bool keep_unread = false; // Generate logic whose result nothing reads, too
     /// Explicit compile-time assertion selection. Enabled by default.
     bool assertions = true;

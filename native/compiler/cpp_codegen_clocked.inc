@@ -1,0 +1,144 @@
+// ---- Clocked processes that run only when something they read has changed ----
+// At a clock edge, most registers of a large design keep their values, because nothing that their processes read has
+// changed since the edge before. A process that only schedules updates gives the same ones again in that case, and the
+// registers hold them already. Such processes form groups. Each group has a bit in `_run`, after those of the settled
+// logic, and is marked in the same way: by cells and commits whose results differ and by what comes from outside.
+
+std::unordered_map<int, int> clocked_cell_;            // Of each process that can be left out: its number, after the cells
+int clocked_cells_ = 0;
+
+bool may_skip_clocked() const {
+    if (!compat() || !opts_.inline_processes || cov_active_ || any_force_ || timed_masks_ || opts_.savable || object_nba_ || opts_.emit_vpi ||
+        !inertial_.empty() || delayed_edges_ || startup_edges_ || (has_delay_ && !oscillators_.empty())) return false;
+    size_t code = 0, largest = 0; // One large process runs nearly every time
+    for (int i : parts_[0].seq) {
+        const size_t size = items_[static_cast<size_t>(i)]->code.size();
+        code += size;
+        largest = std::max(largest, size);
+    }
+    return code - largest >= opts_.skip_clocked_from;
+}
+
+// Whether `code` always assigns the whole variable before it reads it.
+static bool assigns_first(const std::string& code, const std::string& name) {
+    const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '.'; };
+    std::vector<bool> assigned{false}; // In each open block
+    bool conditional = false;          // Whether the statement before ends with a condition
+    for (size_t at = 0; at < code.size();) {
+        const size_t end = std::min(code.find('\n', at), code.size());
+        std::string_view line = std::string_view(code).substr(at, end - at);
+        at = end + 1;
+        while (!line.empty() && line.front() == ' ') line.remove_prefix(1);
+        const bool sets = !conditional && line.starts_with(name) && line.substr(name.size()).starts_with(" = ");
+        size_t p = sets ? name.size() + 3 : 0;
+        for (size_t q = p; q < line.size(); ++q) {
+            if (line[q] == '{') assigned.push_back(assigned.back());
+            else if (line[q] == '}') {
+                if (assigned.size() > 1) assigned.pop_back();
+            } else if (line.substr(q).starts_with(name) && (q == 0 || !word(line[q - 1])) && (q + name.size() >= line.size() || !word(line[q + name.size()])) &&
+                       !assigned.back()) return false;
+        }
+        if (sets) assigned.back() = true;
+        conditional = !line.empty() && (line.back() == ')' || line.ends_with("else"));
+    }
+    return true;
+}
+
+// What the process reads when it runs. Its clock, which moves at each edge, only starts it.
+std::set<int> clocked_reads(const Item& it, const std::unordered_map<int, const Sig*>& sigs) const {
+    std::set<int> reads = it.rw.reads;
+    for (const auto& [edge, rises] : it.edge_use)
+        std::erase_if(reads, [&](int r) {
+            const auto s = sigs.find(r);
+            return s != sigs.end() && names(parts_[0].edge_code[static_cast<size_t>(edge)], s->second->cpp) && !names(it.code, s->second->cpp);
+        });
+    return reads;
+}
+
+// Forms the groups. `unseen`: what a clock generator writes without a mark.
+void plan_clocked_cells(const std::unordered_map<int, const Sig*>& sigs, const std::unordered_map<int, const Arr*>& arrs, const std::set<int>& unseen) {
+    clocked_cell_.clear();
+    clocked_cells_ = 0;
+    if (!may_skip_clocked() || !keeps_shadows()) return;
+    std::unordered_map<int, int> writers;
+    for (const auto& it : items_)
+        if (it->k != IK::Initial)
+            for (int w : it->rw.writes) ++writers[w];
+    for (const auto& [it, text] : coro_launch_items_)
+        for (int w : it->rw.writes) writers[w] += 2;
+    for (const auto& f : fns_)
+        if (f->generated)
+            for (int w : f->rwset.writes) writers[w] += 2;
+    for (int w : late_writes_) writers[w] += 2;
+    std::unordered_map<int, int> readers; // Processes that read each variable
+    for (const auto& it : items_)
+        for (int x : it->rw.reads) ++readers[x];
+    for (const auto& [it, text] : coro_launch_items_)
+        for (int x : it->rw.reads) readers[x] += 2;
+    for (const auto& f : fns_)
+        if (f->generated)
+            for (int x : f->rwset.reads) readers[x] += 2;
+    struct Open { int cell = -1; size_t size = 0; };
+    std::map<std::vector<std::pair<int, bool>>, Open> open; // By clock
+    for (int i : parts_[0].seq) {
+        const Item& it = *items_[static_cast<size_t>(i)];
+        if (!quiet_seqs_.count(i) || !it.chg_use.empty() || it.wait_process >= 0 || reached_code(it.code) != it.code || !only_computes(it.code) || names(it.code, "return")) continue;
+        const bool stays = std::all_of(it.rw.writes.begin(), it.rw.writes.end(), [&](int w) {
+            if (writers[w] > 1) return false;
+            if (const auto s = sigs.find(w); s != sigs.end()) {
+                if (s->second->vkind != 0 || s->second->mixed || s->second->top_port) return false;
+                if (!stored_at_once_.count(w)) return !s->second->shadow.empty();
+                // A temporary. Another process that reads it may depend on which of the two runs first.
+                return readers[w] == (it.rw.reads.count(w) ? 1 : 0) && assigns_first(it.code, s->second->cpp);
+            }
+            const auto a = arrs.find(w);
+            return a != arrs.end() && a->second->nba && a->second->akind == 0 && !stored_at_once_.count(w);
+        });
+        const auto reads = clocked_reads(it, sigs);
+        const bool marked = std::all_of(reads.begin(), reads.end(), [&](int r) {
+            if (unseen.count(r) || (stored_at_once_.count(r) && !it.rw.writes.count(r))) return false;
+            const auto s = sigs.find(r);
+            return s == sigs.end() ? arrs.count(r) != 0 : s->second->vkind == 0 && !s->second->mixed;
+        });
+        if (!stays || !marked) continue;
+        Open& group = open[it.edge_use];
+        if (group.cell < 0 || group.size + it.code.size() > opts_.clocked_group) group = {static_cast<int>(cells_.size()) + clocked_cells_++, 0};
+        group.size += it.code.size();
+        clocked_cell_[i] = group.cell;
+    }
+}
+
+// The calls of the groups, by clock.
+std::string clocked_calls(const std::map<int, std::pair<int, std::string>>& groups) const {
+    std::map<std::pair<int, int>, std::string> calls; // By clock and word of `_run`
+    std::map<std::pair<int, int>, uint64_t> masks;
+    for (const auto& [cell, group] : groups) {
+        const auto [word, bit] = cell_bit_[static_cast<size_t>(cell)];
+        const std::pair at{group.first, word};
+        masks[at] |= uint64_t{1} << bit;
+        calls[at] += "            if (" + std::string(two_versions_ ? "!_checks || " : "") + "(_now & " + lit(uint64_t{1} << bit) + ")) " + group.second + clocked_proof(cell, group.second) + "\n";
+    }
+    std::string o;
+    for (auto at = calls.begin(); at != calls.end(); ++at) {
+        const auto& [trigger, word] = at->first;
+        if (at == calls.begin() || std::prev(at)->first.first != trigger) o += "        if (t" + std::to_string(trigger) + ") {\n";
+        const std::string run = "_run[" + std::to_string(word) + "]";
+        o += "          if (const uint64_t _now = " + run + " & " + lit(masks.at(at->first)) + ";" + (two_versions_ ? " true" : " _now") + ") {\n            " + run + " &= ~_now;\n" + at->second + "          }\n";
+        if (std::next(at) == calls.end() || std::next(at)->first.first != trigger) o += "        }\n";
+    }
+    return o;
+}
+
+// Proves in a test build that a call which is left out would have changed nothing.
+std::string clocked_proof(int group, const std::string& call) const {
+    std::string compare;
+    for (const auto& [i, cell] : clocked_cell_) {
+        if (cell != group) continue;
+        for (int w : items_[static_cast<size_t>(i)]->rw.writes)
+            if (const auto s = proof_sigs_.find(w); s != proof_sigs_.end() && !stored_at_once_.count(w))
+                compare += " if (!(_n." + s->second->shadow.substr(s->second->shadow.find('.') + 1) + " == " + s->second->shadow +
+                           ")) { std::fputs(\"VELOSIM_CHECK_SETTLE " + cstr(s->second->cpp) + "\\n\", stderr); std::abort(); }";
+    }
+    return "\n#ifdef VELOSIM_CHECK_SETTLE\n            else { const auto _n = N0; " + call + compare + " }\n#endif";
+}
+std::unordered_map<int, const Sig*> proof_sigs_;
