@@ -1,6 +1,7 @@
 # VeloSim
 
 [CPU instructions for models](docs/model-cpu-setting.md) covers the `--cpu` setting.
+[Signals of interest](docs/signals-of-interest.md) is the design rule for fast models.
 
 [WaveForge event tracing](docs/waveforge.md) covers source-linked notes,
 assertion outcomes, transactions and latency, coverage bins, state changes
