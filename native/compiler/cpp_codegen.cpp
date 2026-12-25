@@ -310,6 +310,7 @@ struct LV {
 enum class IK { Cont, Bind, Comb, Seq, Initial, Final, Periodic };
 
 struct Item {
+    const Item* split_from = nullptr; // The whole block, for a part that split_loops() made
     IK k = IK::Cont;
     Node* continuous = nullptr; // Preserve driver delay and declaration identity.
     Node* prim = nullptr;       // Primitive Gate/Udp instance lowered as continuous driver.
@@ -30786,11 +30787,6 @@ protected:
         return true;
     }
 
-    Node* scalar_node(int id) const {
-        const auto it = std::find_if(sigs_.begin(), sigs_.end(), [id](const auto& sig) { return sig->id == id; });
-        return it == sigs_.end() ? nullptr : (*it)->node;
-    }
-
     // Whether an expression or statement may use a variable, directly or through a function it calls.
     bool mentions(const Node* n, const Node* variable, int id, unsigned depth = 0) const {
         if (!n) return false;
@@ -31421,11 +31417,14 @@ protected:
                 if (it.grp >= 0) grp_writers[{it.grp, w}].push_back(&it);
             }
         }
+        std::unordered_map<int, Node*> nodes;
+        for (const auto& sig : sigs_) nodes.emplace(sig->id, sig->node);
         std::unordered_map<int, std::set<int>> succ;
         for (int j : comb) {
             for (int r : items_[static_cast<size_t>(j)]->rw.reads) {
                 auto it = writers.find(r);
                 if (it == writers.end()) continue;
+                std::optional<bool> set_before; // The same for all later statements of its block
                 for (int i : it->second) {
                     if (i == j) continue;
                     if (!items_[static_cast<size_t>(i)]->rw.writes.overlaps(items_[static_cast<size_t>(j)]->rw.reads, r)) continue;
@@ -31437,14 +31436,18 @@ protected:
                         const Item& wi = *items_[static_cast<size_t>(i)];
                         const Item& rj = *items_[static_cast<size_t>(j)];
                         if (wi.grp >= 0 && wi.grp == rj.grp && wi.gidx > rj.gidx) {
-                            const auto& block = grp_writers[{wi.grp, r}];
-                            if (std::any_of(block.begin(), block.end(), [&](const Item* earlier) {
+                            if (!set_before) {
+                                const auto& block = grp_writers[{wi.grp, r}];
+                                set_before = std::any_of(block.begin(), block.end(), [&](const Item* earlier) {
                                     return earlier->gidx < rj.gidx && earlier->rw.writes.overlaps(rj.rw.reads, r);
-                                })) continue;
-                            if (Node* variable = scalar_node(r); variable && rj.rw.writes.count(r)) {
-                                Assigned known = follow_assignments(variable, r);
-                                if (assigns_before_reading(rj.body, known)) continue;
+                                });
+                                const auto named = nodes.find(r);
+                                if (Node* variable = named == nodes.end() ? nullptr : named->second; variable && !*set_before && rj.rw.writes.count(r)) {
+                                    Assigned known = follow_assignments(variable, r);
+                                    set_before = assigns_before_reading(rj.body, known);
+                                }
                             }
+                            if (*set_before) continue;
                         }
                     }
                     succ[i].insert(j);
@@ -31458,18 +31461,22 @@ protected:
                 if (items_[static_cast<size_t>(i)]->grp >= 0) groups[items_[static_cast<size_t>(i)]->grp].push_back(i);
             for (auto& [g, v] : groups) {
                 (void)g;
-                for (size_t a = 0; a < v.size(); ++a)
-                    for (size_t b = a + 1; b < v.size(); ++b) {
-                        const RW& x = items_[static_cast<size_t>(v[a])]->rw;
-                        const RW& y = items_[static_cast<size_t>(v[b])]->rw;
-                        bool conflict = false;
-                        for (int w : x.writes)
-                            if (y.reads.count(w) || y.writes.count(w)) { conflict = true; break; }
-                        if (!conflict)
-                            for (int r : x.reads)
-                                if (y.writes.count(r)) { conflict = true; break; }
-                        if (conflict) succ[v[a]].insert(v[b]);
+                // A block can have thousands of statements, so each one looks only at those that share a signal with it.
+                std::unordered_map<int, std::vector<size_t>> readers_at, writers_at;
+                for (size_t a = v.size(); a-- > 0;) {
+                    const RW& x = items_[static_cast<size_t>(v[a])]->rw;
+                    const auto before = [&](const auto& places, int id) {
+                        if (const auto at = places.find(id); at != places.end())
+                            for (size_t b : at->second) succ[v[a]].insert(v[b]);
+                    };
+                    for (int w : x.writes) {
+                        before(readers_at, w);
+                        before(writers_at, w);
                     }
+                    for (int r : x.reads) before(writers_at, r);
+                    for (int w : x.writes) writers_at[w].push_back(a);
+                    for (int r : x.reads) readers_at[r].push_back(a);
+                }
             }
         }
         feeds_ = succ;
