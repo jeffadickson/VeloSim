@@ -9574,7 +9574,7 @@ protected:
         if (!a || (a->akind != 0 && a->akind != 1)) return nullptr;
         if (!a->fixed_axes.empty() && (a->akind != 0 || n->object_type() != OT::PartSelect)) return nullptr;
         if (!a->axes.empty() || !a->record_owner.empty() ||
-            a->elem_cls || a->elem_is_event || (!a->elem_is_str && a->ew > 64))
+            a->elem_cls || a->elem_is_event || (!a->elem_is_str && a->ew > 64 && opts_.four_state))
             return nullptr;
         return a;
     }
