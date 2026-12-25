@@ -14421,6 +14421,12 @@ protected:
         } else if (const auto ops = lst(e, "Operands"); e->get_field_int("VpiOpType") == V::VpiConditionOp) {
             const uint32_t w = self(ops[0]).w;
             return "(" + nz(gen(ops[0], w, false), w) + " ? " + unknown_digits(ops[1], W, S, digits) + " : " + unknown_digits(ops[2], W, S, digits) + ")";
+        } else if (const ConstVal count = e->get_field_int("VpiOpType") == V::VpiMultiConcatOp ? eval_const_4state(ops[0]) : ConstVal{};
+                   count.ok && ops.size() == 2 && self(e).w <= 64) {
+            const uint32_t w = self(ops[1]).w;
+            uint64_t copies = 0;
+            for (uint32_t at = 0; at < self(e).w; at += w) copies |= uint64_t{1} << at;
+            return fit("(" + unknown_digits(ops[1], w, false, digits) + " * " + lit(copies) + ")", self(e).w, false, W);
         } else if (e->get_field_int("VpiOpType") == V::VpiConcatOp && self(e).w <= 64) {
             std::string all;
             uint32_t at = self(e).w;
@@ -14547,6 +14553,22 @@ protected:
             pos += src.w;
             return true;
         };
+        if (t == V::VpiConditionOp && ops.size() == 3) {
+            const ConstVal chosen = eval_const_4state(ops[0], depth + 1);
+            if (!chosen.ok || const_has_xz(chosen)) return {};
+            const bool first = std::ranges::any_of(chosen.words, [](uint64_t word) { return word != 0; });
+            const ConstVal arm = eval_const_4state(ops[first ? 1 : 2], depth + 1);
+            const SW type = self(n);
+            if (!arm.ok || type.w == 0 || type.w > kMaxWidth) return {};
+            ConstVal out;
+            std::tie(out.a4, out.b4) = ext4_const(arm, type.w, type.s);
+            out.words = out.a4;
+            for (size_t i = 0; i < out.words.size(); ++i) out.words[i] &= ~out.b4[i];
+            out.w = type.w;
+            out.sgn = type.s;
+            out.ok = true;
+            return out;
+        }
         if (t == V::VpiConcatOp && !ops.empty()) {
             std::vector<ConstVal> parts;
             uint64_t tot = 0;
