@@ -33,6 +33,13 @@
 #define VS_VPI_HOST 0
 #endif
 
+// A model generated with --save-state writes its values here once the time step "+state_time=<t>" is over, and stops.
+#ifdef VS_STATE_FILE
+#include <cstdlib>
+#include <string_view>
+static unsigned long long state_time = ~0ULL;
+#endif
+
 // A driver that saves its model names the file. "+save_time=<t>" stops there; "+save_restore=1" starts from the file.
 #ifdef VS_SAVE_FILE
 #include <cstdlib>
@@ -135,6 +142,12 @@ int exercise(Model& model, VerilatedContext& context) {
                 if (context.time() >= limit) break;
             model.eval();
             trace_dump();
+#ifdef VS_STATE_FILE
+            if (context.time() >= state_time) {
+                model.save_state(VS_STATE_FILE);
+                return 0;
+            }
+#endif
             if (context.gotFinish()) break;
             const bool pending = model.eventsPending();
             auto next = pending ? model.nextTimeSlot() : ~0ULL;
@@ -253,6 +266,10 @@ int main(int argc, char** argv) {
 #endif
     if (context.gotError()) return 1; // Invalid reset options must not start simulation.
     vsim_rt::sv_srandom(0);
+#ifdef VS_STATE_FILE
+    for (int i = 1; i < argc; ++i)
+        if (constexpr std::string_view name = "+state_time="; std::string_view(argv[i]).starts_with(name)) state_time = std::strtoull(argv[i] + name.size(), nullptr, 10);
+#endif
 #ifdef VS_SAVE_FILE
     save_time = std::strtoull(plus_argument(argc, argv, "+save_time=").c_str(), nullptr, 10);
     save_restore = !plus_argument(argc, argv, "+save_restore=").empty();

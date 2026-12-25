@@ -217,36 +217,56 @@ std::vector<std::unique_ptr<Item>> split_item(const Item& it) {
 // Copies of an item that can run at the same time again without closing a loop become one, so that their conditions
 // are evaluated once. PIECES has the first copy and their number for every original item.
 bool join_copies(const std::vector<std::pair<size_t, size_t>>& pieces) {
-    std::vector<std::set<int>> next(items_.size());
+    std::vector<std::set<int>> next(items_.size()), before(items_.size());
     for (const auto& [from, to] : feeds_) next[static_cast<size_t>(from)].insert(to.begin(), to.end());
+    std::vector<int> waiting(items_.size(), 0);
+    for (size_t i = 0; i < items_.size(); ++i)
+        for (int j : next[i]) {
+            before[static_cast<size_t>(j)].insert(static_cast<int>(i));
+            ++waiting[static_cast<size_t>(j)];
+        }
     std::vector<int> into(items_.size()); // the item that took over each one
     std::iota(into.begin(), into.end(), 0);
+    // An order in which every item follows those that feed it. An item in or after a loop has no place in it.
+    std::vector<int> order;
+    for (size_t i = 0; i < items_.size(); ++i)
+        if (!waiting[i]) order.push_back(static_cast<int>(i));
+    for (size_t n = 0; n < order.size(); ++n)
+        for (int j : next[static_cast<size_t>(order[n])])
+            if (--waiting[static_cast<size_t>(j)] == 0) order.push_back(j);
+    std::vector<size_t> place(items_.size(), items_.size());
+    for (size_t n = 0; n < order.size(); ++n) place[static_cast<size_t>(order[n])] = n;
     bool any = false;
     for (const auto& [first, count] : pieces) {
         if (count < 2) continue;
         const auto copy_of_this = [first, count](int i) { return static_cast<size_t>(i) >= first && static_cast<size_t>(i) < first + count; };
-        // How often a path to each item has left the copies and come back. Along an edge this never falls.
-        std::vector<int> waiting(items_.size(), 0), back(items_.size(), 0), ready;
-        for (size_t i = 0; i < items_.size(); ++i)
-            if (into[i] == static_cast<int>(i))
-                for (int j : next[i]) ++waiting[static_cast<size_t>(j)];
-        for (size_t i = 0; i < items_.size(); ++i)
-            if (into[i] == static_cast<int>(i) && !waiting[i]) ready.push_back(static_cast<int>(i));
-        std::map<int, std::vector<int>> together;
-        for (size_t n = 0; n < ready.size(); ++n) {
-            const int i = ready[n];
-            const bool copy = copy_of_this(i);
-            if (copy) together[back[static_cast<size_t>(i)]].push_back(i);
-            for (int j : next[static_cast<size_t>(i)]) {
-                int& rank = back[static_cast<size_t>(j)];
-                // Past an outside item, `back` counts the return ahead of time.
-                rank = std::max(rank, back[static_cast<size_t>(i)] + (copy && !copy_of_this(j) ? 1 : 0));
-                if (--waiting[static_cast<size_t>(j)] == 0) ready.push_back(j);
+        // Only what lies between the copies can be on a path from one to another.
+        size_t from = items_.size(), to = 0;
+        for (size_t i = first; i < first + count; ++i)
+            if (place[i] < items_.size()) {
+                from = std::min(from, place[i]);
+                to = std::max(to, place[i]);
             }
+        if (from >= to) continue;
+        // How often a path to each item has left the copies and come back. Along an edge this never falls.
+        std::unordered_map<int, int> back;
+        std::map<int, std::vector<int>> together;
+        for (size_t n = from; n <= to; ++n) {
+            const int i = order[n];
+            if (into[static_cast<size_t>(i)] != i) continue;
+            const bool copy = copy_of_this(i);
+            const auto own = back.find(i);
+            const int rank = own == back.end() ? 0 : own->second;
+            if (copy) together[rank].push_back(i);
+            // Past an outside item, `back` counts the return ahead of time.
+            for (int j : next[static_cast<size_t>(i)])
+                if (const int after = rank + (copy && !copy_of_this(j) ? 1 : 0); after && place[static_cast<size_t>(j)] <= to)
+                    back[j] = std::max(back[j], after);
         }
+        bool joined = false;
         for (auto& [rank, copies] : together) {
             if (copies.size() < 2) continue;
-            any = true;
+            any = joined = true;
             const int kept = *std::ranges::min_element(copies);
             Item& it = *items_[static_cast<size_t>(kept)];
             for (int i : copies) {
@@ -255,17 +275,47 @@ bool join_copies(const std::vector<std::pair<size_t, size_t>>& pieces) {
                 std::erase_if(it.left_out, [&](const Node* s) { return !other.left_out.contains(s); });
                 it.no_checks = it.no_checks && other.no_checks;
                 into[static_cast<size_t>(i)] = kept;
-                next[static_cast<size_t>(kept)].insert(next[static_cast<size_t>(i)].begin(), next[static_cast<size_t>(i)].end());
+                for (int j : next[static_cast<size_t>(i)]) {
+                    before[static_cast<size_t>(j)].erase(i);
+                    before[static_cast<size_t>(j)].insert(kept);
+                    next[static_cast<size_t>(kept)].insert(j);
+                }
+                for (int j : before[static_cast<size_t>(i)]) {
+                    next[static_cast<size_t>(j)].erase(i);
+                    next[static_cast<size_t>(j)].insert(kept);
+                    before[static_cast<size_t>(kept)].insert(j);
+                }
                 next[static_cast<size_t>(i)].clear();
+                before[static_cast<size_t>(i)].clear();
             }
-            for (auto& to : next)
-                for (int i : copies)
-                    if (i != kept && to.erase(i)) to.insert(kept);
             next[static_cast<size_t>(kept)].erase(kept);
+            before[static_cast<size_t>(kept)].erase(kept);
             it.code.clear();
             it.rw = RW{};
             gen_item(it);
             use_sources(it.rw);
+        }
+        if (!joined) continue;
+        // Joining moves items only between the first copy and the last.
+        std::unordered_map<int, int> left;
+        std::vector<int> ready;
+        for (size_t n = from; n <= to; ++n) {
+            const int i = order[n];
+            if (into[static_cast<size_t>(i)] != i) continue;
+            const auto& feeding = before[static_cast<size_t>(i)];
+            const auto inside = std::ranges::count_if(feeding, [&](int b) { return place[static_cast<size_t>(b)] >= from && place[static_cast<size_t>(b)] <= to; });
+            if (inside) left[i] = static_cast<int>(inside);
+            else ready.push_back(i);
+        }
+        for (size_t n = 0; n < ready.size(); ++n)
+            for (int j : next[static_cast<size_t>(ready[n])])
+                if (const auto l = left.find(j); l != left.end() && --l->second == 0) ready.push_back(j);
+        // The items that were taken over fill the rest of the range.
+        for (size_t n = from; n <= to; ++n)
+            if (into[static_cast<size_t>(order[n])] != order[n]) ready.push_back(order[n]);
+        for (size_t n = 0; n < ready.size(); ++n) {
+            order[from + n] = ready[n];
+            place[static_cast<size_t>(ready[n])] = from + n;
         }
     }
     if (!any) return false;

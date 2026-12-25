@@ -506,7 +506,7 @@ foreach(probe IN LISTS selected_probes)
     set(emission --autoflush)
   elseif(probe STREQUAL "manyprocesses")
     set(emission --trace)
-  elseif(probe STREQUAL "settlereads")
+  elseif(probe MATCHES "^(settlereads|partlydriven)$")
     set(emission --settle-reads)
   elseif(probe STREQUAL "outlinedregs")
     set(emission --no-inline Vcase "${dir}")
@@ -518,6 +518,10 @@ foreach(probe IN LISTS selected_probes)
     set(probe_host "${CMAKE_CURRENT_LIST_DIR}/../../tools/M10Qualification/upstream_host.cpp")
     set(native_flags -DVS_TRACE=1 -DVS_TRACE_FILE="wavescope.vcd" -DVS_TIMING_LOOP=1 -DVS_SELF_DRIVEN=1
       -DVS_SIM_TIME=1100ULL -DVS_MULT=1ULL)
+  elseif(probe STREQUAL "savestate")
+    set(emission --settle-reads --self-driven --save-state)
+    set(probe_host "${CMAKE_CURRENT_LIST_DIR}/../../tools/M10Qualification/upstream_host.cpp")
+    set(native_flags "-DVS_STATE_FILE=\"state.vcd\"" -DVS_TIMING_LOOP=1 -DVS_SELF_DRIVEN=1 -DVS_SIM_TIME=1100ULL -DVS_MULT=1ULL)
   endif()
   set(reader "${READER}")
   if(probe STREQUAL "deepnest")
@@ -586,7 +590,7 @@ foreach(probe IN LISTS selected_probes)
     ${probe_host} ${probe_c_source} -o "${dir}/probe" TIMEOUT 360 COMMAND_ERROR_IS_FATAL ANY)
   # Probes that write or read files need isolated working storage for each invocation.
   set(probe_work "${CMAKE_CURRENT_BINARY_DIR}")
-  if(probe MATCHES "^(overlay|systemc|wavescope|wavechanges.*|wavecontrol)$")
+  if(probe MATCHES "^(overlay|systemc|wavescope|wavechanges.*|wavecontrol|savestate)$")
     set(probe_work "${dir}")
   endif()
   set(probe_command "${dir}/probe")
@@ -596,6 +600,8 @@ foreach(probe IN LISTS selected_probes)
   endif()
   if(probe STREQUAL "savedmodel")
     list(APPEND probe_command "${dir}/saved.bin")
+  elseif(probe STREQUAL "savestate")
+    list(APPEND probe_command +state_time=30)
   endif()
   execute_process(COMMAND ${probe_command} WORKING_DIRECTORY "${probe_work}"
     RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
@@ -1787,6 +1793,14 @@ foreach(probe IN LISTS selected_probes)
     if(NOT flagged STREQUAL "")
       message(FATAL_ERROR "A small array's settle loop counts every write as a change")
     endif()
+  elseif(probe STREQUAL "looppasses")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "LOOPPASSES_OK" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A settle loop skipped something that had changed ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "for [(]int _it = 0; _run" OR model MATCHES "_chg[0-9]+ = true")
+      message(FATAL_ERROR "A settle loop runs everything in each pass")
+    endif()
   elseif(probe STREQUAL "consttables")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "TABLES_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "A constant table or power of two has a wrong value ${rc} ${out} ${err}")
@@ -2118,6 +2132,27 @@ end 716: 210 2530 29507 207 3571 3677 7038 d024adaa" OR NOT err STREQUAL "")
     if(NOT model MATCHES "_coro_settle\\(0\\)")
       message(FATAL_ERROR "A clock that only schedules its level takes the long path")
     endif()
+  elseif(probe STREQUAL "waitloops")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "15: loop 0 done, count 1
+25: loop 1 done, count 2
+35: loop 2 done, count 3
+35: do while, count 3 zero 0
+35: go seen, count 3
+45: loop 3 done, count 4
+55: polled, count 6
+65: looper done, count 6
+65: slow seen, count 6
+100: loop 3 late, count 10
+100: loop 0 late, count 10
+100: loop 1 late, count 10
+100: loop 2 late, count 10
+115: end order 1234 woke 4 never 0 turns 3 looper 0 sleeper 2" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A waiting process missed its turn ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "await_loop" OR NOT model MATCHES "await_until")
+      message(FATAL_ERROR "Processes are resumed only to wait again")
+    endif()
   elseif(probe STREQUAL "briefsteps")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "na=197 nb=141 old=13931 both=9548 falls=141
 seen=13 zero=1287 waits=1397 mix=11e10bb7 time=1975" OR NOT err STREQUAL "")
@@ -2146,6 +2181,22 @@ TOTAL 877ff379" OR NOT err STREQUAL "")
     file(READ "${dir}/Vt.h" model)
     if(NOT model MATCHES "DirectRegs0 {" OR NOT model MATCHES "_held")
       message(FATAL_ERROR "No register was stored directly")
+    endif()
+  elseif(probe STREQUAL "partlyloop")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "PARTLYLOOP 4fae9fa9 d9ee68d6" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A divided loop loses updates of registers that share its vectors ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "for [(]int _it = 0; _run")
+      message(FATAL_ERROR "The loop beside the registers isn't divided")
+    endif()
+  elseif(probe STREQUAL "dividedloop")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "DIVIDEDLOOP 0a8896b2" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A divided loop gets something else than a whole one ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "for [(]int _it = 0; _run" OR model MATCHES "for [(]int _it = 0; _it")
+      message(FATAL_ERROR "A large loop must only run the parts whose inputs changed")
     endif()
   elseif(probe STREQUAL "sharedcode")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "SHARED 66833437 b96833cb 61d5766f ed345c3c" OR NOT err STREQUAL "")
@@ -2377,6 +2428,14 @@ TOTAL 877ff379" OR NOT err STREQUAL "")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "CROSS_BINS_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Coverage percentage mismatch in crossbins ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "covergroupcounts")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "COVERGROUP_COUNTS ce8933a8" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Count of a bin mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "pastenable")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "PAST_ENABLE 684 0 50 0" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Past value mismatch ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "classcovergroups")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "CLASS_COVERGROUPS_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Coverage percentage mismatch in a class ${rc} ${out} ${err}")
@@ -2498,6 +2557,176 @@ STARTUPWAITS_OK]=])
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
       message(FATAL_ERROR "Wrong startup wait result ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "upwardnames")
+    set(expected [=[
+055 055 077
+09 03 1
+15 12 18 17
+7 5 7
+00001005 12345678 9abcdef0
+UPWARDNAMES_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong upward name result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "forceloops")
+    set(expected [=[
+1 0 00 00 03 13 14 0
+2 0 01 11 00 10 03 0
+3 0 02 00 03 13 16 0
+4 0 03 15 04 14 0d 1
+5 0 01 36 25 35 0c 1
+6 0 02 00 26 36 3c 0
+7 0 03 38 27 37 06 1
+8 0 04 00 28 38 40 0
+48 58
+9 0 04 00 49 59 5b 0
+10 0 07 5b 4a 5a 07 1
+5a 5c 07
+11 0 0a 00 5b 5a 5c 0
+12 0 0d 5e 5c 5d 01 1
+13 0 10 00 5d 50 52 0
+14 0 10 00 13 10 12 0
+15 0 01 12 00 11 01 0
+16 0 01 11 00 10 31 0
+17 0 02 00 03 13 24 0
+FORCELOOPS_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong value with forces in a loop ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "partforces")
+    set(expected [=[
+001 0
+0: 033 1
+   034 1
+   034 1
+1: 034 1
+   035 1
+   035 1
+2: 1ff 0
+   1ff 0
+   1ff 0
+3: 004 0
+   004 0
+   005 0
+4: 005 0
+   005 0
+   006 0
+n 9
+n 10
+00000000000000000000000000000000000000000000001111 00001111
+0000000000000000000000000000000000000000000000ff01 00000391
+0000000000000000000000ff00000000000000000000000001 00004491
+0000000000000000000000ff00000000000000000000100001 00004491
+0000000000000000000000001ffffffffffffffffffff00000 00004491
+0000000000000000000000001ffffffffffffffffff0f00000 0000445a
+00000000000000000000000000000000000000000000100001 0000005a
+00000000000000000000000000000000000000000000100001 ffff005a
+0000000000000000000000000fffffffffffffffffffffffff ffff0f5a
+00000000000000000000000010000000000000000000000000 0000f05a
+00000000000000000000000000000000000000000000000000 00000000
+00000000000000000000000000000000000000000000000007 00000005
+00000000000000000000000000000000000000000000000007 00000006
+0000000000000000000000002 00000001
+0000000000000000000000004 00000002
+0000000000000000000000006 000000e7
+0000000000000000000000000 00000000
+fffffffffffffffffffffffff ffffffff
+PARTFORCES_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong partial force result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "widepast")
+    set(expected [=[
+00000000000000000000000000000000000000 00000000000000000000000000000000000000 100 0
+00000000000000000000000000000000000000 00000000000000000000000000000000000000 100 0
+00000000000000000000000000000000000000 00000000000000000000000000000000000000 011 0
+00000000000000000000000000000000000001 00000000000000000000000000000000000000 010 149
+20000000000000000000000000000000000000 00000000000000000000000000000000000000 100 149
+55 moved
+55 unstable
+20000000000000000000000000000000000000 00000000000000000000000000000000000001 011 150
+65 moved
+65 unstable
+3fffffffffffffffffffffffffffffffffffff 20000000000000000000000000000000000000 010 150
+75 top
+3ffffffffffffffffffffffffffffffffffffe 20000000000000000000000000000000000000 100 150
+85 moved
+85 unstable
+85 top
+3ffffffffffffffffffffffffffffffffffffe 3fffffffffffffffffffffffffffffffffffff 011 65
+WIDEPAST_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong wide past value result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "longchains")
+    set(expected [=[
+0000 00000000000000000000008c0 60 8760 48160
+1001
+1101
+LONGCHAINS_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong long chain result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "alwaysprocess")
+    set(expected [=[
+5 5 3
+ALWAYSPROCESS_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong always process result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "largeloop")
+    set(expected [=[
+0 12131415 400
+57 1a1d1c1f 400
+114 46474445 400
+171 eeedece3 400
+228 b2b3bcbd 400
+285 7a757477 400
+342 2e2f2c2d 400
+399 06050403 400
+LARGELOOP_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong large loop result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "gatedclocks")
+    set(expected [=[
+0 1 7 76 133486
+1 2 8 76 133012
+2 3 9 76 133379
+3 4 9 76 133142
+6 75
+GATEDCLOCKS_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong many clocks result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "longconcat")
+    set(expected [=[
+0 7ccf885f33e67ccf99f33e67d
+LONGCONCAT_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong long concatenation result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "forkarrays")
+    set(expected [=[
+addr 00000044
+5 00000100 f 0
+15 00000101 f 0
+25 00000102 f 1
+3
+addr 00000048
+35 00000100 3 0
+45 00000101 5 1
+55 0000010a 1 0
+65 00000115 2 0
+75 00000120 3 1
+85 00000011 1 0
+85 00000011 1 0
+95 0000001c 2 1
+'{'h0, 'h11, 'h22, 'h33}
+FORKARRAYS_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong forked array argument result ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "recordrows")
     set(expected [=[
 3 1
@@ -2567,6 +2796,10 @@ STREAMBITS_OK]=])
   elseif(probe STREQUAL "realargs")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "REALARGS_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Real and integral argument conversion mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "partlydriven")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "PARTLYDRIVEN_OK" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Logic undid a scheduled update of other bits ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "rowargs")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "ROWARGS_OK" OR NOT err STREQUAL "")
@@ -2695,6 +2928,35 @@ STREAMBITS_OK]=])
     if(NOT found STREQUAL expected)
       message(FATAL_ERROR "The waveform changed: ${probe_work}/wavechanges.vcd")
     endif()
+  elseif(probe STREQUAL "savestate")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "The model didn't stop to save its state ${rc} ${out} ${err}")
+    endif()
+    # After three clock edges, at time 30
+    file(READ "${probe_work}/state.vcd" wave)
+    string(REPEAT "0" 96 zeros)
+    foreach(entry "wide.1.=b1${zeros}100" "down.3.=b0*1011010" "down.2.=b0*10" "entry=b0*101" "level=r3.5" "n=b0*11"
+        "small_count=b0*11" "long_count=b0*11")
+      string(REGEX MATCH "^([^=]+)=(.+)$" entry "${entry}")
+      set(name "${CMAKE_MATCH_1}")
+      set(value "${CMAKE_MATCH_2}")
+      if(NOT wave MATCHES "[$]var [a-z]+ [0-9]+ ([^ ]+) ${name} ")
+        message(FATAL_ERROR "The saved state lacks '${name}':\n${wave}")
+      endif()
+      set(code "${CMAKE_MATCH_1}")
+      string(FIND "${wave}" "$enddefinitions" start)
+      string(SUBSTRING "${wave}" ${start} -1 body)
+      string(REGEX MATCHALL "[br][0-9.]+ [^\n]+" lines "${body}")
+      set(found)
+      foreach(line IN LISTS lines)
+        if(line MATCHES "^([br][0-9.]+) (.+)$" AND CMAKE_MATCH_2 STREQUAL code)
+          set(found "${CMAKE_MATCH_1}")
+        endif()
+      endforeach()
+      if(NOT found MATCHES "^${value}$")
+        message(FATAL_ERROR "The saved state has '${found}' for '${name}', not '${value}':\n${wave}")
+      endif()
+    endforeach()
   elseif(probe STREQUAL "settledchecks")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "sel 0\nsel 1\nsel 2\nsel 3\nSETTLEDCHECKS_OK\nsel 0" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Settled checks mismatch ${rc} ${out} ${err}")
