@@ -5,12 +5,13 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 
 | Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Unchanged logic | Waveforms |
 |---|---|---|---|---|---|---|---|
-| CVFPU | random double and single precision operations | 868.9K | 939.0K | 1.08x faster (uncertain) | first time | skipped | not compared |
+| CVFPU | random double and single precision operations | 868.9K | 939.0K | 1.08x faster (uncertain) | first time | skipped | same |
 | VeeR-EH1 | cmark | 191.3K | 219.9K | 1.15x faster (uncertain) | first time | skipped | same |
 | Servant | cmark | 2.84M | 3.30M | 1.16x faster (uncertain) | first time | skipped | same |
 | XuanTie-E902 | cmark | 347.8K | 424.0K | 1.22x faster (uncertain) | first time | skipped | same |
 | PicoRV32 | Dhrystone | 3.92M | 5.34M | 1.36x faster (uncertain) | +994% | skipped | same |
 | FFT-parallel | 64 points, 1 block per clock | 498.7K | 700.1K | 1.40x faster (uncertain) | first time | skipped | same |
+| JPEG | decodes a 256 x 192 picture | 1.91M | 2.87M | 1.51x faster (uncertain) | first time | skipped | not compared |
 | FIR-bank | 32 taps, 16 channels | 2.80M | 4.56M | 1.63x faster (uncertain) | first time | skipped | same |
 | FFT-stream | 1024 points, 1 sample per clock | 3.60M | 6.05M | 1.68x faster (uncertain) | first time | skipped | same |
 | RV32I | Fibonacci loop | 4.53M | 7.63M | 1.68x faster (uncertain) | +1127% | skipped | same |
@@ -33,6 +34,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - AES (4.8 MB): wavetools same in 0.08 s, WaveForge same in 0.02 s. Values written twice at one time: VeloSim 0, Verilator 0
 - SHA256 (7.7 MB): wavetools same in 0.11 s, WaveForge same in 0.02 s. Values written twice at one time: VeloSim 0, Verilator 0
 - ChaCha20 (22.0 MB): wavetools same in 0.26 s, WaveForge same in 0.04 s. Values written twice at one time: VeloSim 0, Verilator 0
+- CVFPU (78.8 MB): wavetools same in 0.81 s, WaveForge same in 0.20 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -88,6 +90,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 1.4%, line `29658: vsim_rt::copy_registers<NbaRegs0>(R0, N0);`
   - 0.6%, line `2540: N0.s59_a = static_cast<uint64_t>(fn78_step(static_cast<uint64_t>(R0.s59_a)));`
   - 0.6%, line `27811: s95_result_o = static_cast<uint64_t>((s124_data_nodes_0).extract_u64(13, 64));`
+- **JPEG**: `eval_p0` 26%, `_settle_plain0` 18%, `commit0` 14%, `_settle_plain1` 8%, `void Vt::_seq_group0_3<false>` 6%
+  - 6.6%, line `12784: vsim_rt::copy_registers<NbaRegs0>(R0, N0);`
+  - 2.5%, line `89: if constexpr (Whole && sizeof(next) <= 256) now = next;`
+  - 2.1%, line `80: bool empty() const { return first >= end; }`
 
 ## Uncertain timings
 
@@ -104,5 +110,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - SHA256: Windows was 23% busy before the runs, Windows was 21% busy after the runs, Windows was up to 25% busy between the runs
 - ChaCha20: Windows was 20% busy before the runs, Windows was 33% busy after the runs, Windows was up to 26% busy between the runs
 - CVFPU: Windows was 19% busy before the runs, Windows was 24% busy after the runs, Windows was up to 21% busy between the runs
+- JPEG: Windows was 23% busy before the runs, Windows was 27% busy after the runs, Windows was up to 28% busy between the runs
 
 The run was still going when this was written.
