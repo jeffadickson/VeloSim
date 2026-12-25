@@ -28,7 +28,8 @@ It needs clang-19, cmake, ninja, make, git, Python 3 with PyYAML, the .NET 11 SD
 - Both get the same C++ compiler, the same options and one thread. VeloSim's models have no threads yet.
 - The time is processor time. The time of a run that stops after one cycle is subtracted, so start-up doesn't count.
 - Each run is made long enough to take several seconds on its simulator. A slower simulator therefore covers fewer
-  cycles of the same program. Programs that end too early are marked in the report.
+  cycles of the same program. Programs that end too early are marked in the report. XiangShan is the exception: both
+  simulators run its first 25,000 cycles.
 - The two simulators take turns, and the report gives the median.
 - The report calls a timing uncertain, and says why, when other programs used the machine meanwhile, when Windows was
   busy before, between or after the runs (under WSL), or when the runs of one simulator differ by more than 15%. Don't tune against
@@ -66,7 +67,9 @@ with `--record`.
 The core set runs every night: `FIR-direct`, `FIR-bank`, `FFT-stream`, `FFT-parallel` (in `designs/`), `RV32I`
 (`examples/rv32i_core.sv`), `PicoRV32` with Dhrystone, and `Servant`, `VeeR-EH1` and `XuanTie-E902` from
 [RTLMeter](https://github.com/verilator/rtlmeter) with CoreMark. After them come the twelve in `designs/open/`, also
-every night. RTLMeter's other designs fill the time that is left, those not run for the longest time first.
+every night, and then `XiangShan` with CoreMark. Its models take the longest to build, so its waveforms are compared only
+every fourth night. Verilator's models are kept between nights. RTLMeter's other designs fill the time that is left, those
+not run for the longest time first.
 
 `designs/open/designs.yaml` lists open source designs that stress other things than processors do: ciphers, floating point,
 a JPEG decoder, a memory controller, a network controller, an AXI crossbar and a network of routers. The script clones their
