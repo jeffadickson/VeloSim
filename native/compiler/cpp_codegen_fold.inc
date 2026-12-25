@@ -262,7 +262,7 @@
     Item* folded_driver(Sig* s) const {
         if (folds_.empty() || !cur_item_) return nullptr;
         const auto fold = folds_.find(storage(s)->id);
-        return fold != folds_.end() && fold->second.reader == cur_item_ ? fold->second.driver : nullptr;
+        return fold != folds_.end() && (fold->second.reader == cur_item_ || fold->second.reader == cur_item_->split_from) ? fold->second.driver : nullptr;
     }
 
     // The value of a folded wire, generated in the driver's own scope.

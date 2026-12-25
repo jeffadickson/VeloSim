@@ -347,7 +347,7 @@ private:
         def += line_mark(line_of(tokens[first].begin));
         const size_t after = tokens[f.open].partner + 1;
         if (in_class) {
-            const std::string result = without(start, name, {"static", "inline", "virtual", "explicit"});
+            const std::string result = without(start, name, {"static", "inline", "virtual", "explicit", "VSIM_NOINLINE"});
             const bool typed = std::any_of(result.begin(), result.end(), word_char);
             const bool constructor = !typed && !is(name, "~");
             if (constructor && opt.plain_constructor_class && place.size >= opt.plain_constructor_class)
