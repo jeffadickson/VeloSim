@@ -498,7 +498,7 @@ foreach(probe IN LISTS selected_probes)
     get_filename_component(src "${HOST}" DIRECTORY)
     set(probe_host "${src}/csharp_changewatch_host.cpp")
     set(emission --settle-reads)
-  elseif(probe MATCHES "^(sampledclock|elementparts_4state)$")
+  elseif(probe MATCHES "^(sampledclock|elementparts_4state|ownvalues_4state)$")
     get_filename_component(src "${HOST}" DIRECTORY)
     set(probe_host "${src}/csharp_clock_host.cpp")
     if(probe MATCHES "_4state$")
@@ -621,7 +621,7 @@ foreach(probe IN LISTS selected_probes)
   execute_process(COMMAND ${probe_command} WORKING_DIRECTORY "${probe_work}"
     RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
   string(STRIP "${out}" out)
-  if(probe MATCHES "^(startvalues|searchloops|sharedcode|portarrays|bitproduct|partloops|directregs)$")
+  if(probe MATCHES "^(startvalues|searchloops|sharedcode|sharedwire|portarrays|bitproduct|partloops|directregs)$")
     # A model may have two versions of its settled logic. Kept on either one, it has to do the same.
     foreach(version IN ITEMS checked plain)
       execute_process(COMMAND "${CMAKE_COMMAND}" -E env "VELOSIM_SETTLE=${version}" ${probe_command} WORKING_DIRECTORY "${probe_work}"
@@ -2734,6 +2734,16 @@ TOTAL 877ff379" OR NOT err STREQUAL "")
     if(calls LESS 11)
       message(FATAL_ERROR "${calls} calls of the shared code")
     endif()
+  elseif(probe STREQUAL "sharedwire")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "WIRE 9e203647 589a81be 8be999d8 f4f5383c" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Shared code reads an outdated wire ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    string(REGEX MATCHALL "\n    _shared0\\(" calls "${model}")
+    list(LENGTH calls calls)
+    if(calls LESS 11)
+      message(FATAL_ERROR "${calls} calls of the shared code")
+    endif()
   elseif(probe STREQUAL "portarrays")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "ARRAYS 9f17c0cd b8eb 01" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Arrays that ports rename are wrong ${rc} ${out} ${err}")
@@ -2766,6 +2776,22 @@ TOTAL 877ff379" OR NOT err STREQUAL "")
       "00010110 01000010 00000101 xxxx0101 00101010 2")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
       message(FATAL_ERROR "A four-state variable misses its start value ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "ownvalues_4state")
+    string(CONCAT expected
+      "0 start 21 3f shifted 00 8a\n"
+      "task 02 01\n"
+      "cast fd ff 2\n"
+      "00 00 00 | 01 02 03 04\n"
+      "12 55 | -1 -2 -3 -3 | 7 8 | xxxx\n"
+      "1 start 23 3f shifted 0b 8b\n"
+      "task 03 02\n"
+      "cast fd ff 2\n"
+      "2 start xx xx shifted 12 88\n"
+      "task 04 03\n"
+      "cast fd ff 2")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A four-state subroutine or array misses its start value ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "searchloops")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "SEARCH 34f32cb8 64c552ef 20c1" OR NOT err STREQUAL "")

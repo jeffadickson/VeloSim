@@ -31253,7 +31253,7 @@ protected:
         for (int i : parts_[0].comb) blocks[static_cast<size_t>(cell_of_.at(i))].items.push_back(i);
         for (size_t c = 0; c < code.size(); ++c) blocks[c].code = code[c];
         const std::vector<Block> cells = blocks; // Without local wires
-        keep_wires_local(blocks);
+        keep_wires_local(blocks, shared);
         for (size_t c = 0; c < code.size(); ++c) code[c] = std::move(blocks[c].code);
         cell_bit_.clear();
         std::vector<uint64_t> used; // Bits of each word
@@ -31431,7 +31431,7 @@ protected:
                 plain.push_back(std::move(block));
                 masks.push_back(mask);
             }
-            keep_wires_local(plain);
+            keep_wires_local(plain, shared);
             std::vector<std::string> blocks(1);
             for (size_t n = 0; n < plain.size(); ++n) {
                 if (blocks.back().size() > target) blocks.emplace_back();
