@@ -95,10 +95,10 @@ class Gen:
         g.structs = []; g.ustructs = []; g.unions = []; g.pkgfuncs = []; g.pkgparams = []; g.modules = []; g.n = 0
         r = g.r
         g.style = {k: r.random() for k in ("wide", "signed", "arrays", "structs", "pieces", "merge", "latch", "neg", "gate", "div", "async", "partial", "inst", "func", "genfor", "params", "loops", "usel", "enum", "mem", "iface", "task", "clk2", "delay", "ranges", "union", "pack", "math", "hoist", "genif", "instarr", "words", "named",
-            "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined", "tied")}
+            "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined", "tied", "knots", "writers", "many")}
         g.four, g.known_faults = four, known_faults   # a clock from outside and only what four-state models know
         if g.four:
-            g.style.update({k: 0 for k in ("neg", "task", "clk2", "delay", "hoist", "iface", "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined")})
+            g.style.update({k: 0 for k in ("neg", "task", "clk2", "delay", "hoist", "iface", "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined", "knots", "writers", "many")})
             # Four-state models refuse many designs with arrays, so half of the designs go without them.
             if seed % 2: g.style.update({k: 0 for k in ("arrays", "structs", "union", "mem", "words", "math", "async", "instarr", "named", "ranges")})
         # Logic that can never change is removed only in designs without assertions, so half of the designs with much of it have none.
@@ -669,10 +669,13 @@ class Gen:
                     a, x = r.sample(pr, 2)
                     s = Sig(g.new("h"), g.vec(), "P"); decl.append(f"{s.decl()} = {g.init(s.t)};")
                     items.append([f"{'always_comb' if g.four else 'always @(' + a.name + ')'} {s.name} = {g.value(s.t, 2, Ctx([a, x]))};"]); sigs.append(s); continue
+            if g.on("knots", 0.35): sigs += g.knot(sigs, decl, items); continue
+            if not g.delay and g.on("writers", 0.3): sigs += g.writers(sigs, decl, items, latch_ok); continue
             g.pre = bus + "." if bus and g.p(0.3) else ""
             new, its = g.comb(m, sigs, k)
             for s in new: declare(s, ";")
             sigs += new; combs += its
+        if top and not g.delay and g.on("many", 0.12): sigs.append(g.many(sigs, decl, items, latch_ok))
         if m.get("late"):
             for s in sigs:
                 if s.name.startswith("l") and s.src & {"p", "n"}: s.src |= {"T"}
@@ -689,7 +692,7 @@ class Gen:
         left = list(regs); r.shuffle(left)
         if "G" in doms:
             decl.append("logic gen_l = 0;"); decl.append("wire gclk;")
-            c = Ctx(sigs); items.append([f"always_latch if (!clk) gen_l = {g.bit(2, c)};"]); items.append(["assign gclk = clk & gen_l;"])
+            c = Ctx(sigs); items.append([f"always_latch if (!clk) gen_l {'<=' if not g.four and g.p(0.3) else '='} {g.bit(2, c)};"]); items.append(["assign gclk = clk & gen_l;"])
         while left:
             s, dom = left.pop(); grp = [s]
             for o in list(left):
@@ -857,6 +860,118 @@ class Gen:
             n = g.r.randint(1, t.w - 1); q = g.r.random()
             return f"{{{n}'({v}), {g.const(t.w - n)}}}" if q < 0.4 else f"{{{g.const(t.w - n)}, {n}'({v})}}" if q < 0.8 else f"({v}) & {g.const(t.w)}"
         return v
+
+    # ---- signals in pieces: loops that aren't any, and registers with several writers
+    def pieces(g, n, t, deep=0.3):
+        """Places of n that together are all of it, as (place, type, whether bits of it can be selected)."""
+        r = g.r
+        if isinstance(t, (Ua, Pk, PkSt)): out = [(f"{n}[{t.at(i)}]", t.e, True) for i in range(t.n)]
+        elif isinstance(t, (St, Us)): out = [(f"{n}.{f}", x, True) for f, x in t.fields]
+        elif isinstance(t, Vec) and not isinstance(t, En) and not t.param and not t.word and t.w > 1:
+            cuts = sorted(r.sample(range(1, t.w), min(t.w - 1, r.randint(1, 5)))); out = []
+            for lo, hi in zip([0] + cuts, cuts + [t.w]): out.append((f"{n}[{t.at(lo)}]", Vec(1), False) if hi - lo == 1 else (n + t.part(hi - 1, lo), Vec(hi - lo), False))
+        else: return [(n, t, True)]
+        return [y for x in out for y in (g.pieces(*x[:2], 0) if x[2] and len(out) < 9 and g.p(deep) else [x])]
+
+    def container(g):
+        """A type with a few pieces."""
+        while True:
+            t = g.type()
+            if 2 <= len(g.pieces("x", t, 0)) <= 40: return t
+
+    def copy(g, x, decl, items):
+        """Another signal that always equals x, by a way that hides which bits belong together."""
+        r = g.r; t = x.t; y = Sig(g.new("y"), t, x.src); decl.append(f"{y.decl()};"); n, m = x.name, y.name; z = g.new("y"); i = g.new("i")
+        k = r.choice(["plain", "loop"] + ["invert", "pack", "swap", "module", "function", "choose", "bits"] * packed(t)); w = getattr(t, "w", 0)
+        if k == "loop" and isinstance(t, (Ua, Pk, PkSt)):
+            q = f"{i}{f' + {t.off}' if t.off else ''}"
+            if g.p(0.5): items.append([f"always_comb for (int {i} = 0; {i} < {t.n}; {i}++) {m}[{q}] = {n}[{q}];"])
+            else: items.append([f"for (genvar {i} = 0; {i} < {t.n}; {i}++) begin : {g.new('gb')}", f"  assign {m}[{q}] = {n}[{q}];", "end"])
+        elif k == "invert": decl.append(f"logic [{w-1}:0] {z};"); items += [[f"assign {z} = ~{n};"], [f"assign {m} = ~{z};"]]
+        elif k == "pack":
+            a, b = r.randint(1, 40), r.randint(0, 9); decl.append(f"logic [{w+a+b-1}:0] {z};")
+            items += [[f"assign {z} = {{{g.const(a)}, {n}{', ' + g.const(b) if b else ''}}};"], [f"assign {m} = {z}[{b} +: {w}];"]]
+        elif k == "swap": decl.append(f"logic [{w-1}:0] {z};"); items += [[f"assign {z} = {{<<{{{n}}}}};"], [f"assign {m} = {{<<{{{z}}}}};"]]
+        elif k == "module":
+            if not any(x[0].startswith("module relay") for x in g.modules): g.modules.insert(0, ["module relay #(parameter int N = 1) (input logic [N-1:0] i, output logic [N-1:0] o);", "  assign o = i;", "endmodule"])
+            items.append([f"relay #({w}) {g.new('u')}(.i({n}), .o({m}));"])
+        elif k == "function": items += [[f"function automatic logic [{w-1}:0] {z}(input logic [{w-1}:0] a);", f"  for (int i = 0; i < {w}; i++) {z}[i] = a[{w-1} - i];", "endfunction"], [f"assign {m} = {{<<{{{z}({n})}}}};"]]
+        elif k == "choose": items.append([f"assign {m} = clk2 ? {n} : {n};"])
+        elif k == "bits":
+            decl.append(f"logic [{w-1}:0] {z}, {z}_;"); items += [[f"assign {z} = {n};"], [f"always_comb for (int {i} = 0; {i} < {w}; {i}++) {z}_[{i}] = {z}[{i}];"], [f"assign {m} = {z}_;"]]
+        else: items.append([f"assign {m} = {n};"])
+        return y
+
+    def knot(g, sigs, decl, items):
+        """A signal whose pieces follow from each other, although no bit follows from itself."""
+        r = g.r
+        if g.p(0.2):   # a ring that is open at one place, which changes
+            n = r.randint(2, 12); e, go, a = g.new("y"), g.new("y"), g.new("y"); c = Ctx(sigs); t = r.choice([Vec(n), Ua(n, Vec(r.choice([1, 5, 33]))), Pk(n, 4)]); w = 1 if isinstance(t, Vec) else t.e.w; s = Sig(g.new("x"), t)
+            decl += [f"logic [{n-1}:0] {e}, {go};", f"logic [{w-1}:0] {a};", f"{s.decl()};"]
+            items += [[f"assign {e} = {n}'(1) << ({g.expr(2, c)[0]} % {n});"], [f"assign {go} = {g.value(Vec(n), 2, c)};"], [f"assign {a} = {g.value(Vec(w), 2, c)};"]]
+            s.src = frozenset().union(*[x.src for x in c.read.values()]); y = g.copy(s, decl, items) if g.p(0.6) else s; i = g.new("i"); j = f"({i} + 1) % {n}"
+            v = f"{e}[{i}] ? {a} : {go}[{i}] ? {y.name}[{i}] : '0"
+            if y is not s and g.p(0.4): items.append([f"always_comb for (int {i} = 0; {i} < {n}; {i}++) {s.name}[{j}] = {v};"])
+            else: items.append([f"for (genvar {i} = 0; {i} < {n}; {i}++) begin : {g.new('gb')}", f"  assign {s.name}[{j}] = {v};", "end"])
+            return [s, y] if y is not s else [s]
+        t = g.container(); x = Sig(g.new("x"), t); decl.append(f"{x.decl()};"); ps = g.pieces("", t); r.shuffle(ps)
+        copies = [g.copy(x, decl, items) for _ in range(r.randint(0, 3))]; done = []; src = frozenset(); block = []; some = r.sample(sigs, min(len(sigs), 5))
+        for q, pt, whole in ps:
+            c = Ctx(some + r.sample(done, min(len(done), 5)) * 2); v = g.value(pt, r.choice([1, 2, 2, 3]), c); src |= frozenset().union(*[z.src for z in c.read.values()])
+            # One block may write several pieces if it reads them only through a copy.
+            if copies and not any(f"{x.name}{b}" in v for b in (".", "[")) and g.p(0.5): block.append(f"{x.name}{q} = {v};")
+            else: items.append([f"assign {x.name}{q} = {v};"])
+            if block and g.p(0.3): items.append(["always_comb begin"] + ["  " + l for l in block] + ["end"]); block = []
+            y = r.choice(copies + [x])
+            if whole: done.append(Sig(y.name + q, pt, src))
+            else: z = Sig(g.new("y"), pt, src); decl.append(f"{z.decl()};"); items.append([f"assign {z.name} = {y.name}{q};"]); done.append(z)
+        if block: items.append(["always_comb begin"] + ["  " + l for l in block] + ["end"])
+        new = [x] + copies
+        for y in new: y.src = src
+        if not packed(t): new.append(g.folded(x, decl, items))
+        return new
+
+    def folded(g, x, decl, items):
+        """All pieces of x in one word."""
+        z = Sig(g.new("y"), Vec(32), x.src); ps = [p for p in g.pieces(x.name, x.t, 0) if packed(p[1])]
+        decl.append(f"{z.decl()};"); items.append([f"assign {z.name} = {' ^ '.join(chr(51) + chr(50) + chr(39) + '(' + p[0] + ')' for p in ps) or chr(48)};"]); return z
+
+    def writers(g, sigs, decl, items, latch_ok):
+        """A register that several processes write: each its own pieces, at different edges, or in turns."""
+        r = g.r; at = lambda d: Ctx([x for x in sigs if {"P": "p", "N": "n"}.get(d, "-") not in x.src]); edges = {"P": "posedge clk", "N": "negedge clk", "Q": g.edge2}
+        k = r.choice(["pieces", "pieces", "edges", "turns"] + ["latch"] * latch_ok)
+        if k == "latch":
+            t = g.type(); s = Sig(g.new("l"), t, "Nn"); decl.append(f"{s.decl()} = {g.init(t)};"); items.append([f"{r.choice(['always_latch', 'always @*'])} if (!clk) {s.name} <= {g.value(t, 2, Ctx(sigs))};"]); return [s]
+        if k in ("edges", "turns"):
+            t = g.type(); s = Sig(g.new("w"), t, "PN" if k == "edges" else "P"); decl.append(f"{s.decl()} = {g.init(t)};"); e = g.bit(2, at("P"))
+            a, b = (("P", e), ("N", g.bit(2, at("N")))) if k == "edges" else (("P", e), ("P", f"!({e})"))
+            for d, q in (a, b): items.append([f"always @({edges[d]}) if ({q}) begin"] + ["  " + l for l in g.stmts([s], "<=", at(d), 1)] + ["end"])
+            return [s]
+        t = g.container(); s = Sig(g.new("w"), t); src = set(); ps = g.pieces(s.name, t); blocks = {}; decl.append(f"{s.decl()};")
+        for q, pt, whole in ps:
+            d = r.choice(["P", "P", "N", "logic"] + ["Q"] * g.use2 + ["low", "high"] * latch_ok)
+            if d in edges:
+                c = at(d); l = f"{f'if ({g.bit(1, c)}) ' if g.p(0.5) else ''}{q} <= {g.value(pt, 2, c)};"; src |= {d}
+                blocks.setdefault((d, r.randrange(3)), []).append(l); continue
+            c = Ctx(sigs); v = g.value(pt, 2, c)
+            if d == "logic": items.append([f"assign {q} = {v};"]); src |= frozenset().union(*[x.src for x in c.read.values()])
+            else: items.append([f"always_latch if ({'!' if d == 'low' else ''}clk) {q} {r.choice(['=', '<='])} {v};"]); src |= set("Nn" if d == "low" else "Pp")
+        for (d, _), b in blocks.items(): items.append([f"always_ff @({edges[d]}) begin"] + ["  " + l for l in b] + ["end"])
+        s.src = frozenset(src)
+        return [s] if packed(t) else [s, g.folded(s, decl, items)]
+
+    def many(g, sigs, decl, items, latch_ok):
+        """Over 32 KB of registers. A commit in VeloSim then copies only the blocks that differ."""
+        gate = f"  logic l, e;\n  if (N % 7 == 3) begin always_latch if (!clk) l <= d[N % 64] ^ d[(N * 5) % 64]; always_comb e {g.r.choice(['=', '<='])} l; assign ck = clk && e; end\n  else assign ck = clk;" if latch_ok else "  assign ck = clk;"
+        g.modules.append(["module bank #(parameter int N = 0) (input logic clk, input logic [63:0] d, output logic [63:0] q);", "  logic [4095:0] wide = 0; logic ck; logic [63:0] a = 0, b = 0, c = 0, e_ = 0; logic [2:0] f = 0;", *gate.split("\n"),
+                          "  always_ff @(posedge ck) begin a <= a + d; b <= a ^ {b[62:0], b[63]}; end", "  always_ff @(posedge clk) begin f[0] <= d[N % 64]; if (d[5:0] == 6'(N)) begin e_ <= d; wide <= {wide[4031:0], d}; end end",
+                          "  always_ff @(posedge clk) begin f[1] <= f[0] ^ d[1]; if (d[N % 60 +: 3] == 0) c <= c ^ d; end", "  always_ff @(negedge clk) f[2] <= f[1];",
+                          "  assign q = a ^ {b[31:0], b[63:32]} ^ c ^ e_ ^ wide[4095:4032] ^ wide[127:64] ^ 64'(f);", "endmodule"])
+        s = Sig(g.new("m"), Vec(64), "PN"); d = g.new("m"); n = g.r.choice([66, 70, 90]); c = Ctx([x for x in sigs if "p" not in x.src and "n" not in x.src])
+        decl += [f"logic [63:0] {d}, {d}q [{n}];", f"{s.decl()};"]
+        items += [[f"assign {d} = {g.value(Vec(64), 1, c)} ^ {{57'h0, t.cyc[6:0]}};"], [f"for (genvar i = 0; i < {n}; i++) begin : {g.new('gb')}", f"  bank #(i) u(.clk, .d({d} * 64'(2 * i + 1)), .q({d}q[i]));", "end"],
+                  ["always_comb begin", f"  {s.name} = 0;", f"  foreach ({d}q[i]) {s.name} = {{{s.name}[62:0], {s.name}[63]}} ^ {d}q[i];", "end"]]
+        return s
 
     def places(g, n, t):
         """Parts of the variable n that one statement can write, with their types."""
