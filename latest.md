@@ -78,6 +78,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 ## Failures
 
 - **Caliptra**: run: not finished after 150 s
+- **NVDLA**: generate: stopped after 300 s
 
 ## Waveform tools
 

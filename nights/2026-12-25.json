@@ -3131,6 +3131,12 @@
     3
    ],
    "failure": "run: not finished after 150 s"
+  },
+  "NVDLA": {
+   "program": "conv",
+   "started": "01:52",
+   "build": {},
+   "failure": "generate: stopped after 300 s"
   }
  },
  "not_run": [],
