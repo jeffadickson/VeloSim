@@ -14,7 +14,7 @@
 
     bool may_watch() const {
         return parts_[0].chg_code.size() >= kWatchFrom && !any_force_ && !timed_masks_ && !cov_active_ && !wait_processes_ && !has_seq_udp_ && !startup_edges_ && !delayed_edges_ &&
-               !opts_.savable && !opts_.root_access;
+               !opts_.savable && !opts_.root_access && !divides(); // A plan for threads only has cells
     }
 
     // A change of these inputs has to mark the processes, even if no other logic reads them.

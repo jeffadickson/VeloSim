@@ -240,6 +240,7 @@ if(VELOSIM_BUILD_COMPILER)
     "${CMAKE_CURRENT_SOURCE_DIR}/native/compiler/cpp_codegen_4state.inc"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/compiler/cpp_codegen_pieces.inc"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/compiler/cpp_codegen_split.inc"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/compiler/cpp_codegen_threads.inc"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/compiler/cpp_codegen_bus.inc"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/compiler/cpp_codegen_coverage.inc")
   add_executable(velosim_cc native/compiler/main.cpp)

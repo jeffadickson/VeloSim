@@ -2,6 +2,7 @@
 // Signals up to 64 bits use native integers; wider signals use AVX2-accelerated vsim_rt::Wide<N>.
 // Independent logic cones are partitioned automatically and can be evaluated by a lock-free worker pool.
 #include "cpp_codegen.hpp"
+#include "divide_graph.hpp"
 #include "deep_stack.hpp"
 #include "vfe/numeric/time.hpp"
 
@@ -16,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <limits>
 #include <map>
@@ -898,6 +900,7 @@ protected:
 #include "cpp_codegen_bus.inc"
 #include "cpp_codegen_product.inc"
 #include "cpp_codegen_split.inc"
+#include "cpp_codegen_threads.inc"
 
     int next_force_expr_id_ = 1000000;
     std::vector<int> force_order_;
@@ -29441,13 +29444,13 @@ protected:
     void open_loops() {
         opened_.clear();
         turns_back_.clear();
-        constexpr size_t large = 3000; // In characters. A smaller loop would be one cell anyway.
+        constexpr size_t large = 3000; // In characters. A smaller loop would be one cell anyway. A plan for threads has no repeated parts.
         std::set<int> chosen;
         for (const auto& [g, pieces] : loop_pieces_) {
             size_t size = 0;
             for (const auto& piece : pieces)
                 for (int i : piece) size += work(items_[static_cast<size_t>(i)]->code);
-            if (pieces.size() > 2 && size >= large) chosen.insert(g);
+            if (pieces.size() > 2 && size >= large && !divides()) chosen.insert(g);
         }
         std::vector<std::vector<int>> units;
         unit_loop_.clear();
@@ -29798,6 +29801,8 @@ protected:
             }
         for (const auto& launch : coro_launch_items_)
             for (int w : launch.first->rw.writes) scheduled_by_[w] |= kProcessRan;
+        clocked_lane_.clear();
+        shares_commit_ = false;
         for (int w : late_writes_) scheduled_by_[w] |= kProcessRan;
         stored_at_once_.clear();
         for (int i : parts_[0].seq) {
@@ -29823,6 +29828,8 @@ protected:
             }
         }
         plan_direct_registers(moved, sigs);
+        divide_clocked();
+        plan_commit();
     }
 
     static constexpr size_t kCompareInBlocks = 256; // Registers from which on a commit compares them in blocks
@@ -29931,14 +29938,17 @@ protected:
         };
         std::stable_sort(sigs.begin(), sigs.end(), [&](const Sig* a, const Sig* b) {
             const uint64_t x = scheduled_by(a->id), y = scheduled_by(b->id);
+            const int k = divides() ? lane_of(a->id) : 0, l = divides() ? lane_of(b->id) : 0;
+            if (k != l && shares_commit_) return k < l;
             if (x != y) return x < y;
+            if (k != l) return k < l;
             const auto &p = readers(a), &q = readers(b);
             return p != q ? p < q : a->w > b->w;
         });
         // Turning every second group around puts registers of like sizes side by side, with less padding.
         bool turn = false;
         for (auto from = sigs.begin(); from != sigs.end(); turn = !turn) {
-            const auto to = std::find_if(from, sigs.end(), [&](const Sig* s) { return scheduled_by(s->id) != scheduled_by((*from)->id) || readers(s) != readers(*from); });
+            const auto to = std::find_if(from, sigs.end(), [&](const Sig* s) { return scheduled_by(s->id) != scheduled_by((*from)->id) || readers(s) != readers(*from) || (divides() && lane_of(s->id) != lane_of((*from)->id)); });
             if (turn) std::reverse(from, to);
             from = to;
         }
@@ -29948,10 +29958,21 @@ protected:
         std::string shadowed, direct;
         std::vector<const Sig*> sorted(parts_[k].nba_sigs.begin(), parts_[k].nba_sigs.end());
         if (skips_settle_) sort_registers(sorted);
+        std::unordered_set<int> starts;
+        if (shares_commit_)
+            for (const auto& [lane, first] : lane_registers()) starts.insert(first->id);
+        if (divides()) std::stable_partition(sorted.begin(), sorted.end(), [&](const Sig* s) { return !direct_regs_.count(s->id); });
+        if (divides()) {
+            // The ones without a shadow can lie in any order
+            const auto from = std::find_if(sorted.begin(), sorted.end(), [&](const Sig* s) { return direct_regs_.count(s->id) != 0; });
+            const auto own = by_lane(std::vector<const Sig*>(from, sorted.end()), starts);
+            std::copy(own.begin(), own.end(), from);
+        }
         for (const Sig* s : sorted) {
             if (s->top_port) continue;
             const std::string base = s->cpp.substr(s->cpp.find('.') + 1);
             std::string& o = k == 0 && direct_regs_.count(s->id) ? direct : shadowed;
+            if (starts.count(s->id)) o += "    alignas(128)";
             if (s->vkind == 6) o += "    " + vif_struct_name(s->vif_def) + " " + base + ";\n";
             else if (s->vkind == 5) o += "    vsim_rt::VEvent " + base + ";\n";
             else if (s->vkind == 2) o += "    std::string " + base + ";\n";
@@ -29959,11 +29980,11 @@ protected:
             else o += "    " + stype(s->w) + " " + base + (s->w > 64 ? "{};\n" : " = 0;\n");
         }
         if (shadowed.empty() && direct.empty()) return {};
-        if (direct.empty()) return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  alignas(64) NbaRegs" + K + " R" + K + "{}, N" + K + "{};\n";
-        return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  // Aligned so that none lies in the padding after the others, which a commit copies too. No member needs more than 32.\n  struct alignas(32) DirectRegs" + K + " {\n" + direct +
-               "  };\n  struct AllRegs" + K + " : NbaRegs" + K + ", DirectRegs" + K + " {};\n  alignas(64) AllRegs" + K + " R" + K +
-               "{};\n  alignas(64) NbaRegs" + K + " N" + K + "{};\n" +
-               (may_wait_ ? "  alignas(32) DirectRegs0 _was0{}, _next0{};\n  bool _held = false;\n" : "");
+        if (direct.empty()) return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  alignas(" + (divides() ? "128" : "64") + ") NbaRegs" + K + " R" + K + "{}, N" + K + "{};\n";
+        return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  // Aligned so that none lies in the padding after the others, which a commit copies too. No member needs more than 32.\n  struct alignas(" + (divides() ? "128" : "32") + ") DirectRegs" + K + " {\n" + direct +
+               "  };\n  struct AllRegs" + K + " : NbaRegs" + K + ", DirectRegs" + K + " {};\n  alignas(" + (divides() ? "128" : "64") + ") AllRegs" + K + " R" + K +
+               "{};\n  alignas(" + (divides() ? "128" : "64") + ") NbaRegs" + K + " N" + K + "{};\n" +
+               (may_wait_ ? std::string("  alignas(") + (divides() ? "128" : "32") + ") DirectRegs0 _was0{}, _next0{};\n  bool _held = false;\n" : "");
     }
 
     // With this many, the test of the clocks is divided into functions.
@@ -29984,7 +30005,7 @@ protected:
     }
 
     // Whether code only computes: no output, time, random numbers, objects or calls that are not known here.
-    bool only_computes(const std::string& code) const {
+    bool only_computes(const std::string& code, const std::unordered_set<std::string_view>* also = nullptr) const {
         static const std::unordered_set<std::string_view> known{
             "if", "for", "while", "switch", "return", "static_cast", "push_back", "set_wide", "set_u64", "from_sext", "from_u64", "extract", "extract_u64",
             "get64", "resize", "any", "Wide", "vsim_slice_shr", "vsim_sext", "vsim_shl", "vsim_shr", "vsim_sar", "vsim_ard", "vsim_bit", "vsim_rep",
@@ -30009,7 +30030,7 @@ protected:
             size_t begin = end;
             while (begin && word(code[begin - 1])) --begin;
             const std::string_view name(code.data() + begin, end - begin);
-            if (name.empty() || known.count(name)) continue;
+            if (name.empty() || known.count(name) || (also && also->count(name))) continue;
             if (std::none_of(fns_.begin(), fns_.end(), [&](const auto& f) { return f->generated && f->cpp == name; })) return false;
         }
         return true;
@@ -30291,9 +30312,44 @@ protected:
         // which costs as much as some fifty instructions.
         constexpr size_t together = 5000;
         std::vector<std::pair<size_t, std::vector<int>>> runs;
-        for (int c : order()) {
+        auto line = order();
+        std::vector<int> task(cells.size(), 0);
+        cell_task_.clear();
+        cell_pieces_.clear();
+        std::vector<int> key(cells.size(), 0); // First item of each piece, which is the same in every plan
+        if (divides()) {
+            read_profile();
+            std::vector<GraphPiece> pieces(line.size());
+            std::vector<int> at(cells.size(), 0);
+            int last_ordered = -1;
+            for (size_t n = 0; n < line.size(); ++n) {
+                const Cell& a = cells[static_cast<size_t>(line[n])];
+                at[static_cast<size_t>(line[n])] = static_cast<int>(n);
+                int& first = key[static_cast<size_t>(line[n])] = INT_MAX;
+                for (int u : a.units) for (int i : settle_units_[static_cast<size_t>(u)]) first = std::min(first, i);
+                pieces[n].cost = piece_cost(first, a.size / 40);
+                for (int f : a.from) pieces[n].from.push_back(at[static_cast<size_t>(f)]);
+                if (std::any_of(a.units.begin(), a.units.end(), [&](int u) {
+                        const auto& unit = settle_units_[static_cast<size_t>(u)];
+                        return std::any_of(unit.begin(), unit.end(), [&](int i) { return stays_in_order(i); });
+                    })) {
+                    if (last_ordered >= 0) pieces[n].from.push_back(last_ordered);
+                    last_ordered = static_cast<int>(n);
+                }
+            }
+            const auto found = divide_pieces(pieces, opts_.plan_threads);
+            for (size_t n = 0; n < line.size(); ++n) task[static_cast<size_t>(line[n])] = found[n];
+            std::stable_sort(line.begin(), line.end(), [&](int a, int b) { return task[static_cast<size_t>(a)] < task[static_cast<size_t>(b)]; });
+        }
+        int last_task = -1;
+        for (int c : line) {
             const Cell& a = cells[static_cast<size_t>(c)];
-            if (runs.empty() || runs.back().first + a.size > together) runs.emplace_back();
+            if (runs.empty() || runs.back().first + a.size > together || task[static_cast<size_t>(c)] != last_task) {
+                runs.emplace_back();
+                if (divides()) cell_task_.push_back(task[static_cast<size_t>(c)]);
+            }
+            last_task = task[static_cast<size_t>(c)];
+            if (divides()) cell_pieces_.emplace_back(static_cast<int>(runs.size()) - 1, key[static_cast<size_t>(c)]);
             runs.back().first += a.size;
             runs.back().second.insert(runs.back().second.end(), a.units.begin(), a.units.end());
         }
@@ -30309,17 +30365,22 @@ protected:
     }
 
     // Marks cells to run. With a condition, only when it holds.
-    std::string wake_cells(const std::set<int>& cells, const std::string& indent, const std::string& condition = {}) const {
+    std::string wake_cells(const std::set<int>& cells, const std::string& indent, const std::string& condition = {}, Outside* outside = nullptr) const {
         std::map<int, uint64_t> words;
         for (int c : cells) words[cell_bit_[static_cast<size_t>(c)].first] |= uint64_t{1} << cell_bit_[static_cast<size_t>(c)].second;
+        // `outside` holds the places where a task marks the cells of others.
+        const auto place = [&](int word) {
+            if (!outside || (outside->lane < 0 ? word_task_[static_cast<size_t>(word)] == outside->task : lane_of_word(word) == outside->lane)) return "_run[" + std::to_string(word) + "]";
+            return outside->array + ("[") + std::to_string(outside->places.emplace(word, outside->first + outside->places.size()).first->second) + "]";
+        };
         std::string marks;
-        for (const auto& [word, bits] : words) marks += " _run[" + std::to_string(word) + "] |= " + lit(bits) + ";";
+        for (const auto& [word, bits] : words) marks += " " + place(word) + " |= " + lit(bits) + ";";
         if (marks.empty()) return {};
         if (condition.empty()) return indent.substr(0, indent.size() - 1) + marks + "\n";
         // Whether a value changed is hard to predict, so a few marks are cheaper than a branch.
         if (words.size() <= 2) {
             marks = indent + "{ const uint64_t _new = -static_cast<uint64_t>((" + condition + ") != 0);";
-            for (const auto& [word, bits] : words) marks += " _run[" + std::to_string(word) + "] |= _new & " + lit(bits) + ";";
+            for (const auto& [word, bits] : words) marks += " " + place(word) + " |= _new & " + lit(bits) + ";";
             return marks + " }\n";
         }
         return indent + "if (" + condition + ") {" + marks + " }\n";
@@ -30384,12 +30445,13 @@ protected:
         const bool plain = std::all_of(P.nba_sigs.begin(), P.nba_sigs.end(), [](const Sig* s) { return s->top_port || s->vkind == 0; });
         for (const Sig* s : P.nba_sigs)
             if (plain && readers_.count(s->id) && !direct_regs_.count(s->id) && !s->top_port && !s->mixed && !timed_masks_ && !s->shadow.empty()) tested.push_back(s);
-        if (tested.size() < kCompareInBlocks) tested.clear();
+        if (tested.size() < kCompareInBlocks || shares_commit_) tested.clear();
         const std::unordered_set<const Sig*> blocks(tested.begin(), tested.end());
         for (const Sig* s : P.nba_sigs) {
             const auto r = readers_.find(s->id);
             if (r == readers_.end() || direct_regs_.count(s->id) || blocks.count(s)) continue;
             const uint64_t cause = scheduled_by(s->id);
+            if (shares_commit_ && !s->top_port) continue; // See commit_lanes()
             if (s->vkind != 0 || s->mixed || timed_masks_ || s->shadow.empty()) {
                 always[cause].insert(r->second.begin(), r->second.end());
                 continue;
@@ -30437,7 +30499,7 @@ protected:
             if (cause != ~uint64_t{0}) o += "    }\n";
         }
         for (const Arr* a : P.nba_arrs)
-            if (const auto r = readers_.find(a->id); a->nba_copy && r != readers_.end())
+            if (const auto r = readers_.find(a->id); a->nba_copy && !commits_on_lane(a) && r != readers_.end())
                 o += wake_cells(r->second, "    ", a->nba_whole ? "q_" + a->cpp + ".differs(" + a->cpp + ")" : "!q_" + a->cpp + ".empty()");
         return o + "    }\n";
     }
@@ -30459,15 +30521,40 @@ protected:
         cell_bit_.clear();
         std::vector<uint64_t> used; // Bits of each word
         size_t bytes = 0;
+        word_task_.clear();
         for (const auto& text : code) {
-            if (used.empty() || used.back() == ~uint64_t{0} || bytes >= target) {
+            const int task = divides() ? cell_task_[cell_bit_.size()] : 0;
+            if (used.empty() || used.back() == ~uint64_t{0} || bytes >= target || word_task_.back() != task) {
                 used.push_back(0);
+                word_task_.push_back(task);
                 bytes = 0;
             }
             bytes += text.size();
             const int bit = std::countr_one(used.back());
             cell_bit_.emplace_back(static_cast<int>(used.size()) - 1, bit);
             used.back() |= uint64_t{1} << bit;
+        }
+        std::vector<int> word_order(used.size());
+        std::iota(word_order.begin(), word_order.end(), 0);
+        if (divides()) {
+            // The words of a lane share cache lines with nobody else.
+            std::vector<int> moved(used.size(), 0);
+            std::vector<uint64_t> bits;
+            std::vector<int> tasks;
+            for (size_t lane = 0; lane < opts_.plan_threads; ++lane) {
+                bits.resize((bits.size() + 15) / 16 * 16, 0);
+                tasks.resize(bits.size(), -1);
+                for (size_t w = 0; w < used.size(); ++w) {
+                    if (task_lane_[static_cast<size_t>(word_task_[w])] != static_cast<int>(lane)) continue;
+                    moved[w] = static_cast<int>(bits.size());
+                    bits.push_back(used[w]);
+                    tasks.push_back(word_task_[w]);
+                }
+            }
+            word_order = moved;
+            for (auto& [word, bit] : cell_bit_) word = moved[static_cast<size_t>(word)];
+            used = std::move(bits);
+            word_task_ = std::move(tasks);
         }
         // The words of each opened loop. Its functions repeat together.
         std::map<int, std::pair<int, int>> spans;
@@ -30502,6 +30589,8 @@ protected:
                 for (int w : items_[static_cast<size_t>(i)]->rw.reads)
                     if (wide.contains(w) || arrays.contains(w)) cell_reads[{w, static_cast<int>(c)}].push_back(i);
         std::vector<std::string> parts(used.size());
+        std::vector<size_t> overhead(code.size(), 0); // Of the checks, in instructions
+        std::vector<Outside> outside; // Of each task
         for (size_t c = 0; c < code.size(); ++c) {
             const auto [word, bit] = cell_bit_[c];
             std::set<int> written;
@@ -30587,29 +30676,39 @@ protected:
                     compare(readers_of(lo, hi), old + "_" + std::to_string(lo),
                             slice_read(s->second->cpp, s->second->w, std::to_string(lo), static_cast<uint32_t>(hi - lo)));
             }
+            overhead[c] += 6 * (1 + wakes.size()) + 4 * static_cast<size_t>(std::count(save.begin(), save.end(), '\n'));
+            if (divides()) code[c] = own_flags(std::move(code[c]));
             std::string& o = parts[static_cast<size_t>(word)];
-            o += "    if (_run[" + std::to_string(word) + "] & " + lit(uint64_t{1} << bit) + ") {\n" + save;
+            if (divides() && (outside.empty() || outside.back().task != cell_task_[c])) {
+                size_t first = 0;
+                // Whole cache lines for each task, and two of them because processors fetch them in pairs
+                if (!outside.empty()) first = (outside.back().first + outside.back().places.size() + 15) / 16 * 16;
+                outside.push_back({cell_task_[c], first, {}});
+            }
+            Outside* const out = divides() ? &outside.back() : nullptr;
+            o += "    if (_run[" + std::to_string(word) + "] & " + lit(uint64_t{1} << bit) + ") {\n" + (divides() ? "    VELOSIM_RUNS(" + std::to_string(c) + ")\n" : std::string()) + save;
             if (repeats[static_cast<size_t>(word)] >= 0) o += "    _run[" + std::to_string(word) + "] &= " + lit(~(uint64_t{1} << bit)) + ";\n";
             if (!if_noted.empty()) o += "    _chg0 = false;\n";
             o += code[c];
-            for (const auto& [others, condition] : wakes) o += wake_cells(others, "    ", condition);
-            if (!if_noted.empty()) o += wake_cells(if_noted, "    ", "_chg0");
-            o += wake_cells(always, "    ") + "    }\n";
+            for (const auto& [others, condition] : wakes) o += wake_cells(others, "    ", condition, out);
+            if (!if_noted.empty()) o += wake_cells(if_noted, "    ", "_chg0", out);
+            o += wake_cells(always, "    ", {}, out) + "    }\n";
         }
+        if (divides()) collect_marks(parts, outside, overhead);
         // Where nearly everything changes, checking for changes only costs time. Such a model has a
         // second version that goes by the causes alone, and times both.
         const size_t total = std::accumulate(code.begin(), code.end(), size_t{0}, [](size_t n, const auto& text) { return n + text.size(); });
-        two_versions_ = watches_.empty() && spans.empty() && total <= 2048 * 1024 && !opts_.savable && !code.empty() && !cov_active_;
+        two_versions_ = watches_.empty() && spans.empty() && total <= 2048 * 1024 && !opts_.savable && !code.empty() && !cov_active_ && !divides();
         std::string o = two_versions_ ? "  bool _checks = true;\n  vsim_rt::SettleTimer _timer;\n"
                                       : "  static constexpr bool _checks = true;\n";
         o += shared;
         o += "  uint64_t _changed = ~0ULL;\n  uint64_t _due = 0;\n  bool _woken = false;\n"
                         "  uint64_t _seen_touches = 0;\n" + std::string(vpi() ? "  uint64_t _seen_writes = 0;\n" : "") +
-                        "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size() + watch_words())) + "> _run{}" + (may_wait_ && !direct_regs_.empty() ? ", _later{}" : "") + ";\n";
+                        "  " + std::string(divides() ? "alignas(128) " : "") + "std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size() + watch_words())) + "> _run{}" + (may_wait_ && !direct_regs_.empty() ? ", _later{}" : "") + ";\n";
         if (cov_active_) // The cells that ran since the last comparison of the covered signals
             o += "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size())) + "> _vcov_cells{};\n";
-        for (size_t n = 0; n < parts.size(); ++n)
-            o += "  void _settle_part" + std::to_string(n) + "() {\n" + parts[n] +
+        for (const int n : word_order)
+            o += "  void _settle_part" + std::to_string(n) + "() {\n" + parts[static_cast<size_t>(n)] +
                  (cov_active_ ? "    _vcov_cells[" + std::to_string(n) + "] |= _run[" + std::to_string(n) + "];\n" : std::string()) +
                  (repeats[n] >= 0 ? "" : "    _run[" + std::to_string(n) + "] = 0;\n") + "  }\n";
         const auto cause_mask = [&](size_t c) {
@@ -30649,6 +30748,10 @@ protected:
             o += "  void _use_checks(const bool _on) {\n" + std::string(outdated_wires() ? "    if (_on && !_checks) _run.fill(~0ULL);\n" : "") + "    _checks = _on;\n  }\n";
             o += "  void _choose_version() {\n    if (const bool _on = _timer.step(!_due && !_woken, _ctx ? _ctx->time() : 0); _on != _checks) _use_checks(_on);\n  }\n";
         }
+        if (divides()) {
+            o += "  alignas(128) std::array<uint64_t, " + std::to_string(outside.empty() ? 1 : outside.back().first + outside.back().places.size() + 1) + "> _out{};\n";
+            o += plan_members(sanitize(opts_.class_name));
+        }
         o += "  void _settle_after(const uint64_t _moved) {\n" +
              (cov_active_ ? "    _vcov_ran |= _woken || (_moved & ~" + lit(kClocksMoved | kTimePassed) + ") != 0;\n" : std::string()) + "    _changed = 0;\n    _woken = false;\n"
              "    _seen_touches = vsim_rt::g_touches.count;\n";
@@ -30664,7 +30767,9 @@ protected:
                 if (const uint64_t causes = cov_waits_for(*items_[static_cast<size_t>(i)])) counting[causes].insert(cell_of_.at(i));
             for (const auto& [causes, cells] : counting) o += wake_cells(cells, "    ", "_vcov_cause & " + lit(causes));
         }
-        for (size_t n = 0; n < parts.size(); ++n) {
+        if (divides()) o += "#ifdef VELOSIM_COUNT_RUNS\n    _counts.step(_marked_cost());\n#endif\n    if (_divide(_marked_cost())) {\n      _settle_divided();\n      return;\n    }\n";
+        if (divides()) o += "    _settle_alone();\n";
+        for (size_t n = 0; n < parts.size() && !divides(); ++n) {
             const std::string N = std::to_string(n);
             if (repeats[n] >= 0) {
                 const size_t last = static_cast<size_t>(repeats[n]);
@@ -31323,6 +31428,8 @@ protected:
         for (const auto& it : items_) use_sources(it->rw);
     }
 
+    std::unordered_map<int, std::set<int>> feeds_; // which items each one has to run before
+
     // Whether the text of an item is only `copy = source;`. The names of both are still their own.
     static bool copies_array(const std::string& code, const Arr& copy, const Arr& source) {
         const size_t begin = code.find_first_not_of(" \n");
@@ -31337,7 +31444,6 @@ protected:
                std::any_of(it.rw.writes.begin(), it.rw.writes.end(), [&](int id) { return it.rw.reads.count(id) && it.rw.writes.overlaps(it.rw.reads, id); });
     }
 
-    std::unordered_map<int, std::set<int>> feeds_; // which items each one has to run before
 
     void topo_order() {
         std::vector<int> comb;
@@ -32283,6 +32389,9 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         o += "\n";
         if (!random_classes_.empty()) o += "#include <sstream>\n#include <locale>\n#include <stdexcept>\n";
         if (compat() || has_dpi_) o += "#include \"velosim_verilated.hpp\"\n\n";
+        if (divides()) o += "#include <atomic>\n#include <cstdlib>\n#include <cstring>\n#include <memory>\n#include \"velosim_threads.hpp\"\n\n// Instructions behind the first marks of a step from which on threads share it. Tests set 0, which also divides while the machine is busy.\n#ifndef VELOSIM_WORTH_DIVIDING\n#define VELOSIM_WORTH_DIVIDING 3000\n#endif\n"
+                         "// Counts for a better plan: compile with VELOSIM_COUNT_RUNS, and a run writes them to the file VELOSIM_PLAN_PROFILE names.\n"
+                         "#ifdef VELOSIM_COUNT_RUNS\n#include <cstdio>\n#define VELOSIM_RUNS(cell) _counts.cell_ran(cell);\n#else\n#define VELOSIM_RUNS(cell)\n#endif\n\n";
         if (!general_rules_.empty()) o += "#include \"velosim_solver.hpp\"\n\n";
         for (const std::string& block : opts_.header_blocks) o += block + "\n";
         o += "namespace vsim_rt {\n";
@@ -33062,8 +33171,15 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         plan_copies();
         o += plan_queue_marks();
         o += product_members();
+        std::vector<const Arr*> queued;
         for (const auto& a : arrs_)
-            if (a->nba && a->akind == 0 && !a->function_local && !a->block_array && a->cpp.rfind("f_", 0) != 0) o += nba_member(*a);
+            if (a->nba && a->akind == 0 && !a->function_local && !a->block_array && a->cpp.rfind("f_", 0) != 0) queued.push_back(a.get());
+        std::unordered_set<int> queue_starts;
+        if (divides()) queued = by_lane(std::move(queued), queue_starts);
+        for (const Arr* a : queued) {
+            if (queue_starts.count(a->id)) o += "  alignas(128) char _queue_start" + std::to_string(a->id) + " = 0;\n";
+            o += nba_member(*a);
+        }
         o += skips_settle_ ? "  // Recalculates only logic whose inputs changed.\n" : "  // Recalculates all logic after each change: " + settle_note_ + ".\n";
         for (size_t k = parts_.size(); k--;) o.insert(registers_at[k], register_storage(k));
         // The scheduler owns ordering, edge snapshots and NBA commits.
@@ -33099,7 +33215,12 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             if (items_[i]->k == IK::Seq) {
                 seq_id[static_cast<int>(i)] = sid;
                 const int id = sid++;
-                if (!direct_seqs_.count(static_cast<int>(i))) o += "  void seq" + std::to_string(id) + "() {\n" + items_[i]->code + "  }\n";
+                if (!direct_seqs_.count(static_cast<int>(i))) {
+                    // One that may run on any thread, see eval_p0().
+                    const std::string& code = items_[i]->code;
+                    const bool shares = divides() && !names(code, "return") && only_computes(reached_code(code));
+                    o += "  void seq" + std::to_string(id) + "() {\n" + (shares ? shared_flag(code) : code) + "  }\n";
+                }
             }
         o += "  void init_static() {\n";
         if (cov_active_) o += "    _vcov_on = _vcov_static;\n    _vcov_static = 0;\n";
@@ -33492,6 +33613,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 for (Arr* a : P.nba_arrs) o += "    q_" + a->cpp + ".clear();\n";
             o += "  }\n  void commit" + K + "() {\n";
             if (skips_settle_) o += wake_registers(P);
+            if (shares_commit_) o += "    _commit_lanes(_fired);\n";
             if (!direct_regs_.empty() && may_wait_)
                 o += "    if (_held) {\n      static_cast<DirectRegs0&>(R0) = _next0;\n      for (size_t _i = 0; _i < _run.size(); ++_i) {\n        _run[_i] |= _later[_i];\n        _later[_i] = 0;\n      }\n      _held = false;\n    }\n";
             if (object_nba_ && k == 0) o += "    _nba_flush();\n";
@@ -33509,7 +33631,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 else o += "    " + s->shadow + " = static_cast<" + stype(s->w) + ">((" + s->shadow +
                           " & " + mask + ") | (" + (host_forced(s) ? host_unforced(s, "", s->cpp) : s->cpp) + " & ~" + mask + "));\n";
             }
-            if (st) o += "    vsim_rt::copy_registers<NbaRegs" + K + ">(R" + K + ", N" + K + ");\n";
+            if (st && !shares_commit_) o += "    vsim_rt::copy_registers<NbaRegs" + K + ">(R" + K + ", N" + K + ");\n";
             for (Sig* s : P.nba_sigs)
                 if (s->top_port) o += "    " + s->cpp + " = " + s->shadow + ";\n";
             for (Sig* s : P.nba_sigs) {
@@ -33527,6 +33649,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             std::stable_partition(stored.begin(), stored.end(), [&](const Arr* a) { return !queue_marks_.contains(a->id); });
             size_t queued = 0; // Words of marks that were tested
             for (Arr* a : stored) {
+                if (commits_on_lane(a)) continue;
                 const auto mark = queue_marks_.find(a->id);
                 if (mark != queue_marks_.end() && mark->second % 64 == 0) {
                     const std::string word = "_queued[" + std::to_string(mark->second / 64) + "]";
@@ -33552,14 +33675,14 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                         o += "    for (const Nba& w : q_" + a->cpp + ") { const uint64_t _cv = (static_cast<uint64_t>(" + a->cpp + "[w.idx]) & ~w.mask) | w.val; " + a->cpp + "[w.idx] = static_cast<" + stype(a->ew) + ">((_cv & ~_afm_" + aid + "[w.idx]) | (_afv_" + aid + "[w.idx] & _afm_" + aid + "[w.idx])); }\n";
                     }
                 } else {
-                    if (a->ew > 64) o += "    for (const auto& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = " + (a->nba_parts ? "w.over(" + a->cpp + "[w.idx])" : std::string("w.val")) + ";\n";
-                    else o += "    for (const Nba& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = static_cast<" + stype(a->ew) + ">((static_cast<uint64_t>(" + a->cpp + "[w.idx]) & ~w.mask) | w.val);\n";
+                    o += store_queue(a);
                 }
                 if (once) o += "    q_" + a->cpp + ".clear();\n";
                 if (!a->nba_copy) o += "    }\n";
             }
             if (queued) o += "    }\n";
             o += "  }\n";
+            if (shares_commit_) o += commit_lanes();
             std::string joined_seqs; // Bodies of joined processes, after the function that calls them
             if (commits_early()) o += "  // What it leaves: 0 it did nothing, 1 nothing is left to do in this step, 2 maybe more\n";
             o += (commits_early() ? "  int eval_p" : "  void eval_p") + K + (startup_edges_ ? "(bool active_slot = false)" : "()") +
@@ -33794,9 +33917,16 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 }
                 // Processes on one clock that test the same condition, such as a reset, test it once.
                 // They only schedule updates, so it doesn't matter which of them runs first.
-                std::string stores;
+                std::string stores, updates; // `updates` only schedules and is empty in a model for one thread
                 std::set<std::string> stored; // Triggers of the direct registers
                 std::unordered_map<int, std::string> joined; // Call that replaces the first process of each group
+                std::unordered_map<int, size_t> joined_costs;
+                std::unordered_set<int> joined_in_order; // Groups with a process that must keep its place
+                clocked_tasks_.clear();
+                if (divides()) {
+                    clocked_triggers_.clear();
+                    for (const auto& ready : run) clocked_triggers_.emplace_back(ready.trigger, ready.item);
+                }
                 std::unordered_set<int> gone;                // The other processes of the groups
                 // Processes that only schedule updates can run in any order. Not those that share a variable which one of
                 // them stores at once, nor those that schedule the same variable, where the last one wins.
@@ -33819,9 +33949,10 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 };
                 if (skips_settle_ && !counts) {
                     struct Group { std::vector<int> items; std::string yes, no; std::set<int> writes, words; };
-                    using Groups = std::map<std::pair<int, std::string>, Group>;
+                    using Groups = std::map<std::tuple<int, std::string, int>, Group>;
                     Groups groups, last; // The last ones store registers at once
-                    const auto finish = [&](int trigger, const std::string& condition, Group& g, bool direct) {
+                    const auto finish = [&](const std::tuple<int, std::string, int>& key, Group& g, bool direct) {
+                        const auto& [trigger, condition, lane] = key;
                         if (g.items.size() > (direct ? 0 : 1)) {
                             const std::string name = "_seq_group" + K + "_" + std::to_string(joined.size() + stores.size());
                             std::string body = "    if (" + condition + ") {\n" + g.yes + (g.no.empty() ? "" : "    } else {\n" + g.no) + "    }\n";
@@ -33830,13 +33961,21 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                             for (int word : g.words) {
                                 const std::string w = std::to_string(word);
                                 body = "    uint64_t _new" + w + " = 0;\n" + body;
-                                marked += "    if constexpr (_checked) _run[" + w + "] |= _new" + w + ";\n";
+                                marked += divides() ? "    if (_new" + w + ") std::atomic_ref<uint64_t>(_run[" + w + "]).fetch_or(_new" + w + ", std::memory_order_relaxed);\n"
+                                                    : "    if constexpr (_checked) _run[" + w + "] |= _new" + w + ";\n";
                             }
+                            if (divides()) body = shared_flag(std::move(body));
                             joined_seqs += (direct ? "  template<bool _checked> void " : "  void ") + name + (direct && may_wait_ ? "(const DirectRegs0& _was) {\n" : "() {\n") + body + marked + "  }\n";
                             const std::string args = may_wait_ ? "(_was)" : "()";
+                            if (direct && divides())
+                                clocked_tasks_.push_back({name + "<true>" + (may_wait_ ? "(*_clocked_was)" : "()") + ";", instructions(g.yes) + instructions(g.no), trigger, lane});
                             if (direct) stores += "        if (" + trigger_name(trigger) + ") " + (two_versions_ ? "_checks ? " + name + "<true>" + args + " : " + name + "<false>" + args : name + "<true>" + args) + ";\n";
                             if (direct) stored.insert(trigger_name(trigger));
-                            else joined[g.items.front()] = name + "();";
+                            else {
+                                joined[g.items.front()] = name + "();";
+                                joined_costs[g.items.front()] = instructions(g.yes) + instructions(g.no);
+                                if (std::any_of(g.items.begin(), g.items.end(), [&](int i) { return !any_order(i); })) joined_in_order.insert(g.items.front());
+                            }
                             gone.insert(g.items.begin() + (direct ? 0 : 1), g.items.end());
                         }
                         g = Group{};
@@ -33846,7 +33985,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                         const bool direct = direct_seqs_.count(ready.item) != 0;
                         auto parts = quiet_seqs_.count(ready.item) ? only_branches(it.code) : std::nullopt;
                         if (!direct && ((!parts && !any_order(ready.item)) || it.wait_process >= 0 || !only_computes(reached_code(it.code)) || names(it.code, "return"))) {
-                            for (auto& [key, g] : groups) finish(key.first, key.second, g, false);
+                            for (auto& [key, g] : groups) finish(key, g, false);
                             continue;
                         }
                         // A process that waits for the commit finds the old values of its registers in another place.
@@ -33857,8 +33996,9 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                                     break;
                                 }
                         if (!parts) parts = Branches{"", direct ? it.code : "    {\n" + it.code + "    }\n", ""};
-                        Group& g = (direct ? last : groups)[{ready.trigger, parts->condition}];
-                        if (g.yes.size() + g.no.size() > 32 * 1024 || intersects(it.rw.writes, g.writes)) finish(ready.trigger, parts->condition, g, direct);
+                        const std::tuple key{ready.trigger, parts->condition, divides() && !clocked_lane_.empty() ? clocked_lane_.at(ready.item) : 0};
+                        Group& g = (direct ? last : groups)[key];
+                        if (g.yes.size() + g.no.size() > 32 * 1024 || intersects(it.rw.writes, g.writes)) finish(key, g, direct);
                         g.items.push_back(ready.item);
                         if (direct) {
                             parts->yes = store_registers(std::move(parts->yes), it.rw.writes, g.words);
@@ -33868,9 +34008,22 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                         g.no += parts->no;
                         g.writes.insert(it.rw.writes.begin(), it.rw.writes.end());
                     }
-                    for (auto& [key, g] : groups) finish(key.first, key.second, g, false);
-                    for (auto& [key, g] : last) finish(key.first, key.second, g, true);
+                    for (auto& [key, g] : groups) finish(key, g, false);
+                    for (auto& [key, g] : last) finish(key, g, true);
                     std::erase_if(run, [&](const Run& ready) { return gone.count(ready.item) != 0; });
+                    // Whatever else only schedules updates may run on any thread as well.
+                    if (divides() && !clocked_lane_.empty())
+                        std::erase_if(run, [&](const Run& ready) {
+                            const Item& it = *items_[static_cast<size_t>(ready.item)];
+                            if (!any_order(ready.item) || names(it.code, "return") || joined_in_order.count(ready.item)) return false;
+                            const auto group = joined.find(ready.item);
+                            const std::string call = group != joined.end() ? group->second : "seq" + std::to_string(ready.seq) + "();";
+                            const size_t cost = group != joined.end() ? joined_costs.at(ready.item) : instructions(it.code);
+                            clocked_tasks_.push_back({call, cost, ready.trigger, clocked_lane_.at(ready.item)});
+                            (direct_regs_.empty() ? updates : stores) += "        if (" + trigger_name(ready.trigger) + ") " + call + "\n";
+                            if (!direct_regs_.empty()) stored.insert(trigger_name(ready.trigger));
+                            return true;
+                        });
                 }
                 // Between two others, the processes that can run in any order go together by clock.
                 if (skips_settle_ && !counts && pending.empty()) {
@@ -33975,6 +34128,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 if (calendar) o += "        if (slot_due) { _startup_peer_pending = false; _run_startup_slot(); }\n";
                 // Values between two regions of one step are not worth counting.
                 if (cov_active_) o += "        _vcov_quiet = true;\n";
+                if (!updates.empty()) o += share_clocked(updates, start);
                 // What the direct registers feed must not settle before the commit.
                 if (!stores.empty() && may_wait_) {
                     // Another round before the commit, by a clock that a process has just moved,
@@ -33990,12 +34144,12 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                          "          decltype(_run) _marks;\n          DirectRegs0& _regs = R0;\n"
                          "          if (_wait) {\n            _was0 = _regs;\n            if (_held) _regs = _next0;\n"
                          "            _marks = _run;\n          }\n"
-                         "          const DirectRegs0& _was = _wait ? _was0 : _regs;\n" + stores +
+                         "          const DirectRegs0& _was = _wait ? _was0 : _regs;\n" + share_clocked(stores, start) +
                          "          if (_wait) {\n            _next0 = _regs;\n            _regs = _was0;\n"
                          "            for (size_t _i = 0; _i < _run.size(); ++_i) {\n              _later[_i] |= _run[_i] & ~_marks[_i];\n"
                          "              _run[_i] = _marks[_i];\n            }\n            _held = true;\n          }\n        }\n"
                          "        if (!_wait) " + (commits_early() ? "{ _quiet = true; break; }" : "break;") + "\n        _settle();\n";
-                } else if (!stores.empty()) o += stores + "        break;\n";
+                } else if (!stores.empty()) o += share_clocked(stores, start) + "        break;\n";
                 else o += "        " + (skips_settle_ ? settle_call() : "eval_comb" + K + "();") + "\n";
                 if (cov_active_) o += "        _vcov_quiet = false;\n";
                 o += "      }\n";
@@ -34010,6 +34164,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                      (skips_settle_ ? settle_call() : "eval_comb" + K + "();") + "\n    }\n";
             }
             o += (!commits_early() ? "  }\n" : P.edge_code.empty() && P.chg_code.empty() ? "    return 0;\n  }\n" : "    return _left;\n  }\n") + joined_seqs;
+            if (divides() && skips_settle_) o += count_members() + clocked_plan(cls);
         }
         if (vpi()) {
             o += "  uint64_t _synced_writes = 0;\n  void _vpi_sync() {\n    if (vsim_rt::g_host_writes != _synced_writes) {\n      _synced_writes = vsim_rt::g_host_writes;\n";
@@ -34125,10 +34280,16 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         if (has_dpi_export_) {
             o += gen_dpi_export_wrappers(cls);
         }
+        std::vector<Sig*> late = members_in_order();
+        std::unordered_set<int> lane_starts;
+        if (divides()) {
+            std::erase_if(late, [&](const Sig* s) { return !plain_wire(*s) || !has_storage(s); });
+            late = by_lane(std::move(late), lane_starts);
+        }
         if (wires_later)
-            for (const Sig* s : members_in_order())
+            for (const Sig* s : late)
                 if (plain_wire(*s) && has_storage(s)) {
-                    std::string text = "  " + wire_declaration(*s);
+                    std::string text = (lane_starts.count(s->id) ? "  alignas(128)" : "") + ("  " + wire_declaration(*s));
                     signals += text;
                     if (s->w <= 64) plain.push_back(std::move(text));
                     else others += text;

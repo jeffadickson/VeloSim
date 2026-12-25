@@ -794,7 +794,7 @@ template <class T, size_t N, bool Whole> struct NbaCopy {
     // Of many small memories, few are written in one step.
     std::string plan_queue_marks() {
         queue_marks_.clear();
-        if (!keeps_shadows() || !compat()) return {};
+        if (!keeps_shadows() || !compat() || divides()) return {}; // Threads would mark one word together
         size_t count = 0;
         for (const Arr* a : parts_[0].nba_arrs)
             if (!a->nba_copy && a->akind == 0) queue_marks_.emplace(a->id, count++);
@@ -808,6 +808,13 @@ template <class T, size_t N, bool Whole> struct NbaCopy {
     // The queue entry for part of element `i`: the last one if it is for the same element, or a new one without any bits.
     static std::string wide_part(const Arr* a, const std::string& queue, const std::string& i) {
         return "NbaW_" + a->cpp + "::part(" + queue + ", static_cast<uint32_t>(" + i + "))";
+    }
+
+    // Carries out the stores that wait in a queue, for arrays that nothing forces
+    static std::string store_queue(const Arr* a) {
+        const std::string now = a->cpp + "[w.idx]";
+        if (a->ew > 64) return "    for (const auto& w : q_" + a->cpp + ") " + now + " = " + (a->nba_parts ? "w.over(" + now + ")" : std::string("w.val")) + ";\n";
+        return "    for (const Nba& w : q_" + a->cpp + ") " + now + " = static_cast<" + stype(a->ew) + ">((static_cast<uint64_t>(" + now + ") & ~w.mask) | w.val);\n";
     }
 
     // Entries for arrays of wide elements that are also written in parts: `mask` has the bits to write.
