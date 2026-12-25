@@ -24330,6 +24330,30 @@ protected:
         return false;
     }
 
+    // The value of a delay such as `PERIOD / 2` that is made of constants. Every operand has 32 bits or more and every
+    // step stays between 0 and 2^31 - 1, so neither width nor sign can change the result.
+    std::optional<uint64_t> constant_delay(Node* n, int depth = 0) {
+        if (!n || depth > 16) return std::nullopt;
+        const auto fits = [](uint64_t v) { return v <= INT_MAX ? std::optional(v) : std::nullopt; };
+        if (n->object_type() == OT::RefObj)
+            if (Node* param = resolve_ref(n).param) n = param;
+        if (n->object_type() != OT::Operation) {
+            const ConstVal cv = parse_const(n);
+            return cv.ok && cv.w >= 32 && cv.w <= 64 ? fits(cv.v()) : std::nullopt;
+        }
+        const auto operands = lst(n, "Operands");
+        if (operands.size() != 2) return std::nullopt;
+        const auto a = constant_delay(operands[0], depth + 1), b = constant_delay(operands[1], depth + 1);
+        if (!a || !b) return std::nullopt;
+        switch (n->get_field_int("VpiOpType")) {
+            case V::VpiAddOp: return fits(*a + *b);
+            case V::VpiSubOp: return *a >= *b ? std::optional(*a - *b) : std::nullopt;
+            case V::VpiMultOp: return fits(*a * *b);
+            case V::VpiDivOp: return *b ? std::optional(*a / *b) : std::nullopt;
+            default: return std::nullopt;
+        }
+    }
+
     // A decimal literal beyond the tick range reaches the graph as a
     // truncated constant. Only its source text shows that it was too large.
     bool literal_delay_overflows(Node* control, Node* de) const {
@@ -25236,6 +25260,7 @@ protected:
         coro_cls_helpers_.clear();
         coro_init_launches_.clear();
         clock_timers_.clear();
+        clocks_store_ = false;
         coro_launch_items_.clear();
         coro_trigs_.clear();
         coro_trig_map_.clear();
@@ -27114,6 +27139,9 @@ protected:
                     if (is_real_expr(de)) {
                         const std::string tick_expr = real_ticks(gen_real(de));
                         o += I + "co_await " + top + "_coro_sched.delay(" + top + "_coro_now(), " + tick_expr + ", _proc.get());\n";
+                    } else if (const auto units = constant_delay(de)) { // `#(PERIOD / 2)` is a plain number, so a clock needs no process
+                        o += I + "co_await " + top + "_coro_sched.delay(" + top + "_coro_now(), " +
+                             std::to_string(*units * scope_ticks_per_unit()) + "ULL, _proc.get());\n";
                     } else {
                         SW dsw = self(de);
                         std::string dv = gen(de, std::max<uint32_t>(dsw.w, 1), dsw.s);
@@ -28437,7 +28465,25 @@ protected:
         const size_t per = launch.rfind("_per_");
         return per != std::string::npos && clock_timers_.count(std::stoi(launch.substr(per + 5))) ? "_clock_" + launch.substr(per + 5) : std::string();
     }
-    static std::optional<std::string> clock_without_process(int id, const std::string& code) {
+    // Whether every statement stores a value into a register's next state, without calling anything on the way.
+    static bool only_schedules(std::string_view body) {
+        while (!body.empty()) {
+            const size_t end = body.find('\n');
+            std::string_view line = body.substr(0, end);
+            body = end == std::string_view::npos ? std::string_view() : body.substr(end + 1);
+            line.remove_prefix(std::min(line.find_first_not_of(' '), line.size()));
+            if (line == "_coro_nba_pending = true;") continue;
+            const size_t equals = line.find(" = ");
+            if (!line.starts_with("N0.") || equals == std::string_view::npos || line.find(';') + 1 != line.size() ||
+                !std::all_of(line.begin() + 3, line.begin() + static_cast<std::ptrdiff_t>(equals), ident_char)) return false;
+            for (size_t p = line.find('(', equals); p != std::string_view::npos; p = line.find('(', p + 1))
+                if (ident_char(line[p - 1])) return false; // A cast ends in '>'
+        }
+        return true;
+    }
+    // Clocks that do more than schedule an update, as `always #5 clk <= ~clk;` does. Until that commits, nothing changes.
+    bool clocks_store_ = false;
+    std::optional<std::string> clock_without_process(int id, const std::string& code) {
         const std::string guard = "      if (_proc->state == vsim_rt::VProc::KILLED || _finished) co_return;\n",
                           wait = "      co_await _coro_sched.delay(_coro_now(), ";
         const size_t loop = code.find("    for (;;) {\n" + guard + wait);
@@ -28452,6 +28498,7 @@ protected:
         const std::string body = code.substr(p, code.size() - end.size() - p);
         for (const char* part : {"co_", "_proc", "return", "_first"})
             if (body.find(part) != std::string::npos) return std::nullopt;
+        clocks_store_ |= !only_schedules(body);
         const std::string name = "_clock_" + std::to_string(id);
         return "  void " + name + "_wait() {\n    using _Self = std::remove_reference_t<decltype(*this)>;\n"
                "    _coro_sched.call_after(_coro_now(), " + ticks + "ULL, [](void* m) { static_cast<_Self*>(m)->" + name + "(); }, this, " + name + "_touches);\n  }\n"
@@ -28731,17 +28778,20 @@ protected:
         // the step and the rest are released with the model.
         const std::string wake = drains_finish() ? "!_finishing && " : "";
         const std::string woken = "_coro_busy() && " + wake;
-        o += "  void _coro_settle() {\n";
+        // The step of a lone clock has run eval_p0() already and continues here with what that returned.
+        o += commits_early() ? "  void _coro_settle(int _ran = -1) {\n" : "  void _coro_settle() {\n";
         if (any_oop_) o += "    _Owner _own(this);\n";
         o += "    for (unsigned _it = 0; _it < 1000000u && !_finished; ++_it) {\n";
         o += "      bool _zero_or_wait = false;\n";
         o += "      for (unsigned _act = 0; _act < 1000000u && !_finished; ++_act) {\n";
         o += "        bool _s = false;\n";
+        if (commits_early()) o += "        if (_ran < 0) {\n";
         o += "        if (" + woken + "_coro_sched.resume_deferred()) _s = true;\n";
         o += "        _coro_check_triggers();\n";
         o += "        if (" + woken + "_coro_resume_triggers()) _s = true;\n";
+        if (commits_early()) o += "        }\n";
         if (!sva_tick_.empty()) o += "        if (!_finished) _sva_tick();\n";
-        if (commits_early()) o += "        if (!_finished) {\n          const int _left = eval_p0();\n          if (_left == 1) return;\n"
+        if (commits_early()) o += "        if (!_finished) {\n          const int _left = _ran < 0 ? eval_p0() : std::exchange(_ran, -1);\n          if (_left == 1) return;\n"
                                   "          if (!_left) { if (_s) continue; break; }\n          _settle();\n        }\n";
         else o += "        if (!_finished) { eval_p0(); " + settle_call() + " }\n";
         if (!sva_tick_ev_.empty()) o += "        if (!_finished) _sva_tick_ev();\n";
@@ -32831,8 +32881,17 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 if (still) o += "const bool _moved = pin_changed0();\n      if (_moved) _changed |= " + lit(kInputsMoved) + ";\n      ";
                 else if (skips_settle_) o += "_changed |= " + lit(kTimePassed) + ";\n      if (pin_changed0()) _changed |= " +
                                         lit(kInputsMoved) + ";\n      ";
-                o += std::string("const uint64_t _now = _coro_now();\n      ") + (still ? "if (_moved || !_coro_sched.dyn_trigs.empty()) " : "") + "_coro_check_triggers();\n"
-                     "      if (!_finished) { " + std::string(coro_has_nba_ ? "snap0(); " : "") + "_coro_sched.resume_timed(_now); _coro_settle(); }\n"
+                o += "const uint64_t _now = _coro_now();\n      ";
+                // Most steps only move a clock that no process waits for. They take the same steps as below, without
+                // looking for processes that can't be there.
+                const bool clocks = still && !clock_timers_.empty();
+                if (clocks) o += "if (!_moved && _coro_sched.clock_alone(_now)) {\n        snap0();\n        _coro_sched.run_clock(_now);\n" +
+                                std::string(clocks_store_ || !inertial_.empty() ? "        _coro_check_triggers();\n        if (_coro_sched.busy) _coro_settle();\n" :
+                                            "        if (_coro_nba_pending) _coro_settle(0);\n") + "        else if (!_finished) {\n"
+                                "          const int _left = eval_p0();\n          if (_left != 1 && (_left || _coro_nba_pending || _coro_sched.busy" +
+                                std::string(coro_has_wait_ ? " || !_coro_wait_sched.waiting.empty()" : "") + ")) _coro_settle(_left);\n        }\n      } else {\n      ";
+                o += std::string(still ? "if (_moved || !_coro_sched.dyn_trigs.empty()) " : "") + "_coro_check_triggers();\n"
+                     "      if (!_finished) { " + std::string(coro_has_nba_ ? "snap0(); " : "") + "_coro_sched.resume_timed(_now); _coro_settle(); }\n" + (clocks ? "      }\n" : "")
                      + (commits_early() ? "" : "      if (!_finished) eval_p0();\n") +
                      "      if (!_finished) { for (unsigned _dl = 0; _dl < 1000000u && !_finished; ++_dl) {\n"
                      "        if (" + wake + "_coro_sched.has_timed_at(_now)) { _coro_sched.resume_timed(_now); _coro_settle(); continue; }\n"
