@@ -2041,6 +2041,340 @@ ffff 44 93939999
 993939 5a5a")
       message(FATAL_ERROR "A default value did not reach every element of an array ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "portnumbers")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0 00000000 00000000 00
+'{'h7, 'h8, 'h9, 'ha} '{'{'h7, 'h8}, '{'h9, 'ha}}
+1 10213243 113264a7 56
+'{'he, 'hf, 'h10, 'h11} '{'{'he, 'hf}, '{'h10, 'h11}}
+2 1728394a 184079c3 5f
+'{'h15, 'h16, 'h17, 'h18} '{'{'h15, 'h16}, '{'h17, 'h18}}
+3 1e2f4051 1f4e8edf 44
+'{'h1c, 'h1d, 'h1e, 'h1f} '{'{'h1c, 'h1d}, '{'h1e, 'h1f}}
+4 25364758 265ca3fb 4d
+'{'h23, 'h24, 'h25, 'h26} '{'{'h23, 'h24}, '{'h25, 'h26}}
+5 2c3d4e5f 2d6ab817 4a")
+      message(FATAL_ERROR "An element of an array read through a port was out of date ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "onesigned")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "wires 00ff 01fe 007f 00ffffffff 101
+text 255 4294967295 255 4294967295 2361183241434822606846 252 255
+call 00ff, cast 00ff, signed -1
+arrays -1 -1 1 xy")
+      message(FATAL_ERROR "A concatenation of one signed value was taken as signed ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "doublewidth")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "000000000000000000085a123456789abcdef1
+000000000000000000085a123456789abcdef1
+fffffffffffffffffff85a123456789abcdef1
+85a123456789abcdef185a123456789abcdef1
+0000000000000000000 0000000000000000001
+0000000000000000000 0000000000000000001
+00000000000000000010000000000000000001")
+      message(FATAL_ERROR "A port of twice the width of its value was filled wrongly ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "buspatterns")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "163 163
+163 163 175, ff01
+075 163, 163 163
+163 163, 163 163, 3501
+58d63 00c03, 163 075")
+      message(FATAL_ERROR "A pattern written to an element of an interface lost the type of its items ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "consttypes")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0007fff9 0007fff9 00000033 00000003 fffffffa 003f1299 e0 0e fffffff9
+0007fff9 0007fff9 00000033 00000003 fffffffa 003f1299 e0 0e fffffff9
+fff9 fff9 fff9 fff9 ffff 8
+fff9 fff9 fff9 ffff ffff fff9 00f9 0009")
+      message(FATAL_ERROR "A constant function lost the size or sign of an array of a named type ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "constranges")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "03bbc37d ad234533 fedc56ec 1255a7ab5c 00055bff
+03bbc37d ad234533 fedc56ec 1255a7ab5c 00055bff
+00002233 00002233 00003456 00000034 00002233 00002233 00002233 00002233 00001122 00003344 0000abcd 000000cd 00005678 00000007 0000009a
+2233 2233 3456 2233 2233 2233 1122 3344 abcd 5678
+56 56 5678 5678 6
+36fc11c3 36fc11c3
+22 2 3 9")
+      message(FATAL_ERROR "A constant function used the wrong bits for a range of an outer dimension ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "constpatterns")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "91066a57 9cea33672fe13880 00c8a4 00000576 33073308
+91066a57 9cea33672fe13880 00c8a4 00000576 33073308
+1234 12a3 0534 1634 3434 09ff 2807 8324 00000010 00033422 00000090 00000013
+1234 12a3 0534 1634 3434 09ff 2807 8324 00000010 00033422 00000090 00000013
+010000000e930000004d 01000000004d0000009a 03000000004d000004d0 01000000000dfffffff8
+00000000000000c974 00000000000001404d 00000000000000004d 00000000000000000d 00009a00000000004c
+010000000e930000004d 01000000004d0000009a 03000000004d000004d0 01000000000dfffffff8
+00000000000000c974 00000000000001404d 00000000000000004d 00000000000000000d 00009a00000000004c")
+      message(FATAL_ERROR "A constant function read an assignment pattern wrongly ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "constsizes")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "a1 00000000000040000000000 040000000000
+a2 0000000000000fffffffff2 00fffffffff2
+a3 000000000000000001fff20 0000001fff20
+a4 000000000000000001fff20 00001fff20
+a5 0000000000000003f200000 003f200000
+a6 0000000000000001e400000 001e400000
+a8 000000000000000000fffe4 00000fffe4
+a9 3c000000000000000003ff8 3c000000000000000003ff8
+b1 000000000001efffffffff3 1efffffffff3
+b2 0000000000000fffffffff2 fffffffff2
+b3 000000000000000000ffffe 00000ffffe
+b5 0000000000000ffffffffe4 ffffffffe4
+b6 00000000000000000000009 00000009
+a1 1 1
+a2 3 3
+a3 3 3
+a4 2 2
+a5 2 2
+a9 22 22
+b1 6 6
+d
+1 2 1 2")
+      message(FATAL_ERROR "A constant function gave a value the wrong size before storing or comparing it ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "enumsigns")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "1 ffff
+2 ffff
+3 ffff
+4 ffff
+5 ffff
+6 ffff
+7 ff9c
+8 000c
+9 ffff
+10 ffff
+11 00ff
+12 fffe
+13 ffff
+14 fffe
+15 ffff
+16 ffff
+17 ffff
+18 ffff
+19 ffff
+20 ffff
+21 ffff
+22 fffe
+23 ffff
+24 ffff
+25 ffff
+26 ffff
+27 ffff
+28 00ff
+29 fffe
+30 ffff
+31 ffff
+32 00ff
+33 000f
+34 ffff
+35 fffc
+36 fffc
+37 ffff
+38 ffff
+39 ffff
+40 ffff
+41 ffff
+42 ffff
+43 ffff
+44 ffff
+45 1 1 1 1
+46 -1 -1 -1 -1 -1
+47 ffff
+48 00ff
+49 000f
+50 000f
+51 0001
+1 1 1
+1 1 1
+00 0 0 0")
+      message(FATAL_ERROR "An element or member of a signed named type lost its sign ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "selfsized")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0000000000000000000000007
+000000000000000fffffffffd
+0000000fffffffffffffffffd
+0000000fffffffffffffffffe
+0000000007
+007 007 007 007 03f 000
+3 007 3 007 ab
+'{'h6, 'h4} 007 1
+ok
+7
+0000000000000000000000000ffffffff0000000000000000000000005
+3fffffff0000000000000000000000005 0000000000000000000000005 fffff
+000000040000000000000000000000005
+ffffca 000018 000018 ffff03 000001")
+      message(FATAL_ERROR "An expression in braces took the size of its surroundings or lost a sign ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "laterdefault")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "'{'h0, 'h0, 'h0, 'h0} '{'h0, 'h0, 'h0} '{'h0, 'h0, 'h0, 'h0, 'h0, 'h0, 'h0, 'h0} '{'{'h0, 'h0, 'h0}, '{'h0, 'h0, 'h0}}
+'{'h0, 'h0, 'h0, 'h0} '{'h0, 'h0, 'h0} '{'h0, 'h0, 'h0, 'h0, 'h0, 'h0, 'h0, 'h0} '{'{'h0, 'h0, 'h0}, '{'h0, 'h0, 'h0}}
+'{'h1, 'h1, 'h1, 'h1} '{'h5, 'h5, 'h5} '{'h1, 'h1, 'h1, 'h1, 'h1, 'h1, 'h1, 'h1} '{'{'h1, 'h1, 'h1}, '{'h1, 'h1, 'h1}}
+'{'h2, 'h2, 'h2, 'h2} '{'h55, 'h55, 'h55} '{'h2, 'h2, 'h2, 'h2, 'h2, 'h2, 'h2, 'h2} '{'{'h2, 'h2, 'h2}, '{'h2, 'h2, 'h2}}
+'{'h4, 'h4, 'h4, 'h4} '{'h550, 'h550, 'h550} '{'h4, 'h4, 'h4, 'h4, 'h9, 'h4, 'h4, 'h4} '{'{'h4, 'h4, 'h4}, '{'h4, 'h4, 'h4}}")
+      message(FATAL_ERROR "A nonblocking default pattern was stored at once ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "genvarsigns")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0000 1111 0000 fffffffd ffffffff
+3 -1 1 0000000000000003
+1 0 1 0000000000000001
+-1 0 1 ffffffffffffffff")
+      message(FATAL_ERROR "A genvar was read as unsigned ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "importedtop")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "a 1
+2 5 6 20")
+      message(FATAL_ERROR "An import at the top of a file was not seen ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "arraywaits")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "2 2 2
+3 3 2
+4 4 3
+7654 12
+b2a1")
+      message(FATAL_ERROR "A block missed a change of an array of an interface, or a stream was reordered wrongly ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "calledparts")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0003 11 0 0
+0006 11 0 0
+000d 00 0 0
+001a 11 1 1
+0035 00 3 3
+006b 11 6 6
+00d6 11 d d
+01ac 00 a a
+0358 11 5 5
+06b0 11 b b
+0d60 00 6 6
+1ac1 11 c c
+3583 11 8 8
+6b06 11 0 0
+d60d 11 0 0
+ac1b 11 1 1")
+      message(FATAL_ERROR "A block with a function call missed a change of a variable that it writes itself ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "constupdates")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "a 0000000000000000001a 0000000000000000001a
+b 000000000021ffff00c8 000000000021ffff00c8
+c 00000000000096003200 00000000000096003200
+d 00000000000000552ecd 00000000000000552ecd
+e 00000000000000aafff0 00000000000000aafff0
+1 0 1 1 00000000000000000017 000000000000007f0001 00000000000000000003
+1 0 1 1 00000000000000000017 000000000000007f0001 00000000000000000003")
+      message(FATAL_ERROR "A compound assignment in a constant function used the wrong size or sign ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "instanceslices")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "000a2ef29 926c26326 0ab455eab fc9fc9fc9
+000823aaa 726726326 caa454daa a12a13a13")
+      message(FATAL_ERROR "An expression was divided wrongly between instances ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "busarrays")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "1 2 3 4, 00000 00000, 0000000000000000000000002 0000000000000000000000001, 00f
+9 3 7 a 6 5
+2 3, 00000 00000, 00f 010
+5 6
+1 53 3 4, 00000 35800, 00000001a8000000000000002 0000000000000000000000001, 140
+9 3 7 a 6 5
+53 54, 35800 36800, 140 073
+5 6
+1 53 198 4, c6800 35800, 0000000630000000000000002 0000000000000000000000001, 20c
+9 c 7 9 6 6
+53 54, 35800 36800, 20c 05d
+6 7")
+      message(FATAL_ERROR "A module did not write an array of an interface through its port ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "portpatterns")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "3c008 0180f 00000 00802
+07 08 03
+07 01 09 09
+0701 0109
+ffff 000f 0001
+0000100000000000000000001 0000100000000000000000001
+1.0 1.5 ab x 3 3
+-1 5 -1 5
+3c00f 3c00f
+01 01 07
+01 ffff
+ffff 0001 0000
+0000000000000000000000707 fffffffffffffffffffffffff 0.5 q -1 7 4
+3c009 0181f 00000 01802
+85 86 07
+85 03 1b 1b
+8503 0309
+0002 0002 0003
+0000300000000000000000001 0000300000000000000000001
+3.0 1.5 cd x 3 3
+2 5 2 5
+3c01d 3c01d
+03 03 85
+01 ffff
+0002 0001 0000
+0000000000000000000008585 0000000000000000000000002 0.5 q 2 -123 9")
+      message(FATAL_ERROR "A pattern on an array port lost the type of its elements ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "partpatterns")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0701 0109
+0501 0109
+0701 0109
+0701 0109
+0101 0707
+01c80f 004809
+0107
+1 0007 0007
+2 0102 0102
+3 0707 0101
+4 0707 0003
+5 ff ff
+6 01 01
+7 000801 000801
+8 004809 01c83f
+9 0707
+10 0101
+11 0007 0007 0701 0701
+13 000005 000005
+14 002805
+15 ffff")
+      message(FATAL_ERROR "An item of a pattern lost the width of its part ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "callorder")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "concatenation: 1 2 
+wide concatenation: 1 2 3 
+three wide parts: 1 2 3 
+stream from the right: 1 2 
+stream from the left: 1 2 
+two targets: 1 2 
+packed structure: 1 2 3 
+named fields: 2 3 1 
+operators: 1 2 3 
+array element: 2 1 
+added to an element: 1 2 
+nonblocking: 2 1 
+two indices: 3 1 2 
+bit: 2 1 
+part: 2 1 
+two elements: 3 4 1 2 
+1 2 3
+arguments: 1 2 3 
+1 0000000000000000000000002 3
+wide arguments: 1 2 3 
+element '{'h0, 'h7, 'h0, 'h0, 'h0, 'h0, 'h0, 'h0}
+bit 00000000000000000000000000000010
+part 00000092
+wide part 0000000000000000000000090
+queue '{'h0, 'h7, 'h0, 'h0}
+associative '{'h1:'h7}
+two dimensions '{'{'h0, 'h0, 'h0, 'h0}, '{'h0, 'h7, 'h0, 'h0}, '{'h0, 'h0, 'h0, 'h0}, '{'h0, 'h0, 'h0, 'h0}}
+field 00000700
+real 0.000000 1.500000
+character aQcd
+nonblocking '{'h0, 'h3, 'h0, 'h0, 'h0, 'h0, 'h0, 'h0}
+two targets '{'h0, 'h3, 'h3, 'h0, 'h0, 'h0, 'h0, 'h0} 4
+index first '{'h0, 'h3, 'h3, 'h0, 'h0, 'h6, 'h0, 'h0} 5
+object '{'h0, 'h5, 'h0, 'h0} 1 0
+dynamic array 0 3")
+      message(FATAL_ERROR "Functions ran in another order or a store used an old index ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "partlist")
     if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "all: 0000 1, 03 03 03 02 12, 34 30
 x: 0000 1, 03 03 03 02 12, 34 30
