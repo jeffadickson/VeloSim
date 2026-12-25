@@ -87,6 +87,7 @@ set(registered_probes
   directregs outlinedregs paddedregs viflogic manyregs
   forceskip
   quietclock
+  clocksteps clocknba
   countedloops
   sharedcopies
   foldedwires
