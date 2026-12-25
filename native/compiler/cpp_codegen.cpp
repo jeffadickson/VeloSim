@@ -29312,22 +29312,22 @@ protected:
                (may_wait_ ? "  alignas(32) DirectRegs0 _was0{}, _next0{};\n  bool _held = false;\n" : "");
     }
 
-    // Whether code only computes: no output, time, random numbers, objects or calls that are not known here.
-    // Three clocks and resets or more are kept in the bits of one word, so all edges take two operations.
-    bool packs_edges(size_t k) const {
-        const auto& P = parts_[k];
-        return P.edge_code.size() >= 3 && P.edge_code.size() <= 64 && !has_seq_udp_ && !startup_edges_;
-    }
+    // Three clocks and resets or more are kept in the bits of words, so all edges of a word take two operations.
+    bool packs_edges(size_t k) const { return parts_[k].edge_code.size() >= 3 && !has_seq_udp_ && !startup_edges_; }
+    size_t edge_words(size_t k) const { return (parts_[k].edge_code.size() + 63) / 64; }
+    static std::string edge_word(const std::string& name, size_t word) { return word ? name + "w" + std::to_string(word) : name; }
     std::string last_level(size_t k, size_t i) const {
         const std::string prev = "prev_e" + std::to_string(k);
-        return packs_edges(k) ? "((" + prev + " >> " + std::to_string(i) + ") & 1ULL)" : prev + "_" + std::to_string(i);
+        return packs_edges(k) ? "((" + edge_word(prev, i / 64) + " >> " + std::to_string(i % 64) + ") & 1ULL)" : prev + "_" + std::to_string(i);
     }
     std::string set_last_level(size_t k, size_t i, const std::string& value) const {
-        const std::string prev = "prev_e" + std::to_string(k);
+        std::string prev = "prev_e" + std::to_string(k);
         if (!packs_edges(k)) return prev + "_" + std::to_string(i) + " = " + value + ";";
-        return prev + " = (" + prev + " & ~" + lit(uint64_t{1} << i) + ") | ((static_cast<uint64_t>(" + value + ") & 1ULL) << " + std::to_string(i) + ");";
+        prev = edge_word(prev, i / 64);
+        return prev + " = (" + prev + " & ~" + lit(uint64_t{1} << (i % 64)) + ") | ((static_cast<uint64_t>(" + value + ") & 1ULL) << " + std::to_string(i % 64) + ");";
     }
 
+    // Whether code only computes: no output, time, random numbers, objects or calls that are not known here.
     bool only_computes(const std::string& code) const {
         static const std::unordered_set<std::string_view> known{
             "if", "for", "while", "switch", "return", "static_cast", "push_back", "set_wide", "set_u64", "from_sext", "from_u64", "extract", "extract_u64",
@@ -31921,7 +31921,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             for (Sig* s : part.nba_sigs)
                 if (s->mixed) o += "  " + (s->vkind == 0 && s->w > 64 ? stype(s->w) : std::string("uint64_t")) + " _pending" + std::to_string(s->id) + "{};\n";
         for (size_t k = 0; k < parts_.size(); ++k) {
-            if (packs_edges(k)) o += "  uint64_t prev_e" + std::to_string(k) + " = 0;\n";
+            for (size_t w = 0; packs_edges(k) && w < edge_words(k); ++w) o += "  uint64_t " + edge_word("prev_e" + std::to_string(k), w) + " = 0;\n";
             for (size_t i = 0; i < parts_[k].edge_code.size() && !packs_edges(k); ++i) {
                 o += "  uint8_t prev_e" + std::to_string(k) + "_" + std::to_string(i) + " = 0;\n";
                 if (has_seq_udp_) o += "  uint8_t old_e" + std::to_string(k) + "_" + std::to_string(i) + " = 0;\n";
@@ -32459,12 +32459,20 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                         return it.wait_process < 0 && it.delayed_edge < 0 && !it.edge_use.empty();
                     });
                 if (packed) {
-                    std::string now;
-                    for (size_t i = 0; i < P.edge_code.size(); ++i)
-                        now += (i ? " | " : "") + std::string("static_cast<uint64_t>(c") + std::to_string(i) + ")" + (i ? " << " + std::to_string(i) : "");
-                    o += "        const uint64_t _levels = " + now + ";\n";
-                    if (edges_only) o += "        if (_levels == prev_e" + K + ") break;\n";
-                    o += "        const uint64_t _rose = _levels & ~prev_e" + K + ", _fell = prev_e" + K + " & ~_levels;\n";
+                    std::string same;
+                    for (size_t w = 0; w < edge_words(k); ++w) {
+                        std::string now;
+                        for (size_t i = w * 64; i < std::min(P.edge_code.size(), w * 64 + 64); ++i)
+                            now += (i % 64 ? " | " : "") + std::string("static_cast<uint64_t>(c") + std::to_string(i) + ")" + (i % 64 ? " << " + std::to_string(i % 64) : "");
+                        o += "        const uint64_t " + edge_word("_levels", w) + " = " + now + ";\n";
+                        same += (w ? " && " : "") + edge_word("_levels", w) + " == " + edge_word("prev_e" + K, w);
+                    }
+                    if (edges_only) o += "        if (" + same + ") break;\n";
+                    for (size_t w = 0; w < edge_words(k); ++w) {
+                        const std::string levels = edge_word("_levels", w), prev = edge_word("prev_e" + K, w);
+                        o += "        const uint64_t " + edge_word("_rose", w) + " = " + levels + " & ~" + prev + ", " +
+                             edge_word("_fell", w) + " = " + prev + " & ~" + levels + ";\n";
+                    }
                 }
                 for (size_t i = 0; i < P.chg_code.size(); ++i) o += "        const " + P.chg_types[i] + " cc" + std::to_string(i) + " = " + P.chg_code[i] + ";\n";
                 int j = 0;
@@ -32477,10 +32485,11 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     const Item& it = *items_[static_cast<size_t>(ii)];
                     std::string t;
                     if (packed && it.wait_process < 0 && !it.edge_use.empty()) {
-                        std::array<uint64_t, 2> edges{};
-                        for (auto& [id, pos] : it.edge_use) edges[pos ? 0 : 1] |= uint64_t{1} << id;
-                        t = "((" + (edges[0] ? "(_rose & " + lit(edges[0]) + ")" : "") + (edges[0] && edges[1] ? " | " : "") +
-                            (edges[1] ? "(_fell & " + lit(edges[1]) + ")" : "") + ") != 0)";
+                        std::map<std::pair<size_t, bool>, uint64_t> edges; // By word, rising ones first
+                        for (auto& [id, pos] : it.edge_use) edges[{static_cast<size_t>(id) / 64, !pos}] |= uint64_t{1} << (id % 64);
+                        for (const auto& [at, mask] : edges)
+                            t += (t.empty() ? "((" : " | ") + std::string("(") + edge_word(at.second ? "_fell" : "_rose", at.first) + " & " + lit(mask) + ")";
+                        t += ") != 0)";
                     } else for (auto& [id, pos] : it.edge_use) {
                         if (!t.empty()) t += " || ";
                         const auto prev = it.wait_process >= 0 ? "_wait_last" + std::to_string(it.wait_process)
@@ -32526,7 +32535,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     run.push_back({j, seq_id[ii], ii});
                     ++j;
                 }
-                if (packed) o += "        prev_e" + K + " = _levels;\n";
+                for (size_t w = 0; packed && w < edge_words(k); ++w) o += "        " + edge_word("prev_e" + K, w) + " = " + edge_word("_levels", w) + ";\n";
                 for (size_t i = 0; i < P.edge_code.size() && !packed; ++i) {
                     if (has_seq_udp_)
                         o += "        old_e" + K + "_" + std::to_string(i) + " = prev_e" + K + "_" + std::to_string(i) + ";\n";
