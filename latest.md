@@ -5,7 +5,8 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 
 | Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Unchanged logic | Waveforms |
 |---|---|---|---|---|---|---|---|
-| NoC-8x8 | random flits through 64 routers | 50.2K | 52.7K | 1.05x faster (uncertain) | first time | skipped | not compared |
+| AXI-Crossbar | random bursts, 8 masters, 8 memories | 298.0K | 62.1K | 4.8x slower (uncertain) | first time | skipped | not compared |
+| NoC-8x8 | random flits through 64 routers | 50.2K | 52.7K | 1.05x faster (uncertain) | first time | skipped | same |
 | CVFPU | random double and single precision operations | 868.9K | 939.0K | 1.08x faster (uncertain) | first time | skipped | same |
 | VeeR-EH1 | cmark | 191.3K | 219.9K | 1.15x faster (uncertain) | first time | skipped | same |
 | Servant | cmark | 2.84M | 3.30M | 1.16x faster (uncertain) | first time | skipped | same |
@@ -23,6 +24,16 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | SHA256 | hashes blocks | 4.93M | 13.10M | 2.66x faster (uncertain) | first time | skipped | same |
 | ModExp | 1,024-bit exponentiations | 3.02M | 11.38M | 3.76x faster (uncertain) | first time | skipped | same |
 | FIR-direct | 64 taps, 1 channel | 3.90M | 16.67M | 4.27x faster (uncertain) | +578% | skipped | same |
+
+## Where VeloSim is behind, worst first
+
+- **AXI-Crossbar**, 0.21 of Verilator's speed. Functions: `vsim_rt::Wide<96u> vsim_rt::Wide<768u>::extract<96u>` 5%, `eval_p0` 4%, `void vsim_rt::Wide<1953u>::set_wide<74u>` 4%
+  - 1.3%, line `336: uint64_t rest = to[0] & below(off);`
+  - 0.4%, line `339: if (off + tail <= 64) to[n - 1] = (to[n - 1] & ~below(off + tail)) | rest;`
+  - 0.4%, line `304: template <unsigned OB> Wide<OB> extract(int64_t lo) const { Wide<OB> r;`
+  - 0.3%, line `39509: s64_mst_ports_req_o.set_wide(_t34077, s6837_slv_req_i);`
+  - 0.3%, line `39475: if (!(_was2065 == s1972_mst_reqs_o)) { _run[13] |= 0x80ULL; _run[16] |= 0x4000ULL; _run[20] |= 0x80ULL; _run[23] |= 0x4000ULL; _run[27] |= 0x80ULL; _run[30] |= 0x4000ULL; }`
+  - 0.3%, line `66274: { const uint64_t _new = -static_cast<uint64_t>((!(_was8786 == s8693_mst_req_o)) != 0); _run[42] |= _new & 0x200ULL; }`
 
 ## Waveform tools
 
@@ -43,6 +54,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - SDRAM (0.2 MB): wavetools same in 0.08 s, WaveForge same in 0.01 s. Values written twice at one time: VeloSim 0, Verilator 0
 - Ethernet10G (12.9 MB): wavetools same in 0.21 s, WaveForge same in 0.05 s. Values written twice at one time: VeloSim 0, Verilator 0
 - ModExp (20.7 MB): wavetools same in 0.15 s, WaveForge same in 0.02 s. Values written twice at one time: VeloSim 0, Verilator 0
+- NoC-8x8 (170.2 MB): wavetools same in 1.68 s, WaveForge same in 0.73 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -118,6 +130,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 2.0%, line `40: [[gnu::always_inline]] void push_back(T&& w) { word_ |= bit_; std::vector<T>::push_back(std::move(w)); }`
   - 0.3%, line `91989: if ((static_cast<uint64_t>((static_cast<uint64_t>(s4433_get) != 0) && (static_cast<uint64_t>(!(static_c`
   - 0.2%, line `91165: if ((static_cast<uint64_t>((static_cast<uint64_t>(s3914_put) != 0) && (static_cast<uint64_t>(!(static_c`
+- **AXI-Crossbar**: `vsim_rt::Wide<96u> vsim_rt::Wide<768u>::extract<96u>` 5%, `eval_p0` 4%, `void vsim_rt::Wide<1953u>::set_wide<74u>` 4%, `_settle_part30` 3%, `_settle_part23` 3%
+  - 1.3%, line `336: uint64_t rest = to[0] & below(off);`
+  - 0.4%, line `339: if (off + tail <= 64) to[n - 1] = (to[n - 1] & ~below(off + tail)) | rest;`
+  - 0.4%, line `304: template <unsigned OB> Wide<OB> extract(int64_t lo) const { Wide<OB> r;`
 
 ## Uncertain timings
 
@@ -139,5 +155,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - Ethernet10G: Windows was 22% busy before the runs, Windows was 22% busy after the runs, Windows was up to 33% busy between the runs
 - ModExp: Windows was 17% busy before the runs, Windows was 19% busy after the runs, Windows was up to 30% busy between the runs
 - NoC-8x8: Windows was 20% busy before the runs, Windows was 18% busy after the runs, Windows was up to 30% busy between the runs
+- AXI-Crossbar: Windows was 30% busy after the runs, Windows was up to 25% busy between the runs
 
 The run was still going when this was written.

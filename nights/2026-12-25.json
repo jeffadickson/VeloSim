@@ -2018,6 +2018,120 @@
      "71300: s2927_in = static_cast<uint64_t>((s2862_in).extract_u64(176, 44));": 0.2,
      "96518: N0.s4920_count = static_cast<uint32_t>(((static_cast<uint64_t>(R0.s4920_count) + 0x1ULL) & 0xffffffffULL));": 0.2
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 1.68,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.73,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 6469,
+    "only_velosim": 651,
+    "only_verilator": 0,
+    "bytes": 170242517
+   }
+  },
+  "AXI-Crossbar": {
+   "program": "random bursts, 8 masters, 8 memories",
+   "started": "00:38",
+   "build": {
+    "velosim": {
+     "elaborate": 3.1,
+     "generate": 2.8,
+     "compile": 11.9
+    },
+    "verilator": {
+     "verilate": 2.1,
+     "compile": 14.3
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    2776
+   ],
+   "check": {
+    "cycles": 7428
+   },
+   "speed": {
+    "velosim": {
+     "rate": 62126.2024672315,
+     "slowest": 60173.17961652747,
+     "fastest": 63115.78492183609,
+     "cycles": 254550,
+     "seconds": 4.097,
+     "start": 0.002,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 298040.0788882674,
+     "slowest": 297183.2538110932,
+     "fastest": 298839.9338251574,
+     "cycles": 1280894,
+     "seconds": 4.298,
+     "start": 0.002,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.7,
+    "windows_before": 14.0,
+    "windows_between": [
+     23.0,
+     15.0,
+     17.0,
+     25.0
+    ],
+    "others": 0.03,
+    "windows_after": 30.0
+   },
+   "hot": {
+    "samples": 1038,
+    "functions": {
+     "vsim_rt::Wide<96u> vsim_rt::Wide<768u>::extract<96u>": 5.2,
+     "eval_p0": 3.6,
+     "void vsim_rt::Wide<1953u>::set_wide<74u>": 3.6,
+     "_settle_part30": 3.4,
+     "_settle_part23": 3.4,
+     "_settle_part9": 3.4,
+     "void vsim_rt::Wide<1953u>::set_wide<66u>": 3.4,
+     "_settle_part7": 3.4,
+     "_settle_part27": 2.7,
+     "_settle_part5": 2.4
+    },
+    "lines": {
+     "336: uint64_t rest = to[0] & below(off);": 1.3,
+     "339: if (off + tail <= 64) to[n - 1] = (to[n - 1] & ~below(off + tail)) | rest;": 0.4,
+     "304: template <unsigned OB> Wide<OB> extract(int64_t lo) const { Wide<OB> r;": 0.4,
+     "39509: s64_mst_ports_req_o.set_wide(_t34077, s6837_slv_req_i);": 0.3,
+     "39475: if (!(_was2065 == s1972_mst_reqs_o)) { _run[13] |= 0x80ULL; _run[16] |= 0x4000ULL; _run[20] |= 0x80ULL; _run[23] |= 0x4000ULL; _run[27] |= 0x80ULL; _run[30] |= 0x4000ULL; }": 0.3,
+     "66274: { const uint64_t _new = -static_cast<uint64_t>((!(_was8786 == s8693_mst_req_o)) != 0); _run[42] |= _new & 0x200ULL; }": 0.3,
+     "80501: _settle();": 0.3,
+     "29867: { const uint64_t _new = -static_cast<uint64_t>((!(_was11513 == s11414_req)) != 0); _run[3] |= _new & 0x200ULL; }": 0.3,
+     "69659: s9745_mst_req_o.set_wide(_t37324, s9991_data_o);": 0.2,
+     "34438: if (!(_was1049 == s956_mst_resps_i)) { _run[7] |= 0x100ULL; _run[8] |= 0x44ULL; _run[9] |= 0x3003ULL; }": 0.2
+    }
    }
   }
  },
