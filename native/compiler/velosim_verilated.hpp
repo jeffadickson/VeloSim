@@ -3489,35 +3489,39 @@ template<size_t Bytes, size_t Count> constexpr std::array<RegisterBlocks, (Bytes
     return runs;
 }
 
-// One bit for each of up to 64 bytes that differ.
-inline uint64_t differing_bytes(const unsigned char* a, const unsigned char* b, size_t count) {
-    uint64_t bits = 0;
+// One bit for each of 64 bytes that differ.
+inline uint64_t differing_bytes(const unsigned char* a, const unsigned char* b) {
 #if defined(__AVX2__)
-    if (count >= 64) {
-        const auto half = [&](size_t at) {
-            const __m256i x = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + at)), y = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b + at));
-            return static_cast<uint64_t>(static_cast<uint32_t>(~_mm256_movemask_epi8(_mm256_cmpeq_epi8(x, y))));
-        };
-        return half(0) | half(32) << 32;
-    }
+    const auto half = [&](size_t at) {
+        const __m256i x = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + at)), y = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b + at));
+        return static_cast<uint64_t>(static_cast<uint32_t>(~_mm256_movemask_epi8(_mm256_cmpeq_epi8(x, y))));
+    };
+    return half(0) | half(32) << 32;
 #elif defined(__SSE2__) || defined(_M_X64)
-    if (count >= 64) {
-        const auto quarter = [&](size_t at) {
-            const __m128i x = _mm_loadu_si128(reinterpret_cast<const __m128i*>(a + at)), y = _mm_loadu_si128(reinterpret_cast<const __m128i*>(b + at));
-            return static_cast<uint64_t>(~_mm_movemask_epi8(_mm_cmpeq_epi8(x, y)) & 0xffff);
-        };
-        return quarter(0) | quarter(16) << 16 | quarter(32) << 32 | quarter(48) << 48;
-    }
-#endif
-    for (size_t at = 0; at < count; at += 8) {
-        uint64_t x = 0, y = 0;
-        const size_t size = std::min<size_t>(8, count - at);
-        std::memcpy(&x, a + at, size);
-        std::memcpy(&y, b + at, size);
+    const auto quarter = [&](size_t at) {
+        const __m128i x = _mm_loadu_si128(reinterpret_cast<const __m128i*>(a + at)), y = _mm_loadu_si128(reinterpret_cast<const __m128i*>(b + at));
+        return static_cast<uint64_t>(_mm_movemask_epi8(_mm_cmpeq_epi8(x, y)));
+    };
+    return ~(quarter(0) | quarter(16) << 16 | quarter(32) << 32 | quarter(48) << 48);
+#else
+    uint64_t bits = 0;
+    for (size_t at = 0; at < 64; at += 8) {
+        uint64_t x, y;
+        std::memcpy(&x, a + at, 8);
+        std::memcpy(&y, b + at, 8);
         if (x == y) continue;
-        for (size_t i = 0; i < size; ++i) bits |= static_cast<uint64_t>(a[at + i] != b[at + i]) << (at + i);
+        for (size_t i = 0; i < 8; ++i) bits |= static_cast<uint64_t>(a[at + i] != b[at + i]) << (at + i);
     }
     return bits;
+#endif
+}
+
+// The same for the end of a struct. Apart, because a compiler keeps less in registers around the loop over all blocks with it.
+[[gnu::noinline]] inline uint64_t differing_last_bytes(const unsigned char* a, const unsigned char* b, size_t count) {
+    unsigned char x[64]{}, y[64]{};
+    std::memcpy(x, a, count);
+    std::memcpy(y, b, count);
+    return differing_bytes(x, y);
 }
 
 // Bytes of a block that belong to registers, the last byte of each owner's share, and all before it in that share.
@@ -3577,7 +3581,7 @@ inline void mark_changed(const Regs& old_values, const Regs& new_values, uint64_
         for (size_t block = runs[n].from; block < runs[n].to; ++block) {
             const size_t at = block * 64;
             const auto [used, last, before] = blocks[block];
-            const uint64_t bytes = differing_bytes(a + at, b + at, std::min<size_t>(64, sizeof(Regs) - at)) & used;
+            const uint64_t bytes = (block < sizeof(Regs) / 64 ? differing_bytes(a + at, b + at) : differing_last_bytes(a + at, b + at, sizeof(Regs) - at)) & used;
             // Adding ones before the last byte of a register carries into it if any of them differs.
             changed[count] = {(((bytes & ~last) + before) | bytes) & last, at};
             count += changed[count].bits != 0;
