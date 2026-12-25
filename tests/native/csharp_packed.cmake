@@ -2311,6 +2311,44 @@ ffff 0001 0000
 15 ffff")
       message(FATAL_ERROR "An item of a pattern lost the width of its part ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "callorder")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "concatenation: 1 2 
+wide concatenation: 1 2 3 
+three wide parts: 1 2 3 
+stream from the right: 1 2 
+stream from the left: 1 2 
+two targets: 1 2 
+packed structure: 1 2 3 
+named fields: 2 3 1 
+operators: 1 2 3 
+array element: 2 1 
+added to an element: 1 2 
+nonblocking: 2 1 
+two indices: 3 1 2 
+bit: 2 1 
+part: 2 1 
+two elements: 3 4 1 2 
+1 2 3
+arguments: 1 2 3 
+1 0000000000000000000000002 3
+wide arguments: 1 2 3 
+element '{'h0, 'h7, 'h0, 'h0, 'h0, 'h0, 'h0, 'h0}
+bit 00000000000000000000000000000010
+part 00000092
+wide part 0000000000000000000000090
+queue '{'h0, 'h7, 'h0, 'h0}
+associative '{'h1:'h7}
+two dimensions '{'{'h0, 'h0, 'h0, 'h0}, '{'h0, 'h7, 'h0, 'h0}, '{'h0, 'h0, 'h0, 'h0}, '{'h0, 'h0, 'h0, 'h0}}
+field 00000700
+real 0.000000 1.500000
+character aQcd
+nonblocking '{'h0, 'h3, 'h0, 'h0, 'h0, 'h0, 'h0, 'h0}
+two targets '{'h0, 'h3, 'h3, 'h0, 'h0, 'h0, 'h0, 'h0} 4
+index first '{'h0, 'h3, 'h3, 'h0, 'h0, 'h6, 'h0, 'h0} 5
+object '{'h0, 'h5, 'h0, 'h0} 1 0
+dynamic array 0 3")
+      message(FATAL_ERROR "Functions ran in another order or a store used an old index ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "partlist")
     if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "all: 0000 1, 03 03 03 02 12, 34 30
 x: 0000 1, 03 03 03 02 12, 34 30
