@@ -11601,6 +11601,8 @@ protected:
 #include "cpp_codegen_late.inc"
 #include "cpp_codegen_share.inc"
 #include "cpp_codegen_watch.inc"
+#include "cpp_codegen_clocked.inc"
+#include "cpp_codegen_sink.inc"
 #include "cpp_codegen_constant.inc"
 #include "cpp_codegen_edges.inc"
 
@@ -30909,6 +30911,7 @@ protected:
         };
         for (int i : parts_[0].seq) list_all(*items_[static_cast<size_t>(i)], reached_code(items_[static_cast<size_t>(i)]->code));
         for (const auto& [it, text] : coro_launch_items_) list_all(*it, reached_code(text));
+        sink_into_clocked();
         std::set<int> used, made;
         for (int i : parts_[0].comb) {
             const Item& it = *items_[static_cast<size_t>(i)];
@@ -30970,6 +30973,19 @@ protected:
                 if (it->code.find("_inertial") != std::string::npos)
                     for (int w : it->rw.writes) causes[w] |= kClocksMoved;
         auto direct_causes = causes; // Without what waits for a commit
+        const std::set<int> settled_use = used;
+        std::set<int> unseen; // What only clocked processes read and a clock generator writes
+        if (may_skip_clocked()) {
+            for (int i : parts_[0].seq)
+                for (int r : items_[static_cast<size_t>(i)]->rw.reads) used.insert(r);
+            for (const auto& osc : oscillators_)
+                for (int w : osc.item->rw.writes)
+                    if (!settled_use.count(w)) unseen.insert(w);
+        }
+        const std::set<int> clocked_use = used;
+        if (may_skip_clocked()) // A process has to run after an initial block that stores to its registers
+            for (int i : parts_[0].seq)
+                for (int w : items_[static_cast<size_t>(i)]->rw.writes) used.insert(w);
         process_causes_ = kProcessRan;
         for (const auto& [it, text] : coro_launch_items_) {
             const std::string code = reached_code(text);
@@ -30994,7 +31010,7 @@ protected:
         for (int w : late_writes_) causes[w] |= kProcessRan;
         skips_settle_ = true;
         open_loops();
-        group_clocks(used);
+        group_clocks(clocked_use);
         std::set<int> timed;
         for (const auto& [i, cause] : item_causes_)
             if (cause) timed.insert(i);
@@ -31018,6 +31034,21 @@ protected:
         scheduled_by_.clear();
         for (int i : parts_[0].comb)
             for (int r : items_[static_cast<size_t>(i)]->rw.reads) readers_[r].insert(cell_of_.at(i));
+        stored_at_once_.clear();
+        for (int i : parts_[0].seq) {
+            const Item& it = *items_[static_cast<size_t>(i)];
+            for (int w : it.rw.writes) {
+                const auto s = sigs.find(w);
+                const auto a = arrs.find(w);
+                if (s != sigs.end() ? !schedules(it, *s->second)
+                                    : a == arrs.end() || !a->second->nba || stores_array(it.code, a->second->cpp)) stored_at_once_.insert(w);
+            }
+        }
+        plan_clocked_cells(sigs, arrs, unseen);
+        proof_sigs_ = sigs;
+        for (const auto& [i, cell] : clocked_cell_)
+            for (int r : clocked_reads(*items_[static_cast<size_t>(i)], sigs))
+                if (!stored_at_once_.count(r)) readers_[r].insert(cell);
         for (size_t n = 0; n < watches_.size(); ++n)
             for (int r : watches_[n].reads) readers_[r].insert(static_cast<int>(cells_.size() + n));
         for (size_t n = 0; n < edge_reads_.size(); ++n)
@@ -31029,6 +31060,7 @@ protected:
             for (uint64_t bit : {kInputsMoved, kClocksMoved, kProcessRan})
                 if (cause & bit) wake(bit, id);
         for (int i : timed) woken_[kTimePassed].insert(cell_of_.at(i));
+        for (int cell : preset_cells_) woken_[kProcessRan].insert(cell);
         if (any_force_)
             for (int id : forced_storage()) wake(kForced, id);
         for (int i : holding) woken_[kForced].insert(cell_of_.at(i));
@@ -31045,16 +31077,6 @@ protected:
         for (int i : parts_[0].seq)
             if (!seq_causes_.count(i))
                 for (int w : items_[static_cast<size_t>(i)]->rw.writes) scheduled_by_[w] = ~uint64_t{0};
-        stored_at_once_.clear();
-        for (int i : parts_[0].seq) {
-            const Item& it = *items_[static_cast<size_t>(i)];
-            for (int w : it.rw.writes) {
-                const auto s = sigs.find(w);
-                const auto a = arrs.find(w);
-                if (s != sigs.end() ? !schedules(it, *s->second)
-                                    : a == arrs.end() || !a->second->nba || stores_array(it.code, a->second->cpp)) stored_at_once_.insert(w);
-            }
-        }
         std::map<int, std::set<int>> moved; // What each process changes before a commit
         for (int i : parts_[0].seq) {
             if (quiet_seqs_.count(i)) continue;
@@ -31069,6 +31091,7 @@ protected:
             }
         }
         plan_direct_registers(moved, sigs);
+        plan_group_commits();
     }
 
     static constexpr size_t kCompareInBlocks = 256; // Registers from which on a commit compares them in blocks
@@ -31108,7 +31131,7 @@ protected:
             for (int r : items_[static_cast<size_t>(i)]->rw.reads) users[r].insert(i);
         for (int i : P.seq) {
             const Item& it = *items_[static_cast<size_t>(i)];
-            if (it.wait_process >= 0 || !quiet_seqs_.count(i) || reached_code(it.code) != it.code || !only_computes(it.code) || names(it.code, "return")) continue;
+            if (clocked_cell_.count(i) || it.wait_process >= 0 || !quiet_seqs_.count(i) || reached_code(it.code) != it.code || !only_computes(it.code) || names(it.code, "return")) continue;
             if (std::any_of(it.rw.writes.begin(), it.rw.writes.end(), [&](int w) { return writers[w] != 1; })) continue;
             std::vector<int> found;
             for (int w : it.rw.writes) {
@@ -31185,6 +31208,8 @@ protected:
             return r == readers_.end() ? none : r->second;
         };
         std::stable_sort(sigs.begin(), sigs.end(), [&](const Sig* a, const Sig* b) {
+            const int m = clocked_owner(a->id), n = clocked_owner(b->id);
+            if (m != n) return m < n;
             const uint64_t x = scheduled_by(a->id), y = scheduled_by(b->id);
             if (x != y) return x < y;
             const auto &p = readers(a), &q = readers(b);
@@ -31193,7 +31218,7 @@ protected:
         // Turning every second group around puts registers of like sizes side by side, with less padding.
         bool turn = false;
         for (auto from = sigs.begin(); from != sigs.end(); turn = !turn) {
-            const auto to = std::find_if(from, sigs.end(), [&](const Sig* s) { return scheduled_by(s->id) != scheduled_by((*from)->id) || readers(s) != readers(*from); });
+            const auto to = std::find_if(from, sigs.end(), [&](const Sig* s) { return clocked_owner(s->id) != clocked_owner((*from)->id) || scheduled_by(s->id) != scheduled_by((*from)->id) || readers(s) != readers(*from); });
             if (turn) std::reverse(from, to);
             from = to;
         }
@@ -31201,6 +31226,7 @@ protected:
     std::string register_storage(size_t k) const {
         const std::string K = std::to_string(k);
         std::string shadowed, direct;
+        bool grouped = false;
         std::vector<const Sig*> sorted(parts_[k].nba_sigs.begin(), parts_[k].nba_sigs.end());
         if (skips_settle_) sort_registers(sorted);
         for (const Sig* s : sorted) {
@@ -31211,14 +31237,18 @@ protected:
             else if (s->vkind == 5) o += "    vsim_rt::VEvent " + base + ";\n";
             else if (s->vkind == 2) o += "    std::string " + base + ";\n";
             else if (s->vkind == 7) o += "    void* " + base + " = nullptr;\n";
-            else o += "    " + stype(s->w) + " " + base + (s->w > 64 ? "{};\n" : " = 0;\n");
+            else {
+                // A commit goes through the groups by blocks of 64 bytes, and copies what comes before them at once.
+                if (&o == &shadowed && commits_groups() && clocked_owner(s->id) >= 0 && !std::exchange(grouped, true)) o += "    alignas(64)\n";
+                o += "    " + stype(s->w) + " " + base + (s->w > 64 ? "{};\n" : " = 0;\n");
+            }
         }
         if (shadowed.empty() && direct.empty()) return {};
         if (direct.empty()) return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  alignas(64) NbaRegs" + K + " R" + K + "{}, N" + K + "{};\n";
-        return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  // Aligned so that none lies in the padding after the others, which a commit copies too. No member needs more than 32.\n  struct alignas(32) DirectRegs" + K + " {\n" + direct +
+        return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  // Aligned so that none lies in the padding after the others, which a commit copies too. No member needs more than 32.\n  struct alignas(" + (grouped ? "64" : "32") + ") DirectRegs" + K + " {\n" + direct +
                "  };\n  struct AllRegs" + K + " : NbaRegs" + K + ", DirectRegs" + K + " {};\n  alignas(64) AllRegs" + K + " R" + K +
                "{};\n  alignas(64) NbaRegs" + K + " N" + K + "{};\n" +
-               (may_wait_ ? "  alignas(32) DirectRegs0 _was0{}, _next0{};\n  bool _held = false;\n" : "");
+               (may_wait_ ? "  DirectRegs0 _was0{}, _next0{};\n  bool _held = false;\n" : "");
     }
 
     // With this many, the test of the clocks is divided into functions.
@@ -31777,13 +31807,13 @@ protected:
         return by == scheduled_by_.end() ? ~uint64_t{0} : by->second;
     }
 
-    // Registers that are compared in blocks before a commit.
+    // Few registers change at a time. Many of them are compared in blocks, and only those that differ are looked up.
     std::vector<const Sig*> block_registers(const PartInfo& P) const {
         std::vector<const Sig*> tested;
         const bool plain = std::all_of(P.nba_sigs.begin(), P.nba_sigs.end(), [](const Sig* s) { return s->top_port || s->vkind == 0; });
         for (const Sig* s : P.nba_sigs)
             if (plain && readers_.count(s->id) && !direct_regs_.count(s->id) && !s->top_port && !s->mixed && !timed_masks_ && !s->shadow.empty()) tested.push_back(s);
-        if (tested.size() < kCompareInBlocks) tested.clear();
+        if (tested.size() < (opts_.skip_clocked_from ? kCompareInBlocks : 1)) tested.clear();
         return tested;
     }
 
@@ -31801,7 +31831,6 @@ protected:
     std::string wake_registers(const PartInfo& P) const {
         std::map<uint64_t, std::map<std::set<int>, std::string>> compares; // By cause, then by readers
         std::map<uint64_t, std::set<int>> always;
-        // Few registers change at a time. Many of them are compared in blocks, and only those that differ are looked up.
         std::vector<const Sig*> tested = block_registers(P);
         const std::unordered_set<const Sig*> blocks(tested.begin(), tested.end());
         for (const Sig* s : P.nba_sigs) {
@@ -31829,7 +31858,7 @@ protected:
                 last = &cells;
                 if (!shares) first = count;
                 const std::string base = "NbaRegs0::" + s->cpp.substr(s->cpp.find('.') + 1);
-                list += "      {offsetof(NbaRegs0, " + base.substr(10) + "), sizeof(" + base + "), " + std::to_string(first) + ", " + lit(scheduled_by(s->id)) + "},\n";
+                list += "      {offsetof(NbaRegs0, " + base.substr(10) + "), sizeof(" + base + "), " + std::to_string(first) + ", " + lit(clocked_owner_.count(s->id) ? 0 : scheduled_by(s->id)) + "},\n"; // The groups are not part of mark_changed()
                 if (shares) continue;
                 std::map<int, uint64_t> words;
                 for (int c : cells) words[cell_bit_[static_cast<size_t>(c)].first] |= uint64_t{1} << cell_bit_[static_cast<size_t>(c)].second;
@@ -31843,7 +31872,7 @@ protected:
             const bool copies = copies_blocks(P);
             if (copies)
                 for (const Sig* s : P.nba_sigs)
-                    if (!s->top_port && !direct_regs_.count(s->id) && !blocks.count(s)) {
+                    if (!s->top_port && !direct_regs_.count(s->id) && !blocks.count(s) && clocked_owner(s->id) < 0) {
                         const std::string base = "NbaRegs0::" + s->cpp.substr(s->cpp.find('.') + 1);
                         others += "      {offsetof(NbaRegs0, " + base.substr(10) + "), sizeof(" + base + "), 0, " + lit(scheduled_by(s->id)) + "},\n";
                     }
@@ -31856,6 +31885,7 @@ protected:
                  "    static " + when + " auto _bytes = vsim_rt::register_bytes(_owner);\n"
                  "    static " + when + " auto _firsts = vsim_rt::first_marks(_regs, _marks);\n"
                  "    vsim_rt::mark_changed" + (copies ? "<true>" : "") + "(static_cast<NbaRegs0&>(R0), N0, _fired, _causes, _owner, _bytes, _firsts, _marks, _run.data());\n";
+            if (commits_groups()) o += commit_clocked(copies);
         }
         for (const auto& [cause, cells] : always) o += wake_cells(cells, "    ", cause == ~uint64_t{0} ? "" : "_fired & " + lit(cause));
         for (const auto& [cause, list] : compares) {
@@ -31896,6 +31926,15 @@ protected:
             cell_bit_.emplace_back(static_cast<int>(used.size()) - 1, bit);
             used.back() |= uint64_t{1} << bit;
         }
+        const size_t settled_words = used.size();
+        watch_word_ = used.size();
+        for (size_t n = 0; n < watches_.size(); ++n) cell_bit_.emplace_back(static_cast<int>(watch_word_ + n / 64), static_cast<int>(n % 64));
+        for (size_t n = 0; n < edge_reads_.size(); ++n) cell_bit_.emplace_back(static_cast<int>(edge_run_word(n / 64)), static_cast<int>(n % 64));
+        used.resize(used.size() + watch_words() + edge_run_words());
+        for (int c = 0; c < clocked_cells_; ++c) {
+            if (c % 64 == 0) used.push_back(0);
+            cell_bit_.emplace_back(static_cast<int>(used.size()) - 1, c % 64);
+        }
         // The words of each opened loop. Its functions repeat together.
         std::map<int, std::pair<int, int>> spans;
         std::vector<bool> loops(code.size(), false);
@@ -31906,16 +31945,13 @@ protected:
                     span->second.second = std::max(span->second.second, cell_bit_[c].first);
                     loops[c] = true;
                 }
-        std::vector<int> repeats(used.size(), -1); // The last word to repeat with each word
+        std::vector<int> repeats(settled_words, -1); // The last word to repeat with each word
         for (const auto& [g, span] : spans) {
             int first = span.first, last = span.second;
             for (int n = first; n <= last; ++n) last = std::max(last, repeats[static_cast<size_t>(n)]);
             while (first > 0 && repeats[static_cast<size_t>(first) - 1] >= first) --first;
             for (int n = first; n <= last; ++n) repeats[static_cast<size_t>(n)] = last;
         }
-        watch_word_ = used.size();
-        for (size_t n = 0; n < watches_.size(); ++n) cell_bit_.emplace_back(static_cast<int>(watch_word_ + n / 64), static_cast<int>(n % 64));
-        for (size_t n = 0; n < edge_reads_.size(); ++n) cell_bit_.emplace_back(static_cast<int>(edge_run_word(n / 64)), static_cast<int>(n % 64));
         std::unordered_map<int, const Sig*> sigs;
         for (const auto& s : sigs_) sigs[s->id] = s.get();
         std::unordered_map<int, uint32_t> wide; // Vectors that take several words
@@ -31937,7 +31973,10 @@ protected:
         for (size_t i = 0; i < items_.size(); ++i)
             if (!settled.count(static_cast<int>(i))) moved_elsewhere.insert(items_[i]->rw.writes.begin(), items_[i]->rw.writes.end());
         for (const Sig* s : top_ports_) moved_elsewhere.insert(s->id);
-        std::vector<std::string> parts(used.size());
+        for (const auto& [i, cell] : clocked_cell_)
+            for (int w : items_[static_cast<size_t>(i)]->rw.reads)
+                if (wide.contains(w) || arrays.contains(w)) cell_reads[{w, cell}].push_back(i);
+        std::vector<std::string> parts(settled_words);
         for (size_t c = 0; c < code.size(); ++c) {
             const auto [word, bit] = cell_bit_[c];
             std::set<int> written;
@@ -32076,7 +32115,8 @@ protected:
         o += shared;
         o += "  uint64_t _changed = ~0ULL;\n  uint64_t _due = 0;\n  bool _woken = false;\n"
                         "  uint64_t _seen_touches = 0;\n" + std::string(vpi() ? "  uint64_t _seen_writes = 0;\n" : "") +
-                        "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size() + watch_words() + edge_run_words())) + "> _run{}" + (may_wait_ && !direct_regs_.empty() ? ", _later{}" : "") + ";\n";
+                        "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size())) + "> _run{}" + (may_wait_ && !direct_regs_.empty() ? ", _later{}" : "") + ";\n" +
+                        (commits_groups() ? "  std::array<uint64_t, " + std::to_string((clocked_cells_ + 63) / 64) + "> _ran = " + all_groups() + "; // Groups of clocked processes since the last commit\n" : "");
         if (cov_active_) // The cells that ran since the last comparison of the covered signals
             o += "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size())) + "> _vcov_cells{};\n";
         for (size_t n = 0; n < parts.size(); ++n)
@@ -32119,7 +32159,7 @@ protected:
             std::string marks; // The plain version sets no marks
             for (size_t w = 0; w < edge_run_words(); ++w) marks += "    _run[" + std::to_string(edge_run_word(w)) + "] = ~0ULL;\n";
             // The plain version may leave wires that it keeps in local variables out of date in the model.
-            o += "  void _use_checks(const bool _on) {\n" + std::string(outdated_wires() ? "    if (_on && !_checks) _run.fill(~0ULL);\n" : "") + marks + "    _checks = _on;\n  }\n";
+            o += "  void _use_checks(const bool _on) {\n" + std::string(outdated_wires() || clocked_cells_ ? "    if (_on && !_checks) _run.fill(~0ULL);\n" : "") + marks + (commits_groups() ? "    _ran = " + all_groups() + ";\n" : "") + "    _checks = _on;\n  }\n";
             o += "  void _choose_version() {\n    if (const bool _on = _timer.step(!_due && !_woken, _ctx ? _ctx->time() : 0); _on != _checks) _use_checks(_on);\n  }\n";
         }
         const bool started = use_coro_ && std::ranges::any_of(coro_touches_, [](uint8_t t) { return t == kStarted; });
@@ -32131,6 +32171,9 @@ protected:
                 for (int w : stores)
                     if (const auto r = readers_.find(w); r != readers_.end())
                         for (int c : r->second) words[cell_bit_[static_cast<size_t>(c)].first] |= uint64_t{1} << cell_bit_[static_cast<size_t>(c)].second;
+                for (const auto& [i, cell] : clocked_cell_) // A group that stores to the same registers has to store again
+                    if (preset_cells_.contains(cell) && intersects(items_[static_cast<size_t>(i)]->rw.writes, stores))
+                        words[cell_bit_[static_cast<size_t>(cell)].first] |= uint64_t{1} << cell_bit_[static_cast<size_t>(cell)].second;
                 for (const auto& [word, bits] : words) wakes += "      {" + std::to_string(word) + ", " + lit(bits) + "},\n";
                 ends += (ends.empty() ? "" : ", ") + std::to_string(end += words.size());
             }
@@ -32230,6 +32273,8 @@ protected:
                        "        if (std::memcmp(_old, _bytes + _v.at, _v.size)) { std::fprintf(stderr, \"VELOSIM_CHECK_SETTLE %s\\n\", _v.name); std::abort(); }\n"
                        "        _old += _v.size;\n      }\n";
         }
+        // That marks everything. The groups of clocked processes must stay as they were, to be tested themselves.
+        if (clocked_cells_) save += "      const auto _marked = _run;\n      const bool _checked = _checks;\n", compare += "      if (_checks == _checked) _run = _marked;\n";
         o += save + "      eval_comb0();\n" + compare + "    }\n#endif\n  }\n" + cov_toggle_method();
         count_outdated_wires(o);
         return o;
@@ -34547,6 +34592,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         for (const auto& part : parts_)
             for (Sig* s : part.nba_sigs)
                 if (s->mixed || s->partly_driven) o += "  " + (s->vkind == 0 && s->w > 64 ? stype(s->w) : std::string("uint64_t")) + " _pending" + std::to_string(s->id) + "{};\n";
+        pin_clocked_inputs();
         for (size_t k = 0; k < parts_.size(); ++k) {
             for (size_t w = 0; packs_edges(k) && w < edge_words(k); ++w) o += "  uint64_t " + edge_word("prev_e" + std::to_string(k), w) + " = 0;\n";
             for (size_t i = 0; i < parts_[k].edge_code.size() && !packs_edges(k); ++i) {
@@ -35130,8 +35176,9 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 }
             }
             if (!copies) o += merged;
-            if (st && (!copies || two_versions_)) o += std::string(copies ? "    if (!_checks)" : "   ") + " vsim_rt::copy_registers<NbaRegs" + K + ">(R" + K + ", N" + K + ");\n";
-            if (copies) { // Proves in a test build that nothing was left behind
+            if (commits_groups()) o += commit_rest(copies);
+            else if (st && (!copies || two_versions_)) o += std::string(copies ? "    if (!_checks)" : "   ") + " vsim_rt::copy_registers<NbaRegs" + K + ">(R" + K + ", N" + K + ");\n";
+            if (copies || commits_groups()) { // Proves in a test build that nothing was left behind
                 o += "#ifdef VELOSIM_CHECK_SETTLE\n"
                      "    static constexpr struct { size_t at, size; const char* name; } _all[] = {\n";
                 for (const Sig* s : P.nba_sigs)
@@ -35485,6 +35532,32 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     return std::none_of(it.rw.writes.begin(), it.rw.writes.end(), [&](int id) { return shared(id) || writers.at(id) > 1; }) &&
                            std::none_of(it.rw.reads.begin(), it.rw.reads.end(), shared);
                 };
+                std::map<int, std::pair<int, std::string>> clocked; // Of each group that can be left out: its clock and its call
+                if (k == 0 && !counts) {
+                    std::map<int, std::vector<Branches>> bodies; // Those with the same condition test it once
+                    for (const auto& ready : run) {
+                        const auto cell = clocked_cell_.find(ready.item);
+                        if (cell == clocked_cell_.end()) continue;
+                        clocked[cell->second].first = ready.trigger;
+                        const std::string& code = items_[static_cast<size_t>(ready.item)]->code;
+                        const auto parts = only_branches(code).value_or(Branches{"", "    {\n" + code + "    }\n", ""});
+                        auto& all = bodies[cell->second];
+                        auto same = std::find_if(all.begin(), all.end(), [&](const Branches& b) { return b.condition == parts.condition; });
+                        if (same == all.end()) same = all.insert(all.end(), Branches{parts.condition, "", ""});
+                        auto& body = *same;
+                        body.yes += parts.yes;
+                        body.no += parts.no;
+                        gone.insert(ready.item);
+                    }
+                    for (const auto& [cell, all] : bodies) {
+                        const std::string name = "_clocked" + std::to_string(cell - first_clocked());
+                        joined_seqs += "  void " + name + "() {\n";
+                        for (const auto& b : all) joined_seqs += b.condition.empty() ? b.yes : "    if (" + b.condition + ") {\n" + b.yes + (b.no.empty() ? "" : "    } else {\n" + b.no) + "    }\n";
+                        joined_seqs += "  }\n";
+                        clocked[cell].second = name + "();";
+                    }
+                    std::erase_if(run, [&](const Run& ready) { return gone.count(ready.item) != 0; });
+                }
                 if (skips_settle_ && !counts) {
                     struct Group { std::vector<int> items; std::string yes, no; std::set<int> writes, words; };
                     using Groups = std::map<std::pair<int, std::string>, Group>;
@@ -35603,6 +35676,15 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     near_edges.clear();
                     near_clocks = 0;
                 };
+                for (const auto& [trigger, text] : clocked_calls(clocked, start)) {
+                    const auto edges = edge_starts.find(trigger);
+                    const bool shares = spread && edges != edge_starts.end();
+                    (many ? dispatch : shares ? near : o) += text;
+                    if (many && dispatch.size() >= 32 * 1024) divide();
+                    if (!shares) continue;
+                    add_edges(near_edges, edges->second);
+                    if (++near_clocks >= 64 || near_edges.size() > 4) finish_near();
+                }
                 std::string calls; // Of the function being filled
                 size_t filled = 0;
                 std::string watch_calls;
