@@ -33610,7 +33610,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         }
         for (auto& a : arrs_) {
             if (a->sv_name.empty() || a->akind != 0 || a->elem_cls || a->elem_is_str || a->elem_is_event || a->cpp.rfind("f_", 0) == 0) continue;
-            if (state && unread_.contains(a->id)) continue;
+            if (a->function_local || a->block_array || (state && unread_.contains(a->id))) continue; // The model holds none of these.
             names.next() += "    rt.add_arr(" + std::to_string(a->scope_idx) + ", \"" + cstr(a->sv_name) + "\", static_cast<void*>(" + a->cpp + ".data()), " +
                  std::to_string(a->ew) + ", sizeof(" + stype(a->ew) + "), " + std::to_string(a->lo) + ", " + std::to_string(a->depth) + ", " +
                  (a->esgn ? "true" : "false") + ");\n" +
