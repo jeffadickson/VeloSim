@@ -1636,15 +1636,22 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
   on a virtual interface, a scoreboard, the configuration database, factory overrides and objections.
   Files that rely on macros from an earlier file need `vfe-cs --single-unit`.
 - UVM 2020 3.1 compiles and runs too, with and without the DPI code, checked with the same programs and testbench.
-- `python3 tools/M10Qualification/velosim_uvm.py` runs 16 checks: Verilator's hello test and six testbenches (agent, registers,
-  sequences, transaction-level ports, phases, data objects) on both libraries. These drivers aren't in the 2,238-driver
-  inventory. Constraints on the fields of a nested object, `dist` together with other constraints, `uvm_sequence_library`
-  and covergroups are not covered, because VeloSim does not support them well enough yet.
+- `python3 tools/M10Qualification/velosim_uvm.py` runs 18 checks: Verilator's hello test and seven testbenches (agent, registers,
+  sequences, transaction-level ports, phases, data objects, coverage) on both libraries. These drivers aren't in the 2,238-driver
+  inventory. Constraints on the fields of registers, `dist` with other constraints and `uvm_sequence_library` are covered.
 - A character of a string inside a queue of an object (`h.names[0][1] = "x"`) can be read but not stored. That is refused.
 - A `chandle` cannot be the index of an associative array yet, and a parameterized class cannot be declared
   inside another parameterized class. A method cannot return a fixed array of real numbers. All three are refused.
 - A module parameter whose value comes from a constant of a class declared in the same module
   (`localparam int N = c::N`) is refused. Declare the class in a package.
+- Common constraint shapes are drawn by code written for them. All others go to a general solver. It gives
+  every solution the same probability when there are few candidate values or most of them fit. When only a few of very many
+  values fit, it draws one variable after the other, and some solutions are then more likely than others.
+  An element outside an array reads as zero in a constraint. A constraint that follows a null handle makes `randomize`
+  return 0 with a warning.
+  Not supported yet: values wider than 64 bits in a constraint, wildcards, random associative or
+  multi-dimensional arrays, functions with random arguments, `disable soft`, a `default` item in `dist`, `randc`
+  wider than 16 bits, and a power whose base and exponent are both random when the exponent has more than 8 bits.
 - A constraint in a package class that cannot be solved yet stops the simulation when the object is
   randomized. A constraint outside a package, or one that the design itself draws, is refused at compile time.
 - A default argument may use the formals before it, as `uvm_report` does. When the caller's value for such a
@@ -1741,7 +1748,8 @@ A covergroup of a module, interface, program, package or class counts its bins (
 - A value-change process such as `always @(x)` runs once at time zero, as in Verilator. IEEE 1800-2023 9.4.2 requires a change first. This reverses the earlier divergence recorded for `t_interface_virtual_sched_nba` and `t_interface_virtual_timing`, which now pass. `t_timing_intra_assign` depends on it.
 - A function may start a class task that consumes time. The task runs up to its first wait and continues as its own process. Tasks with output or reference arguments are rejected.
 - With `--no-timing`, a mailbox or semaphore is accepted only when nothing in the design can wait on it.
-- A fixed array inside a structure can't be passed whole to a function (`f(s.v)`). That is refused.
+- An element of a packed array, or of an array inside a structure, can't be selected through a virtual interface (`vif.w[1]`, `vif.k.y[3]`). That is refused.
+- A nonblocking store to part of an element of a queue or dynamic array of structures with strings or handles (`q[1].v[3:0] <= x`) is refused.
 
 ### Deferred verification
 All Waves 278–300 (`INTERVAL-273..295` / `QUAL-437..459`) are compile-verified only per user direction (`dotnet build -c Release --no-restore`, `build452` Clang Release, `py_compile`). Unit test suites, fuzzing, CTests, Python contracts, and the full 2,238-driver Inventory Y campaign remain deferred until requested.

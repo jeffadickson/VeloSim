@@ -193,7 +193,7 @@
     }
 
     std::optional<CountedLoop> counted_loop(Node* s) {
-        if (opts_.four_state || opts_.emit_trace || opts_.emit_vpi || opts_.vpi_objects || opts_.root_access ||
+        if (opts_.four_state || opts_.emit_trace || opts_.emit_vpi || opts_.root_access ||
             cov_active_ || cur_cls_ || !has_attr(s, "vfe.unnamed_block.1")) return std::nullopt;
         const auto starts = lst(s, "VpiForInitStmts"), steps = lst(s, "VpiForIncStmts");
         Node* test = ref1(s, "VpiCondition");
@@ -211,7 +211,7 @@
         // Another loop or a task can share a static variable. This one belongs to the loop.
         const Sig* i = loop.index;
         if (!i || i->w != 32 || !i->sgn || i->vkind != 0 || i->nba || i->forced || i->top_port || i->is_scalar_ref ||
-            i->copy_of || i->alias_of || loop_indices_.contains(i)) return std::nullopt;
+            i->copy_of || i->alias_of || host_writes(i) || loop_indices_.contains(i)) return std::nullopt;
         const auto first = constant(ref1(starts[0], "Rhs"));
         const auto sides = lst(test, "Operands");
         if (!first || sides.size() != 2 || !is_index(sides[0])) return std::nullopt;
@@ -478,11 +478,11 @@ template <class T, size_t N, bool Whole> struct NbaCopy {
     }
 
     void plan_copies() {
-        // plan_settle has ruled out host access, threads and C code that writes signals.
+        // plan_settle has ruled out access by name, threads and C code that writes signals. A write through VPI would miss the copy.
         if (!skips_settle_ || use_coro_ || opts_.savable || opts_.emit_trace) return;
         std::unordered_map<int, Arr*> candidates;
         for (const auto& a : arrs_) {
-            if (!a->nba || a->akind != 0 || a->ew > 64 || a->static_prop || a->function_local || a->block_array || a->forced ||
+            if (!a->nba || a->akind != 0 || a->ew > 64 || a->static_prop || a->function_local || a->block_array || a->forced || host_writes(a.get()) ||
                 a->elem_is_str || a->elem_is_real || a->elem_is_event || a->elem_cls || a->cpp.rfind("f_", 0) == 0) continue;
             const uint64_t bytes = static_cast<uint64_t>(a->depth) * (a->ew <= 8 ? 1 : a->ew <= 16 ? 2 : a->ew <= 32 ? 4 : 8);
             // Two copied cache lines cost about as much as one queued store.

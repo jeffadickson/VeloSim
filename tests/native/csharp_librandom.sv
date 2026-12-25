@@ -2,7 +2,7 @@
 package lib;
   class plain; rand bit [3:0] x; constraint c { x inside {[4:6]}; } endclass
   class hard;
-    rand bit [7:0] list[]; rand int total; int count = 3;
+    rand bit [7:0] list[]; rand bit [99:0] total; int count = 3;
     constraint c { list.size() == count; total == list.sum() with (int'(item) * count); foreach (list[i]) if (i > 0) list[i] % 3 == list[i - 1] % 5; }
     function int size(); return count; endfunction
   endclass
