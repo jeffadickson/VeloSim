@@ -2608,6 +2608,9 @@ struct Prop {
     std::vector<Thread> ante_th;
     std::vector<std::shared_ptr<Attempt>> attempts;
     std::vector<Group> groups, pending;
+    // Whether an implication without a match counts as a pass. That is set only for a property with a pass action,
+    // which runs then too, unless $assertvacuousoff switched it off (IEEE 1800-2023 16.12.7, 20.11).
+    bool counts_vacuous = false;
     bool waits = false; // In a Boolean |=> Boolean, the second one is due at the next tick.
     // In a property that the model checks in place: one bit for each attempt, and those past the start of ##[n:$].
     uint64_t open = 0, late = 0;
@@ -2624,7 +2627,7 @@ struct Prop {
 
     // The number of attempts that have no result yet.
     uint64_t active() const {
-        uint64_t n = waits;
+        uint64_t n = waits + ante_th.size(); // One thread there is one attempt.
         for (const auto& a : attempts) if (!a->decided) n += a->count;
         for (const auto* list : {&groups, &pending})
             for (const auto& g : *list) n += !g.attempt;
@@ -2647,6 +2650,21 @@ struct Prop {
     bool finish(bool holds, uint64_t count = 1) {
         (holds != neg ? passes : fails) += count;
         return holds == neg;
+    }
+    // The abort condition that is true at this tick decides the property, also one with `not` in it. The outer one wins.
+    std::optional<bool> abort_result() const {
+        for (const auto& ab : aborts) if (ab.cond && ab.cond()) return ab.accept;
+        if (aborts.empty() && accept_cond && accept_cond()) return true;
+        if (aborts.empty() && reject_cond && reject_cond()) return false;
+        return std::nullopt;
+    }
+    // Records `count` attempts whose antecedent never matched. The implication holds, so `not` of it fails.
+    bool finish_vacuous(uint64_t count) {
+        if (!count) return false;
+        const bool holds = abort_result().value_or(!neg);
+        if (!holds) fails += count;
+        else if (counts_vacuous) passes += count;
+        return !holds;
     }
     // Records the result of one consequent.
     bool finish(const Group& g, bool holds) {
@@ -2679,8 +2697,7 @@ struct Prop {
                     ++a->open;
                 }
                 if (a->ante.empty() && !a->open) {
-                    // An implication without any match is vacuous and has no action.
-                    if (followed_by || a->matched) failed |= finish(!followed_by, a->count);
+                    failed |= followed_by || a->matched ? finish(!followed_by, a->count) : finish_vacuous(a->count);
                     continue;
                 }
             }
@@ -2801,9 +2818,11 @@ struct Prop {
         return g;
     }
     // As tick(), but the user's action for a pass or a failure may be switched off.
-    bool tick(bool pass_action, bool fail_action) {
+    bool tick(bool pass_action, bool fail_action, bool vacuous_action) {
         const uint64_t p = passes, f = fails;
+        const bool counts = std::exchange(counts_vacuous, counts_vacuous && vacuous_action);
         const bool failed = tick();
+        counts_vacuous = counts;
         if (!pass_action) passes = p;
         if (!fail_action) fails = f;
         return failed && fail_action;
@@ -2816,18 +2835,12 @@ struct Prop {
     }
     // Ends the `n_act` open attempts if an abort condition is true at this tick.
     bool aborted(uint64_t n_act, bool& failed) {
-        const auto end = [&](bool accept) {
-            if (accept != neg) passes += n_act;
-            else { fails += n_act; failed = true; }
-            kill();
-            return true;
-        };
-        if (!aborts.empty()) {
-            for (const auto& ab : aborts) if (ab.cond && ab.cond()) return end(ab.accept);
-            return false;
-        }
-        if (accept_cond && accept_cond()) return end(true);
-        return reject_cond && reject_cond() && end(false);
+        const auto holds = abort_result();
+        if (!holds) return false;
+        (*holds ? passes : fails) += n_act;
+        failed |= !*holds;
+        kill();
+        return true;
     }
     // For properties that the model checks in place.
     template<class Disable> void check_disable(uint64_t passes_done, uint64_t fails_done, Disable&& disabled) {
@@ -2841,15 +2854,16 @@ struct Prop {
     }
     // tick() for a property that is a Boolean, or one Boolean that implies another. It needs no threads.
     bool tick_boolean() {
-        bool due = std::exchange(waits, false);
+        bool due = std::exchange(waits, false), failed = false;
         if (!enabled || enabled()) {
             if (!has_ante) due = true;
             else if (leaf[static_cast<size_t>(ante.steps[0].leaf)](init_locals)) (nonoverlap ? waits : due) = true;
+            else failed = finish_vacuous(1);
         }
         const uint64_t n_act = uint64_t{due} + waits;
-        bool failed = false;
         if (!n_act || aborted(n_act, failed)) return failed;
-        return due && finish(leaf[static_cast<size_t>(cons.steps[0].leaf)](init_locals));
+        if (due) failed |= finish(leaf[static_cast<size_t>(cons.steps[0].leaf)](init_locals));
+        return failed;
     }
     // One clock tick on sampled values. Returns true if the property failed at this tick.
     bool tick() {
@@ -2866,7 +2880,10 @@ struct Prop {
                 if (start_new) ante.begin(ante_th, init_locals);
                 if (!ante_th.empty()) {
                     std::vector<std::vector<uint64_t>> mlocs;
+                    // Every step has a fixed length here, so an attempt is one thread that matches, goes on or ends.
+                    const size_t open_before = ante_th.size();
                     advance(ante, ante_th, &mlocs);
+                    failed = finish_vacuous(open_before - ante_th.size() - mlocs.size());
                     for (auto& ml : mlocs) (nonoverlap ? pending : groups).push_back(fresh_group(ml));
                 }
             }
@@ -2910,6 +2927,7 @@ public:
     static constexpr int kFalse = 0, kTrue = 1, kVacuous = 2;
 
     uint64_t passes = 0, fails = 0;
+    bool counts_vacuous = false; // As in Prop
     int root = kTrue;
 
     Formula() { for (Op op : {False, True, Vacuous}) make({op, {}, 0, 0, false, false}); }
@@ -2927,7 +2945,7 @@ public:
         if (a <= kVacuous) return a == kFalse ? negate(b) : b <= kVacuous ? (b == kFalse ? kFalse : kTrue) : b;
         return make({Iff, {a, b}, 0, 0, false, false});
     }
-    // A match of the antecedent of |-> or |=>. Without any match there is no pass action.
+    // A match of the antecedent of |-> or |=>. Without any match the result is vacuous.
     int when(int a, int b) {
         if (a <= kVacuous) return a == kFalse ? kVacuous : b;
         return b == kTrue ? kTrue : make({Implies, {a, b}, 0, 0, false, false});
@@ -2946,7 +2964,7 @@ public:
             const int left = step(root, value);
             if (left <= kVacuous) {
                 fails += left == kFalse;
-                passes += left == kTrue;
+                passes += left == kTrue || (left == kVacuous && counts_vacuous);
                 return passes + fails != before;
             }
             open_[left] = 1;
@@ -2958,8 +2976,8 @@ public:
         for (const auto& [rest, count] : open_) {
             const int left = step(rest, value);
             if (left == kFalse) fails += count;
-            else if (left == kTrue) passes += count;
-            else if (left != kVacuous) open[left] += count;
+            else if (left > kVacuous) open[left] += count;
+            else if (left == kTrue || counts_vacuous) passes += count;
         }
         open_ = std::move(open);
         if (nodes_.size() > 65536) collect();
