@@ -7,6 +7,12 @@ module counter #(parameter int W = 4) (input logic clk, output logic [W-1:0] val
 endmodule
 
 module Case;
+  // Arrays of functions and blocks aren't part of the state.
+  function automatic logic first();
+    logic unused [2];
+    unused = '{default: 1'b1};
+    return unused[0];
+  endfunction
   logic clk = 0;
   logic [99:0] wide [0:2];
   logic [7:0] down [3:2];
@@ -22,6 +28,11 @@ module Case;
     foreach (wide[i]) wide[i] = '0;
     foreach (down[i]) down[i] = 8'(i);
     entry = '0;
+    entry.valid = first();
+    begin
+      logic unused [1];
+      unused = '{default: 1'b0};
+    end
   end
   // Both writes must reach the element.
   always_ff @(posedge clk) begin
