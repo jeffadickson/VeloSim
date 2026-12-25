@@ -630,6 +630,13 @@ template <class T, size_t N, bool Whole> struct NbaCopy {
         return "NbaW_" + a->cpp + "::part(" + queue + ", static_cast<uint32_t>(" + i + "))";
     }
 
+    // Carries out the stores that wait in a queue, for arrays that nothing forces
+    static std::string store_queue(const Arr* a) {
+        const std::string now = a->cpp + "[w.idx]";
+        if (a->ew > 64) return "    for (const auto& w : q_" + a->cpp + ") " + now + " = " + (a->nba_parts ? "w.over(" + now + ")" : std::string("w.val")) + ";\n";
+        return "    for (const Nba& w : q_" + a->cpp + ") " + now + " = static_cast<" + stype(a->ew) + ">((static_cast<uint64_t>(" + now + ") & ~w.mask) | w.val);\n";
+    }
+
     // Entries for arrays of wide elements that are also written in parts: `mask` has the bits to write.
     static std::string wide_parts_queue(const Arr& a, const std::string& type, const std::string& planes, const std::string& start = "") {
         const std::string name = "NbaW_" + a.cpp;

@@ -319,8 +319,7 @@ std::string commit_lanes() const {
             if (!commits_on_lane(a) || lane_of(a->id) != static_cast<int>(lane)) continue;
             if (const auto r = readers_.find(a->id); r != readers_.end()) body += wake_cells(r->second, "      ", a->nba_copy && a->nba_whole ? "q_" + a->cpp + ".differs(" + a->cpp + ")" : "!q_" + a->cpp + ".empty()", &out);
             if (a->nba_copy) stores += "    q_" + a->cpp + ".commit(" + a->cpp + ");\n";
-            else if (a->ew > 64) stores += "    for (const auto& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = w.val;\n";
-            else stores += "    for (const Nba& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = static_cast<" + stype(a->ew) + ">((static_cast<uint64_t>(" + a->cpp + "[w.idx]) & ~w.mask) | w.val);\n";
+            else stores += store_queue(a);
             stores += "    q_" + a->cpp + ".clear();\n";
         }
         // Few of the marks for other lanes are set, and only those travel to the thread that hands them on.
