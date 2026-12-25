@@ -14043,6 +14043,21 @@ protected:
     }
 
     // Reads `width` bits starting at bit `lo` (C++ int64 expression) of a value of `base_w` bits; result type ty(width).
+    // Four or more equal parts side by side, as in '{default: x}, become one multiplication like a replication.
+    static void join_copies_in(std::vector<std::pair<std::string, uint32_t>>& parts) {
+        std::vector<std::pair<std::string, uint32_t>> joined;
+        for (size_t i = 0, count = 1; i < parts.size(); i += count) {
+            const auto& [text, w] = parts[i];
+            int depth = 0;
+            for (count = 1; i + count < parts.size() && parts[i + count] == parts[i] && (count + 1) * w <= 64;) ++count;
+            if (count < 4 || !pure_value(text, depth)) count = 1;
+            uint64_t ones = 0;
+            for (size_t k = 0; k < count; ++k) ones |= uint64_t{1} << (k * w);
+            joined.emplace_back(count == 1 ? text : "(" + text + " * " + lit(ones) + ")", static_cast<uint32_t>(count * w));
+        }
+        parts = std::move(joined);
+    }
+
     static std::string slice_read(const std::string& base, uint32_t base_w, const std::string& lo, uint32_t width) {
         if (const auto piece = read_of_piece(base, lo, width)) return *piece;
         if (base_w > 64) {
@@ -15002,6 +15017,7 @@ protected:
                     parts.emplace_back(gen(o, w, false), w);
                     total += w;
                 }
+                join_copies_in(parts);
                 if (total == 0) return "0ULL";
                 if (total <= 64) {
                     std::string code;
@@ -31153,7 +31169,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         o += R"CPP(  // Exponentiation by squaring modulo 2^BW. Wide multiplication
   // normalizes each product. Unsigned scalar overflow preserves the low bits.
   template<unsigned BW, unsigned EW, class Base, class Exponent>
-  static Base vsim_pow(Base base, const Exponent& exp, bool bs, bool es) {
+  static inline Base vsim_pow(Base base, const Exponent& exp, bool bs, bool es) {
     auto bit = [&](unsigned i) {
       if constexpr (EW > 64) return exp.bit(i) != 0;
       else return ((static_cast<uint64_t>(exp) >> i) & 1u) != 0;
@@ -31165,6 +31181,9 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
       if (bs && base == minus) return bit(0) ? minus : one;
       if (base == one) return one;
       return Base{}; // Other reciprocals truncate to zero in two-state mode.
+    }
+    if constexpr (BW <= 64 && EW <= 64) {
+      if (base == 2) return static_cast<uint64_t>(exp) < BW ? static_cast<Base>(1ULL << static_cast<unsigned>(exp)) : Base{};
     }
     unsigned used = EW;
     while (used && !bit(used - 1)) --used;
@@ -31198,6 +31217,27 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
 )RT";
         if (any_net_helper_) o += net_helper();
         o += "  static inline unsigned vsim_par(uint64_t v) { return static_cast<unsigned>(std::popcount(v) & 1); }\n";
+        if (any_bits_back_) o += R"CPP(  // The lowest `bits` bits in opposite order.
+  static inline uint64_t vsim_bits_back(uint64_t v, unsigned bits) {
+    v = ((v >> 1) & 0x5555555555555555ULL) | ((v & 0x5555555555555555ULL) << 1);
+    v = ((v >> 2) & 0x3333333333333333ULL) | ((v & 0x3333333333333333ULL) << 2);
+    v = ((v >> 4) & 0x0f0f0f0f0f0f0f0fULL) | ((v & 0x0f0f0f0f0f0f0f0fULL) << 4);
+    v = ((v >> 8) & 0x00ff00ff00ff00ffULL) | ((v & 0x00ff00ff00ff00ffULL) << 8);
+    v = ((v >> 16) & 0x0000ffff0000ffffULL) | ((v & 0x0000ffff0000ffffULL) << 16);
+    return ((v >> 32) | (v << 32)) >> (64 - bits);
+  }
+)CPP";
+        if (any_bits_back_ && any_wide_) o += R"CPP(  template <unsigned Bits> static vsim_rt::Wide<Bits> vsim_bits_back(const vsim_rt::Wide<Bits>& v) {
+    constexpr unsigned words = (Bits + 63) / 64, spare = words * 64 - Bits;
+    vsim_rt::Wide<Bits> r{};
+    for (unsigned i = 0; i < words; ++i) {
+      uint64_t part = v.w[words - 1 - i] << spare;
+      if (spare && i + 1 < words) part |= v.w[words - 2 - i] >> (64 - spare);
+      r.w[i] = vsim_bits_back(part, 64);
+    }
+    return r;
+  }
+)CPP";
         o += "  static inline uint64_t vsim_rep(uint64_t b, unsigned w, uint64_t n) { uint64_t r = 0; for (uint64_t i = 0; i < n; ++i) r |= (i * w < 64u) ? (b << (i * w)) : 0ULL; return r; }\n";
         o += "  template <unsigned W> static inline uint64_t vsim_stream_rl_u64(uint64_t src, uint32_t sw) { const uint64_t wm = W >= 64u ? ~0ULL : ((1ULL << W) - 1ULL); const uint64_t v = src & wm; if (sw == 0u || sw >= W) return v; uint64_t out = 0ULL; for (uint32_t s = 0u; s < W;) { const uint32_t ch = (sw < W - s) ? sw : (W - s); const uint32_t d = W - s - ch; const uint64_t m = ch >= 64u ? ~0ULL : ((1ULL << ch) - 1ULL); out |= ((v >> s) & m) << d; s += ch; } return out; }\n";
         o += "  template <class T, size_t N> static inline uint64_t vsim_ard(const std::array<T, N>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo); return k < N ? static_cast<uint64_t>(a[k]) : 0ULL; }\n";
