@@ -32065,11 +32065,16 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             const auto& order = parts_[k].comb;
             // A virtual interface may also schedule an update of what logic drives. Keep the copy for the next commit
             // equal, or that commit would bring the old value back, with nothing to run the logic again.
+            std::unordered_map<int, size_t> scheduled; // Where a signal is in nba_sigs
+            if (skips_settle_)
+                for (size_t n = 0; n < parts_[k].nba_sigs.size(); ++n)
+                    if (!parts_[k].nba_sigs[n]->shadow.empty()) scheduled.emplace(parts_[k].nba_sigs[n]->id, n);
             const auto follow = [&](const std::set<int>& written) {
+                std::set<size_t> found;
+                for (int w : written)
+                    if (const auto at = scheduled.find(w); at != scheduled.end()) found.insert(at->second);
                 std::string text;
-                if (skips_settle_)
-                    for (const Sig* s : parts_[k].nba_sigs)
-                        if (written.count(s->id) && !s->shadow.empty()) text += "    " + s->shadow + " = " + s->cpp + ";\n";
+                for (size_t n : found) text += "    " + parts_[k].nba_sigs[n]->shadow + " = " + parts_[k].nba_sigs[n]->cpp + ";\n";
                 return text;
             };
             std::vector<std::string> bodies;
