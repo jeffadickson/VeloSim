@@ -335,6 +335,9 @@ struct Item {
     int grp = -1;  // statements split from one always_comb share a group
     int gidx = 0;
     std::unordered_set<const Node*> left_out; // statements that another copy of this item runs
+    uint32_t piece_lo = 0, piece_w = 0; // the bits of the assigned value that this item stores, or no width for all
+    Sig *piece_to = nullptr, *piece_from = nullptr; // a piece of a record that a block only copied, and its source
+    std::unordered_set<int> moved;      // such pieces, which this block doesn't store any more
     bool no_checks = false; // another copy reports violations of `unique` and `priority`
     std::vector<std::pair<int, bool>> edge_use;
     std::vector<int> chg_use;
@@ -7079,12 +7082,20 @@ protected:
 #include "cpp_codegen_patterns.inc"
 
     // ---------------- self-determined width/sign ----------------
-    // The text that a select takes one character from, when a path or another select leads to it, as in h.name[i].
+    // The text that a select takes one character from, when a path, another select or a call gives it, as in h.name[i] or f()[i].
     // A plain string variable is resolved by base_of().
     Node* text_of_character(Node* n) {
         if (!n || n->object_type() != OT::BitSelect) return nullptr;
         Node* text = ref1(n, "Actual_group");
-        return text && (text->object_type() == OT::HierPath || text->object_type() == OT::BitSelect) && is_str_expr(text) ? text : nullptr;
+        if (!text) return nullptr;
+        switch (text->object_type()) {
+            case OT::HierPath:
+            case OT::BitSelect:
+            case OT::FuncCall:
+            case OT::MethodFuncCall:
+            case OT::SysFuncCall: return is_str_expr(text) ? text : nullptr;
+            default: return nullptr;
+        }
     }
 
     SW self(Node* n) {
@@ -10949,6 +10960,7 @@ protected:
 
     std::string rd_raw(Sig* s) {
         if (!s->local && cur_rw_) {
+            indexed_.insert(s->id);
             if (read_piece_ && read_piece_->sig == s) cur_rw_->reads.insert_bits(s->id, read_piece_->lo, read_piece_->w);
             else cur_rw_->reads.insert(s->id);
         }
@@ -10962,7 +10974,10 @@ protected:
 
     std::string rd(Sig* s) {
         if (Item* driver = folded_driver(s)) return folded_value(s, *driver);
+        if (buses_.contains(s->id)) return read_pieces(s, 0, s->w);
+        const bool indexed = indexed_.contains(s->id);
         std::string nm = rd_raw(s);
+        if (!indexed) indexed_.erase(s->id);
         if (s->vkind == 2) return compat() ? ("vsim_rt::sv_str_to_u64(" + nm + ")") : "0ULL";
         if (s->vkind == 5) return "((" + nm + ").is_null() ? 0ULL : 1ULL)";
         if (s->vkind == 6) return "(static_cast<bool>(" + nm + ") ? 1ULL : 0ULL)";
@@ -14265,6 +14280,9 @@ protected:
         const auto at = select_piece(sel, lo, w);
         if (const BusPiece* piece = at ? bus_piece(s, at->first, at->second) : nullptr)
             return piece_text(rd(piece->sig), piece->lo, piece->sig->w, s->cpp);
+        if (!at) note_indexed(s);
+        else if (at->first >= 0 && at->first + at->second <= s->w && buses_.contains(s->id))
+            return piece_text(read_pieces(s, at->first, at->second), at->first, at->second, s->cpp);
         const auto outer = std::exchange(read_piece_, at ? std::optional<ReadPiece>({s, at->first, at->second}) : std::nullopt);
         std::string value = rd(s);
         read_piece_ = outer;
@@ -15647,6 +15665,7 @@ protected:
             if (const auto at = lv.slice && buses_.contains(s->id) ? constant_index(lv.lo) : std::nullopt)
                 if (const BusPiece* piece = bus_piece(s, *at, lv.w)) {
                     LV part;
+                    if (moved_out(piece->sig)) return;
                     part.sig = piece->sig;
                     part.w = lv.w;
                     part.slice = lv.w != piece->sig->w;
@@ -15654,6 +15673,12 @@ protected:
                     emit_raw_store(part, val, nba, comb, o, in);
                     return;
                 }
+            if (const auto at = buses_.contains(s->id) ? (lv.slice ? constant_index(lv.lo) : std::optional<int64_t>(0)) : std::nullopt;
+                at && *at >= 0 && *at + lv.w <= s->w) {
+                store_pieces(s, *at, lv.w, val, nba, comb, o, in);
+                return;
+            }
+            if (lv.slice && !constant_index(lv.lo)) note_indexed(s);
             if (s->is_scalar_ref) {
                 const std::string tgt = (cur_cls_ && !s->local) ? ("_g_top->" + s->cpp) : s->cpp;
                 if (!lv.slice) {
@@ -17260,6 +17285,7 @@ protected:
     // Assigns, and asks for another pass of a settle loop when that changed a whole array.
     void gen_assign(Node* lhs, Node* rhs, bool blocking, bool comb, std::string& o, int in, Node* lscope, Node* rscope) {
         Arr* whole = nullptr;
+        if (comb && blocking && gen_record_assign(lhs, rhs, o, in, lscope, rscope)) return;
         if (track_ && comb && blocking && lhs && lhs->object_type() != OT::Operation) {
             Node* const outer = std::exchange(cur_scope_, lscope);
             whole = resolve_arr_expr(lhs);
@@ -24182,6 +24208,10 @@ protected:
                 if (lower_inertial(it)) break;
                 [[fallthrough]];
             case IK::Bind: {
+                if (it.piece_w) {
+                    gen_piece(it);
+                    break;
+                }
                 const Sig* held = host_held(it.lhs, it.lscope);
                 if (held) it.code += "    const auto _keep = " + held->cpp + ";\n";
                 cov_statement(it.continuous, it.code, 2, [&] {
