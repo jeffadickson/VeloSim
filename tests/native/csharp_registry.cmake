@@ -109,7 +109,7 @@ set(registered_probes
   typebase functionbounds functioncycle scopeset seeded badseed process
   forkstate detached badfork proctimed procfinal
   sequence ordered unsigned frontfix backfix impure stop quiescent
-  forcerelease sliceforce settlereads covergroups covergroupforms crossbins covergroupcounts pastenable sampledclocks pastinitial globalclock bindlist nettypes letscopes textcharacters timeliterals classcovergroups moduleclasses nestedprops disablecurrent disableearly
+  forcerelease lateclocks sliceforce settlereads covergroups covergroupforms crossbins covergroupcounts pastenable sampledclocks pastinitial globalclock bindlist nettypes letscopes textcharacters timeliterals classcovergroups moduleclasses nestedprops disablecurrent disableearly
   changeblocks badforce procassign badprocstmt namedfork_sync baddisable
   alias_live priorityb badargs coro_fork_disable coro_4state_reject
   realargs killedwait
