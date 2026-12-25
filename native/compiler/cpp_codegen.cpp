@@ -32193,7 +32193,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             o += gen_dpi_export_wrappers(cls);
         }
         // Wide constants/temporaries can appear without any wide signal; emit the runtime on demand.
-        if (!any_wide_ && o.find("vsim_rt::Wide<") != std::string::npos) {
+        if (!any_wide_ && (o.find("vsim_rt::Wide<") != std::string::npos || o.find("vsim_rt::wide_const<") != std::string::npos)) {
             std::string rt;
             emit_wide_runtime(rt);
             o.insert(wide_insert_pos, rt);
