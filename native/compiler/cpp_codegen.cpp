@@ -56,6 +56,7 @@ struct Sig {
     bool nba = false;
     bool nba_initial = false; // scheduled by an initial block that never suspends
     bool blk_initial = false; // assigned without scheduling by such a block
+    bool lone_store = false;  // such an assignment leaves the shadow as it was
     bool blk_process = false; // assigned without scheduling anywhere else
     bool mixed = false;       // both kinds can meet in one step; commits merge by mask
     bool partly_driven = false; // logic drives some bits of a register; its copy for the next commit follows by mask
@@ -347,7 +348,7 @@ struct Item {
     Node* arm_signal = nullptr; // sample at suspension, after the preceding blocking writes
     uint64_t wait_count = 1;
     std::vector<Node*> segment;
-    struct SeqHist { std::string var; int depth = 1; std::string expr; int past = 0; uint32_t w = 64; std::string gate; }; // $past reads the first `past` samples
+    struct SeqHist { std::string var; int depth = 1; std::string expr; int past = 0; uint32_t w = 64; std::string gate; bool starts = false; }; // $past reads the first `past` samples
     std::vector<SeqHist> seq_hists;
     std::vector<std::pair<Node*, Node*>> extra_drivers;
     std::vector<std::pair<Node*, Node*>> extra_prims;
@@ -2834,7 +2835,7 @@ protected:
                     register_var(n, pkg, false, nullptr);
                     if (auto nit = sig_by_node_.find(n); nit != sig_by_node_.end()) {
                         nit->second->is_net = true;
-                        nit->second->net_type = static_cast<int>(n->get_field_int("VpiNetType"));
+                        set_net_type(*nit->second, n);
                     }
                 }
                 for (Node* ca : lst(pkg, "Instance_items")) {
@@ -2990,7 +2991,7 @@ protected:
                 }
             if (auto nit = sig_by_node_.find(n); nit != sig_by_node_.end()) {
                 nit->second->is_net = true;
-                nit->second->net_type = static_cast<int>(n->get_field_int("VpiNetType"));
+                set_net_type(*nit->second, n);
             }
         }
         for (Node* cb : lst(scope, "Clocking_blocks")) {
@@ -3983,6 +3984,33 @@ protected:
         Node* base = ref1(e, "Actual_group");
         if (!base) return nullptr;
         return ref1(base, "Actual_group") ? selected_variable(base, depth + 1) : base;
+    }
+
+    // Before the first tick $past and its relatives see the values that variables get in their declarations
+    // (IEEE 1800-2023 16.9.3). Whether E reads such variables, and nothing that starts out as X. The histories start at 0.
+    bool starts_declared(Node* e) {
+        std::vector<Node*> parts{e};
+        while (!parts.empty()) {
+            Node* part = parts.back();
+            parts.pop_back();
+            if (!part) continue;
+            const auto kind = part->object_type();
+            if (kind == OT::FuncCall || kind == OT::SysFuncCall || kind == OT::MethodFuncCall || kind == OT::HierPath) return false;
+            for (Node* operand : lst(part, "Operands")) parts.push_back(operand);
+        }
+        std::unordered_set<Node*> reads;
+        collect_variables_read(e, reads);
+        bool declared = false;
+        for (Node* var : reads) {
+            const auto known = sig_by_node_.find(var);
+            if (known == sig_by_node_.end()) return false;
+            const Sig& s = *known->second;
+            if (s.is_net || s.local || s.top_port || s.blk_init || s.vkind != 0 || startup_inits_.contains(var) || (!s.init && !s.is_2state)) return false;
+            if (!s.init) continue;
+            const ConstVal value = eval_const_4state(s.init);
+            declared |= !value.ok || s.w > 64 || value.v() != 0;
+        }
+        return declared;
     }
 
     void collect_variables_read(Node* e, std::unordered_set<Node*>& reads, unsigned depth = 0) const {
@@ -10737,6 +10765,42 @@ protected:
         }
     }
 
+    // The variable that a selection takes its bits from.
+    Sig* variable_of(Node* n) {
+        for (int depth = 0; n && depth < 16; ++depth) {
+            const Ref base = base_of(n);
+            if (base.arr) return nullptr;
+            if (base.sig || base.expr == n) return base.sig;
+            n = base.expr;
+        }
+        return nullptr;
+    }
+
+    // Whether an expression only combines and compares a few bits of the model's variables. `left` limits its parts.
+    bool few_bits(Node* n, int& left) {
+        if (!n || --left < 0 || opts_.four_state) return false;
+        switch (n->object_type()) {
+            case OT::Constant: case OT::Parameter: return true;
+            case OT::RefObj: case OT::BitSelect: case OT::PartSelect: case OT::IndexedPartSelect: {
+                const Ref base = base_of(n);
+                if (base.arr || (base.expr ? !few_bits(base.expr, left) : !base.sig || base.sig->vkind != 0 || base.sig->w > 64)) return false;
+                for (const char* part : {"VpiIndex", "Base_expr"})
+                    if (Node* at = ref1(n, part); at && !few_bits(at, left)) return false;
+                return true;
+            }
+            case OT::Operation:
+                switch (n->get_field_int("VpiOpType")) {
+                    case V::VpiNotOp: case V::VpiBitNegOp: case V::VpiBitAndOp: case V::VpiBitOrOp: case V::VpiBitXorOp:
+                    case V::VpiLogAndOp: case V::VpiLogOrOp: case V::VpiEqOp: case V::VpiNeqOp:
+                    case V::VpiLtOp: case V::VpiLeOp: case V::VpiGtOp: case V::VpiGeOp: case V::VpiAddOp: case V::VpiSubOp: case V::VpiMultOp: case V::VpiCastOp:
+                        for (Node* part : lst(n, "Operands")) if (!few_bits(part, left)) return false;
+                        return true;
+                    default: return false;
+                }
+            default: return false;
+        }
+    }
+
     SW self_op(Node* n) {
         auto ops = lst(n, "Operands");
         int64_t t = n->get_field_int("VpiOpType");
@@ -10925,6 +10989,7 @@ protected:
 #include "cpp_codegen_loops.inc"
 #include "cpp_codegen_late.inc"
 #include "cpp_codegen_share.inc"
+#include "cpp_codegen_watch.inc"
 
     // One element of an array member of a record. This only asks, so it leaves no errors behind.
     MixedRecAccess record_element(Node* n) {
@@ -13903,7 +13968,7 @@ protected:
                         std::string h;
                         if (sva_ctx_) {
                             const size_t k = sva_ctx_->hist.size();
-                            sva_ctx_->hist.push_back({depth, x, fnm == "$past" ? depth : 0, kept, gate});
+                            sva_ctx_->hist.push_back({depth, x, fnm == "$past" ? depth : 0, kept, gate, starts_declared(args[0])});
                             h = "_svh" + std::to_string(sva_ctx_->idx) + "_" + std::to_string(k);
                         } else if (cur_item_ && cur_item_->k == IK::Seq) {
                             // One process samples all its histories together, so
@@ -13911,7 +13976,7 @@ protected:
                             auto& hists = cur_item_->seq_hists;
                             auto hist = std::ranges::find_if(hists, [&](const Item::SeqHist& h) { return h.expr == x && h.gate == gate; });
                             if (hist == hists.end())
-                                hist = hists.insert(hists.end(), {"_sh_" + std::to_string(next_seq_hist_id_++), depth, x, 0, kept, gate});
+                                hist = hists.insert(hists.end(), {"_sh_" + std::to_string(next_seq_hist_id_++), depth, x, 0, kept, gate, starts_declared(args[0])});
                             hist->depth = std::max(hist->depth, depth);
                             if (fnm == "$past") hist->past = std::max(hist->past, depth);
                             h = hist->var;
@@ -15141,8 +15206,13 @@ protected:
                     return "static_cast<uint64_t>(" + chain + ")";
                 }
                 SW a = self(op(0)), b = self(op(1));
-                return "static_cast<uint64_t>(" + nz(gen(op(0), a.w, false), a.w) + (t == V::VpiLogAndOp ? " && " : " || ") +
-                       nz(gen(op(1), b.w, false), b.w) + ")";
+                const std::string first = nz(gen(op(0), a.w, false), a.w), second = nz(gen(op(1), b.w, false), b.w);
+                // In a loop the processor often guesses a branch wrong, as each turn has other data. Looking at a few
+                // more bits costs less than that.
+                int left = 12;
+                if (!loop_indices_.empty() && second.size() <= 600 && few_bits(op(1), left))
+                    return "static_cast<uint64_t>(static_cast<bool>(" + first + (t == V::VpiLogAndOp ? ") & " : ") | ") + "static_cast<bool>(" + second + "))";
+                return "static_cast<uint64_t>(" + first + (t == V::VpiLogAndOp ? " && " : " || ") + second + ")";
             }
             case V::VpiStreamLROp:
                 if (is_unpacked_stream(n)) return gen_unpacked_stream_expr(n, sw, false);
@@ -15721,6 +15791,8 @@ protected:
             }
             // A blocking write changes the visible value only. At commit, merge
             // scheduled bits over the most recent visible value for this slot.
+            const bool stored_twice = !timed_masks_ && !s->local && s->nba && !s->mixed && !nba && !comb;
+            if (!shadow && !s->local && !comb && (!stored_twice || fgd)) s->lone_store = true;
             if (timed_masks_ && shadow) {
                 const std::string pending = pfx + "_pending" + std::to_string(s->id);
                 body += " " + pending + " |= " + (lv.slice ? written_mask : "~0ULL") + ";";
@@ -15730,7 +15802,7 @@ protected:
                 else if (!lv.slice) body += " " + pending + " = ~" + stype(s->w) + "{};";
                 else if (lv.w <= 64) body += " " + pending + ".set_u64(" + wl + ", " + std::to_string(lv.w) + ", ~0ULL);";
                 else body += " " + pending + ".set_wide(" + wl + ", ~" + stype(lv.w) + "{});";
-            } else if (!timed_masks_ && !s->local && s->nba && !s->mixed && !nba && !comb) {
+            } else if (stored_twice) {
                 body += " " + pfx + s->shadow + " = " + pfx + (host_forced(s) ? host_base(s) : s->cpp) + ";";
             }
             o += fpre;
@@ -19770,7 +19842,7 @@ protected:
             }
             case OT::IfStmt:
             case OT::IfElse: {
-                if (emit_qualified_if(s, o, in, comb, false)) return;
+                if (emit_qualified_if(s, o, in, comb, false) || gen_selected(s, o, in, comb)) return;
                 Node* c = ref1(s, "VpiCondition");
                 SW sc = self(c);
                 const bool has_sva = stmt_has_concurrent_sva(s);
@@ -19778,9 +19850,15 @@ protected:
                 ++cov_mute_; // The statement itself counts its condition.
                 if (has_sva) sva_gc = "(" + nz(gen(c, sc.w, false), sc.w) + ")";
                 --cov_mute_;
-                o += I + "if (" + nz(gen(c, sc.w, false), sc.w) + ") {\n";
+                // Clang would test the parts of a condition one by one again, with a branch for each.
+                int left = 24;
+                const bool one_branch = !loop_indices_.empty() && c && c->object_type() == OT::Operation && c->get_field_int("VpiOpType") == V::VpiLogAndOp && few_bits(c, left);
+                const std::string condition = nz(gen(c, sc.w, false), sc.w);
+                o += I + "if (" + (one_branch ? "VSIM_ONE_BRANCH(" + condition + ")" : condition) + ") {\n";
                 if (has_sva) proc_sva_conds_.push_back(sva_gc);
                 gen_stmt(ref1(s, "VpiStmt"), o, in + 1, comb);
+                if (const auto exit = loop_exits_.find(s); exit != loop_exits_.end())
+                    o += I + "  if (" + nz(gen(exit->second, 1, false), 1) + ") break;\n";
                 if (has_sva) proc_sva_conds_.pop_back();
                 o += I + "}";
                 if (Node* e = ref1(s, "VpiElseStmt")) {
@@ -21545,7 +21623,7 @@ protected:
             "$dumpfile", "$dumpvars", "$dumpoff", "$dumpon", "$dumpall", "$dumpflush", "$dumplimit", "$dumpports", "$dumpportsoff", "$dumpportson",
             "$dumpportsall", "$dumpportsflush", "$dumpportslimit", "$sdf_annotate", "$stacktrace", "$setup", "$hold", "$setuphold", "$recovery", "$removal",
             "$recrem", "$skew", "$timeskew", "$fullskew", "$period", "$width", "$nochange", "$coverage_control", "$coverage_get", "$coverage_get_max",
-            "$q_initialize", "$q_add", "$q_remove", "$q_full", "$q_exam", "$coverage_merge", "$coverage_save", "$get_coverage", "$set_coverage_db_name", "$load_coverage_db"};
+            "$coverage_merge", "$coverage_save", "$get_coverage", "$set_coverage_db_name", "$load_coverage_db"};
         if (kNoop.count(fnm)) return "0ULL";
         return std::string();
     }
@@ -21706,7 +21784,7 @@ protected:
         if (stays) o += in + prop + ".open = w;\n";
         return o + "        }\n";
     }
-    struct SvaHist { int depth; std::string expr; int past = 0; uint32_t w = 64; std::string gate; };
+    struct SvaHist { int depth; std::string expr; int past = 0; uint32_t w = 64; std::string gate; bool starts = false; };
     size_t sva_past_variables_ = 0;
     struct SvaCtx {
         int idx = 0;
@@ -21725,6 +21803,7 @@ protected:
     std::vector<SvaItem> sva_items_;
     std::vector<SvaItem> proc_sva_items_;
     std::vector<std::string> proc_sva_conds_;
+    std::string sva_start_; // Gives the histories of assertions their values from before the first tick.
     std::string sva_decl_, sva_init_, sva_tick_, sva_tick_ev_, sva_actions_, sva_observe_, sva_disable_, sva_final_;
     bool sva_observes() const { return !sva_observe_.empty() || !sva_disable_.empty(); } // Whether the model has _sva_observe()
     std::string sva_kill_, sva_kill_ev_; // Drop open attempts after $assertkill, for _sva_tick() and _sva_tick_ev().
@@ -22640,7 +22719,7 @@ protected:
                 branches.push_back({cg, bp, -1});
             };
             // What this assertion adds, to take it back when only a formula can hold the property.
-            std::string* const parts[] = {&sva_decl_, &sva_init_, &sva_tick_, &sva_tick_ev_, &sva_actions_,
+            std::string* const parts[] = {&sva_start_, &sva_decl_, &sva_init_, &sva_tick_, &sva_tick_ev_, &sva_actions_,
                                           &sva_observe_, &sva_disable_, &sva_final_, &sva_refresh_, &sva_kill_, &sva_kill_ev_};
             std::array<size_t, std::size(parts)> written{};
             for (size_t i = 0; i < written.size(); ++i) written[i] = parts[i]->size();
@@ -22786,6 +22865,8 @@ protected:
                 for (const auto& hist : cx.hist) sva_past_variables_ += static_cast<size_t>(hist.past);
                 for (size_t k = 0; k < cx.hist.size(); ++k)
                     sva_decl_ += "  " + history_type(cx.hist[k].w, cx.hist[k].depth) + " _svh" + I + "_" + std::to_string(k) + ";\n";
+                for (size_t k = 0; k < cx.hist.size(); ++k)
+                    if (cx.hist[k].starts) sva_start_ += "    _svh" + I + "_" + std::to_string(k) + ".start(" + cx.hist[k].expr + ");\n";
                 sva_init_ += "    {\n      auto& P = _sva" + I + ";\n      P.kind = " + std::to_string(kind) + "; P.name = \"" + cstr(name) + "\";\n";
                 for (size_t k = 0; k < cx.leaves.size(); ++k) {
                     std::string leaf = cx.leaves[k];
@@ -29162,7 +29243,11 @@ protected:
         if (any_oop_) start_body += "    _Owner _own(this);\n";
         start_body += "    _coro_sample_init();\n";
         if (coro_has_nba_) start_body += "    snap0();\n";
+        std::unordered_map<const Node*, uint64_t> started; // Processes of each module instance
         for (size_t i = 0; i < coro_init_launches_.size(); ++i) {
+            const Node* instance = coro_launch_items_[i].first->lscope;
+            while (instance && (instance->object_type() == OT::GenScope || instance->object_type() == OT::GenScopeArray)) instance = instance->parent;
+            const uint64_t place = started[instance]++;
             const std::string& hn = coro_init_launches_[i];
             start_body += "    if (!_finished) {\n";
             if (const std::string name = clock_timer(hn); !name.empty()) {
@@ -29170,6 +29255,8 @@ protected:
                 continue;
             }
             start_body += "      auto _rp = vsim_rt::VProc::spawn(nullptr, &_coro_sched);\n";
+            // Each static process has its own random numbers, and each instance the same ones (IEEE 1800-2023 18.14.1).
+            if (place) start_body += "      _rp->rng.seed(vsim_rt::process_seed(" + std::to_string(place) + "));\n";
             if (skips_settle_) start_body += "      _rp->touches = " + std::to_string(static_cast<int>(coro_touches_[i])) + ";\n";
             start_body += "      _coro_roots.push_back(_rp);\n";
             start_body += "      { vsim_rt::VProcActiveGuard _ag(_rp); (void)" + hn + "(std::move(_rp)); }\n";
@@ -29558,6 +29645,7 @@ protected:
             item_causes_[i] = uses(code, "_ctx") ? kTimePassed : 0;
         }
         used.insert(made.begin(), made.end());
+        plan_watches(ids, used);
         std::unordered_map<int, const Sig*> sigs;
         std::unordered_map<int, const Arr*> arrs;
         for (const auto& s : sigs_) sigs[s->id] = s.get();
@@ -29628,6 +29716,8 @@ protected:
         scheduled_by_.clear();
         for (int i : parts_[0].comb)
             for (int r : items_[static_cast<size_t>(i)]->rw.reads) readers_[r].insert(cell_of_.at(i));
+        for (size_t n = 0; n < watches_.size(); ++n)
+            for (int r : watches_[n].reads) readers_[r].insert(static_cast<int>(cells_.size() + n));
         const auto wake = [&](uint64_t cause, int id) {
             if (const auto r = readers_.find(id); r != readers_.end()) woken_[cause].insert(r->second.begin(), r->second.end());
         };
@@ -29833,7 +29923,7 @@ protected:
             "if", "for", "while", "switch", "return", "static_cast", "push_back", "set_wide", "set_u64", "from_sext", "from_u64", "extract", "extract_u64",
             "get64", "resize", "any", "Wide", "vsim_slice_shr", "vsim_sext", "vsim_shl", "vsim_shr", "vsim_sar", "vsim_ard", "vsim_bit", "vsim_rep",
             "vsim_map_rd", "rep_u64", "rep_wide", "zero", "ones", "fromw", "put_u64", "put_wide", "vsim_smod", "vsim_umod", "vsim_sdiv", "vsim_udiv", "vsim_par",
-            "vsim_ard_w", "vsim_bits_back", "bit_product", "bit", "shl", "shr", "low64", "parity", "put", "sv_tri_resolve_u64"};
+            "vsim_ard_w", "vsim_bits_back", "bit_product", "VSIM_ONE_BRANCH", "bit", "shl", "shr", "low64", "parity", "put", "sv_tri_resolve_u64"};
         if (reaches_objects(code) || code.find("_ctx") != std::string::npos || code.find("throw") != std::string::npos || code.find("static ") != std::string::npos) return false;
         const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
         for (size_t p = code.find('('); p != std::string::npos; p = code.find('(', p + 1)) {
@@ -30228,7 +30318,7 @@ protected:
         const bool plain = std::all_of(P.nba_sigs.begin(), P.nba_sigs.end(), [](const Sig* s) { return s->top_port || s->vkind == 0; });
         for (const Sig* s : P.nba_sigs)
             if (plain && readers_.count(s->id) && !direct_regs_.count(s->id) && !s->top_port && !s->mixed && !timed_masks_ && !s->shadow.empty()) tested.push_back(s);
-        if (tested.size() < kCompareInBlocks || tested.size() > 32 * 1024) tested.clear();
+        if (tested.size() < kCompareInBlocks) tested.clear();
         const std::unordered_set<const Sig*> blocks(tested.begin(), tested.end());
         for (const Sig* s : P.nba_sigs) {
             const auto r = readers_.find(s->id);
@@ -30330,6 +30420,8 @@ protected:
             while (first > 0 && repeats[static_cast<size_t>(first) - 1] >= first) --first;
             for (int n = first; n <= last; ++n) repeats[static_cast<size_t>(n)] = last;
         }
+        watch_word_ = used.size();
+        for (size_t n = 0; n < watches_.size(); ++n) cell_bit_.emplace_back(static_cast<int>(watch_word_ + n / 64), static_cast<int>(n % 64));
         std::unordered_map<int, const Sig*> sigs;
         for (const auto& s : sigs_) sigs[s->id] = s.get();
         std::unordered_map<int, uint32_t> wide; // Vectors that take several words
@@ -30441,13 +30533,13 @@ protected:
         // Where nearly everything changes, checking for changes only costs time. Such a model has a
         // second version that goes by the causes alone, and times both.
         const size_t total = std::accumulate(code.begin(), code.end(), size_t{0}, [](size_t n, const auto& text) { return n + text.size(); });
-        two_versions_ = spans.empty() && total <= 2048 * 1024 && !opts_.savable && !code.empty() && !cov_active_;
+        two_versions_ = watches_.empty() && spans.empty() && total <= 2048 * 1024 && !opts_.savable && !code.empty() && !cov_active_;
         std::string o = two_versions_ ? "  bool _checks = true;\n  vsim_rt::SettleTimer _timer;\n"
                                       : "  static constexpr bool _checks = true;\n";
         o += shared;
         o += "  uint64_t _changed = ~0ULL;\n  uint64_t _due = 0;\n  bool _woken = false;\n"
                         "  uint64_t _seen_touches = 0;\n" + std::string(vpi() ? "  uint64_t _seen_writes = 0;\n" : "") +
-                        "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size())) + "> _run{}" + (may_wait_ && !direct_regs_.empty() ? ", _later{}" : "") + ";\n";
+                        "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size() + watch_words())) + "> _run{}" + (may_wait_ && !direct_regs_.empty() ? ", _later{}" : "") + ";\n";
         if (cov_active_) // The cells that ran since the last comparison of the covered signals
             o += "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size())) + "> _vcov_cells{};\n";
         for (size_t n = 0; n < parts.size(); ++n)
@@ -32116,7 +32208,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         const bool mt = parts_.size() >= 2;
         std::string o;
         o += "// Generated by velosim_cc (direct C++26 RTL compiler). Do not edit.\n#pragma once\n";
-        o += "#if defined(__clang__) && defined(__OPTIMIZE__)\n#define VSIM_UNROLL _Pragma(\"clang loop unroll(full)\")\n#else\n#define VSIM_UNROLL\n#endif\n#if defined(_MSC_VER)\n#define VSIM_NOINLINE __declspec(noinline)\n#else\n#define VSIM_NOINLINE __attribute__((noinline))\n#endif\n";
+        o += "#if defined(__clang__) && defined(__OPTIMIZE__)\n#define VSIM_UNROLL _Pragma(\"clang loop unroll(full)\")\n#else\n#define VSIM_UNROLL\n#endif\n#if defined(__clang__)\n#define VSIM_ONE_BRANCH(...) __builtin_unpredictable(__VA_ARGS__)\n#else\n#define VSIM_ONE_BRANCH(...) (__VA_ARGS__)\n#endif\n#if defined(_MSC_VER)\n#define VSIM_NOINLINE __declspec(noinline)\n#else\n#define VSIM_NOINLINE __attribute__((noinline))\n#endif\n";
         o += "#include <array>\n#include <bit>\n#include <cmath>\n#include <cstddef>\n#include <cstdint>\n#include <vector>\n";
         if (any_oop_ || any_container_ || use_coro_) o += "#include <algorithm>\n#include <deque>\n#include <map>\n#include <set>\n#include <memory>\n#include <numeric>\n#include <utility>\n";
         if (method_fork_site_) o+="#include <functional>\n#include <utility>\n";
@@ -32818,12 +32910,12 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 o += "  uint8_t prev_e" + std::to_string(k) + "_" + std::to_string(i) + " = 0;\n";
                 if (has_seq_udp_) o += "  uint8_t old_e" + std::to_string(k) + "_" + std::to_string(i) + " = 0;\n";
             }
-            for (size_t i = 0; i < parts_[k].chg_code.size(); ++i) o += "  " + parts_[k].chg_types[i] + " prev_c" + std::to_string(k) + "_" + std::to_string(i) + "{};\n";
             // A change control wakes on the first evaluation. Its initial value
             // counts as a change, as in Verilator.
             if (!parts_[k].chg_code.empty()) o += "  bool _first_change" + std::to_string(k) + " = true;\n";
             o += "  bool _chg" + std::to_string(k) + " = false;\n";
             o += "  bool _dirty" + std::to_string(k) + " = true;\n";
+            if (k == 0) pin_watched_inputs();
             for (Sig* s : parts_[k].pins) o += "  " + stype(s->w) + " _pin" + std::to_string(k) + "_" + s->cpp + (s->w > 64 ? "{};\n" : " = 0;\n");
             o += "  bool pin_changed" + std::to_string(k) + "() {\n    bool c = _dirty" + std::to_string(k) + ";\n    _dirty" + std::to_string(k) + " = false;\n";
             for (Sig* s : parts_[k].pins) {
@@ -32894,6 +32986,11 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             o += "  void _sva_observe() {\n" + std::string(sva_disable_.empty() ? "" : "    _sva_disable();\n") + sva_observe_ + "  }\n";
         o += "\n";
         plan_settle();
+        for (size_t k = 0; k < parts_.size(); ++k) {
+            const auto compared = compared_changes(parts_[k]);
+            for (size_t i = 0; i < compared.size(); ++i)
+                if (compared[i]) o += "  " + parts_[k].chg_types[i] + " prev_c" + std::to_string(k) + "_" + std::to_string(i) + "{};\n";
+        }
         report_loops();
         plan_copies();
         o += plan_queue_marks();
@@ -33132,6 +33229,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             }
             if (skips_settle_) {
                 o += "    _settle_after(~0ULL);\n" + settled_forces + "  }\n" + settle_members(bodies, body_items) + loop_parts;
+                if (!watches_.empty()) o += watch_members();
                 continue;
             }
             const auto helper = [&](size_t n) {
@@ -33216,8 +33314,9 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 for (size_t i = 0; i < parts_[k].edge_code.size(); ++i)
                     o += "    " + set_last_level(k, i, parts_[k].edge_code[i]) + "\n";
         if (startup_edges_) {
-            for (size_t i = 0; i < parts_[0].chg_code.size(); ++i)
-                o += "    prev_c0_" + std::to_string(i) + " = " + parts_[0].chg_code[i] + ";\n";
+            const auto compared = compared_changes(parts_[0]);
+            for (size_t i = 0; i < compared.size(); ++i)
+                if (compared[i]) o += "    prev_c0_" + std::to_string(i) + " = " + parts_[0].chg_code[i] + ";\n";
         }
         else if (use_coro_ && !opts_.x_initial_edge) {
             // A declaration initializer comes before every process, so a clock declared as 1 has no edge at time 0.
@@ -33273,8 +33372,9 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 else
                     o += "    " + set_last_level(k, i, parts_[k].edge_code[i]) + "\n";
             }
-            for (size_t i = 0; i < parts_[k].chg_code.size(); ++i)
-                o += "    prev_c" + std::to_string(k) + "_" + std::to_string(i) + " = " + parts_[k].chg_code[i] + ";\n";
+            const auto compared = compared_changes(parts_[k]);
+            for (size_t i = 0; i < compared.size(); ++i)
+                if (compared[i]) o += "    prev_c" + std::to_string(k) + "_" + std::to_string(i) + " = " + parts_[k].chg_code[i] + ";\n";
         }
         if (!qual_reports_.empty()) o += "    _qual_report();\n";
         // A finish during startup leaves no later evaluation to drain the step.
@@ -33287,7 +33387,11 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         if (registry() && !deferred_start()) o += "    _register_vpi(nm);\n";
         o += "  }\n";
         if ((vpi() || use_coro_ || has_dpi_) && !mt) o += "  ~" + cls + "() { " + std::string(has_dpi_ ? "vsim_rt::DpiRuntime::instance().clear_model(this); " : "") + std::string(opts_.vpi_objects ? "vsim_vpi::Design::instance().end(this); " : "") + std::string(registry() ? "vsim_rt::Runtime::instance().detach(this); " : "") + std::string(use_coro_ ? "_coro_clear(); " : "") + "}\n";
-        o += "  void init_var_values() {\n" + init_code_ + "  }\n";
+        o += "  void init_var_values() {\n" + init_code_;
+        for (const auto& it : items_)
+            for (const auto& hist : it->seq_hists)
+                if (hist.starts) o += "    " + hist.var + ".start(" + hist.expr + ");\n";
+        o += sva_start_ + "  }\n";
         for (size_t k = 0; k < parts_.size(); ++k) {
             const std::string K = std::to_string(k);
             const PartInfo& P = parts_[k];
@@ -33300,10 +33404,15 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 if (s->mixed || s->partly_driven) o += "    _pending" + std::to_string(s->id) + " = {};\n";
             const bool once = keeps_shadows();
             if (once) o += "    if (_shadowed) {\n";
-            std::string changed;
-            for (Sig* s : P.nba_sigs)
-                if (!s->top_port && !direct_regs_.count(s->id) && (s->vkind || s->mixed || s->blk_process || s->blk_initial || unlisted_.count(s->id) || host_writes(s)))
+            std::string changed, equal; // `equal` checks those that initial blocks store to both places
+            for (Sig* s : P.nba_sigs) {
+                if (s->top_port || direct_regs_.count(s->id)) continue;
+                if (s->vkind || s->mixed || s->blk_process || (s->blk_initial && (s->lone_store || s->partly_driven)) || unlisted_.count(s->id) || host_writes(s))
                     changed += "      " + s->shadow + " = " + s->cpp + ";\n";
+                else if (once && s->blk_initial)
+                    equal += "      if (!(" + s->shadow + " == " + s->cpp + ")) { std::fputs(\"VELOSIM_CHECK_SETTLE shadow " + cstr(s->cpp) + "\\n\", stderr); std::abort(); }\n";
+            }
+            if (!equal.empty()) changed += "#ifdef VELOSIM_CHECK_SETTLE\n" + equal + "#endif\n";
             if (once) o += changed + "    } else {\n      _shadowed = true;\n  ";
             bool st = false;
             for (Sig* s : P.nba_sigs) st = st || (!s->top_port && !direct_regs_.count(s->id));
@@ -33407,9 +33516,11 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 }
                 o += wait_processes_ ? "      for (;;) {\n"
                                      : "      for (int _act = 0; _act < 8; ++_act) {\n";
+                if (!watches_.empty()) o += "        const bool _hit_any = _look_at_watches();\n";
+                const auto compared = compared_changes(P);
                 // With thousands of clocks one function takes a compiler very long, so their values and what they
                 // start are kept in arrays that several functions share.
-                const bool many = many_edges(k) && P.chg_code.empty() && direct_seqs_.empty() && !wait_processes_ && !delayed_edges_ &&
+                const bool many = many_edges(k) && std::none_of(compared.begin(), compared.end(), [](bool c) { return c; }) && direct_seqs_.empty() && !wait_processes_ && !delayed_edges_ &&
                     !startup_edges_ && !(has_delay_ && !oscillators_.empty());
                 const auto clock = [&](size_t i) { return many ? "_clocks" + K + "[" + std::to_string(i) + "]" : "c" + std::to_string(i); };
                 const auto start = [&](int i) { return many ? "_starts" + K + "[" + std::to_string(i) + "]" : "t" + std::to_string(i); };
@@ -33438,15 +33549,28 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                              edge_word("_fell", w) + " = " + prev + " & ~" + levels + ";\n";
                     }
                 }
-                for (size_t i = 0; i < P.chg_code.size(); ++i) o += "        const " + P.chg_types[i] + " cc" + std::to_string(i) + " = " + P.chg_code[i] + ";\n";
+                for (size_t i = 0; i < P.chg_code.size(); ++i)
+                    if (compared[i]) o += "        const " + P.chg_types[i] + " cc" + std::to_string(i) + " = " + P.chg_code[i] + ";\n";
                 int j = 0;
                 std::string any;
                 struct Run { int trigger, seq, item; };
                 std::vector<Run> run;
                 std::unordered_map<std::string, int> known; // Processes on the same clock share its check
                 std::string arm_delays;
+                std::unordered_map<int, int> watched; // Triggers that are watches
+                const auto trigger_name = [&](int trigger) {
+                    const auto w = watched.find(trigger);
+                    return w == watched.end() ? start(trigger) : watch_hit(w->second);
+                };
                 for (int ii : P.seq) {
                     const Item& it = *items_[static_cast<size_t>(ii)];
+                    if (const auto w = watch_of_.find(ii); w != watch_of_.end()) {
+                        const auto [same, fresh] = known.emplace("watch " + std::to_string(w->second), j);
+                        if (fresh) watched[j] = w->second;
+                        run.push_back({same->second, seq_id[ii], ii});
+                        j += fresh;
+                        continue;
+                    }
                     std::string t;
                     if (packed && it.wait_process < 0 && !it.edge_use.empty()) {
                         std::map<std::pair<size_t, bool>, uint64_t> edges; // By word, rising ones first
@@ -33522,7 +33646,8 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                                std::to_string(std::max(j, 1)) + "> _starts" + K + "{};\n";
                     any = "_any";
                 }
-                for (size_t i = 0; i < P.chg_code.size(); ++i) o += "        prev_c" + K + "_" + std::to_string(i) + " = cc" + std::to_string(i) + ";\n";
+                for (size_t i = 0; i < P.chg_code.size(); ++i)
+                    if (compared[i]) o += "        prev_c" + K + "_" + std::to_string(i) + " = cc" + std::to_string(i) + ";\n";
                 if (!P.chg_code.empty()) o += "        _first_change" + K + " = false;\n";
                 // Snapshot once per NBA wave for coincident edges and timed continuations.
                 // The slot advances before dispatch so delta cycles cannot replay it.
@@ -33532,6 +33657,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     if (!any.empty()) any += " || ";
                     any += "slot_due";
                 }
+                if (!watches_.empty()) any += (any.empty() ? "" : " || ") + std::string("_hit_any");
                 const auto triggered = any.empty() ? std::string("false") : any;
                 const std::string snp = (use_coro_ && coro_has_nba_ && k == 0) ? "if (!_coro_nba_pending) snap0();" : ("snap" + K + "();");
                 o += "        if (!(" + triggered + ")) break;\n"
@@ -33556,6 +33682,12 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                             moves[ready.trigger].first |= cause->second;
                             if (!quiet_seqs_.count(ready.item)) moves[ready.trigger].second |= cause->second;
                         }
+                std::map<std::tuple<size_t, uint64_t, uint64_t>, uint64_t> watch_moves; // Bits of the watches with the same causes
+                for (const auto& [t, watch] : watched)
+                    if (const auto move = moves.find(t); move != moves.end()) {
+                        watch_moves[{static_cast<size_t>(watch) / 64, move->second.first, move->second.second}] |= uint64_t{1} << (watch % 64);
+                        moves.erase(move);
+                    }
                 std::string marks;
                 size_t marked = 0;
                 const auto divide_marks = [&] {
@@ -33574,6 +33706,10 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 if (!many) for (const auto& [t, move] : moves)
                     o += "        _due |= t" + std::to_string(t) + " ? " + lit(move.first) + " : 0;\n" +
                          (move.second ? "        _changed |= t" + std::to_string(t) + " ? " + lit(move.second) + " : 0;\n" : std::string());
+                for (const auto& [at, bits] : watch_moves) {
+                    const auto [word, due, changed] = at;
+                    o += "        if (_hit[" + std::to_string(word) + "] & " + lit(bits) + ") { _due |= " + lit(due) + ";" + (changed ? " _changed |= " + lit(changed) + ";" : std::string()) + " }\n";
+                }
                 // Without delays the later peers follow from the triggers, for those processes that may finish.
                 std::unordered_map<int, std::string> pending;
                 if (wait_processes_ && !counts) {
@@ -33631,8 +33767,8 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                             }
                             joined_seqs += (direct ? "  template<bool _checked> void " : "  void ") + name + (direct && may_wait_ ? "(const DirectRegs0& _was) {\n" : "() {\n") + body + marked + "  }\n";
                             const std::string args = may_wait_ ? "(_was)" : "()";
-                            if (direct) stores += "        if (t" + std::to_string(trigger) + ") " + (two_versions_ ? "_checks ? " + name + "<true>" + args + " : " + name + "<false>" + args : name + "<true>" + args) + ";\n";
-                            if (direct) stored.insert("t" + std::to_string(trigger));
+                            if (direct) stores += "        if (" + trigger_name(trigger) + ") " + (two_versions_ ? "_checks ? " + name + "<true>" + args + " : " + name + "<false>" + args : name + "<true>" + args) + ";\n";
+                            if (direct) stored.insert(trigger_name(trigger));
                             else joined[g.items.front()] = name + "();";
                             gone.insert(g.items.begin() + (direct ? 0 : 1), g.items.end());
                         }
@@ -33720,6 +33856,8 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 int outlined = 0;
                 std::string calls; // Of the function being filled
                 size_t filled = 0;
+                std::string watch_calls;
+                int watch_word = 0, watch_functions = 0;
                 for (size_t r = 0; r < run.size(); ++r) {
                     std::string& o_run = many ? dispatch : o;
                     const bool opens = r == 0 || run[r - 1].trigger != run[r].trigger;
@@ -33730,6 +33868,20 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     if (cov_active_) call += "_vcov_next |= " + lit(cov_triggers_[run[r].item]) + "; ";
                     const auto group = joined.find(run[r].item);
                     call += group != joined.end() ? group->second : run_process("seq" + std::to_string(run[r].seq) + "();");
+                    if (watched.contains(run[r].trigger)) {
+                        // Neighbors in one word share a function, which is only called when one of them has changed.
+                        const int first = watched.at(run[r].trigger), word = first / 64;
+                        if (watch_calls.empty()) watch_word = word;
+                        watch_calls += "    if (" + watch_hit(first) + ") { " + call + " }\n";
+                        const auto next = r + 1 < run.size() ? watched.find(run[r + 1].trigger) : watched.end();
+                        if (next == watched.end() || next->second / 64 != watch_word) {
+                            const std::string name = "_watched" + std::to_string(watch_functions++);
+                            joined_seqs += "  void " + name + "() {\n" + watch_calls + "  }\n";
+                            o_run += "        if (_hit[" + std::to_string(watch_word) + "]) " + name + "();\n";
+                            watch_calls.clear();
+                        }
+                        continue;
+                    }
                     o_run += opens ? "        if (" + start(run[r].trigger) + ") { " : outline ? "" : "          ";
                     if (!outline) o_run += call;
                     else {
@@ -33762,7 +33914,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     // must still see the old values. Then the new ones are kept aside.
                     std::set<std::string> movers;
                     for (const auto& ready : run)
-                        if (clock_seqs_.count(ready.item)) movers.insert("t" + std::to_string(ready.trigger));
+                        if (clock_seqs_.count(ready.item)) movers.insert(trigger_name(ready.trigger));
                     std::string wait = "_held", any_stored;
                     for (const auto& t : movers) wait += " || " + t;
                     if (commits_early()) wait += " || !_coro_quiet()";
@@ -33979,7 +34131,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         }
         for (auto& a : arrs_) {
             if (a->sv_name.empty() || a->akind != 0 || a->elem_cls || a->elem_is_str || a->elem_is_event || a->cpp.rfind("f_", 0) == 0) continue;
-            if (state && unread_.contains(a->id)) continue;
+            if (a->function_local || a->block_array || (state && unread_.contains(a->id))) continue; // The model holds none of these.
             names.next() += "    rt.add_arr(" + std::to_string(a->scope_idx) + ", \"" + cstr(a->sv_name) + "\", static_cast<void*>(" + a->cpp + ".data()), " +
                  std::to_string(a->ew) + ", sizeof(" + stype(a->ew) + "), " + std::to_string(a->lo) + ", " + std::to_string(a->depth) + ", " +
                  (a->esgn ? "true" : "false") + ");\n" +
@@ -34098,6 +34250,11 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         std::string val = gen(s->init, W, sw.s);
         if (W > s->w) val = fit(val, W, false, s->w);
         o += "    " + s->cpp + " = " + (s->w > 64 ? val : "static_cast<" + stype(s->w) + ">(" + val + ")") + ";\n";
+    }
+
+    void set_net_type(Sig& s, Node* net) {
+        s.net_type = static_cast<int>(net->get_field_int("VpiNetType"));
+        if (s.net_type == V::VpiTriReg) unsupported(net, "trireg net '" + net->name() + "', which would have to keep its charge while nothing drives it");
     }
 
     void gen_init_values() {
@@ -34649,6 +34806,7 @@ EmitResult Gen::run() {
     proven_cases_.clear();
     sva_past_variables_ = 0;
     for (auto& a : arrs_) a->forget_stores();
+    for (auto& s : sigs_) s->lone_store = false;
     for (auto& f : fns_) f->generated = false;
     for (auto& c : classes_)
         for (Fn* m : c->methods) gen_fn(m);

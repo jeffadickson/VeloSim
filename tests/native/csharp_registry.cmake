@@ -87,16 +87,17 @@ set(registered_probes
   splitblocks
   splitkeeps
   consttables consttableonly waitskip manyclocks manyedges wholearrays manymemories latestores plaindelays manyparts splitbus sharedreset localwires
-  partlydriven
+  partlydriven processseeds
   splitflow wholebits boolasserts trackedasserts
   directregs outlinedregs paddedregs viflogic manyregs
   partloops dividedloop partlyloop recordfields
-  sharedcode portarrays bitproduct
+  sharedcode portarrays bitproduct searchloops
   forceskip
   quietclock briefsteps
   clocksteps clocknba waitloops
   delayedassigns delayedclock
   elementparts elementparts_4state
+  changewatch
   countedloops widework
   sharedcopies
   foldedwires
@@ -106,7 +107,7 @@ set(registered_probes
   typebase functionbounds functioncycle scopeset seeded badseed process
   forkstate detached badfork proctimed procfinal
   sequence ordered unsigned frontfix backfix impure stop quiescent
-  forcerelease sliceforce settlereads covergroups covergroupforms crossbins covergroupcounts pastenable classcovergroups moduleclasses nestedprops disablecurrent disableearly
+  forcerelease sliceforce settlereads covergroups covergroupforms crossbins covergroupcounts pastenable sampledclocks pastinitial globalclock bindlist nettypes classcovergroups moduleclasses nestedprops disablecurrent disableearly
   changeblocks badforce procassign badprocstmt namedfork_sync baddisable
   alias_live priorityb badargs coro_fork_disable coro_4state_reject
   realargs killedwait

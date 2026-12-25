@@ -2043,6 +2043,8 @@ inline std::mt19937_64& sv_rng() {
     static std::mt19937_64 rng(0x9e3779b97f4a7c15ULL);
     return active_process_rng ? *active_process_rng : rng;
 }
+// Where the generator of the static process number `place` of a module instance starts
+inline uint64_t process_seed(uint64_t place) { return 0x9e3779b97f4a7c15ULL * (place + 1); }
 inline void sv_srandom(uint64_t seed) { sv_rng().seed(seed); }
 inline uint64_t sv_rand() { return sv_rng()(); }
 inline uint64_t sv_urandom_range(uint64_t hi, uint64_t lo) {
@@ -3583,6 +3585,11 @@ class SettleTimer {
     bool timing_ = false, checks_ = true;
     uint64_t start_ = 0, start_time_ = 0;
     std::array<double, Turns> times_{}; // With and without checks in turns
+    // VELOSIM_SETTLE=checked or =plain keeps every model on that version, so that two runs do the same work.
+    const std::string_view pinned_ = [] {
+        const char* const name = std::getenv("VELOSIM_SETTLE");
+        return std::string_view(name ? name : "");
+    }();
 
     void begin_turn() {
         checks_ = turn_ % 2 == 0;
@@ -3602,6 +3609,10 @@ public:
     bool step(bool may_change, uint64_t now) {
         ++steps_;
         if (steps_ < next_ || !may_change) return checks_;
+        if (pinned_ == "checked" || pinned_ == "plain") {
+            next_ = std::numeric_limits<uint32_t>::max();
+            return checks_ = pinned_ == "checked";
+        }
 #ifdef VELOSIM_CHECK_SETTLE
         next_ = steps_ + 64;
         checks_ = !checks_;
@@ -3634,13 +3645,17 @@ public:
 struct RegisterAt { uint32_t at, size, first; uint64_t causes; };
 struct ReaderMark { uint32_t word; uint64_t bits; };
 
+// The number of a register. The highest one stands for none.
+template<size_t Count> using RegisterNumber = std::conditional_t<(Count < 0xffff), uint16_t, uint32_t>;
+
 // The register that each byte belongs to. Neighbors that share their marks count as one.
-template<size_t Bytes, size_t Count> constexpr std::array<uint16_t, Bytes> register_owners(const RegisterAt (&regs)[Count]) {
-    std::array<uint16_t, Bytes> owner{};
-    for (auto& o : owner) o = 0xffff;
-    uint16_t group = 0;
+template<size_t Bytes, size_t Count> constexpr std::array<RegisterNumber<Count>, Bytes> register_owners(const RegisterAt (&regs)[Count]) {
+    using Number = RegisterNumber<Count>;
+    std::array<Number, Bytes> owner{};
+    for (auto& o : owner) o = std::numeric_limits<Number>::max();
+    Number group = 0;
     for (size_t r = 0; r + 1 < Count; ++r) {
-        if (r == 0 || regs[r].first != regs[r - 1].first) group = static_cast<uint16_t>(r);
+        if (r == 0 || regs[r].first != regs[r - 1].first) group = static_cast<Number>(r);
         for (uint32_t b = 0; b < regs[r].size; ++b) owner[regs[r].at + b] = group;
     }
     return owner;
@@ -3707,15 +3722,16 @@ inline uint64_t differing_bytes(const unsigned char* a, const unsigned char* b) 
 
 // Bytes of a block that belong to registers, the last byte of each owner's share, and all before it in that share.
 struct RegisterBytes { uint64_t used, last, before; };
-template<size_t Bytes> constexpr std::array<RegisterBytes, (Bytes + 63) / 64> register_bytes(const std::array<uint16_t, Bytes>& owner) {
+template<size_t Bytes, class Number> constexpr std::array<RegisterBytes, (Bytes + 63) / 64> register_bytes(const std::array<Number, Bytes>& owner) {
+    constexpr Number none = std::numeric_limits<Number>::max();
     std::array<RegisterBytes, (Bytes + 63) / 64> blocks{};
     for (size_t start = 0; start < Bytes; start += 64) {
         auto& block = blocks[start / 64];
-        uint16_t next = 0xffff;
+        Number next = none;
         for (size_t at = std::min(start + 64, Bytes); at-- > start;) {
             const uint64_t bit = uint64_t{1} << (at % 64);
-            if (owner[at] != 0xffff) block.used |= bit;
-            if (owner[at] != 0xffff && owner[at] != next) {
+            if (owner[at] != none) block.used |= bit;
+            if (owner[at] != none && owner[at] != next) {
                 block.last |= bit;
                 next = owner[at];
             } else {
@@ -3749,7 +3765,7 @@ template<size_t Count, size_t Marks> constexpr std::array<FirstMarks, Count> fir
 // the blocks with changes first and then goes through all their bits in one loop, without branches that depend on them.
 template<typename Regs, size_t Count, size_t Marks>
 inline void mark_changed(const Regs& old_values, const Regs& new_values, uint64_t fired,
-                         const std::array<RegisterBlocks, (sizeof(Regs) + 63) / 64>& runs, const std::array<uint16_t, sizeof(Regs)>& owner,
+                         const std::array<RegisterBlocks, (sizeof(Regs) + 63) / 64>& runs, const std::array<RegisterNumber<Count>, sizeof(Regs)>& owner,
                          const std::array<RegisterBytes, (sizeof(Regs) + 63) / 64>& blocks,
                          const std::array<FirstMarks, Count>& firsts, const ReaderMark (&marks)[Marks], uint64_t* run) {
     const auto* a = reinterpret_cast<const unsigned char*>(&old_values);
