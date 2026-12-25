@@ -3360,6 +3360,95 @@
    "started": "02:09",
    "build": {},
    "failure": "generate: stopped after 300 s"
+  },
+  "XuanTie-C910": {
+   "program": "cmark",
+   "started": "02:20",
+   "build": {
+    "velosim": {
+     "elaborate": 36.3,
+     "generate": 193.7,
+     "compile": 435.3
+    },
+    "verilator": {
+     "verilate": 89.6,
+     "compile": 338.5
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    128,
+    128,
+    5,
+    5,
+    5,
+    5
+   ],
+   "check": {
+    "cycles": 4470
+   },
+   "speed": {
+    "velosim": {
+     "rate": 692.9900698332625,
+     "slowest": 499.00805004815606,
+     "fastest": 2843.3350310226833,
+     "cycles": 30560,
+     "seconds": 44.099,
+     "start": 0.036,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 461.4607369323605,
+     "slowest": 379.9519960047913,
+     "fastest": 3606.090329703912,
+     "cycles": 18290,
+     "seconds": 39.635,
+     "start": 0.16,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.73,
+    "windows_before": 28.0,
+    "windows_between": [
+     99.0,
+     45.0,
+     93.0,
+     97.0
+    ],
+    "others": 0.0,
+    "windows_after": 87.0
+   },
+   "hot": {
+    "samples": 7715,
+    "functions": {
+     "eval_p0": 5.2,
+     "void vsim_rt::mark_changed<Vt::NbaRegs0, 34117ul, 28362ul>": 4.8,
+     "_settle_after": 3.4,
+     "library (library)": 2.2,
+     "commit0": 1.4,
+     "vsim_rt::differing_bytes": 1.2,
+     "_settle_part1364": 0.4,
+     "_settle_part712": 0.4,
+     "_seq_group0_955": 0.4,
+     "_seq_group0_992": 0.4
+    },
+    "lines": {
+     "40: [[gnu::always_inline]] void push_back(T&& w) { word_ |= bit_; std::vector<T>::push_back(std::move(w)); }": 0.4,
+     "2083690: if (!(t0 || t1 || t2 || t3 || t4 || t5 || t6 || t7 || t8 || t9 || t10 || t11 || t12 || t13 || t14 || t15 || t16 || t17 || t18 || t19 || t20 || t21 || t22 || t23 || t24 || t25 || t26 || t27 || t28 || t29 || t30 || t31 || t32 || t33 || t34 ||": 0.2,
+     "2462652: N0.s432801_PortADataOut = static_cast<uint8_t>(vsim_ard(a432800_mem, static_cast<int64_t>(static_cast<uint64_t>(s432751_addr)), 0));": 0.1,
+     "154003: template <class T, size_t N> static inline uint64_t vsim_ard(const std::array<T, N>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo); return k < N ? static_cast<uint64_t>(a[k]) : 0ULL; }": 0.1,
+     "2083260: const bool t71 = (((_fell & 0x10ULL) | (_rosew1 & 0x1ULL)) != 0);": 0.1,
+     "2447519: N0.s194974_PortADataOut = static_cast<uint8_t>(vsim_ard(a194973_mem, static_cast<int64_t>(static_cast<uint64_t>(s194953_addr)), 0));": 0.1,
+     "2082695: bool _launched = _coro_nba_pending; // By a process that suspends": 0.1,
+     "2451823: if ((static_cast<uint64_t>(s288853_write_en) != 0)) {": 0.1,
+     "2448809: N0.s195310_PortADataOut = static_cast<uint8_t>(vsim_ard(a195309_mem, static_cast<int64_t>(static_cast<uint64_t>(s194953_addr)), 0));": 0.1,
+     "2447422: void _seq_group0_960() {": 0.1
+    }
+   }
   }
  },
  "not_run": [],

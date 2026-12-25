@@ -22,6 +22,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | PicoRV32 | Dhrystone | 3.92M | 5.34M | 1.36x faster (uncertain) | +994% | skipped | same |
 | FFT-parallel | 64 points, 1 block per clock | 498.7K | 700.1K | 1.40x faster (uncertain) | first time | skipped | same |
 | Ethernet10G | random packets, two clocks | 1.59M | 2.30M | 1.45x faster (uncertain) | first time | skipped | same |
+| XuanTie-C910 | cmark | 461 | 693 | 1.50x faster (uncertain) | first time | skipped | not compared |
 | biRISC-V | sorting, CRC, matrices, primes | 1.14M | 1.72M | 1.50x faster (uncertain) | first time | skipped | same |
 | JPEG | decodes a 256 x 192 picture | 1.91M | 2.87M | 1.51x faster (uncertain) | first time | skipped | same |
 | FIR-bank | 32 taps, 16 channels | 2.80M | 4.56M | 1.63x faster (uncertain) | first time | skipped | same |
@@ -237,6 +238,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 1.2%, line `99338: s18462_in_tmp.set_u64(_t91004, 1, ((0x1ULL != 0) ? (s18456_in_i).bit((int64_t{_i91003} * -1 + 108)) : (`
   - 1.0%, line `302: uint64_t get64(int64_t pos) const { if (pos < 0) return (-pos >= 64) ? 0ULL : (w[0] << static_cast<unsign`
   - 0.6%, line `304: template <unsigned OB> Wide<OB> extract(int64_t lo) const { Wide<OB> r;`
+- **XuanTie-C910**: `eval_p0` 5%, `void vsim_rt::mark_changed<Vt::NbaRegs0, 34117ul, 28362ul>` 5%, `_settle_after` 3%, `library (library)` 2%, `commit0` 1%
+  - 0.4%, line `40: [[gnu::always_inline]] void push_back(T&& w) { word_ |= bit_; std::vector<T>::push_back(std::move(w)); }`
+  - 0.2%, line `2083690: if (!(t0 || t1 || t2 || t3 || t4 || t5 || t6 || t7 || t8 || t9 || t10 || t11 || t12 || t13 || t14 || `
+  - 0.1%, line `2462652: N0.s432801_PortADataOut = static_cast<uint8_t>(vsim_ard(a432800_mem, static_cast<int64_t>(static_cast`
 
 ## Uncertain timings
 
@@ -268,5 +273,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - XuanTie-C906: Windows was 91% busy before the runs, Windows was 96% busy after the runs, Windows was up to 91% busy between the runs, Verilator's runs went from 25.9K to 30.7K
 - Vortex: Windows was 39% busy before the runs, Windows was 100% busy after the runs, Windows was up to 100% busy between the runs, VeloSim's runs went from 4.9K to 9.1K, Verilator's runs went from 15.4K to 43.7K
 - OpenPiton: Windows was 26% busy before the runs, Windows was 28% busy after the runs, Windows was up to 37% busy between the runs, Verilator's runs went from 58.9K to 75.9K
+- XuanTie-C910: Windows was 28% busy before the runs, Windows was 87% busy after the runs, Windows was up to 99% busy between the runs, VeloSim's runs went from 499 to 2.8K, Verilator's runs went from 380 to 3.6K
 
 The run was still going when this was written.
