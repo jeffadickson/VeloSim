@@ -5,6 +5,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 
 | Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Unchanged logic | Waveforms |
 |---|---|---|---|---|---|---|---|
+| OpenPiton | dhry | 73.5K | 2.0K | 37.2x slower (uncertain) | first time | recalculated: combinational logic uses objects | not compared |
 | AXI-Crossbar | random bursts, 8 masters, 8 memories | 298.0K | 62.1K | 4.8x slower (uncertain) | first time | skipped | same |
 | Vortex | sgemm | 23.4K | 7.0K | 3.3x slower (uncertain) | first time | skipped | differ |
 | XuanTie-C906 | cmark | 27.9K | 16.9K | 1.7x slower (uncertain) | first time | skipped | same |
@@ -35,6 +36,13 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 
 ## Where VeloSim is behind, worst first
 
+- **OpenPiton**, 0.03 of Verilator's speed. Functions: `_comb_part0_141` 4%, `vsim_rt::Wide<364u> vsim_rt::Wide<2912u>::extract<364u>` 3%, `library (library)` 2%
+  - 1.2%, line `99338: s18462_in_tmp.set_u64(_t91004, 1, ((0x1ULL != 0) ? (s18456_in_i).bit((int64_t{_i91003} * -1 + 108)) : (s18456_in_i).bit((int64_t{_i91003}))));`
+  - 1.0%, line `302: uint64_t get64(int64_t pos) const { if (pos < 0) return (-pos >= 64) ? 0ULL : (w[0] << static_cast<unsigned>(-pos)); if (pos >= static_cast<int64_t>(Bits)) return 0; const unsigned wi = static_cast<unsigned>(pos >> 6), off = static_cast<uns`
+  - 0.6%, line `304: template <unsigned OB> Wide<OB> extract(int64_t lo) const { Wide<OB> r;`
+  - 0.6%, line `114877: if ((_old1934 == s1623_transducer_l15_rqtype) && (_old1935 == s1624_transducer_l15_amo_op) && (_old1936 == s1625_transducer_l15_nc) && (_old1938 == s1627_transducer_l15_threadid) && (_old1939 == s1628_transducer_l15_prefetch) && (_old1940 =`
+  - 0.4%, line `131646: s25002_data_internal = static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint64_t>(vsim_ard(a25004_storage_data_f, static_cast<int64_t>(static_cast<uint64_t>(R0.s25005_head_ptr_f)), 0)))));`
+  - 0.4%, line `245: else { uint64_t d = 0; for (unsigned i = 0; i < Words; ++i) d |= a.w[i] ^ b.w[i]; return d == 0; }`
 - **AXI-Crossbar**, 0.21 of Verilator's speed. Functions: `vsim_rt::Wide<96u> vsim_rt::Wide<768u>::extract<96u>` 5%, `eval_p0` 4%, `void vsim_rt::Wide<1953u>::set_wide<74u>` 4%
   - 1.3%, line `336: uint64_t rest = to[0] & below(off);`
   - 0.4%, line `339: if (off + tail <= 64) to[n - 1] = (to[n - 1] & ~below(off + tail)) | rest;`
@@ -222,6 +230,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.3%, line `52438: s6162_rdata_w = ((static_cast<uint64_t>((static_cast<uint64_t>(R0.s6152_prev_write) != 0) && (static_ca`
   - 0.2%, line `173822: const uint64_t _levelsw3 = static_cast<uint64_t>(c192) | static_cast<uint64_t>(c193) << 1 | static_cas`
   - 0.2%, line `302: uint64_t get64(int64_t pos) const { if (pos < 0) return (-pos >= 64) ? 0ULL : (w[0] << static_cast<unsign`
+- **OpenPiton**: `_comb_part0_141` 4%, `vsim_rt::Wide<364u> vsim_rt::Wide<2912u>::extract<364u>` 3%, `library (library)` 2%, `eval_p0` 2%, `_comb_part0_63` 2%
+  - 1.2%, line `99338: s18462_in_tmp.set_u64(_t91004, 1, ((0x1ULL != 0) ? (s18456_in_i).bit((int64_t{_i91003} * -1 + 108)) : (`
+  - 1.0%, line `302: uint64_t get64(int64_t pos) const { if (pos < 0) return (-pos >= 64) ? 0ULL : (w[0] << static_cast<unsign`
+  - 0.6%, line `304: template <unsigned OB> Wide<OB> extract(int64_t lo) const { Wide<OB> r;`
 
 ## Uncertain timings
 
@@ -252,5 +264,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - XuanTie-E906: Windows was 61% busy before the runs, Windows was 40% busy after the runs, Windows was up to 60% busy between the runs, VeloSim's runs went from 54.6K to 78.3K, Verilator's runs went from 81.9K to 111.2K
 - XuanTie-C906: Windows was 91% busy before the runs, Windows was 96% busy after the runs, Windows was up to 91% busy between the runs, Verilator's runs went from 25.9K to 30.7K
 - Vortex: Windows was 39% busy before the runs, Windows was 100% busy after the runs, Windows was up to 100% busy between the runs, VeloSim's runs went from 4.9K to 9.1K, Verilator's runs went from 15.4K to 43.7K
+- OpenPiton: Windows was 26% busy before the runs, Windows was 28% busy after the runs, Windows was up to 37% busy between the runs, Verilator's runs went from 58.9K to 75.9K
 
 The run was still going when this was written.

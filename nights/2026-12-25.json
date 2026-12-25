@@ -3206,6 +3206,124 @@
     7
    ],
    "failure": "check: output differs: 'spmd_testbench.clock_gen with cycle_time_p        1000', Verilator 'MACHINE SETTINGS:'"
+  },
+  "OpenPiton": {
+   "program": "dhry",
+   "started": "02:00",
+   "build": {
+    "velosim": {
+     "elaborate": 7.8,
+     "generate": 23.1,
+     "compile": 38.0
+    },
+    "verilator": {
+     "verilate": 10.3,
+     "compile": 29.8
+    }
+   },
+   "skipping": {
+    "on": false,
+    "reason": "combinational logic uses objects"
+   },
+   "loops": [
+    743,
+    558,
+    31,
+    29,
+    2,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "check": {
+    "cycles": 4753
+   },
+   "speed": {
+    "velosim": {
+     "rate": 1976.0942633785266,
+     "slowest": 1941.1361814150823,
+     "fastest": 1991.6792911030077,
+     "cycles": 8372,
+     "seconds": 4.237,
+     "start": 0.075,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 73454.26471170472,
+     "slowest": 58881.95327754361,
+     "fastest": 75885.32998601142,
+     "cycles": 333951,
+     "seconds": 4.546,
+     "start": 0.003,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.51,
+    "windows_before": 26.0,
+    "windows_between": [
+     26.0,
+     33.0,
+     30.0,
+     37.0
+    ],
+    "others": 0.03,
+    "windows_after": 28.0
+   },
+   "hot": {
+    "samples": 1079,
+    "functions": {
+     "_comb_part0_141": 3.8,
+     "vsim_rt::Wide<364u> vsim_rt::Wide<2912u>::extract<364u>": 2.6,
+     "library (library)": 2.4,
+     "eval_p0": 1.8,
+     "_comb_part0_63": 1.7,
+     "_comb_part0_154": 1.4,
+     "_comb_part0_127": 1.0,
+     "_comb_part0_149": 1.0,
+     "_comb_part0_89": 1.0,
+     "_comb_part0_36": 0.9
+    },
+    "lines": {
+     "99338: s18462_in_tmp.set_u64(_t91004, 1, ((0x1ULL != 0) ? (s18456_in_i).bit((int64_t{_i91003} * -1 + 108)) : (s18456_in_i).bit((int64_t{_i91003}))));": 1.2,
+     "302: uint64_t get64(int64_t pos) const { if (pos < 0) return (-pos >= 64) ? 0ULL : (w[0] << static_cast<unsigned>(-pos)); if (pos >= static_cast<int64_t>(Bits)) return 0; const unsigned wi = static_cast<unsigned>(pos >> 6), off = static_cast<uns": 1.0,
+     "304: template <unsigned OB> Wide<OB> extract(int64_t lo) const { Wide<OB> r;": 0.6,
+     "114877: if ((_old1934 == s1623_transducer_l15_rqtype) && (_old1935 == s1624_transducer_l15_amo_op) && (_old1936 == s1625_transducer_l15_nc) && (_old1938 == s1627_transducer_l15_threadid) && (_old1939 == s1628_transducer_l15_prefetch) && (_old1940 =": 0.6,
+     "131646: s25002_data_internal = static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint64_t>(vsim_ard(a25004_storage_data_f, static_cast<int64_t>(static_cast<uint64_t>(R0.s25005_head_ptr_f)), 0)))));": 0.4,
+     "245: else { uint64_t d = 0; for (unsigned i = 0; i < Words; ++i) d |= a.w[i] ^ b.w[i]; return d == 0; }": 0.4,
+     "96050: void _comb_part0_71() {": 0.4,
+     "409: static inline uint64_t vsim_shr(uint64_t a, uint64_t s) { return s >= 64u ? 0ULL : (a >> s); }": 0.4,
+     "66324: s2680_valid_out_internal = static_cast<uint8_t>(static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>(static_cast<uint64_t>(static_cast<uint64_t>(R0.s2687_elements_in_array_f) != 0x0ULL)))));": 0.3,
+     "99335: for (int32_t _i91003 = 0; _i91003 <= 108; _i91003 += 1) {": 0.3
+    }
+   }
   }
  },
  "not_run": [],
