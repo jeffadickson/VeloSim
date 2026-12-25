@@ -1836,6 +1836,35 @@ foreach(probe IN LISTS selected_probes)
     if(NOT model MATCHES "= vsim_bits_back\\(")
       message(FATAL_ERROR "A loop that turns a vector around still moves single bits")
     endif()
+  elseif(probe STREQUAL "trackedasserts")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0: 238 685
+1: 475 446
+2: 659 263
+3: 533 391
+4: 131 792
+5: 62 861
+6: 43 879
+7: 131 107
+8: 106 131
+9: 119 334
+10: 919 0
+11: 239 684
+12: 576 229
+13: 799 0
+14: 238 1651
+15: 1651 237
+16: 226 641
+17: 237 623
+18: 72 852
+19: 208 607
+20: 204 199
+236")
+      message(FATAL_ERROR "Sequences of fixed length count something else ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "_sva16.open" OR model MATCHES "_sva17.open")
+      message(FATAL_ERROR "Attempts must be bits of a word if, and only if, one is long enough")
+    endif()
   elseif(probe STREQUAL "boolasserts")
     if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0: 687 237
 1: 677 246
