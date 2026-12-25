@@ -710,10 +710,25 @@
                     pass(to, from);
                 });
             }
-            // Single bits of a wide vector cost more apart than together.
+            // Single bits of a wide vector cost more apart than together, above all where several places use it whole.
+            // What is copied to or from such a vector then stays whole too, or each copy would have to join the pieces.
             size_t dropped = 0;
-            for (const auto& [id, at] : cuts)
-                if (at.size() + 1 > open.at(id)->w / 6 || whole_elements(id, at, read[id])) dropped += records.erase(id);
+            std::set<int> small, joined; // Vectors with small pieces, and those of them that stay whole
+            for (const auto& [id, at] : cuts) {
+                const int64_t w = open.at(id)->w, pieces = static_cast<int64_t>(at.size()) + 1;
+                if (pieces > w / 6 || whole_elements(id, at, read[id])) { dropped += records.erase(id); continue; }
+                if (pieces <= w / 8) continue;
+                small.insert(id);
+                if (std::ranges::count_if(read[id], [&](const auto& bits) { return bits.first <= 0 && bits.second >= w; }) > 1) joined.insert(id);
+            }
+            for (size_t before = 0; before != joined.size();) {
+                before = joined.size();
+                links([&](const Bits& to, const Bits& from) {
+                    const int a = to.sig->id, b = from.sig->id;
+                    if (small.contains(a) && small.contains(b) && (joined.contains(a) || joined.contains(b))) joined.insert({a, b});
+                });
+            }
+            for (int id : joined) dropped += records.erase(id);
             if (!dropped) break;
         }
         for (int id : records) {
