@@ -354,7 +354,7 @@
     // Uses the accesses found by the first pass to give the parts of a wire variables of their own. A vector qualifies
     // if every access is at a constant position and every read lies within bits that are written together. One of over
     // 64 bits, such as a record, may also be read and written whole. It is cut where it is written in parts and where
-    // parts are copied, and so are the vectors it is copied to and from. True if logic must be generated again.
+    // parts are copied between two of them, and these cuts pass on along all copies. True if logic must be generated again.
     bool split_buses() {
         if (!may_drop_wires()) return false;
         std::unordered_map<int, Sig*> open;
@@ -547,6 +547,7 @@
             for (int id : records)
                 for (const auto& [lo, hi] : written.at(id)) { cut(open.at(id), lo); cut(open.at(id), hi); }
             links([&](const Bits& to, const Bits& from) {
+                if (!records.contains(to.sig->id) || !records.contains(from.sig->id)) return;
                 for (const Bits& b : {to, from}) { cut(b.sig, b.lo); cut(b.sig, int64_t{b.lo} + b.w); }
             });
             for (bool more = true; more;) {
