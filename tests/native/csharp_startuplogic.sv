@@ -8,7 +8,7 @@ module startuplogic;
     reg clk = 0, high = 1;
     bit [2:0] n;
     wire reset = n == 0, copied = reset, low = !(n == 0), gated = high & ~n[2];
-    wire inverted = ~clk, same = high, constant = 1'b1;
+    wire inverted = ~clk, same = high, constant = 1'b1, tied = 1'b0, open = ~tied, folded = open & constant;
     logic block;
     logic [3:0] a, b;
     int logic_rises = 0, other_edges = 0, falls = 0;
@@ -21,7 +21,7 @@ module startuplogic;
     always @(posedge gated) logic_rises++;
     always @(posedge block) logic_rises++;
     always @(negedge low) falls++;
-    always @(posedge inverted or posedge same or posedge constant or posedge high) other_edges++;
+    always @(posedge inverted or posedge same or posedge constant or posedge folded or posedge high) other_edges++;
 
     initial begin
         #1;

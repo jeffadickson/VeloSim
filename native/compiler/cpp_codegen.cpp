@@ -30374,17 +30374,40 @@ protected:
             sigs.emplace(s->id, s.get());
             if (!s->copy_of) ids.emplace(std::string_view(s->cpp).substr(s->cpp.find('.') + 1), s->id);
         }
+        const auto logic = [](const Item* it) { return it->k == IK::Cont || it->k == IK::Bind || it->k == IK::Comb; };
+        // Signals that follow only from constants, through any number of steps. A loop isn't one.
+        std::unordered_map<int, bool> constants;
+        const auto constant = [&](int first) {
+            for (std::vector<int> open{first}; !open.empty();) {
+                const int id = open.back();
+                const auto [known, added] = constants.emplace(id, false);
+                const auto by = writers.find(id);
+                if (by == writers.end()) {
+                    const auto sig = sigs.find(id);
+                    known->second = sig != sigs.end() && !sig->second->top_port && !host_writes(sig->second);
+                } else if (std::all_of(by->second.begin(), by->second.end(), logic)) {
+                    bool all = true;
+                    for (const Item* it : by->second)
+                        for (int r : it->rw.reads) {
+                            if (const auto from = constants.find(r); from != constants.end()) all = all && from->second;
+                            else if (added) open.push_back(r);
+                        }
+                    if (added && open.back() != id) continue; // First what it reads
+                    known->second = all;
+                }
+                open.pop_back();
+            }
+            return constants.at(first);
+        };
         const auto by_logic = [&](int id) {
             for (std::set<int> seen; seen.insert(id).second;) {
                 const auto by = writers.find(id);
                 if (by == writers.end()) return false;
                 std::set<int> from;
                 for (const Item* it : by->second) {
-                    if (it->k != IK::Cont && it->k != IK::Bind && it->k != IK::Comb) return false;
-                    for (int r : it->rw.reads) {
-                        const auto sig = sigs.find(r);
-                        if (r != id && (writers.contains(r) || (sig != sigs.end() && (sig->second->top_port || host_writes(sig->second))))) from.insert(r);
-                    }
+                    if (!logic(it)) return false;
+                    for (int r : it->rw.reads)
+                        if (r != id && !constant(r)) from.insert(r);
                 }
                 if (from.empty()) return false;
                 const auto only = sigs.find(*from.begin());
