@@ -5,7 +5,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 
 | Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Unchanged logic | Waveforms |
 |---|---|---|---|---|---|---|---|
-| OpenPiton | dhry | 73.5K | 2.0K | 37.2x slower (uncertain) | first time | recalculated: combinational logic uses objects | not compared |
+| OpenPiton | dhry | 73.5K | 2.0K | 37.2x slower (uncertain) | first time | recalculated: combinational logic uses objects | same |
 | AXI-Crossbar | random bursts, 8 masters, 8 memories | 298.0K | 62.1K | 4.8x slower (uncertain) | first time | skipped | same |
 | Vortex | sgemm | 23.4K | 7.0K | 3.3x slower (uncertain) | first time | skipped | differ |
 | XuanTie-C906 | cmark | 27.9K | 16.9K | 1.7x slower (uncertain) | first time | skipped | same |
@@ -82,6 +82,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 ## Notes
 
 - Vortex waveforms: 7010 tb.mem_rsp[0].data_d [511:0] 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+- The results branch could not be read (git ls-remote: fatal: unable to access 'https://github.com/jeffadickson/VeloSim/': Could not resolve host: github.com).
 
 ## Failures
 
@@ -89,6 +90,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - **NVDLA**: generate: stopped after 300 s
 - **BlackParrot**: run: not finished after 150 s
 - **HammerBlade**: check: output differs: 'spmd_testbench.clock_gen with cycle_time_p        1000', Verilator 'MACHINE SETTINGS:'
+- **OpenTitan**: generate: stopped after 300 s
 
 ## Waveform tools
 
@@ -119,6 +121,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - XuanTie-E906 (29.1 MB): wavetools same in 3.48 s, WaveForge same in 0.96 s. Values written twice at one time: VeloSim 0, Verilator 0
 - XuanTie-C906 (17.5 MB): wavetools same in 4.82 s, WaveForge same in 2.18 s. Values written twice at one time: VeloSim 0, Verilator 0
 - Vortex (31.2 MB): wavetools differ in 0.76 s, WaveForge differ in 0.32 s. Values written twice at one time: VeloSim 0, Verilator 0
+- OpenPiton (46.7 MB): wavetools same in 1.68 s, WaveForge same in 0.83 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
