@@ -1934,6 +1934,67 @@ foreach(probe IN LISTS selected_probes)
     if(NOT model MATCHES "_sva16.open" OR model MATCHES "_sva17.open")
       message(FATAL_ERROR "Attempts must be bits of a word if, and only if, one is long enough")
     endif()
+  elseif(probe STREQUAL "clockingsteps")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "7 posedge
+7 sync.a=1 sync.b=1 c=1
+7 b=0
+7 x=1
+7 posedge
+7 sync.a=0 sync.b=1 c=0
+7 sync.y=1
+7 b=1
+7 x=0
+9 z=1
+17 posedge
+17 sync.a=1 sync.b=1 c=1
+17 sync.y=0
+17 b=0
+17 x=1
+17 posedge
+17 sync.a=0 sync.b=1 c=0
+17 sync.y=1
+17 b=1
+17 x=0
+19 z=0
+27 posedge
+27 sync.a=1 sync.b=1 c=1
+27 sync.y=0
+27 b=0
+27 x=1
+27 posedge
+27 sync.a=0 sync.b=1 c=0
+27 sync.y=1
+27 b=1
+27 x=0
+29 z=1
+37 d=0 e=0 f=0
+39 d=1 e=1 f=0 g=0 v=0000
+44 d=1 e=1 f=0 g=0 v=0000
+47 d=1 e=1 f=1
+49 d=0 e=0 f=1 g=1 v=0100
+54 d=0 e=0 f=1 g=1 v=0100
+57 d=0 e=0 f=1
+59 d=1 e=1 f=1 g=0 v=1100
+64 d=1 e=1 f=1 g=0 v=1100
+67 d=1 e=1 f=0
+69 d=0 e=0 f=0 g=1 v=1101
+74 d=0 e=0 f=0 g=1 v=1101")
+      message(FATAL_ERROR "A clocking block took its samples, woke its processes or drove its outputs in the wrong region ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "vifclocking")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "5 mon0 d=0 now 1
+7 mon1 d=0 now 10
+15 mon0 d=1 now 2
+21 mon1 d=10 now 20
+25 mon0 d=2 now 3
+35 mon1 d=20 now 30
+'{'hf, 'h1, 'h2, 'h3} '{'h0, 'h10, 'h2, 'h3}
+'{'{'h0, 'h0, 'hf}, '{'h0, 'h0, 'h0}} '{'{'h0, 'h0, 'h0}, '{'h0, 'h0, 'h10}}
+'{'hf, 'h1, 'h2, 'h3} '{'h4d, 'h10, 'h63, 'h3} 99 3
+'{'h4d, 'h10, 'h63, 'h3} 1
+bus,bus1 4 1")
+      message(FATAL_ERROR "A virtual interface used the clocking block or arrays of another instance ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "partlist")
     if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "all: 0000 1, 03 03 03 02 12, 34 30
 x: 0000 1, 03 03 03 02 12, 34 30
