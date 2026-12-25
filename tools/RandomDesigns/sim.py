@@ -114,7 +114,10 @@ def verilator(folder, *options):
     return ("ok" if code == 0 else "Verilator's model failed"), "\n".join(l for l in out.splitlines() if not l.startswith(("- ", "CONST")))
 
 
-def lines(text): return [l.rstrip() for l in text.strip().splitlines()]
+def lines(text):
+    """The lines to compare. Those with RP come from blocks that may run in any order at the same time."""
+    all = [l.rstrip() for l in text.strip().splitlines()]
+    return [l for l in all if "RP" not in l] + sorted(l for l in all if "RP" in l)
 
 
 def first_difference(x, y):
