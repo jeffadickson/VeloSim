@@ -131,7 +131,7 @@
         cur_rw_ = &rw;
         cur_scope_ = it.rscope;
         track_ = false;
-        std::string text = gen(input, w, false);
+        std::string text = gen(input, w, self(input).s);
         std::tie(settle_item_, cur_item_, cur_rw_, cur_scope_, track_) = saved;
         return text;
     }

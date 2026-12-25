@@ -3421,7 +3421,7 @@
              args[0]->get_field_string("VpiValue").starts_with("STRING:"))))
             return receiver + "_restore_random(" + gen_str_expr(args[0]) + ")";
         if (args.size() == 1 && (name == "srandom" || name == "rand_mode")) {
-            auto seed = gen(args[0], 32, false);
+            auto seed = gen(args[0], 32, self(args[0]).s);
             if (name == "rand_mode") return receiver + "_set_all_random(((" + seed + ") & 1ULL) != 0)";
             const std::string rng_acc = (cls == process_type_ && compat()) ? "_rng_ref()" : "_rng";
             return receiver + rng_acc + ".seed(static_cast<uint32_t>(" + seed + "))";

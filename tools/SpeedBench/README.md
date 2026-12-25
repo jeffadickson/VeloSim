@@ -94,7 +94,8 @@ which writes those values to a file (`velosim_csharp_uhdm --save-state`).
 
 The results go to `ROOT/state-results/latest.md` and `latest.json`. The exit status is 1 if a design differs. Wires that the
 optimizer removed are not compared, nor are registers that nothing reads. The two simulators may legally differ in the
-order of simultaneous events, so a difference needs a look before it counts as a bug.
+order of simultaneous events, so a difference needs a look before it counts as a bug. The same text in another order, and
+bits that change when VeloSim runs with another random seed, are listed as notes and don't count as differences.
 
 ## Results
 
