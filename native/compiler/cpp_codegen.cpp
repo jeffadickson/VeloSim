@@ -4337,7 +4337,8 @@ protected:
             return false;
         };
         auto needs_coro_periodic = [&](Node* root) -> bool {
-            if (!root || at != V::VpiAlways || !opts_.enable_coroutines || opts_.four_state || !compat() ||
+            // A delay in an always_ff keeps its cheaper lowering where an internal clock times the design.
+            if (!root || !(at == V::VpiAlways || (at == V::VpiAlwaysFF && general_timing_)) || !opts_.enable_coroutines || opts_.four_state || !compat() ||
                 !opts_.require_executable_timing || !opts_.allow_delays || opts_.threads != 1 ||
                 !opts_.uniform_timescale ||
                 (!general_timing_ && (mixed_clock_scope_ || !net_controls_.empty())))
@@ -4412,9 +4413,8 @@ protected:
             return found;
         };
         it->from_always = true;
-        if (at == V::VpiAlways &&
-            ((opts_.require_executable_timing && compat() && st && st->object_type() == OT::DelayControl) ||
-             needs_coro_periodic(st))) {
+        if ((at == V::VpiAlways && opts_.require_executable_timing && compat() && st && st->object_type() == OT::DelayControl) ||
+            needs_coro_periodic(st)) {
             it->k = IK::Periodic;
             it->body = st;
             collect_block_vars(it->body, scope, false, nullptr);
@@ -21196,12 +21196,12 @@ protected:
                     const OT ot = x->object_type();
                     if (ot == OT::RefObj) {
                         Ref r = resolve_ref(x);
-                        return (r.sig && ((r.sig->local && !r.sig->is_static_formal) || r.sig->is_net || r.sig == lv.sig)) ||
+                        return (r.sig && ((r.sig->local && !r.sig->is_static_formal) || r.sig == lv.sig)) ||
                                (r.arr && (r.arr->function_local || r.arr->block_array));
                     }
                     if (ot == OT::BitSelect || ot == OT::PartSelect || ot == OT::IndexedPartSelect) {
                         Ref b = base_of(x);
-                        if ((b.sig && ((b.sig->local && !b.sig->is_static_formal) || b.sig->is_net || b.sig == lv.sig)) ||
+                        if ((b.sig && ((b.sig->local && !b.sig->is_static_formal) || b.sig == lv.sig)) ||
                             (b.arr && (b.arr->function_local || b.arr->block_array))) return true;
                     }
                     if (ot == OT::Operation) {
@@ -21403,7 +21403,8 @@ protected:
                     }
                 }
                 o += I + P + "_force_set = true;\n";
-                if (settle_needed) o += I + P + "_force_settle();\n";
+                // Other forces follow what this release changes once the process waits.
+                if (settle_needed) o += I + P + "_forces_wait = true; " + P + "_force_settle(); " + P + "_forces_wait = false;\n";
                 return;
             }
             default:
@@ -33350,7 +33351,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             const bool follows = k == 0 && !live_force().empty();
             if (follows || (k == 0 && !force_sources_.empty())) {
                 apply_live_forces = "  bool _live_moved = false; // Whether a force has followed its expression\n"
-                                    "  void _apply_live_forces() {\n" + live_forces_code + "  }\n";
+                                    "  void _apply_live_forces() {\n    if (_forces_wait) return;\n" + live_forces_code + "  }\n";
                 live_forces_code = "    _apply_live_forces();\n";
             }
             if (!live_forces_code.empty()) o += live_forces_code;
@@ -33494,7 +33495,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         }
         o += apply_live_forces + sense_members() + qual_members();
         if (any_force_) {
-            o += "  bool _force_set = false; // A force or release waits for the logic to settle\n  void _force_settle() {\n    init_static();\n";
+            o += "  bool _forces_wait = false;\n  bool _force_set = false; // A force or release waits for the logic to settle\n  void _force_settle() {\n    init_static();\n";
             for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
             o += "  }\n";
         }
