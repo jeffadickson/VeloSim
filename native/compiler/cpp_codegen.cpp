@@ -33829,8 +33829,8 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                             const std::string call = group != joined.end() ? group->second : "seq" + std::to_string(ready.seq) + "();";
                             const size_t cost = group != joined.end() ? joined_costs.at(ready.item) : instructions(it.code);
                             clocked_tasks_.push_back({call, cost, ready.trigger, clocked_lane_.at(ready.item)});
-                            (direct_regs_.empty() ? updates : stores) += "        if (t" + std::to_string(ready.trigger) + ") " + call + "\n";
-                            if (!direct_regs_.empty()) stored.insert("t" + std::to_string(ready.trigger));
+                            (direct_regs_.empty() ? updates : stores) += "        if (" + start(ready.trigger) + ") " + call + "\n";
+                            if (!direct_regs_.empty()) stored.insert(start(ready.trigger));
                             return true;
                         });
                 }
@@ -33921,7 +33921,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 if (calendar) o += "        if (slot_due) { _startup_peer_pending = false; _run_startup_slot(); }\n";
                 // Values between two regions of one step are not worth counting.
                 if (cov_active_) o += "        _vcov_quiet = true;\n";
-                if (!updates.empty()) o += share_clocked(updates);
+                if (!updates.empty()) o += share_clocked(updates, start);
                 // What the direct registers feed must not settle before the commit.
                 if (!stores.empty() && may_wait_) {
                     // Another round before the commit, by a clock that a process has just moved,
@@ -33937,12 +33937,12 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                          "          decltype(_run) _marks;\n          DirectRegs0& _regs = R0;\n"
                          "          if (_wait) {\n            _was0 = _regs;\n            if (_held) _regs = _next0;\n"
                          "            _marks = _run;\n          }\n"
-                         "          const DirectRegs0& _was = _wait ? _was0 : _regs;\n" + share_clocked(stores) +
+                         "          const DirectRegs0& _was = _wait ? _was0 : _regs;\n" + share_clocked(stores, start) +
                          "          if (_wait) {\n            _next0 = _regs;\n            _regs = _was0;\n"
                          "            for (size_t _i = 0; _i < _run.size(); ++_i) {\n              _later[_i] |= _run[_i] & ~_marks[_i];\n"
                          "              _run[_i] = _marks[_i];\n            }\n            _held = true;\n          }\n        }\n"
                          "        if (!_wait) " + (commits_early() ? "{ _quiet = true; break; }" : "break;") + "\n        _settle();\n";
-                } else if (!stores.empty()) o += share_clocked(stores) + "        break;\n";
+                } else if (!stores.empty()) o += share_clocked(stores, start) + "        break;\n";
                 else o += "        " + (skips_settle_ ? settle_call() : "eval_comb" + K + "();") + "\n";
                 if (cov_active_) o += "        _vcov_quiet = false;\n";
                 o += "      }\n";

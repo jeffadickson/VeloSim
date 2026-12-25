@@ -365,15 +365,15 @@ static std::string shared_flag(std::string body) {
 
 // Runs the clocked tasks as planned when enough of them are due. `serial` does the same on this thread, and always when their
 // registers have to wait for another round.
-std::string share_clocked(const std::string& serial) const {
+std::string share_clocked(const std::string& serial, const std::function<std::string(int)>& start) const {
     if (!divides() || clocked_tasks_.empty()) return serial;
     std::map<int, size_t> costs;
     for (const auto& task : clocked_tasks_) costs[task.trigger] += task.cost;
     std::string due = "0u", fires;
-    for (const auto& [t, cost] : costs) due += " + (t" + std::to_string(t) + " ? " + std::to_string(cost) + "u : 0u)";
-    for (const auto& [t, cost] : costs) fires += "          _fires[" + std::to_string(t) + "] = t" + std::to_string(t) + ";\n";
+    for (const auto& [t, cost] : costs) due += " + (" + start(t) + " ? " + std::to_string(cost) + "u : 0u)";
+    for (const auto& [t, cost] : costs) fires += "          _fires[" + std::to_string(t) + "] = " + start(t) + ";\n";
     std::string count;
-    for (const auto& [t, cost] : costs) count += "        _counts.fired[" + std::to_string(t) + "] += t" + std::to_string(t) + ";\n";
+    for (const auto& [t, cost] : costs) count += "        _counts.fired[" + std::to_string(t) + "] += " + start(t) + ";\n";
     return "#ifdef VELOSIM_COUNT_RUNS\n" + count + "#endif\n        if (" + std::string(may_wait_ && !direct_regs_.empty() ? "!_wait && " : "") + "_divide(" + due + ")) {\n" + fires +
            (may_wait_ && !direct_regs_.empty() ? "          _clocked_was = &_was;\n" : "") + "          _run_clocked();\n        } else {\n" + serial + "        }\n";
 }
