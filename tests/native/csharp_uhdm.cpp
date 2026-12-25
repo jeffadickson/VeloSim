@@ -399,6 +399,7 @@ int main(int argc, char** argv) {
                 if (!part) return 5;
             }
         }
+        std::cerr << velosim::compiler::loop_warnings(model);
         if (!write_new(argv[2], model.header_source)) return 5;
         if (!systemc_path.empty() && !write_new(systemc_path, model.systemc_source)) return 5;
         if (!stats_path.empty() && !write_new(stats_path, velosim::compiler::stats_report(model))) return 5;

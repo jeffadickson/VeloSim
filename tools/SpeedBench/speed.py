@@ -30,6 +30,8 @@ from pathlib import Path
 
 import yaml
 
+import loops
+
 HERE = Path(__file__).resolve().parent
 VERILATOR_VERSION = "5.050"
 RESULTS_REPOSITORY = "https://github.com/jeffadickson/VeloSim"
@@ -622,7 +624,7 @@ class Bench:
         graph = out / "design.uhdm"
         elaborate = [self.cli / "vfe-cs", "--no-skip-identical", "--single-unit", "--uhdm", graph, "--top-module",
                      design.top, "-I", self.includes(design, out)]
-        generate = [self.reader, graph, out / "Vt.h", "--settle-reads", "--self-driven"]
+        generate = [self.reader, graph, out / "Vt.h", "--settle-reads", "--self-driven", "--stats", out / "stats.txt"]
         options = iter(design.options)
         for option in options:
             if option.startswith("-G"):
@@ -924,9 +926,11 @@ def speed(value: float) -> str:
 
 
 def report(night: dict, earlier: list) -> str:
-    rows, failures, shaky, behind, slower = [], [], [], [], []
+    rows, failures, shaky, behind, slower, circles = [], [], [], [], [], []
     for name, d in night["designs"].items():
         old = next((n["designs"][name] for n in earlier if n["designs"].get(name, {}).get("speed")), None)
+        if d.get("loop_problem"):
+            circles.append(f"- **{name}**: {d['loop_problem']}")
         if d.get("failure"):
             failures.append(f"- **{name}**: {d['failure']}")
         if not d.get("speed"):
@@ -982,7 +986,7 @@ def report(night: dict, earlier: list) -> str:
             f"{night['runs']} runs. Slowest first.", "",
             "| Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Unchanged logic | Waveforms |",
             "|---|---|---|---|---|---|---|---|", *[row for _, row in sorted(rows)], ""]
-    for title, lines in (("Slower than the last time", [line for _, line in sorted(slower)]),
+    for title, lines in (("New or larger settle loops", circles), ("Slower than the last time", [line for _, line in sorted(slower)]),
                          ("Where VeloSim is behind, worst first", [line for _, part in sorted(behind) for line in part]),
                          ("Notes", [f"- {n}" for n in night["notes"]]), ("Failures", failures),
                          ("Waveform tools", tools), ("VeloSim's hot spots", hot), ("Uncertain timings", shaky),
@@ -1032,6 +1036,10 @@ def one_design(bench: Bench, design: Design, built) -> dict:
         for name in ("velosim", "verilator"):
             models[name], result["build"][name] = built[name].result()
         result["skipping"] = skipping((models["velosim"].parent / "Vt.h").read_text(errors="replace"))
+        report = (models["velosim"].parent / "stats.txt").read_text(errors="replace")
+        result["loops"], _ = loops.read(report)
+        if wrong := loops.problem(design.name, report, json.loads(loops.LIMITS.read_text())):
+            result["loop_problem"] = wrong
         result["check"] = bench.check(design, models)
         load = Load()
         result["speed"] = bench.time_models(design, models, load.between)

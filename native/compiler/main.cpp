@@ -761,6 +761,7 @@ int main(int argc, char** argv) {
         // The SharpTestBench driver is compiled together with the model; it expects the Verilator-style "Vtop" class.
         if (r.class_name != "Vtop") std::cerr << "velosim_cc: note: --sharptestbench expects --prefix Vtop (class is " << r.class_name << ")\n";
     }
+    std::cerr << velosim::compiler::loop_warnings(r);
     try {
         if (compat) {
             fs::path dir = out_dir.empty() ? fs::path(".") : fs::path(out_dir);

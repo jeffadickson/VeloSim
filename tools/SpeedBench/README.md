@@ -46,6 +46,21 @@ continuous assignment that settles to 1 at time 0. VeloSim takes that as a risin
 
 A design that VeloSim can't build or run stays in the report as a failure, with the reason.
 
+## Settle loops
+
+Combinational logic that feeds itself has to run until nothing changes. A large loop of that kind once took Caliptra
+from seconds to a quarter of an hour. The generator lists the loops left in a model, with their size and the signals
+that hold them together, in its `--stats` report, and warns about those with 500 statements or more. `loops.json` has the
+loops that each design is known to have. The nightly report names any that are new or larger. To check a change to the
+generator in one or two minutes, without building models:
+
+```sh
+python3 -B tools/SpeedBench/loops.py build/bin/velosim_csharp_uhdm FOLDER
+```
+
+`FOLDER` has a folder for each design with its elaborated graph, `s.uhdm`. When a loop shrinks, save the new numbers
+with `--record`.
+
 ## Designs
 
 The core set runs every night: `FIR-direct`, `FIR-bank`, `FFT-stream`, `FFT-parallel` (in `designs/`), `RV32I`
