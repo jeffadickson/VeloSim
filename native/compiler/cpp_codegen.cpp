@@ -30504,6 +30504,14 @@ protected:
             for (int i : blocks[c].items)
                 for (int w : items_[static_cast<size_t>(i)]->rw.reads)
                     if (wide.contains(w) || arrays.contains(w)) cell_reads[{w, static_cast<int>(c)}].push_back(i);
+        std::unordered_map<int, std::vector<int>> makers; // Items of the settled logic that write each signal
+        std::set<int> moved_elsewhere(late_writes_.begin(), late_writes_.end());
+        for (int i : parts_[0].comb)
+            for (int w : items_[static_cast<size_t>(i)]->rw.writes) makers[w].push_back(i);
+        const std::set<int> settled(parts_[0].comb.begin(), parts_[0].comb.end());
+        for (size_t i = 0; i < items_.size(); ++i)
+            if (!settled.count(static_cast<int>(i))) moved_elsewhere.insert(items_[i]->rw.writes.begin(), items_[i]->rw.writes.end());
+        for (const Sig* s : top_ports_) moved_elsewhere.insert(s->id);
         std::vector<std::string> parts(used.size());
         for (size_t c = 0; c < code.size(); ++c) {
             const auto [word, bit] = cell_bit_[c];
@@ -30514,17 +30522,49 @@ protected:
                     written.insert(w.begin(), w.end());
                 }
             const std::map<int, Ranges> parts_written = parts_of(blocks[c].items, wide);
+            // The cells that have to run once more after a change of W here
+            const auto readers_outside = [&](int w) {
+                const auto r = readers_.find(w);
+                if (r == readers_.end()) return std::set<int>{};
+                std::set<int> others = r->second;
+                const auto back = turns_back_.find(w);
+                if (back == turns_back_.end() || std::none_of(back->second.begin(), back->second.end(), [&](const auto& pair) {
+                        return cell_of_.at(pair.first) == static_cast<int>(c) && cell_of_.at(pair.second) == static_cast<int>(c); }))
+                    others.erase(static_cast<int>(c));
+                return others;
+            };
+            // Whether W changes only together with other values made here, whose tests wake at least the cells in TO.
+            std::unordered_map<int, size_t> places;
+            for (size_t n = 0; n < blocks[c].items.size(); ++n) places[blocks[c].items[n]] = n;
+            const std::function<bool(int, const std::set<int>&, std::map<int, bool>&)> follows =
+                [&](int w, const std::set<int>& to, std::map<int, bool>& known) {
+                    const auto [entry, fresh] = known.emplace(w, false);
+                    if (!fresh) return entry->second;
+                    if (!sigs.contains(w) || moved_elsewhere.count(w)) return false;
+                    for (int i : makers.at(w)) {
+                        const auto place = places.find(i);
+                        if (place == places.end() || (item_causes_.at(i) & kTimePassed)) return false;
+                        const Access& reads = items_[static_cast<size_t>(i)]->rw.reads;
+                        for (int r : reads) {
+                            const auto from = makers.find(r);
+                            if (from == makers.end() || !sigs.contains(r) || moved_elsewhere.count(r)) return false;
+                            for (int maker : from->second)
+                                if (!items_[static_cast<size_t>(maker)]->rw.writes.overlaps(reads, r)) continue;
+                                else if (const auto before = places.find(maker); before == places.end() || before->second >= place->second) return false;
+                            const std::set<int> woken = readers_outside(r);
+                            const bool tested = !parts_written.contains(r) && std::includes(woken.begin(), woken.end(), to.begin(), to.end());
+                            if (!tested && !follows(r, to, known)) return false;
+                        }
+                    }
+                    return known[w] = true;
+                };
             std::string save;
             std::map<std::set<int>, std::string> wakes; // Condition for each set of readers
             std::set<int> always, if_noted;
             for (int w : written) {
                 const auto r = readers_.find(w);
                 if (r == readers_.end()) continue;
-                std::set<int> others = r->second;
-                const auto back = turns_back_.find(w);
-                if (back == turns_back_.end() || std::none_of(back->second.begin(), back->second.end(), [&](const auto& pair) {
-                        return cell_of_.at(pair.first) == static_cast<int>(c) && cell_of_.at(pair.second) == static_cast<int>(c); }))
-                    others.erase(static_cast<int>(c));
+                const std::set<int> others = readers_outside(w);
                 if (others.empty()) continue;
                 const auto compare = [&](const std::set<int>& to, const std::string& old, const std::string& value) {
                     if (to.empty()) return;
@@ -30583,6 +30623,7 @@ protected:
                 }
                 const auto known = parts_written.find(w);
                 if (known == parts_written.end()) {
+                    if (std::map<int, bool> seen; follows(w, others, seen)) continue;
                     compare(others, old, s->second->cpp);
                     continue;
                 }
@@ -32342,7 +32383,10 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
              "  }\n";
         o += "  static inline uint64_t vsim_shl(uint64_t a, uint64_t s) { return s >= 64u ? 0ULL : (a << s); }\n";
         o += "  static inline uint64_t vsim_shr(uint64_t a, uint64_t s) { return s >= 64u ? 0ULL : (a >> s); }\n";
-        o += "  static inline uint64_t vsim_pick(uint64_t i, auto... values) { uint64_t r = 0, k = 0; ((r = i == k++ ? static_cast<uint64_t>(values) : r), ...); return r; }\n";
+        // For many values compilers make a jump of the comparisons, and its target is hard to predict.
+        o += "  static inline uint64_t vsim_pick(uint64_t i, auto... values) {\n    constexpr uint64_t n = sizeof...(values);\n"
+             "    if constexpr (n < 8) {\n      uint64_t r = 0, k = 0;\n      ((r = i == k++ ? static_cast<uint64_t>(values) : r), ...);\n      return r;\n    } else {\n"
+             "      const uint64_t all[n + 1] = {static_cast<uint64_t>(values)..., 0};\n      return all[i < n ? i : n];\n    }\n  }\n";
         o += "  static inline uint64_t vsim_slice_shr(uint64_t b, int64_t l) { return l < 0 ? ((-l >= 64) ? 0ULL : (b << static_cast<unsigned>(-l))) : vsim_shr(b, static_cast<uint64_t>(l)); }\n";
         o += "  static inline int64_t vsim_sar(int64_t a, uint64_t s) { return a >> (s >= 63u ? 63u : s); }\n";
         o += "  static inline uint64_t vsim_udiv(uint64_t a, uint64_t b) { return b == 0 ? 0ULL : a / b; }\n";
