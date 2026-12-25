@@ -15046,8 +15046,12 @@ protected:
             element_width_[s->id] = w;
             return gen_element(s, *element, part ? static_cast<uint32_t>(wanted->lo) : 0, part ? wanted->w : w);
         }
-        if (const BusPiece* piece = at ? bus_piece(s, at->first, at->second) : nullptr)
-            return piece_text(rd(piece->sig), piece->lo, piece->sig->w, s->cpp);
+        if (const BusPiece* piece = at ? bus_piece(s, at->first, at->second) : nullptr) {
+            const auto outer = std::exchange(read_piece_, ReadPiece{piece->sig, static_cast<uint32_t>(at->first - piece->lo), at->second});
+            const std::string value = rd(piece->sig);
+            read_piece_ = outer;
+            return piece_text(value, piece->lo, piece->sig->w, s->cpp);
+        }
         if (!at) note_indexed(s);
         else if (at->first >= 0 && at->first + at->second <= s->w && buses_.contains(s->id))
             return piece_text(read_pieces(s, at->first, at->second), at->first, at->second, s->cpp);

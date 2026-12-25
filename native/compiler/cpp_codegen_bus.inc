@@ -131,7 +131,7 @@
             const int64_t from = std::max(lo, p.lo), to = std::min<int64_t>(lo + w, p.lo + p.sig->w);
             if (from >= to) continue;
             const auto width = static_cast<uint32_t>(to - from);
-            parts.emplace_back(slice_read(rd(p.sig), p.sig->w, std::to_string(from - p.lo), width), width);
+            parts.emplace_back(read_bits({p.sig, static_cast<uint32_t>(from - p.lo), width}), width);
         }
         std::reverse(parts.begin(), parts.end());
         return parts.size() == 1 ? parts.front().first : joined_parts(std::move(parts), w);
