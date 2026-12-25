@@ -919,21 +919,27 @@ protected:
         Node* event_cond = nullptr;
         std::unordered_map<std::string, Node*> io_exprs;
         std::unordered_map<std::string, Sig*> input_samples;
+        std::unordered_map<std::string, Arr*> array_samples;
+        std::unordered_set<std::string> unsampled;  // Inputs of a kind or skew that has no sampling yet
+        Sig* wake = nullptr;  // The event of the block itself, triggered in the Observed region (14.13)
         std::unordered_map<std::string, uint64_t> output_skew_ticks;
         std::unordered_map<std::string, Node*> output_target_expr;
     };
+    enum class Skew { Step, Zero, Ticks };
     struct ClockingInputSample {
         Node* cb = nullptr;
-        Node* scope = nullptr;
-        Node* event_cond = nullptr;
         Sig* sample_sig = nullptr;
-        Sig* target_sig = nullptr;
-        Node* target_expr = nullptr;
-        bool zero_skew = false;
-        bool is_positive_skew = false;
+        Arr* sample_arr = nullptr;
+        Arr* target_arr = nullptr;
+        Sig* target_sig = nullptr;    // The variable sampled, or
+        Node* target_expr = nullptr;  // the expression, read in the scope of the block
+        Skew skew = Skew::Step;
         uint64_t skew_ticks = 0;
     };
     std::vector<ClockingInputSample> clocking_input_samples_;
+    std::vector<Node*> clocking_order_;
+    std::string clocking_keep_;   // Keeps the values that inputs sampled at #1step have before a time step
+    std::unordered_set<const Sig*> clocking_waited_;  // Events of clocking blocks that a process waits for
     std::unordered_map<Node*, ClockingInfo> clocking_blocks_;
 
     bool parse_skew_ticks(Node* skew, uint64_t& ticks) const {
@@ -1099,7 +1105,6 @@ protected:
         std::string decl_code;
         std::string sample_init_code;
         std::string check_code;
-        bool observed = false;
     };
     bool use_coro_ = false;
     bool coro_has_wait_ = false;
@@ -2940,6 +2945,131 @@ protected:
         return terms;
     }
 
+    // Processes can name a clocking block of an instance that is walked later, so the instances and
+    // their clocking blocks are entered first.
+    void enter_clocking(Node* scope, Node* parent_scope) {
+        if (parent_scope) {
+            if (const std::string name = tail_name(scope->name()); !name.empty()) child_scopes_[parent_scope][name] = scope;
+            if ((scope->object_type() == OT::ModuleInst || scope->object_type() == OT::InterfaceInst) && !scope->def_name().empty())
+                ifaces_by_def_[tail_name(scope->def_name())].push_back(scope);
+        }
+        for (Node* cb : lst(scope, "Clocking_blocks")) {
+            if (!cb || clocking_blocks_.contains(cb)) continue;
+            ClockingInfo ci;
+            ci.node = cb;
+            ci.scope = scope;
+            ci.event = ref1(cb, "Clocking_event");
+            ci.event_cond = ci.event ? (ci.event->object_type() == OT::EventControl ? ref1(ci.event, "VpiCondition") : ci.event) : nullptr;
+            for (Node* cio : lst(cb, "Clocking_io_decls")) {
+                Node* cex = ref1(cio, "Expr");
+                if (!cex) continue;
+                clocking_io_expr_[cio] = cex;
+                if (cio->name().empty()) continue;
+                ci.io_exprs[cio->name()] = cex;
+                const int64_t dir = cio->get_field_int("VpiDirection");
+                if (dir != V::VpiOutput && dir != V::VpiInout) continue;
+                uint64_t ticks = 0;
+                Node* skew = ref1(cio, "Output_skew");
+                ci.output_skew_ticks[cio->name()] = skew && parse_skew_ticks(skew, ticks) ? ticks : 0;
+                ci.output_target_expr[cio->name()] = cex;
+            }
+            if (ci.event_cond && runs_coroutines()) {
+                auto wake = std::make_unique<Sig>();
+                wake->id = next_id_++;
+                wake->vkind = 5;
+                wake->cpp = "s" + std::to_string(wake->id) + "_cbev_" + sanitize(cb->name());
+                ci.wake = wake.get();
+                sigs_.push_back(std::move(wake));
+            }
+            clocking_blocks_[cb] = std::move(ci);
+            clocking_order_.push_back(cb);
+            if (!cb->name().empty()) scope_clocking_[scope][cb->name()] = cb;
+        }
+        for (Node* m : lst(scope, "Modules")) enter_clocking(m, scope);
+        for (Node* gsa : lst(scope, "Gen_scope_arrays"))
+            for (Node* gs : lst(gsa, "Gen_scopes")) enter_clocking(gs, scope);
+    }
+
+    // Gives each clocking input a variable that holds its sampled value. The signals it can
+    // name are known once every instance is walked.
+    void add_clocking_samples() {
+        for (Node* cb : clocking_order_) {
+            ClockingInfo& ci = clocking_blocks_.at(cb);
+            if (!ci.event_cond) continue;
+            Node* saved_scope = cur_scope_;
+            cur_scope_ = ci.scope;
+            for (Node* cio : lst(cb, "Clocking_io_decls")) {
+                const int64_t dir = cio->get_field_int("VpiDirection");
+                Node* cex = ref1(cio, "Expr");
+                if ((dir != V::VpiInput && dir != V::VpiInout) || !cex || cio->name().empty()) continue;
+                ClockingInputSample in;
+                in.cb = cb;
+                ci.unsampled.insert(cio->name());
+                Node* skew = ref1(cio, "Input_skew");
+                const std::string text = skew ? skew->get_field_string("VpiDelay") : std::string();
+                if (!text.empty() && text != "#1step") {
+                    if (!parse_skew_ticks(skew, in.skew_ticks)) continue;
+                    in.skew = in.skew_ticks ? Skew::Ticks : Skew::Zero;
+                }
+                const Ref target = resolve_actual(cex, cio->name(), ci.scope);
+                if (const Arr* t = target.arr; t && !ov_arr_ && !t->static_prop && !t->function_local && !t->block_array) {
+                    auto copy = std::make_unique<Arr>(*t);
+                    copy->id = next_id_++;
+                    copy->cpp = "a" + std::to_string(copy->id) + "_cb_" + sanitize(cb->name()) + "_" + sanitize(cio->name());
+                    copy->sv_name.clear();
+                    copy->init = nullptr;
+                    copy->copy_of = nullptr;
+                    copy->nba = copy->nba_copy = copy->nba_apart = copy->nba_realign = copy->forced = false;
+                    copy->forget_stores();
+                    in.target_arr = target.arr;
+                    in.sample_arr = ci.array_samples[cio->name()] = copy.get();
+                    ci.unsampled.erase(cio->name());
+                    arrs_.push_back(std::move(copy));
+                    clocking_input_samples_.push_back(in);
+                    continue;
+                }
+                auto sample = std::make_unique<Sig>();
+                if (target.sig) in.target_sig = target.sig;
+                else if (!target.arr && cex->object_type() == OT::HierPath) {
+                    if (const Slice part = resolve_hier(cex, true); part.ok && part.sig && part.lo == 0 && part.w == part.sig->w)
+                        in.target_sig = part.sig;
+                }
+                if (const Sig* t = in.target_sig) {
+                    if (t->local || t->vkind > 2 || t->mixed_record || t->string_record) continue;
+                    sample->w = t->w;
+                    sample->sgn = t->sgn;
+                    sample->vkind = t->vkind;
+                    sample->is_shortreal = t->is_shortreal;
+                    sample->is_2state = t->is_2state;
+                    sample->packed_ranges = t->packed_ranges;
+                    sample->left_range = t->left_range;
+                    sample->right_range = t->right_range;
+                    sample->has_range = t->has_range;
+                    sample->enum_vals = t->enum_vals;
+                    sample->node = t->node;
+                } else {
+                    if (target.arr || is_real_expr(cex) || is_str_expr(cex)) continue;
+                    const SW size = self(cex);
+                    if (!size.w) continue;
+                    sample->w = size.w;
+                    sample->sgn = size.s;
+                    in.target_expr = cex;
+                }
+                sample->id = next_id_++;
+                sample->cpp = "s" + std::to_string(sample->id) + "_cb_" + sanitize(cb->name()) + "_" + sanitize(cio->name());
+                in.sample_sig = ci.input_samples[cio->name()] = sample.get();
+                ci.unsampled.erase(cio->name());
+                sigs_.push_back(std::move(sample));
+                clocking_input_samples_.push_back(in);
+            }
+            cur_scope_ = saved_scope;
+        }
+    }
+
+    bool runs_coroutines() const {
+        return opts_.enable_coroutines && !opts_.four_state && compat() && opts_.require_executable_timing && opts_.threads == 1;
+    }
+
     void walk_scope(Node* scope, Node* parent_scope, bool extra_top = false) {
         if (!parent_scope && !extra_top) top_node_ = scope;
         else if (parent_scope) {
@@ -2963,9 +3093,6 @@ protected:
             scope_meta_.push_back({inst, def.empty() ? inst : def, saved_scope_idx, false, stu, stp, scope});
             cur_scope_idx_ = static_cast<int>(scope_meta_.size()) - 1;
             scope_index_[scope] = cur_scope_idx_;
-        }
-        if (parent_scope && (scope->object_type() == OT::ModuleInst || scope->object_type() == OT::InterfaceInst) && !scope->def_name().empty()) {
-            ifaces_by_def_[tail_name(scope->def_name())].push_back(scope);
         }
         // Generated blocks inherit the enclosing module's clock. Child
         // modules without declarations use the compilation default.
@@ -2993,96 +3120,8 @@ protected:
         }
         for (Node* cb : lst(scope, "Clocking_blocks")) {
             if (!cb) continue;
-            ClockingInfo ci;
-            ci.node = cb;
-            ci.scope = scope;
-            ci.event = ref1(cb, "Clocking_event");
-            ci.event_cond = ci.event ? (ci.event->object_type() == OT::EventControl ? ref1(ci.event, "VpiCondition") : ci.event) : nullptr;
-            for (Node* cio : lst(cb, "Clocking_io_decls")) {
-                Node* cex = ref1(cio, "Expr");
-                if (cex) {
-                    clocking_io_expr_[cio] = cex;
-                    if (!cio->name().empty()) ci.io_exprs[cio->name()] = cex;
-                }
-                const int64_t cdir = cio->get_field_int("VpiDirection");
-                if ((cdir == V::VpiOutput || cdir == V::VpiInout) && !cio->name().empty()) {
-                    uint64_t oticks = 0;
-                    if (Node* osk = ref1(cio, "Output_skew")) {
-                        uint64_t parsed = 0;
-                        if (parse_skew_ticks(osk, parsed)) oticks = parsed;
-                    }
-                    ci.output_skew_ticks[cio->name()] = oticks;
-                    if (cex) ci.output_target_expr[cio->name()] = cex;
-                }
-                if ((scope->object_type() == OT::ModuleInst || scope->object_type() == OT::InterfaceInst) &&
-                    ci.event_cond && (cdir == V::VpiInput || cdir == V::VpiInout) &&
-                    cex && !cio->name().empty()) {
-                    Node* skew = ref1(cio, "Input_skew");
-                    const std::string sk = skew ? skew->get_field_string("VpiDelay") : std::string();
-                    bool sample_ok = false;
-                    bool is_zero = false;
-                    bool is_pos = false;
-                    uint64_t st = 0;
-                    if (sk.empty() || sk == "#1step") {
-                        sample_ok = true;
-                    } else if (sk == "#0") {
-                        sample_ok = true;
-                        is_zero = true;
-                    } else if (skew && parse_skew_ticks(skew, st)) {
-                        sample_ok = true;
-                        if (st == 0) is_zero = true;
-                        else is_pos = true;
-                    }
-                    if (sample_ok) {
-                        Node* ev_cond = ci.event_cond;
-                        Node* saved_sc = cur_scope_;
-                        cur_scope_ = scope;
-                        bool ev_ok = ev_cond && is_event_expr(ev_cond);
-                        if (ev_cond && !ev_ok) {
-                            std::vector<std::pair<bool, Node*>> edges;
-                            bool level = false;
-                            collect_edges(ev_cond, edges, level);
-                            ev_ok = (!edges.empty() && !level);
-                        }
-                        cur_scope_ = saved_sc;
-                        if (ev_ok) {
-                            Ref tr = resolve_actual(cex, cio->name(), scope);
-                            if (tr.sig && tr.sig->w <= 64 && tr.sig->vkind == 0 && !tr.sig->local) {
-                                auto ss = std::make_unique<Sig>();
-                                ss->id = next_id_++;
-                                ss->w = tr.sig->w;
-                                ss->sgn = tr.sig->sgn;
-                                ss->cpp = "s" + std::to_string(ss->id) + "_cb_" + sanitize(cb->name()) + "_" + sanitize(cio->name());
-                                Sig* sp = ss.get();
-                                sigs_.push_back(std::move(ss));
-                                ci.input_samples[cio->name()] = sp;
-                                clocking_input_samples_.push_back({cb, scope, ev_cond, sp, tr.sig, nullptr, is_zero, is_pos, st});
-                            } else if (!tr.sig && cex->object_type() == OT::Operation && cex->get_field_int("VpiOpType") == V::VpiConcatOp) {
-                                Node* sc_save = cur_scope_;
-                                cur_scope_ = scope;
-                                SW csw = self(cex);
-                                cur_scope_ = sc_save;
-                                if (csw.w > 0 && csw.w <= 64) {
-                                    auto ss = std::make_unique<Sig>();
-                                    ss->id = next_id_++;
-                                    ss->w = csw.w;
-                                    ss->sgn = false;
-                                    ss->cpp = "s" + std::to_string(ss->id) + "_cb_" + sanitize(cb->name()) + "_" + sanitize(cio->name());
-                                    Sig* sp = ss.get();
-                                    sigs_.push_back(std::move(ss));
-                                    ci.input_samples[cio->name()] = sp;
-                                    clocking_input_samples_.push_back({cb, scope, ev_cond, sp, nullptr, cex, is_zero, is_pos, st});
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            clocking_blocks_[cb] = std::move(ci);
-            if (!cb->name().empty()) {
-                scope_clocking_[scope][cb->name()] = cb;
+            if (!cb->name().empty())
                 if (auto& slot = scope_names_[scope][cb->name()]; !slot.found()) slot.expr = cb;
-            }
             if (!default_clocking_.contains(scope)) default_clocking_[scope] = cb;
         }
         if (Node* dcb = ref1(scope, "Default_clocking")) default_clocking_[scope] = dcb;
@@ -3842,8 +3881,10 @@ protected:
         return true;
     }
 
-    std::pair<Node*, Node*> resolve_clocking_event(Node* cond, Node* scope) {
-        if (!cond) return {cond, scope};
+    // The clocking block that an event expression names, or null. A virtual interface finds the block of
+    // some instance: the instance is known only when the process waits.
+    Node* named_clocking(Node* cond, Node* scope, bool* through_vif = nullptr) {
+        if (!cond || clocking_blocks_.empty()) return nullptr;
         if (cond->object_type() == OT::RefObj) {
             Node* target = ref1(cond, "Actual_group");
             if (!target && !cond->name().empty()) {
@@ -3861,7 +3902,7 @@ protected:
             }
             if (target) {
                 if (auto cit = clocking_blocks_.find(target); cit != clocking_blocks_.end() && cit->second.event)
-                    return {ref1(cit->second.event, "VpiCondition"), cit->second.scope ? cit->second.scope : scope};
+                    return target;
             }
         } else if (cond->object_type() == OT::HierPath) {
             auto elems = path_elems(cond);
@@ -3934,6 +3975,7 @@ protected:
                                     if (auto sit = scope_clocking_.find(inst); sit != scope_clocking_.end()) {
                                         if (auto it = sit->second.find(elems.back()->name()); it != sit->second.end()) {
                                             target = it->second;
+                                            if (through_vif) *through_vif = true;
                                             break;
                                         }
                                     }
@@ -3944,11 +3986,32 @@ protected:
                 }
                 if (target) {
                     if (auto cit = clocking_blocks_.find(target); cit != clocking_blocks_.end() && cit->second.event)
-                        return {ref1(cit->second.event, "VpiCondition"), cit->second.scope ? cit->second.scope : scope};
+                        return target;
                 }
             }
         }
+        return nullptr;
+    }
+
+    std::pair<Node*, Node*> resolve_clocking_event(Node* cond, Node* scope) {
+        if (Node* cb = named_clocking(cond, scope)) {
+            const ClockingInfo& ci = clocking_blocks_.at(cb);
+            return {ref1(ci.event, "VpiCondition"), ci.scope ? ci.scope : scope};
+        }
         return {cond, scope};
+    }
+
+    // The event that a process waiting for a clocking block waits for, or null.
+    Sig* clocking_wake(Node* cond) {
+        bool through_vif = false;
+        Node* cb = named_clocking(cond, cur_scope_, &through_vif);
+        return cb && !through_vif ? clocking_blocks_.at(cb).wake : nullptr;
+    }
+
+    // What a process waits for: a clocking block wakes its processes itself, after sampling.
+    std::pair<Node*, Node*> waited_event(Node* cond, Node* scope) {
+        if (Node* cb = named_clocking(cond, scope); cb && clocking_blocks_.at(cb).wake) return {cond, scope};
+        return resolve_clocking_event(cond, scope);
     }
 
     // Recognize a body that certainly reads no variable. Any construct not
@@ -4105,6 +4168,15 @@ protected:
         }
     }
 
+    bool waits_for_clocking(Node* cond, Node* scope) {
+        if (Node* cb = named_clocking(cond, scope)) return clocking_blocks_.at(cb).wake != nullptr;
+        if (!cond || cond->object_type() != OT::Operation) return false;
+        const auto op = cond->get_field_int("VpiOpType");
+        const auto operands = lst(cond, "Operands");
+        if (op == V::VpiIffOp) return !operands.empty() && waits_for_clocking(operands[0], scope);
+        return op == V::VpiEventOrOp && std::any_of(operands.begin(), operands.end(), [&](Node* o) { return waits_for_clocking(o, scope); });
+    }
+
     void add_process(Node* p, Node* scope) {
         auto it = std::make_unique<Item>();
         it->lscope = it->rscope = scope;
@@ -4170,7 +4242,8 @@ protected:
             return false;
         };
         auto needs_coro_periodic = [&](Node* root) -> bool {
-            if (!root || at != V::VpiAlways || !opts_.enable_coroutines || opts_.four_state || !compat() ||
+            const bool at_clocking = root && root->object_type() == OT::EventControl && waits_for_clocking(ref1(root, "VpiCondition"), scope);
+            if (!root || (at != V::VpiAlways && !at_clocking) || !opts_.enable_coroutines || opts_.four_state || !compat() ||
                 !opts_.require_executable_timing || !opts_.allow_delays || opts_.threads != 1 ||
                 !opts_.uniform_timescale ||
                 (!general_timing_ && (mixed_clock_scope_ || !net_controls_.empty())))
@@ -4198,7 +4271,7 @@ protected:
                         found = true;
                         return;
                     case OT::EventControl:
-                        if (!top_ec || expr_uses_named_event(expr_uses_named_event, ref1(cur, "VpiCondition"))) {
+                        if (!top_ec || at_clocking || expr_uses_named_event(expr_uses_named_event, ref1(cur, "VpiCondition"))) {
                             found = true;
                             return;
                         }
@@ -4245,7 +4318,7 @@ protected:
             return found;
         };
         it->from_always = true;
-        if (at == V::VpiAlways &&
+        if ((at == V::VpiAlways || needs_coro_periodic(st)) &&
             ((opts_.require_executable_timing && compat() && st && st->object_type() == OT::DelayControl) ||
              needs_coro_periodic(st))) {
             it->k = IK::Periodic;
@@ -4892,6 +4965,12 @@ protected:
                 for (const auto& [cb_name, cb_node] : sorted_cbs) {
                     auto bit = clocking_blocks_.find(cb_node);
                     if (bit == clocking_blocks_.end()) continue;
+                    if (bit->second.wake && lay.sig_idx.emplace("__cbev_" + cb_name, lay.sigs.size()).second)
+                        lay.sigs.push_back({"__cbev_" + cb_name, 1, false, 5, false, nullptr});
+                    const std::map<std::string, Arr*> copies(bit->second.array_samples.begin(), bit->second.array_samples.end());
+                    for (const auto& [input, copy] : copies)
+                        if (const std::string key = "__cb_" + cb_name + "_" + input; lay.arr_idx.emplace(key, lay.arrs.size()).second)
+                            lay.arrs.push_back({key, copy});
                     std::vector<std::pair<std::string, Sig*>> sorted_ios(bit->second.input_samples.begin(), bit->second.input_samples.end());
                     std::sort(sorted_ios.begin(), sorted_ios.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
                     for (const auto& [io_name, sp] : sorted_ios) {
@@ -5568,11 +5647,28 @@ protected:
         return sample == info->second.input_samples.end() ? nullptr : sample->second;
     }
 
+    Arr* clocking_array(Node* inst, const std::string& block, const std::string& input) const {
+        const auto scope = scope_clocking_.find(inst);
+        if (scope == scope_clocking_.end()) return nullptr;
+        const auto cb = scope->second.find(block);
+        if (cb == scope->second.end()) return nullptr;
+        const auto& copies = clocking_blocks_.at(cb->second).array_samples;
+        const auto copy = copies.find(input);
+        return copy == copies.end() ? nullptr : copy->second;
+    }
+
+    // Reading the variable itself would give its present value instead of the sampled one.
+    void report_unsampled(const ClockingInfo& ci, Node* input) {
+        if (ci.wake && ci.unsampled.contains(input->name()) && !ci.output_target_expr.contains(input->name()))
+            unsupported(input, "clocking input '" + input->name() + "' has a type or skew that can't be sampled yet");
+    }
+
     // A store must reach the interface signal, never a clocking input sample.
     VifAccess resolve_vif_member(Node* hp, bool write = false) {
         VifAccess va;
         if (!hp || hp->object_type() != OT::HierPath) return va;
         auto elems = path_elems(hp);
+        if (!elems.empty() && stored_names_.contains(elems.back())) write = true;
         VifRoot vr = resolve_vif_root(elems);
         if (!vr.ok || vr.next_idx >= elems.size()) return va;
         used_vif_defs_.insert(vr.def);
@@ -5585,9 +5681,26 @@ protected:
         va.root_modport = vr.root_modport;
         // Skip optional `.modport` or resolve `.cb.sig` inside interfaces of `vr.def`
         auto lay = collect_vif_layout(vr.def);
+        const std::string wake = "__cbev_" + seg;
+        if (!lay.sig_idx.contains(seg) && !lay.arr_idx.contains(seg) && idx + 1 == elems.size() && lay.sig_idx.contains(wake)) {
+            va.ok = true;
+            va.handle_expr = vr.handle_expr;
+            va.vif_def = vr.def;
+            va.member = wake;
+            va.vkind = 5;
+            for (Node* inst : *iinsts)
+                if (auto blocks = scope_clocking_.find(inst); blocks != scope_clocking_.end())
+                    if (auto cb = blocks->second.find(seg); cb != blocks->second.end())
+                        if (Sig* event = clocking_blocks_.at(cb->second).wake) {
+                            va.all_sigs.push_back(event);
+                            clocking_waited_.insert(event);
+                        }
+            return va;
+        }
         if (!lay.sig_idx.contains(seg) && !lay.arr_idx.contains(seg) && idx + 1 < elems.size()) {
             // Check if seg is a clocking block on any instance of vr.def
             for (Node* inst : *iinsts) {
+                if (idx + 1 >= elems.size()) break;
                 if (auto scit = scope_clocking_.find(inst); scit != scope_clocking_.end()) {
                     if (auto cbit = scit->second.find(seg); cbit != scit->second.end()) {
                         Node* cb = cbit->second;
@@ -5602,6 +5715,13 @@ protected:
                                 ++idx;
                                 break;
                             }
+                            if (!write && ci.array_samples.contains(io_nm) && lay.arr_idx.contains(cb_key)) {
+                                cb_input = seg;
+                                seg = cb_key;
+                                ++idx;
+                                break;
+                            }
+                            if (!write) report_unsampled(ci, elems[idx + 1]);
                             auto eitr = ci.io_exprs.find(io_nm);
                             if (eitr != ci.io_exprs.end() && eitr->second && eitr->second->object_type() == OT::RefObj) {
                                 seg = eitr->second->name();
@@ -5632,6 +5752,7 @@ protected:
             // only to the clocking block of each instance.
             for (Node* inst : *iinsts)
                 if (Sig* sample = clocking_sample(inst, *cb_input, elems[idx]->name())) va.all_sigs.push_back(sample);
+                else if (Arr* copy = clocking_array(inst, *cb_input, elems[idx]->name())) va.all_arrs.push_back(copy);
         } else for (Node* inst : *iinsts) {
             auto nit = scope_names_.find(inst);
             if (nit == scope_names_.end()) continue;
@@ -6122,6 +6243,12 @@ protected:
     // element is interpreted by the caller as a packed or class member.
     // A failed speculative class lookup must not diagnose a valid struct.
     Ref hierarchy_root(std::span<Node* const> elems, size_t& start_i, bool allow_arr = false) {
+        const Ref root = walk_to_root(elems, start_i, allow_arr);
+        if (root.arr && root.arr == ov_arr_) ov_arr_ = nullptr; // This array itself, not the one of a virtual interface
+        return root;
+    }
+
+    Ref walk_to_root(std::span<Node* const> elems, size_t& start_i, bool allow_arr) {
         start_i = 1;
         const bool absolute = elems[0]->name() == "$root";
         Ref root = absolute ? Ref{} : resolve_ref(elems[0]);
@@ -6151,13 +6278,22 @@ protected:
                         if (auto cbit = scope_clocking_.find(sc); cbit != scope_clocking_.end()) {
                             if (auto cb = cbit->second.find(elems[idx]->name()); cb != cbit->second.end()) {
                                 const auto& ci = clocking_blocks_.at(cb->second);
-                                if (auto sit = ci.input_samples.find(elems[idx + 1]->name()); sit != ci.input_samples.end() && sit->second) {
+                                const bool stored = stored_names_.contains(elems[idx + 1]);
+                                if (auto sit = ci.input_samples.find(elems[idx + 1]->name()); !stored && sit != ci.input_samples.end() && sit->second) {
                                     Ref resolved;
                                     resolved.sig = sit->second;
                                     root = resolved;
                                     start_i = idx + 2;
                                     return true;
                                 }
+                                if (auto sampled = ci.array_samples.find(elems[idx + 1]->name());
+                                    !stored && allow_arr && sampled != ci.array_samples.end() && idx + 2 == elems.size()) {
+                                    root = Ref{};
+                                    root.arr = sampled->second;
+                                    start_i = idx + 2;
+                                    return true;
+                                }
+                                if (!stored) report_unsampled(ci, elems[idx + 1]);
                                 auto eitr = ci.io_exprs.find(elems[idx + 1]->name());
                                 if (eitr != ci.io_exprs.end() && eitr->second) {
                                     Ref resolved = resolve_actual(eitr->second, elems[idx + 1]->name(), ci.scope);
@@ -6313,6 +6449,7 @@ protected:
         }
         s.sig = root.sig;
         s.w = root.sig->w;
+        s.sgn = start_i == elems.size() && root.sig->sgn; // A selection from it is unsigned
         Node* ts = unwrap_ts(ref1(root.sig->node, "Typespec"));
         for (size_t i = start_i; i < elems.size(); ++i) {
             if (elems[i]->object_type() == OT::BitSelect) {
@@ -6341,6 +6478,7 @@ protected:
                     }
                     s.lo += static_cast<uint32_t>(pos) * ew;
                     s.w = ew;
+                    s.sgn = false;
                     ts = unwrap_ts(ets);
                     continue;
                 }
@@ -8556,7 +8694,12 @@ protected:
             base=ref1(base,"Actual_group");
         }
         if (!base || base->object_type()!=OT::HierPath || reversed.size()<2) return {};
-        auto access=resolve_cls_hier(base);
+        ClsAccess access;
+        if (VifAccess member=resolve_vif_member(base); member.ok && member.proto_arr) {
+            if (member.proto_arr->fixed_axes.empty()) return {};
+            access.field_arr=member.proto_arr;
+            access.expr=vif_arr_expr(member,base);
+        } else access=resolve_cls_hier(base);
         auto* a=access.field_arr;
         if (!a || a->fixed_axes.empty() || reversed.size()!=a->fixed_axes.size()) return {};
         if (a->ew>64 || a->elem_is_real || a->elem_is_str || a->elem_cls || !a->elem_vif_def.empty()) {
@@ -11059,6 +11202,7 @@ protected:
 
     bool is_event_expr(Node* n) {
         if (!n) return false;
+        if (clocking_wake(n)) return true;
         switch (n->object_type()) {
             case OT::NamedEvent:
                 return true;
@@ -11112,6 +11256,10 @@ protected:
 
     std::string gen_event_expr(Node* n) {
         if (!n || is_null_node(n)) return "vsim_rt::VEvent::null_event()";
+        if (Sig* wake = clocking_wake(n)) {
+            clocking_waited_.insert(wake);
+            return rd_raw(wake);
+        }
         if (n->object_type() == OT::NamedEvent) {
             if (auto it = sig_by_node_.find(n); it != sig_by_node_.end()) return rd_raw(it->second);
             Ref r = lookup_name(n->name(), cur_scope_);
@@ -11439,6 +11587,12 @@ protected:
         return queue && queue->axes.empty() && queue->akind == 2 && queue->elem_is_str;
     }
 
+    // The string variable that a path through instances names, or null.
+    Sig* hier_string(Node* path) {
+        const Slice part = resolve_hier(path, true);
+        return part.ok && part.sig && part.sig->vkind == 2 && part.lo == 0 && part.w == part.sig->w ? part.sig : nullptr;
+    }
+
     bool is_str_expr(Node* n) {
         if (!n) return false;
         if (string_parameter(n)) return true;
@@ -11472,7 +11626,7 @@ protected:
                     Ref r = resolve_ref(elems[0]);
                     if (r.sig && !r.sig->enum_vals.empty()) return true;
                 }
-                return false;
+                return hier_string(n) != nullptr;
             }
             case OT::FuncCall: {
                 if (implicit_random(n)) return n->name()=="get_randstate";
@@ -12795,6 +12949,10 @@ protected:
                     out += "default: return {}; } }()";
                     return out;
                 }
+            }
+            if (Sig* s = hier_string(n)) {
+                if (cur_rw_ && !s->local) cur_rw_->reads.insert(s->id);
+                return rd_raw(s);
             }
         }
         if (n->object_type() == OT::SysFuncCall && n->name() == "$typename") return type_name_expr(n);
@@ -15279,7 +15437,32 @@ protected:
     }
 
     // ---------------- lvalues ----------------
+    // Remembers the names in the target of a store. Through a clocking block they mean the driven
+    // variable and not its sample.
+    std::unordered_set<const Node*> stored_names_;
+    void note_stored(Node* n, unsigned depth = 0) {
+        if (!n || depth > 16 || clocking_blocks_.empty()) return;
+        switch (n->object_type()) {
+            case OT::HierPath:
+                for (Node* e : path_elems(n)) stored_names_.insert(e);
+                break;
+            case OT::BitSelect:
+            case OT::PartSelect:
+            case OT::IndexedPartSelect:
+            case OT::VarSelect:
+                stored_names_.insert(n);
+                for (const char* base : {"Actual_group", "VpiParent"}) note_stored(ref1(n, base), depth + 1);
+                break;
+            case OT::Operation:
+                for (Node* part : lst(n, "Operands")) note_stored(part, depth + 1);
+                break;
+            default:
+                break;
+        }
+    }
+
     LV parse_lv(Node* n) {
+        note_stored(n);
         LV lv;
         if (!n) {
             err("missing assignment target");
@@ -15857,7 +16040,8 @@ protected:
                 if (!lv.arr_place.empty()) { ov_arr_ = a; ov_expr_ = lv.arr_place; }
             };
             locate();
-            if (nba && a->akind == 0 && (a->cpp.starts_with("f_") || a->cpp.find("::") != std::string::npos)) {
+            // The queue of an array holds stores to its own storage only.
+            if (nba && a->akind == 0 && (a->cpp.starts_with("f_") || a->cpp.find("::") != std::string::npos || !lv.arr_place.empty())) {
                 schedule_member_store(lv, val, comb, o, in);
                 return;
             }
@@ -18418,13 +18602,23 @@ protected:
             Ref b = base_of(lhs);
             if (b.expr) if (auto m=fixed_member(lhs)) {
                 auto* a=m->array;
-                if (!blocking || a->constant_storage) unsupported(lhs,"nonblocking or constant fixed member store");
+                if (a->constant_storage) unsupported(lhs,"constant fixed member store");
                 const auto off=fixed_offset(a,m->indices,lhs);
                 note_write(a->id);
                 cur_scope_=rscope;
                 auto rs=self(rhs);
                 auto width=std::max(a->ew,rs.w);
                 auto value=fit(gen(rhs,width,rs.s),width,false,a->ew);
+                if (!blocking) {
+                    LV lv;
+                    lv.arr=a;
+                    lv.arr_place=m->storage;
+                    lv.idx=off;
+                    lv.w=a->ew;
+                    emit_array_store(lv,value,true,false,o,in);
+                    cur_scope_=save;
+                    return;
+                }
                 o+=I+"{ const auto _value="+value+"; const uint64_t _ix=uint64_t("+off+"); if (_ix<"+
                     lit(a->depth)+") "+m->storage+"[_ix]=_value; }\n";
                 cur_scope_=save;
@@ -25862,7 +26056,7 @@ protected:
         // Check activation triggers: activate coroutine backend when non-trivial fork/disable/timed/event/IPC constructs exist.
         bool trigger = general_timing_ || has_named_events_ || has_ipc_;
         for (const auto& cs : clocking_input_samples_) {
-            if (cs.is_positive_skew) { trigger = true; break; }
+            if (cs.skew == Skew::Ticks) { trigger = true; break; }
         }
         auto expr_uses_proc_ctrl = [&](Node* root_e) -> bool {
             if (!process_type_ || !root_e) return false;
@@ -26480,10 +26674,8 @@ protected:
         cur_scope_ = saved_sc;
     }
 
-    // An observed trigger is the event of a clocking block. It wakes its processes in the Observed
-    // region, after nonblocking updates and sampling (IEEE 1800-2023 14.13).
-    int add_coro_trig(Node* cond, Node* scope, Node* auto_stmt = nullptr, bool observed = false) {
-        if (cond) std::tie(cond, scope) = resolve_clocking_event(cond, scope);
+    int add_coro_trig(Node* cond, Node* scope, Node* auto_stmt = nullptr) {
+        if (cond) std::tie(cond, scope) = waited_event(cond, scope);
         if (!cond && !auto_stmt) {
             unsupported(top_node_, "empty event control in coroutine");
             return -1;
@@ -26530,7 +26722,7 @@ protected:
         cur_rw_ = nullptr;
         cur_scope_ = scope;
 
-        std::string key = observed ? "O:" : "";
+        std::string key;
         if (!cond && auto_stmt) key = "AUTO:" + std::to_string(reinterpret_cast<uintptr_t>(auto_stmt)) + ";";
         std::vector<std::string> edge_exprs;
         for (auto& [pos, en] : edges) {
@@ -26624,7 +26816,6 @@ protected:
         tr.level_types = std::move(lvl_types);
         tr.iff = iff;
         tr.key = key;
-        tr.observed = observed;
 
         const std::string I = std::to_string(tr.id);
         tr.decl_code = "  vsim_rt::VTriggerSched _ctrig_" + I + "{.sched = &_coro_sched};\n";
@@ -26654,8 +26845,7 @@ protected:
             tr.check_code += "      if (!(" + cv + " == " + pv + ")) _hit = true;\n";
             tr.check_code += "      " + pv + " = " + cv + ";\n";
         }
-        const std::string fire = observed ? "_cobs_" + I + " = true;" : "_ctrig_" + I + ".fire(_coro_now());";
-        if (observed) tr.decl_code += "  bool _cobs_" + I + " = false;\n";
+        const std::string fire = "_ctrig_" + I + ".fire(_coro_now());";
         if (!iff_expr.empty()) tr.check_code += "      if (_hit && (" + iff_expr + ")) " + fire + "\n    }\n";
         else tr.check_code += "      if (_hit) " + fire + "\n    }\n";
 
@@ -26669,7 +26859,7 @@ protected:
         Node* save_sc = cur_scope_;
         if (cond) {
             Node* ev_sc = cur_scope_;
-            std::tie(cond, ev_sc) = resolve_clocking_event(cond, cur_scope_);
+            std::tie(cond, ev_sc) = waited_event(cond, cur_scope_);
             cur_scope_ = ev_sc;
         }
         if (!cond && !auto_stmt) { cur_scope_ = save_sc; return false; }
@@ -26834,6 +27024,99 @@ protected:
         if (!emit_coro_dyn_poll(cond, o, in, st)) return false;
         gen_coro_stmt(st, o, in);
         return true;
+    }
+
+    // Clocking blocks (IEEE 1800-2023 14.13). A clocking event only marks its block. In the Observed region,
+    // after the nonblocking updates, the block takes its sampled values and then wakes its processes.
+    void emit_clocking(std::string& o, std::string& init, std::string& check, std::string& observe, std::string& history) {
+        Node* saved_scope = cur_scope_;
+        std::string woken, wakes;
+        for (size_t n = 0; n < clocking_order_.size(); ++n) {
+            const ClockingInfo& ci = clocking_blocks_.at(clocking_order_[n]);
+            std::vector<const ClockingInputSample*> inputs;
+            for (const auto& in : clocking_input_samples_)
+                if (in.cb == ci.node) inputs.push_back(&in);
+            const bool waited = ci.wake && clocking_waited_.contains(ci.wake);
+            if (!ci.event_cond || (inputs.empty() && !waited)) continue;
+            cur_scope_ = ci.scope;
+            const std::string id = std::to_string(n), hit = "_cb_hit_" + id;
+            // Compares one part of the event with its previous value.
+            size_t parts = 0;
+            const auto part = [&](const std::string& type, const std::string& value, const std::string& moved) {
+                const std::string prev = "_cb_prev_" + id + "_" + std::to_string(parts++);
+                o += "  " + type + " " + prev + "{};\n";
+                init += "    " + prev + " = " + value + ";\n";
+                check += "      { const " + type + " _now = " + value + "; const " + type + " _was = std::exchange(" + prev + ", _now); if (" +
+                         moved + ") _hit = true; }\n";
+            };
+            check += "    { bool _hit = false;\n";
+            std::vector<std::pair<bool, Node*>> edges;
+            bool level = false;
+            Node* guard = nullptr;
+            if (!is_event_expr(ci.event_cond)) collect_edges(ci.event_cond, edges, level, &guard);
+            const auto value_part = [&](Node* e) {
+                if (is_event_expr(e)) return part("uint64_t", "(" + gen_event_expr(e) + ").gen()", "_now != _was");
+                const SW size = self(e);
+                part(ty(std::max<uint32_t>(size.w, 1)), gen(e, std::max<uint32_t>(size.w, 1), size.s), "!(_now == _was)");
+            };
+            const auto values = [&](auto&& each, Node* e) -> void {
+                if (e->object_type() == OT::Operation) {
+                    const auto op = e->get_field_int("VpiOpType");
+                    const auto operands = lst(e, "Operands");
+                    if (op == V::VpiPosedgeOp || op == V::VpiNegedgeOp) return;
+                    if (op == V::VpiIffOp && !operands.empty()) return each(each, operands[0]);
+                    if (op == V::VpiEventOrOp) {
+                        for (Node* operand : operands) each(each, operand);
+                        return;
+                    }
+                }
+                value_part(e);
+            };
+            for (const auto& [rising, e] : edges) {
+                const uint32_t w = std::max<uint32_t>(self(e).w, 1);
+                part("uint8_t", "static_cast<uint8_t>(" + to64(gen(e, w, false), w) + " & 1u)", rising ? "!_was && _now" : "_was && !_now");
+            }
+            if (level || edges.empty()) values(values, ci.event_cond);
+            if (guard) {
+                const uint32_t w = std::max<uint32_t>(self(guard).w, 1);
+                check += "      if (_hit && !(" + nz(gen(guard, w, false), w) + ")) _hit = false;\n";
+            }
+            o += "  bool " + hit + " = false;\n";
+            std::string at_event, sampled;
+            for (size_t k = 0; k < inputs.size(); ++k) {
+                const ClockingInputSample& in = *inputs[k];
+                const std::string type = in.sample_arr ? "decltype(" + in.target_arr->cpp + ")" : sig_cpp_type(in.sample_sig, false);
+                const std::string sample = in.sample_arr ? in.sample_arr->cpp : rd_raw(in.sample_sig), key = id + "_" + std::to_string(k);
+                const std::string value = in.target_arr ? in.target_arr->cpp : in.target_sig ? rd_raw(in.target_sig)
+                                                        : "static_cast<" + type + ">(" + gen(in.target_expr, in.sample_sig->w, in.sample_sig->sgn) + ")";
+                if (in.skew == Skew::Zero) {
+                    sampled += "        " + sample + " = " + value + ";\n";
+                    continue;
+                }
+                const std::string kept = "_cb_kept_" + key;
+                o += "  " + type + " " + kept + "{};\n";
+                sampled += "        " + sample + " = " + kept + ";\n";
+                if (in.skew == Skew::Step) {
+                    clocking_keep_ += "    " + kept + " = " + value + ";\n";
+                    continue;
+                }
+                const std::string past = "_cb_hist_" + key, ticks = std::to_string(in.skew_ticks) + "ULL";
+                o += "  std::deque<std::pair<uint64_t, " + type + ">> " + past + ";\n";
+                init += "    " + past + ".clear(); " + past + ".emplace_back(0ULL, " + value + ");\n";
+                at_event += "        { const uint64_t _t = _coro_now(); while (_t >= " + ticks + " && " + past + ".size() > 1 && " + past +
+                            "[1].first <= _t - " + ticks + ") " + past + ".pop_front(); " + kept + " = " + past + ".front().second; }\n";
+                history += "    { const " + type + " _v = " + value + "; const uint64_t _t = _coro_now(); if (!(" + past + ".back().second == _v)) { if (" +
+                           past + ".back().first == _t) " + past + ".back().second = _v; else " + past + ".emplace_back(_t, _v); } }\n";
+            }
+            check += "      if (_hit) {\n        " + hit + " = true;\n" + at_event + "      }\n    }\n";
+            observe += "      if (" + hit + ") {\n        " + hit + " = false;\n        _cb_any = true;\n" + sampled + "      }\n";
+            if (waited) wakes += "        if (_wake_" + id + ") " + rd_raw(ci.wake) + ".trigger(_coro_now(), &_coro_sched);\n";
+            if (waited) woken += "      const bool _wake_" + id + " = " + hit + ";\n";
+        }
+        cur_scope_ = saved_scope;
+        if (!observe.empty())
+            observe = "      if (!_finished) {\n      bool _cb_any = false;\n" + woken + observe + "      if (_cb_any) {\n        eval_comb0();\n" +
+                      wakes + "        continue;\n      }\n      }\n";
     }
 
     void emit_coro_sig_init(Sig* l, Node* scope, std::string& o, const std::string& pad, bool declare_local) {
@@ -27497,7 +27780,7 @@ protected:
             case OT::EventControl: {
                 Node* raw_cond = ref1(s, "VpiCondition");
                 Node* body_st = ref1(s, "Stmt");
-                auto [cond, ev_scope] = raw_cond ? resolve_clocking_event(raw_cond, cur_scope_) : std::pair<Node*, Node*>{nullptr, cur_scope_};
+                auto [cond, ev_scope] = raw_cond ? waited_event(raw_cond, cur_scope_) : std::pair<Node*, Node*>{nullptr, cur_scope_};
                 Node* save_sc = cur_scope_;
                 cur_scope_ = ev_scope;
                 if (cond && is_event_expr(cond)) {
@@ -27531,7 +27814,7 @@ protected:
                     gen_coro_stmt(body_st, o, in);
                     return;
                 }
-                int tid = add_coro_trig(cond, ev_scope, body_st, raw_cond && cond != raw_cond);
+                int tid = add_coro_trig(cond, ev_scope, body_st);
                 cur_scope_ = save_sc;
                 if (tid < 0) return;
                 o += I + top + "_coro_check_triggers();\n";
@@ -28189,6 +28472,13 @@ protected:
                             cur_scope_ = save_sc;
                             hb += "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
                         }
+                        if (Sig* wake = cbo.ci->wake) {
+                            // The drive takes effect after the processes that the block wakes have run (14.16).
+                            clocking_waited_.insert(wake);
+                            const std::string event = rd_raw(wake);
+                            hb += "    if (!" + event + ".triggered(" + top + "_coro_now())) co_await " + event + ".await_trigger(_proc, &" + top + "_coro_sched);\n";
+                            hb += "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                        }
                         if (cbo.output_skew_ticks > 0) {
                             hb += "    co_await " + top + "_coro_sched.delay(" + top + "_coro_now(), " +
                                   std::to_string(cbo.output_skew_ticks) + "ULL, _proc.get());\n";
@@ -28242,7 +28532,7 @@ protected:
                         return true;
                     }
                     Node* raw_cond = ref1(ec, "VpiCondition");
-                    auto [cond, ev_scope] = raw_cond ? resolve_clocking_event(raw_cond, cur_scope_) : std::pair<Node*, Node*>{nullptr, cur_scope_};
+                    auto [cond, ev_scope] = raw_cond ? waited_event(raw_cond, cur_scope_) : std::pair<Node*, Node*>{nullptr, cur_scope_};
                     Node* save_sc = cur_scope_;
                     cur_scope_ = ev_scope;
                     dst += WI + top + "_coro_check_triggers();\n";
@@ -28252,7 +28542,7 @@ protected:
                     } else if (cond && is_event_expr(cond)) {
                         dst += WI + "co_await (" + gen_event_expr(cond) + ").await_trigger(_proc, &" + top + "_coro_sched);\n";
                     } else if (!emit_coro_dyn_poll(cond, dst, wi)) {
-                        int tid = add_coro_trig(cond, ev_scope, nullptr, raw_cond && cond != raw_cond);
+                        int tid = add_coro_trig(cond, ev_scope, nullptr);
                         if (tid < 0) {
                             cur_scope_ = save_sc;
                             unsupported(ec, "intra-assignment event control in coroutine");
@@ -28285,7 +28575,7 @@ protected:
                     }
                 }
                 Node* ec_raw = ec ? ref1(ec, "VpiCondition") : nullptr;
-                auto [ec_cond, ec_scope] = ec_raw ? resolve_clocking_event(ec_raw, cur_scope_) : std::pair<Node*, Node*>{nullptr, cur_scope_};
+                auto [ec_cond, ec_scope] = ec_raw ? waited_event(ec_raw, cur_scope_) : std::pair<Node*, Node*>{nullptr, cur_scope_};
                 const bool direct_ev = ec && ec_cond && is_event_expr(ec_cond);
                 if (lhs && lhs->object_type() == OT::HierPath) {
                     VifAccess va = resolve_vif_member(lhs, /*write=*/true);
@@ -29016,87 +29306,7 @@ protected:
         for (size_t i = 0; i < coro_dq_ids_.size(); ++i)
             o += "  vsim_rt::VDisableQueue _dq_" + std::to_string(i) + ";\n";
         std::string cb_init, cb_check, cb_obs, cb_hist_rec;
-        if (!clocking_input_samples_.empty()) {
-            Node* saved_sc = cur_scope_;
-            std::string pre_stmts, obs_stmts;
-            for (size_t k = 0; k < clocking_input_samples_.size(); ++k) {
-                const auto& cs = clocking_input_samples_[k];
-                if (!cs.event_cond || !cs.sample_sig || (!cs.target_sig && !cs.target_expr)) continue;
-                cur_scope_ = cs.scope;
-                const uint32_t tw = cs.target_sig ? cs.target_sig->w : cs.sample_sig->w;
-                const std::string tgt_r = cs.target_sig ? rd_raw(cs.target_sig)
-                    : ("static_cast<" + stype(tw) + ">(" + gen(cs.target_expr, tw, false) + ")");
-                const std::string smp_r = rd_raw(cs.sample_sig);
-                const std::string ks = std::to_string(k);
-                if (is_event_expr(cs.event_cond)) {
-                    const std::string evx = "(" + gen_event_expr(cs.event_cond) + ").gen()";
-                    const std::string pv = "_cb_evg_" + ks;
-                    const std::string cv = "_cb_evc_" + ks;
-                    o += "  uint64_t " + pv + " = 0;\n";
-                    cb_init += "    " + pv + " = " + evx + ";\n";
-                    cb_check += "    const uint64_t " + cv + " = " + evx + ";\n";
-                    cb_check += "    const bool _cb_fire_" + ks + " = (" + cv + " != " + pv + ");\n";
-                    cb_check += "    " + pv + " = " + cv + ";\n";
-                } else {
-                    std::vector<std::pair<bool, Node*>> edges;
-                    bool level = false;
-                    collect_edges(cs.event_cond, edges, level);
-                    if (edges.empty() || level) continue;
-                    std::string fire;
-                    std::string upd;
-                    for (size_t ei = 0; ei < edges.size(); ++ei) {
-                        const auto [is_pos, en] = edges[ei];
-                        SW esw = self(en);
-                        const std::string pv = "_cb_prev_" + ks + "_" + std::to_string(ei);
-                        const std::string cv = "_cb_cur_" + ks + "_" + std::to_string(ei);
-                        const std::string ex = "static_cast<uint8_t>(" + to64(gen(en, std::max<uint32_t>(esw.w, 1), false), std::max<uint32_t>(esw.w, 1)) + " & 1u)";
-                        o += "  uint8_t " + pv + " = 0;\n";
-                        cb_init += "    " + pv + " = " + ex + ";\n";
-                        cb_check += "    const uint8_t " + cv + " = " + ex + ";\n";
-                        fire += (fire.empty() ? "" : " || ") + (is_pos ? ("(!" + pv + " && " + cv + ")") : ("(" + pv + " && !" + cv + ")"));
-                        upd += "    " + pv + " = " + cv + ";\n";
-                    }
-                    cb_check += "    const bool _cb_fire_" + ks + " = (" + fire + ");\n" + upd;
-                }
-                if (cs.is_positive_skew) {
-                    const std::string hname = "_cb_hist_" + ks;
-                    const std::string hty = stype(tw);
-                    o += "  std::deque<std::pair<uint64_t, " + hty + ">> " + hname + ";\n";
-                    cb_init += "    " + hname + ".clear(); " + hname + ".emplace_back(0ULL, " + tgt_r + ");\n";
-                    pre_stmts += "    if (_cb_fire_" + ks + ") {\n"
-                                 "      const uint64_t _cb_now = _coro_now();\n"
-                                 "      if (_cb_now < " + std::to_string(cs.skew_ticks) + "ULL) {\n"
-                                 "        " + smp_r + " = " + hname + ".empty() ? " + tgt_r + " : " + hname + ".front().second;\n"
-                                 "      } else {\n"
-                                 "        const uint64_t _cb_tgt = _cb_now - " + std::to_string(cs.skew_ticks) + "ULL;\n"
-                                 "        while (" + hname + ".size() > 1 && " + hname + "[1].first <= _cb_tgt) " + hname + ".pop_front();\n"
-                                 "        " + smp_r + " = " + hname + ".empty() ? " + tgt_r + " : " + hname + ".front().second;\n"
-                                 "      }\n"
-                                 "      _cb_pre_any = true;\n"
-                                 "    }\n";
-                    cb_hist_rec += "    {\n"
-                                   "      const auto _hv = " + tgt_r + ";\n"
-                                   "      const uint64_t _ht = _coro_now();\n"
-                                   "      if (" + hname + ".empty()) " + hname + ".emplace_back(_ht, _hv);\n"
-                                   "      else if (" + hname + ".back().second != _hv) {\n"
-                                   "        if (" + hname + ".back().first == _ht) " + hname + ".back().second = _hv;\n"
-                                   "        else " + hname + ".emplace_back(_ht, _hv);\n"
-                                   "      }\n"
-                                   "    }\n";
-                } else if (cs.zero_skew) {
-                    o += "  bool _cb_obs_" + ks + " = false;\n";
-                    cb_check += "    if (_cb_fire_" + ks + ") _cb_obs_" + ks + " = true;\n";
-                    obs_stmts += "        if (_cb_obs_" + ks + ") { _cb_obs_" + ks + " = false; " + smp_r + " = " + tgt_r + "; _cb_obs_any = true; }\n";
-                } else {
-                    pre_stmts += "    if (_cb_fire_" + ks + ") { " + smp_r + " = " + tgt_r + "; _cb_pre_any = true; }\n";
-                }
-            }
-            cur_scope_ = saved_sc;
-            if (!pre_stmts.empty())
-                cb_check = "    bool _cb_pre_any = false;\n" + cb_check + pre_stmts + "    if (_cb_pre_any) eval_comb0();\n";
-            if (!obs_stmts.empty())
-                cb_obs = "      { bool _cb_obs_any = false;\n" + obs_stmts + "        if (_cb_obs_any) { eval_comb0(); continue; } }\n";
-        }
+        emit_clocking(o, cb_init, cb_check, cb_obs, cb_hist_rec);
         o += "  std::vector<std::shared_ptr<vsim_rt::VProc>> _coro_roots;\n";
         o += "  uint64_t _coro_now() const { return _ctx ? _ctx->time() : 0ULL; }\n";
         o += "  bool eventsPending() const { return nextTimeSlot() != ~0ULL; }\n";
@@ -29122,8 +29332,9 @@ protected:
             o += !skips_settle_ ? "    if (any) eval_comb0();\n  }\n"
                                 : "    if (any) {\n      _changed |= " + lit(kClocksMoved | kTimePassed) + ";\n      _settle();\n    }\n  }\n";
         }
+        if (!clocking_keep_.empty()) o += "  void _cb_keep() {\n" + clocking_keep_ + "  }\n";
         o += "  void _coro_sample_init() {\n";
-        o += cb_init;
+        o += cb_init + (clocking_keep_.empty() ? "" : "    _cb_keep();\n");
         for (const auto& tr : coro_trigs_) o += tr.sample_init_code;
         o += "  }\n";
         o += "  void _coro_check_triggers() {\n";
@@ -29205,13 +29416,6 @@ protected:
             o += "      if (_coro_busy() && _coro_sched.resume_nba_events()) continue;\n";
         }
         o += cb_obs;
-        std::string observed_fire;
-        for (const auto& tr : coro_trigs_) {
-            const std::string id = std::to_string(tr.id);
-            if (tr.observed) observed_fire += "        if (_cobs_" + id + ") { _cobs_" + id + " = false; _ctrig_" + id + ".fire(_coro_now()); }\n";
-        }
-        if (!observed_fire.empty())
-            o += "      if (!_finished) {\n" + observed_fire + "        if (" + wake + "_coro_resume_triggers()) continue;\n      }\n";
         if (sva_observes()) o += "      if (!_finished) _sva_observe();\n";
         if (!sva_actions_.empty()) o += "      if (!_finished && _sva_pending) { _sva_react(); continue; }\n";
         o += "      break;\n";
@@ -29425,8 +29629,7 @@ protected:
     // going back to the scheduler first.
     bool commits_early() const {
         return skips_settle_ && use_coro_ && coro_has_nba_ && !(has_delay_ && !oscillators_.empty()) && sva_tick_.empty() && sva_tick_ev_.empty() &&
-               !sva_observes() && sva_actions_.empty() && sva_disable_.empty() && clocking_blocks_.empty() && !timed_masks_ &&
-               std::none_of(coro_trigs_.begin(), coro_trigs_.end(), [](const auto& tr) { return tr.observed; });
+               !sva_observes() && sva_actions_.empty() && sva_disable_.empty() && clocking_blocks_.empty() && !timed_masks_;
     }
 
     // Whether outside code may store into a signal at any time, or look at it before a commit.
@@ -32126,9 +32329,17 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     for (const auto& [cb_name, cb_node] : scit->second) {
                         auto bit = clocking_blocks_.find(cb_node);
                         if (bit == clocking_blocks_.end()) continue;
-                        for (const auto& [io_name, sp] : bit->second.input_samples) {
-                            if (!sp || sp->local || sp->vkind == 6) continue;
-                            const std::string key = "__cb_" + cb_name + "_" + io_name;
+                        for (const auto& [input, copy] : bit->second.array_samples) {
+                            const std::string key = "__cb_" + cb_name + "_" + input;
+                            const auto member = lay.arr_idx.find(key);
+                            if (member != lay.arr_idx.end() && vif_arr_cpp_storage(copy) == vif_arr_cpp_storage(lay.arrs[member->second].proto))
+                                o += "    " + slot + "._a_" + sanitize(key) + " = &" + copy->cpp + ";\n";
+                        }
+                        std::vector<std::pair<std::string, Sig*>> members;
+                        if (bit->second.wake) members.emplace_back("__cbev_" + cb_name, bit->second.wake);
+                        for (const auto& [io_name, sp] : bit->second.input_samples)
+                            if (sp && !sp->local && sp->vkind != 6) members.emplace_back("__cb_" + cb_name + "_" + io_name, sp);
+                        for (const auto& [key, sp] : members) {
                             auto lit = lay.sig_idx.find(key);
                             if (lit == lay.sig_idx.end()) continue;
                             const auto& ms = lay.sigs[lit->second];
@@ -33893,7 +34104,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             : std::string();
         const std::string vsync = std::string(any_oop_ ? "_Owner _owner(this); " : "") +
             (inputs.empty() ? "" : "_input_sync(); ") + (opts_.root_access ? "_host_sync(); " : "") + (vpi() ? "_vpi_sync(); " : "") +
-            (oscillators_.empty() && inertial_.empty() ? "" : "_osc_tick(); if (_finished) return; ") +
+            (oscillators_.empty() && inertial_.empty() ? "" : "_osc_tick(); if (_finished) return; ") + (clocking_keep_.empty() ? "" : "_cb_keep(); ") +
             (sva_keep_.empty() ? "" : "_sva_keep(); ") + (sva_tick_.empty() ? "" : "_sva_tick(); ");
         if (!mt) {
             const std::string drained = drains_finish() ? "\n      _drained = true;" : "";
@@ -34452,6 +34663,9 @@ EmitResult Gen::run() {
     register_packages_prewalk(designs[0]);
     for (Node* f : lst(designs[0], "Task_funcs")) register_fn(f, designs[0], true);
 
+    enter_clocking(top, nullptr);
+    for (size_t ti = 0; ti < tops.size(); ++ti)
+        if (tops[ti] && tops[ti] != top) enter_clocking(tops[ti], nullptr);
     walk_scope(top, nullptr);
     for (size_t ti = 1; ti < tops.size(); ++ti)
         if (tops[ti]) walk_scope(tops[ti], nullptr, true);
@@ -34472,6 +34686,7 @@ EmitResult Gen::run() {
                 if (sub && !sub->name().empty()) child_scopes_[pifc][sub->name()] = sub;
         proto_ifaces_by_def_[dname].push_back(pifc);
     }
+    add_clocking_samples();
     std::unordered_set<Sig*> seen_top_ports;
     std::unordered_set<std::string> used_port_cpp;
     auto reg_top_port = [&](Sig* s, const std::string& pnm, int64_t pd) {
