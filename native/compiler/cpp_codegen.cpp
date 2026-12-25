@@ -33681,23 +33681,31 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             }
             o += "  }\n";
         }
-        // Remembers the level of every clock and reset. NVDLA has 7,000 of them, so functions of 256 share the work.
-        std::string first_levels;
-        if (startup_edges_ || use_coro_)
-            for (size_t k = 0; k < parts_.size(); ++k) {
-                constexpr size_t kLevels = 256;
-                const auto& levels = parts_[k].edge_code;
-                for (size_t i = 0; i < levels.size(); ++i) {
-                    std::string& to = levels.size() > kLevels ? o : first_levels;
-                    if (levels.size() > kLevels && i % kLevels == 0) {
-                        const std::string name = "_first_levels" + std::to_string(k) + "_" + std::to_string(i / kLevels) + "()";
-                        o += "  VSIM_NOINLINE void " + name + " {\n";
-                        first_levels += "    " + name + ";\n";
-                    }
-                    to += "    " + set_last_level(k, i, levels[i]) + "\n";
-                    if (levels.size() > kLevels && (i + 1 == levels.size() || (i + 1) % kLevels == 0)) o += "  }\n";
+        // Code that remembers the level of every clock and reset, or the opposite level. NVDLA has 7,000 of them, which take
+        // Clang minutes in one function, so functions of 256 share the work.
+        const auto remember_levels = [&](size_t k, bool opposite) {
+            constexpr size_t kLevels = 256;
+            const auto& levels = parts_[k].edge_code;
+            const bool divided = levels.size() > kLevels;
+            std::string calls;
+            for (size_t i = 0; i < levels.size(); ++i) {
+                if (divided && i % kLevels == 0) {
+                    const std::string name = std::string(opposite ? "_opposite_levels" : "_first_levels") + std::to_string(k) + "_" + std::to_string(i / kLevels) + "()";
+                    o += "  VSIM_NOINLINE void " + name + " {\n";
+                    calls += "    " + name + ";\n";
                 }
+                (divided ? o : calls) += "    " + set_last_level(k, i, opposite ? "static_cast<uint8_t>((" + levels[i] + ") ^ 1u)" : levels[i]) + "\n";
+                if (divided && (i + 1 == levels.size() || (i + 1) % kLevels == 0)) o += "  }\n";
             }
+            return calls;
+        };
+        std::vector<std::string> first_levels, last_levels; // before the processes start, and after they did
+        for (size_t k = 0; k < parts_.size(); ++k) {
+            const bool early = startup_edges_ || use_coro_;
+            const std::string levels = early || !opts_.x_initial_edge ? remember_levels(k, false) : std::string();
+            first_levels.push_back(early ? levels : std::string());
+            last_levels.push_back(opts_.x_initial_edge ? remember_levels(k, true) : levels);
+        }
         if (compat()) {
             o += "  explicit " + cls + "(const char* nm = \"TOP\") : " + cls + "(nullptr, nm) {}\n";
             o += "  " + cls + "(VerilatedContext* ctx, const char* nm = \"TOP\") : _vlSymsp_obj(*this) {\n" + bind_owner + "    _ctx = ctx ? ctx : Verilated::threadContextp();\n    _vlSymsp_obj._ctx = _ctx;\n    vsim_rt::sv_modname_ref() = \"top." + cstr(top_def_name_) + "\";\n";
@@ -33727,7 +33735,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
         // Declaration initializers establish the history before time-zero processes (6.8).
         // So a clock declared as 1 has no edge at time 0.
-        o += first_levels;
+        for (const std::string& levels : first_levels) o += levels;
         if (startup_edges_) {
             const auto compared = compared_changes(parts_[0]);
             for (size_t i = 0; i < compared.size(); ++i)
@@ -33775,12 +33783,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         if (cov_active_) o += "    _vcov_cause = " + lit(cov_input_causes_) + ";\n";
         if (mt) o += "    eval_epi();\n";
         for (size_t k = 0; k < parts_.size(); ++k) {
-            for (size_t i = 0; i < parts_[k].edge_code.size(); ++i) {
-                if (opts_.x_initial_edge)
-                    o += "    " + set_last_level(k, i, "static_cast<uint8_t>((" + parts_[k].edge_code[i] + ") ^ 1u)") + "\n";
-                else
-                    o += "    " + set_last_level(k, i, parts_[k].edge_code[i]) + "\n";
-            }
+            o += last_levels[k];
             const auto compared = compared_changes(parts_[k]);
             for (size_t i = 0; i < compared.size(); ++i)
                 if (compared[i]) o += "    prev_c" + std::to_string(k) + "_" + std::to_string(i) + " = " + parts_[k].chg_code[i] + ";\n";
