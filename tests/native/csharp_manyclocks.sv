@@ -12,10 +12,10 @@ module t;
   for (genvar g = 0; g < N; g++) begin : cells
     gated #(.I(g)) c(.clk, .en(en[g]), .rst, .n(n[g]));
   end
-  // Logic that calls C code makes the model recalculate everything at once.
-  import "DPI-C" function int abs(input int x);
-  int distance, from = 0;
-  always_comb distance = abs(from);
+  export "DPI-C" function cell_count;
+  function int cell_count();
+    return N;
+  endfunction
   int sum;
   initial begin
     #1 rst = 1; #1 rst = 0;

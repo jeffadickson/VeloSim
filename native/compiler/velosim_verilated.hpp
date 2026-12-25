@@ -1915,12 +1915,15 @@ inline void sv_post_flush(uint64_t now) {
 inline uint64_t sv_popcnt(uint64_t x) { return static_cast<uint64_t>(std::popcount(x)); }
 inline uint64_t sv_clog2(uint64_t x) { return x <= 1ULL ? 0ULL : static_cast<uint64_t>(std::bit_width(x - 1ULL)); }
 // Clears the bits [low, low + count) of a mask of `width` bits; the range may lie partly or wholly outside it.
-template <class Mask> inline void drop_bits(Mask& mask, int64_t width, int64_t low, int64_t count) {
+template <class Mask> [[gnu::noinline]] inline void drop_bits(Mask& mask, int64_t width, int64_t low, int64_t count) {
     const int64_t from = std::max<int64_t>(low, 0), to = std::min(low + count, width);
     if (from >= to) return;
     if (from == 0 && to == width) mask = {};
     else if constexpr (std::is_same_v<Mask, uint64_t>) mask &= ~(((1ULL << (to - from)) - 1) << from);
-    else for (int64_t bit = from; bit < to; ++bit) mask.set_u64(bit, 1, 0);
+    else for (int64_t bit = from; bit < to; bit = (bit | 63) + 1) {
+        const int64_t above = std::min<int64_t>((bit | 63) + 1, to) - bit;
+        mask.w[bit / 64] &= ~((above == 64 ? ~0ULL : (1ULL << above) - 1) << (bit % 64));
+    }
 }
 template <class Wide> inline uint64_t sv_clog2_wide(const Wide& x) {
     for (size_t i = sizeof(x.w) / sizeof(x.w[0]); i-- > 0;)

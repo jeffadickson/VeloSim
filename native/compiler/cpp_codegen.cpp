@@ -32415,7 +32415,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                                      : "      for (int _act = 0; _act < 8; ++_act) {\n";
                 // With thousands of clocks one function takes a compiler very long, so their values and what they
                 // start are kept in arrays that several functions share.
-                const bool many = P.edge_code.size() > 1024 && P.chg_code.empty() && !skips_settle_ && !wait_processes_ && !delayed_edges_ &&
+                const bool many = P.edge_code.size() > 1024 && P.chg_code.empty() && direct_seqs_.empty() && !wait_processes_ && !delayed_edges_ &&
                     !startup_edges_ && !(has_delay_ && !oscillators_.empty());
                 const auto clock = [&](size_t i) { return many ? "_clocks" + K + "[" + std::to_string(i) + "]" : "c" + std::to_string(i); };
                 const auto start = [&](int i) { return many ? "_starts" + K + "[" + std::to_string(i) + "]" : "t" + std::to_string(i); };
@@ -32532,9 +32532,21 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                             moves[ready.trigger].first |= cause->second;
                             if (!quiet_seqs_.count(ready.item)) moves[ready.trigger].second |= cause->second;
                         }
-                for (const auto& [t, move] : moves)
-                    o += "        if (t" + std::to_string(t) + ") { _due |= " + lit(move.first) + ";" +
-                         (move.second ? " _changed |= " + lit(move.second) + ";" : std::string()) + " }\n";
+                std::string marks;
+                size_t marked = 0;
+                const auto divide_marks = [&] {
+                    if (marks.empty()) return;
+                    const std::string name = "_mark" + K + "_" + std::to_string(marked++) + "()";
+                    o += "        " + name + ";\n";
+                    divided += "  void " + name + " {\n" + marks + "  }\n";
+                    marks.clear();
+                };
+                for (const auto& [t, move] : moves) {
+                    (many ? marks : o) += "        if (" + start(t) + ") { _due |= " + lit(move.first) + ";" +
+                                          (move.second ? " _changed |= " + lit(move.second) + ";" : std::string()) + " }\n";
+                    if (marks.size() >= 32 * 1024) divide_marks();
+                }
+                divide_marks();
                 // Without delays the later peers follow from the triggers, for those processes that may finish.
                 std::unordered_map<int, std::string> pending;
                 if (wait_processes_ && !counts) {
