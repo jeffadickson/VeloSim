@@ -32984,7 +32984,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         std::set<int> plain;
         for (const auto& sig : sigs_) plain.insert(sig->id);
         for (const auto& a : arrs_)
-            if (cheap_to_compare(*a)) plain.insert(a->id);
+            if (lasts_one_call(*a) || cheap_to_compare(*a)) plain.insert(a->id);
         value_loops_.clear();
         for (const auto& [item, loop] : loop_of_) value_loops_.insert(loop);
         for (const auto& [item, loop] : loop_of_) {
@@ -32992,6 +32992,9 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             if (!std::all_of(writes.begin(), writes.end(), [&](int id) { return plain.contains(id); })) value_loops_.erase(loop);
         }
     }
+
+    // An array that a function or a block declares for itself. No pass of a settle loop finds what another left there.
+    static bool lasts_one_call(const Arr& a) { return a.function_local || a.block_array; }
 
     // A small array of plain values that the model stores itself. A settle loop copies it
     // on every pass, which would cost more than it saves for a memory.
@@ -34223,6 +34226,8 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 // leaves behind, so that such a write does not count as a change.
                 std::string save, same;
                 size_t compared = 0;
+                for (const auto& a : arrs_)
+                    if (lasts_one_call(*a)) compared += written.count(a->id);
                 auto compare = [&](int id, const std::string& cpp) {
                     ++compared;
                     const std::string old = "_old" + std::to_string(id);
