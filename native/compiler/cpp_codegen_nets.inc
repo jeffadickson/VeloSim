@@ -234,7 +234,7 @@ std::string gen_plane(Node* n, uint32_t W, bool S) {
         auto ops = lst(n, "Operands");
         if (n->get_field_int("VpiOpType") == V::VpiConditionOp) {
             const SW sc = self(ops[0]);
-            out = "(" + nz(gen(ops[0], sc.w, false), sc.w) + " ? " + gen_plane(ops[1], W, S) + " : " + gen_plane(ops[2], W, S) + ")";
+            out = "(" + nz(gen(ops[0], sc.w, sc.s), sc.w) + " ? " + gen_plane(ops[1], W, S) + " : " + gen_plane(ops[2], W, S) + ")";
         } else {
             const SW sw = self(n);
             plane_mode_ = true;
