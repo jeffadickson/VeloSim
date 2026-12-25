@@ -29601,10 +29601,14 @@ protected:
         start_body += "    _coro_sample_init();\n";
         if (coro_has_nba_) start_body += "    snap0();\n";
         std::unordered_map<const Node*, uint64_t> started; // Processes of each module instance
-        for (size_t i = 0; i < coro_init_launches_.size(); ++i) {
-            const Node* instance = coro_launch_items_[i].first->lscope;
+        std::vector<uint64_t> places;
+        for (const auto& launch : coro_launch_items_) {
+            const Node* instance = launch.first->lscope;
             while (instance && (instance->object_type() == OT::GenScope || instance->object_type() == OT::GenScopeArray)) instance = instance->parent;
-            const uint64_t place = started[instance]++;
+            places.push_back(started[instance]++);
+        }
+        for (size_t i = 0; i < coro_init_launches_.size(); ++i) {
+            const uint64_t place = places[i];
             const std::string& hn = coro_init_launches_[i];
             const auto touches = [&](size_t at) { return skips_settle_ ? std::to_string(static_cast<int>(coro_touches_[at])) : std::string("vsim_rt::TOUCH_ANY"); };
             size_t end = i;
@@ -29612,12 +29616,13 @@ protected:
             // The start of each process is a lot of code for the C++ compiler, so many of them share it.
             if (end - i >= 4) {
                 start_body += "    {\n      using _Self = std::remove_reference_t<decltype(*this)>;\n"
-                              "      struct Start { void (_Self::*run)(std::shared_ptr<vsim_rt::VProc>); uint8_t touches; };\n"
+                              "      struct Start { void (_Self::*run)(std::shared_ptr<vsim_rt::VProc>); uint8_t touches; uint32_t place; };\n"
                               "      static constexpr Start _starts[] = {\n";
-                for (; i < end; ++i) start_body += "        {&_Self::" + coro_init_launches_[i] + ", " + touches(i) + "},\n";
+                for (; i < end; ++i) start_body += "        {&_Self::" + coro_init_launches_[i] + ", " + touches(i) + ", " + std::to_string(places[i]) + "},\n";
                 --i;
                 start_body += "      };\n      for (const Start& _start : _starts) {\n        if (_finished) break;\n"
                               "        auto _rp = vsim_rt::VProc::spawn(nullptr, &_coro_sched);\n"
+                              "        if (_start.place) _rp->rng.seed(vsim_rt::process_seed(_start.place));\n"
                               "        _rp->touches = _start.touches;\n"
                               "        _coro_roots.push_back(_rp);\n"
                               "        try {\n          vsim_rt::VProcActiveGuard _ag(_rp);\n          (this->*_start.run)(std::move(_rp));\n"
