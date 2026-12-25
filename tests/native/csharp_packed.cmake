@@ -2015,6 +2015,20 @@ ffff 44 93939999
 993939 5a5a")
       message(FATAL_ERROR "A default value did not reach every element of an array ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "portnumbers")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0 00000000 00000000 00
+'{'h7, 'h8, 'h9, 'ha} '{'{'h7, 'h8}, '{'h9, 'ha}}
+1 10213243 113264a7 56
+'{'he, 'hf, 'h10, 'h11} '{'{'he, 'hf}, '{'h10, 'h11}}
+2 1728394a 184079c3 5f
+'{'h15, 'h16, 'h17, 'h18} '{'{'h15, 'h16}, '{'h17, 'h18}}
+3 1e2f4051 1f4e8edf 44
+'{'h1c, 'h1d, 'h1e, 'h1f} '{'{'h1c, 'h1d}, '{'h1e, 'h1f}}
+4 25364758 265ca3fb 4d
+'{'h23, 'h24, 'h25, 'h26} '{'{'h23, 'h24}, '{'h25, 'h26}}
+5 2c3d4e5f 2d6ab817 4a")
+      message(FATAL_ERROR "An element of an array read through a port was out of date ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "onesigned")
     if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "wires 00ff 01fe 007f 00ffffffff 101
 text 255 4294967295 255 4294967295 2361183241434822606846 252 255
@@ -2296,6 +2310,44 @@ ffff 0001 0000
 14 002805
 15 ffff")
       message(FATAL_ERROR "An item of a pattern lost the width of its part ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "callorder")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "concatenation: 1 2 
+wide concatenation: 1 2 3 
+three wide parts: 1 2 3 
+stream from the right: 1 2 
+stream from the left: 1 2 
+two targets: 1 2 
+packed structure: 1 2 3 
+named fields: 2 3 1 
+operators: 1 2 3 
+array element: 2 1 
+added to an element: 1 2 
+nonblocking: 2 1 
+two indices: 3 1 2 
+bit: 2 1 
+part: 2 1 
+two elements: 3 4 1 2 
+1 2 3
+arguments: 1 2 3 
+1 0000000000000000000000002 3
+wide arguments: 1 2 3 
+element '{'h0, 'h7, 'h0, 'h0, 'h0, 'h0, 'h0, 'h0}
+bit 00000000000000000000000000000010
+part 00000092
+wide part 0000000000000000000000090
+queue '{'h0, 'h7, 'h0, 'h0}
+associative '{'h1:'h7}
+two dimensions '{'{'h0, 'h0, 'h0, 'h0}, '{'h0, 'h7, 'h0, 'h0}, '{'h0, 'h0, 'h0, 'h0}, '{'h0, 'h0, 'h0, 'h0}}
+field 00000700
+real 0.000000 1.500000
+character aQcd
+nonblocking '{'h0, 'h3, 'h0, 'h0, 'h0, 'h0, 'h0, 'h0}
+two targets '{'h0, 'h3, 'h3, 'h0, 'h0, 'h0, 'h0, 'h0} 4
+index first '{'h0, 'h3, 'h3, 'h0, 'h0, 'h6, 'h0, 'h0} 5
+object '{'h0, 'h5, 'h0, 'h0} 1 0
+dynamic array 0 3")
+      message(FATAL_ERROR "Functions ran in another order or a store used an old index ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "partlist")
     if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "all: 0000 1, 03 03 03 02 12, 34 30
