@@ -466,7 +466,7 @@
         }
         const std::string I = ind_s(in), selects = "_sel" + std::to_string(next_tmp_++);
         const SW sw = self(c);
-        o += I + "{\n" + I + "  const bool " + selects + " = " + nz(gen(c, sw.w, false), sw.w) + ";\n";
+        o += I + "{\n" + I + "  const bool " + selects + " = " + nz(gen(c, sw.w, sw.s), sw.w) + ";\n";
         std::string after;
         for (Sig* to : targets) {
             const std::string before = "_old" + std::to_string(next_tmp_++);
