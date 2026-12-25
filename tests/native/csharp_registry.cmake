@@ -75,6 +75,7 @@ set(registered_probes
   graphstate methods bits pure badpure externals resetx
   generalsched arraydelay finishstep firstevent dottedcalls functask arraylocals untimedmailbox recordhandle modportexport disablegenerate
   settleloop
+  looppasses
   settleskip
   portrace
   savestate
@@ -89,7 +90,7 @@ set(registered_probes
   partlydriven
   splitflow wholebits boolasserts trackedasserts
   directregs outlinedregs paddedregs viflogic manyregs
-  partloops
+  partloops dividedloop partlyloop
   sharedcode portarrays bitproduct
   forceskip
   quietclock briefsteps
