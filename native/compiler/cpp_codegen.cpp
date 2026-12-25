@@ -459,6 +459,14 @@ public:
         : db_(db), opts_(opts), general_timing_(general_timing) {}
     EmitResult run();
     bool general_timing() const { return general_timing_; }
+    // Whether delays compiled into the model make it recalculate more logic after each change than a scheduler costs.
+    bool settles_too_much() const {
+        if (use_coro_ || skips_settle_ || !has_delay_ || opts_.threads != 1 || parts_.size() != 1) return false;
+        size_t code = 0;
+        for (int i : parts_[0].comb) code += items_[static_cast<size_t>(i)]->code.size();
+        return code > 16384;
+    }
+    bool skips_settle() const { return skips_settle_; }
     // Wires without storage that the finished model still refers to, which must then keep it.
     std::unordered_set<std::string> misplaced_wires(const EmitResult& result) const {
         std::vector<std::string_view> texts{result.header_source, result.initial_source, result.systemc_source};
@@ -4123,6 +4131,14 @@ protected:
                 (!general_timing_ && (mixed_clock_scope_ || !net_controls_.empty())))
                 return false;
             bool found = false;
+            const auto starts_at_edges = [&] {
+                if (root->object_type() != OT::EventControl) return false;
+                std::vector<std::pair<bool, Node*>> edges;
+                bool level = false, conflict = false;
+                Node* guard = nullptr;
+                collect_edges(resolve_clocking_event(ref1(root, "VpiCondition"), scope).first, edges, level, &guard, &conflict);
+                return !edges.empty() && !level;
+            };
             auto scan = [&](auto&& self_s, Node* cur, bool top_ec) -> void {
                 if (!cur || found) return;
                 switch (cur->object_type()) {
@@ -4148,7 +4164,7 @@ protected:
                         if (is_ipc_block_call(cur)) { found = true; return; }
                         return;
                     case OT::Assignment:
-                        if (ref1(cur, "Delay_control") || ref1(cur, "Event_control")) { found = true; return; }
+                        if ((ref1(cur, "Delay_control") || ref1(cur, "Event_control")) && !(starts_at_edges() && stores_late(cur, scope))) found = true;
                         return;
                     case OT::SysTaskCall:
                         if (cur->name() == "vfe.event.trigger" || cur->name() == "vfe.event.nbtrigger" ||
@@ -10919,6 +10935,7 @@ protected:
 
 #include "cpp_codegen_places.inc"
 #include "cpp_codegen_loops.inc"
+#include "cpp_codegen_late.inc"
 #include "cpp_codegen_share.inc"
 
     // One element of an array member of a record. This only asks, so it leaves no errors behind.
@@ -20288,6 +20305,7 @@ protected:
             }
             case OT::Assignment: {
                 if ((ref1(s, "Delay_control") || ref1(s, "Event_control")) && opts_.allow_delays) {
+                    if (!comb && emit_late_store(s, o, in)) return;
                     calendar_limit(s, "intra-assignment timing control requires two-state coroutine execution");
                     return;
                 }
@@ -25463,6 +25481,9 @@ protected:
         coro_trigs_.clear();
         coro_trig_map_.clear();
         coro_helper_id_ = 0;
+        late_stores_ = false;
+        late_writes_.clear();
+        late_members_.clear();
         coro_has_wait_ = false;
         coro_has_nba_ = false;
         proc_sva_items_.clear();
@@ -25643,7 +25664,7 @@ protected:
                             break;
                         }
                         case OT::Assignment:
-                            if (ref1(s, "Delay_control") || ref1(s, "Event_control") ||
+                            if (((ref1(s, "Delay_control") || ref1(s, "Event_control")) && !stores_late(s, s, t)) ||
                                 (!s->get_field_bool("VpiBlocking") && !clocking_blocks_.empty() &&
                                  resolve_clocking_output(ref1(s, "Lhs"), s).ok))
                                 need = true;
@@ -25873,8 +25894,11 @@ protected:
             else if (itp->k == IK::Periodic) {
                 if (!is_simple_osc(itp->body)) trigger = true;
                 else check_trigger(itp->body, nullptr);
-            } else if (itp->k == IK::Seq && !clocking_blocks_.empty()) {
-                check_trigger(itp->body, nullptr);
+            } else if (itp->k == IK::Seq) {
+                if (!clocking_blocks_.empty()) check_trigger(itp->body, nullptr);
+                walk_coro_ast(itp->body, [&](Node* s) {
+                    if (s->object_type() == OT::Assignment && has_late_delay(s)) trigger = true;
+                });
             }
         }
         for (Fn* t : all_tasks) {
@@ -28061,6 +28085,7 @@ protected:
                     unsupported(s, "malformed intra-assignment timing control");
                     return;
                 }
+                if (emit_late_store(s, o, in)) return;
                 if (!blocking) coro_has_nba_ = true;
                 auto emit_intra_wait = [&](std::string& dst, int wi, const std::string& dly_var, const std::string& cev_var) -> bool {
                     const std::string WI = ind_s(wi);
@@ -29347,6 +29372,7 @@ protected:
             } else process_causes_ = ~uint64_t{0};
             coro_touches_.push_back(touch);
         }
+        for (int w : late_writes_) causes[w] |= kProcessRan;
         skips_settle_ = true;
         group_clocks(used);
         std::set<int> timed;
@@ -29376,6 +29402,7 @@ protected:
             }
         for (const auto& launch : coro_launch_items_)
             for (int w : launch.first->rw.writes) scheduled_by_[w] |= kProcessRan;
+        for (int w : late_writes_) scheduled_by_[w] |= kProcessRan;
         stored_at_once_.clear();
         for (int i : parts_[0].seq) {
             const Item& it = *items_[static_cast<size_t>(i)];
@@ -29963,7 +29990,8 @@ protected:
             if (cause != ~uint64_t{0}) o += "    }\n";
         }
         for (const Arr* a : P.nba_arrs)
-            if (const auto r = readers_.find(a->id); r != readers_.end()) o += wake_cells(r->second, "    ", a->nba_copy && a->nba_whole ? "q_" + a->cpp + ".differs(" + a->cpp + ")" : "!q_" + a->cpp + ".empty()");
+            if (const auto r = readers_.find(a->id); a->nba_copy && r != readers_.end())
+                o += wake_cells(r->second, "    ", a->nba_whole ? "q_" + a->cpp + ".differs(" + a->cpp + ")" : "!q_" + a->cpp + ".empty()");
         return o + "    }\n";
     }
 
@@ -30039,8 +30067,12 @@ protected:
         o += "  uint64_t _changed = ~0ULL;\n  uint64_t _due = 0;\n  bool _woken = false;\n"
                         "  uint64_t _seen_touches = 0;\n" + std::string(vpi() ? "  uint64_t _seen_writes = 0;\n" : "") +
                         "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size())) + "> _run{}" + (may_wait_ && !direct_regs_.empty() ? ", _later{}" : "") + ";\n";
+        if (cov_active_) // The cells that ran since the last comparison of the covered signals
+            o += "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size())) + "> _vcov_cells{};\n";
         for (size_t n = 0; n < parts.size(); ++n)
-            o += "  void _settle_part" + std::to_string(n) + "() {\n" + parts[n] + "    _run[" + std::to_string(n) + "] = 0;\n  }\n";
+            o += "  void _settle_part" + std::to_string(n) + "() {\n" + parts[n] +
+                 (cov_active_ ? "    _vcov_cells[" + std::to_string(n) + "] |= _run[" + std::to_string(n) + "];\n" : std::string()) +
+                 "    _run[" + std::to_string(n) + "] = 0;\n  }\n";
         const auto cause_mask = [&](size_t c) {
             uint64_t mask = 0;
             for (int u : cells_[c])
@@ -30123,7 +30155,7 @@ protected:
                 save += "      const auto _was" + id + " = " + s->cpp + ";\n";
                 compare += "      if (!(_was" + id + " == " + s->cpp + ")) { std::fputs(\"VELOSIM_CHECK_SETTLE " + cstr(s->cpp) + "\\n\", stderr); std::abort(); }\n";
             }
-        o += save + "      eval_comb0();\n" + compare + "    }\n#endif\n  }\n";
+        o += save + "      eval_comb0();\n" + compare + "    }\n#endif\n  }\n" + cov_toggle_method();
         count_outdated_wires(o);
         return o;
     }
@@ -31638,7 +31670,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                  "    return h;\n"
                  "  }\n";
         }
-        o += "  using Nba = vsim_rt::Nba;\n  template <uint64_t Mask> using NbaQueue = vsim_rt::NbaQueue<Mask>;\n  template <class T, size_t N, bool Whole> using NbaCopy = vsim_rt::NbaCopy<T, N, Whole>;\n";
+        o += "  using Nba = vsim_rt::Nba;\n  template <class T> using MarkedQueue = vsim_rt::MarkedQueue<T>;\n  template <uint64_t Mask, class Queue = std::vector<Nba>> using NbaQueue = vsim_rt::NbaQueue<Mask, Queue>;\n  template <class T, size_t N, bool Whole> using NbaCopy = vsim_rt::NbaCopy<T, N, Whole>;\n";
         if (object_nba_)
             o += "  std::vector<std::function<void()>> _nba_objs;\n"
                  "  void _nba_put(std::function<void()> store) { _nba_objs.push_back(std::move(store)); }\n"
@@ -32362,6 +32394,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         o += "\n";
         plan_settle();
         plan_copies();
+        o += plan_queue_marks();
         o += product_members();
         for (const auto& a : arrs_)
             if (a->nba && a->akind == 0 && !a->function_local && !a->block_array && a->cpp.rfind("f_", 0) != 0) o += nba_member(*a);
@@ -32393,7 +32426,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         for (auto& f : fns_)
             if (f->generated && !f->owner_cls) o += f->code;
         for (const auto& [name, body] : embedded_adapters_) o += body;
-        if (use_coro_) o += coro_helpers_;
+        if (use_coro_) o += coro_helpers_ + late_members();
         int sid = 0;
         std::unordered_map<int, int> seq_id;
         for (size_t i = 0; i < items_.size(); ++i)
@@ -32778,8 +32811,22 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     o += "    " + s->cpp + " = static_cast<" + stype(s->w) + ">((static_cast<uint64_t>(" + s->cpp + ") & ~fz" + id + ") | (fv" + id + " & fz" + id + "));\n";
                 }
             }
-            for (Arr* a : P.nba_arrs) {
+            std::vector<Arr*> stored = P.nba_arrs; // The ones with marked queues last, in the order of their marks
+            std::stable_partition(stored.begin(), stored.end(), [&](const Arr* a) { return !queue_marks_.contains(a->id); });
+            size_t queued = 0; // Words of marks that were tested
+            for (Arr* a : stored) {
+                const auto mark = queue_marks_.find(a->id);
+                if (mark != queue_marks_.end() && mark->second % 64 == 0) {
+                    const std::string word = "_queued[" + std::to_string(mark->second / 64) + "]";
+                    o += (queued++ ? "    }\n" : "") + ("    if (const uint64_t _stores = " + word + ") {\n    " + word) + " = 0;\n";
+                }
                 const std::string aid = std::to_string(a->id);
+                // One test covers all that a store causes.
+                if (!a->nba_copy) {
+                    o += "    if (" + (mark != queue_marks_.end() ? "_stores & " + lit(uint64_t{1} << (mark->second % 64)) : "!q_" + a->cpp + ".empty()") + ") {\n";
+                    if (const auto r = readers_.find(a->id); skips_settle_ && r != readers_.end())
+                        o += two_versions_ ? "    if (_checks) {" + wake_cells(r->second, " ") + "    }\n" : wake_cells(r->second, "    ");
+                }
                 if (a->nba_copy) o += "    q_" + a->cpp + ".commit(" + a->cpp + ");\n";
                 else if (a->forced && a->akind == 0) {
                     if (a->elem_is_real) {
@@ -32797,7 +32844,9 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     else o += "    for (const Nba& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = static_cast<" + stype(a->ew) + ">((static_cast<uint64_t>(" + a->cpp + "[w.idx]) & ~w.mask) | w.val);\n";
                 }
                 if (once) o += "    q_" + a->cpp + ".clear();\n";
+                if (!a->nba_copy) o += "    }\n";
             }
+            if (queued) o += "    }\n";
             o += "  }\n";
             std::string joined_seqs; // Bodies of joined processes, after the function that calls them
             if (commits_early()) o += "  // What it leaves: 0 it did nothing, 1 nothing is left to do in this step, 2 maybe more\n";
@@ -33316,7 +33365,8 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
 
     std::string compat_members(const std::string& cls) {
         std::string o;
-        o += cov_members() + cov_toggle_method();
+        o += cov_members();
+        if (!skips_settle_) o += cov_toggle_method();
         o += "  // ---- Verilator-compatible model API ----\n";
         o += "  VerilatedContext* _ctx = nullptr;\n";
         o += "  VerilatedContext* contextp() const { return _ctx; }\n";
@@ -34043,15 +34093,16 @@ EmitResult emit_cpp26_model(const UhdmDatabase& db, const EmitOptions& opts) {
     std::unordered_set<const UhdmNode*> solved;
     for (;;) {
         EmitResult attempt;
-        bool limited = false, more = false;
+        bool limited = false, more = false, better = true;
         {
             Gen g(db, opts, timing);
             g.chosen_ = &solved;
             attempt = generate(g);
-            limited = !timing && opts.enable_coroutines && g.calendar_limited(attempt);
+            limited = !timing && opts.enable_coroutines && (g.calendar_limited(attempt) || (attempt.ok() && g.settles_too_much()));
+            better = result.header_source.empty() || g.skips_settle();
             more = !limited && g.more_general(solved, attempt.ok());
         }
-        if (attempt.ok()) result = std::move(attempt);
+        if (attempt.ok() && better) result = std::move(attempt);
         else if (result.errors.empty() && result.header_source.empty()) result = std::move(attempt); // The first refusal says most.
         if (limited) timing = true;
         else if (!more) return result;

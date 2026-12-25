@@ -696,8 +696,17 @@
     // there directly and the commit copies the range they touched. Outside
     // that range both arrays are equal, or `Whole` is false and other statements own the difference.
     static std::string nba_types() {
-        return R"(template <uint64_t Mask> struct NbaQueue : std::vector<Nba> {
-  void put(int64_t i, uint64_t v) { push_back({static_cast<uint32_t>(i), Mask, v}); }
+        return R"(// A queue that also sets its bit in a word for many queues, so that a commit finds the ones with stores.
+template <class T> struct MarkedQueue : std::vector<T> {
+  MarkedQueue(uint64_t& word, uint64_t bit) : word_(word), bit_(bit) {}
+  [[gnu::always_inline]] void push_back(T&& w) { word_ |= bit_; std::vector<T>::push_back(std::move(w)); }
+private:
+  uint64_t& word_;
+  uint64_t bit_;
+};
+template <uint64_t Mask, class Queue = std::vector<Nba>> struct NbaQueue : Queue {
+  using Queue::Queue;
+  void put(int64_t i, uint64_t v) { this->push_back({static_cast<uint32_t>(i), Mask, v}); }
   void wrote(int64_t, int64_t) {}
   template <class From> void assign(const From& from) {
     for (uint32_t i = 0; i < from.size(); ++i) put(i, static_cast<uint64_t>(from[i]));
@@ -738,29 +747,53 @@ template <class T, size_t N, bool Whole> struct NbaCopy {
 )";
     }
 
+    std::unordered_map<int, size_t> queue_marks_; // The bit of each marked queue, by array
+
+    // Of many small memories, few are written in one step.
+    std::string plan_queue_marks() {
+        queue_marks_.clear();
+        if (!keeps_shadows() || !compat()) return {};
+        size_t count = 0;
+        for (const Arr* a : parts_[0].nba_arrs)
+            if (!a->nba_copy && a->akind == 0) queue_marks_.emplace(a->id, count++);
+        if (count < 16) {
+            queue_marks_.clear();
+            return {};
+        }
+        return "  std::array<uint64_t, " + std::to_string((count + 63) / 64) + "> _queued{};\n";
+    }
+
     // The queue entry for part of element `i`: the last one if it is for the same element, or a new one without any bits.
     static std::string wide_part(const Arr* a, const std::string& queue, const std::string& i) {
         return "NbaW_" + a->cpp + "::part(" + queue + ", static_cast<uint32_t>(" + i + "))";
     }
 
     // Entries for arrays of wide elements that are also written in parts: `mask` has the bits to write.
-    static std::string wide_parts_queue(const Arr& a, const std::string& type, const std::string& planes) {
+    static std::string wide_parts_queue(const Arr& a, const std::string& type, const std::string& planes, const std::string& start = "") {
         const std::string name = "NbaW_" + a.cpp;
+        const std::string queue = (start.empty() ? "std::vector<" : "MarkedQueue<") + name + ">";
         std::string merge;
         for (const char plane : planes) merge += std::string(" r.") + plane + "[k] = (r." + plane + "[k] & ~m) | (val." + plane + "[k] & m);";
         return "  struct " + name + " {\n    uint32_t idx; " + type + " val; " + type + " mask = " + type + "::ones();\n" +
-               "    static " + name + "& part(std::vector<" + name + ">& q, uint32_t i) {\n" +
+               "    static " + name + "& part(" + queue + "& q, uint32_t i) {\n" +
                "      if (q.empty() || q.back().idx != i) q.push_back({i, " + type + "::zero(), " + type + "::zero()});\n      return q.back();\n    }\n" +
                "    " + type + " over(" + type + " r) const {\n      for (size_t k = 0; k < " + std::to_string((a.ew + 63) / 64) + "; ++k) { const uint64_t m = mask." + planes[0] + "[k];" + merge + " }\n      return r;\n    }\n" +
-               "  };\n  std::vector<" + name + "> q_" + a.cpp + ";\n";
+               "  };\n  " + queue + " q_" + a.cpp + start + ";\n";
     }
 
     std::string nba_member(const Arr& a) const {
-        if (a.ew > 64 && a.nba_parts) return wide_parts_queue(a, stype(a.ew), "w");
-        if (a.ew > 64) return "  struct NbaW_" + a.cpp + " { uint32_t idx; " + stype(a.ew) + " val; };\n  std::vector<NbaW_" + a.cpp + "> q_" + a.cpp + ";\n";
+        std::string start; // Constructor arguments of a marked queue
+        if (const auto mark = queue_marks_.find(a.id); mark != queue_marks_.end())
+            start = "{_queued[" + std::to_string(mark->second / 64) + "], " + lit(uint64_t{1} << (mark->second % 64)) + "}";
+        if (a.ew > 64 && a.nba_parts) return wide_parts_queue(a, stype(a.ew), "w", start);
+        if (a.ew > 64) {
+            const std::string store = "NbaW_" + a.cpp;
+            return "  struct " + store + " { uint32_t idx; " + stype(a.ew) + " val; };\n  " + (start.empty() ? "std::vector<" : "MarkedQueue<") + store + "> q_" + a.cpp + start + ";\n";
+        }
         if (opts_.savable) return "  std::vector<Nba> q_" + a.cpp + ";\n";
-        return "  " + (a.nba_copy ? "NbaCopy<" + arr_elem_cpp_type(&a) + ", " + std::to_string(a.depth) + (a.nba_apart ? ", false>" : ", true>") : "NbaQueue<" + lit(maskv(a.ew)) + ">") +
-               " q_" + a.cpp + ";\n";
+        return "  " + (a.nba_copy ? "NbaCopy<" + arr_elem_cpp_type(&a) + ", " + std::to_string(a.depth) + (a.nba_apart ? ", false>" : ", true>")
+                                  : "NbaQueue<" + lit(maskv(a.ew)) + (start.empty() ? ">" : ", MarkedQueue<Nba>>")) +
+               " q_" + a.cpp + start + ";\n";
     }
 
     static void schedules_whole(Arr* a) {
