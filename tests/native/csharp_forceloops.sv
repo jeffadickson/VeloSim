@@ -14,7 +14,7 @@ module t;
   logic [7:0] in = 0, out, n, src = 8'h20;
   core u(.*);
   idle i(.*);
-  task tick; #1 clk = 1; #1 clk = 0; #1 $display("%2d %b %h %h %h %h %h %b", n, clk, in, u.a, u.b, u.c, out, done); endtask
+  task tick; #1 clk = 1; #1 clk = 0; #1 $display("%0d %b %h %h %h %h %h %b", n, clk, in, u.a, u.b, u.c, out, done); endtask
   initial begin
     for (int k = 0; k < 4; k++) begin in = 8'(k); tick(); end
     force u.b = src + u.r;          // follows a register and a variable
@@ -27,6 +27,7 @@ module t;
     for (int k = 0; k < 3; k++) begin in = in + 3; tick(); end
     release u.b; tick(); in = 1; tick();
     release u.c; release u.far; tick(); in = 2; tick();
+    $display("FORCELOOPS_OK");
     $finish;
   end
 endmodule
