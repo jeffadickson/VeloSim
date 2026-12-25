@@ -3169,6 +3169,43 @@
     4
    ],
    "failure": "run: not finished after 150 s"
+  },
+  "HammerBlade": {
+   "program": "amoadd",
+   "started": "01:58",
+   "build": {
+    "velosim": {
+     "elaborate": 7.9,
+     "generate": 4.8,
+     "compile": 118.4
+    },
+    "verilator": {
+     "verilate": 8.0,
+     "compile": 22.3
+    }
+   },
+   "skipping": {
+    "on": false,
+    "reason": "combinational logic uses objects"
+   },
+   "loops": [
+    285,
+    285,
+    135,
+    135,
+    135,
+    135,
+    28,
+    28,
+    21,
+    8,
+    8,
+    7,
+    7,
+    7,
+    7
+   ],
+   "failure": "check: output differs: 'spmd_testbench.clock_gen with cycle_time_p        1000', Verilator 'MACHINE SETTINGS:'"
   }
  },
  "not_run": [],

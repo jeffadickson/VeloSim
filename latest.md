@@ -80,6 +80,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - **Caliptra**: run: not finished after 150 s
 - **NVDLA**: generate: stopped after 300 s
 - **BlackParrot**: run: not finished after 150 s
+- **HammerBlade**: check: output differs: 'spmd_testbench.clock_gen with cycle_time_p        1000', Verilator 'MACHINE SETTINGS:'
 
 ## Waveform tools
 
