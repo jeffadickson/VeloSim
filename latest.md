@@ -6,12 +6,13 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Unchanged logic | Waveforms |
 |---|---|---|---|---|---|---|---|
 | AXI-Crossbar | random bursts, 8 masters, 8 memories | 298.0K | 62.1K | 4.8x slower (uncertain) | first time | skipped | same |
+| HummingbirdV2-E203 | cmark | 469.3K | 303.6K | 1.5x slower (uncertain) | first time | skipped | not compared |
 | NoC-8x8 | random flits through 64 routers | 50.2K | 52.7K | 1.05x faster (uncertain) | first time | skipped | same |
 | CVFPU | random double and single precision operations | 868.9K | 939.0K | 1.08x faster (uncertain) | first time | skipped | same |
 | VeeR-EH1 | cmark | 191.3K | 219.9K | 1.15x faster (uncertain) | first time | skipped | same |
 | Servant | cmark | 2.84M | 3.30M | 1.16x faster (uncertain) | first time | skipped | same |
 | XuanTie-E902 | cmark | 347.8K | 424.0K | 1.22x faster (uncertain) | first time | skipped | same |
-| Ibex | sorting, CRC, matrices, primes | 1.65M | 2.23M | 1.35x faster (uncertain) | first time | skipped | not compared |
+| Ibex | sorting, CRC, matrices, primes | 1.65M | 2.23M | 1.35x faster (uncertain) | first time | skipped | same |
 | PicoRV32 | Dhrystone | 3.92M | 5.34M | 1.36x faster (uncertain) | +994% | skipped | same |
 | FFT-parallel | 64 points, 1 block per clock | 498.7K | 700.1K | 1.40x faster (uncertain) | first time | skipped | same |
 | Ethernet10G | random packets, two clocks | 1.59M | 2.30M | 1.45x faster (uncertain) | first time | skipped | same |
@@ -36,6 +37,13 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.3%, line `39509: s64_mst_ports_req_o.set_wide(_t34077, s6837_slv_req_i);`
   - 0.3%, line `39475: if (!(_was2065 == s1972_mst_reqs_o)) { _run[13] |= 0x80ULL; _run[16] |= 0x4000ULL; _run[20] |= 0x80ULL; _run[23] |= 0x4000ULL; _run[27] |= 0x80ULL; _run[30] |= 0x4000ULL; }`
   - 0.3%, line `66274: { const uint64_t _new = -static_cast<uint64_t>((!(_was8786 == s8693_mst_req_o)) != 0); _run[42] |= _new & 0x200ULL; }`
+- **HummingbirdV2-E203**, 0.65 of Verilator's speed. Functions: `_sva_tick` 16%, `eval_p0` 14%, `void vsim_rt::mark_changed<Vt::NbaRegs0, 1163ul, 780ul>` 9%
+  - 2.6%, line `137154: const uint64_t _levels = static_cast<uint64_t>(c0) | static_cast<uint64_t>(c1) << 1 | static_cast<uint64_t>(c2) << 2 | static_cast<uint64_t>(c3) << 3 | static_cast<uint64_t>(c4) << 4 | static_cast<uint64_t>(c5) << 5 | static_cast<uint64_t>(`
+  - 0.6%, line `16422: _coro_check_triggers();`
+  - 0.5%, line `122249: { const auto _t82554 = (((vsim_rt::rep_u64<85>(static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>((static_cast<uint64_t>(s4183_alu_op) & static_cast<uint64_t>(s3443_dec_rdwen))))), 1, 85) & vsim_rt::Wide<85>::zero().put_u64(0, `
+  - 0.4%, line `152174: if (!_finished) { snap0(); _coro_sched.resume_timed(_now); _coro_settle(); }`
+  - 0.4%, line `151721: if ((static_cast<uint64_t>(static_cast<uint64_t>(s8622_vld_set) == 0x1ULL) != 0)) {`
+  - 0.4%, line `10794: if (_sva_done_fails17 != _sva17.fails) _sva_pending = true;`
 
 ## Waveform tools
 
@@ -59,6 +67,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - NoC-8x8 (170.2 MB): wavetools same in 1.68 s, WaveForge same in 0.73 s. Values written twice at one time: VeloSim 0, Verilator 0
 - AXI-Crossbar (325.9 MB): wavetools same in 2.39 s, WaveForge same in 0.78 s. Values written twice at one time: VeloSim 0, Verilator 0
 - biRISC-V (10.6 MB): wavetools same in 0.18 s, WaveForge same in 0.05 s. Values written twice at one time: VeloSim 0, Verilator 0
+- Ibex (13.1 MB): wavetools same in 0.20 s, WaveForge same in 0.06 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -146,6 +155,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 2.7%, line `17453: _settle_plain3(_moved);`
   - 1.3%, line `17460: if (const bool _on = _timer.step(!_due && !_woken, _ctx ? _ctx->time() : 0); _on != _checks) _use_check`
   - 1.0%, line `18210: const bool t2 = (((_rose & 0x2ULL) | (_fell & 0x4ULL)) != 0);`
+- **HummingbirdV2-E203**: `_sva_tick` 16%, `eval_p0` 14%, `void vsim_rt::mark_changed<Vt::NbaRegs0, 1163ul, 780ul>` 9%, `library (library)` 5%, `_settle_part52` 4%
+  - 2.6%, line `137154: const uint64_t _levels = static_cast<uint64_t>(c0) | static_cast<uint64_t>(c1) << 1 | static_cast<uint`
+  - 0.6%, line `16422: _coro_check_triggers();`
+  - 0.5%, line `122249: { const auto _t82554 = (((vsim_rt::rep_u64<85>(static_cast<uint64_t>(static_cast<uint8_t>(static_cast<`
 
 ## Uncertain timings
 
@@ -170,5 +183,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - AXI-Crossbar: Windows was 30% busy after the runs, Windows was up to 25% busy between the runs
 - biRISC-V: Windows was 20% busy before the runs, Windows was up to 32% busy between the runs
 - Ibex: Windows was 30% busy before the runs, Windows was 31% busy after the runs, Windows was up to 69% busy between the runs, VeloSim's runs went from 1.69M to 2.59M, Verilator's runs went from 1.49M to 1.92M
+- HummingbirdV2-E203: Windows was 38% busy before the runs, Windows was 27% busy after the runs, Windows was up to 46% busy between the runs, Verilator's runs went from 295.8K to 483.6K
 
 The run was still going when this was written.
