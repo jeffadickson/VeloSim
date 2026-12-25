@@ -87,7 +87,7 @@ set(registered_probes
   splitblocks
   splitkeeps
   consttables consttableonly waitskip manyclocks manyedges wholearrays manymemories latestores plaindelays manyparts splitbus sharedreset localwires
-  partlydriven
+  partlydriven processseeds
   splitflow wholebits boolasserts trackedasserts
   directregs outlinedregs paddedregs viflogic manyregs
   partloops dividedloop partlyloop
@@ -98,6 +98,7 @@ set(registered_probes
   clocksteps clocknba waitloops
   delayedassigns delayedclock
   elementparts elementparts_4state
+  changewatch
   countedloops widework
   sharedcopies
   foldedwires
