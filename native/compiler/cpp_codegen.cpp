@@ -131,11 +131,13 @@ struct Arr {
     Cls* elem_cls = nullptr;
     uint64_t nba_writes = 0; // Elements its nonblocking assignments can write in one step
     uint64_t nba_moving = 0; // Assignments whose element depends on more than loop counters
+    bool nba_whole = false;  // A nonblocking assignment copies another array to it
     bool nba_copy = false;   // Nonblocking assignments go to a second array instead of a queue
     // Elements that nonblocking assignments and other statements can reach, for the ones whose element is known.
     std::pair<int64_t, int64_t> nba_span{INT64_MAX, INT64_MIN}, direct_span{INT64_MAX, INT64_MIN};
     void forget_stores() { // Before the generator runs again
         nba_writes = nba_moving = 0;
+        nba_whole = false;
         nba_span = direct_span = {INT64_MAX, INT64_MIN};
     }
     bool nba_apart = false;   // Both kinds store to the array, but never to the same elements
@@ -16942,7 +16944,7 @@ protected:
             gen_assign(lhs, rhs, true, comb, o, in + 1, lscope, rscope);
             cur_scope_ = lscope;
             if (words) {
-                a->nba = true;
+                schedules_whole(a);
                 const std::string q = std::string(cur_cls_ ? "_g_top->" : "") + "q_" + a->cpp;
                 o += I + "  for (size_t _k = 0; _k < " + std::to_string(a->depth) + "u; ++_k) " + q +
                      ".push_back({static_cast<uint32_t>(_k), " +
@@ -17401,7 +17403,7 @@ protected:
                 cur_scope_ = save;
                 return;
             }
-            if (!blocking) da->nba = true;
+            if (!blocking) schedules_whole(da);
             if (cur_rw_) cur_rw_->writes.insert(da->id);
             const std::string dpfx = "_fd_" + std::to_string(next_name_++);
             o += I + "{\n";
@@ -17931,7 +17933,7 @@ protected:
                         la->elem_vif_def != rsub->arr->elem_vif_def) {
                         unsupported(rhs, "incompatible fixed sub-array assignment");
                     } else {
-                        if (!blocking) la->nba = true;
+                        if (!blocking) schedules_whole(la);
                         if (cur_rw_) { cur_rw_->reads.insert(rsub->arr->id); cur_rw_->writes.insert(la->id); }
                         const std::string pfx = "_fs_" + std::to_string(next_name_++);
                         o += I + "{\n";
@@ -17979,7 +17981,7 @@ protected:
                         (!la->elem_is_real && (sa->ew != la->ew || sa->esgn != la->esgn))) {
                         unsupported(rhs, "incompatible unpacked array slice assignment");
                     } else {
-                        if (!blocking) la->nba = true;
+                        if (!blocking) schedules_whole(la);
                         if (cur_rw_) { cur_rw_->reads.insert(sa->id); cur_rw_->writes.insert(la->id); }
                         const std::string src_ac = acc_arr(sa);
                         const std::string qnm = std::string(cur_cls_ ? "_g_top->" : "") + "q_" + la->cpp;
@@ -18037,12 +18039,19 @@ protected:
                             cur_scope_ = save;
                             return;
                         }
-                        la->nba = true;
+                        schedules_whole(la);
                         if (cur_rw_) { cur_rw_->reads.insert(ra->id); cur_rw_->writes.insert(la->id); }
                         const auto source = arr_expr_cpp(rhs);
                         const bool rev = la->depth > 1 && la->fixed_axes.empty() && ra->fixed_axes.empty() &&
                                          (la->left > la->right) != (ra->left > ra->right);
                         const std::string qnm = std::string(cur_cls_ ? "_g_top->" : "") + "q_" + la->cpp;
+                        if (!rev && la->ew <= 64 && !opts_.savable) {
+                            la->nba_writes += loop_turns_ * static_cast<uint64_t>(la->depth);
+                            la->nba_whole = true;
+                            o += I + "{ const auto& _src = " + source + "; " + qnm + ".assign(_src); }\n";
+                            cur_scope_ = save;
+                            return;
+                        }
                         o += I + "{ const auto& _src = " + source + ";\n";
                         o += I + "  for (size_t _k = 0; _k < " + std::to_string(la->depth) + "u; ++_k) {\n";
                         o += I + "    const size_t _sk = " + (rev ? ("(" + std::to_string(la->depth - 1) + "u - _k)") : std::string("_k")) + ";\n";
@@ -18163,7 +18172,7 @@ protected:
                         cur_scope_ = save;
                         return;
                     }
-                    if (!blocking) la->nba = true;
+                    if (!blocking) schedules_whole(la);
                     if (cur_rw_) cur_rw_->writes.insert(la->id);
                     // Literal-only patterns cannot alias or carry side effects.
                     const bool stage = blocking && !std::all_of(flat_ops.begin(), flat_ops.end(), [](Node* item) {
@@ -28872,9 +28881,10 @@ protected:
             if (p >= load.size() && text.compare(p - load.size(), load.size(), load) == 0) continue;
             if (placed && text.compare(end, 3, "[_d") == 0) continue;
             if (p > 1 && end < text.size() && text[end] == ';' && text.compare(p - 2, 2, "= ") == 0) {
-                // `other = array;` reads it, unless that binds a reference.
+                // `other = array;` reads it, unless that binds a reference that can store.
                 const size_t begin = text.find_last_of(";{}\n", p);
-                if (text.substr(begin == std::string::npos ? 0 : begin, p - (begin == std::string::npos ? 0 : begin)).find('&') == std::string::npos) continue;
+                const std::string to = text.substr(begin == std::string::npos ? 0 : begin, p - (begin == std::string::npos ? 0 : begin));
+                if (to.find('&') == std::string::npos || to.ends_with("const auto& _src = ")) continue;
             }
             if (end >= text.size() || text[end] != '[' || (p && text[p - 1] == '&')) return true;
             for (int depth = 0; end < text.size(); ++end) {
@@ -29635,7 +29645,7 @@ protected:
             if (cause != ~uint64_t{0}) o += "    }\n";
         }
         for (const Arr* a : P.nba_arrs)
-            if (const auto r = readers_.find(a->id); r != readers_.end()) o += wake_cells(r->second, "    ", "!q_" + a->cpp + ".empty()");
+            if (const auto r = readers_.find(a->id); r != readers_.end()) o += wake_cells(r->second, "    ", a->nba_copy && a->nba_whole ? "q_" + a->cpp + ".differs(" + a->cpp + ")" : "!q_" + a->cpp + ".empty()");
         return o + "    }\n";
     }
 

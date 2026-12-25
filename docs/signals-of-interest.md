@@ -34,3 +34,6 @@ comment.
 instructions per clock cycle in VeloSim and Verilator. Add a design there when a new pattern turns up. Counts are not run
 times: Callgrind counts each byte of a `rep movsb`, which is how `memcpy` moves more than about 2 KB, so large copies look
 far more expensive than they are.
+
+`refarray` is expected to differ: Verilator 5.050 copies only the chosen element of an `inout` array into the task, and the
+others read 0.
