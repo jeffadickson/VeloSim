@@ -6985,6 +6985,7 @@ public:
     ~VerilatedVcdC() { close(); }
     VerilatedVcdC(const VerilatedVcdC&) = delete;
     VerilatedVcdC& operator=(const VerilatedVcdC&) = delete;
+    int64_t max_array = 32; // Verilator's default --trace-max-array. Larger memories would dominate the file.
     // The model says where it lies, because dumps may read whatever is inside it.
     void attach(vsim_rt::Runtime* rt, const void* model = nullptr, size_t size = 0) {
         rt_ = rt;
@@ -7036,8 +7037,6 @@ private:
         int32_t left = 0, right = 0;
         size_t canon = 0;
     };
-    // Verilator's default --trace-max-array. Larger memories would dominate the file.
-    static constexpr int64_t max_array = 32;
     static std::string ident(size_t i) { std::string s; do { s += static_cast<char>(33 + i % 94); i /= 94; } while (i); return s; }
     // What a dump needs of a variable, with the end of its line ready to copy.
     struct Shown {

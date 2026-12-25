@@ -105,6 +105,9 @@ struct EmitOptions {
     /// Let the host save the model to a file and restore it (VerilatedSave, VerilatedRestore). Models that hold
     /// suspended processes or class objects are refused, as in Verilator.
     bool savable = false;
+    /// Let the host write the value of everything the model stores to a VCD file, save_state(path), to compare it with
+    /// another simulator. The logic stays as it is without this, so wires that the model doesn't store are missing.
+    bool state_file = false;
     /// Flush stdout and file descriptors on every $display/$write/$fwrite (--autoflush).
     bool autoflush = false;
     /// Bring combinational logic up to date before an initial process reads its outputs
