@@ -28629,17 +28629,20 @@ protected:
         // the step and the rest are released with the model.
         const std::string wake = drains_finish() ? "!_finishing && " : "";
         const std::string woken = "_coro_busy() && " + wake;
-        o += "  void _coro_settle() {\n";
+        // The step of a lone clock has run eval_p0() already and continues here with what that returned.
+        o += commits_early() ? "  void _coro_settle(int _ran = -1) {\n" : "  void _coro_settle() {\n";
         if (any_oop_) o += "    _Owner _own(this);\n";
         o += "    for (unsigned _it = 0; _it < 1000000u && !_finished; ++_it) {\n";
         o += "      bool _zero_or_wait = false;\n";
         o += "      for (unsigned _act = 0; _act < 1000000u && !_finished; ++_act) {\n";
         o += "        bool _s = false;\n";
+        if (commits_early()) o += "        if (_ran < 0) {\n";
         o += "        if (" + woken + "_coro_sched.resume_deferred()) _s = true;\n";
         o += "        _coro_check_triggers();\n";
         o += "        if (" + woken + "_coro_resume_triggers()) _s = true;\n";
+        if (commits_early()) o += "        }\n";
         if (!sva_tick_.empty()) o += "        if (!_finished) _sva_tick();\n";
-        if (commits_early()) o += "        if (!_finished) {\n          const int _left = eval_p0();\n          if (_left == 1) return;\n"
+        if (commits_early()) o += "        if (!_finished) {\n          const int _left = _ran < 0 ? eval_p0() : std::exchange(_ran, -1);\n          if (_left == 1) return;\n"
                                   "          if (!_left) { if (_s) continue; break; }\n          _settle();\n        }\n";
         else o += "        if (!_finished) { eval_p0(); " + settle_call() + " }\n";
         if (!sva_tick_ev_.empty()) o += "        if (!_finished) _sva_tick_ev();\n";
@@ -32547,8 +32550,16 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 if (still) o += "const bool _moved = pin_changed0();\n      if (_moved) _changed |= " + lit(kInputsMoved) + ";\n      ";
                 else if (skips_settle_) o += "_changed |= " + lit(kTimePassed) + ";\n      if (pin_changed0()) _changed |= " +
                                         lit(kInputsMoved) + ";\n      ";
-                o += std::string("const uint64_t _now = _coro_now();\n      ") + (still ? "if (_moved || !_coro_sched.dyn_trigs.empty()) " : "") + "_coro_check_triggers();\n"
-                     "      if (!_finished) { " + std::string(coro_has_nba_ ? "snap0(); " : "") + "_coro_sched.resume_timed(_now); _coro_settle(); }\n"
+                o += "const uint64_t _now = _coro_now();\n      ";
+                // Most steps only move a clock that no process waits for. They take the same steps as below, without
+                // looking for processes that can't be there.
+                const bool clocks = still && !clock_timers_.empty();
+                if (clocks) o += "if (!_moved && _coro_sched.clock_alone(_now)) {\n        snap0();\n        _coro_sched.run_clock(_now);\n"
+                                "        _coro_check_triggers();\n        if (_coro_sched.busy) _coro_settle();\n        else if (!_finished) {\n"
+                                "          const int _left = eval_p0();\n          if (_left != 1 && (_left || _coro_nba_pending || _coro_sched.busy" +
+                                std::string(coro_has_wait_ ? " || !_coro_wait_sched.waiting.empty()" : "") + ")) _coro_settle(_left);\n        }\n      } else {\n      ";
+                o += std::string(still ? "if (_moved || !_coro_sched.dyn_trigs.empty()) " : "") + "_coro_check_triggers();\n"
+                     "      if (!_finished) { " + std::string(coro_has_nba_ ? "snap0(); " : "") + "_coro_sched.resume_timed(_now); _coro_settle(); }\n" + (clocks ? "      }\n" : "")
                      + (commits_early() ? "" : "      if (!_finished) eval_p0();\n") +
                      "      if (!_finished) { for (unsigned _dl = 0; _dl < 1000000u && !_finished; ++_dl) {\n"
                      "        if (" + wake + "_coro_sched.has_timed_at(_now)) { _coro_sched.resume_timed(_now); _coro_settle(); continue; }\n"
