@@ -18,7 +18,7 @@ bool commits_groups() const { return !clocked_owner_.empty(); }
 
 bool may_skip_clocked() const {
     if (!compat() || !opts_.inline_processes || cov_active_ || any_force_ || timed_masks_ || opts_.savable || object_nba_ || opts_.emit_vpi ||
-        !inertial_.empty() || delayed_edges_ || startup_edges_ || (has_delay_ && !oscillators_.empty())) return false;
+        delayed_edges_ || startup_edges_ || (has_delay_ && !oscillators_.empty())) return false;
     size_t code = 0, largest = 0; // One large process runs nearly every time
     for (int i : parts_[0].seq) {
         const size_t size = items_[static_cast<size_t>(i)]->code.size();
