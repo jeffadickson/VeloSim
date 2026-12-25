@@ -702,7 +702,7 @@
         whole.sig = target->sig;
         whole.w = target->sig->w;
         const bool all = bits == whole.w;
-        emit_store(all ? whole : compose(whole, target->low, bits), value, !body->get_field_bool("VpiBlocking"), comb, o, in);
+        emit_store(all ? whole : compose(whole, target->low, bits), value, !comb && !body->get_field_bool("VpiBlocking"), comb, o, in);
         return true;
     }
 

@@ -494,7 +494,7 @@ foreach(probe IN LISTS selected_probes)
   elseif(probe STREQUAL "frontfix")
     get_filename_component(src "${HOST}" DIRECTORY)
     set(probe_host "${src}/csharp_frontfix_host.cpp")
-  elseif(probe MATCHES "^(changewatch|tiedoff|tiedforce|tiedwrites|tiedexport)$")
+  elseif(probe MATCHES "^(changewatch|clockedges|earlywrites|tiedoff|tiedasserts|tiedforce|tiedwrites|tiedexport)$")
     get_filename_component(src "${HOST}" DIRECTORY)
     set(probe_host "${src}/csharp_changewatch_host.cpp")
     set(emission --settle-reads)
@@ -626,7 +626,7 @@ foreach(probe IN LISTS selected_probes)
   execute_process(COMMAND ${probe_command} WORKING_DIRECTORY "${probe_work}"
     RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
   string(STRIP "${out}" out)
-  if(probe MATCHES "^(startvalues|searchloops|sharedcode|sharedwire|portarrays|bitproduct|partloops|directregs)$")
+  if(probe MATCHES "^(startvalues|searchloops|sharedcode|sharedwire|portarrays|bitproduct|partloops|directregs|clockedges|earlywrites)$")
     # A model may have two versions of its settled logic. Kept on either one, it has to do the same.
     foreach(version IN ITEMS checked plain)
       execute_process(COMMAND "${CMAKE_COMMAND}" -E env "VELOSIM_SETTLE=${version}" ${probe_command} WORKING_DIRECTORY "${probe_work}"
@@ -2623,7 +2623,7 @@ in time: 6
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
       message(FATAL_ERROR "Logic behind a constant went wrong ${rc} ${out} ${err}")
     endif()
-  elseif(probe MATCHES "^(tiedforce|tiedwrites|tiedexport)$")
+  elseif(probe MATCHES "^(tiedasserts|tiedforce|tiedwrites|tiedexport)$")
     # The expected output is Verilator's.
     file(READ "${CMAKE_CURRENT_LIST_DIR}/csharp_${probe}.txt" expected)
     string(STRIP "${expected}" expected)
@@ -2633,6 +2633,13 @@ in time: 6
     file(READ "${dir}/Vt.h" model)
     if(probe STREQUAL "tiedwrites" AND model MATCHES "s[0-9]+_really_off[)]")
       message(FATAL_ERROR "The probe found no constant, so it proves nothing")
+    endif()
+    if(probe STREQUAL "tiedasserts")
+      string(REGEX MATCHALL "if [(][(]static_cast<uint64_t>[(]s[0-9]+_dead_en[)]" enables "${model}")
+      list(LENGTH enables enables)
+      if(NOT enables EQUAL 1)
+        message(FATAL_ERROR "Assertions kept logic that can never run: ${enables} processes")
+      endif()
     endif()
   elseif(probe MATCHES "^(tiedvpi|tiedroot|tiedsaved|tied_4state)$")
     string(TOUPPER "${probe}_OK" expected)
@@ -2648,6 +2655,30 @@ in time: 6
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "TIEDTRACE_OK" OR NOT err STREQUAL "" OR
        NOT wave MATCHES " en " OR NOT wave MATCHES " gated " OR NOT wave MATCHES "b10100101 " OR NOT wave MATCHES "b1010 ")
       message(FATAL_ERROR "Constants are missing from the waveform ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "clockedges")
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "_look_at_edges")
+      message(FATAL_ERROR "Every clock is read in each round")
+    endif()
+    # The expected output is Verilator's.
+    file(READ "${CMAKE_CURRENT_LIST_DIR}/csharp_clockedges.txt" expected)
+    string(STRIP "${expected}" expected)
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A process missed an edge ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "earlywrites")
+    file(READ "${dir}/Vt.h" model)
+    string(REGEX MATCHALL "_changed \\|= t[0-9]+" early "${model}")
+    list(LENGTH early early)
+    if(early GREATER 3)
+      message(FATAL_ERROR "${early} clocked processes wake readers before the commit")
+    endif()
+    # The expected output is Verilator's.
+    file(READ "${CMAKE_CURRENT_LIST_DIR}/csharp_earlywrites.txt" expected)
+    string(STRIP "${expected}" expected)
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "The reader of a value ran too late ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "changewatch")
     file(READ "${dir}/Vt.h" model)
@@ -3227,7 +3258,7 @@ held 300 broken 300 passes 185383 fails 617 seen 921 898")
       message(FATAL_ERROR "Edges of 151 clocks and resets went wrong ${rc} ${out} ${err}")
     endif()
     file(READ "${dir}/Vt.h" model)
-    if(NOT model MATCHES "_levelsw2 = ")
+    if(NOT model MATCHES "_look_at_edges2")
       message(FATAL_ERROR "The edges of many clocks aren't found together")
     endif()
   elseif(probe STREQUAL "waitskip")
@@ -3409,6 +3440,26 @@ START_VALUES 4f9e9929718bbf3a" OR NOT err STREQUAL "")
   elseif(probe STREQUAL "realtext")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "603 000| 701  1.50| 15 -705032704 705032704 0 -3 2147483647" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Long text of a real number, or a real number that doesn't fit an integer, mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "latcharrays")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "001 080 0010000000000000000001001 0000000400000000000000000 008 001 000000000000001001
+001 '{'h1, 'h0, 'h0, 'h8, 'h0, 'h0, 'h0, 'h0} '{'h1, 'hffe, 'h0, 'h0} '{'h1, 'h2, 'h3, 'hffe} '{'h1, 'h2, 'h3, 'hffe}
+'{'h8, 'h9, 'ha, 'hb} 0001 '{'h8, 'h9, 'hff6, 'hff7} ff7
+008 080 0080000000000000000008008 0000002000000000000000000 008 001 000000000000008008
+008 '{'h1, 'h0, 'h0, 'h8, 'h0, 'h0, 'h0, 'h0} '{'h8, 'hff7, 'h0, 'hff7} '{'h8, 'h9, 'ha, 'hff7} '{'h1, 'h2, 'h3, 'hffe}
+'{'h8, 'h9, 'ha, 'hb} 0001 '{'h8, 'h9, 'hff6, 'hff7} ffe
+008 0b0 0080000000000000000008008 0000002000000000000000000 02b 008 000000000000008008
+008 '{'h1, 'h0, 'h0, 'h8, 'h0, 'h0, 'h2b, 'h0} '{'h8, 'hff7, 'h0, 'hff7} '{'h8, 'h9, 'ha, 'hff7} '{'h8, 'h9, 'ha, 'hff7}
+'{'h2b, 'h2c, 'h2d, 'h2e} 1101 '{'h2b, 'h2c, 'hfd3, 'hfd4} fdb
+02b 0b0 02b000000000000000002b02b 000000ac00000000000000000 02b 008 00000000000002b02b
+02b '{'h1, 'h0, 'h0, 'h8, 'h0, 'h0, 'h2b, 'h0} '{'h2b, 'hfd4, 'h0, 'hfd4} '{'h2b, 'h2c, 'h2d, 'hfd4} '{'h8, 'h9, 'ha, 'hff7}
+'{'h2b, 'h2c, 'h2d, 'h2e} 1101 '{'h2b, 'h2c, 'hfd3, 'hfd4} ff8" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A latch that stores into an array is late ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "sameinputs")
+    file(READ "${dir}/Vt.h" model)
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "4 5 2 2" OR NOT err STREQUAL "" OR NOT model MATCHES "_seen0_0")
+      message(FATAL_ERROR "A process whose inputs are the same signal mismatch ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "looplocals")
     # The loop compares what a pass leaves. Writes of a default, or to arrays of the function, don't count as changes.

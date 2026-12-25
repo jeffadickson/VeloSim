@@ -79,6 +79,7 @@ class Design:
     options: list = dataclasses.field(default_factory=list)  # Verilator's spelling
     long_args: list = dataclasses.field(default_factory=list)
     long_files: list = dataclasses.field(default_factory=list)
+    long_cycles: int = 0  # Length of a timed run, the same for both simulators. 0: as long as --seconds asks for.
     check_args: list = dataclasses.field(default_factory=list)
     check_files: list = dataclasses.field(default_factory=list)
     check_script: Path | None = None
@@ -158,6 +159,9 @@ RTLMETER = {
     "XuanTie-C910": ("default", "cmark", False),
     "XiangShan": ("mini-chisel6", "cmark", False),
 }
+# Giants that are timed every night all the same, and the cycles of a timed run.
+GIANTS = {"XiangShan": 25000}
+WAVES_EVERY = 4  # Nights between two comparisons of a giant's waveforms, which need another long build.
 
 
 def rtlmeter_design(src: Path, name: str) -> Design:
@@ -183,12 +187,13 @@ def rtlmeter_design(src: Path, name: str) -> Design:
     long_args, long_files, _ = test(program)
     check_args, check_files, script = test("hello")
     return Design(name, last(parts, "topModule"), last(parts, "mainClock"),
-                  [folder / f for f in gather(parts, "verilogSourceFiles")], program, core,
+                  [folder / f for f in gather(parts, "verilogSourceFiles")], program, core, name in GIANTS,
                   includes=[folder / f for f in gather(parts, "verilogIncludeFiles")],
                   defines={k: v for part in parts for k, v in (part.get("verilogDefines") or {}).items()},
                   cpp=[folder / f for f in gather(parts, "cppSourceFiles")],
                   cpp_includes=[folder / f for f in gather(parts, "cppIncludeFiles")],
                   velosim_defines=shared, options=[str(o) for o in gather(parts, "verilatorArgs")], long_args=long_args, long_files=long_files,
+                  long_cycles=GIANTS.get(name, 0),
                   check_args=check_args, check_files=check_files, check_script=folder / script if script else None)
 
 
@@ -863,11 +868,11 @@ class Bench:
                 return simulate(exe, folder, design.long_files, [*design.long_args, f"+max_cycles={cycles}"], target * 20 + 60)
             start = min(run(1).cpu for _ in range(3))
             # Lengthen the run until it takes the wanted time or the program ends.
-            cycles = 1000
+            cycles = design.long_cycles or 1000
             while True:
                 probe = run(cycles)
                 spent = probe.cpu - start
-                if probe.cycles < cycles or spent >= target * 0.6:
+                if design.long_cycles or probe.cycles < cycles or spent >= target * 0.6:
                     break
                 cycles = int(cycles * min(max(1.1 * target / max(spent, 0.001), 1.5), 50))
             state[name] = {"run": run, "start": start, "cycles": cycles, "rates": [], "spent": [], "walls": [],
@@ -1053,6 +1058,11 @@ def order(designs: list, earlier: list) -> list:
             + sorted((d for d in designs if not d.core and not d.nightly), key=last_run))
 
 
+def waves_can_wait(design: Design, earlier: list) -> bool:
+    """Whether a giant's waveforms were compared so lately that other designs go first."""
+    return design.name in GIANTS and any(n["designs"].get(design.name, {}).get("waves") for n in earlier[:WAVES_EVERY - 1])
+
+
 def skipping(model: str) -> dict:
     """Whether a generated model skips logic whose inputs didn't change. Older models don't say."""
     note = SKIP_NOTE.search(model)
@@ -1178,7 +1188,7 @@ def main():
             continue
         for design in group:
             entry = night["designs"][design.name]
-            if "check" not in entry or deadline.left() < 600:
+            if "check" not in entry or deadline.left() < 600 or waves_can_wait(design, earlier):
                 continue
             try:
                 entry["waves"] = bench.waves(design)
