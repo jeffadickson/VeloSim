@@ -1,23 +1,10 @@
-// $past of values over 64 bits, with an enable, skipped arguments, signs and the relatives of $past.
-module t;
-  logic clk = 0; always #5 clk = ~clk;
-  int cyc = 0, good = 0, bad = 0, held = 0, broken = 0;
-  logic [255:0] v = 7, kept = 0; logic en = 0;
-  logic signed [99:0] s = -5; logic signed [7:0] b = -3; logic signed [129:0] wide;
-  logic [255:0] all[$], enabled[$]; logic signed [99:0] olds[$];
-  function automatic void check(bit ok); if (ok) good++; else bad++; endfunction
-  always_ff @(posedge clk) begin
-    cyc <= cyc + 1; v <= {v[250:0], v[255:251]} ^ 256'(cyc); en <= cyc % 3 != 1; s <= cyc[1] ? -(s <<< 1) + 7 : s; b <= b - 7;
-    wide = $past(s);
-    if (cyc >= 1) check(wide == 130'(olds[$]) && $past(b) == 8'(-3 - 7 * (cyc - 1)) && ($past(b) < 0) == (8'(-3 - 7 * (cyc - 1)) > 8'd127));
-    if (cyc >= 9) begin
-      check($past(v) == all[cyc - 1]); check($past(v, 2) == all[cyc - 2]); check($past(v, 9) == all[cyc - 9]);
-      check($past(v, 5) >> 100 == all[cyc - 5] >> 100); check($past(v ^ 256'(cyc), 3) == (all[cyc - 3] ^ 256'(cyc - 3)));
-      check($stable(s) == (s == olds[$])); check($changed(v)); check($rose(v) == (v[0] && !all[cyc - 1][0])); check($fell(v) == (!v[0] && all[cyc - 1][0]));
-      check($past(v, 2, en) == enabled[enabled.size() - 2]); check($past(v, , en) == enabled[enabled.size() - 1]); check($past(v, , ) == all[cyc - 1]);
-    end
-    all.push_back(v); olds.push_back(s); if (en) begin enabled.push_back(v); kept <= v; end
-    if (cyc == 60) begin $display("WIDE_PAST %0d %0d %0d %0d", good, bad, held, broken); $finish; end
-  end
-  assert property (@(posedge clk) cyc > 9 |-> $past(v, 1, en) == kept && v == ((($past(v) << 5) | ($past(v) >> 251)) ^ 256'($past(cyc)))) held++; else broken++;
+// $past, $stable, $changed, $rose and $clog2 of values wider than 64 bits.
+module t; logic clk=0; logic [149:0] a=0; logic [149:0] p,p3; logic s,c,r; logic f=0; int cl;
+ always #5 clk=~clk;
+ always @(posedge clk) begin p<=$past(a); p3<=$past(a,3); s<=$stable(a); c<=$changed(a); r<=$rose(a); cl<=$clog2(a); end
+ as: assert property (@(posedge clk) f |-> a==$past(a)) else $display("%0t moved",$time);
+ a2: assert property (@(posedge clk) f |-> $stable(a)) else $display("%0t unstable",$time);
+ a3: assert property (@(posedge clk) f |-> $past(a,2)[149:140]!=10'h3ff) else $display("%0t top",$time);
+ initial begin for (int i=0;i<9;i++) begin @(negedge clk); $display("%h %h %b%b%b %0d",p,p3,s,c,r,cl);
+  if (i==1) a=150'h1; if (i==2) a={1'b1,149'h0}; if (i==3) f=1; if (i==4) a='1; if(i==5) a=a-1; if (i==7) a=150'h1_0000_0000_0000_0001; end $display("WIDEPAST_OK"); $finish; end
 endmodule

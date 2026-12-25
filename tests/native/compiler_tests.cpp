@@ -6682,7 +6682,7 @@ static void wave250_regressions() {
         if (target) r->set_ref("Actual_group", target);
         return r;
     };
-    // W250-1: wide (>64-bit) part-select force/release emits per-word fz/fv.
+    // W250-1: wide (>64-bit) part-select force/release changes that part of fz/fv.
     section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
@@ -6714,8 +6714,8 @@ static void wave250_regressions() {
         init->set_ref("Stmt", beg);
         top->add_list_ref("Process", init);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.header_source, "fz0{}, fv0{}") && contains(r.header_source, ".w[1]"),
-              "W250-1: wide part-select force/release emits per-word fz/fv");
+        CHECK(r.ok() && contains(r.header_source, "fz0{}, fv0{}") && contains(r.header_source, "fz0.set_wide("),
+              "W250-1: wide part-select force/release changes that part of fz/fv");
     });
     // W250-2: live force from non-startup driver is accepted (no rejection).
     section([&] {
@@ -6756,7 +6756,7 @@ static void wave250_regressions() {
         CHECK(r.ok() && contains(r.header_source, "_force_from"),
               "W250-2: live force from non-startup driver compiles cleanly");
     });
-    // W250-3: live slice force on <=64-bit scalar emits _sfact_.
+    // W250-3: a live slice force on a scalar of up to 64 bits emits _sfact_.
     section([&] {
         UhdmDatabase db;
         auto [des, top] = make_design(db, "t");
@@ -6777,8 +6777,8 @@ static void wave250_regressions() {
         init->set_ref("Stmt", f);
         top->add_list_ref("Process", init);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.header_source, "bool _sfact_"),
-              "W250-3: live slice force emits _sfact_ flag and applies in eval_comb");
+        CHECK(r.ok() && contains(r.header_source, "uint64_t _sfact_"),
+              "W250-3: live slice force emits a mask of the bits that follow it and applies in eval_comb");
     });
     // W250-4 is simulated by csharp_eventorder.sv.
 }
@@ -8746,9 +8746,9 @@ static void wave266_regressions() {
         top->add_list_ref("Gen_scope_arrays", gsa);
         des->add_list_ref("TopModules", top);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.header_source, "register_scope(\"my_pkg\"") &&
-              contains(r.header_source, "register_scope(\"top.u_if\"") &&
-              contains(r.header_source, "register_scope(\"top.g_dpi\""),
+        CHECK(r.ok() && contains(r.header_source, "{-2, \"my_pkg\", ") &&
+              contains(r.header_source, "\"u_if\", ") &&
+              contains(r.header_source, "\"g_dpi\", "),
               "W266-3: _register_dpi_scopes registers Package, InterfaceInst, and GenScope");
     });
     // W266-4: Fixed multi-dim array DPI formal passes raw pointer in C ABI.
@@ -8836,11 +8836,9 @@ static void wave267_regressions() {
         velosim::compiler::EmitOptions o;
         o.verilator_compat = true; o.dpi_header_filename = "Vt__Dpi.h";
         auto r = velosim::compiler::emit_cpp26_model(db, o);
-        CHECK(r.ok() && contains(r.header_source, "_dr.register_scope(\"top\", this, -9, -12)") &&
-              contains(r.header_source, "_dr.register_scope(\"top.t\", this, -9, -12)") &&
-              contains(r.header_source, "_dr.register_scope(\"top.u_sub\", this, -6, -9)") &&
-              contains(r.header_source, "_dr.register_scope(\"top.t.u_sub\", this, -6, -9)"),
-              "W267-2: _register_dpi_scopes emits per-scope timescales and top.<top> aliases");
+        CHECK(r.ok() && contains(r.header_source, "{-1, \"t\", -9, -12},") && contains(r.header_source, "{0, \"u_sub\", -6, -9},") &&
+              contains(r.header_source, "_dr.register_scopes(rows, this, true, "),
+              "W267-2: _register_dpi_scopes emits per-scope timescales and asks for top.<top> aliases");
     });
     // W267-3: vpiTimeUnit and Annex I svGetTime* APIs are declared and reject null outputs.
     section([&] {
