@@ -48,7 +48,7 @@
                 if (fresh) {
                     const std::string& code = P.chg_code[static_cast<size_t>(c)];
                     named_storage(code, ids, reads[c]);
-                    at->second = only_computes(code) && !reads[c].empty();
+                    at->second = only_computes(code) && (!reads[c].empty() || names_nothing(code)); // The start runs those that wait for a constant
                 }
                 return at->second;
             });
