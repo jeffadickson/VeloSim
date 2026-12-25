@@ -47,7 +47,7 @@ set(registered_probes
   queuebounds shiftlimit badshiftlimit objectpins previous
   contractclass badcontractclass widecycle largecycle reductions
   dispatch family childcycle structvalue distguard
-  disttables badtable tailseq publicflat vpiobjects vpilate vpimemory rootaccess systemc savedmodel timeprint equalchoice queuegrowth
+  disttables badtable tailseq publicflat vpiobjects rootaccess systemc savedmodel timeprint equalchoice queuegrowth vpilate vpimemory
   ragged rowstate rowsize rowrecursion livestate baddefault missingqueue
   forevernested mixedforeach badtypednew externdefault typednew pkgextern unitimports
   wordkey externfactory externtype externmethod inheritedtype methodexit methodfork
