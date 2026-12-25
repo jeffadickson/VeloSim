@@ -88,8 +88,9 @@ set(registered_probes
   splitkeeps
   consttables consttableonly waitskip manyclocks manyedges wholearrays manymemories latestores plaindelays manyparts splitbus sharedreset localwires
   partlydriven processseeds wildconst wildparts wildrepeat
-  splitflow wholebits boolasserts trackedasserts vacuouspass vacuousnested partlist
-  idleclocks idlepins sinkchain hiersigned
+  splitflow wholebits boolasserts trackedasserts vacuouspass vacuousnested partlist clockingsteps vifclocking
+  hiersigned
+  idleclocks idlepins sinkchain
   directregs outlinedregs paddedregs viflogic manyregs
   partloops dividedloop partlyloop recordfields wholedefault
   startvalues startvalues_4state
