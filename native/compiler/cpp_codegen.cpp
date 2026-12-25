@@ -11416,6 +11416,7 @@ protected:
 #include "cpp_codegen_share.inc"
 #include "cpp_codegen_watch.inc"
 #include "cpp_codegen_constant.inc"
+#include "cpp_codegen_edges.inc"
 
     // One element of an array member of a record. This only asks, so it leaves no errors behind.
     MixedRecAccess record_element(Node* n) {
@@ -30380,6 +30381,7 @@ protected:
         used.insert(made.begin(), made.end());
         plan_watches(ids, used);
         if (live) used.insert(force_sources_.begin(), force_sources_.end()); // Settling is when a force follows its expression
+        plan_edges(ids, used);
         std::unordered_map<int, const Sig*> sigs;
         std::unordered_map<int, const Arr*> arrs;
         for (const auto& s : sigs_) sigs[s->id] = s.get();
@@ -30462,6 +30464,8 @@ protected:
             for (int r : items_[static_cast<size_t>(i)]->rw.reads) readers_[r].insert(cell_of_.at(i));
         for (size_t n = 0; n < watches_.size(); ++n)
             for (int r : watches_[n].reads) readers_[r].insert(static_cast<int>(cells_.size() + n));
+        for (size_t n = 0; n < edge_reads_.size(); ++n)
+            for (int r : edge_reads_[n]) readers_[r].insert(static_cast<int>(cells_.size() + watches_.size() + n));
         const auto wake = [&](uint64_t cause, int id) {
             if (const auto r = readers_.find(id); r != readers_.end()) woken_[cause].insert(r->second.begin(), r->second.end());
         };
@@ -30650,7 +30654,7 @@ protected:
     // With this many, the test of the clocks is divided into functions.
     bool many_edges(size_t k) const { return parts_[k].edge_code.size() > 1024; }
     // Three clocks and resets or more are kept in the bits of words, so all edges of a word take two operations.
-    bool packs_edges(size_t k) const { return parts_[k].edge_code.size() >= 3 && !many_edges(k) && !has_seq_udp_ && !startup_edges_; }
+    bool packs_edges(size_t k) const { return parts_[k].edge_code.size() >= 3 && (!many_edges(k) || looks_at_edges(k)) && !has_seq_udp_ && !startup_edges_; }
     size_t edge_words(size_t k) const { return (parts_[k].edge_code.size() + 63) / 64; }
     static std::string edge_word(const std::string& name, size_t word) { return word ? name + "w" + std::to_string(word) : name; }
     std::string last_level(size_t k, size_t i) const {
@@ -31278,6 +31282,7 @@ protected:
         }
         watch_word_ = used.size();
         for (size_t n = 0; n < watches_.size(); ++n) cell_bit_.emplace_back(static_cast<int>(watch_word_ + n / 64), static_cast<int>(n % 64));
+        for (size_t n = 0; n < edge_reads_.size(); ++n) cell_bit_.emplace_back(static_cast<int>(edge_run_word(n / 64)), static_cast<int>(n % 64));
         std::unordered_map<int, const Sig*> sigs;
         for (const auto& s : sigs_) sigs[s->id] = s.get();
         std::unordered_map<int, uint32_t> wide; // Vectors that take several words
@@ -31397,7 +31402,7 @@ protected:
         o += shared;
         o += "  uint64_t _changed = ~0ULL;\n  uint64_t _due = 0;\n  bool _woken = false;\n"
                         "  uint64_t _seen_touches = 0;\n" + std::string(vpi() ? "  uint64_t _seen_writes = 0;\n" : "") +
-                        "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size() + watch_words())) + "> _run{}" + (may_wait_ && !direct_regs_.empty() ? ", _later{}" : "") + ";\n";
+                        "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size() + watch_words() + edge_run_words())) + "> _run{}" + (may_wait_ && !direct_regs_.empty() ? ", _later{}" : "") + ";\n";
         if (cov_active_) // The cells that ran since the last comparison of the covered signals
             o += "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size())) + "> _vcov_cells{};\n";
         for (size_t n = 0; n < parts.size(); ++n)
@@ -31437,8 +31442,10 @@ protected:
             }
             o += "  void _settle_plain(const uint64_t _moved) {\n" + calls + "  }\n";
             // Between two steps nothing is marked or due, so the version can change there.
+            std::string marks; // The plain version sets no marks
+            for (size_t w = 0; w < edge_run_words(); ++w) marks += "    _run[" + std::to_string(edge_run_word(w)) + "] = ~0ULL;\n";
             // The plain version may leave wires that it keeps in local variables out of date in the model.
-            o += "  void _use_checks(const bool _on) {\n" + std::string(outdated_wires() ? "    if (_on && !_checks) _run.fill(~0ULL);\n" : "") + "    _checks = _on;\n  }\n";
+            o += "  void _use_checks(const bool _on) {\n" + std::string(outdated_wires() ? "    if (_on && !_checks) _run.fill(~0ULL);\n" : "") + marks + "    _checks = _on;\n  }\n";
             o += "  void _choose_version() {\n    if (const bool _on = _timer.step(!_due && !_woken, _ctx ? _ctx->time() : 0); _on != _checks) _use_checks(_on);\n  }\n";
         }
         o += "  void _settle_after(const uint64_t _moved) {\n" +
@@ -34430,13 +34437,19 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 const auto compared = compared_changes(P);
                 // With thousands of clocks one function takes a compiler very long, so their values and what they
                 // start are kept in arrays that several functions share.
-                const bool many = many_edges(k) && std::none_of(compared.begin(), compared.end(), [](bool c) { return c; }) && direct_seqs_.empty() && !wait_processes_ && !delayed_edges_ &&
+                const bool looks = looks_at_edges(k);
+                const bool many = !looks && many_edges(k) && std::none_of(compared.begin(), compared.end(), [](bool c) { return c; }) && direct_seqs_.empty() && !wait_processes_ && !delayed_edges_ &&
                     !startup_edges_ && !(has_delay_ && !oscillators_.empty());
                 const auto clock = [&](size_t i) { return many ? "_clocks" + K + "[" + std::to_string(i) + "]" : "c" + std::to_string(i); };
-                const auto start = [&](int i) { return many ? "_starts" + K + "[" + std::to_string(i) + "]" : "t" + std::to_string(i); };
+                std::unordered_map<int, EdgeMasks> edge_starts; // Triggers that are only edges
+                const auto start = [&](int i) {
+                    if (const auto e = edge_starts.find(i); e != edge_starts.end()) return edges_moved(e->second);
+                    return many ? "_starts" + K + "[" + std::to_string(i) + "]" : "t" + std::to_string(i);
+                };
+                if (looks) o += "        const bool _moved_any = _look_at_edges();\n";
                 const size_t sensed = o.size();
-                for (size_t i = 0; i < P.edge_code.size(); ++i) o += (many ? "        " : "        const uint8_t ") + clock(i) + " = " + P.edge_code[i] + ";\n";
-                const bool packed = packs_edges(k);
+                for (size_t i = 0; i < P.edge_code.size() && !looks; ++i) o += (many ? "        " : "        const uint8_t ") + clock(i) + " = " + P.edge_code[i] + ";\n";
+                const bool packed = !looks && packs_edges(k);
                 // Whether nothing but the edges starts a process
                 const bool edges_only = packed && P.chg_code.empty() && !delayed_edges_ && !(has_delay_ && !oscillators_.empty()) &&
                     std::all_of(P.seq.begin(), P.seq.end(), [&](int i) {
@@ -34482,7 +34495,16 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                         continue;
                     }
                     std::string t;
-                    if (packed && it.wait_process < 0 && !it.edge_use.empty()) {
+                    if (looks && !it.edge_use.empty()) {
+                        EdgeMasks masks = edge_masks(it);
+                        t = edges_moved(masks);
+                        if (it.chg_use.empty()) {
+                            const auto [same, fresh] = known.emplace(t, j);
+                            if (fresh) edge_starts.emplace(j++, std::move(masks));
+                            run.push_back({same->second, seq_id[ii], ii});
+                            continue;
+                        }
+                    } else if (packed && it.wait_process < 0 && !it.edge_use.empty()) {
                         std::map<std::pair<size_t, bool>, uint64_t> edges; // By word, rising ones first
                         for (auto& [id, pos] : it.edge_use) edges[{static_cast<size_t>(id) / 64, !pos}] |= uint64_t{1} << (id % 64);
                         for (const auto& [at, mask] : edges)
@@ -34534,7 +34556,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     ++j;
                 }
                 for (size_t w = 0; packed && w < edge_words(k); ++w) o += "        " + edge_word("prev_e" + K, w) + " = " + edge_word("_levels", w) + ";\n";
-                for (size_t i = 0; i < P.edge_code.size() && !packed; ++i) {
+                for (size_t i = 0; i < P.edge_code.size() && !packed && !looks; ++i) {
                     if (has_seq_udp_)
                         o += "        old_e" + K + "_" + std::to_string(i) + " = prev_e" + K + "_" + std::to_string(i) + ";\n";
                     o += "        prev_e" + K + "_" + std::to_string(i) + " = " + clock(i) + ";\n";
@@ -34567,6 +34589,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     if (!any.empty()) any += " || ";
                     any += "slot_due";
                 }
+                if (looks) any += (any.empty() ? "" : " || ") + std::string("_moved_any");
                 if (!watches_.empty()) any += (any.empty() ? "" : " || ") + std::string("_hit_any");
                 const auto triggered = any.empty() ? std::string("false") : any;
                 const std::string snp = (use_coro_ && coro_has_nba_ && k == 0) ? "if (!_coro_nba_pending) snap0();" : ("snap" + K + "();");
@@ -34592,6 +34615,18 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                             moves[ready.trigger].first |= cause->second;
                             if (!quiet_seqs_.count(ready.item)) moves[ready.trigger].second |= cause->second;
                         }
+                if (looks) {
+                    EdgeMasks waited;
+                    std::map<std::pair<uint64_t, uint64_t>, EdgeMasks> edge_moves;
+                    for (const auto& [t, masks] : edge_starts) {
+                        add_edges(waited, masks);
+                        if (const auto move = moves.find(t); move != moves.end()) {
+                            add_edges(edge_moves[move->second], masks);
+                            moves.erase(move);
+                        }
+                    }
+                    joined_seqs += edge_members(waited, edge_moves);
+                }
                 std::map<std::tuple<size_t, uint64_t, uint64_t>, uint64_t> watch_moves; // Bits of the watches with the same causes
                 for (const auto& [t, watch] : watched)
                     if (const auto move = moves.find(t); move != moves.end()) {
@@ -34764,13 +34799,34 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 constexpr size_t kManyCalls = 5000, kCallsPerFunction = 64;
                 const bool outline = !counts && !many && pending.empty() && run.size() > kManyCalls;
                 int outlined = 0;
+                // Few clocks move at a time, so neighbors share a function that is only called when one of them has.
+                const bool spread = looks && !counts && pending.empty() && direct_seqs_.empty() && edge_starts.size() > 64;
+                std::string near;     // The calls of this function
+                EdgeMasks near_edges;
+                size_t near_clocks = 0;
+                const auto finish_near = [&] {
+                    if (near.empty()) return;
+                    const std::string name = "_dispatch" + K + "_" + std::to_string(dispatches++) + "()";
+                    o += "        if (" + edges_moved(near_edges) + ") " + name + ";\n";
+                    divided += "  void " + name + " {\n" + near + "  }\n";
+                    near.clear();
+                    near_edges.clear();
+                    near_clocks = 0;
+                };
                 std::string calls; // Of the function being filled
                 size_t filled = 0;
                 std::string watch_calls;
                 int watch_word = 0, watch_functions = 0;
                 for (size_t r = 0; r < run.size(); ++r) {
-                    std::string& o_run = many ? dispatch : o;
+                    const auto edges = edge_starts.find(run[r].trigger);
+                    const bool shares = spread && edges != edge_starts.end();
+                    std::string& o_run = many ? dispatch : shares ? near : o;
                     const bool opens = r == 0 || run[r - 1].trigger != run[r].trigger;
+                    if (!shares) finish_near();
+                    else if (opens) {
+                        add_edges(near_edges, edges->second);
+                        ++near_clocks;
+                    }
                     const bool closes = r + 1 == run.size() || run[r + 1].trigger != run[r].trigger;
                     std::string call;
                     if (counts) call += "_startup_peer_pending = --ready != 0; ";
@@ -34811,7 +34867,9 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     }
                     o_run += closes ? " }\n" : outline ? "" : "\n";
                     if (many && closes && dispatch.size() >= 32 * 1024) divide();
+                    if (closes && (near_clocks >= 64 || near_edges.size() > 4)) finish_near();
                 }
+                finish_near();
                 divide();
                 joined_seqs += divided;
                 if (!pending.empty()) o += "        _startup_peer_pending = false;\n";
