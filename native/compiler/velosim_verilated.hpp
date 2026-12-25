@@ -2580,16 +2580,18 @@ struct Prop {
     bool has_ante = false, nonoverlap = false, neg = false, followed_by = false, sync_abort = false;
     bool ante_isolate = false, has_and_rhs = false;
     bool every_match = false; // cover sequence: an attempt can match more than once
-    uint64_t last_kill_seq = 0;
     Seq ante, cons, cons2;
     std::vector<Thread> ante_th;
     std::vector<std::shared_ptr<Attempt>> attempts;
     std::vector<Group> groups, pending;
     bool waits = false; // In a Boolean |=> Boolean, the second one is due at the next tick.
+    // In a property that the model checks in place: one bit for each attempt, and those past the start of ##[n:$].
+    uint64_t open = 0, late = 0;
     uint64_t passes = 0, fails = 0;
 
     void kill() {
         waits = false;
+        open = late = 0;
         ante_th.clear();
         attempts.clear();
         groups.clear();
@@ -2803,27 +2805,17 @@ struct Prop {
         if (accept_cond && accept_cond()) return end(true);
         return reject_cond && reject_cond() && end(false);
     }
-    // The same three steps for a property that is a Boolean, or one Boolean that implies another. The caller has
-    // its expressions at hand, so nothing goes through the tables above.
-    template<class Ante, class Cons>
-    bool tick_boolean(bool pass_action, bool fail_action, bool start, Ante&& if_true, Cons&& then) {
-        bool due = std::exchange(waits, false);
-        if (start && if_true()) (nonoverlap ? waits : due) = true;
-        if (!due) return false;
-        if (then() != neg) { passes += pass_action; return false; }
-        fails += fail_action;
-        return fail_action;
-    }
+    // For properties that the model checks in place.
     template<class Disable> void check_disable(uint64_t passes_done, uint64_t fails_done, Disable&& disabled) {
-        if ((!waits && passes == passes_done && fails == fails_done) || !disabled()) return;
-        waits = false;
+        if ((!open && !late && passes == passes_done && fails == fails_done) || !disabled()) return;
+        open = late = 0;
         passes = passes_done;
         fails = fails_done;
     }
     template<class Disable> void observe_disable(Disable&& disabled) {
-        if (waits && disabled()) waits = false;
+        if ((open || late) && disabled()) open = late = 0;
     }
-    // tick() for such a property whose expressions are in the tables. It needs no threads.
+    // tick() for a property that is a Boolean, or one Boolean that implies another. It needs no threads.
     bool tick_boolean() {
         bool due = std::exchange(waits, false);
         if (!enabled || enabled()) {
@@ -4175,6 +4167,11 @@ struct VTimedQueue {
         touches = first.touches;
         return true;
     }
+    // Whether a function is due at `now` and nothing else is.
+    bool lone_call(uint64_t now) const noexcept {
+        return first.call && first_at <= now && (rest.empty() || rest.begin()->first > now);
+    }
+    bool first_call() const noexcept { return first.call; }
     void add_call(uint64_t deadline, VTimed::Call call, void* self, uint8_t touches) {
         if (!first.empty() || (!rest.empty() && deadline >= rest.begin()->first)) {
             add(deadline, VTimed{call, self, touches});
@@ -4374,6 +4371,17 @@ struct VDelaySched {
         return any;
     }
 
+    // Whether a clock is all that moves now: its function is due, and nothing else is due, queued or polled for a change.
+    bool clock_alone(uint64_t now) const {
+        return !busy && timed.lone_call(now) && dyn_trigs.empty() && timed_events.empty();
+    }
+    void run_clock(uint64_t now) {
+        VTimed::Call call;
+        void* self;
+        uint8_t touches;
+        if (timed.take_call(now, call, self, touches)) VTimed::run_call(call, self, touches);
+    }
+
     bool has_active() const {
         for (const auto& h : deferred) if (!h.empty()) return true;
         return false;
@@ -4385,6 +4393,10 @@ struct VDelaySched {
     }
 
     uint64_t next_time(uint64_t now) const {
+        if (!busy && timed.first_call() && timed_events.empty()) return timed.next_at();
+        return next_time_of_any(now);
+    }
+    uint64_t next_time_of_any(uint64_t now) const {
         if (busy && (has_active() || has_zero() || !nba_events.empty())) return now;
         uint64_t best = timed.next_live();
         if (!timed_events.empty()) best = std::min(best, timed_events.begin()->first);
