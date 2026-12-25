@@ -8,8 +8,9 @@
     const Item* folding_ = nullptr;                   // the driver that gen_item() may generate next
     const std::unordered_set<std::string>* fold_keep_ = nullptr; // wires that a previous attempt could not remove
 
-    static bool ident_start(char c) { return std::isalpha(static_cast<unsigned char>(c)) || c == '_'; }
-    static bool ident_char(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; }
+    // Generated text is ASCII, and asking the C library about each character took 5% of the generator's time.
+    static constexpr bool ident_start(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
+    static constexpr bool ident_char(char c) { return ident_start(c) || (c >= '0' && c <= '9'); }
 
     // Calls use(name, position) for every identifier in C++ text.
     template<class Use> static void each_name(std::string_view text, Use&& use) {

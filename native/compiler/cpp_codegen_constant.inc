@@ -245,11 +245,18 @@
             return primary();
         }
         static int level_of(std::string_view op) {
-            static const std::unordered_map<std::string_view, int> levels{
-                {"*", 10}, {"/", 10}, {"%", 10}, {"+", 9}, {"-", 9}, {"<<", 8}, {">>", 8}, {"<", 7}, {">", 7}, {"<=", 7}, {">=", 7},
-                {"==", 6}, {"!=", 6}, {"&", 5}, {"^", 4}, {"|", 3}, {"&&", 2}, {"||", 1}};
-            const auto f = levels.find(op);
-            return f == levels.end() ? 0 : f->second;
+            if (op.empty() || op.size() > 2) return 0;
+            const bool one = op.size() == 1, twice = !one && op[1] == op[0], equal = !one && op[1] == '=';
+            switch (op[0]) {
+                case '*': case '/': case '%': return one ? 10 : 0;
+                case '+': case '-': return one ? 9 : 0;
+                case '<': case '>': return twice ? 8 : one || equal ? 7 : 0;
+                case '=': case '!': return equal ? 6 : 0;
+                case '&': return one ? 5 : twice ? 2 : 0;
+                case '^': return one ? 4 : 0;
+                case '|': return one ? 3 : twice ? 1 : 0;
+                default: return 0;
+            }
         }
         std::string_view operation() {
             skip();
@@ -616,6 +623,14 @@
                 work.pop_back();
                 queued[static_cast<size_t>(i)] = 0;
                 const Item& it = *items_[static_cast<size_t>(i)];
+                // Nothing to learn where every value is unknown already
+                if (std::none_of(it.rw.writes.begin(), it.rw.writes.end(), [&](int w) {
+                        const auto width = all.widths.find(w);
+                        const auto n = all.now.find(w);
+                        return width != all.widths.end() && (n == all.now.end() || n->second.mask != known_cast({}, Follow::storage(width->second), false).mask);
+                    })) continue;
+                // An input without a value wakes the item when it gets one.
+                if (std::any_of(it.rw.reads.begin(), it.rw.reads.end(), [&](int r) { return all.widths.contains(r) && !all.now.contains(r) && !it.rw.writes.count(r); })) continue;
                 bool waits = false;
                 if (stands_still(it, waits) || waits) continue;
                 Follow f{all, it.code};
