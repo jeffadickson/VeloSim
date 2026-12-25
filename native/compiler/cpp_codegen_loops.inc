@@ -625,10 +625,29 @@ template <class T, size_t N, bool Whole> struct NbaCopy {
         return "  std::array<uint64_t, " + std::to_string((count + 63) / 64) + "> _queued{};\n";
     }
 
+    // The queue entry for part of element `i`: the last one if it is for the same element, or a new one without any bits.
+    static std::string wide_part(const Arr* a, const std::string& queue, const std::string& i) {
+        return "NbaW_" + a->cpp + "::part(" + queue + ", static_cast<uint32_t>(" + i + "))";
+    }
+
+    // Entries for arrays of wide elements that are also written in parts: `mask` has the bits to write.
+    static std::string wide_parts_queue(const Arr& a, const std::string& type, const std::string& planes, const std::string& start = "") {
+        const std::string name = "NbaW_" + a.cpp;
+        const std::string queue = (start.empty() ? "std::vector<" : "MarkedQueue<") + name + ">";
+        std::string merge;
+        for (const char plane : planes) merge += std::string(" r.") + plane + "[k] = (r." + plane + "[k] & ~m) | (val." + plane + "[k] & m);";
+        return "  struct " + name + " {\n    uint32_t idx; " + type + " val; " + type + " mask = " + type + "::ones();\n" +
+               "    static " + name + "& part(" + queue + "& q, uint32_t i) {\n" +
+               "      if (q.empty() || q.back().idx != i) q.push_back({i, " + type + "::zero(), " + type + "::zero()});\n      return q.back();\n    }\n" +
+               "    " + type + " over(" + type + " r) const {\n      for (size_t k = 0; k < " + std::to_string((a.ew + 63) / 64) + "; ++k) { const uint64_t m = mask." + planes[0] + "[k];" + merge + " }\n      return r;\n    }\n" +
+               "  };\n  " + queue + " q_" + a.cpp + start + ";\n";
+    }
+
     std::string nba_member(const Arr& a) const {
         std::string start; // Constructor arguments of a marked queue
         if (const auto mark = queue_marks_.find(a.id); mark != queue_marks_.end())
             start = "{_queued[" + std::to_string(mark->second / 64) + "], " + lit(uint64_t{1} << (mark->second % 64)) + "}";
+        if (a.ew > 64 && a.nba_parts) return wide_parts_queue(a, stype(a.ew), "w", start);
         if (a.ew > 64) {
             const std::string store = "NbaW_" + a.cpp;
             return "  struct " + store + " { uint32_t idx; " + stype(a.ew) + " val; };\n  " + (start.empty() ? "std::vector<" : "MarkedQueue<") + store + "> q_" + a.cpp + start + ";\n";
