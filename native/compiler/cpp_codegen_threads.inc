@@ -60,8 +60,11 @@ static std::string own_flags(std::string code) {
     return code.find("_chg0") == std::string::npos ? code : "    bool _chg0 = false;\n" + code;
 }
 
+// A rough guess from the length of the generated code.
+static size_t instructions(const std::string& text) { return text.size() / 40; }
+
 // For each word, the places where earlier tasks mark its cells, and for each task its own places.
-void collect_marks(const std::vector<std::string>& parts, std::vector<Outside> outside, const std::vector<std::string>& code, const std::vector<size_t>& overhead) {
+void collect_marks(const std::vector<std::string>& parts, std::vector<Outside> outside, const std::vector<size_t>& overhead) {
     task_words_.assign(task_after_.size(), {});
     for (size_t w = 0; w < parts.size(); ++w)
         if (word_task_[w] >= 0) task_words_[static_cast<size_t>(word_task_[w])].push_back(static_cast<int>(w));
@@ -74,8 +77,12 @@ void collect_marks(const std::vector<std::string>& parts, std::vector<Outside> o
     std::vector<size_t> cells(parts.size(), 0);
     word_cost_.assign(parts.size(), 0);
     task_cost_.assign(task_after_.size(), 1);
-    for (size_t c = 0; c < code.size(); ++c) {
-        const size_t word = static_cast<size_t>(cell_bit_[c].first), cost = instructions(code[c]) + overhead[c];
+    for (size_t c = 0; c < cells_.size(); ++c) {
+        // From the items, because the code of a cell may only call a function that instances share.
+        size_t cost = overhead[c];
+        for (int u : cells_[c])
+            for (int i : settle_units_[static_cast<size_t>(u)]) cost += instructions(items_[static_cast<size_t>(i)]->code);
+        const size_t word = static_cast<size_t>(cell_bit_[c].first);
         ++cells[word];
         word_cost_[word] += cost;
         task_cost_[static_cast<size_t>(word_task_[word])] += cost;
