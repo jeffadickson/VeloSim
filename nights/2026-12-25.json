@@ -1,7 +1,7 @@
 {
  "date": "2026-12-25",
  "started": "2026-12-25T00:06:48",
- "finished": false,
+ "finished": true,
  "machine": {
   "name": "Optiplex7090",
   "cpu": "Intel(R) Core(TM) i5-10505 CPU @ 3.20GHz",
@@ -3560,12 +3560,44 @@
      "958685: s314277_io_out_bits_aMergeTask_sourceId = static_cast<uint8_t>((((((((((((((((((((static_cast<uint64_t>(s314285_chosenOH) >> 0) & 1ULL) != 0) ? static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>(static_cast<uint64_t>(static_cas": 0.1,
      "973274: s346327_nestC = static_cast<uint8_t>(((static_cast<uint64_t>((((static_cast<uint64_t>(s346295_c_match_vec_0) | (static_cast<uint64_t>(s346296_c_match_vec_1) << 1) | (static_cast<uint64_t>(s346297_c_match_vec_2) << 2) | (static_cast<uint64_t": 0.1
     }
+   },
+   "waves": {
+    "equal": false,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 1,
+      "seconds": 13.43,
+      "all": true,
+      "verdict": "differ",
+      "first": "0 tb.top.l_soc.misc.debugModule.debug.dmOuter.dmiBypass.bar.bypass_reg 0 != 1"
+     },
+     "WaveForge": {
+      "differences": 1,
+      "seconds": 5.85,
+      "all": true,
+      "verdict": "differ",
+      "first": "0 tb.top.l_soc.misc.debugModule.debug.dmOuter.dmiBypass.bar.bypass_reg 0 != 1",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "0 tb.top.l_soc.misc.debugModule.debug.dmOuter.dmiBypass.bar.bypass_reg 0 != 1",
+    "cycles": 2000,
+    "signals": 240009,
+    "only_velosim": 99145,
+    "only_verilator": 0,
+    "bytes": 214982357
    }
   }
  },
  "not_run": [],
  "notes": [
   "Vortex waveforms: 7010 tb.mem_rsp[0].data_d [511:0] 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
-  "The results branch could not be read (git ls-remote: fatal: unable to access 'https://github.com/jeffadickson/VeloSim/': Could not resolve host: github.com)."
- ]
+  "The results branch could not be read (git ls-remote: fatal: unable to access 'https://github.com/jeffadickson/VeloSim/': Could not resolve host: github.com).",
+  "XiangShan waveforms: 0 tb.top.l_soc.misc.debugModule.debug.dmOuter.dmiBypass.bar.bypass_reg 0 != 1"
+ ],
+ "ended": "2026-12-25T03:37:54"
 }

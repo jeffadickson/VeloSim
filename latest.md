@@ -7,7 +7,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 |---|---|---|---|---|---|---|---|
 | OpenPiton | dhry | 73.5K | 2.0K | 37.2x slower (uncertain) | first time | recalculated: combinational logic uses objects | same |
 | AXI-Crossbar | random bursts, 8 masters, 8 memories | 298.0K | 62.1K | 4.8x slower (uncertain) | first time | skipped | same |
-| XiangShan | cmark | 1.6K | 458 | 3.4x slower (uncertain) | first time | skipped | not compared |
+| XiangShan | cmark | 1.6K | 458 | 3.4x slower (uncertain) | first time | skipped | differ |
 | Vortex | sgemm | 23.4K | 7.0K | 3.3x slower (uncertain) | first time | skipped | differ |
 | XuanTie-C906 | cmark | 27.9K | 16.9K | 1.7x slower (uncertain) | first time | skipped | same |
 | HummingbirdV2-E203 | cmark | 469.3K | 303.6K | 1.5x slower (uncertain) | first time | skipped | same |
@@ -92,6 +92,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 
 - Vortex waveforms: 7010 tb.mem_rsp[0].data_d [511:0] 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 - The results branch could not be read (git ls-remote: fatal: unable to access 'https://github.com/jeffadickson/VeloSim/': Could not resolve host: github.com).
+- XiangShan waveforms: 0 tb.top.l_soc.misc.debugModule.debug.dmOuter.dmiBypass.bar.bypass_reg 0 != 1
 
 ## Failures
 
@@ -132,6 +133,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - Vortex (31.2 MB): wavetools differ in 0.76 s, WaveForge differ in 0.32 s. Values written twice at one time: VeloSim 0, Verilator 0
 - OpenPiton (46.7 MB): wavetools same in 1.68 s, WaveForge same in 0.83 s. Values written twice at one time: VeloSim 0, Verilator 0
 - XuanTie-C910 (63.0 MB): wavetools same in 35.23 s, WaveForge same in 9.28 s. Values written twice at one time: VeloSim 0, Verilator 0
+- XiangShan (215.0 MB): wavetools differ in 13.43 s, WaveForge differ in 5.85 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -288,5 +290,3 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - OpenPiton: Windows was 26% busy before the runs, Windows was 28% busy after the runs, Windows was up to 37% busy between the runs, Verilator's runs went from 58.9K to 75.9K
 - XuanTie-C910: Windows was 28% busy before the runs, Windows was 87% busy after the runs, Windows was up to 99% busy between the runs, VeloSim's runs went from 499 to 2.8K, Verilator's runs went from 380 to 3.6K
 - XiangShan: Windows was 60% busy before the runs, Windows was 47% busy after the runs, Windows was up to 91% busy between the runs, VeloSim's runs went from 217 to 549, Verilator's runs went from 1.4K to 2.9K
-
-The run was still going when this was written.
