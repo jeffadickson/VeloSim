@@ -2833,6 +2833,27 @@ held 300 broken 300 passes 185383 fails 617 seen 921 898")
     if(NOT model MATCHES "_wait_pc0" OR NOT model MATCHES "Recalculates only logic whose inputs changed")
       message(FATAL_ERROR "The compile-time schedule doesn't skip unchanged logic")
     endif()
+  elseif(probe STREQUAL "actioncommit")
+    # Verilator's result
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "neg 256
+7 0 74ca47a5b95a4d84
+57 5 8ebcde7057c553de
+neg 264
+107 10 b651b598f5c55295
+157 14 3d90f9f200df970b
+neg 273
+207 19 7e4b6da55d350777
+257 24 b82fe72651a555f8
+neg 281
+307 28 e2008766913ca07c
+357 34 33caadd3b434518b
+neg 290" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A commit left out a register that an assertion's action changed ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "mark_changed<true>")
+      message(FATAL_ERROR "The commit copies all registers, so this tests nothing")
+    endif()
   elseif(probe STREQUAL "twowriters")
     # Verilator's result
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "TWO_WRITERS 7439b634ec2fa7fa" OR NOT err STREQUAL "")

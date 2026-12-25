@@ -33922,19 +33922,6 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         if (!sva_kill_.empty()) o += "  uint64_t _sva_kill_seq = 0;\n";
         if (!sva_kill_ev_.empty()) o += "  uint64_t _sva_kill_seq_ev = 0;\n";
         for (size_t i = 0; i < sva_edges_.size(); ++i) o += "  uint8_t _sva_clk" + std::to_string(i) + "{};\n";
-        if (!sva_actions_.empty()) {
-            // One reactive NBA batch after all design workers have finished.
-            // A design edge need not exist for an assertion clock to fire.
-            const std::string actions = divide_actions(o);
-            o += "  bool _sva_pending = false;\n  void _sva_react() {\n    _sva_pending = false;\n";
-            for (size_t k = 0; k < parts_.size(); ++k) o += "    snap" + std::to_string(k) + "();\n";
-            o += actions;
-            for (size_t k = 0; k < parts_.size(); ++k) o += "    commit" + std::to_string(k) + "();\n";
-            for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
-            // Cross-partition consumers are emitted in the serial epilogue.
-            if (mt) o += "    eval_epi();\n";
-            o += "  }\n";
-        }
         if (!sva_tick_.empty()) o += "  void _sva_tick() {\n" + sva_tick_body(sva_tick_, sva_kill_, false) + sva_refresh_ + "  }\n";
         if (!sva_keep_.empty()) o += "  void _sva_keep() {\n" + sva_keep_ + "  }\n";
         if (!sva_tick_ev_.empty()) o += "  void _sva_tick_ev() {\n" + sva_tick_body(sva_tick_ev_, sva_kill_ev_, true) + "  }\n";
@@ -33944,6 +33931,21 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             o += "  void _sva_observe() {\n" + std::string(sva_disable_.empty() ? "" : "    _sva_disable();\n") + sva_observe_ + "  }\n";
         o += "\n";
         plan_settle();
+        if (!sva_actions_.empty()) {
+            // One reactive NBA batch after all design workers have finished.
+            // A design edge need not exist for an assertion clock to fire.
+            const std::string actions = divide_actions(o);
+            o += "  bool _sva_pending = false;\n  void _sva_react() {\n    _sva_pending = false;\n";
+            for (size_t k = 0; k < parts_.size(); ++k) o += "    snap" + std::to_string(k) + "();\n";
+            o += actions;
+            // No process reports what the actions store.
+            if (skips_settle_) o += "    _due = ~0ULL;\n";
+            for (size_t k = 0; k < parts_.size(); ++k) o += "    commit" + std::to_string(k) + "();\n";
+            for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
+            // Cross-partition consumers are emitted in the serial epilogue.
+            if (mt) o += "    eval_epi();\n";
+            o += "  }\n";
+        }
         for (size_t k = 0; k < parts_.size(); ++k) {
             const auto compared = compared_changes(parts_[k]);
             for (size_t i = 0; i < compared.size(); ++i)
