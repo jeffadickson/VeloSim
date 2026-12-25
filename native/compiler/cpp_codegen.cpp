@@ -21810,13 +21810,13 @@ protected:
     }
     // One clock tick of such a property. Sets f if it failed.
     std::string sva_track_tick(const SvaTrack& t, const std::string& prop, const std::vector<std::string>& leaves, const std::string& start,
-                               const std::string& count_pass, const std::string& count_fail, bool neg) const {
+                               const std::string& count_pass, const std::string& count_fail, const std::string& count_vacuous, bool neg) const {
         const bool stays = t.end || t.unbounded;
         const std::string in = "          ";
         std::string o = "        {\n" + in + "uint64_t w = " + (stays ? prop + ".open << 1 | " : std::string()) + "uint64_t{" + start + "};\n";
-        const auto result = [&](bool holds, const std::string& n) {
+        const auto result = [&](bool holds, const std::string& n, bool vacuous = false) {
             const bool passes = holds != neg;
-            const std::string& counts = passes ? count_pass : count_fail;
+            const std::string& counts = !passes ? count_fail : vacuous ? count_vacuous : count_pass;
             if (counts == "false") return std::string();
             std::string add = prop + (passes ? ".passes += " : ".fails += ") + n + ";";
             if (!passes) add += " f = true;";
@@ -21828,7 +21828,8 @@ protected:
         for (const auto& c : t.checks) {
             const std::string at = lit(c.at), value = "(" + leaves[static_cast<size_t>(c.leaf)] + ")({})", drop = "w &= " + lit(~c.at) + ";";
             if (c.ante) {
-                o += in + "if ((w & " + at + ") && !" + value + ") " + drop + "\n";
+                const std::string vacuous = result(true, ones(c.at), true);
+                o += in + "if ((w & " + at + ") && !" + value + ") " + (vacuous.empty() ? drop : "{ " + vacuous + drop + " }") + "\n";
             } else if (!c.last) {
                 o += in + "if ((w & " + at + ") && !" + value + ") { " + result(false, ones(c.at)) + drop + " }\n";
             } else if (t.unbounded) {
@@ -22417,6 +22418,9 @@ protected:
         }
         obs += "      }\n";
         if (nonov) obs += "      if (" + va + ") ++" + nxt + ";\n";
+        if (ante_node && !pass.empty())
+            obs += "      if (!" + va + (assert_actions() ? " && " + assertions() + ".vacuous(" + std::to_string(a->object_type() == OT::Assume || has_attr(a, "vfe.assume.1") ? 1u << 16 : 1u) + "u)" : std::string()) +
+                   ") ++" + pcnt + ";\n";
         obs += "      if (" + pcnt + " || " + fcnt + ") _sva_pending = true;\n";
         obs += "    }\n    " + sample + " = false;\n";
         sva_observe_ += obs;
@@ -22983,14 +22987,19 @@ protected:
                 else for (size_t ti = 0; ti < clk_terms.size(); ++ti) emit_term_init(clk_terms[ti], I + "_" + std::to_string(ti));
                 sva_init_ += "    }\n";
                 const std::string kind_bit = "(" + std::to_string(1u << (kind == 2 ? 8 : kind == 1 ? 16 : 0)) + "u)";
-                std::string count_pass = "true", count_fail = "true";
+                std::string count_pass = "true", count_fail = "true", count_vacuous = "true";
                 if (kind != 2 && assert_actions()) {
-                    count_pass = assertions() + (br.vacuous ? ".vacuous" : ".pass") + kind_bit;
+                    count_vacuous = assertions() + ".vacuous" + kind_bit;
+                    count_pass = br.vacuous ? count_vacuous : assertions() + ".pass" + kind_bit;
                     count_fail = assertions() + ".fail" + kind_bit;
                 }
-                std::string tick_call = "_sva" + I + ".tick(" + (kind != 2 && assert_actions() ? count_pass + ", " + count_fail : std::string()) + ")";
+                std::string tick_call = "_sva" + I + ".tick(" + (kind != 2 && assert_actions() ? count_pass + ", " + count_fail + ", " + count_vacuous : std::string()) + ")";
                 // Nothing reads the number of passes without a pass action.
                 if (in_place && kind != 2 && !ref1(a, "Stmt")) count_pass = "false";
+                // An implication without a match only runs the pass action, and never covers anything.
+                const bool counts_vacuous = has_ante && kind != 2 && ref1(a, "Stmt");
+                if (!counts_vacuous) count_vacuous = "false";
+                else if (!in_place) sva_init_ += "    _sva" + I + ".counts_vacuous = true;\n";
                 if (cx.uses_future) tick_call = "(_svf_valid" + I + " ? " + tick_call + " : false)";
                 if (!shares_edge) tick_dst += "    {\n";
                 if (shares_edge) {
@@ -23039,7 +23048,7 @@ protected:
                 if (in_place) {
                     const std::string start = guard_code.empty() ? "true" : "static_cast<bool>(" + guard_code + ")";
                     tick_dst += "        bool f = false;\n" + (cx.uses_future ? "        if (_svf_valid" + I + ")\n" : std::string()) +
-                                sva_track_tick(*track, "_sva" + I, leaf_code, start, count_pass, count_fail, neg);
+                                sva_track_tick(*track, "_sva" + I, leaf_code, start, count_pass, count_fail, count_vacuous, neg);
                 } else {
                     tick_dst += "        const bool f = " + tick_call + ";\n";
                 }
@@ -23111,9 +23120,7 @@ protected:
                         std::string obs = "    if (const uint64_t _n_act = _sva" + I + ".active()) {\n";
                         obs += "      for (const auto& _ab : _sva" + I + ".aborts) {\n";
                         obs += "        if (_ab.sync || !_ab.cond || !_ab.cond()) continue;\n";
-                        obs += "        const bool _is_fail = (";
-                        obs += neg ? "_ab.accept" : "!_ab.accept";
-                        obs += ");\n";
+                        obs += "        const bool _is_fail = !_ab.accept;\n";
                         obs += "        if (_is_fail) {\n";
                         obs += "          " + (kind != 2 && assert_actions() ? "if (" + assertions() + ".fail" + kind_bit + ") " : std::string()) + "_sva" + I + ".fails += _n_act;\n";
                         if (kind != 2 && fail_code.empty() && pass_code.empty())

@@ -7,6 +7,7 @@ module t;
   wire late = cyc == 150000;
   wire start = cyc == 3;
   // One start, matches at every delay from 1 to 3. Only the first failure counts.
+  // The attempts that start without a match succeed, and their pass action runs too.
   assert property (@(posedge clk) (cyc == 10) ##[1:3] 1'b1 |-> 1'b0) p1++; else f1++;
   // All three consequents hold: one pass.
   assert property (@(posedge clk) (cyc == 20) ##[1:3] 1'b1 |-> cyc < 30) p3++; else f3++;
@@ -19,13 +20,13 @@ module t;
   always @(posedge clk) begin
     cyc <= cyc + 1;
     if (cyc == 100) begin
-      if (p1 != 0 || f1 != 1 || p3 != 1 || f3 != 0 || p4 != 1 || f4 < 90) begin $display("%0d %0d %0d %0d %0d %0d", p1, f1, p3, f3, p4, f4); $stop; end
+      if (p1 != 99 || f1 != 1 || p3 != 100 || f3 != 0 || p4 != 1 || f4 < 90) begin $display("%0d %0d %0d %0d %0d %0d", p1, f1, p3, f3, p4, f4); $stop; end
       // Attempts of cycles 0 to 37 have met a by cycle 39, except 38 and 39.
       if (f2 != 38) begin $display("f2 %0d", f2); $stop; end
-      if (p5 != 0) $stop;
+      if (p5 != 99) $stop;
     end
     if (cyc == 150010) begin
-      if (p5 != 1) $stop;
+      if (p5 != 150010) $stop;
       $display("ATTEMPTS_OK"); $finish;
     end
   end
