@@ -5,6 +5,7 @@
     struct LoopIndex {
         std::string cpp;
         int64_t low = 0, high = 0; // Values the body sees. Neither is negative.
+        int64_t step = 1;
     };
     std::unordered_map<const Sig*, LoopIndex> loop_indices_;
     uint64_t loop_turns_ = 1;       // Of all counted loops around the statement
@@ -19,6 +20,52 @@
         std::map<const Sig*, int64_t> factors;
         int64_t low = 0, high = 0;
     };
+
+    // The values that an index expression takes in the counted loops around it: one if it is constant, and
+    // none if it depends on anything but the counters of loops or takes too many.
+    std::vector<int64_t> index_values(const std::string& text) const {
+        if (const auto one = constant_index(text)) return {*one};
+        std::vector<const LoopIndex*> used;
+        uint64_t turns = 1;
+        for (const auto& [sig, loop] : loop_indices_)
+            if (names(text, loop.cpp)) {
+                used.push_back(&loop);
+                turns *= static_cast<uint64_t>((loop.high - loop.low) / loop.step) + 1;
+                if (turns > 1024) return {};
+            }
+        if (used.empty()) return {};
+        std::set<int64_t> found;
+        ConstantIndex::Values values;
+        for (uint64_t turn = 0; turn < turns; ++turn) {
+            uint64_t rest = turn;
+            for (const LoopIndex* loop : used) {
+                const uint64_t count = static_cast<uint64_t>((loop->high - loop->low) / loop->step) + 1;
+                values[loop->cpp] = loop->low + static_cast<int64_t>(rest % count) * loop->step;
+                rest /= count;
+            }
+            const auto v = ConstantIndex(text, &values).value();
+            if (!v) return {};
+            found.insert(*v);
+        }
+        return {found.begin(), found.end()};
+    }
+
+    // Notes W bits from bit FIRST on, at each value of a position that counts units of EACH bits. SIZE is the number
+    // of units. False if the values aren't known.
+    bool note_positions(Access& access, int id, const std::string& text, uint32_t w, int64_t size, int64_t each = 1, int64_t first = 0) const {
+        const auto values = index_values(text);
+        std::vector<std::pair<int64_t, int64_t>> ranges;
+        for (int64_t lo : values) {
+            const int64_t from = std::max<int64_t>(lo * each + first, 0), to = std::min(lo * each + first + w, size * each);
+            if (from >= to) continue; // outside
+            if (!ranges.empty() && from <= ranges.back().second) ranges.back().second = std::max(ranges.back().second, to);
+            else ranges.emplace_back(from, to);
+        }
+        if (ranges.empty()) return false;
+        for (const auto& [from, to] : ranges) access.insert_bits(id, from, to - from);
+        if (values.size() > 1 || !constant_index(text)) access.note_counted(id);
+        return true;
+    }
 
     std::string affine_text(const Affine& a) const {
         std::string text;
@@ -74,6 +121,12 @@
         }
         const auto operands = lst(n, "Operands");
         const int64_t op = n->get_field_int("VpiOpType");
+        if (op == V::VpiCastOp && operands.size() == 1 && !is_real_expr(n) && !is_real_expr(operands[0])) { // of a value that fits
+            const auto value = affine(operands[0], depth + 1);
+            const SW type = self(n);
+            if (!value || value->low < 0 || !type.w || value->high >= int64_t{1} << (std::min(type.w, 32u) - (type.s ? 1 : 0))) return std::nullopt;
+            return value;
+        }
         if (operands.size() != 2 || (op != V::VpiAddOp && op != V::VpiSubOp && op != V::VpiMultOp)) return std::nullopt;
         const auto left = affine(operands[0], depth + 1), right = affine(operands[1], depth + 1);
         if (!left || !right) return std::nullopt;
@@ -544,37 +597,62 @@
     // range checks, masks and shifts, and a wide vector a word address too. Once the index is a constant, they are gone.
     static bool gains_from_unrolling(std::string_view text, std::string_view index) {
         if (text.find("co_await") != std::string_view::npos || text.find(index) == std::string_view::npos) return false;
-        for (const std::string_view part : {".extract_u64(", ".extract<", ".set_u64(", ".set_wide(", ".get64(", "vsim_bit(", "vsim_slice_shr(", "vsim_smod("})
+        for (const std::string_view part : {".extract_u64(", ".piece_u64<", ".extract<", ".set_u64(", ".set_wide(", ".get64(", "vsim_bit(", "vsim_slice_shr(", "vsim_smod("})
             if (text.find(part) != std::string_view::npos) return true;
         return false;
     }
 
-    // Bits that a loop selects one by one from a vector, such as `v[31 - i]`.
+    // Where a select lies in its vector: a bit such as `v[31 - i]`, a row, or either of them in a row, such as
+    // `state[x][y][z]`. Nothing if the counters of the loops don't tell, or if it could lie outside.
+    struct PackedPlace {
+        Sig* sig = nullptr;
+        Affine low;
+        uint32_t w = 0;
+    };
+    std::optional<PackedPlace> packed_place(Node* n, int depth = 0) {
+        if (!n || depth > 8) return std::nullopt;
+        const bool bit = n->object_type() == OT::BitSelect;
+        if (!bit && (n->object_type() != OT::IndexedPartSelect || n->get_field_int("VpiIndexedPartSelectType") == V::VpiNegIndexed)) return std::nullopt;
+        const Ref base = base_of(n);
+        PackedPlace outer;
+        if (base.arr) return std::nullopt;
+        if (base.sig) {
+            const Sig* v = base.sig;
+            if (v->vkind != 0 || v->mixed_record || v->string_record || v->is_scalar_ref) return std::nullopt;
+            outer = {base.sig, {}, v->w};
+        } else {
+            const auto row = packed_place(base.expr, depth + 1);
+            if (!row || base.expr->object_type() == OT::BitSelect) return std::nullopt;
+            outer = *row;
+        }
+        int64_t left = 0, right = 0;
+        if (get_packed_range(base, left, right) && (left < right || right != 0)) return std::nullopt;
+        const uint32_t w = self(n).w;
+        const auto at = affine(ref1(n, bit ? "VpiIndex" : "Base_expr"));
+        if (!at || !w || (bit && w != 1) || at->low < 0 || at->high + w > outer.w) return std::nullopt;
+        outer.low.constant += at->constant;
+        for (const auto& [index, factor] : at->factors) outer.low.factors[index] += factor;
+        outer.w = w;
+        return affine_range(outer.low) ? std::optional(outer) : std::nullopt;
+    }
+
+    // Bits that a loop selects one by one.
     struct BitRun {
         Sig* sig = nullptr;
-        int64_t low = 0;
+        std::string low;   // position of the lowest one
         bool down = false; // From the highest bit to the lowest
     };
     std::optional<BitRun> bit_run(Node* n, const CountedLoop& loop) {
         if (!n || n->object_type() != OT::BitSelect) return std::nullopt;
-        BitRun run;
-        const Ref base = base_of(n);
-        run.sig = base.sig;
-        const Sig* v = run.sig;
-        if (!v || base.arr || v->vkind != 0 || !v->has_range || v->packed_ranges.size() > 1 || v->right_range != 0 ||
-            v->left_range < 0 || static_cast<uint32_t>(v->left_range) + 1 != v->w || self(n).w != 1) return std::nullopt;
-        const auto at = affine(ref1(n, "VpiIndex"));
-        if (!at || at->low < 0 || at->high >= v->w) return std::nullopt;
-        int64_t factor = 0;
-        for (const auto& [index, by] : at->factors) {
-            if (!by) continue;
-            if (index != loop.index) return std::nullopt;
-            factor = by;
-        }
+        auto place = packed_place(n);
+        if (!place) return std::nullopt;
+        const auto by = place->low.factors.find(loop.index);
+        const int64_t factor = by == place->low.factors.end() ? 0 : by->second;
         if (factor != 1 && factor != -1) return std::nullopt;
-        run.low = at->low;
-        run.down = (factor * loop.step) < 0;
-        return run;
+        place->low.factors.erase(by);
+        place->low.constant += factor > 0 ? std::min(loop.first, loop.last) : -std::max(loop.first, loop.last);
+        const bool fixed = std::ranges::all_of(place->low.factors, [](const auto& entry) { return !entry.second; });
+        return BitRun{place->sig, fixed ? std::to_string(place->low.constant) : affine_text(place->low), (factor * loop.step) < 0};
     }
 
     // The value a loop gives to a run of bits when every bit follows from the bits of other vectors at one
@@ -602,7 +680,7 @@
             return s;
         };
         if (storage(run->sig) == storage(target)) return {};
-        const std::string value = slice_read(rd(run->sig), run->sig->w, std::to_string(run->low), bits);
+        const std::string value = slice_read(rd(run->sig), run->sig->w, run->low, bits);
         if (run->down == down) return value;
         any_bits_back_ = true;
         return bits <= 64 ? "vsim_bits_back(" + value + ", " + std::to_string(bits) + "u)" : "vsim_bits_back(" + ty(bits) + "(" + value + "))";
@@ -624,7 +702,7 @@
         whole.sig = target->sig;
         whole.w = target->sig->w;
         const bool all = bits == whole.w;
-        emit_store(all ? whole : compose(whole, std::to_string(target->low), bits), value, !body->get_field_bool("VpiBlocking"), comb, o, in);
+        emit_store(all ? whole : compose(whole, target->low, bits), value, !body->get_field_bool("VpiBlocking"), comb, o, in);
         return true;
     }
 
@@ -644,7 +722,7 @@
         const std::string name = std::exchange(loop->index->cpp, index);
         const bool local = std::exchange(loop->index->local, true);
         const Sig* const outer = std::exchange(innermost_, loop->index);
-        loop_indices_[loop->index] = {index, std::min(loop->first, loop->last), std::max(loop->first, loop->last)};
+        loop_indices_[loop->index] = {index, std::min(loop->first, loop->last), std::max(loop->first, loop->last), std::llabs(loop->step)};
 
         Node* const scope_before = std::exchange(cur_scope_, s);
         std::string moved;
@@ -677,7 +755,7 @@
             const size_t outer_size = std::exchange(unrolled_size_, 0);
             const bool outer_selects = std::exchange(selects_record_, false);
             const RW before = cur_rw_ ? *cur_rw_ : RW{};
-            const auto indexed = indexed_;
+            const size_t indexed = newly_indexed_.size();
             const auto search = turns > 1 ? search_loop(body, loop->index) : std::nullopt;
             if (search) loop_exits_[search->hit] = search->flag;
             gen_loop_body(s, [&](Node* statement) { gen_stmt(statement, text, in + 1, comb); });
@@ -687,7 +765,7 @@
             if (unroll && !search && comb && selects_record_ && turns <= 16 && may_drop_wires()) {
                 // Written out, every turn uses parts of a record or a wide bus at constant positions. See split_buses().
                 *cur_rw_ = before;
-                indexed_ = indexed;
+                for (; newly_indexed_.size() > indexed; newly_indexed_.pop_back()) indexed_.erase(newly_indexed_.back());
                 text.clear();
                 for (int64_t turn = loop->first;; turn += loop->step) {
                     loop->index->cpp = std::to_string(turn);

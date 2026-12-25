@@ -8,8 +8,9 @@
     const Item* folding_ = nullptr;                   // the driver that gen_item() may generate next
     const std::unordered_set<std::string>* fold_keep_ = nullptr; // wires that a previous attempt could not remove
 
-    static bool ident_start(char c) { return std::isalpha(static_cast<unsigned char>(c)) || c == '_'; }
-    static bool ident_char(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; }
+    // Generated text is ASCII, and asking the C library about each character took 5% of the generator's time.
+    static constexpr bool ident_start(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
+    static constexpr bool ident_char(char c) { return ident_start(c) || (c >= '0' && c <= '9'); }
 
     // Calls use(name, position) for every identifier in C++ text.
     template<class Use> static void each_name(std::string_view text, Use&& use) {
@@ -101,7 +102,7 @@
     // Whether wires may lose their storage: nothing outside the model can look at them.
     bool may_drop_wires() const {
         return opts_.fold_wires && opts_.inline_processes && !opts_.four_state && !registry() && !opts_.root_access && !opts_.savable &&
-               !cov_active_ && !any_force_ && !opts_.x_initial_mode && !opts_.x_assign_mode;
+               !cov_active_ && !opts_.x_initial_mode && !opts_.x_assign_mode;
     }
 
     // An internal variable that holds a plain number.
@@ -262,7 +263,7 @@
     Item* folded_driver(Sig* s) const {
         if (folds_.empty() || !cur_item_) return nullptr;
         const auto fold = folds_.find(storage(s)->id);
-        return fold != folds_.end() && fold->second.reader == cur_item_ ? fold->second.driver : nullptr;
+        return fold != folds_.end() && (fold->second.reader == cur_item_ || fold->second.reader == cur_item_->origin) ? fold->second.driver : nullptr;
     }
 
     // The value of a folded wire, generated in the driver's own scope.
@@ -280,7 +281,8 @@
         loop_labels_ = std::move(labels);
         chg_ = std::move(flag);
         part_of_ = wanted;
-        const std::string code = std::move(driver.code);
+        std::string code = std::move(driver.code);
+        put_constants(code); // The reader may be an item that keeps its names
         const RW rw = std::move(driver.rw);
         driver.code.clear();
         driver.rw = RW{};

@@ -2,14 +2,14 @@
 // At a clock edge, most registers of a large design keep their values, because nothing that their processes read has
 // changed since the edge before. A process that only schedules updates gives the same ones again in that case, and the
 // registers hold them already. Such processes form groups. Each group has a bit in `_run`, after those of the settled
-// logic and the watches, and is marked in the same way: by cells and commits whose results differ and by what comes from outside.
+// logic, the watches and the clock edges, and is marked in the same way: by cells and commits whose results differ and by what comes from outside.
 
-std::unordered_map<int, int> clocked_cell_;            // Of each process that can be left out: its number, after the cells and watches
+std::unordered_map<int, int> clocked_cell_;            // Of each process that can be left out: its number, after the cells, watches and edges
 int clocked_cells_ = 0;
 std::unordered_map<int, int> clocked_owner_;           // Of each register that a group commits: the number of the group
 
-size_t clocked_word() const { return watch_word_ + watch_words(); } // Where their bits begin in `_run`
-int first_clocked() const { return static_cast<int>(cells_.size() + watches_.size()); }
+size_t clocked_word() const { return edge_run_word(edge_run_words()); } // Where their bits begin in `_run`
+int first_clocked() const { return static_cast<int>(cells_.size() + watches_.size() + edge_reads_.size()); }
 
 // Whether a commit goes through the groups that ran. A group that was left out hasn't changed its registers, so the
 // others needn't be compared or copied.
@@ -167,7 +167,7 @@ std::map<int, std::pair<const Sig*, const Sig*>> group_registers() const {
 static std::string register_member(const Sig& s) { return s.cpp.substr(s.cpp.find('.') + 1); }
 
 // In a commit: the registers of the groups that ran.
-std::string commit_clocked() const {
+std::string commit_clocked(bool large) const {
     std::string ranges;
     const auto groups = group_registers();
     for (int g = 0; g < clocked_cells_; ++g) {
@@ -180,21 +180,22 @@ std::string commit_clocked() const {
         ranges += "      {offsetof(NbaRegs0, " + first + ") / 64, (offsetof(NbaRegs0, " + last + ") + sizeof(NbaRegs0::" + last + ") + 63) / 64},\n";
     }
     return "    static constexpr vsim_rt::RegisterRange _groups[] = {\n" + ranges + "    };\n"
-           "    vsim_rt::commit_groups(static_cast<NbaRegs0&>(R0), N0, offsetof(NbaRegs0, " + register_member(*groups.begin()->second.first) + ") / 64, _groups, _ran, _owner, _bytes, _firsts, _marks, _run.data());\n";
+           "    vsim_rt::commit_groups<" + (large ? "true" : "false") + ">(static_cast<NbaRegs0&>(R0), N0, offsetof(NbaRegs0, " + register_member(*groups.begin()->second.first) + ") / 64, _groups, _ran, _owner, _bytes, _firsts, _marks, _run.data());\n";
 }
 
-// Copies the registers in front of those of the groups, or all of them after a step in which nothing was marked.
-std::string commit_rest() const {
+// Copies the registers in front of those of the groups, unless comparing has done it, or all of them after a step in
+// which nothing was marked.
+std::string commit_rest(bool copied) const {
     const std::string first = register_member(*group_registers().begin()->second.first);
-    return "    if (_checks) std::memcpy(static_cast<void*>(&static_cast<NbaRegs0&>(R0)), &N0, offsetof(NbaRegs0, " + first + "));\n"
-           "    else vsim_rt::copy_registers<NbaRegs0>(R0, N0);\n"
+    return std::string("    if (!_checks) vsim_rt::copy_registers<NbaRegs0>(R0, N0);\n") +
+           (copied ? "" : "    else std::memcpy(static_cast<void*>(&static_cast<NbaRegs0&>(R0)), &N0, offsetof(NbaRegs0, " + first + "));\n") +
            "#ifdef VELOSIM_CHECK_SETTLE\n"
            "    if (std::memcmp(&static_cast<const NbaRegs0&>(R0), &N0, sizeof(NbaRegs0))) { std::fputs(\"VELOSIM_CHECK_SETTLE commit\\n\", stderr); std::abort(); }\n"
            "#endif\n";
 }
 
 // The calls of the groups, a text for each clock. `start` gives the name of what tells whether a clock ticked.
-template<class Start> std::vector<std::string> clocked_calls(const std::map<int, std::pair<int, std::string>>& groups, const Start& start) const {
+template<class Start> std::vector<std::pair<int, std::string>> clocked_calls(const std::map<int, std::pair<int, std::string>>& groups, const Start& start) const {
     std::map<std::pair<int, int>, std::string> calls; // By clock and word of `_run`
     std::map<std::pair<int, int>, uint64_t> masks;
     for (const auto& [cell, group] : groups) {
@@ -203,11 +204,11 @@ template<class Start> std::vector<std::string> clocked_calls(const std::map<int,
         masks[at] |= uint64_t{1} << bit;
         calls[at] += "            if (" + std::string(two_versions_ ? "!_checks || " : "") + "(_now & " + lit(uint64_t{1} << bit) + ")) " + group.second + clocked_proof(cell, group.second) + "\n";
     }
-    std::vector<std::string> texts;
+    std::vector<std::pair<int, std::string>> texts;
     for (auto at = calls.begin(); at != calls.end(); ++at) {
         const auto& [trigger, word] = at->first;
-        if (at == calls.begin() || std::prev(at)->first.first != trigger) texts.push_back("        if (" + start(trigger) + ") {\n");
-        std::string& o = texts.back();
+        if (at == calls.begin() || std::prev(at)->first.first != trigger) texts.emplace_back(trigger, "        if (" + start(trigger) + ") {\n");
+        std::string& o = texts.back().second;
         const std::string run = "_run[" + std::to_string(word) + "]";
         o += "          if (const uint64_t _now = " + run + " & " + lit(masks.at(at->first)) + ";" + (two_versions_ ? " true" : " _now") + ") {\n            " + run + " &= ~_now;\n" +
              (commits_groups() ? "            _ran[" + std::to_string(static_cast<size_t>(word) - clocked_word()) + "] |= _now;\n" : "") + at->second + "          }\n";
