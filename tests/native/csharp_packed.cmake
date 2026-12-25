@@ -1886,27 +1886,27 @@ foreach(probe IN LISTS selected_probes)
       message(FATAL_ERROR "A loop that turns a vector around still moves single bits")
     endif()
   elseif(probe STREQUAL "trackedasserts")
-    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0: 238 685
-1: 475 446
-2: 659 263
-3: 533 391
-4: 131 792
-5: 62 861
-6: 43 879
-7: 131 107
-8: 106 131
-9: 119 334
-10: 919 0
-11: 239 684
-12: 576 229
-13: 799 0
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0: 1204 685
+1: 1441 446
+2: 1625 263
+3: 1499 391
+4: 1097 792
+5: 1028 861
+6: 1009 879
+7: 1782 107
+8: 1757 131
+9: 1554 334
+10: 1885 0
+11: 1205 684
+12: 1487 229
+13: 1710 0
 14: 238 1651
 15: 1651 237
-16: 226 641
-17: 237 623
-18: 72 852
-19: 208 607
-20: 204 199
+16: 1192 641
+17: 1203 623
+18: 1038 852
+19: 1118 607
+20: 1498 199
 236")
       message(FATAL_ERROR "Sequences of fixed length count something else ${rc} ${out} ${err}")
     endif()
@@ -1914,19 +1914,39 @@ foreach(probe IN LISTS selected_probes)
     if(NOT model MATCHES "_sva16.open" OR model MATCHES "_sva17.open")
       message(FATAL_ERROR "Attempts must be bits of a word if, and only if, one is long enough")
     endif()
+  elseif(probe STREQUAL "vacuouspass")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "default: 4/0 4/0 4/0 3/0 2/0 0/4 4/0 4/0 4/0 4/0 4/0 4/0 0/4 4/0 4/0 0/4 0/4 cover 0 4 0
+vacuous off: 0/0 0/0 0/0 0/0 0/0 0/4 0/0 0/0 0/0 0/0 0/0 4/0 0/4 0/0 0/0 0/4 0/4 cover 0 4 0
+pass on: 4/0 4/0 4/0 4/0 4/0 0/4 4/0 4/0 4/0 4/0 4/0 4/0 0/4 4/0 4/0 0/4 0/4 cover 0 4 0
+pass off: 0/0 0/0 0/0 0/0 0/0 0/4 0/0 0/0 0/0 0/0 0/0 0/0 0/4 0/0 0/0 0/4 0/4 cover 0 4 0
+nonvacuous on: 0/0 0/0 0/0 0/0 0/0 0/4 0/0 0/0 0/0 0/0 0/0 4/0 0/4 0/0 0/0 0/4 0/4 cover 0 4 0
+disabled: 4/0 4/0 4/0 4/0 4/0 0/4 0/0 4/0 4/0 0/4 4/0 4/0 0/4 4/0 4/0 0/4 0/4 cover 0 4 0
+matched: 4/0 3/0 3/0 4/0 4/0 0/4 4/0 4/0 4/0 4/0 4/0 4/0 4/0 4/0 4/0 0/4 0/4 cover 4 4 3
+off: 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 cover 0 0 0")
+      message(FATAL_ERROR "Implications without a match have another result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "vacuousnested")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0: 10 0
+1: 10 0
+2: 9 0
+3: 10 0
+4: 0 10
+5: 0 0")
+      message(FATAL_ERROR "Implications without a match have another result ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "boolasserts")
-    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0: 687 237
-1: 677 246
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0: 1653 237
+1: 1643 246
 2: 1622 268
-3: 551 208
-4: 604 213
-5: 724 199
-6: 555 368
-7: 471 452
-8: 361 326
+3: 1395 208
+4: 1448 213
+5: 1690 199
+6: 1411 478
+7: 1437 452
+8: 1564 326
 9: 1203 687
-10: 677 246
-11: 551 208")
+10: 1643 246
+11: 1395 208")
       message(FATAL_ERROR "A Boolean property counts something else ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "splitflow")
