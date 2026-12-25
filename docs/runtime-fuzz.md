@@ -1,4 +1,32 @@
-# Native runtime fuzz campaigns
+# Fuzz tests
+
+## Everything for a fixed time
+
+`tools/fuzz/nightly.py` runs all fuzz tests at once for a given time and ends with one line that says how it went. It needs clang++
+with libFuzzer, Release builds of the front end with its Vfe.FuzzTests, and the generator:
+
+```sh
+export VFE=.../Vfe.Cli/bin/Release/net11.0/vfe-cs.dll READER=.../velosim_csharp_uhdm FRONTEND=.../velosim-frontend
+python3 tools/fuzz/nightly.py --minutes 55 --jobs 8 --out ~/fuzz-nightly
+```
+
+| Name | What it checks |
+|---|---|
+| runtime0 to runtime3 | the older runtime in native/rtl: integers, four-state values, containers, timed events |
+| wide, fourstate | vectors of today's models (`Wide`, `Lv`) against Clang's own integers of any width |
+| text | numbers in every radix, `$display`, `$sformatf`, `$sscanf`, `$readmemh`, `$rtoi`, and text written through VPI |
+| array_index and five more | whole models (tests/native/*_fuzz.cpp) against C++ containers |
+| properties | CsCheck and Hedgehog properties of the C# front end: constant expressions against BigInteger, directives and macros keep their text, parser and UHDM round trips |
+| constraints | random classes and constraints, each solution checked |
+
+Exit code 0 with `FUZZ_RESULT PASS` means that all ran until the time was up and nothing failed. 1 with `FAIL` means at least one
+`FUZZ_FAILURE`, which prints the seed, the shortened case and the command that repeats it. 2 with `INCOMPLETE` means that something
+couldn't be built or run (`FUZZ_NOT_RUN` says what), which isn't a failure of VeloSim. Reaching the time limit isn't a failure either.
+
+An explicit `seed:` of CsCheck fixes only the first case and wins over the variable CsCheck_Seed. So write
+`seed: FuzzConfig.Seed(n)`, which lets the variable replay a failure.
+
+## The older runtime alone
 
 The optional C# NativeAOT controller `tools/RuntimeFuzzCampaign.cs` freezes the
 native source before building four Clang 18/libFuzzer targets with ASan/UBSan.
