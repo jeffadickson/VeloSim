@@ -25649,6 +25649,7 @@ protected:
         coro_helpers_.clear();
         coro_cls_helpers_.clear();
         coro_init_launches_.clear();
+        plain_starts_.clear();
         clock_timers_.clear();
         clocks_store_ = false;
         coro_launch_items_.clear();
@@ -28948,6 +28949,37 @@ protected:
                "  void " + name + "() {\n    if (_finished) return;\n" + body + "    if (!_finished) " + name + "_wait();\n  }\n";
     }
 
+    std::unordered_set<std::string> plain_starts_; // The launches that are plain functions
+    // A process that never waits, such as an initial block that only sets registers, as a plain function. The C++ compiler
+    // takes a tenth of a second for every coroutine, and a large design has thousands of such blocks.
+    static std::optional<std::string> without_waits(const std::string& code, const std::string& name) {
+        const std::string head = "  vsim_rt::VCoro " + name + "(";
+        if (!code.starts_with(head)) return std::nullopt;
+        std::string out = "  void " + name + "(";
+        const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+        for (size_t p = head.size(); p < code.size();) {
+            if (code[p] == '"' || code[p] == '\'') {
+                size_t end = p + 1;
+                while (end < code.size() && code[end] != code[p]) end += code[end] == '\\' ? 2 : 1;
+                if (end >= code.size()) return std::nullopt;
+                out.append(code, p, end + 1 - p);
+                p = end + 1;
+                continue;
+            }
+            if (!word(code[p])) {
+                out += code[p++];
+                continue;
+            }
+            const size_t begin = p;
+            while (p < code.size() && (word(code[p]) || (code[p] == '\'' && std::isdigit(static_cast<unsigned char>(code[begin]))))) ++p;
+            const std::string_view token = std::string_view(code).substr(begin, p - begin);
+            // A raw string would need rules of its own, and a coroutine inside this one keeps its returns.
+            if (token == "co_await" || token == "co_yield" || token == "VCoro" || (token.ends_with('R') && p < code.size() && code[p] == '"')) return std::nullopt;
+            out += token == "co_return" ? std::string_view("return") : token;
+        }
+        return out;
+    }
+
     void emit_coro_item(Item& it) {
         const int hid = coro_helper_id_++;
         const bool is_per = (it.k == IK::Periodic);
@@ -28999,7 +29031,13 @@ protected:
         if (auto timer = is_per ? clock_without_process(hid, h) : std::nullopt) {
             coro_helpers_ += *timer;
             clock_timers_.insert(hid);
-        } else coro_helpers_ += h;
+        } else {
+            if (auto plain = is_per ? std::nullopt : without_waits(h, hname)) {
+                h = std::move(*plain);
+                plain_starts_.insert(hname);
+            }
+            coro_helpers_ += h;
+        }
         coro_init_launches_.push_back(hname);
         coro_launch_items_.emplace_back(&it, std::move(h));
     }
@@ -29295,6 +29333,25 @@ protected:
         if (coro_has_nba_) start_body += "    snap0();\n";
         for (size_t i = 0; i < coro_init_launches_.size(); ++i) {
             const std::string& hn = coro_init_launches_[i];
+            const auto touches = [&](size_t at) { return skips_settle_ ? std::to_string(static_cast<int>(coro_touches_[at])) : std::string("vsim_rt::TOUCH_ANY"); };
+            size_t end = i;
+            while (end < coro_init_launches_.size() && plain_starts_.contains(coro_init_launches_[end])) ++end;
+            // The start of each process is a lot of code for the C++ compiler, so many of them share it.
+            if (end - i >= 4) {
+                start_body += "    {\n      using _Self = std::remove_reference_t<decltype(*this)>;\n"
+                              "      struct Start { void (_Self::*run)(std::shared_ptr<vsim_rt::VProc>); uint8_t touches; };\n"
+                              "      static constexpr Start _starts[] = {\n";
+                for (; i < end; ++i) start_body += "        {&_Self::" + coro_init_launches_[i] + ", " + touches(i) + "},\n";
+                --i;
+                start_body += "      };\n      for (const Start& _start : _starts) {\n        if (_finished) break;\n"
+                              "        auto _rp = vsim_rt::VProc::spawn(nullptr, &_coro_sched);\n"
+                              "        _rp->touches = _start.touches;\n"
+                              "        _coro_roots.push_back(_rp);\n"
+                              "        try {\n          vsim_rt::VProcActiveGuard _ag(_rp);\n          (this->*_start.run)(std::move(_rp));\n"
+                              "        } catch (const vsim_rt::VModelExit&) {}\n"
+                              "        _coro_check_triggers();\n      }\n    }\n";
+                continue;
+            }
             start_body += "    if (!_finished) {\n";
             if (const std::string name = clock_timer(hn); !name.empty()) {
                 start_body += "      " + name + "_wait();\n      _coro_check_triggers();\n    }\n";
@@ -29303,7 +29360,8 @@ protected:
             start_body += "      auto _rp = vsim_rt::VProc::spawn(nullptr, &_coro_sched);\n";
             if (skips_settle_) start_body += "      _rp->touches = " + std::to_string(static_cast<int>(coro_touches_[i])) + ";\n";
             start_body += "      _coro_roots.push_back(_rp);\n";
-            start_body += "      { vsim_rt::VProcActiveGuard _ag(_rp); (void)" + hn + "(std::move(_rp)); }\n";
+            if (end > i) start_body += "      try { vsim_rt::VProcActiveGuard _ag(_rp); " + hn + "(std::move(_rp)); } catch (const vsim_rt::VModelExit&) {}\n";
+            else start_body += "      { vsim_rt::VProcActiveGuard _ag(_rp); (void)" + hn + "(std::move(_rp)); }\n";
             start_body += "      _coro_check_triggers();\n";
             start_body += "    }\n";
         }
