@@ -18243,6 +18243,9 @@ protected:
 
     // Assigns, and asks for another pass of a settle loop when that changed a whole array.
     void gen_assign(Node* lhs, Node* rhs, bool blocking, bool comb, std::string& o, int in, Node* lscope, Node* rscope) {
+        // Logic settles until nothing changes, so its nonblocking stores happen at once. In the queue of an array they
+        // would wait for the next clock edge.
+        blocking |= comb;
         // The value is computed before the target is determined (IEEE 1800-2023 4.9.3), as in a[i] = f() where f changes i.
         // In a[i] = new[n], n is taken first.
         const bool allocates = rhs && rhs->object_type() == OT::FuncCall && rhs->name().starts_with("__");
@@ -25343,7 +25346,9 @@ protected:
                 break;
             case IK::Seq:
                 for (auto& e : it.edges) it.edge_use.emplace_back(edge_id(e.second, it.lscope), e.first);
-                for (Node* cn : it.chg_nodes) it.chg_use.push_back(chg_id(cn, it.lscope));
+                // Two inputs of a module can be the same signal outside.
+                for (Node* cn : it.chg_nodes)
+                    if (const int id = chg_id(cn, it.lscope); std::ranges::find(it.chg_use, id) == it.chg_use.end()) it.chg_use.push_back(id);
                 if (it.is_seq_udp && it.prim) {
                     gen_seq_udp_item(it);
                     break;
