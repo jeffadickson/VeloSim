@@ -2440,6 +2440,15 @@ protected:
             case OT::DelayControl:
                 collect_block_vars(ref1(st, "Stmt"), scope, local, fn, startup_root);
                 break;
+            case OT::AssertStmt:
+            case OT::Assume:
+            case OT::Cover:
+            case OT::ImmediateAssert:
+            case OT::ImmediateAssume:
+            case OT::ImmediateCover:
+                collect_block_vars(ref1(st, "Stmt"), scope, local, fn, startup_root);
+                collect_block_vars(ref1(st, "Else_stmt"), scope, local, fn, startup_root);
+                break;
             default:
                 break;
         }
@@ -3139,7 +3148,10 @@ protected:
         }
         for (Node* f : lst(scope, "Task_funcs")) register_fn(f, scope, false);
         for (Node* asr : lst(scope, "Assertions"))
-            if (asr->object_type() != OT::Restrict) sva_items_.push_back({asr, scope, {}});
+            if (asr->object_type() != OT::Restrict) {
+                sva_items_.push_back({asr, scope, {}});
+                collect_block_vars(asr, scope, false, nullptr);
+            }
         for (Node* ca : lst(scope, "Cont_assigns")) {
             if (ca->get_field_string("VpiValue") != "alias") continue;
             // `alias a = b`: both nets share one storage signal (whole-net aliases of equal width).
@@ -11980,6 +11992,9 @@ protected:
                      type != OT::AssertStmt && type != OT::Assume && type != OT::Cover) continue;
             auto name = tail_name(p->name());
             if (const auto sep = name.rfind("::"); sep != std::string::npos) name = name.substr(sep + 2);
+            // In procedural code the label also names a block around the assertion.
+            if ((type == OT::AssertStmt || type == OT::Assume || type == OT::Cover) && p->parent &&
+                p->parent->object_type() == OT::NamedBegin && tail_name(p->parent->name()) == name) continue;
             if (!name.empty()) suffix = "." + name + suffix;
         }
         for (const auto& bname : open_blocks) {
@@ -14365,7 +14380,10 @@ protected:
                             else unsupported(n, "$past with a number of ticks that is not a constant from 1 to 1048576");
                         }
                         std::string h;
-                        if (sva_ctx_) {
+                        const std::string action = sva_in_action_ ? "_svact" + std::to_string(next_name_++) : "";
+                        if (sva_in_action_) {
+                            h = action + "h";
+                        } else if (sva_ctx_) {
                             const size_t k = sva_ctx_->hist.size();
                             sva_ctx_->hist.push_back({depth, x, fnm == "$past" ? depth : 0, kept, gate, starts_declared(args[0])});
                             h = "_svh" + std::to_string(sva_ctx_->idx) + "_" + std::to_string(k);
@@ -14383,11 +14401,18 @@ protected:
                             err("sampled-value function \x27" + fnm + "\x27 is only supported inside assertions");
                             return zeroc(sw.w);
                         }
-                        if (fnm == "$past") return h + "[" + std::to_string(depth - 1) + "]";
-                        if (fnm == "$rose") return "(((" + x + " & 1ULL) && !(" + h + "[0] & 1ULL)) ? 1ULL : 0ULL)";
-                        if (fnm == "$fell") return "((!(" + x + " & 1ULL) && (" + h + "[0] & 1ULL)) ? 1ULL : 0ULL)";
-                        if (fnm == "$stable") return "((" + x + " == " + h + "[0]) ? 1ULL : 0ULL)";
-                        return "((" + x + " != " + h + "[0]) ? 1ULL : 0ULL)";
+                        const std::string result =
+                            fnm == "$past" ? h + "[" + std::to_string(depth - 1) + "]" :
+                            fnm == "$rose" ? "(((" + x + " & 1ULL) && !(" + h + "[0] & 1ULL)) ? 1ULL : 0ULL)" :
+                            fnm == "$fell" ? "((!(" + x + " & 1ULL) && (" + h + "[0] & 1ULL)) ? 1ULL : 0ULL)" :
+                            "((" + x + (fnm == "$stable" ? " == " : " != ") + h + "[0]) ? 1ULL : 0ULL)";
+                        if (action.empty()) return result;
+                        // An action runs after the updates of the tick, so the tick itself works out the result.
+                        sva_decl_ += "  " + history_type(kept, depth) + " " + h + ";\n  " + (wide && fnm == "$past" ? ty(a.w) : std::string("uint64_t")) + " " + action + "{};\n";
+                        if (starts_declared(args[0])) sva_start_ += "    " + h + ".start(" + x + ");\n";
+                        if (fnm == "$past") sva_past_variables_ += static_cast<size_t>(depth);
+                        sva_action_tick_ += action + " = " + presampled(result) + "; " + (gate.empty() ? "" : "if (" + presampled(gate) + ") ") + h + ".push(" + presampled(x) + "); ";
+                        return action;
                     }
                     if (fnm == "$cast") {
                         if (args.size() == 2) {
@@ -22261,6 +22286,7 @@ protected:
     std::vector<SvaEdge> sva_edges_;
     bool sva_in_disable_ = false; // The expression is a disable condition.
     bool sva_in_action_ = false;  // The statement belongs to an action block.
+    std::string sva_action_tick_; // What actions need from the clock tick itself, such as $past.
     std::string sva_keep_;        // Keeps sampled values before anything runs in a time step.
     // A clock that the design itself writes may tick after other updates of the same time step. Its assertions then
     // read copies of their signals from the start of the step, and look at the clock again after each round of updates.
@@ -22460,8 +22486,11 @@ protected:
                 if (auto* s = ref1(list[i].node, "Else_stmt")) gen_stmt(s, scratch, 0, false);
             }
         };
+        sva_in_action_ = true;
         scan(sva_items_);
         scan(proc_sva_items_);
+        sva_in_action_ = false;
+        for (std::string* text : {&sva_start_, &sva_decl_, &sva_keep_, &sva_action_tick_}) text->clear();
         cur_scope_ = saved;
     }
     SvaCtx* sva_ctx_ = nullptr;
@@ -22669,7 +22698,7 @@ protected:
         sva_decl_ += "  " + type + " " + prev + "{}; bool " + sample + " = false;\n";
         sva_init_ += "    " + prev + " = " + value + ";\n";
         (event ? sva_tick_ev_ : sva_tick_) += "    { const " + type + " c = " + value + "; const bool ticked = _ctx->assertOn() && (" + edge + ")" +
-            (clock.iff.empty() ? std::string() : " && (" + clock.iff + ")") + "; " + prev + " = c; if (ticked) { " + sample + " = true; " + sampled + "} }\n";
+            (clock.iff.empty() ? std::string() : " && (" + clock.iff + ")") + "; " + prev + " = c; if (ticked) { " + sample + " = true; " + sampled + std::exchange(sva_action_tick_, {}) + "} }\n";
     }
 
     // For unbounded strong eventually of a single Boolean sample,
@@ -23240,7 +23269,9 @@ protected:
             };
             // What this assertion adds, to take it back when only a formula can hold the property.
             std::string* const parts[] = {&sva_start_, &sva_decl_, &sva_init_, &sva_tick_, &sva_tick_ev_, &sva_actions_,
-                                          &sva_observe_, &sva_disable_, &sva_final_, &sva_keep_, &sva_kill_, &sva_kill_ev_};
+                                          &sva_observe_, &sva_disable_, &sva_final_, &sva_keep_, &sva_kill_, &sva_kill_ev_,
+                                          &sva_action_tick_};
+            const auto presampled_before = sva_presampled_;
             std::array<size_t, std::size(parts)> written{};
             for (size_t i = 0; i < written.size(); ++i) written[i] = parts[i]->size();
             const size_t errors = res_.errors.size(), repeats = repeated_errors_;
@@ -23250,6 +23281,7 @@ protected:
                 res_.errors.resize(errors);
                 repeated_errors_ = repeats;
                 for (size_t i = 0; i < written.size(); ++i) parts[i]->resize(written[i]);
+                sva_presampled_ = presampled_before;
             };
             const auto as_formula = [&] {
                 if (clk_terms.size() != 1 || !abort_list.empty() || !prop_local_vars.empty() || !item.proc_guard.empty()) return false;
@@ -23513,6 +23545,7 @@ protected:
                     // User action blocks: `assert property (...) pass_stmt; else fail_stmt;`
                     gen_action(a, "Stmt", pass_code, 5);
                     gen_action(a, "Else_stmt", fail_code, 5);
+                    if (!sva_action_tick_.empty()) tick_dst += "        " + std::exchange(sva_action_tick_, {}) + "\n";
                     // Property matching samples the pre-design state. Consume each completed
                     // attempt once after the design commits, including overlapping attempts.
                     auto defer = [&](const std::string& field, const std::string& code) {

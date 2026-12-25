@@ -1708,6 +1708,7 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - Assertions are still evaluated in the time step in which `$finish` is called.
 - An assertion on a clock that the design makes (a divided or gated clock, or a variable) looks at the clock after each round of updates of a time step, and takes its values from the start of the step (IEEE 1800-2017 16.5.1, probe `lateclocks`). Its signals are copied at the start of each evaluation. Memories, and signals that a function reads, are not copied: they have their present values. With several worker threads the clock is looked at once, after all updates.
 - In an action block `$sampled(x)` is the value before the clock edge, and `x` alone the value after it. Verilator prints the value before the edge for both.
+- `$past`, `$rose`, `$fell`, `$stable` and `$changed` in an action block sample at the clock of the assertion (16.9.3, probe `actionblocks`). Variables declared there are static unless they are `automatic`, so an initial value applies once.
 
 ### Constructs that used to be ignored silently (C# path)
 - `bind` with a list of instances reaches only those (probe `bindlist`). A name in the list is a path from the top, or from the module that holds the directive. A name without an instance is an error, VFE_BIND.
@@ -1729,6 +1730,7 @@ A covergroup of a module, interface, program, package or class counts its bins (
 - `$get_coverage()` and the coverage file do not contain covergroups.
 
 ### Procedural checks, `force` and `assign`
+- After `release` of a net or variable the logic that depends on it runs at once, before the next statement of the same block. The order is free (4.7). Verilator runs it when the block waits.
 - A `force` or procedural `assign` follows its expression. A blocking write in the same step reaches the target before the next statement; a source changed by a continuous assignment reaches it when the logic settles.
 - A real forced onto an integer is rounded (6.12.2).
 - Not supported: a force of a concatenation from a variable, and a force whose expression reads a local variable or a net. These are refused.
