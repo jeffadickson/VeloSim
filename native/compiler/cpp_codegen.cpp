@@ -33419,6 +33419,23 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             }
             o += "  }\n";
         }
+        // Remembers the level of every clock and reset. NVDLA has 7,000 of them, so functions of 256 share the work.
+        std::string first_levels;
+        if (startup_edges_ || use_coro_)
+            for (size_t k = 0; k < parts_.size(); ++k) {
+                constexpr size_t kLevels = 256;
+                const auto& levels = parts_[k].edge_code;
+                for (size_t i = 0; i < levels.size(); ++i) {
+                    std::string& to = levels.size() > kLevels ? o : first_levels;
+                    if (levels.size() > kLevels && i % kLevels == 0) {
+                        const std::string name = "_first_levels" + std::to_string(k) + "_" + std::to_string(i / kLevels) + "()";
+                        o += "  VSIM_NOINLINE void " + name + " {\n";
+                        first_levels += "    " + name + ";\n";
+                    }
+                    to += "    " + set_last_level(k, i, levels[i]) + "\n";
+                    if (levels.size() > kLevels && (i + 1 == levels.size() || (i + 1) % kLevels == 0)) o += "  }\n";
+                }
+            }
         if (compat()) {
             o += "  explicit " + cls + "(const char* nm = \"TOP\") : " + cls + "(nullptr, nm) {}\n";
             o += "  " + cls + "(VerilatedContext* ctx, const char* nm = \"TOP\") : _vlSymsp_obj(*this) {\n" + bind_owner + "    _ctx = ctx ? ctx : Verilated::threadContextp();\n    _vlSymsp_obj._ctx = _ctx;\n    vsim_rt::sv_modname_ref() = \"top." + cstr(top_def_name_) + "\";\n";
@@ -33447,20 +33464,12 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         o += "    init_static();\n";
         for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
         // Declaration initializers establish the history before time-zero processes (6.8).
-        if (startup_edges_ || use_coro_)
-            for (size_t k = 0; k < parts_.size(); ++k)
-                for (size_t i = 0; i < parts_[k].edge_code.size(); ++i)
-                    o += "    " + set_last_level(k, i, parts_[k].edge_code[i]) + "\n";
+        // So a clock declared as 1 has no edge at time 0.
+        o += first_levels;
         if (startup_edges_) {
             const auto compared = compared_changes(parts_[0]);
             for (size_t i = 0; i < compared.size(); ++i)
                 if (compared[i]) o += "    prev_c0_" + std::to_string(i) + " = " + parts_[0].chg_code[i] + ";\n";
-        }
-        else if (use_coro_ && !opts_.x_initial_edge) {
-            // A declaration initializer comes before every process, so a clock declared as 1 has no edge at time 0.
-            for (size_t k = 0; k < parts_.size(); ++k)
-                for (size_t i = 0; i < parts_[k].edge_code.size(); ++i)
-                    o += "    " + set_last_level(k, i, parts_[k].edge_code[i]) + "\n";
         }
         const bool sync_initial_nba = !use_coro_ && !has_delay_ &&
             std::any_of(items_.begin(), items_.end(), [](const auto& it) { return it->k == IK::Initial; });
