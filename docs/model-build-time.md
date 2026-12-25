@@ -55,9 +55,9 @@ seconds. Verilator 5.050 ran `make -j4`. Timings there vary by about 20%.
 | VeeR EH1 | 57 | 23 | 25 |
 | PicoRV32 | 11 | 3.3 | 9.8 |
 | FFT-stream | 10 | 2.8 | 8.4 |
-| VeeR EH2 | not measured | 94 | 65 |
+| VeeR EH2 | not measured | 68 | 65 |
 
-One function of VeeR EH2 takes 50 of its seconds. It fills a 4,192-bit vector piece by piece with `put_u64`, which
+One function of VeeR EH2 takes 40 of its seconds. It fills a 4,192-bit vector piece by piece with `put_u64`, which
 copies the whole vector each time.
 
 Native Windows with Clang 23, on a PC that was busy with other work, C++ compile only: PicoRV32 23 s as one file and 8 s
