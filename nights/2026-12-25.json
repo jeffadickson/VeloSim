@@ -2937,6 +2937,127 @@
      "310332: N0.s49485_PortADataOut = static_cast<uint8_t>(vsim_ard(a49484_mem, static_cast<int64_t>(static_cast<uint64_t>(s49381_addr)), 0));": 0.4,
      "261646: const bool t65 = (((_fell & 0x8ULL) | (_rosew1 & 0x1ULL)) != 0);": 0.4
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 4.82,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 2.18,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 55109,
+    "only_velosim": 8462,
+    "only_verilator": 3,
+    "bytes": 17507316
+   }
+  },
+  "Vortex": {
+   "program": "sgemm",
+   "started": "01:12",
+   "build": {
+    "velosim": {
+     "elaborate": 17.3,
+     "generate": 38.2,
+     "compile": 60.5
+    },
+    "verilator": {
+     "verilate": 26.0,
+     "compile": 76.7
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    558,
+    558,
+    558,
+    558,
+    2,
+    2,
+    2,
+    2
+   ],
+   "check": {
+    "cycles": 40897
+   },
+   "speed": {
+    "velosim": {
+     "rate": 7012.84213450103,
+     "slowest": 4883.310787030885,
+     "fastest": 9101.624152381622,
+     "cycles": 65089,
+     "seconds": 9.281,
+     "start": 0.147,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 23424.4042939744,
+     "slowest": 15417.837265961083,
+     "fastest": 43652.033922868606,
+     "cycles": 50000,
+     "seconds": 2.135,
+     "start": 0.004,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 3.47,
+    "windows_before": 39.0,
+    "windows_between": [
+     100.0,
+     97.0,
+     100.0,
+     93.0
+    ],
+    "others": 0.0,
+    "windows_after": 100.0
+   },
+   "hot": {
+    "samples": 1637,
+    "functions": {
+     "eval_p0": 9.8,
+     "void vsim_rt::mark_changed<Vt::NbaRegs0, 1191ul, 932ul>": 3.8,
+     "library (library)": 3.5,
+     "_settle_part48": 3.4,
+     "_settle_part47": 2.0,
+     "_settle_after": 2.0,
+     "_settle_part74": 1.8,
+     "_settle_part3": 1.6,
+     "_settle_part2": 1.6,
+     "_settle_part82": 1.3
+    },
+    "lines": {
+     "52438: s6162_rdata_w = ((static_cast<uint64_t>((static_cast<uint64_t>(R0.s6152_prev_write) != 0) && (static_cast<uint64_t>(static_cast<uint64_t>(R0.s6151_prev_waddr) == static_cast<uint64_t>(s6160_raddr)) != 0)) != 0) ? R0.s6150_prev_data : vsim_a": 0.3,
+     "173822: const uint64_t _levelsw3 = static_cast<uint64_t>(c192) | static_cast<uint64_t>(c193) << 1 | static_cast<uint64_t>(c194) << 2 | static_cast<uint64_t>(c195) << 3 | static_cast<uint64_t>(c196) << 4 | static_cast<uint64_t>(c197) << 5 | static_c": 0.2,
+     "302: uint64_t get64(int64_t pos) const { if (pos < 0) return (-pos >= 64) ? 0ULL : (w[0] << static_cast<unsigned>(-pos)); if (pos >= static_cast<int64_t>(Bits)) return 0; const unsigned wi = static_cast<unsigned>(pos >> 6), off = static_cast<uns": 0.2,
+     "135403: s3168_rdata_w = vsim_ard_w(a3155_ram, static_cast<int64_t>(static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>(static_cast<uint64_t>(R0.s3153_rd_ptr_r))))), 0);": 0.2,
+     "332: for (unsigned k = 0; k + 1 < n; ++k) to[k] = v.w[k];": 0.2,
+     "173820: const uint64_t _levelsw1 = static_cast<uint64_t>(c64) | static_cast<uint64_t>(c65) << 1 | static_cast<uint64_t>(c66) << 2 | static_cast<uint64_t>(c67) << 3 | static_cast<uint64_t>(c68) << 4 | static_cast<uint64_t>(c69) << 5 | static_cast<ui": 0.2,
+     "63028: { const uint64_t _new = -static_cast<uint64_t>((!(_was12128 == s12023_Qcnt_one_1) | !(_was12129 == s12024_Qcnt_one_2) | !(_was12130 == s12025_Qcnt_one_3) | !(_was12131 == s12026_Qcnt_one_4) | !(_was12132 == s12027_Qcnt_one_5) | !(_was12133 ": 0.2,
+     "173821: const uint64_t _levelsw2 = static_cast<uint64_t>(c128) | static_cast<uint64_t>(c129) << 1 | static_cast<uint64_t>(c130) << 2 | static_cast<uint64_t>(c131) << 3 | static_cast<uint64_t>(c132) << 4 | static_cast<uint64_t>(c133) << 5 | static_c": 0.2,
+     "170592: _pending8176 = {};": 0.2,
+     "108188: s2208_read_data_st1 = s2419_read_data;": 0.2
+    }
    }
   }
  },

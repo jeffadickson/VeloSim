@@ -6,7 +6,8 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Unchanged logic | Waveforms |
 |---|---|---|---|---|---|---|---|
 | AXI-Crossbar | random bursts, 8 masters, 8 memories | 298.0K | 62.1K | 4.8x slower (uncertain) | first time | skipped | same |
-| XuanTie-C906 | cmark | 27.9K | 16.9K | 1.7x slower (uncertain) | first time | skipped | not compared |
+| Vortex | sgemm | 23.4K | 7.0K | 3.3x slower (uncertain) | first time | skipped | not compared |
+| XuanTie-C906 | cmark | 27.9K | 16.9K | 1.7x slower (uncertain) | first time | skipped | same |
 | HummingbirdV2-E203 | cmark | 469.3K | 303.6K | 1.5x slower (uncertain) | first time | skipped | same |
 | XuanTie-E906 | cmark | 93.0K | 72.2K | 1.3x slower (uncertain) | first time | skipped | same |
 | NoC-8x8 | random flits through 64 routers | 50.2K | 52.7K | 1.05x faster (uncertain) | first time | skipped | same |
@@ -41,6 +42,13 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.3%, line `39509: s64_mst_ports_req_o.set_wide(_t34077, s6837_slv_req_i);`
   - 0.3%, line `39475: if (!(_was2065 == s1972_mst_reqs_o)) { _run[13] |= 0x80ULL; _run[16] |= 0x4000ULL; _run[20] |= 0x80ULL; _run[23] |= 0x4000ULL; _run[27] |= 0x80ULL; _run[30] |= 0x4000ULL; }`
   - 0.3%, line `66274: { const uint64_t _new = -static_cast<uint64_t>((!(_was8786 == s8693_mst_req_o)) != 0); _run[42] |= _new & 0x200ULL; }`
+- **Vortex**, 0.30 of Verilator's speed. Functions: `eval_p0` 10%, `void vsim_rt::mark_changed<Vt::NbaRegs0, 1191ul, 932ul>` 4%, `library (library)` 4%
+  - 0.3%, line `52438: s6162_rdata_w = ((static_cast<uint64_t>((static_cast<uint64_t>(R0.s6152_prev_write) != 0) && (static_cast<uint64_t>(static_cast<uint64_t>(R0.s6151_prev_waddr) == static_cast<uint64_t>(s6160_raddr)) != 0)) != 0) ? R0.s6150_prev_data : vsim_a`
+  - 0.2%, line `173822: const uint64_t _levelsw3 = static_cast<uint64_t>(c192) | static_cast<uint64_t>(c193) << 1 | static_cast<uint64_t>(c194) << 2 | static_cast<uint64_t>(c195) << 3 | static_cast<uint64_t>(c196) << 4 | static_cast<uint64_t>(c197) << 5 | static_c`
+  - 0.2%, line `302: uint64_t get64(int64_t pos) const { if (pos < 0) return (-pos >= 64) ? 0ULL : (w[0] << static_cast<unsigned>(-pos)); if (pos >= static_cast<int64_t>(Bits)) return 0; const unsigned wi = static_cast<unsigned>(pos >> 6), off = static_cast<uns`
+  - 0.2%, line `135403: s3168_rdata_w = vsim_ard_w(a3155_ram, static_cast<int64_t>(static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>(static_cast<uint64_t>(R0.s3153_rd_ptr_r))))), 0);`
+  - 0.2%, line `332: for (unsigned k = 0; k + 1 < n; ++k) to[k] = v.w[k];`
+  - 0.2%, line `173820: const uint64_t _levelsw1 = static_cast<uint64_t>(c64) | static_cast<uint64_t>(c65) << 1 | static_cast<uint64_t>(c66) << 2 | static_cast<uint64_t>(c67) << 3 | static_cast<uint64_t>(c68) << 4 | static_cast<uint64_t>(c69) << 5 | static_cast<ui`
 - **XuanTie-C906**, 0.60 of Verilator's speed. Functions: `eval_p0` 31%, `void vsim_rt::mark_changed<Vt::NbaRegs0, 4429ul, 2946ul>` 3%, `_settle_after` 3%
   - 1.7%, line `261916: if (!(t0 || t1 || t2 || t3 || t4 || t5 || t6 || t7 || t8 || t9 || t10 || t11 || t12 || t13 || t14 || t15 || t16 || t17 || t18 || t19 || t20 || t21 || t22 || t23 || t24 || t25 || t26 || t27 || t28 || t29 || t30 || t31 || t32 || t33 || t34 ||`
   - 1.1%, line `261774: const bool t193 = (((_fell & 0x8ULL) | (_rosew3 & 0x1ULL)) != 0);`
@@ -90,6 +98,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - VeeR-EL2 (62.2 MB): wavetools same in 3.62 s, WaveForge same in 0.79 s. Values written twice at one time: VeloSim 0, Verilator 0
 - VeeR-EH2 (152.3 MB): wavetools same in 12.94 s, WaveForge same in 2.52 s. Values written twice at one time: VeloSim 0, Verilator 0
 - XuanTie-E906 (29.1 MB): wavetools same in 3.48 s, WaveForge same in 0.96 s. Values written twice at one time: VeloSim 0, Verilator 0
+- XuanTie-C906 (17.5 MB): wavetools same in 4.82 s, WaveForge same in 2.18 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -197,6 +206,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 1.7%, line `261916: if (!(t0 || t1 || t2 || t3 || t4 || t5 || t6 || t7 || t8 || t9 || t10 || t11 || t12 || t13 || t14 || t`
   - 1.1%, line `261774: const bool t193 = (((_fell & 0x8ULL) | (_rosew3 & 0x1ULL)) != 0);`
   - 1.1%, line `306711: N0.s25027_PortADataOut = static_cast<uint8_t>(vsim_ard(a25026_mem, static_cast<int64_t>(static_cast<ui`
+- **Vortex**: `eval_p0` 10%, `void vsim_rt::mark_changed<Vt::NbaRegs0, 1191ul, 932ul>` 4%, `library (library)` 4%, `_settle_part48` 3%, `_settle_part47` 2%
+  - 0.3%, line `52438: s6162_rdata_w = ((static_cast<uint64_t>((static_cast<uint64_t>(R0.s6152_prev_write) != 0) && (static_ca`
+  - 0.2%, line `173822: const uint64_t _levelsw3 = static_cast<uint64_t>(c192) | static_cast<uint64_t>(c193) << 1 | static_cas`
+  - 0.2%, line `302: uint64_t get64(int64_t pos) const { if (pos < 0) return (-pos >= 64) ? 0ULL : (w[0] << static_cast<unsign`
 
 ## Uncertain timings
 
@@ -226,5 +239,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - VeeR-EH2: Windows was 38% busy before the runs, Windows was 29% busy after the runs, Windows was up to 66% busy between the runs, VeloSim's runs went from 52.2K to 63.1K, Verilator's runs went from 36.3K to 48.0K
 - XuanTie-E906: Windows was 61% busy before the runs, Windows was 40% busy after the runs, Windows was up to 60% busy between the runs, VeloSim's runs went from 54.6K to 78.3K, Verilator's runs went from 81.9K to 111.2K
 - XuanTie-C906: Windows was 91% busy before the runs, Windows was 96% busy after the runs, Windows was up to 91% busy between the runs, Verilator's runs went from 25.9K to 30.7K
+- Vortex: Windows was 39% busy before the runs, Windows was 100% busy after the runs, Windows was up to 100% busy between the runs, VeloSim's runs went from 4.9K to 9.1K, Verilator's runs went from 15.4K to 43.7K
 
 The run was still going when this was written.
