@@ -10982,6 +10982,7 @@ protected:
 #include "cpp_codegen_loops.inc"
 #include "cpp_codegen_late.inc"
 #include "cpp_codegen_share.inc"
+#include "cpp_codegen_watch.inc"
 
     // One element of an array member of a record. This only asks, so it leaves no errors behind.
     MixedRecAccess record_element(Node* n) {
@@ -29227,7 +29228,11 @@ protected:
         if (any_oop_) start_body += "    _Owner _own(this);\n";
         start_body += "    _coro_sample_init();\n";
         if (coro_has_nba_) start_body += "    snap0();\n";
+        std::unordered_map<const Node*, uint64_t> started; // Processes of each module instance
         for (size_t i = 0; i < coro_init_launches_.size(); ++i) {
+            const Node* instance = coro_launch_items_[i].first->lscope;
+            while (instance && (instance->object_type() == OT::GenScope || instance->object_type() == OT::GenScopeArray)) instance = instance->parent;
+            const uint64_t place = started[instance]++;
             const std::string& hn = coro_init_launches_[i];
             start_body += "    if (!_finished) {\n";
             if (const std::string name = clock_timer(hn); !name.empty()) {
@@ -29235,6 +29240,8 @@ protected:
                 continue;
             }
             start_body += "      auto _rp = vsim_rt::VProc::spawn(nullptr, &_coro_sched);\n";
+            // Each static process has its own random numbers, and each instance the same ones (IEEE 1800-2023 18.14.1).
+            if (place) start_body += "      _rp->rng.seed(vsim_rt::process_seed(" + std::to_string(place) + "));\n";
             if (skips_settle_) start_body += "      _rp->touches = " + std::to_string(static_cast<int>(coro_touches_[i])) + ";\n";
             start_body += "      _coro_roots.push_back(_rp);\n";
             start_body += "      { vsim_rt::VProcActiveGuard _ag(_rp); (void)" + hn + "(std::move(_rp)); }\n";
@@ -29623,6 +29630,7 @@ protected:
             item_causes_[i] = uses(code, "_ctx") ? kTimePassed : 0;
         }
         used.insert(made.begin(), made.end());
+        plan_watches(ids, used);
         std::unordered_map<int, const Sig*> sigs;
         std::unordered_map<int, const Arr*> arrs;
         for (const auto& s : sigs_) sigs[s->id] = s.get();
@@ -29693,6 +29701,8 @@ protected:
         scheduled_by_.clear();
         for (int i : parts_[0].comb)
             for (int r : items_[static_cast<size_t>(i)]->rw.reads) readers_[r].insert(cell_of_.at(i));
+        for (size_t n = 0; n < watches_.size(); ++n)
+            for (int r : watches_[n].reads) readers_[r].insert(static_cast<int>(cells_.size() + n));
         const auto wake = [&](uint64_t cause, int id) {
             if (const auto r = readers_.find(id); r != readers_.end()) woken_[cause].insert(r->second.begin(), r->second.end());
         };
@@ -30395,6 +30405,8 @@ protected:
             while (first > 0 && repeats[static_cast<size_t>(first) - 1] >= first) --first;
             for (int n = first; n <= last; ++n) repeats[static_cast<size_t>(n)] = last;
         }
+        watch_word_ = used.size();
+        for (size_t n = 0; n < watches_.size(); ++n) cell_bit_.emplace_back(static_cast<int>(watch_word_ + n / 64), static_cast<int>(n % 64));
         std::unordered_map<int, const Sig*> sigs;
         for (const auto& s : sigs_) sigs[s->id] = s.get();
         std::unordered_map<int, uint32_t> wide; // Vectors that take several words
@@ -30506,13 +30518,13 @@ protected:
         // Where nearly everything changes, checking for changes only costs time. Such a model has a
         // second version that goes by the causes alone, and times both.
         const size_t total = std::accumulate(code.begin(), code.end(), size_t{0}, [](size_t n, const auto& text) { return n + text.size(); });
-        two_versions_ = spans.empty() && total <= 2048 * 1024 && !opts_.savable && !code.empty() && !cov_active_;
+        two_versions_ = watches_.empty() && spans.empty() && total <= 2048 * 1024 && !opts_.savable && !code.empty() && !cov_active_;
         std::string o = two_versions_ ? "  bool _checks = true;\n  vsim_rt::SettleTimer _timer;\n"
                                       : "  static constexpr bool _checks = true;\n";
         o += shared;
         o += "  uint64_t _changed = ~0ULL;\n  uint64_t _due = 0;\n  bool _woken = false;\n"
                         "  uint64_t _seen_touches = 0;\n" + std::string(vpi() ? "  uint64_t _seen_writes = 0;\n" : "") +
-                        "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size())) + "> _run{}" + (may_wait_ && !direct_regs_.empty() ? ", _later{}" : "") + ";\n";
+                        "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size() + watch_words())) + "> _run{}" + (may_wait_ && !direct_regs_.empty() ? ", _later{}" : "") + ";\n";
         if (cov_active_) // The cells that ran since the last comparison of the covered signals
             o += "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size())) + "> _vcov_cells{};\n";
         for (size_t n = 0; n < parts.size(); ++n)
@@ -32883,12 +32895,12 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 o += "  uint8_t prev_e" + std::to_string(k) + "_" + std::to_string(i) + " = 0;\n";
                 if (has_seq_udp_) o += "  uint8_t old_e" + std::to_string(k) + "_" + std::to_string(i) + " = 0;\n";
             }
-            for (size_t i = 0; i < parts_[k].chg_code.size(); ++i) o += "  " + parts_[k].chg_types[i] + " prev_c" + std::to_string(k) + "_" + std::to_string(i) + "{};\n";
             // A change control wakes on the first evaluation. Its initial value
             // counts as a change, as in Verilator.
             if (!parts_[k].chg_code.empty()) o += "  bool _first_change" + std::to_string(k) + " = true;\n";
             o += "  bool _chg" + std::to_string(k) + " = false;\n";
             o += "  bool _dirty" + std::to_string(k) + " = true;\n";
+            if (k == 0) pin_watched_inputs();
             for (Sig* s : parts_[k].pins) o += "  " + stype(s->w) + " _pin" + std::to_string(k) + "_" + s->cpp + (s->w > 64 ? "{};\n" : " = 0;\n");
             o += "  bool pin_changed" + std::to_string(k) + "() {\n    bool c = _dirty" + std::to_string(k) + ";\n    _dirty" + std::to_string(k) + " = false;\n";
             for (Sig* s : parts_[k].pins) {
@@ -32959,6 +32971,11 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             o += "  void _sva_observe() {\n" + std::string(sva_disable_.empty() ? "" : "    _sva_disable();\n") + sva_observe_ + "  }\n";
         o += "\n";
         plan_settle();
+        for (size_t k = 0; k < parts_.size(); ++k) {
+            const auto compared = compared_changes(parts_[k]);
+            for (size_t i = 0; i < compared.size(); ++i)
+                if (compared[i]) o += "  " + parts_[k].chg_types[i] + " prev_c" + std::to_string(k) + "_" + std::to_string(i) + "{};\n";
+        }
         report_loops();
         plan_copies();
         o += plan_queue_marks();
@@ -33197,6 +33214,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             }
             if (skips_settle_) {
                 o += "    _settle_after(~0ULL);\n" + settled_forces + "  }\n" + settle_members(bodies, body_items) + loop_parts;
+                if (!watches_.empty()) o += watch_members();
                 continue;
             }
             const auto helper = [&](size_t n) {
@@ -33281,8 +33299,9 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 for (size_t i = 0; i < parts_[k].edge_code.size(); ++i)
                     o += "    " + set_last_level(k, i, parts_[k].edge_code[i]) + "\n";
         if (startup_edges_) {
-            for (size_t i = 0; i < parts_[0].chg_code.size(); ++i)
-                o += "    prev_c0_" + std::to_string(i) + " = " + parts_[0].chg_code[i] + ";\n";
+            const auto compared = compared_changes(parts_[0]);
+            for (size_t i = 0; i < compared.size(); ++i)
+                if (compared[i]) o += "    prev_c0_" + std::to_string(i) + " = " + parts_[0].chg_code[i] + ";\n";
         }
         else if (use_coro_ && !opts_.x_initial_edge) {
             // A declaration initializer comes before every process, so a clock declared as 1 has no edge at time 0.
@@ -33338,8 +33357,9 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 else
                     o += "    " + set_last_level(k, i, parts_[k].edge_code[i]) + "\n";
             }
-            for (size_t i = 0; i < parts_[k].chg_code.size(); ++i)
-                o += "    prev_c" + std::to_string(k) + "_" + std::to_string(i) + " = " + parts_[k].chg_code[i] + ";\n";
+            const auto compared = compared_changes(parts_[k]);
+            for (size_t i = 0; i < compared.size(); ++i)
+                if (compared[i]) o += "    prev_c" + std::to_string(k) + "_" + std::to_string(i) + " = " + parts_[k].chg_code[i] + ";\n";
         }
         if (!qual_reports_.empty()) o += "    _qual_report();\n";
         // A finish during startup leaves no later evaluation to drain the step.
@@ -33481,9 +33501,11 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 }
                 o += wait_processes_ ? "      for (;;) {\n"
                                      : "      for (int _act = 0; _act < 8; ++_act) {\n";
+                if (!watches_.empty()) o += "        const bool _hit_any = _look_at_watches();\n";
+                const auto compared = compared_changes(P);
                 // With thousands of clocks one function takes a compiler very long, so their values and what they
                 // start are kept in arrays that several functions share.
-                const bool many = many_edges(k) && P.chg_code.empty() && direct_seqs_.empty() && !wait_processes_ && !delayed_edges_ &&
+                const bool many = many_edges(k) && std::none_of(compared.begin(), compared.end(), [](bool c) { return c; }) && direct_seqs_.empty() && !wait_processes_ && !delayed_edges_ &&
                     !startup_edges_ && !(has_delay_ && !oscillators_.empty());
                 const auto clock = [&](size_t i) { return many ? "_clocks" + K + "[" + std::to_string(i) + "]" : "c" + std::to_string(i); };
                 const auto start = [&](int i) { return many ? "_starts" + K + "[" + std::to_string(i) + "]" : "t" + std::to_string(i); };
@@ -33512,15 +33534,28 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                              edge_word("_fell", w) + " = " + prev + " & ~" + levels + ";\n";
                     }
                 }
-                for (size_t i = 0; i < P.chg_code.size(); ++i) o += "        const " + P.chg_types[i] + " cc" + std::to_string(i) + " = " + P.chg_code[i] + ";\n";
+                for (size_t i = 0; i < P.chg_code.size(); ++i)
+                    if (compared[i]) o += "        const " + P.chg_types[i] + " cc" + std::to_string(i) + " = " + P.chg_code[i] + ";\n";
                 int j = 0;
                 std::string any;
                 struct Run { int trigger, seq, item; };
                 std::vector<Run> run;
                 std::unordered_map<std::string, int> known; // Processes on the same clock share its check
                 std::string arm_delays;
+                std::unordered_map<int, int> watched; // Triggers that are watches
+                const auto trigger_name = [&](int trigger) {
+                    const auto w = watched.find(trigger);
+                    return w == watched.end() ? start(trigger) : watch_hit(w->second);
+                };
                 for (int ii : P.seq) {
                     const Item& it = *items_[static_cast<size_t>(ii)];
+                    if (const auto w = watch_of_.find(ii); w != watch_of_.end()) {
+                        const auto [same, fresh] = known.emplace("watch " + std::to_string(w->second), j);
+                        if (fresh) watched[j] = w->second;
+                        run.push_back({same->second, seq_id[ii], ii});
+                        j += fresh;
+                        continue;
+                    }
                     std::string t;
                     if (packed && it.wait_process < 0 && !it.edge_use.empty()) {
                         std::map<std::pair<size_t, bool>, uint64_t> edges; // By word, rising ones first
@@ -33596,7 +33631,8 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                                std::to_string(std::max(j, 1)) + "> _starts" + K + "{};\n";
                     any = "_any";
                 }
-                for (size_t i = 0; i < P.chg_code.size(); ++i) o += "        prev_c" + K + "_" + std::to_string(i) + " = cc" + std::to_string(i) + ";\n";
+                for (size_t i = 0; i < P.chg_code.size(); ++i)
+                    if (compared[i]) o += "        prev_c" + K + "_" + std::to_string(i) + " = cc" + std::to_string(i) + ";\n";
                 if (!P.chg_code.empty()) o += "        _first_change" + K + " = false;\n";
                 // Snapshot once per NBA wave for coincident edges and timed continuations.
                 // The slot advances before dispatch so delta cycles cannot replay it.
@@ -33606,6 +33642,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     if (!any.empty()) any += " || ";
                     any += "slot_due";
                 }
+                if (!watches_.empty()) any += (any.empty() ? "" : " || ") + std::string("_hit_any");
                 const auto triggered = any.empty() ? std::string("false") : any;
                 const std::string snp = (use_coro_ && coro_has_nba_ && k == 0) ? "if (!_coro_nba_pending) snap0();" : ("snap" + K + "();");
                 o += "        if (!(" + triggered + ")) break;\n"
@@ -33630,6 +33667,12 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                             moves[ready.trigger].first |= cause->second;
                             if (!quiet_seqs_.count(ready.item)) moves[ready.trigger].second |= cause->second;
                         }
+                std::map<std::tuple<size_t, uint64_t, uint64_t>, uint64_t> watch_moves; // Bits of the watches with the same causes
+                for (const auto& [t, watch] : watched)
+                    if (const auto move = moves.find(t); move != moves.end()) {
+                        watch_moves[{static_cast<size_t>(watch) / 64, move->second.first, move->second.second}] |= uint64_t{1} << (watch % 64);
+                        moves.erase(move);
+                    }
                 std::string marks;
                 size_t marked = 0;
                 const auto divide_marks = [&] {
@@ -33648,6 +33691,10 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 if (!many) for (const auto& [t, move] : moves)
                     o += "        _due |= t" + std::to_string(t) + " ? " + lit(move.first) + " : 0;\n" +
                          (move.second ? "        _changed |= t" + std::to_string(t) + " ? " + lit(move.second) + " : 0;\n" : std::string());
+                for (const auto& [at, bits] : watch_moves) {
+                    const auto [word, due, changed] = at;
+                    o += "        if (_hit[" + std::to_string(word) + "] & " + lit(bits) + ") { _due |= " + lit(due) + ";" + (changed ? " _changed |= " + lit(changed) + ";" : std::string()) + " }\n";
+                }
                 // Without delays the later peers follow from the triggers, for those processes that may finish.
                 std::unordered_map<int, std::string> pending;
                 if (wait_processes_ && !counts) {
@@ -33705,8 +33752,8 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                             }
                             joined_seqs += (direct ? "  template<bool _checked> void " : "  void ") + name + (direct && may_wait_ ? "(const DirectRegs0& _was) {\n" : "() {\n") + body + marked + "  }\n";
                             const std::string args = may_wait_ ? "(_was)" : "()";
-                            if (direct) stores += "        if (t" + std::to_string(trigger) + ") " + (two_versions_ ? "_checks ? " + name + "<true>" + args + " : " + name + "<false>" + args : name + "<true>" + args) + ";\n";
-                            if (direct) stored.insert("t" + std::to_string(trigger));
+                            if (direct) stores += "        if (" + trigger_name(trigger) + ") " + (two_versions_ ? "_checks ? " + name + "<true>" + args + " : " + name + "<false>" + args : name + "<true>" + args) + ";\n";
+                            if (direct) stored.insert(trigger_name(trigger));
                             else joined[g.items.front()] = name + "();";
                             gone.insert(g.items.begin() + (direct ? 0 : 1), g.items.end());
                         }
@@ -33794,6 +33841,8 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 int outlined = 0;
                 std::string calls; // Of the function being filled
                 size_t filled = 0;
+                std::string watch_calls;
+                int watch_word = 0, watch_functions = 0;
                 for (size_t r = 0; r < run.size(); ++r) {
                     std::string& o_run = many ? dispatch : o;
                     const bool opens = r == 0 || run[r - 1].trigger != run[r].trigger;
@@ -33804,6 +33853,20 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     if (cov_active_) call += "_vcov_next |= " + lit(cov_triggers_[run[r].item]) + "; ";
                     const auto group = joined.find(run[r].item);
                     call += group != joined.end() ? group->second : run_process("seq" + std::to_string(run[r].seq) + "();");
+                    if (watched.contains(run[r].trigger)) {
+                        // Neighbors in one word share a function, which is only called when one of them has changed.
+                        const int first = watched.at(run[r].trigger), word = first / 64;
+                        if (watch_calls.empty()) watch_word = word;
+                        watch_calls += "    if (" + watch_hit(first) + ") { " + call + " }\n";
+                        const auto next = r + 1 < run.size() ? watched.find(run[r + 1].trigger) : watched.end();
+                        if (next == watched.end() || next->second / 64 != watch_word) {
+                            const std::string name = "_watched" + std::to_string(watch_functions++);
+                            joined_seqs += "  void " + name + "() {\n" + watch_calls + "  }\n";
+                            o_run += "        if (_hit[" + std::to_string(watch_word) + "]) " + name + "();\n";
+                            watch_calls.clear();
+                        }
+                        continue;
+                    }
                     o_run += opens ? "        if (" + start(run[r].trigger) + ") { " : outline ? "" : "          ";
                     if (!outline) o_run += call;
                     else {
@@ -33836,7 +33899,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     // must still see the old values. Then the new ones are kept aside.
                     std::set<std::string> movers;
                     for (const auto& ready : run)
-                        if (clock_seqs_.count(ready.item)) movers.insert("t" + std::to_string(ready.trigger));
+                        if (clock_seqs_.count(ready.item)) movers.insert(trigger_name(ready.trigger));
                     std::string wait = "_held", any_stored;
                     for (const auto& t : movers) wait += " || " + t;
                     if (commits_early()) wait += " || !_coro_quiet()";
