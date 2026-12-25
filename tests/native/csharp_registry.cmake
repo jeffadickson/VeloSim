@@ -103,7 +103,7 @@ set(registered_probes
   typebase functionbounds functioncycle scopeset seeded badseed process
   forkstate detached badfork proctimed procfinal
   sequence ordered unsigned frontfix backfix impure stop quiescent
-  forcerelease sliceforce settlereads covergroups covergroupforms crossbins classcovergroups moduleclasses nestedprops disablecurrent disableearly
+  forcerelease sliceforce settlereads covergroups covergroupforms crossbins covergroupcounts pastenable classcovergroups moduleclasses nestedprops disablecurrent disableearly
   changeblocks badforce procassign badprocstmt namedfork_sync baddisable
   alias_live priorityb badargs coro_fork_disable coro_4state_reject
   realargs killedwait
@@ -117,7 +117,7 @@ set(registered_probes
   recordindex rowslices portelements observedclock recordtext recordrows streambits sampledclock
   mixedwrites modelstats wavescope wavechanges wavechanges_4state wavecontrol objectnba
   mathformats storedtwo_4state strongdelays
-  constvectors vectorpatterns ifacerecords onebitvector startupwaits
+  constvectors vectorpatterns ifacerecords onebitvector startupwaits upwardnames partforces forceloops widepast longchains alwaysprocess largeloop gatedclocks longconcat forkarrays
   libstrings libclasses libarrays librandom libresults libforks softbases
   solverobjects solverrules solverforms solverlists solverelements solverlegal
 )

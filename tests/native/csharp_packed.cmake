@@ -2411,6 +2411,14 @@ TOTAL 877ff379" OR NOT err STREQUAL "")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "CROSS_BINS_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Coverage percentage mismatch in crossbins ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "covergroupcounts")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "COVERGROUP_COUNTS ce8933a8" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Count of a bin mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "pastenable")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "PAST_ENABLE 684 0 50 0" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Past value mismatch ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "classcovergroups")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "CLASS_COVERGROUPS_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Coverage percentage mismatch in a class ${rc} ${out} ${err}")
@@ -2531,6 +2539,176 @@ ONEBITVECTOR_OK]=])
 STARTUPWAITS_OK]=])
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
       message(FATAL_ERROR "Wrong startup wait result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "upwardnames")
+    set(expected [=[
+055 055 077
+09 03 1
+15 12 18 17
+7 5 7
+00001005 12345678 9abcdef0
+UPWARDNAMES_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong upward name result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "forceloops")
+    set(expected [=[
+1 0 00 00 03 13 14 0
+2 0 01 11 00 10 03 0
+3 0 02 00 03 13 16 0
+4 0 03 15 04 14 0d 1
+5 0 01 36 25 35 0c 1
+6 0 02 00 26 36 3c 0
+7 0 03 38 27 37 06 1
+8 0 04 00 28 38 40 0
+48 58
+9 0 04 00 49 59 5b 0
+10 0 07 5b 4a 5a 07 1
+5a 5c 07
+11 0 0a 00 5b 5a 5c 0
+12 0 0d 5e 5c 5d 01 1
+13 0 10 00 5d 50 52 0
+14 0 10 00 13 10 12 0
+15 0 01 12 00 11 01 0
+16 0 01 11 00 10 31 0
+17 0 02 00 03 13 24 0
+FORCELOOPS_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong value with forces in a loop ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "partforces")
+    set(expected [=[
+001 0
+0: 033 1
+   034 1
+   034 1
+1: 034 1
+   035 1
+   035 1
+2: 1ff 0
+   1ff 0
+   1ff 0
+3: 004 0
+   004 0
+   005 0
+4: 005 0
+   005 0
+   006 0
+n 9
+n 10
+00000000000000000000000000000000000000000000001111 00001111
+0000000000000000000000000000000000000000000000ff01 00000391
+0000000000000000000000ff00000000000000000000000001 00004491
+0000000000000000000000ff00000000000000000000100001 00004491
+0000000000000000000000001ffffffffffffffffffff00000 00004491
+0000000000000000000000001ffffffffffffffffff0f00000 0000445a
+00000000000000000000000000000000000000000000100001 0000005a
+00000000000000000000000000000000000000000000100001 ffff005a
+0000000000000000000000000fffffffffffffffffffffffff ffff0f5a
+00000000000000000000000010000000000000000000000000 0000f05a
+00000000000000000000000000000000000000000000000000 00000000
+00000000000000000000000000000000000000000000000007 00000005
+00000000000000000000000000000000000000000000000007 00000006
+0000000000000000000000002 00000001
+0000000000000000000000004 00000002
+0000000000000000000000006 000000e7
+0000000000000000000000000 00000000
+fffffffffffffffffffffffff ffffffff
+PARTFORCES_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong partial force result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "widepast")
+    set(expected [=[
+00000000000000000000000000000000000000 00000000000000000000000000000000000000 100 0
+00000000000000000000000000000000000000 00000000000000000000000000000000000000 100 0
+00000000000000000000000000000000000000 00000000000000000000000000000000000000 011 0
+00000000000000000000000000000000000001 00000000000000000000000000000000000000 010 149
+20000000000000000000000000000000000000 00000000000000000000000000000000000000 100 149
+55 moved
+55 unstable
+20000000000000000000000000000000000000 00000000000000000000000000000000000001 011 150
+65 moved
+65 unstable
+3fffffffffffffffffffffffffffffffffffff 20000000000000000000000000000000000000 010 150
+75 top
+3ffffffffffffffffffffffffffffffffffffe 20000000000000000000000000000000000000 100 150
+85 moved
+85 unstable
+85 top
+3ffffffffffffffffffffffffffffffffffffe 3fffffffffffffffffffffffffffffffffffff 011 65
+WIDEPAST_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong wide past value result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "longchains")
+    set(expected [=[
+0000 00000000000000000000008c0 60 8760 48160
+1001
+1101
+LONGCHAINS_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong long chain result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "alwaysprocess")
+    set(expected [=[
+5 5 3
+ALWAYSPROCESS_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong always process result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "largeloop")
+    set(expected [=[
+0 12131415 400
+57 1a1d1c1f 400
+114 46474445 400
+171 eeedece3 400
+228 b2b3bcbd 400
+285 7a757477 400
+342 2e2f2c2d 400
+399 06050403 400
+LARGELOOP_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong large loop result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "gatedclocks")
+    set(expected [=[
+0 1 7 76 133486
+1 2 8 76 133012
+2 3 9 76 133379
+3 4 9 76 133142
+6 75
+GATEDCLOCKS_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong many clocks result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "longconcat")
+    set(expected [=[
+0 7ccf885f33e67ccf99f33e67d
+LONGCONCAT_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong long concatenation result ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "forkarrays")
+    set(expected [=[
+addr 00000044
+5 00000100 f 0
+15 00000101 f 0
+25 00000102 f 1
+3
+addr 00000048
+35 00000100 3 0
+45 00000101 5 1
+55 0000010a 1 0
+65 00000115 2 0
+75 00000120 3 1
+85 00000011 1 0
+85 00000011 1 0
+95 0000001c 2 1
+'{'h0, 'h11, 'h22, 'h33}
+FORKARRAYS_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong forked array argument result ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "recordrows")
     set(expected [=[
