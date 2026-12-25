@@ -35,6 +35,9 @@ FILE_NUMBER = re.compile("10{22}[01]{9}")  # Each simulator numbers the files it
 LEGAL = {
     # The debug clock is a constant 1. Verilator counts its first value as an edge, VeloSim doesn't.
     "XiangShan": r"debugModule\.debug\.dmOuter\.dmiBypass\.bar\.bypass_reg$",
+    # The debug port's reset is high from the start and its clock stands still. VeloSim resets this register at time 0, and
+    # so does Verilator with -O0 only.
+    "HummingbirdV2-E203": r"u_sirv_jtag_dtm\.irReg$",
     # On a write, mem_access() leaves its output argument unset. Verilator passes on what lies in memory, VeloSim zeros.
     "Vortex": r"mem_rsp.*data|\.rsp_data(_in)?$|\.core_rsp_in_data$",
 }
