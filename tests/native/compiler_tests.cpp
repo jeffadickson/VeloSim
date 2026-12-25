@@ -712,7 +712,9 @@ void qualification_boundaries() {
     CHECK(live.ok() && contains(live.header_source, "_force_from"), "timed force keeps a live source");
     auto live_expr = emit_text("module top; logic a; wire b; assign b=0; initial begin force b=~a; #1 release b; end endmodule", "top", opts);
     CHECK(live_expr.ok() && contains(live_expr.header_source, "_force_from"), "timed unary force expression keeps a live source");
-    for (const char* bad : {"force b=b;", "force a=b;", "force b=a+b;"}) {
+    auto live_net = emit_text("module top; logic a; wire b; assign b=0; initial begin force a=b; #1 release a; end endmodule", "top", opts);
+    CHECK(live_net.ok() && contains(live_net.header_source, "_force_from"), "timed force of a variable keeps a net as its live source");
+    for (const char* bad : {"force b=b;", "force b=a+b;"}) {
         auto rejected = emit_text(std::string("module top; logic a; wire b; initial begin ") +
                                   bad + " #1 $finish; end endmodule", "top", opts);
         CHECK(!rejected.ok(), "unsupported force dependency must not become a snapshot");
