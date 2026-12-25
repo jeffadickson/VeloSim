@@ -12,7 +12,7 @@ module t;
   logic a = 0, b = 0; always #5 a = ~a; always #7 b = ~b;
   logic [99:0] w = 1; always @(posedge a) w <= {w[98:0], w[99]} ^ 100'h5; logic signed [7:0] sg = -4; always @(negedge a) sg <= sg + 1;
   int ok1, no1, ok2, no2, p = 0, f = 0; logic en = 0, k = 0; always @(negedge a) en <= w[2]; always @(posedge b) if (en) k <= w[3];
-  logic signed [7:0] sh = 0; always @(posedge b) sh <= sg;
+  logic signed [7:0] sh = -4; always @(posedge b) sh <= sg;
   sub #(100) s1(a, b, w, ok1, no1); sub #(100) s2(b, a, ~w, ok2, no2);
   default clocking cb @(posedge b); endclocking
   as: assert property (@(posedge a) $past(w[3], 1, en, @(posedge b)) == k) p++; else f++;

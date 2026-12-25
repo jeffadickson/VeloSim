@@ -341,7 +341,7 @@ struct Item {
     Node* arm_signal = nullptr; // sample at suspension, after the preceding blocking writes
     uint64_t wait_count = 1;
     std::vector<Node*> segment;
-    struct SeqHist { std::string var; int depth = 1; std::string expr; int past = 0; uint32_t w = 64; std::string gate; }; // $past reads the first `past` samples
+    struct SeqHist { std::string var; int depth = 1; std::string expr; int past = 0; uint32_t w = 64; std::string gate; bool starts = false; }; // $past reads the first `past` samples
     std::vector<SeqHist> seq_hists;
     std::vector<std::pair<Node*, Node*>> extra_drivers;
     std::vector<std::pair<Node*, Node*>> extra_prims;
@@ -2817,7 +2817,7 @@ protected:
                     register_var(n, pkg, false, nullptr);
                     if (auto nit = sig_by_node_.find(n); nit != sig_by_node_.end()) {
                         nit->second->is_net = true;
-                        nit->second->net_type = static_cast<int>(n->get_field_int("VpiNetType"));
+                        set_net_type(*nit->second, n);
                     }
                 }
                 for (Node* ca : lst(pkg, "Instance_items")) {
@@ -2973,7 +2973,7 @@ protected:
                 }
             if (auto nit = sig_by_node_.find(n); nit != sig_by_node_.end()) {
                 nit->second->is_net = true;
-                nit->second->net_type = static_cast<int>(n->get_field_int("VpiNetType"));
+                set_net_type(*nit->second, n);
             }
         }
         for (Node* cb : lst(scope, "Clocking_blocks")) {
@@ -3966,6 +3966,33 @@ protected:
         Node* base = ref1(e, "Actual_group");
         if (!base) return nullptr;
         return ref1(base, "Actual_group") ? selected_variable(base, depth + 1) : base;
+    }
+
+    // Before the first tick $past and its relatives see the values that variables get in their declarations
+    // (IEEE 1800-2023 16.9.3). Whether E reads such variables, and nothing that starts out as X. The histories start at 0.
+    bool starts_declared(Node* e) {
+        std::vector<Node*> parts{e};
+        while (!parts.empty()) {
+            Node* part = parts.back();
+            parts.pop_back();
+            if (!part) continue;
+            const auto kind = part->object_type();
+            if (kind == OT::FuncCall || kind == OT::SysFuncCall || kind == OT::MethodFuncCall || kind == OT::HierPath) return false;
+            for (Node* operand : lst(part, "Operands")) parts.push_back(operand);
+        }
+        std::unordered_set<Node*> reads;
+        collect_variables_read(e, reads);
+        bool declared = false;
+        for (Node* var : reads) {
+            const auto known = sig_by_node_.find(var);
+            if (known == sig_by_node_.end()) return false;
+            const Sig& s = *known->second;
+            if (s.is_net || s.local || s.top_port || s.blk_init || s.vkind != 0 || startup_inits_.contains(var) || (!s.init && !s.is_2state)) return false;
+            if (!s.init) continue;
+            const ConstVal value = eval_const_4state(s.init);
+            declared |= !value.ok || s.w > 64 || value.v() != 0;
+        }
+        return declared;
     }
 
     void collect_variables_read(Node* e, std::unordered_set<Node*>& reads, unsigned depth = 0) const {
@@ -13873,7 +13900,7 @@ protected:
                         std::string h;
                         if (sva_ctx_) {
                             const size_t k = sva_ctx_->hist.size();
-                            sva_ctx_->hist.push_back({depth, x, fnm == "$past" ? depth : 0, kept, gate});
+                            sva_ctx_->hist.push_back({depth, x, fnm == "$past" ? depth : 0, kept, gate, starts_declared(args[0])});
                             h = "_svh" + std::to_string(sva_ctx_->idx) + "_" + std::to_string(k);
                         } else if (cur_item_ && cur_item_->k == IK::Seq) {
                             // One process samples all its histories together, so
@@ -13881,7 +13908,7 @@ protected:
                             auto& hists = cur_item_->seq_hists;
                             auto hist = std::ranges::find_if(hists, [&](const Item::SeqHist& h) { return h.expr == x && h.gate == gate; });
                             if (hist == hists.end())
-                                hist = hists.insert(hists.end(), {"_sh_" + std::to_string(next_seq_hist_id_++), depth, x, 0, kept, gate});
+                                hist = hists.insert(hists.end(), {"_sh_" + std::to_string(next_seq_hist_id_++), depth, x, 0, kept, gate, starts_declared(args[0])});
                             hist->depth = std::max(hist->depth, depth);
                             if (fnm == "$past") hist->past = std::max(hist->past, depth);
                             h = hist->var;
@@ -21503,7 +21530,7 @@ protected:
             "$dumpfile", "$dumpvars", "$dumpoff", "$dumpon", "$dumpall", "$dumpflush", "$dumplimit", "$dumpports", "$dumpportsoff", "$dumpportson",
             "$dumpportsall", "$dumpportsflush", "$dumpportslimit", "$sdf_annotate", "$stacktrace", "$setup", "$hold", "$setuphold", "$recovery", "$removal",
             "$recrem", "$skew", "$timeskew", "$fullskew", "$period", "$width", "$nochange", "$coverage_control", "$coverage_get", "$coverage_get_max",
-            "$q_initialize", "$q_add", "$q_remove", "$q_full", "$q_exam", "$coverage_merge", "$coverage_save", "$get_coverage", "$set_coverage_db_name", "$load_coverage_db"};
+            "$coverage_merge", "$coverage_save", "$get_coverage", "$set_coverage_db_name", "$load_coverage_db"};
         if (kNoop.count(fnm)) return "0ULL";
         return std::string();
     }
@@ -21664,7 +21691,7 @@ protected:
         if (stays) o += in + prop + ".open = w;\n";
         return o + "        }\n";
     }
-    struct SvaHist { int depth; std::string expr; int past = 0; uint32_t w = 64; std::string gate; };
+    struct SvaHist { int depth; std::string expr; int past = 0; uint32_t w = 64; std::string gate; bool starts = false; };
     size_t sva_past_variables_ = 0;
     struct SvaCtx {
         int idx = 0;
@@ -21683,6 +21710,7 @@ protected:
     std::vector<SvaItem> sva_items_;
     std::vector<SvaItem> proc_sva_items_;
     std::vector<std::string> proc_sva_conds_;
+    std::string sva_start_; // Gives the histories of assertions their values from before the first tick.
     std::string sva_decl_, sva_init_, sva_tick_, sva_tick_ev_, sva_actions_, sva_observe_, sva_disable_, sva_final_;
     bool sva_observes() const { return !sva_observe_.empty() || !sva_disable_.empty(); } // Whether the model has _sva_observe()
     std::string sva_kill_, sva_kill_ev_; // Drop open attempts after $assertkill, for _sva_tick() and _sva_tick_ev().
@@ -22598,7 +22626,7 @@ protected:
                 branches.push_back({cg, bp, -1});
             };
             // What this assertion adds, to take it back when only a formula can hold the property.
-            std::string* const parts[] = {&sva_decl_, &sva_init_, &sva_tick_, &sva_tick_ev_, &sva_actions_,
+            std::string* const parts[] = {&sva_start_, &sva_decl_, &sva_init_, &sva_tick_, &sva_tick_ev_, &sva_actions_,
                                           &sva_observe_, &sva_disable_, &sva_final_, &sva_refresh_, &sva_kill_, &sva_kill_ev_};
             std::array<size_t, std::size(parts)> written{};
             for (size_t i = 0; i < written.size(); ++i) written[i] = parts[i]->size();
@@ -22744,6 +22772,8 @@ protected:
                 for (const auto& hist : cx.hist) sva_past_variables_ += static_cast<size_t>(hist.past);
                 for (size_t k = 0; k < cx.hist.size(); ++k)
                     sva_decl_ += "  " + history_type(cx.hist[k].w, cx.hist[k].depth) + " _svh" + I + "_" + std::to_string(k) + ";\n";
+                for (size_t k = 0; k < cx.hist.size(); ++k)
+                    if (cx.hist[k].starts) sva_start_ += "    _svh" + I + "_" + std::to_string(k) + ".start(" + cx.hist[k].expr + ");\n";
                 sva_init_ += "    {\n      auto& P = _sva" + I + ";\n      P.kind = " + std::to_string(kind) + "; P.name = \"" + cstr(name) + "\";\n";
                 for (size_t k = 0; k < cx.leaves.size(); ++k) {
                     std::string leaf = cx.leaves[k];
@@ -32828,7 +32858,11 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         if (registry() && !deferred_start()) o += "    _register_vpi(nm);\n";
         o += "  }\n";
         if ((vpi() || use_coro_ || has_dpi_) && !mt) o += "  ~" + cls + "() { " + std::string(has_dpi_ ? "vsim_rt::DpiRuntime::instance().clear_model(this); " : "") + std::string(opts_.vpi_objects ? "vsim_vpi::Design::instance().end(this); " : "") + std::string(registry() ? "vsim_rt::Runtime::instance().detach(this); " : "") + std::string(use_coro_ ? "_coro_clear(); " : "") + "}\n";
-        o += "  void init_var_values() {\n" + init_code_ + "  }\n";
+        o += "  void init_var_values() {\n" + init_code_;
+        for (const auto& it : items_)
+            for (const auto& hist : it->seq_hists)
+                if (hist.starts) o += "    " + hist.var + ".start(" + hist.expr + ");\n";
+        o += sva_start_ + "  }\n";
         for (size_t k = 0; k < parts_.size(); ++k) {
             const std::string K = std::to_string(k);
             const PartInfo& P = parts_[k];
@@ -33603,6 +33637,11 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         std::string val = gen(s->init, W, sw.s);
         if (W > s->w) val = fit(val, W, false, s->w);
         o += "    " + s->cpp + " = " + (s->w > 64 ? val : "static_cast<" + stype(s->w) + ">(" + val + ")") + ";\n";
+    }
+
+    void set_net_type(Sig& s, Node* net) {
+        s.net_type = static_cast<int>(net->get_field_int("VpiNetType"));
+        if (s.net_type == V::VpiTriReg) unsupported(net, "trireg net '" + net->name() + "', which would have to keep its charge while nothing drives it");
     }
 
     void gen_init_values() {
