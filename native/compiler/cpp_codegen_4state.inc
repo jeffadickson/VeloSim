@@ -932,14 +932,21 @@ private:
         return "vsim_rt::lv_truth(" + gen4(c, sc.w, sc.s) + ")";
     }
 
+    void gen_branch4(Node* s, std::string& o, int in, bool comb) {
+        Node* outer = std::exchange(branch_, in > kDeep ? s : nullptr);
+        gen_stmt4(s, o, in, comb);
+        branch_ = outer;
+    }
+
     void gen_stmt4(Node* s, std::string& o, int in, bool comb) {
         if (!s) return;
         const std::string I = ind_s(in);
         switch (s->object_type()) {
             case OT::NullStmt: return;
             case OT::Begin:
-            case OT::NamedBegin:
-                o += I + "{\n";
+            case OT::NamedBegin: {
+                const bool braces = s != branch_ || !lst(s, "Variables").empty();
+                if (braces) o += I + "{\n";
                 for (Node* v : lst(s, "Variables")) {
                     const auto own = sig_by_node_.find(v);
                     if (own == sig_by_node_.end() || !own->second->blk_init) continue;
@@ -947,16 +954,17 @@ private:
                     else unsupported(v, "four-state start value");
                 }
                 for (Node* c : lst(s, "Stmts")) gen_stmt4(c, o, in + 1, comb);
-                o += I + "}\n";
+                if (braces) o += I + "}\n";
                 return;
+            }
             case OT::IfStmt:
             case OT::IfElse: {
                 o += I + "if (" + truth4(ref1(s, "VpiCondition")) + ") {\n";
-                gen_stmt4(ref1(s, "VpiStmt"), o, in + 1, comb);
+                gen_branch4(ref1(s, "VpiStmt"), o, in + 1, comb);
                 o += I + "}";
                 if (Node* e = ref1(s, "VpiElseStmt")) {
                     o += " else {\n";
-                    gen_stmt4(e, o, in + 1, comb);
+                    gen_branch4(e, o, in + 1, comb);
                     o += I + "}";
                 }
                 o += "\n";
@@ -1033,12 +1041,12 @@ private:
                     if (qual == 2 && !spar) {
                         for (size_t ai = 0; ai < arms.size(); ++ai) {
                             o += I + "  " + (ai == 0 ? "" : "else ") + "if (" + arms[ai].first + ") {\n";
-                            gen_stmt4(arms[ai].second, o, in + 2, comb);
+                            gen_branch4(arms[ai].second, o, in + 2, comb);
                             o += I + "  }\n";
                         }
                         if (has_def) {
                             o += I + (arms.empty() ? "  {\n" : "  else {\n");
-                            gen_stmt4(def, o, in + 2, comb);
+                            gen_branch4(def, o, in + 2, comb);
                             o += I + "  }\n";
                         } else {
                             if (!arms.empty()) o += I + "  else {\n";
@@ -1063,12 +1071,12 @@ private:
                         o += "\n";
                         for (size_t ai = 0; ai < arms.size(); ++ai) {
                             o += (ai == 0 ? I + "  if (" : " else if (") + qpick + " == " + std::to_string(ai) + ") {\n";
-                            gen_stmt4(arms[ai].second, o, in + 2, comb);
+                            gen_branch4(arms[ai].second, o, in + 2, comb);
                             o += I + "  }";
                         }
                         if (has_def) {
                             o += arms.empty() ? (I + "  {\n") : " else {\n";
-                            gen_stmt4(def, o, in + 2, comb);
+                            gen_branch4(def, o, in + 2, comb);
                             o += I + "  }";
                         }
                         if (!arms.empty() || has_def) o += "\n";
@@ -1076,12 +1084,12 @@ private:
                 } else {
                     for (size_t ai = 0; ai < arms.size(); ++ai) {
                         o += I + "  " + (ai == 0 ? "" : "else ") + "if (" + arms[ai].first + ") {\n";
-                        gen_stmt4(arms[ai].second, o, in + 2, comb);
+                        gen_branch4(arms[ai].second, o, in + 2, comb);
                         o += I + "  }\n";
                     }
                     if (has_def) {
                         o += I + (arms.empty() ? "  {\n" : "  else {\n");
-                        gen_stmt4(def, o, in + 2, comb);
+                        gen_branch4(def, o, in + 2, comb);
                         o += I + "  }\n";
                     }
                 }
