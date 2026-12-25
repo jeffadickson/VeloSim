@@ -3307,6 +3307,32 @@ protected:
     // the parent connects (the interface instance's member, or the parent's own flattened member) instead
     // of copying through a one-way port binding (Phase 1d).
     std::unordered_set<const Node*> aliased_ports_;
+
+    // The array that a port connection names as a whole, seen from the scope of the instance.
+    Arr* whole_array_of(Node* connection, Node* scope) {
+        if (connection->object_type() == OT::RefObj) {
+            Node* actual = ref1(connection, "Actual_group");
+            const auto found = actual ? arr_by_node_.find(actual) : arr_by_node_.end();
+            return found != arr_by_node_.end() ? found->second : nullptr;
+        }
+        if (connection->object_type() != OT::HierPath) return nullptr;
+        const auto elems = path_elems(connection);
+        std::string joined;
+        for (Node* e : elems) joined += (joined.empty() ? "" : ".") + e->name();
+        if (const auto names = scope_names_.find(scope); names != scope_names_.end())
+            if (const auto named = names->second.find(joined); named != names->second.end() && named->second.arr) return named->second.arr;
+        if (elems.empty()) return nullptr;
+        Node* const saved = cur_scope_;
+        cur_scope_ = scope;
+        const size_t errors = res_.errors.size();
+        size_t used = 0;
+        const Ref root = hierarchy_root(elems, used, true);
+        // The binding path reports what can't be resolved.
+        while (res_.errors.size() > errors) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+        cur_scope_ = saved;
+        return root.arr && used == elems.size() ? root.arr : nullptr;
+    }
+
     void alias_iface_port_members(Node* child, Node* parent) {
         for (Node* port : lst(child, "Ports")) {
             if (aliased_ports_.count(port)) continue;
@@ -3561,6 +3587,13 @@ protected:
             }
             Node* lowv = low ? ref1(low, "Actual_group") : nullptr;
             if (!high || !lowv || sig_by_node_.count(lowv) || arr_by_node_.count(lowv)) continue;
+            // An array of the interface is one array too. A copy into the port would lose what the module writes.
+            if (Arr* array = lowv->object_type() == OT::ArrayVar || lowv->object_type() == OT::ArrayNet ? whole_array_of(high, parent) : nullptr) {
+                arr_by_node_[lowv] = array;
+                scope_names_[child][lowv->name()].arr = array;
+                aliased_ports_.insert(port);
+                continue;
+            }
             Sig* tgt = nullptr;
             if (high->object_type() == OT::RefObj) {
                 Node* ha = ref1(high, "Actual_group");

@@ -2032,6 +2032,29 @@ fffffffffffffffffff85a123456789abcdef1
 00000000000000000010000000000000000001")
       message(FATAL_ERROR "A port of twice the width of its value was filled wrongly ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "buspatterns")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "163 163
+163 163 175, ff01
+075 163, 163 163
+163 163, 163 163, 3501
+58d63 00c03, 163 075")
+      message(FATAL_ERROR "A pattern written to an element of an interface lost the type of its items ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "busarrays")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "1 2 3 4, 00000 00000, 0000000000000000000000002 0000000000000000000000001, 00f
+9 3 7 a 6 5
+2 3, 00000 00000, 00f 010
+5 6
+1 53 3 4, 00000 35800, 00000001a8000000000000002 0000000000000000000000001, 140
+9 3 7 a 6 5
+53 54, 35800 36800, 140 073
+5 6
+1 53 198 4, c6800 35800, 0000000630000000000000002 0000000000000000000000001, 20c
+9 c 7 9 6 6
+53 54, 35800 36800, 20c 05d
+6 7")
+      message(FATAL_ERROR "A module did not write an array of an interface through its port ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "portpatterns")
     if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "3c008 0180f 00000 00802
 07 08 03
