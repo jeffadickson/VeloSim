@@ -1316,6 +1316,7 @@ class SystemCRequests(unittest.TestCase):
     def test_options(self):
         made = self.request("--sc --pins-bv 2 --timescale=10ps/1ps", "--trace-vcd -notrace --vpi --stats")
         self.assertEqual(made.reader, ["--pins-bv", "2", "--timescale", "10ps/1ps"])
+        self.assertEqual(made.frontend, ["--timescale", "10ps/1ps"])
         self.assertEqual((made.trace, made.vpi, made.stats, made.exe), (False, True, True, False))
 
     def test_coverage(self):

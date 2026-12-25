@@ -1665,6 +1665,7 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 
 ### IEEE 1800 vs. Verilator divergences preserved intentionally
 - Time literals: IEEE 1800-2023 5.8 rounds `1.2345678us` to the time precision, and VeloSim does so by default. Verilator keeps every digit. `vfe-cs --unrounded-time-literals` does the same. The eight `t_time_vpi_*` drivers pass only with that option.
+- `--timescale` and `--timescale-override` belong on both command lines, `vfe-cs` and `velosim_csharp_uhdm`: time literals become numbers in the front end. A reader option that disagrees with them stops with `VSIM_TIME_LITERAL_SCALE`.
 - `t_string_byte`: a string literal shorter than the unpacked `byte` array it initializes is left-justified and zero-filled on the right (5.9); Verilator right-justifies it.
 - `t_array_mda`: an out-of-range row of a two-state array reads 0 (7.4.5); Verilator reads row 0.
 - `t_emit_constw`: the in-range bits of a partly out-of-range `data[i +: 8]` are kept (11.5.1); Verilator returns different ones.
