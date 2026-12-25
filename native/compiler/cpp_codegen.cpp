@@ -29220,12 +29220,16 @@ protected:
                 for (const auto& [word, bits] : words) marks += "      {" + std::to_string(word) + ", " + lit(bits) + "},\n";
                 count += words.size();
             }
+            // Compilers limit the work for a constant. Clang stops at a million steps, and each byte takes several.
+            size_t bytes = 0;
+            for (const Sig* s : tested) bytes += s->w / 8 + 1;
+            const std::string when = tested.size() > 8192 || bytes > 48 * 1024 ? "const" : "constexpr";
             o += "    static constexpr vsim_rt::RegisterAt _regs[] = {\n" + list + "      {sizeof(NbaRegs0), 0, " + std::to_string(count) + ", 0}};\n"
                  "    static constexpr vsim_rt::ReaderMark _marks[] = {\n" + marks + "    };\n"
-                 "    static constexpr auto _owner = vsim_rt::register_owners<sizeof(NbaRegs0)>(_regs);\n"
-                 "    static constexpr auto _causes = vsim_rt::register_causes<sizeof(NbaRegs0)>(_regs);\n"
-                 "    static constexpr auto _bytes = vsim_rt::register_bytes(_owner);\n"
-                 "    static constexpr auto _firsts = vsim_rt::first_marks(_regs, _marks);\n"
+                 "    static " + when + " auto _owner = vsim_rt::register_owners<sizeof(NbaRegs0)>(_regs);\n"
+                 "    static " + when + " auto _causes = vsim_rt::register_causes<sizeof(NbaRegs0)>(_regs);\n"
+                 "    static " + when + " auto _bytes = vsim_rt::register_bytes(_owner);\n"
+                 "    static " + when + " auto _firsts = vsim_rt::first_marks(_regs, _marks);\n"
                  "    vsim_rt::mark_changed(static_cast<const NbaRegs0&>(R0), N0, _fired, _causes, _owner, _bytes, _firsts, _marks, _run.data());\n";
         }
         for (const auto& [cause, cells] : always) o += wake_cells(cells, "    ", cause == ~uint64_t{0} ? "" : "_fired & " + lit(cause));
