@@ -149,7 +149,7 @@
     std::string share_items(std::vector<std::string>& bodies, const std::vector<int>& firsts) const {
         // In characters. A copy runs a little faster than a shared function, which has to fetch its signals by
         // address, as long as the copies fit in the caches.
-        constexpr size_t smallest = 8 * 1024, too_much = 512 * 1024;
+        const size_t too_much = opts_.share_code, smallest = std::min<size_t>(8 * 1024, too_much);
         Shareable all;
         for (const auto& s : sigs_) {
             if (s->local) all.locals.insert(s->cpp);
