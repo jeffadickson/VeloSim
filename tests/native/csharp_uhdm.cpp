@@ -4,6 +4,7 @@
 #include "deep_stack.hpp"
 #include "stats_report.hpp"
 #include "vfe/uhdm/uhdm_graph.hpp"
+#include <algorithm>
 #include <charconv>
 #include <filesystem>
 #include <fstream>
@@ -113,6 +114,26 @@ bool read_vpi_records(const std::string& path, velosim::compiler::EmitOptions& o
         } else return false;
     }
     return true;
+}
+
+// The front end turns time literals into numbers and notes the scales it used, "default" where the source declares none.
+// Returns the reason if those numbers would be wrong with the scale that this command asks for.
+std::string time_literal_conflict(const vfe::uhdm::UhdmNode* top, const velosim::compiler::EmitOptions& opts) {
+    std::string scales;
+    for (const auto* note : top->get_field_list("Attributes"))
+        if (note && note->name() == "vfe.time_literals.1") scales = note->get_field_string("VpiValue");
+    const auto wanted = std::to_string(opts.time_unit_exponent) + "/" + std::to_string(opts.time_precision_exponent);
+    for (size_t at = 0; at < scales.size();) {
+        const size_t end = std::min(scales.find(' ', at), scales.size());
+        const auto scale = scales.substr(at, end - at);
+        at = end + 1;
+        const bool fallback = scale == "default";
+        if ((fallback || opts.timescale_override) && (fallback ? "-12/-12" : scale) != wanted) {
+            const std::string option = opts.timescale_override ? "--timescale-override" : "--timescale";
+            return "VSIM_TIME_LITERAL_SCALE the design's time literals were converted with another scale; give vfe-cs the same " + option;
+        }
+    }
+    return {};
 }
 
 // Never replace a file that an earlier request left behind.
@@ -370,6 +391,16 @@ int run(int argc, char** argv) {
             std::cerr << "VSIM_INVALID_INPUT_GRAPH expected one elaborated design with at least one top and no errors\n";
             return 3;
         }
+        if (const auto tops = db.designs().front()->get_field_list("TopModules"); !tops.empty())
+            if (const auto conflict = time_literal_conflict(tops.front(), opts); !conflict.empty()) {
+                if (seen_timescale || seen_timescale_override) {
+                    std::cerr << conflict << '\n';
+                    return 3;
+                }
+                // The caller asked for no scale, so follow the front end's.
+                opts.time_unit_exponent = -12;
+                opts.time_precision_exponent = -12;
+            }
         std::cerr << "classes=" << db.get_factory(UhdmObjectType::ClassDefn).size()
                   << " calls=" << db.get_factory(UhdmObjectType::MethodFuncCall).size()
                   << " tasks=" << db.get_factory(UhdmObjectType::MethodTaskCall).size() << '\n';
