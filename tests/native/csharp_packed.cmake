@@ -1917,6 +1917,39 @@ child 9" OR NOT err STREQUAL "")
 PORTS 4" OR NOT err STREQUAL "")
       message(FATAL_ERROR "A port showed a value too early, or a stored string woke nothing ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "delayedassigns")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "short pulse: 1 changes 0
+early: 1
+in time: 0 changes 1
+early: f
+in time: 6
+0a 030b | 0d 030b | 0d 030d kept 020b
+0c 030d | 0f 030d | 0f 030f kept 030d
+0e 030f | 11 030f | 11 0311 kept 030f
+10 0311 | 13 0311 | 13 0313 kept 0311
+12 0413 | 15 0413 | 15 0415 kept 0313
+14 0415 | 17 0415 | 17 0417 kept 0415" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A delayed assignment came at the wrong time or woke nothing ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "Recalculates only logic whose inputs changed")
+      message(FATAL_ERROR "Delayed assignments make all logic run after each change")
+    endif()
+  elseif(probe STREQUAL "delayedclock")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "10: 02 02 03 02 01
+20: 04 04 05 07 02
+30: 06 06 07 04 07
+40: 08 08 09 0d 04
+50: 0a 0a 0b 0e 0d
+60: 0c 0c 0d 0b 0e
+70: 0e 0e 0f 08 0b
+80: 10 10 11 19 08" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A delayed assignment came at the wrong time or woke nothing ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "Recalculates only logic whose inputs changed")
+      message(FATAL_ERROR "Delayed assignments make all logic run after each change")
+    endif()
   elseif(probe STREQUAL "quietclock")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "at 15: 0 1
 done at 100: a 24 late 84
