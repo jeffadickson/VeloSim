@@ -17045,7 +17045,27 @@ protected:
         return finish();
     }
 
+    // Assigns, and asks for another pass of a settle loop when that changed a whole array.
     void gen_assign(Node* lhs, Node* rhs, bool blocking, bool comb, std::string& o, int in, Node* lscope, Node* rscope) {
+        Arr* whole = nullptr;
+        if (track_ && comb && blocking && lhs && lhs->object_type() != OT::Operation) {
+            Node* const outer = std::exchange(cur_scope_, lscope);
+            whole = resolve_arr_expr(lhs);
+            if (whole && (!model_array(whole) || whole->elem_is_real || whole->elem_is_event || whole->elem_mixed_rec)) whole = nullptr;
+            const std::string place = whole ? acc_arr(whole) : std::string();
+            cur_scope_ = outer;
+            if (whole) {
+                const std::string before = tmp();
+                o += ind_s(in) + "{ const auto " + before + " = " + place + ";\n";
+                gen_assign_once(lhs, rhs, blocking, comb, o, in + 1, lscope, rscope);
+                o += ind_s(in) + "  if (!(" + place + " == " + before + ")) " + chg_ + " = true; }\n";
+                return;
+            }
+        }
+        gen_assign_once(lhs, rhs, blocking, comb, o, in, lscope, rscope);
+    }
+
+    void gen_assign_once(Node* lhs, Node* rhs, bool blocking, bool comb, std::string& o, int in, Node* lscope, Node* rscope) {
         Node* save = cur_scope_;
         const std::string I = ind_s(in);
         cur_scope_ = lscope;
@@ -30262,6 +30282,14 @@ protected:
         for (const auto& it : items_) use_sources(it->rw);
     }
 
+    // A continuous assignment runs again when a bit that it reads and drives has changed. A process
+    // that computes combinational logic doesn't wake itself, and reads what it has just assigned.
+    static bool feeds_itself(const Item& it) {
+        if (it.continuous && ref1(it.continuous, "Delay")) return false;
+        return (it.k == IK::Cont || it.k == IK::Bind) &&
+               std::any_of(it.rw.writes.begin(), it.rw.writes.end(), [&](int id) { return it.rw.reads.count(id) && it.rw.writes.overlaps(it.rw.reads, id); });
+    }
+
     void topo_order() {
         std::vector<int> comb;
         std::unordered_map<int, int> wcount;
@@ -30383,7 +30411,7 @@ protected:
             const size_t first = order_.size();
             ready.pop();
             const auto& list = members[static_cast<size_t>(g)];
-            if (list.size() > 1) {
+            if (list.size() > 1 || feeds_itself(*items_[static_cast<size_t>(list.front())])) {
                 cyclic_ = true;
                 // Order a loop by depth-first finish, which leaves few edges pointing back.
                 // The statements of one block stay together and in source order: nothing may

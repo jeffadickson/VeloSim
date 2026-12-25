@@ -6,7 +6,7 @@ set(registered_probes
   startupedge
   vectorbounds
   typedkeys
-  staticlocals calleffects classconstants localqueries discardedrecursion recordarrays objectarrays packedproperties instancefields
+  staticlocals calleffects classconstants localqueries discardedrecursion recordarrays objectarrays packedproperties instancefields selffeeding
   returnstorage
   looplifetime
   arrayinitcall
