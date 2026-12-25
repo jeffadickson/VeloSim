@@ -1825,6 +1825,32 @@ foreach(probe IN LISTS selected_probes)
     if(NOT model MATCHES "_up = 0" OR model MATCHES "_piece\\(")
       message(FATAL_ERROR "A bus that is also read across its pieces must stay whole")
     endif()
+  elseif(probe STREQUAL "wholebits")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "WHOLEBITS 55e92bee 110" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A whole vector gets something else than bit by bit ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(model MATCHES "infos__en" OR NOT model MATCHES "shared__en")
+      message(FATAL_ERROR "Only a net with two drivers needs to know which bits float")
+    endif()
+    if(NOT model MATCHES "= vsim_bits_back\\(")
+      message(FATAL_ERROR "A loop that turns a vector around still moves single bits")
+    endif()
+  elseif(probe STREQUAL "boolasserts")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0: 687 237
+1: 677 246
+2: 1622 268
+3: 551 208
+4: 604 213
+5: 724 199
+6: 555 368
+7: 471 452
+8: 361 326
+9: 1203 687
+10: 677 246
+11: 551 208")
+      message(FATAL_ERROR "A Boolean property counts something else ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "splitflow")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "SPLITFLOW 869d9764" OR NOT err STREQUAL "")
       message(FATAL_ERROR "A divided always block computes something else ${rc} ${out} ${err}")

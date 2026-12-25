@@ -14046,6 +14046,21 @@ protected:
     }
 
     // Reads `width` bits starting at bit `lo` (C++ int64 expression) of a value of `base_w` bits; result type ty(width).
+    // Four or more equal parts side by side, as in '{default: x}, become one multiplication like a replication.
+    static void join_copies_in(std::vector<std::pair<std::string, uint32_t>>& parts) {
+        std::vector<std::pair<std::string, uint32_t>> joined;
+        for (size_t i = 0, count = 1; i < parts.size(); i += count) {
+            const auto& [text, w] = parts[i];
+            int depth = 0;
+            for (count = 1; i + count < parts.size() && parts[i + count] == parts[i] && (count + 1) * w <= 64;) ++count;
+            if (count < 4 || !pure_value(text, depth)) count = 1;
+            uint64_t ones = 0;
+            for (size_t k = 0; k < count; ++k) ones |= uint64_t{1} << (k * w);
+            joined.emplace_back(count == 1 ? text : "(" + text + " * " + lit(ones) + ")", static_cast<uint32_t>(count * w));
+        }
+        parts = std::move(joined);
+    }
+
     static std::string slice_read(const std::string& base, uint32_t base_w, const std::string& lo, uint32_t width) {
         if (const auto piece = read_of_piece(base, lo, width)) return *piece;
         if (base_w > 64) {
@@ -15005,6 +15020,7 @@ protected:
                     parts.emplace_back(gen(o, w, false), w);
                     total += w;
                 }
+                join_copies_in(parts);
                 if (total == 0) return "0ULL";
                 if (total <= 64) {
                     std::string code;
@@ -21485,6 +21501,12 @@ protected:
 
     // ---------------- SVA (concurrent assertions) ----------------
     struct SvaStep { int dmin, dmax, leaf, rmin, rmax; bool terminal = false; int rep_kind = 0; int match_fn = -1; };
+    // One Boolean, checked at the clock tick where the sequence begins.
+    static bool one_boolean(const std::vector<SvaStep>& steps) {
+        if (steps.size() != 1) return false;
+        const SvaStep& s = steps[0];
+        return !s.dmin && !s.dmax && s.rmin == 1 && s.rmax == 1 && !s.rep_kind && s.match_fn < 0;
+    }
     struct SvaHist { int depth; std::string expr; int past = 0; };
     size_t sva_past_variables_ = 0;
     struct SvaCtx {
@@ -22443,6 +22465,21 @@ protected:
                             followed_by = (t == V::VpiOverlapFollowedByOp || t == V::VpiNonOverlapFollowedByOp);
                             nonov = (t == V::VpiNonOverlapImplyOp || t == V::VpiNonOverlapFollowedByOp);
                             sva_seq(ops[0], cx.ante, d0, d0);
+                            // a |-> (b |-> c) says the same as a && b |-> c, also about attempts without a result.
+                            for (Node* rest = unwrap_prop(ops[1]); !followed_by && !nonov && cx.ok && one_boolean(cx.ante) && rest &&
+                                                                   rest->object_type() == OT::Operation; rest = unwrap_prop(ops[1])) {
+                                const int64_t inner = rest->get_field_int("VpiOpType");
+                                auto parts = lst(rest, "Operands");
+                                if ((inner != V::VpiOverlapImplyOp && inner != V::VpiNonOverlapImplyOp) || parts.size() != 2) break;
+                                std::vector<SvaStep> second;
+                                sva_seq(parts[0], second, 0, 0);
+                                if (!cx.ok || !one_boolean(second)) { cx.ok = false; break; }
+                                cx.leaves.push_back("[this](const std::vector<uint64_t>& _lv) -> bool { return (" + cx.leaves[static_cast<size_t>(cx.ante[0].leaf)] +
+                                                    ")(_lv) && (" + cx.leaves[static_cast<size_t>(second[0].leaf)] + ")(_lv); }");
+                                cx.ante[0].leaf = static_cast<int>(cx.leaves.size()) - 1;
+                                nonov = inner == V::VpiNonOverlapImplyOp;
+                                ops = parts;
+                            }
                             lower_cons_seq(ops[1], 0);
                         } else lower_cons_seq(bpe, d0);
                     } else lower_cons_seq(bpe, d0);
@@ -22455,6 +22492,12 @@ protected:
                     ante_isolate |= stp.rep_kind != 0 || stp.dmax > stp.dmin || stp.rmax > stp.rmin ||
                                     (stp.terminal && i + 1 < cx.ante.size());
                 }
+                // Properties made of Booleans are checked in place, without calls through a table.
+                const bool every_match = kind == 2 && a->get_field_bool("VpiIsCoverSequence") && !has_ante && !has_and_rhs && !neg;
+                const bool in_place = !followed_by && !ante_isolate && !has_and_rhs && !every_match && abort_list.empty() && acc_cond.empty() &&
+                                      rej_cond.empty() && cx.local_inits.empty() && one_boolean(cx.cons) && (!has_ante || one_boolean(cx.ante));
+                std::vector<std::string> leaf_code = cx.leaves;
+                std::string guard_code = br.guard;
                 const std::string I = std::to_string(idx);
                 std::string name = a->name().empty() ? (std::string("assert") + I) : a->name();
                 std::string& tick_dst = all_ev_clk ? sva_tick_ev_ : sva_tick_;
@@ -22485,7 +22528,8 @@ protected:
                         sva_refresh_ += "    " + kept + " = (" + leaf + ")({});\n";
                         leaf = "[this](const std::vector<uint64_t>&) -> bool { return " + kept + "; }";
                     }
-                    sva_init_ += "      P.leaf.push_back(" + leaf + ");\n";
+                    leaf_code[k] = leaf;
+                    if (!in_place) sva_init_ += "      P.leaf.push_back(" + leaf + ");\n";
                 }
                 for (auto& li : cx.local_inits) sva_init_ += "      P.init_locals.push_back(" + li + ");\n";
                 for (auto& mf : cx.match_fns) sva_init_ += "      P.match_fns.push_back(" + mf + ");\n";
@@ -22504,7 +22548,7 @@ protected:
                              "; P.sync_abort = " + (sync_abort ? "true" : "false") +
                              "; P.ante_isolate = " + (ante_isolate ? "true" : "false") +
                              "; P.has_and_rhs = " + (has_and_rhs ? "true" : "false") +
-                             (kind == 2 && a->get_field_bool("VpiIsCoverSequence") && !has_ante && !has_and_rhs && !neg ? "; P.every_match = true" : "") +
+                             (every_match ? "; P.every_match = true" : "") +
                              ";\n      P.disable = " + dis + ";\n";
                 if (!acc_cond.empty()) sva_init_ += "      P.accept_cond = " + acc_cond + ";\n";
                 if (!rej_cond.empty()) sva_init_ += "      P.reject_cond = " + rej_cond + ";\n";
@@ -22519,6 +22563,7 @@ protected:
                         sva_decl_ += "  bool " + guard + " = false;\n";
                         sva_refresh_ += "    " + guard + " = " + br.guard + ";\n";
                     }
+                    guard_code = guard;
                     sva_init_ += "      P.enabled = [this]() -> bool { return " + guard + "; };\n";
                 }
                 sva_init_ += "      P.last_kill_seq = _ctx ? _ctx->assertKillSeq() : 0ULL;\n";
@@ -22531,10 +22576,16 @@ protected:
                 else for (size_t ti = 0; ti < clk_terms.size(); ++ti) emit_term_init(clk_terms[ti], I + "_" + std::to_string(ti));
                 sva_init_ += "    }\n";
                 const std::string kind_bit = "(" + std::to_string(1u << (kind == 2 ? 8 : kind == 1 ? 16 : 0)) + "u)";
-                std::string tick_call = "_sva" + I + ".tick()";
+                std::string tick_call = "_sva" + I + (in_place ? ".tick_boolean(" : ".tick(");
                 if (kind != 2 && assert_actions())
-                    tick_call = "_sva" + I + ".tick(" + assertions() + (br.vacuous ? ".vacuous" : ".pass") + kind_bit + ", " +
-                                assertions() + ".fail" + kind_bit + ")";
+                    tick_call += assertions() + (br.vacuous ? ".vacuous" : ".pass") + kind_bit + ", " + assertions() + ".fail" + kind_bit;
+                else if (in_place) tick_call += "true, true";
+                if (in_place) {
+                    const auto value = [&](const std::vector<SvaStep>& steps) { return "[&] { return (" + leaf_code[static_cast<size_t>(steps[0].leaf)] + ")({}); }"; };
+                    tick_call += ", " + (guard_code.empty() ? std::string("true") : "static_cast<bool>(" + guard_code + ")") + ", " +
+                                 (has_ante ? value(cx.ante) : std::string("[] { return true; }")) + ", " + value(cx.cons);
+                }
+                tick_call += ")";
                 if (cx.uses_future) tick_call = "(_svf_valid" + I + " ? " + tick_call + " : false)";
                 tick_dst += "    {\n";
                 if (clk_terms.size() == 1) {
@@ -22626,8 +22677,8 @@ protected:
                         const std::string passes = !pass_code.empty() ? "_sva_done_passes" + I : kind == 2 ? "_sva_cov_done" + I : prop + ".passes";
                         const std::string fails = kind != 2 ? "_sva_done_fails" + I : prop + ".fails";
                         tick_dst += "        _sva_ticked = true;\n";
-                        sva_disable_ += "    " + prop + ".check_disable(" + passes + ", " + fails + ");\n";
-                        sva_observe_ += "    " + prop + ".observe_disable();\n";
+                        sva_disable_ += "    " + prop + ".check_disable(" + passes + ", " + fails + (in_place ? ", " + dis : std::string()) + ");\n";
+                        sva_observe_ += "    " + prop + ".observe_disable(" + (in_place ? dis : std::string()) + ");\n";
                         if (kind == 2) sva_observe_ += "    " + cover;
                     }
                 }
@@ -30398,6 +30449,8 @@ protected:
                std::any_of(it.rw.writes.begin(), it.rw.writes.end(), [&](int id) { return it.rw.reads.count(id) && it.rw.writes.overlaps(it.rw.reads, id); });
     }
 
+    std::unordered_map<int, std::set<int>> feeds_; // which items each one has to run before
+
     void topo_order() {
         std::vector<int> comb;
         std::unordered_map<int, int> wcount;
@@ -31260,7 +31313,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         o += R"CPP(  // Exponentiation by squaring modulo 2^BW. Wide multiplication
   // normalizes each product. Unsigned scalar overflow preserves the low bits.
   template<unsigned BW, unsigned EW, class Base, class Exponent>
-  static Base vsim_pow(Base base, const Exponent& exp, bool bs, bool es) {
+  static inline Base vsim_pow(Base base, const Exponent& exp, bool bs, bool es) {
     auto bit = [&](unsigned i) {
       if constexpr (EW > 64) return exp.bit(i) != 0;
       else return ((static_cast<uint64_t>(exp) >> i) & 1u) != 0;
@@ -31272,6 +31325,9 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
       if (bs && base == minus) return bit(0) ? minus : one;
       if (base == one) return one;
       return Base{}; // Other reciprocals truncate to zero in two-state mode.
+    }
+    if constexpr (BW <= 64 && EW <= 64) {
+      if (base == 2) return static_cast<uint64_t>(exp) < BW ? static_cast<Base>(1ULL << static_cast<unsigned>(exp)) : Base{};
     }
     unsigned used = EW;
     while (used && !bit(used - 1)) --used;
@@ -31305,6 +31361,27 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
 )RT";
         if (any_net_helper_) o += net_helper();
         o += "  static inline unsigned vsim_par(uint64_t v) { return static_cast<unsigned>(std::popcount(v) & 1); }\n";
+        if (any_bits_back_) o += R"CPP(  // The lowest `bits` bits in opposite order.
+  static inline uint64_t vsim_bits_back(uint64_t v, unsigned bits) {
+    v = ((v >> 1) & 0x5555555555555555ULL) | ((v & 0x5555555555555555ULL) << 1);
+    v = ((v >> 2) & 0x3333333333333333ULL) | ((v & 0x3333333333333333ULL) << 2);
+    v = ((v >> 4) & 0x0f0f0f0f0f0f0f0fULL) | ((v & 0x0f0f0f0f0f0f0f0fULL) << 4);
+    v = ((v >> 8) & 0x00ff00ff00ff00ffULL) | ((v & 0x00ff00ff00ff00ffULL) << 8);
+    v = ((v >> 16) & 0x0000ffff0000ffffULL) | ((v & 0x0000ffff0000ffffULL) << 16);
+    return ((v >> 32) | (v << 32)) >> (64 - bits);
+  }
+)CPP";
+        if (any_bits_back_ && any_wide_) o += R"CPP(  template <unsigned Bits> static vsim_rt::Wide<Bits> vsim_bits_back(const vsim_rt::Wide<Bits>& v) {
+    constexpr unsigned words = (Bits + 63) / 64, spare = words * 64 - Bits;
+    vsim_rt::Wide<Bits> r{};
+    for (unsigned i = 0; i < words; ++i) {
+      uint64_t part = v.w[words - 1 - i] << spare;
+      if (spare && i + 1 < words) part |= v.w[words - 2 - i] >> (64 - spare);
+      r.w[i] = vsim_bits_back(part, 64);
+    }
+    return r;
+  }
+)CPP";
         o += "  static inline uint64_t vsim_rep(uint64_t b, unsigned w, uint64_t n) { uint64_t r = 0; for (uint64_t i = 0; i < n; ++i) r |= (i * w < 64u) ? (b << (i * w)) : 0ULL; return r; }\n";
         o += "  template <unsigned W> static inline uint64_t vsim_stream_rl_u64(uint64_t src, uint32_t sw) { const uint64_t wm = W >= 64u ? ~0ULL : ((1ULL << W) - 1ULL); const uint64_t v = src & wm; if (sw == 0u || sw >= W) return v; uint64_t out = 0ULL; for (uint32_t s = 0u; s < W;) { const uint32_t ch = (sw < W - s) ? sw : (W - s); const uint32_t d = W - s - ch; const uint64_t m = ch >= 64u ? ~0ULL : ((1ULL << ch) - 1ULL); out |= ((v >> s) & m) << d; s += ch; } return out; }\n";
         o += "  template <class T, size_t N> static inline uint64_t vsim_ard(const std::array<T, N>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo); return k < N ? static_cast<uint64_t>(a[k]) : 0ULL; }\n";
