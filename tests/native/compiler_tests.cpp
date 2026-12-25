@@ -8746,9 +8746,9 @@ static void wave266_regressions() {
         top->add_list_ref("Gen_scope_arrays", gsa);
         des->add_list_ref("TopModules", top);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.header_source, "register_scope(\"my_pkg\"") &&
-              contains(r.header_source, "register_scope(\"top.u_if\"") &&
-              contains(r.header_source, "register_scope(\"top.g_dpi\""),
+        CHECK(r.ok() && contains(r.header_source, "{\"my_pkg\", ") &&
+              contains(r.header_source, "{\"top.u_if\", ") &&
+              contains(r.header_source, "{\"top.g_dpi\", "),
               "W266-3: _register_dpi_scopes registers Package, InterfaceInst, and GenScope");
     });
     // W266-4: Fixed multi-dim array DPI formal passes raw pointer in C ABI.
@@ -8836,10 +8836,8 @@ static void wave267_regressions() {
         velosim::compiler::EmitOptions o;
         o.verilator_compat = true; o.dpi_header_filename = "Vt__Dpi.h";
         auto r = velosim::compiler::emit_cpp26_model(db, o);
-        CHECK(r.ok() && contains(r.header_source, "_dr.register_scope(\"top\", this, -9, -12)") &&
-              contains(r.header_source, "_dr.register_scope(\"top.t\", this, -9, -12)") &&
-              contains(r.header_source, "_dr.register_scope(\"top.u_sub\", this, -6, -9)") &&
-              contains(r.header_source, "_dr.register_scope(\"top.t.u_sub\", this, -6, -9)"),
+        CHECK(r.ok() && contains(r.header_source, "{\"top\", \"top.t\", -9, -12},") &&
+              contains(r.header_source, "{\"top.u_sub\", \"top.t.u_sub\", -6, -9},"),
               "W267-2: _register_dpi_scopes emits per-scope timescales and top.<top> aliases");
     });
     // W267-3: vpiTimeUnit and Annex I svGetTime* APIs are declared and reject null outputs.

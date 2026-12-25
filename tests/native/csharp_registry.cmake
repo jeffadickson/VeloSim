@@ -79,6 +79,7 @@ set(registered_probes
   portrace
   manyprocesses
   deepnest
+  widejoin
   copyread
   onlychanged
   buspieces

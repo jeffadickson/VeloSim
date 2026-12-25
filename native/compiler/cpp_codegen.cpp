@@ -14084,6 +14084,72 @@ protected:
         parts = std::move(joined);
     }
 
+    // The value of a literal as lit() writes it.
+    static std::optional<uint64_t> literal_word(std::string_view text) {
+        if (!text.ends_with("ULL")) return std::nullopt;
+        text.remove_suffix(3);
+        const int base = text.starts_with("0x") ? 16 : 10;
+        if (base == 16) text.remove_prefix(2);
+        uint64_t value = 0;
+        const auto r = std::from_chars(text.data(), text.data() + text.size(), value, base);
+        if (r.ec != std::errc{} || r.ptr != text.data() + text.size() || text.empty()) return std::nullopt;
+        return value;
+    }
+
+    // The parts of a concatenation, the highest first, as one value of `total` bits, more than 64.
+    static std::string joined(const std::vector<std::pair<std::string, uint32_t>>& parts, uint32_t total) {
+        // Every put copies the value. That is free while it fits into a few registers. A long one is built in place
+        // instead: with thousands of bits, the copies slow the model and take the C++ compiler minutes.
+        constexpr uint32_t kInPlace = 1024;
+        const bool in_place = total > kInPlace && parts.size() > 2;
+        if (!in_place) {
+            std::string code = ty(total) + "::zero()";
+            uint32_t shift = 0;
+            for (size_t i = parts.size(); i-- > 0; shift += parts[i].second)
+                code += parts[i].second <= 64
+                            ? ".put_u64(" + std::to_string(shift) + ", " + std::to_string(parts[i].second) + ", " + parts[i].first + ")"
+                            : ".put_wide(" + std::to_string(shift) + ", " + parts[i].first + ")";
+            return code;
+        }
+        std::vector<uint64_t> words((total + 63) / 64, 0);
+        bool constant = true;
+        uint32_t shift = 0;
+        for (size_t i = parts.size(); i-- > 0 && constant; shift += parts[i].second) {
+            const auto value = literal_word(parts[i].first);
+            constant = value && parts[i].second <= 64;
+            if (!constant) break;
+            const uint64_t bits = *value & maskv(parts[i].second);
+            words[shift / 64] |= bits << (shift % 64);
+            if (shift % 64 && shift % 64 + parts[i].second > 64) words[shift / 64 + 1] |= bits >> (64 - shift % 64);
+        }
+        if (constant) return limb_const(std::move(words), total);
+        std::string code = "vsim_rt::WideJoin<" + std::to_string(total) + ">()";
+        shift = 0;
+        for (size_t i = parts.size(); i-- > 0;) {
+            std::string text = parts[i].first;
+            uint32_t width = parts[i].second;
+            if (width > 64) {
+                code += ".wide(" + std::to_string(shift) + ", " + text + ")";
+                shift += width;
+                continue;
+            }
+            // Neighbors that share a word go there together. The order of calls with effects stays.
+            int depth = 0;
+            if (pure_value(text, depth)) {
+                std::string word = text;
+                while (i > 0 && parts[i - 1].second <= 64 && shift % 64 + width + parts[i - 1].second <= 64 && pure_value(parts[i - 1].first, depth)) {
+                    --i;
+                    if (literal_word(parts[i].first) != uint64_t{0}) word += " | " + ("(" + parts[i].first + " << " + std::to_string(width) + ")");
+                    width += parts[i].second;
+                }
+                text = std::move(word);
+            }
+            if (literal_word(text) != uint64_t{0}) code += ".u64(" + std::to_string(shift) + ", " + std::to_string(width) + ", " + text + ")";
+            shift += width;
+        }
+        return code + ".value()";
+    }
+
     static std::string slice_read(const std::string& base, uint32_t base_w, const std::string& lo, uint32_t width) {
         if (const auto piece = read_of_piece(base, lo, width)) return *piece;
         if (base_w > 64) {
@@ -15055,15 +15121,7 @@ protected:
                     }
                     return "(" + code + ")";
                 }
-                std::string code = ty(static_cast<uint32_t>(total)) + "::zero()";
-                uint32_t shift = 0;
-                for (size_t i = parts.size(); i-- > 0;) {
-                    code += parts[i].second <= 64
-                                ? ".put_u64(" + std::to_string(shift) + ", " + std::to_string(parts[i].second) + ", " + parts[i].first + ")"
-                                : ".put_wide(" + std::to_string(shift) + ", " + parts[i].first + ")";
-                    shift += parts[i].second;
-                }
-                return code;
+                return joined(parts, static_cast<uint32_t>(total));
             }
             case V::VpiMultiConcatOp: {
                 ConstVal c = parse_const(op(0));
@@ -15106,14 +15164,7 @@ protected:
                     cat = "(" + cat + ")";
                 } else {
                     any_wide_ = true;
-                    cat = ty(static_cast<uint32_t>(total)) + "::zero()";
-                    uint32_t shift = 0;
-                    for (size_t i = parts.size(); i-- > 0;) {
-                        cat += parts[i].second <= 64
-                                   ? ".put_u64(" + std::to_string(shift) + ", " + std::to_string(parts[i].second) + ", " + parts[i].first + ")"
-                                   : ".put_wide(" + std::to_string(shift) + ", " + parts[i].first + ")";
-                        shift += parts[i].second;
-                    }
+                    cat = joined(parts, static_cast<uint32_t>(total));
                 }
                 const int64_t sw_raw = n->get_field_int("VpiSize");
                 const uint32_t sliceW = sw_raw > 0 ? static_cast<uint32_t>(sw_raw) : 1u;
@@ -29544,7 +29595,7 @@ protected:
         static const std::unordered_set<std::string_view> known{
             "if", "for", "while", "switch", "return", "static_cast", "push_back", "set_wide", "set_u64", "from_sext", "from_u64", "extract", "extract_u64",
             "get64", "resize", "any", "Wide", "vsim_slice_shr", "vsim_sext", "vsim_shl", "vsim_shr", "vsim_sar", "vsim_ard", "vsim_bit", "vsim_rep",
-            "vsim_map_rd", "rep_u64", "rep_wide", "zero", "ones", "fromw", "put_u64", "put_wide", "vsim_smod", "vsim_umod", "vsim_sdiv", "vsim_udiv", "vsim_par",
+            "vsim_map_rd", "rep_u64", "rep_wide", "zero", "ones", "fromw", "put_u64", "put_wide", "WideJoin", "u64", "wide", "value", "vsim_smod", "vsim_umod", "vsim_sdiv", "vsim_udiv", "vsim_par",
             "vsim_ard_w", "vsim_bits_back", "bit_product", "bit", "shl", "shr", "low64", "parity", "put", "sv_tri_resolve_u64"};
         if (reaches_objects(code) || code.find("_ctx") != std::string::npos || code.find("throw") != std::string::npos || code.find("static ") != std::string::npos) return false;
         const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
@@ -31299,6 +31350,13 @@ template <unsigned Bits> struct Wide {
   Wide put_u64(int64_t lo, unsigned width, uint64_t v) const { return put_bits(lo, width, v); }
   template <unsigned B> Wide put_wide(int64_t lo, const Wide<B>& v) const { Wide r = *this; for (unsigned k = 0; k < Wide<B>::Words; ++k) { const unsigned wd = (k + 1 < Wide<B>::Words) ? 64u : (B - 64u * k); r.set_bits(lo + 64 * static_cast<int64_t>(k), wd, v.w[k]); } return r; }
 };
+// Joins the parts of a long value in place.
+template <unsigned Bits> struct WideJoin {
+  Wide<Bits> r;
+  WideJoin& u64(int64_t lo, unsigned width, uint64_t v) { r.set_bits(lo, width, v); return *this; }
+  template <unsigned B> WideJoin& wide(int64_t lo, const Wide<B>& v) { r.set_wide(lo, v); return *this; }
+  Wide<Bits> value() const { return r; }
+};
 template <unsigned Bits, uint64_t... Words> inline constexpr Wide<Bits> wide_const = Wide<Bits>::fromw(Words...);
 template <unsigned T> inline Wide<T> rep_u64(uint64_t v, unsigned w, uint64_t n) { Wide<T> r;
   if (64u % w == 0u) { for (unsigned i = w; i < 64u; i *= 2u) v |= v << i; for (unsigned i = 0; i < Wide<T>::Words; ++i) r.w[i] = v; r.norm(); return r; }
@@ -32578,6 +32636,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             o += "    _dr.register_scope(\"$unit\", this, " + std::to_string(top_tunit_) + ", " + std::to_string(top_tprec_) + ");\n";
             std::vector<std::string> fulls(scope_meta_.size());
             std::vector<std::string> vfulls(scope_meta_.size());
+            std::string rows;
             for (size_t si = 0; si < scope_meta_.size(); ++si) {
                 const auto& sm = scope_meta_[si];
                 if (sm.pkg) {
@@ -32590,14 +32649,18 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     fulls[si] = fulls[static_cast<size_t>(sm.parent)] + "." + sm.name;
                     vfulls[si] = is_multitop_ ? fulls[si] : (vfulls[static_cast<size_t>(sm.parent)] + "." + sm.name);
                 }
-                o += "    _dr.register_scope(\"" + cstr(fulls[si]) + "\", this, " + std::to_string(sm.timeunit) + ", " + std::to_string(sm.timeprec) + ");\n";
-                if (!sm.pkg && !is_multitop_ && vfulls[si] != fulls[si]) {
-                    o += "    _dr.register_scope(\"" + cstr(vfulls[si]) + "\", this, " + std::to_string(sm.timeunit) + ", " + std::to_string(sm.timeprec) + ");\n";
-                    o += "    _dr.link_alias(\"" + cstr(vfulls[si]) + "\", \"" + cstr(fulls[si]) + "\");\n";
-                    // C code that constructs the model finds its scopes under the name it chose.
-                    if (opts_.root_access)
-                        o += "    _dr.name_scope(nm, \"" + cstr(vfulls[si].substr(4)) + "\", \"" + cstr(vfulls[si]) + "\", \"" + cstr(fulls[si]) + "\");\n";
-                }
+                const bool alias = !sm.pkg && !is_multitop_ && vfulls[si] != fulls[si];
+                rows += "      {\"" + cstr(fulls[si]) + "\", " + (alias ? "\"" + cstr(vfulls[si]) + "\"" : "nullptr") + ", " +
+                        std::to_string(sm.timeunit) + ", " + std::to_string(sm.timeprec) + "},\n";
+            }
+            // A table, because a call for each of the 13,000 scopes of a large design takes the C++ compiler a minute.
+            if (!rows.empty()) {
+                o += "    struct Scope { const char *name, *alias; int32_t unit, precision; };\n    static constexpr Scope _scopes[] = {\n" + rows + "    };\n"
+                     "    for (const Scope& _s : _scopes) {\n      _dr.register_scope(_s.name, this, _s.unit, _s.precision);\n      if (!_s.alias) continue;\n"
+                     "      _dr.register_scope(_s.alias, this, _s.unit, _s.precision);\n      _dr.link_alias(_s.alias, _s.name);\n";
+                // C code that constructs the model finds its scopes under the name it chose.
+                if (opts_.root_access) o += "      _dr.name_scope(nm, _s.alias + 4, _s.alias, _s.name);\n";
+                o += "    }\n";
             }
             o += "  }\n";
         }
@@ -33298,7 +33361,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             o.insert(model_pos, classes + "};\n");
         }
         // Wide constants/temporaries can appear without any wide signal; emit the runtime on demand.
-        if (!any_wide_ && (o.find("vsim_rt::Wide<") != std::string::npos || o.find("vsim_rt::wide_const<") != std::string::npos)) {
+        if (!any_wide_ && (o.find("vsim_rt::Wide<") != std::string::npos || o.find("vsim_rt::wide_const<") != std::string::npos || o.find("vsim_rt::WideJoin<") != std::string::npos)) {
             std::string rt;
             emit_wide_runtime(rt);
             o.insert(wide_insert_pos, rt);
