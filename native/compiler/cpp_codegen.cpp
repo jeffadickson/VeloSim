@@ -4410,7 +4410,8 @@ protected:
         };
         auto needs_coro_periodic = [&](Node* root) -> bool {
             const bool at_clocking = root && root->object_type() == OT::EventControl && waits_for_clocking(ref1(root, "VpiCondition"), scope);
-            if (!root || (at != V::VpiAlways && !at_clocking) || !opts_.enable_coroutines || opts_.four_state || !compat() ||
+            const bool only_drives = at == V::VpiAlwaysFF && !at_clocking;
+            if (!root || (at != V::VpiAlways && !at_clocking && !only_drives) || !opts_.enable_coroutines || opts_.four_state || !compat() ||
                 !opts_.require_executable_timing || !opts_.allow_delays || opts_.threads != 1 ||
                 !opts_.uniform_timescale ||
                 (!general_timing_ && (mixed_clock_scope_ || !net_controls_.empty())))
@@ -4435,10 +4436,10 @@ protected:
                     case OT::NamedFork:
                     case OT::EventStmt:
                     case OT::Disable:
-                        found = true;
+                        found = !only_drives;
                         return;
                     case OT::EventControl:
-                        if (!top_ec || at_clocking || expr_uses_named_event(expr_uses_named_event, ref1(cur, "VpiCondition"))) {
+                        if (!only_drives && (!top_ec || at_clocking || expr_uses_named_event(expr_uses_named_event, ref1(cur, "VpiCondition")))) {
                             found = true;
                             return;
                         }
@@ -4446,15 +4447,17 @@ protected:
                         return;
                     case OT::TaskCall:
                     case OT::MethodTaskCall:
-                        if (is_ipc_block_call(cur)) { found = true; return; }
+                        if (is_ipc_block_call(cur)) { found = !only_drives; return; }
                         return;
                     case OT::Assignment:
-                        if ((ref1(cur, "Delay_control") || ref1(cur, "Event_control")) && !(starts_at_edges() && stores_late(cur, scope))) found = true;
+                        if ((ref1(cur, "Delay_control") || ref1(cur, "Event_control")) && !(starts_at_edges() && stores_late(cur, scope))) found = !only_drives;
+                        // A drive through a clocking block waits for the clocking event and the output skew.
+                        if (!clocking_blocks_.empty() && !cur->get_field_bool("VpiBlocking") && resolve_clocking_output(ref1(cur, "Lhs"), scope).ok) found = true;
                         return;
                     case OT::SysTaskCall:
                         if (cur->name() == "vfe.event.trigger" || cur->name() == "vfe.event.nbtrigger" ||
                             cur->name() == "vfe.event.nbtrigger_ev" || cur->name() == "vfe.event.wait_order") {
-                            found = true;
+                            found = !only_drives;
                             return;
                         }
                         return;
@@ -18314,8 +18317,11 @@ protected:
             }
         }
         // 2b. String variable assignment (`s = "..."`, `s = $sformatf(...)`, `s = {a, b}`) or mixed record copy/pattern
-        if (lhs && lhs->object_type() == OT::RefObj) {
-            Ref lr = resolve_ref(lhs);
+        Sig* const outside = lhs && lhs->object_type() == OT::HierPath ? hier_string(lhs) : nullptr;
+        if (outside || (lhs && lhs->object_type() == OT::RefObj)) {
+            Ref lr;
+            if (outside) lr.sig = outside;
+            else lr = resolve_ref(lhs);
             if (lr.sig && lr.sig->vkind == 2) {
                 cur_scope_ = rscope;
                 std::string rhs_s = gen_str_expr(rhs);
@@ -28735,7 +28741,9 @@ protected:
                             // The drive takes effect after the processes that the block wakes have run (14.16).
                             clocking_waited_.insert(wake);
                             const std::string event = rd_raw(wake);
-                            hb += "    if (!" + event + ".triggered(" + top + "_coro_now())) co_await " + event + ".await_trigger(_proc, &" + top + "_coro_sched);\n";
+                            const auto at = std::ranges::find_if(clocking_order_, [&](const auto& key) { return clocking_blocks_.at(key).wake == wake; });
+                            const std::string hit = top + "_cb_hit_" + std::to_string(at - clocking_order_.begin()); // Set until the block wakes
+                            hb += "    if (" + hit + " || !" + event + ".triggered(" + top + "_coro_now())) co_await " + event + ".await_trigger(_proc, &" + top + "_coro_sched);\n";
                             hb += "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
                         }
                         if (cbo.output_skew_ticks > 0) {
