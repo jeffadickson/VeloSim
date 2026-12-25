@@ -29820,11 +29820,6 @@ protected:
             condition += (condition.empty() ? "" : " | ") + ("!(" + s->cpp + " == " + s->shadow + ")");
         }
         std::string o = "    const uint64_t _fired = _due;\n    _due = 0;\n";
-        if (two_versions_) {
-            size_t cost = 0;
-            for (const Sig* s : P.nba_sigs) cost += !readers_.count(s->id) ? 0 : blocks.count(s) ? 4 : 7;
-            o += "    _reached |= _fired;\n    if (_steps >= _next_sample) _cost_checked += " + std::to_string(cost) + ";\n";
-        }
         o += "    if constexpr (!_checks) {\n      _changed |= _fired;\n    } else {\n    _woken = true;\n";
         if (two_versions_) o.replace(o.find("if constexpr"), 12, "if");
         if (!tested.empty()) {
@@ -29869,8 +29864,6 @@ protected:
     }
 
     // The settled logic, one function for each word of cells.
-    // A rough guess from the length of the generated code.
-    static size_t instructions(const std::string& text) { return text.size() / 40; }
     bool two_versions_ = false; // Whether the model can also settle without checking for changes
 
     std::string settle_members(std::vector<std::string>& bodies, const std::vector<int>& firsts) {
@@ -29900,7 +29893,6 @@ protected:
         std::unordered_map<int, const Sig*> sigs;
         for (const auto& s : sigs_) sigs[s->id] = s.get();
         std::vector<std::string> parts(used.size());
-        std::vector<size_t> overhead(code.size(), 0); // Of the checks, in instructions
         for (size_t c = 0; c < code.size(); ++c) {
             const auto [word, bit] = cell_bit_[c];
             std::set<int> written;
@@ -29928,18 +29920,16 @@ protected:
                 auto& condition = wakes[others];
                 condition += (condition.empty() ? "" : " | ") + ("!(" + old + " == " + s->second->cpp + ")");
             }
-            for (const auto& [others, condition] : wakes) overhead[c] += 6;
-            overhead[c] += 6 + 4 * static_cast<size_t>(std::count(save.begin(), save.end(), '\n'));
             std::string& o = parts[static_cast<size_t>(word)];
             o += "    if (_run[" + std::to_string(word) + "] & " + lit(uint64_t{1} << bit) + ") {\n" + save + code[c];
             for (const auto& [others, condition] : wakes) o += wake_cells(others, "    ", condition);
             o += wake_cells(always, "    ") + "    }\n";
         }
-        // Where nearly everything changes, checking for changes only costs time. Such a model measures for some
-        // steps how much really runs, and then may use a version that goes by the causes alone.
+        // Where nearly everything changes, checking for changes only costs time. Such a model has a
+        // second version that goes by the causes alone, and times both.
         const size_t total = std::accumulate(code.begin(), code.end(), size_t{0}, [](size_t n, const auto& text) { return n + text.size(); });
         two_versions_ = total <= 2048 * 1024 && !opts_.savable && !code.empty();
-        std::string o = two_versions_ ? "  bool _checks = true;\n  uint32_t _steps = 0;\n  uint32_t _next_sample = 64;\n  uint64_t _reached = 0;\n  uint64_t _cost_checked = 0;\n  uint64_t _cost_plain = 0;\n"
+        std::string o = two_versions_ ? "  bool _checks = true;\n  vsim_rt::SettleTimer _timer;\n"
                                       : "  static constexpr bool _checks = true;\n";
         o += shared;
         o += "  uint64_t _changed = ~0ULL;\n  uint64_t _due = 0;\n  bool _woken = false;\n"
@@ -29957,7 +29947,6 @@ protected:
             // The plain version: neighbors with the same causes share a test.
             std::vector<Block> plain;
             std::vector<uint64_t> masks;
-            std::map<uint64_t, uint64_t> costs; // Instructions behind each set of causes
             for (size_t c = 0; c < code.size();) {
                 const uint64_t mask = cause_mask(c);
                 Block block;
@@ -29965,7 +29954,6 @@ protected:
                     block.items.insert(block.items.end(), cells[c].items.begin(), cells[c].items.end());
                     block.code += cells[c].code;
                 }
-                costs[mask] += instructions(block.code);
                 plain.push_back(std::move(block));
                 masks.push_back(mask);
             }
@@ -29981,37 +29969,23 @@ protected:
                 calls += "    _settle_plain" + std::to_string(n) + "(_moved);\n";
             }
             o += "  void _settle_plain(const uint64_t _moved) {\n" + calls + "  }\n";
-            o += "  uint64_t _plain_cost(const uint64_t _moved) const {\n    uint64_t _cost = 0;\n";
-            for (const auto& [mask, cost] : costs)
-                if (mask) o += "    if (_moved & " + lit(mask) + ") _cost += " + std::to_string(cost) + ";\n";
-            o += "    return _cost;\n  }\n  uint64_t _checked_cost(const size_t _word) const {\n    static constexpr uint32_t _costs[][64] = {";
-            std::vector<std::string> rows(used.size());
-            for (size_t c = 0; c < code.size(); ++c) rows[static_cast<size_t>(cell_bit_[c].first)] += std::to_string(instructions(code[c]) + overhead[c]) + ", ";
-            for (const auto& row : rows) o += "\n      {" + row + "},";
-            o += "\n    };\n    uint64_t _cost = 0;\n    for (uint64_t _bits = _run[_word]; _bits; _bits &= _bits - 1) _cost += _costs[_word][std::countr_zero(_bits)];\n    return _cost;\n  }\n";
             // Between two steps nothing is marked or due, so the version can change there.
             // The plain version may leave wires that it keeps in local variables out of date in the model.
             o += "  void _use_checks(const bool _on) {\n" + std::string(outdated_wires() ? "    if (_on && !_checks) _run.fill(~0ULL);\n" : "") + "    _checks = _on;\n  }\n";
-            o += "  void _choose_version() {\n"
-                 "    if (_steps < _next_sample || _due || _woken) return;\n"
-                 "    if (_steps == _next_sample) {\n      _use_checks(true);\n      _cost_checked = _cost_plain = 0;\n      return;\n    }\n"
-                 "    if (_steps < _next_sample + 32) return;\n"
-                 "#ifdef VELOSIM_CHECK_SETTLE\n    _use_checks((_next_sample >> 6) & 1);\n    _next_sample += 64;\n#else\n"
-                 "    _use_checks(_cost_checked < _cost_plain);\n    _next_sample = _steps + (_next_sample < 1024 ? 512 : 8192);\n#endif\n  }\n";
+            o += "  void _choose_version() {\n    if (const bool _on = _timer.step(!_due && !_woken, _ctx ? _ctx->time() : 0); _on != _checks) _use_checks(_on);\n  }\n";
         }
         o += "  void _settle_after(const uint64_t _moved) {\n    _changed = 0;\n    _woken = false;\n"
              "    _seen_touches = vsim_rt::g_touches.count;\n";
         if (two_versions_)
-            o += "    if (!_checks) {\n      _settle_plain(_moved);\n      ++_steps;\n      _choose_version();\n      return;\n    }\n"
-                 "    const bool _measures = _steps >= _next_sample;\n";
+            o += "    if (!_checks) {\n      _settle_plain(_moved);\n      _choose_version();\n      return;\n    }\n";
         o += "    if (_moved == ~0ULL) {\n      _run.fill(~0ULL);\n    } else if (_moved) {\n";
         for (const auto& [cause, cells] : woken_) o += wake_cells(cells, "      ", "_moved & " + lit(cause));
         o += "    }\n";
         for (size_t n = 0; n < parts.size(); ++n) {
             const std::string N = std::to_string(n);
-            o += "    if (_run[" + N + "]) " + (two_versions_ ? "{\n      if (_measures) _cost_checked += _checked_cost(" + N + ");\n      _settle_part" + N + "();\n    }\n" : "_settle_part" + N + "();\n");
+            o += "    if (_run[" + N + "]) " + "_settle_part" + N + "();\n";
         }
-        if (two_versions_) o += "    if (_measures) _cost_plain += _plain_cost(_moved | _reached);\n    _reached = 0;\n    ++_steps;\n    _choose_version();\n";
+        if (two_versions_) o += "    _choose_version();\n";
         o += "  }\n  void _settle() {\n    uint64_t _moved = _changed;\n";
         // A write through VPI can change any visible signal, also in the middle of an evaluation.
         if (vpi()) o += "    if (vsim_rt::g_host_writes != _seen_writes) {\n      _seen_writes = vsim_rt::g_host_writes;\n      _moved = ~0ULL;\n    }\n";
