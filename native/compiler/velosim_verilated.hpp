@@ -6830,7 +6830,12 @@ public:
     ~VerilatedVcdC() { close(); }
     VerilatedVcdC(const VerilatedVcdC&) = delete;
     VerilatedVcdC& operator=(const VerilatedVcdC&) = delete;
-    void attach(vsim_rt::Runtime* rt) { rt_ = rt; }
+    // The model says where it lies, because dumps may read whatever is inside it.
+    void attach(vsim_rt::Runtime* rt, const void* model = nullptr, size_t size = 0) {
+        rt_ = rt;
+        model_ = static_cast<const char*>(model);
+        model_size_ = size;
+    }
     void open(const char* path) { close(); f_ = std::fopen(path, "wb"); header_ = false; first_ = true; last_time_ = 0; vars_.clear(); }
     bool isOpen() const { return f_ != nullptr; }
     bool closeChecked() {
@@ -6850,20 +6855,18 @@ public:
     void dump(uint64_t t) {
         if (!f_ || !rt_) return;
         if (!header_) write_header();
-        std::vector<std::pair<size_t, std::vector<uint64_t>>> changed;
-        std::vector<uint64_t> cur;
-        for (size_t i = 0; i < vars_.size(); ++i) {
-            const auto& v = vars_[i];
-            if (v.canon != i) continue;
-            const uint32_t n = vsim_rt::nwords(v.view.width);
-            cur.assign(2u * n, 0);
-            vsim_rt::v_read_ab(v.view, cur.data(), cur.data() + n);
-            if (!first_ && cur == prev_[i]) continue;
-            prev_[i] = cur;
-            changed.emplace_back(i, cur);
+        find_changes();
+        used_ = 0;
+        if (first_ || t != last_time_) {
+            char* const text = room(24);
+            *text = '#';
+            char* const end = std::to_chars(text + 1, text + 22, t).ptr;
+            *end = '\n';
+            used_ = static_cast<size_t>(end + 1 - text);
         }
-        if (first_ || t != last_time_) std::fprintf(f_, "#%llu\n", static_cast<unsigned long long>(t));
-        for (const auto& [i, ab] : changed) emit(i, ab);
+        for (size_t w = 0; w < changed_.size(); ++w)
+            for (uint64_t bits = std::exchange(changed_[w], 0); bits; bits &= bits - 1) emit(shown_[w * 64 + static_cast<size_t>(std::countr_zero(bits))]);
+        std::fwrite(out_.data(), 1, used_, f_);
         last_time_ = t;
         first_ = false;
     }
@@ -6874,35 +6877,162 @@ private:
         std::string name;
         int32_t scope = 0;
         vsim_rt::View view;
-        bool real = false, has_range = false, port = false;
+        bool real = false, has_range = false, port = false, fixed = false;
         int32_t left = 0, right = 0;
         size_t canon = 0;
     };
     // Verilator's default --trace-max-array. Larger memories would dominate the file.
     static constexpr int64_t max_array = 32;
     static std::string ident(size_t i) { std::string s; do { s += static_cast<char>(33 + i % 94); i /= 94; } while (i); return s; }
-    void emit(size_t i, const std::vector<uint64_t>& ab) {
-        const uint32_t width = vars_[i].view.width;
-        const uint32_t n = vsim_rt::nwords(width);
-        const uint64_t* a = ab.data(); const uint64_t* b = ab.data() + n;
-        if (vars_[i].real) {
-            const double value = width == 32 ? static_cast<double>(std::bit_cast<float>(static_cast<uint32_t>(a[0]))) : std::bit_cast<double>(a[0]);
-            std::fprintf(f_, "r%.16g %s\n", value, ident(i).c_str());
-            return;
+    // What a dump needs of a variable, with the end of its line ready to copy.
+    struct Shown {
+        vsim_rt::View view;
+        bool real = false;
+        uint8_t end_size = 0;
+        std::array<char, 8> end{};
+    };
+    // The storage of all variables lies in a few long runs, because a model keeps its signals next to each other.
+    // Each dump compares these runs with a copy, and each byte that differs names the variable to write.
+    static constexpr size_t step = 256;  // Bytes compared at once
+    static constexpr size_t gap = 64;    // Shorter gaps between variables are compared too
+    static constexpr uint32_t nobody = ~0u, several = 1u << 31;
+    struct Run { const char* at; size_t size, copy; };
+    static size_t plane_bytes(const vsim_rt::View& v) { return v.b_ptr ? vsim_rt::nwords(v.width) * 8u : vsim_rt::stride_of(v.width); }
+    bool in_model(const char* at) const {
+        return !std::less<const char*>{}(at, model_) && std::less<const char*>{}(at, model_ + model_size_);
+    }
+    void lay_out() {
+        std::vector<std::tuple<const char*, size_t, uint32_t>> places;
+        shown_.assign(vars_.size(), {});
+        changed_.assign((vars_.size() + 63) / 64, 0);
+        for (size_t i = 0; i < vars_.size(); ++i) {
+            const auto& v = vars_[i];
+            if (v.canon != i) continue;
+            changed_[i / 64] |= uint64_t{1} << (i % 64);
+            auto& s = shown_[i];
+            s.view = v.view;
+            s.real = v.real;
+            const std::string end = (v.view.width == 1 && !v.real ? "" : " ") + ident(i) + "\n";
+            s.end_size = static_cast<uint8_t>(end.copy(s.end.data(), s.end.size()));
+            if (v.fixed) continue; // Only the first dump shows a parameter
+            places.emplace_back(static_cast<const char*>(v.view.ptr), plane_bytes(v.view), static_cast<uint32_t>(i));
+            if (v.view.b_ptr) places.emplace_back(static_cast<const char*>(v.view.b_ptr), plane_bytes(v.view), static_cast<uint32_t>(i));
         }
-        if (width == 1) { std::fprintf(f_, "%c%s\n", vsim_rt::ab_char(vsim_rt::bit_of(a, 0), vsim_rt::bit_of(b, 0)), ident(i).c_str()); return; }
-        std::string bits;
+        std::sort(places.begin(), places.end(), [](const auto& a, const auto& b) { return std::less<const char*>{}(std::get<0>(a), std::get<0>(b)); });
+        runs_.clear(); owner_.clear(); shared_.clear();
+        for (const auto& [at, size, i] : places) {
+            // Outside the model only padding fits into a gap of less than 8 bytes, so this never reads between two allocations.
+            if (runs_.empty() || at >= runs_.back().at + runs_.back().size + (in_model(runs_.back().at) && in_model(at) ? gap : 8))
+                runs_.push_back({at, 0, (owner_.size() + 7) / 8 * 8});
+            Run& r = runs_.back();
+            const size_t from = static_cast<size_t>(at - r.at);
+            r.size = std::max(r.size, from + size);
+            owner_.resize(r.copy + r.size, nobody);
+            for (size_t k = 0; k < size; ++k) {
+                uint32_t& owner = owner_[r.copy + from + k];
+                if (owner == nobody) { owner = i; continue; }
+                if (!(owner & several)) {
+                    shared_.push_back({owner});
+                    owner = several | static_cast<uint32_t>(shared_.size() - 1);
+                }
+                shared_[owner & ~several].push_back(i);
+            }
+        }
+        copy_.resize((owner_.size() + 7) / 8 * 8);
+        for (const Run& r : runs_) std::memcpy(copy_.data() + r.copy, r.at, r.size);
+    }
+    void mark(uint32_t i) { changed_[i / 64] |= uint64_t{1} << (i % 64); }
+    void look(size_t byte) {
+        const uint32_t owner = owner_[byte];
+        if (!(owner & several)) mark(owner);
+        else if (owner != nobody) for (const uint32_t i : shared_[owner & ~several]) mark(i);
+    }
+    void find_changes() {
+        if (first_) return; // Everything is marked already
+        for (const Run& r : runs_)
+            for (size_t o = 0; o < r.size; o += step) {
+                const size_t end = std::min(o + step, r.size);
+                if (!std::memcmp(r.at + o, copy_.data() + r.copy + o, end - o)) continue;
+                size_t k = o;
+                for (; k + 8 <= end; k += 8) {
+                    uint64_t now, old;
+                    std::memcpy(&now, r.at + k, 8);
+                    std::memcpy(&old, copy_.data() + r.copy + k, 8);
+                    if (now == old) continue;
+                    std::memcpy(copy_.data() + r.copy + k, &now, 8);
+                    for (uint64_t x = now ^ old; x;) {
+                        const size_t bit = static_cast<size_t>(std::endian::native == std::endian::little ? std::countr_zero(x) : std::countl_zero(x)) / 8 * 8;
+                        look(r.copy + k + bit / 8);
+                        x &= ~(uint64_t{0xff} << (std::endian::native == std::endian::little ? bit : 56 - bit));
+                    }
+                }
+                for (; k < end; ++k)
+                    if (char& old = copy_[r.copy + k]; r.at[k] != old) { old = r.at[k]; look(r.copy + k); }
+            }
+    }
+    // Where the next `size` characters go.
+    char* room(size_t size) {
+        if (out_.size() < used_ + size) out_.resize(std::max(out_.size() * 2, used_ + size));
+        return out_.data() + used_;
+    }
+    void emit(const Shown& s) {
+        const uint32_t width = s.view.width;
+        char* const start = room(width + 80u);
+        char* p = start;
+        if (!s.view.b_ptr && width <= 64) {
+            uint64_t a = 0;
+            vsim_rt::v_read(s.view, &a);
+            if (s.real) p = real_text(p, a, width);
+            else if (width == 1) *p++ = static_cast<char>('0' + (a & 1u));
+            else { *p++ = 'b'; p = known_bits(p, &a, width); }
+        } else p = emit_planes(p, s);
+        std::memcpy(p, s.end.data(), s.end.size());
+        used_ += static_cast<size_t>(p - start) + s.end_size;
+    }
+    static char* real_text(char* p, uint64_t a, uint32_t width) {
+        const double value = width == 32 ? static_cast<double>(std::bit_cast<float>(static_cast<uint32_t>(a))) : std::bit_cast<double>(a);
+        return p + std::snprintf(p, 40, "r%.16g", value);
+    }
+    char* emit_planes(char* p, const Shown& s) {
+        const uint32_t width = s.view.width, n = vsim_rt::nwords(width);
+        if (planes_.size() < 2u * n) planes_.resize(2u * n);
+        const uint64_t* const a = planes_.data();
+        const uint64_t* const b = a + n;
+        vsim_rt::v_read_ab(s.view, planes_.data(), planes_.data() + n);
+        if (s.real) return real_text(p, a[0], width);
+        if (width == 1) { *p++ = vsim_rt::ab_char(vsim_rt::bit_of(a, 0), vsim_rt::bit_of(b, 0)); return p; }
+        *p++ = 'b';
+        if (std::all_of(b, b + n, [](uint64_t w) { return !w; })) return known_bits(p, a, width);
         bool started = false;
         for (uint32_t k = width; k-- > 0;) {
             const char c = vsim_rt::ab_char(vsim_rt::bit_of(a, k), vsim_rt::bit_of(b, k));
             // A VCD reader extends a leading X or Z across omitted bits.
             // Keep one known zero when trimming 00x... or 00z....
-            if (!started && (c == 'x' || c == 'z') && k + 1 < width) bits += '0';
+            if (!started && (c == 'x' || c == 'z') && k + 1 < width) *p++ = '0';
             if (c != '0') started = true;
-            if (started) bits += c;
+            if (started) *p++ = c;
         }
-        if (bits.empty()) bits = "0";
-        std::fprintf(f_, "b%s %s\n", bits.c_str(), ident(i).c_str());
+        return p;
+    }
+    // Writes a value without X or Z and without leading zeros. It may store up to 7 characters too many.
+    static char* known_bits(char* p, const uint64_t* a, uint32_t width) {
+        static constexpr auto digits = [] {
+            std::array<std::array<char, 8>, 256> t{};
+            for (size_t x = 0; x < 256; ++x) for (size_t k = 0; k < 8; ++k) t[x][k] = (x >> (7 - k)) & 1u ? '1' : '0';
+            return t;
+        }();
+        const auto put = [&p](uint64_t x, uint32_t count) { // The upper `count` bits
+            for (uint32_t k = 0; k < count; k += 8, x <<= 8) std::memcpy(p + k, digits[x >> 56].data(), 8);
+            p += count;
+        };
+        uint32_t w = vsim_rt::nwords(width) - 1;
+        uint64_t x = a[w] & vsim_rt::mask64(width - 64u * w);
+        while (!x && w) x = a[--w];
+        if (!x) { *p++ = '0'; return p; }
+        const uint32_t zeros = static_cast<uint32_t>(std::countl_zero(x));
+        put(x << zeros, 64 - zeros);
+        while (w) put(a[--w], 64);
+        return p;
     }
     void declare(const Var& v) {
         const std::string id = ident(v.canon);
@@ -6969,7 +7099,7 @@ private:
             if (!s.traceable || !s.ptr || !dumped(s.scope)) continue;
             Var v;
             v.name = s.name; v.scope = s.scope; v.view = vsim_rt::view_of(s);
-            v.real = s.kind == 1; v.port = s.scope == 0 && s.dir != 0;
+            v.real = s.kind == 1; v.port = s.scope == 0 && s.dir != 0; v.fixed = s.is_param;
             v.has_range = s.width != 1 || s.has_range; v.left = s.left; v.right = s.right;
             vars_.push_back(std::move(v));
         }
@@ -6977,6 +7107,7 @@ private:
         std::map<std::tuple<const void*, uint32_t, bool>, size_t> storage;
         for (size_t i = 0; i < vars_.size(); ++i)
             vars_[i].canon = storage.emplace(std::tuple{static_cast<const void*>(vars_[i].view.ptr), vars_[i].view.width, vars_[i].real}, i).first->second;
+        lay_out();
         std::fprintf(f_, "$version VeloSim $end\n$timescale %s $end\n", scale.c_str());
         // Like Verilator, show the ports once more under the name the host gave the model.
         const bool named = !rt_->model_name.empty();
@@ -6992,15 +7123,24 @@ private:
         }
         if (named) std::fprintf(f_, "$upscope $end\n");
         std::fprintf(f_, "$enddefinitions $end\n");
-        prev_.assign(vars_.size(), std::vector<uint64_t>());
         header_ = true; first_ = true; last_time_ = 0;
     }
     FILE* f_ = nullptr;
     vsim_rt::Runtime* rt_ = nullptr;
+    const char* model_ = nullptr;
+    size_t model_size_ = 0;
     bool header_ = false, first_ = true;
     uint64_t last_time_ = 0;
     std::vector<Var> vars_;
-    std::vector<std::vector<uint64_t>> prev_;
-};using VerilatedFstC = VerilatedVcdC;
+    std::vector<Run> runs_;
+    std::vector<char> copy_;                       // What the last dump saw
+    std::vector<uint32_t> owner_;                  // The variable of each byte of the copy
+    std::vector<std::vector<uint32_t>> shared_;    // Variables of a byte that belongs to several
+    std::vector<uint64_t> changed_, planes_;       // One bit per variable; one value while it is written
+    std::vector<Shown> shown_;
+    std::vector<char> out_;                        // The text of one dump
+    size_t used_ = 0;
+};
+using VerilatedFstC = VerilatedVcdC;
 
 #endif // VELOSIM_VERILATED_HPP
