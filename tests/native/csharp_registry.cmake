@@ -78,19 +78,20 @@ set(registered_probes
   settleskip
   portrace
   manyprocesses
+  deepnest
   copyread
   onlychanged
   buspieces
   splitblocks
   splitkeeps
-  consttables consttableonly waitskip manyclocks manyedges wholearrays splitbus sharedreset localwires
+  consttables consttableonly waitskip manyclocks manyedges wholearrays manymemories latestores plaindelays manyparts splitbus sharedreset localwires
   splitflow wholebits boolasserts trackedasserts
   directregs outlinedregs paddedregs viflogic manyregs
   partloops
   sharedcode portarrays bitproduct
   forceskip
   quietclock briefsteps
-  clocksteps clocknba
+  clocksteps clocknba waitloops
   delayedassigns delayedclock
   elementparts elementparts_4state
   countedloops widework
