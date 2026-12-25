@@ -9,6 +9,26 @@
 
 namespace velosim::compiler {
 
+inline std::string loop_text(const SettleLoop& loop) {
+    std::ostringstream out;
+    out << loop.statements << " statements, " << loop.characters << " characters, " << (loop.divided ? "divided" : "whole") << ", at "
+        << (loop.location.empty() ? "an unknown place" : loop.location) << ", held together by";
+    constexpr size_t most = 8;
+    for (size_t i = 0; i < loop.signals.size() && i < most; ++i) out << (i ? ", " : " ") << loop.signals[i];
+    if (loop.signals.empty()) out << " the order of its statements";
+    if (loop.signals.size() > most) out << " and " << loop.signals.size() - most << " more";
+    return out.str();
+}
+
+// A loop of this size takes longer than the rest of most designs. Nobody should have to look for it.
+inline std::string loop_warnings(const EmitResult& model) {
+    constexpr size_t large = 500;
+    std::string out;
+    for (const auto& loop : model.stats.loops)
+        if (loop.statements >= large) out += "%Note: logic that feeds itself slows the simulation down: " + loop_text(loop) + "\n";
+    return out;
+}
+
 // One "name count" line per figure. A figure that Verilator also reports has
 // Verilator's name, and only when it counts the same thing in this model.
 // Figures of passes that VeloSim does not have are left out, never written as
@@ -35,6 +55,10 @@ inline std::string stats_report(const EmitResult& model) {
     line("VeloSim, functions and tasks", s.functions);
     line("VeloSim, partitions", s.partitions);
     line("VeloSim, worker threads", s.worker_threads);
+    line("VeloSim, settle loops", s.loops.size());
+    for (const auto& loop : s.loops) line("VeloSim, statements in a settle loop", loop.statements);
+    if (!s.loops.empty()) out << "\nSettle loops\n\n";
+    for (const auto& loop : s.loops) out << "  " << loop_text(loop) << '\n';
     return out.str();
 }
 

@@ -355,7 +355,7 @@
         if (!may_drop_wires()) return;
         std::unordered_map<std::string_view, const Sig*> wires;
         for (const auto& s : sigs_)
-            if (s->w <= 64 && !folds_.contains(s->id) && !buses_.contains(s->id) && plain_wire(*s)) wires.emplace(s->cpp, s.get());
+            if (s->w <= 64 && !folds_.contains(s->id) && !buses_.contains(s->id) && !turns_back_.contains(s->id) && plain_wire(*s)) wires.emplace(s->cpp, s.get());
         std::unordered_map<int, int> user; // the only block that uses a wire, or -1
         const auto use = [&](const RW& rw, int block) {
             for (const auto* list : {&rw.reads, &rw.writes})
