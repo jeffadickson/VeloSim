@@ -516,7 +516,11 @@ foreach(probe IN LISTS selected_probes)
     set(native_flags -DVS_TRACE=1 -DVS_TRACE_FILE="wavescope.vcd" -DVS_TIMING_LOOP=1 -DVS_SELF_DRIVEN=1
       -DVS_SIM_TIME=1100ULL -DVS_MULT=1ULL)
   endif()
-  execute_process(COMMAND "${READER}" "${dir}/input.uhdm" "${dir}/Vt.h" ${emission}
+  set(reader "${READER}")
+  if(probe STREQUAL "deepnest")
+    set(reader sh -c "ulimit -s 256 && exec \"$@\"" sh "${READER}")
+  endif()
+  execute_process(COMMAND ${reader} "${dir}/input.uhdm" "${dir}/Vt.h" ${emission}
     TIMEOUT 180 COMMAND_ERROR_IS_FATAL ANY)
   if(probe STREQUAL "unsigned")
     # Class fragments must contain actual definitions compiled by the host.
@@ -1984,6 +1988,10 @@ child 9
 self 10 9 seen 5
 child 9" OR NOT err STREQUAL "")
       message(FATAL_ERROR "A copy showed a value too early ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "deepnest")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "DEEPNEST_OK" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Deeply nested code mismatch ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "manyprocesses")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "MANYPROCESSES_OK" OR NOT err STREQUAL "")

@@ -25,6 +25,7 @@
 #else
 #include <fcntl.h>
 #include <spawn.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 extern char** environ;
@@ -652,10 +653,44 @@ private:
     }
 };
 
+// Clang stops at 256 nested brackets, and generated code nests as deep as the design. The front end allows
+// expressions of 8,192 levels. A level takes Clang about 10 KB of stack, so the usual 8 MB isn't enough for those. Where the
+// stack can't grow, the limit makes Clang report the place instead of running out of stack.
+std::string bracket_depth() {
+    constexpr unsigned long long level = 11 << 10;
+#if defined(_WIN32)
+    unsigned long long bytes = 8ull << 20;  // Part of clang.exe, which has 10 MB
+#else
+    static constexpr unsigned long long enough = 128ull << 20;
+    unsigned long long bytes = 8ull << 20;
+    rlimit stack{};
+    if (getrlimit(RLIMIT_STACK, &stack) == 0) {
+        const auto size = [](rlim_t limit) { return limit == RLIM_INFINITY ? enough : std::min<unsigned long long>(+enough, limit); };
+        bytes = size(stack.rlim_cur);
+        // The compilers that this program starts inherit the limit.
+        if (const auto most = size(stack.rlim_max); most > bytes) {
+            stack.rlim_cur = static_cast<rlim_t>(most);
+            if (setrlimit(RLIMIT_STACK, &stack) == 0) bytes = most;
+        }
+    }
+#endif
+    return "-fbracket-depth=" + std::to_string(std::max(256ull, bytes / level));
+}
+
+bool is_clang(const std::string& compiler) {
+#if defined(__APPLE__)
+    if (fs::path(compiler).filename() == "c++") return true;
+#endif
+    return fs::path(compiler).filename().string().find("clang") != std::string::npos;
+}
+
 } // namespace
 
-int build_model(const std::vector<std::string>& args, const BuildOptions& options) {
-    if (args.empty()) return 2;
+int build_model(const std::vector<std::string>& command, const BuildOptions& options) {
+    if (command.empty()) return 2;
+    std::vector<std::string> args = command;
+    if (is_clang(args[0]) && std::none_of(args.begin(), args.end(), [](const std::string& a) { return a.rfind("-fbracket-depth", 0) == 0; }))
+        args.insert(args.begin() + 1, bracket_depth());
     BuildOptions opt = options;
     if (const std::string v = environment("VELOSIM_SINGLE_FILE"); !v.empty() && v != "0") opt.single_file = true;
     if (const std::string v = environment("VELOSIM_BUILD_TIMES"); !v.empty() && v != "0") opt.times = true;
