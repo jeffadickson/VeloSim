@@ -10700,6 +10700,42 @@ protected:
         }
     }
 
+    // The variable that a selection takes its bits from.
+    Sig* variable_of(Node* n) {
+        for (int depth = 0; n && depth < 16; ++depth) {
+            const Ref base = base_of(n);
+            if (base.arr) return nullptr;
+            if (base.sig || base.expr == n) return base.sig;
+            n = base.expr;
+        }
+        return nullptr;
+    }
+
+    // Whether an expression only combines and compares a few bits of the model's variables. `left` limits its parts.
+    bool few_bits(Node* n, int& left) {
+        if (!n || --left < 0 || opts_.four_state) return false;
+        switch (n->object_type()) {
+            case OT::Constant: case OT::Parameter: return true;
+            case OT::RefObj: case OT::BitSelect: case OT::PartSelect: case OT::IndexedPartSelect: {
+                const Ref base = base_of(n);
+                if (base.arr || (base.expr ? !few_bits(base.expr, left) : !base.sig || base.sig->vkind != 0 || base.sig->w > 64)) return false;
+                for (const char* part : {"VpiIndex", "Base_expr"})
+                    if (Node* at = ref1(n, part); at && !few_bits(at, left)) return false;
+                return true;
+            }
+            case OT::Operation:
+                switch (n->get_field_int("VpiOpType")) {
+                    case V::VpiNotOp: case V::VpiBitNegOp: case V::VpiBitAndOp: case V::VpiBitOrOp: case V::VpiBitXorOp:
+                    case V::VpiLogAndOp: case V::VpiLogOrOp: case V::VpiEqOp: case V::VpiNeqOp:
+                    case V::VpiLtOp: case V::VpiLeOp: case V::VpiGtOp: case V::VpiGeOp: case V::VpiAddOp: case V::VpiSubOp: case V::VpiMultOp: case V::VpiCastOp:
+                        for (Node* part : lst(n, "Operands")) if (!few_bits(part, left)) return false;
+                        return true;
+                    default: return false;
+                }
+            default: return false;
+        }
+    }
+
     SW self_op(Node* n) {
         auto ops = lst(n, "Operands");
         int64_t t = n->get_field_int("VpiOpType");
@@ -15009,8 +15045,13 @@ protected:
             case V::VpiLogAndOp:
             case V::VpiLogOrOp: {
                 SW a = self(op(0)), b = self(op(1));
-                return "static_cast<uint64_t>(" + nz(gen(op(0), a.w, false), a.w) + (t == V::VpiLogAndOp ? " && " : " || ") +
-                       nz(gen(op(1), b.w, false), b.w) + ")";
+                const std::string first = nz(gen(op(0), a.w, false), a.w), second = nz(gen(op(1), b.w, false), b.w);
+                // In a loop the processor often guesses a branch wrong, as each turn has other data. Looking at a few
+                // more bits costs less than that.
+                int left = 12;
+                if (!loop_indices_.empty() && second.size() <= 600 && few_bits(op(1), left))
+                    return "static_cast<uint64_t>(static_cast<bool>(" + first + (t == V::VpiLogAndOp ? ") & " : ") | ") + "static_cast<bool>(" + second + "))";
+                return "static_cast<uint64_t>(" + first + (t == V::VpiLogAndOp ? " && " : " || ") + second + ")";
             }
             case V::VpiStreamLROp:
                 if (is_unpacked_stream(n)) return gen_unpacked_stream_expr(n, sw, false);
@@ -19638,7 +19679,7 @@ protected:
             }
             case OT::IfStmt:
             case OT::IfElse: {
-                if (emit_qualified_if(s, o, in, comb, false)) return;
+                if (emit_qualified_if(s, o, in, comb, false) || gen_selected(s, o, in, comb)) return;
                 Node* c = ref1(s, "VpiCondition");
                 SW sc = self(c);
                 const bool has_sva = stmt_has_concurrent_sva(s);
@@ -19646,9 +19687,15 @@ protected:
                 ++cov_mute_; // The statement itself counts its condition.
                 if (has_sva) sva_gc = "(" + nz(gen(c, sc.w, false), sc.w) + ")";
                 --cov_mute_;
-                o += I + "if (" + nz(gen(c, sc.w, false), sc.w) + ") {\n";
+                // Clang would test the parts of a condition one by one again, with a branch for each.
+                int left = 24;
+                const bool one_branch = !loop_indices_.empty() && c && c->object_type() == OT::Operation && c->get_field_int("VpiOpType") == V::VpiLogAndOp && few_bits(c, left);
+                const std::string condition = nz(gen(c, sc.w, false), sc.w);
+                o += I + "if (" + (one_branch ? "VSIM_ONE_BRANCH(" + condition + ")" : condition) + ") {\n";
                 if (has_sva) proc_sva_conds_.push_back(sva_gc);
                 gen_stmt(ref1(s, "VpiStmt"), o, in + 1, comb);
+                if (const auto exit = loop_exits_.find(s); exit != loop_exits_.end())
+                    o += I + "  if (" + nz(gen(exit->second, 1, false), 1) + ") break;\n";
                 if (has_sva) proc_sva_conds_.pop_back();
                 o += I + "}";
                 if (Node* e = ref1(s, "VpiElseStmt")) {
@@ -29506,7 +29553,7 @@ protected:
             "if", "for", "while", "switch", "return", "static_cast", "push_back", "set_wide", "set_u64", "from_sext", "from_u64", "extract", "extract_u64",
             "get64", "resize", "any", "Wide", "vsim_slice_shr", "vsim_sext", "vsim_shl", "vsim_shr", "vsim_sar", "vsim_ard", "vsim_bit", "vsim_rep",
             "vsim_map_rd", "rep_u64", "rep_wide", "zero", "ones", "fromw", "put_u64", "put_wide", "vsim_smod", "vsim_umod", "vsim_sdiv", "vsim_udiv", "vsim_par",
-            "vsim_ard_w", "vsim_bits_back", "bit_product", "bit", "shl", "shr", "low64", "parity", "put", "sv_tri_resolve_u64"};
+            "vsim_ard_w", "vsim_bits_back", "bit_product", "VSIM_ONE_BRANCH", "bit", "shl", "shr", "low64", "parity", "put", "sv_tri_resolve_u64"};
         if (reaches_objects(code) || code.find("_ctx") != std::string::npos || code.find("throw") != std::string::npos || code.find("static ") != std::string::npos) return false;
         const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
         for (size_t p = code.find('('); p != std::string::npos; p = code.find('(', p + 1)) {
@@ -31539,7 +31586,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         const bool mt = parts_.size() >= 2;
         std::string o;
         o += "// Generated by velosim_cc (direct C++26 RTL compiler). Do not edit.\n#pragma once\n";
-        o += "#if defined(__clang__) && defined(__OPTIMIZE__)\n#define VSIM_UNROLL _Pragma(\"clang loop unroll(full)\")\n#else\n#define VSIM_UNROLL\n#endif\n#if defined(_MSC_VER)\n#define VSIM_NOINLINE __declspec(noinline)\n#else\n#define VSIM_NOINLINE __attribute__((noinline))\n#endif\n";
+        o += "#if defined(__clang__) && defined(__OPTIMIZE__)\n#define VSIM_UNROLL _Pragma(\"clang loop unroll(full)\")\n#else\n#define VSIM_UNROLL\n#endif\n#if defined(__clang__)\n#define VSIM_ONE_BRANCH(...) __builtin_unpredictable(__VA_ARGS__)\n#else\n#define VSIM_ONE_BRANCH(...) (__VA_ARGS__)\n#endif\n#if defined(_MSC_VER)\n#define VSIM_NOINLINE __declspec(noinline)\n#else\n#define VSIM_NOINLINE __attribute__((noinline))\n#endif\n";
         o += "#include <array>\n#include <bit>\n#include <cmath>\n#include <cstddef>\n#include <cstdint>\n#include <vector>\n";
         if (any_oop_ || any_container_ || use_coro_) o += "#include <algorithm>\n#include <deque>\n#include <map>\n#include <set>\n#include <memory>\n#include <numeric>\n#include <utility>\n";
         if (method_fork_site_) o+="#include <functional>\n#include <utility>\n";

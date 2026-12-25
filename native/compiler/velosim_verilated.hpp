@@ -3558,6 +3558,11 @@ class SettleTimer {
     bool timing_ = false, checks_ = true;
     uint64_t start_ = 0, start_time_ = 0;
     std::array<double, Turns> times_{}; // With and without checks in turns
+    // VELOSIM_SETTLE=checked or =plain keeps every model on that version, so that two runs do the same work.
+    const std::string_view pinned_ = [] {
+        const char* const name = std::getenv("VELOSIM_SETTLE");
+        return std::string_view(name ? name : "");
+    }();
 
     void begin_turn() {
         checks_ = turn_ % 2 == 0;
@@ -3577,6 +3582,10 @@ public:
     bool step(bool may_change, uint64_t now) {
         ++steps_;
         if (steps_ < next_ || !may_change) return checks_;
+        if (pinned_ == "checked" || pinned_ == "plain") {
+            next_ = std::numeric_limits<uint32_t>::max();
+            return checks_ = pinned_ == "checked";
+        }
 #ifdef VELOSIM_CHECK_SETTLE
         next_ = steps_ + 64;
         checks_ = !checks_;
