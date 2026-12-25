@@ -650,8 +650,12 @@ class Gen:
                 if g.p(0.5): kids.remove(ch)
                 continue
             if latch_ok and g.p(0.12):
-                s = Sig(g.new("l"), g.type(), "Nn"); c = Ctx(sigs); decl.append(f"{s.decl()} = {g.init(s.t)};")
-                q = r.random()
+                s = Sig(g.new("l"), g.type(), "Nn"); c = Ctx(sigs); q = r.random()
+                if g.four or g.p(0.6): decl.append(f"{s.decl()} = {g.init(s.t)};")
+                else: decl.append(f"{s.decl()};"); items.append([f"initial {s.name} = {g.init(s.t)};"])   # the latch stores again after this
+                if not g.four and g.p(0.25):   # open only until the nonblocking stores of the start
+                    en = g.new("en"); decl.append(f"logic {en} = 1;"); items.append([f"initial {en} <= 0;"])
+                    items.append([f"always_latch if ({en}) {s.name} {r.choice(['=', '<='])} {g.init(s.t)};"]); s.src = frozenset(); sigs.append(s); m["latch"] = True; continue
                 pr = [x for x, d in regs if d == "P" and isinstance(x.t, Vec)]
                 nr = [x for x, d in regs if d == "N" and isinstance(x.t, Vec) and x.name in g.noreset]
                 hd = r.choice(["always_latch", "always @*" if not g.four else "always_latch"])
