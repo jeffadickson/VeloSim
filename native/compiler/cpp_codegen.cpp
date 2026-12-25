@@ -28537,7 +28537,7 @@ protected:
             const size_t digits = end;
             while (end < p && std::isdigit(static_cast<unsigned char>(text[end]))) ++end;
             const bool numbered = end > digits && (kind == "s" || kind == "a" || kind == "fn" || kind == "ca");
-            if (end >= p || text[end] != '_' || !(numbered || (kind == "f" && end == digits))) return true;
+            if (text[end] != '_' || !(numbered || (kind == "f" && end == digits))) return true;
         }
         return false;
     }
@@ -28603,7 +28603,7 @@ protected:
         if (cov_active_) return keep("coverage");
         const bool live = !live_force().empty();
         if (live && cyclic_) return keep("forces that follow an expression, with a loop in the logic");
-        if (!inertial_.empty() || wait_processes_ || delayed_edges_ || startup_edges_ ||
+        if (!inertial_.empty() || delayed_edges_ || startup_edges_ ||
             (!use_coro_ && (has_delay_ || !conditional_.empty()))) return keep("delays compiled into the model");
         if (opts_.vpi_objects || opts_.root_access) return keep("VPI or root access");
         // An imported function only changes what the call passes to it. Exported ones let C code call back.
@@ -28753,7 +28753,7 @@ protected:
             for (int r : items_[static_cast<size_t>(i)]->rw.reads) users[r].insert(i);
         for (int i : P.seq) {
             const Item& it = *items_[static_cast<size_t>(i)];
-            if (!quiet_seqs_.count(i) || reached_code(it.code) != it.code || !only_computes(it.code) || names(it.code, "return")) continue;
+            if (it.wait_process >= 0 || !quiet_seqs_.count(i) || reached_code(it.code) != it.code || !only_computes(it.code) || names(it.code, "return")) continue;
             if (std::any_of(it.rw.writes.begin(), it.rw.writes.end(), [&](int w) { return writers[w] != 1; })) continue;
             std::vector<int> found;
             for (int w : it.rw.writes) {
@@ -31955,7 +31955,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 o += arm_delays;
                 // A finish that unwinds before another ready process runs is
                 // inconclusive for the qualification host, even on a later edge.
-                if (wait_processes_ || calendar || delayed_edges_ || startup_edges_) {
+                const bool counts = calendar || delayed_edges_ || startup_edges_;
+                if (counts) {
                     o += calendar ? "        unsigned ready = slot_due" : "        unsigned ready = 0";
                     for (const auto& ready : run) o += " + t" + std::to_string(ready.trigger);
                     o += ";\n";
@@ -31971,13 +31972,27 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 for (const auto& [t, move] : moves)
                     o += "        if (t" + std::to_string(t) + ") { _due |= " + lit(move.first) + ";" +
                          (move.second ? " _changed |= " + lit(move.second) + ";" : std::string()) + " }\n";
-                const bool peers = wait_processes_ || calendar || delayed_edges_ || startup_edges_;
+                // Without delays the later peers follow from the triggers, for those processes that may finish.
+                std::unordered_map<int, std::string> pending;
+                if (wait_processes_ && !counts) {
+                    std::set<int> later;
+                    std::string any_later = "false"; // Whether one of those triggers holds
+                    for (size_t r = run.size(); r-- > 0;) {
+                        const Item& it = *items_[static_cast<size_t>(run[r].item)];
+                        const bool fresh = later.insert(run[r].trigger).second;
+                        if (it.wait_process >= 0 || !only_computes(reached_code(it.code))) pending[run[r].item] = fresh ? any_later : "true";
+                        if (!fresh) continue;
+                        const std::string t = "t" + std::to_string(run[r].trigger), name = "later" + t;
+                        o += "        [[maybe_unused]] const bool " + name + " = " + t + " || " + any_later + ";\n";
+                        any_later = name;
+                    }
+                }
                 // Processes on one clock that test the same condition, such as a reset, test it once.
                 // They only schedule updates, so it doesn't matter which of them runs first.
                 std::string stores;
                 std::set<std::string> stored; // Triggers of the direct registers
                 std::unordered_map<int, std::string> joined; // Call that replaces the first process of each group
-                if (skips_settle_ && !peers) {
+                if (skips_settle_ && !counts) {
                     struct Group { std::vector<int> items; std::string yes, no; std::set<int> writes, words; };
                     using Groups = std::map<std::pair<int, std::string>, Group>;
                     Groups groups, last; // The last ones store registers at once
@@ -32006,7 +32021,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                         const Item& it = *items_[static_cast<size_t>(ready.item)];
                         const bool direct = direct_seqs_.count(ready.item) != 0;
                         auto parts = quiet_seqs_.count(ready.item) ? only_branches(it.code) : std::nullopt;
-                        if (!direct && (!parts || !only_computes(reached_code(it.code)) || names(it.code, "return"))) {
+                        if (!direct && (!parts || it.wait_process >= 0 || !only_computes(reached_code(it.code)) || names(it.code, "return"))) {
                             for (auto& [key, g] : groups) finish(key.first, key.second, g, false);
                             continue;
                         }
@@ -32037,11 +32052,13 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     const bool opens = r == 0 || run[r - 1].trigger != run[r].trigger;
                     const bool closes = r + 1 == run.size() || run[r + 1].trigger != run[r].trigger;
                     o += opens ? "        if (t" + std::to_string(run[r].trigger) + ") { " : std::string("          ");
-                    if (peers) o += "_startup_peer_pending = --ready != 0; ";
+                    if (counts) o += "_startup_peer_pending = --ready != 0; ";
+                    if (const auto p = pending.find(run[r].item); p != pending.end()) o += "_startup_peer_pending = " + p->second + "; ";
                     if (cov_active_) o += "_vcov_next |= " + lit(cov_triggers_[run[r].item]) + "; ";
                     const auto group = joined.find(run[r].item);
                     o += (group != joined.end() ? group->second : run_process("seq" + std::to_string(run[r].seq) + "();")) + (closes ? " }\n" : "\n");
                 }
+                if (!pending.empty()) o += "        _startup_peer_pending = false;\n";
                 if (calendar) o += "        if (slot_due) { _startup_peer_pending = false; _run_startup_slot(); }\n";
                 // Values between two regions of one step are not worth counting.
                 if (cov_active_) o += "        _vcov_quiet = true;\n";
