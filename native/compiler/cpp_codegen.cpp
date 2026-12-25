@@ -29052,6 +29052,8 @@ protected:
             }
         }
         plan_direct_registers(moved, sigs);
+        moved_early_.clear();
+        for (const auto& [i, writes] : moved) moved_early_.insert(writes.begin(), writes.end());
         divide_clocked();
     }
 
@@ -32499,6 +32501,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 std::set<std::string> stored; // Triggers of the direct registers
                 std::unordered_map<int, std::string> joined; // Call that replaces the first process of each group
                 std::unordered_map<int, size_t> joined_costs;
+                std::unordered_set<int> joined_in_order; // Groups that read what other processes change before the commit
                 clocked_tasks_.clear();
                 if (skips_settle_ && !counts) {
                     struct Group { std::vector<int> items; std::string yes, no; std::set<int> writes, words; };
@@ -32528,6 +32531,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                             else {
                                 joined[g.items.front()] = name + "();";
                                 joined_costs[g.items.front()] = instructions(g.yes) + instructions(g.no);
+                                if (std::any_of(g.items.begin(), g.items.end(), [&](int i) { return intersects(items_[static_cast<size_t>(i)]->rw.reads, moved_early_); })) joined_in_order.insert(g.items.front());
                             }
                             gone.insert(g.items.begin() + (direct ? 0 : 1), g.items.end());
                         }
@@ -32565,10 +32569,11 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     for (auto& [key, g] : last) finish(key, g, true);
                     std::erase_if(run, [&](const Run& ready) { return gone.count(ready.item) != 0; });
                     // Whatever else only schedules updates may run on any thread as well.
-                    if (divides() && !clocked_tasks_.empty())
+                    if (divides())
                         std::erase_if(run, [&](const Run& ready) {
                             const Item& it = *items_[static_cast<size_t>(ready.item)];
-                            if (!quiet_seqs_.count(ready.item) || it.wait_process >= 0 || !only_computes(reached_code(it.code)) || names(it.code, "return")) return false;
+                            if (!quiet_seqs_.count(ready.item) || it.wait_process >= 0 || !only_computes(reached_code(it.code)) || names(it.code, "return") ||
+                                joined_in_order.count(ready.item) || intersects(it.rw.reads, moved_early_)) return false;
                             const auto group = joined.find(ready.item);
                             const std::string call = group != joined.end() ? group->second : "seq" + std::to_string(ready.seq) + "();";
                             const size_t cost = group != joined.end() ? joined_costs.at(ready.item) : instructions(it.code);

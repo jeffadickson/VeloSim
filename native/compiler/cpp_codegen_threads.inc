@@ -19,6 +19,7 @@ std::vector<std::vector<int>> task_words_;       // Words of `_run` of each task
 std::vector<int> word_task_;
 std::vector<size_t> word_cost_;                  // Average cost of a cell in each word
 struct ClockedTask { std::string code; size_t cost; int trigger; int lane; };
+std::set<int> moved_early_;                       // What clocked processes change before the commit
 std::vector<ClockedTask> clocked_tasks_;         // What the plan for clocked processes runs
 std::vector<size_t> task_cost_;
 
