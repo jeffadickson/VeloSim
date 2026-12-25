@@ -55,6 +55,24 @@ std::set<int> clocked_reads(const Item& it, const std::unordered_map<int, const 
     return reads;
 }
 
+// Inputs of the model that only clocked processes read have to be compared, too.
+void pin_clocked_inputs() {
+    if (parts_.size() != 1 || !may_skip_clocked()) return;
+    std::set<int> known;
+    for (const Sig* s : parts_[0].pins) known.insert(s->id);
+    std::unordered_map<int, const Sig*> sigs;
+    std::unordered_map<int, Sig*> inputs;
+    for (const auto& s : sigs_) {
+        sigs[s->id] = s.get();
+        if (s->top_port) inputs[s->id] = s.get();
+    }
+    for (const auto& it : items_)
+        for (int w : it->rw.writes) inputs.erase(w);
+    for (int i : parts_[0].seq)
+        for (int r : clocked_reads(*items_[static_cast<size_t>(i)], sigs))
+            if (const auto s = inputs.find(r); s != inputs.end() && known.insert(r).second) parts_[0].pins.push_back(s->second);
+}
+
 // Forms the groups. `unseen`: what a clock generator writes without a mark.
 void plan_clocked_cells(const std::unordered_map<int, const Sig*>& sigs, const std::unordered_map<int, const Arr*>& arrs, const std::set<int>& unseen) {
     clocked_cell_.clear();
@@ -108,8 +126,8 @@ void plan_clocked_cells(const std::unordered_map<int, const Sig*>& sigs, const s
     }
 }
 
-// The calls of the groups, by clock.
-std::string clocked_calls(const std::map<int, std::pair<int, std::string>>& groups) const {
+// The calls of the groups, a text for each clock. `start` gives the name of what tells whether a clock ticked.
+template<class Start> std::vector<std::string> clocked_calls(const std::map<int, std::pair<int, std::string>>& groups, const Start& start) const {
     std::map<std::pair<int, int>, std::string> calls; // By clock and word of `_run`
     std::map<std::pair<int, int>, uint64_t> masks;
     for (const auto& [cell, group] : groups) {
@@ -118,15 +136,16 @@ std::string clocked_calls(const std::map<int, std::pair<int, std::string>>& grou
         masks[at] |= uint64_t{1} << bit;
         calls[at] += "            if (" + std::string(two_versions_ ? "!_checks || " : "") + "(_now & " + lit(uint64_t{1} << bit) + ")) " + group.second + clocked_proof(cell, group.second) + "\n";
     }
-    std::string o;
+    std::vector<std::string> texts;
     for (auto at = calls.begin(); at != calls.end(); ++at) {
         const auto& [trigger, word] = at->first;
-        if (at == calls.begin() || std::prev(at)->first.first != trigger) o += "        if (t" + std::to_string(trigger) + ") {\n";
+        if (at == calls.begin() || std::prev(at)->first.first != trigger) texts.push_back("        if (" + start(trigger) + ") {\n");
+        std::string& o = texts.back();
         const std::string run = "_run[" + std::to_string(word) + "]";
         o += "          if (const uint64_t _now = " + run + " & " + lit(masks.at(at->first)) + ";" + (two_versions_ ? " true" : " _now") + ") {\n            " + run + " &= ~_now;\n" + at->second + "          }\n";
         if (std::next(at) == calls.end() || std::next(at)->first.first != trigger) o += "        }\n";
     }
-    return o;
+    return texts;
 }
 
 // Proves in a test build that a call which is left out would have changed nothing.
@@ -139,6 +158,7 @@ std::string clocked_proof(int group, const std::string& call) const {
                 compare += " if (!(_n." + s->second->shadow.substr(s->second->shadow.find('.') + 1) + " == " + s->second->shadow +
                            ")) { std::fputs(\"VELOSIM_CHECK_SETTLE " + cstr(s->second->cpp) + "\\n\", stderr); std::abort(); }";
     }
+    if (compare.empty()) return {}; // It stores to memories only
     return "\n#ifdef VELOSIM_CHECK_SETTLE\n            else { const auto _n = N0; " + call + compare + " }\n#endif";
 }
 std::unordered_map<int, const Sig*> proof_sigs_;

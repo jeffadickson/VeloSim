@@ -30287,6 +30287,8 @@ protected:
                 save += "      const auto _was" + id + " = " + s->cpp + ";\n";
                 compare += "      if (!(_was" + id + " == " + s->cpp + ")) { std::fputs(\"VELOSIM_CHECK_SETTLE " + cstr(s->cpp) + "\\n\", stderr); std::abort(); }\n";
             }
+        // That marks everything. The groups of clocked processes must stay as they were, to be tested themselves.
+        if (clocked_cells_) save += "      const auto _marked = _run;\n      const bool _checked = _checks;\n", compare += "      if (_checks == _checked) _run = _marked;\n";
         o += save + "      eval_comb0();\n" + compare + "    }\n#endif\n  }\n" + cov_toggle_method();
         count_outdated_wires(o);
         return o;
@@ -32457,6 +32459,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         for (const auto& part : parts_)
             for (Sig* s : part.nba_sigs)
                 if (s->mixed) o += "  " + (s->vkind == 0 && s->w > 64 ? stype(s->w) : std::string("uint64_t")) + " _pending" + std::to_string(s->id) + "{};\n";
+        pin_clocked_inputs();
         for (size_t k = 0; k < parts_.size(); ++k) {
             for (size_t w = 0; packs_edges(k) && w < edge_words(k); ++w) o += "  uint64_t " + edge_word("prev_e" + std::to_string(k), w) + " = 0;\n";
             for (size_t i = 0; i < parts_[k].edge_code.size() && !packs_edges(k); ++i) {
@@ -33277,7 +33280,6 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                         clocked[cell].second = name + "();";
                     }
                     std::erase_if(run, [&](const Run& ready) { return gone.count(ready.item) != 0; });
-                    o += clocked_calls(clocked);
                 }
                 if (skips_settle_ && !counts) {
                     struct Group { std::vector<int> items; std::string yes, no; std::set<int> writes, words; };
@@ -33382,6 +33384,10 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 // the test of the clock stays here, so that a clock that doesn't tick costs no call.
                 constexpr size_t kManyCalls = 5000, kCallsPerFunction = 64;
                 const bool outline = !counts && !many && pending.empty() && run.size() > kManyCalls;
+                for (const auto& text : clocked_calls(clocked, start)) {
+                    (many ? dispatch : o) += text;
+                    if (many && dispatch.size() >= 32 * 1024) divide();
+                }
                 int outlined = 0;
                 std::string calls; // Of the function being filled
                 size_t filled = 0;
