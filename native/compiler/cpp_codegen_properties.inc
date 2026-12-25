@@ -257,7 +257,7 @@
         const auto actions = [&](const std::string& done, const std::string& count, const std::string& body) {
             return "    while (" + done + " != " + f + "." + count + ") {\n      ++" + done + ";\n" + body + "    }\n";
         };
-        sva_actions_ += actions(passed, "passes", "      ++_sva_pass_count;\n" + pass) + actions(failed, "fails", fail);
+        sva_actions_ += actions(passed, "passes", "      ++_sva_pass_count;\n" + pass) + kActionEnd + actions(failed, "fails", fail) + kActionEnd;
         sva_final_ += "    if (" + f + ".finish()) {\n" + actions(failed, "fails", fail) + "    }\n";
         return true;
     }

@@ -3669,6 +3669,27 @@ public:
     }
 };
 
+// Puts the forced bits back into the words of a wide variable that a store of `count` bits at `lo` has reached.
+template<class T> inline void hold_forced(T& value, const T& mask, const T& forced, int64_t lo = 0, int64_t count = static_cast<int64_t>(sizeof(T) * 8)) {
+    constexpr int64_t words = static_cast<int64_t>(std::size(T{}.w));
+    if (lo >= words * 64 || lo + count <= 0) return;
+    const int64_t last = std::min(words - 1, (lo + count - 1) / 64);
+    for (int64_t i = std::max<int64_t>(lo, 0) / 64; i <= last; ++i) value.w[i] = (value.w[i] & ~mask.w[i]) | (forced.w[i] & mask.w[i]);
+}
+
+// Whether scheduled stores change any element of an array. Each is compared with the element's present value, so a change
+// that a later store takes back counts too.
+template<class Queue, class Array> inline bool stores_change(const Queue& stores, const Array& array) {
+    for (const auto& s : stores) {
+        if constexpr (requires { s.over(array[s.idx]); }) { // to a part of a wide element
+            if (!(array[s.idx] == s.over(array[s.idx]))) return true;
+        } else if constexpr (requires { s.mask; }) {
+            if ((static_cast<uint64_t>(array[s.idx]) & s.mask) != s.val) return true;
+        } else if (!(array[s.idx] == s.val)) return true;
+    }
+    return false;
+}
+
 // Where a register lies in its struct, the first of its reader marks and what can update it.
 struct RegisterAt { uint32_t at, size, first; uint64_t causes; };
 struct ReaderMark { uint32_t word; uint64_t bits; };
@@ -3691,11 +3712,14 @@ template<size_t Bytes, size_t Count> constexpr std::array<RegisterNumber<Count>,
 
 // Neighboring blocks of 64 bytes whose registers have the same causes.
 struct RegisterBlocks { uint32_t from, to; uint64_t causes; };
-template<size_t Bytes, size_t Count> constexpr std::array<RegisterBlocks, (Bytes + 63) / 64> register_causes(const RegisterAt (&regs)[Count]) {
+template<size_t Bytes, size_t... Counts> constexpr std::array<RegisterBlocks, (Bytes + 63) / 64> register_causes(const RegisterAt (&... lists)[Counts]) {
     constexpr size_t blocks = (Bytes + 63) / 64;
     std::array<uint64_t, blocks> causes{};
-    for (size_t r = 0; r + 1 < Count; ++r)
-        for (size_t block = regs[r].at / 64; block * 64 < regs[r].at + regs[r].size; ++block) causes[block] |= regs[r].causes;
+    const auto add = [&](const RegisterAt* regs, size_t count) {
+        for (size_t r = 0; r + 1 < count; ++r)
+            for (size_t block = regs[r].at / 64; block * 64 < regs[r].at + regs[r].size; ++block) causes[block] |= regs[r].causes;
+    };
+    (add(lists, Counts), ...);
     std::array<RegisterBlocks, blocks> runs{};
     size_t n = 0;
     for (size_t block = 0; block < blocks; ++block) {
@@ -3791,22 +3815,28 @@ template<size_t Count, size_t Marks> constexpr std::array<FirstMarks, Count> fir
 
 // Marks the readers of every register that differs between two structs. What changes is hard to predict, so this lists
 // the blocks with changes first and then goes through all their bits in one loop, without branches that depend on them.
-template<typename Regs, size_t Count, size_t Marks>
-inline void mark_changed(const Regs& old_values, const Regs& new_values, uint64_t fired,
+// It can store the new values too, for structs so large that copying all of them would take longer than everything else.
+// Registers with all causes are those whose writer reports none, such as a latch that only another clocked process
+// reads. They have to go over even if nothing was reported.
+template<bool Copy = false, typename Regs, size_t Count, size_t Marks>
+inline void mark_changed(Regs& old_values, const Regs& new_values, uint64_t fired,
                          const std::array<RegisterBlocks, (sizeof(Regs) + 63) / 64>& runs, const std::array<RegisterNumber<Count>, sizeof(Regs)>& owner,
                          const std::array<RegisterBytes, (sizeof(Regs) + 63) / 64>& blocks,
                          const std::array<FirstMarks, Count>& firsts, const ReaderMark (&marks)[Marks], uint64_t* run) {
-    const auto* a = reinterpret_cast<const unsigned char*>(&old_values);
+    auto* a = reinterpret_cast<unsigned char*>(&old_values);
     const auto* b = reinterpret_cast<const unsigned char*>(&new_values);
     constexpr size_t total = (sizeof(Regs) + 63) / 64;
     struct Changed { uint64_t bits; size_t at; } changed[total + 1];
     size_t count = 0;
     for (size_t n = 0; n < total && runs[n].to; ++n) {
-        if (!(fired & runs[n].causes)) continue;
+        if (runs[n].causes != ~uint64_t{0} && !(fired & runs[n].causes)) continue;
         for (size_t block = runs[n].from; block < runs[n].to; ++block) {
             const size_t at = block * 64;
             const auto [used, last, before] = blocks[block];
-            const uint64_t bytes = (block < sizeof(Regs) / 64 ? differing_bytes(a + at, b + at) : differing_last_bytes(a + at, b + at, sizeof(Regs) - at)) & used;
+            const uint64_t differ = block < sizeof(Regs) / 64 ? differing_bytes(a + at, b + at) : differing_last_bytes(a + at, b + at, sizeof(Regs) - at);
+            if constexpr (Copy)
+                if (differ) std::memcpy(a + at, b + at, std::min<size_t>(64, sizeof(Regs) - at));
+            const uint64_t bytes = differ & used;
             // Adding ones before the last byte of a register carries into it if any of them differs.
             changed[count] = {(((bytes & ~last) + before) | bytes) & last, at};
             count += changed[count].bits != 0;
@@ -7415,8 +7445,8 @@ private:
     void scope(int32_t sc) {
         if (!encloses_dumped(sc)) return;
         std::fprintf(f_, "$scope module %s $end\n", rt_->scopes[static_cast<size_t>(sc)].name.c_str());
-        for (const auto& v : vars_) if (v.scope == sc) declare(v);
-        for (size_t k = 0; k < rt_->scopes.size(); ++k) if (rt_->scopes[k].parent == sc) scope(static_cast<int32_t>(k));
+        for (const size_t i : scope_vars_[static_cast<size_t>(sc)]) declare(vars_[i]);
+        for (const int32_t k : scope_children_[static_cast<size_t>(sc)]) scope(k);
         std::fprintf(f_, "$upscope $end\n");
     }
     void collect_array(const vsim_rt::ArrDesc& a) {
@@ -7476,12 +7506,17 @@ private:
             std::fprintf(f_, "$scope module %s $end\n", rt_->model_name.c_str());
             for (const auto& v : vars_) if (v.port) declare(v);
         }
-        for (size_t k = 0; k < rt_->scopes.size(); ++k) {
-            const auto& sc = rt_->scopes[k];
-            if (sc.parent >= 0) continue;
-            const bool used = std::any_of(vars_.begin(), vars_.end(), [&](const Var& v) { return v.scope == static_cast<int32_t>(k); });
-            if (!sc.is_pkg || used) scope(static_cast<int32_t>(k));
-        }
+        // Searching all scopes and variables again for each scope takes minutes on a design with 20,000 scopes.
+        const size_t scopes = rt_->scopes.size();
+        scope_vars_.assign(scopes, {});
+        scope_children_.assign(scopes, {});
+        for (size_t i = 0; i < vars_.size(); ++i)
+            if (const auto sc = vars_[i].scope; sc >= 0 && static_cast<size_t>(sc) < scopes) scope_vars_[static_cast<size_t>(sc)].push_back(i);
+        for (size_t k = 0; k < scopes; ++k)
+            if (const auto parent = rt_->scopes[k].parent; parent >= 0 && static_cast<size_t>(parent) < scopes)
+                scope_children_[static_cast<size_t>(parent)].push_back(static_cast<int32_t>(k));
+        for (size_t k = 0; k < scopes; ++k)
+            if (rt_->scopes[k].parent < 0 && (!rt_->scopes[k].is_pkg || !scope_vars_[k].empty())) scope(static_cast<int32_t>(k));
         if (named) std::fprintf(f_, "$upscope $end\n");
         std::fprintf(f_, "$enddefinitions $end\n");
         header_ = true; first_ = true; last_time_ = 0;
@@ -7493,6 +7528,8 @@ private:
     bool header_ = false, first_ = true;
     uint64_t last_time_ = 0;
     std::vector<Var> vars_;
+    std::vector<std::vector<size_t>> scope_vars_;        // The variables directly in each scope
+    std::vector<std::vector<int32_t>> scope_children_;   // The scopes directly in each scope
     std::vector<Run> runs_;
     std::vector<char> copy_;                       // What the last dump saw
     std::vector<uint32_t> owner_;                  // The variable of each byte of the copy

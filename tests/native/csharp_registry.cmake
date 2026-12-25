@@ -96,11 +96,13 @@ set(registered_probes
   signedparts intresults defaultparts onesigned doublewidth portpatterns partpatterns buspatterns busarrays
   consttypes constranges constpatterns constsizes enumsigns selfsized laterdefault genvarsigns importedtop instanceslices arraywaits calledparts constupdates
   hiersigned
-  directregs outlinedregs paddedregs viflogic manyregs startmarks
-  partloops dividedloop partlyloop recordfields chosenfields followtests wholedefault smallfields
+  directregs outlinedregs paddedregs viflogic manyregs latchcommit twowriters actioncommit startmarks startmany
+  partloops dividedloop partlyloop foldedreads recordfields chosenfields followtests smallfields wholedefault
   startvalues startvalues_4state ownvalues_4state
   sharedcode sharedwire portarrays portnumbers bitproduct searchloops
-  forceskip
+  forceskip forcewake forcecopies forcefields wakeups
+  loopvec loopblock looparr loopcall unreadvars decided pieceofpiece dividedbits manyactions
+  bigregs samestore rowbits heavycell farwriters
   quietclock briefsteps
   clocksteps clocknba waitloops
   delayedassigns delayedclock

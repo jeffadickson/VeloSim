@@ -2045,7 +2045,7 @@ void wave233_regressions() {
         opts.require_executable_timing = false;
         auto r = velosim::compiler::emit_cpp26_model(db, opts);
         CHECK(r.ok() && !contains(r.header_source, "-2") &&
-              contains(r.header_source, "+ 2"),
+              contains(r.header_source, "& 0xfffff3ULL)"), // stores bits 3:2 and keeps the others
               "W233-7: 2-D LogicTypespec on VpiStructMember PartSelect skips outer range remap");
     });
 
