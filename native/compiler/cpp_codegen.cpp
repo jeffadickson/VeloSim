@@ -297,6 +297,7 @@ struct LV {
     std::string lo;
     uint32_t w = 1;
     bool concat = false;
+    bool varies = false; // Which parts of a list are stored to depends on variables
     std::vector<LV> parts;
     std::string mixed_lval;
     Sig* mixed_root = nullptr;
@@ -4221,10 +4222,107 @@ protected:
         }
     }
 
+    // Whether evaluating E may change something that another expression reads. Then the order of the two matters.
+    bool changes_state(Node* e, unsigned depth = 0) {
+        if (!e) return false;
+        if (depth > 64) return true;
+        const auto children = [&](std::initializer_list<const char*> fields) {
+            for (const char* f : fields) {
+                if (std::ranges::any_of(lst(e, f), [&](Node* c) { return changes_state(c, depth + 1); })) return true;
+                if (changes_state(ref1(e, f), depth + 1)) return true;
+            }
+            return false;
+        };
+        switch (e->object_type()) {
+            case OT::Constant: case OT::Parameter: return false;
+            case OT::RefObj: return false;
+            case OT::Operation: {
+                std::vector<Node*> open{e}; // A long sum is nested as deep as it is long.
+                while (!open.empty()) {
+                    Node* part = open.back();
+                    open.pop_back();
+                    if (!part || part->object_type() != OT::Operation) {
+                        if (changes_state(part, depth + 1)) return true;
+                        continue;
+                    }
+                    const auto op = part->get_field_int("VpiOpType");
+                    if (op == V::VpiAssignmentOp || op == V::VpiPreIncOp || op == V::VpiPreDecOp || op == V::VpiPostIncOp || op == V::VpiPostDecOp) return true;
+                    for (Node* operand : lst(part, "Operands")) open.push_back(operand);
+                }
+                return false;
+            }
+            case OT::FuncCall:
+                return !computes_only(called_subroutine(e)) || children({"Tf_call_args"});
+            case OT::MethodFuncCall: {
+                static const std::unordered_set<std::string> reading{"size", "num", "exists", "len", "getc", "substr", "toupper", "tolower", "compare",
+                    "icompare", "atoi", "atohex", "atooct", "atobin", "atoreal", "name", "sum", "product", "and", "or", "xor", "min", "max", "triggered"};
+                return !reading.contains(e->name()) || children({"Prefix", "Tf_call_args", "With"});
+            }
+            case OT::SysFuncCall: {
+                static const std::unordered_set<std::string> computing{"$signed", "$unsigned", "$bits", "$clog2", "$countones", "$countbits", "$onehot", "$onehot0",
+                    "$isunknown", "$size", "$left", "$right", "$low", "$high", "$increment", "$dimensions", "$unpacked_dimensions", "$time", "$stime",
+                    "$realtime", "$itor", "$rtoi", "$realtobits", "$bitstoreal", "$shortrealtobits", "$bitstoshortreal", "$sformatf", "$typename",
+                    "$ln", "$log10", "$exp", "$sqrt", "$pow", "$floor", "$ceil", "$sin", "$cos", "$tan", "$asin", "$acos", "$atan", "$atan2", "$hypot", "$sinh",
+                    "$cosh", "$tanh", "$asinh", "$acosh", "$atanh"};
+                return !computing.contains(e->name()) || children({"Tf_call_args"});
+            }
+            default:
+                return children({"VpiIndex", "VpiIndexes", "Left_range", "Right_range", "Base_expr", "VpiBaseExpr", "Prefix", "Path_elems", "Expr", "Operands"});
+        }
+    }
+    // Whether finding the target of a store reads a variable, as in a[i] or in o.x.
+    bool target_varies(Node* target, unsigned depth = 0) {
+        if (!target || depth > 64) return target != nullptr;
+        switch (target->object_type()) {
+            case OT::RefObj: return false;
+            case OT::Operation: return std::ranges::any_of(lst(target, "Operands"), [&](Node* o) { return target_varies(o, depth + 1); });
+            case OT::BitSelect: case OT::PartSelect: case OT::IndexedPartSelect: case OT::VarSelect: case OT::HierPath: {
+                for (const char* f : {"VpiIndex", "Left_range", "Right_range", "Base_expr", "VpiBaseExpr"})
+                    if (Node* index = ref1(target, f); index && !parse_const(index).ok) return true;
+                for (const char* f : {"VpiIndexes", "Path_elems"})
+                    if (std::ranges::any_of(lst(target, f), [&](Node* o) { return target->object_type() == OT::HierPath ? target_varies(o, depth + 1) : !parse_const(o).ok; })) return true;
+                return false;
+            }
+            default: return false;
+        }
+    }
+
+    // Whether the value of N is one packed vector.
+    bool plain_bits(Node* n) {
+        if (!n) return false;
+        if (n->object_type() == OT::Operation) {
+            const auto op = n->get_field_int("VpiOpType");
+            const auto ops = lst(n, "Operands");
+            if (op == V::VpiAssignmentPatternOp || is_unpacked_stream(n)) return false;
+            if (op == V::VpiConditionOp) return ops.size() == 3 && plain_bits(ops[1]) && plain_bits(ops[2]);
+        }
+        if (n->object_type() == OT::FuncCall) {
+            if (n->name() == "new" || n->name().starts_with("__")) return false;
+            const Fn* fn = resolve_fn(n);
+            if (!fn || fn->ret_akind || fn->ret_cls || fn->ret_str || fn->sequence_result || fn->fixed_result || fn->return_map) return false;
+        }
+        return !infer_cls(n) && !resolve_arr_expr(n) && !mixed_record_type(n) && infer_vif(n).empty() && !is_event_expr(n);
+    }
+
+    // Expressions whose value was taken earlier and is now in a variable.
+    struct Taken { std::string variable; uint32_t w = 0; bool s = false; enum { Bits, Real, String, Handle } kind = Bits; };
+    std::unordered_map<const Node*, Taken> taken_;
+
     // Tell whether evaluating E reads a variable that neither the event list names nor the block has written before.
     bool reads_unlisted(Node* e, const Carried& seen, unsigned depth = 0) {
         if (!e) return false;
         if (depth > 64) return true;
+        if (e->object_type() == OT::Operation) { // A long sum is nested as deep as it is long.
+            std::vector<Node*> open{e};
+            while (!open.empty()) {
+                Node* part = open.back();
+                open.pop_back();
+                if (part && part->object_type() == OT::Operation)
+                    for (Node* operand : lst(part, "Operands")) open.push_back(operand);
+                else if (reads_unlisted(part, seen, depth + 1)) return true;
+            }
+            return false;
+        }
         const auto inside = [&](const char* const* first, const char* const* last) {
             return std::any_of(first, last, [&](const char* f) { return reads_unlisted(ref1(e, f), seen, depth + 1); });
         };
@@ -8754,6 +8852,7 @@ protected:
     }
 
     std::string gen_cls_expr(Node* n, Cls* expected_cls = nullptr) {
+        if (const auto found = taken_.empty() ? taken_.end() : taken_.find(n); found != taken_.end() && found->second.kind == Taken::Handle) return found->second.variable;
         if (!n || is_null_node(n)) return "nullptr";
         if (n->object_type()==OT::SysFuncCall && n->name()=="vfe.process.self") {
             if (!process_type_ || (expected_cls && expected_cls!=process_type_) || !lst(n,"Tf_call_args").empty())
@@ -11757,6 +11856,7 @@ protected:
     // `n` as a C++ double expression (integral operands convert by value, signed-aware).
     std::string gen_real(Node* n) {
         if (!n) return "0.0";
+        if (const auto found = taken_.empty() ? taken_.end() : taken_.find(n); found != taken_.end() && found->second.kind == Taken::Real) return found->second.variable;
         if (is_real_expr(n)) {
             if (n->object_type() == OT::Operation) {
                 const int64_t t = n->get_field_int("VpiOpType");
@@ -12879,6 +12979,7 @@ protected:
     std::string gen_fmt_list(std::span<Node* const> args, size_t first, std::string* pre_out = nullptr, const std::string& I = "", bool display = false) {
         std::string list;
         int k = 0;
+        const bool in_order = std::any_of(args.begin() + static_cast<std::ptrdiff_t>(std::min(first, args.size())), args.end(), [&](Node* a) { return changes_state(a); });
         for (size_t i = first; i < args.size(); ++i) {
             Node* a = args[i];
             if (!list.empty()) list += ", ";
@@ -12989,6 +13090,7 @@ protected:
                     list += enum_value_format(rd(ar.sig),{ar.sig->w,ar.sig->sgn},ar.sig->enum_vals);
                     continue;
                 }
+                if (ar.arr && cur_rw_) cur_rw_->reads.insert(ar.arr->id);
                 if (ar.arr && ar.arr->akind == 3) {
                     // Keep the two types independent. A string key says nothing
                     // about the value and must not trigger scalar lowering.
@@ -13018,18 +13120,15 @@ protected:
                     continue;
                 }
                 if (ar.arr && needs_array_text(ar.arr)) {
-                    if (cur_rw_) cur_rw_->reads.insert(ar.arr->id);
                     list += "vsim_rt::FmtArg::raw_str(" + array_text(ar.arr, array_access) + ")";
                     continue;
                 }
                 if (ar.arr && !ar.arr->axes.empty()) {
-                    if (cur_rw_) cur_rw_->reads.insert(ar.arr->id);
                     list += "vsim_rt::FmtArg::raw_str(vsim_rt::sequence_pattern(" + array_access +
                             ", " + std::to_string(ar.arr->ew) + "))";
                     continue;
                 }
                 if (ar.arr && ar.arr->akind<=2 && ar.arr->elem_is_str) {
-                    if (cur_rw_) cur_rw_->reads.insert(ar.arr->id);
                     list += "vsim_rt::FmtArg::raw_str([&]() { std::string _s = \"'{\"; bool _f = true; for (const auto& _e : " + array_access +
                             ") { if (!_f) _s += \", \"; _f = false; _s += vsim_rt::pattern_string(_e); } return _s + \"}\"; }())";
                     continue;
@@ -13039,7 +13138,6 @@ protected:
                         ? "vsim_rt::fmt_digits(vsim_rt::FmtArg::wide(_e.w, " + std::to_string(ar.arr->ew) + ", false), 'h', true, 0)"
                         : "vsim_rt::fmt_digits(vsim_rt::FmtArg::u64(static_cast<uint64_t>(_e), " + std::to_string(ar.arr->ew) + ", false), 'h', true, 0)";
                     if (ar.arr->akind == 0 && ar.arr->fixed_axes.size() >= 2) {
-                        if (cur_rw_) cur_rw_->reads.insert(ar.arr->id);
                         std::string body = "const auto& _a = " + array_access + "; std::string _s; size_t _off = 0; ";
                         const size_t nd = ar.arr->fixed_axes.size();
                         for (size_t d = 0; d < nd; ++d) {
@@ -13129,7 +13227,7 @@ protected:
                 }
             }
             std::string e = gen(a, W, sw.s);
-            if (W > 64 && pre_out) {
+            if (W > 64 && pre_out && !in_order) {
                 const std::string t = "_pa" + std::to_string(k++);
                 *pre_out += I + "  const auto " + t + " = " + e + ";\n";
                 list += "vsim_rt::FmtArg::wide(" + t + ".w, " + std::to_string(W) + ", " + sg + ")";
@@ -13197,6 +13295,7 @@ protected:
 
     std::string gen_str_expr(Node* n) {
         if (!n) return "std::string()";
+        if (const auto found = taken_.empty() ? taken_.end() : taken_.find(n); found != taken_.end() && found->second.kind == Taken::String) return found->second.variable;
         if (n->object_type() == OT::Constant) {
             std::string v = n->get_field_string("VpiValue");
             if (v.rfind("STRING:", 0) == 0) return string_literal(std::string_view(v).substr(7));
@@ -13803,6 +13902,19 @@ protected:
             std::to_string(width)+", "+std::to_string(parts.size())+", "+std::to_string(step)+
             ", "+std::to_string(bit)+">()";
     }
+
+    // joined_parts() starts with the last part. If that order matters, take the values from left to right first.
+    std::string taken_in_order(std::span<Node* const> operands, std::vector<std::pair<std::string, uint32_t>>& parts) {
+        if (parts.size() < 2 || !std::ranges::any_of(operands, [&](Node* o) { return changes_state(o); })) return {};
+        std::string code;
+        for (auto& [text, w] : parts) {
+            const std::string value = tmp();
+            code += " const auto " + value + " = " + text + ";";
+            text = value;
+        }
+        return code;
+    }
+
     // The value of parts and their widths, the most significant one first. Each part is a call on the result of the
     // one before it, and a compiler runs out of stack on thousands of them, so a long list is joined in groups.
     std::string joined_parts(std::vector<std::pair<std::string, uint32_t>> parts, uint32_t total) {
@@ -13852,6 +13964,8 @@ protected:
     }
 
     std::string gen(Node* n, uint32_t W, bool S) {
+        if (const auto found = taken_.empty() ? taken_.end() : taken_.find(n); found != taken_.end() && found->second.kind == Taken::Bits)
+            return fit(found->second.variable, found->second.w, found->second.s, std::max<uint32_t>(W, 1));
         return cov_active_ ? cov_expression(n, gen_plain(n, W, S), W) : gen_plain(n, W, S);
     }
 
@@ -15807,6 +15921,8 @@ protected:
                     parts.emplace_back(gen(o, w, self(o).s), w);
                     total += w;
                 }
+                if (const std::string first = taken_in_order(ops, parts); !first.empty())
+                    return "[&]() {" + first + " return " + joined_parts(std::move(parts), static_cast<uint32_t>(total)) + "; }()";
                 join_copies_in(parts);
                 if (total == 0) return "0ULL";
                 return joined_parts(std::move(parts), static_cast<uint32_t>(total));
@@ -15836,13 +15952,15 @@ protected:
                     parts.emplace_back(gen(o, w, self(o).s), w);
                     total += w;
                 }
+                const std::string first = taken_in_order(ops, parts);
                 if (total == 0) return "0ULL";
                 if (total > kMaxWidth) {
                     err("streaming concatenation exceeds kMaxWidth");
                     return zeroc(sw.w);
                 }
                 if (total > 64) any_wide_ = true;
-                const std::string cat = joined_parts(std::move(parts), static_cast<uint32_t>(total));
+                std::string cat = joined_parts(std::move(parts), static_cast<uint32_t>(total));
+                if (!first.empty()) cat = "[&]() {" + first + " return " + cat + "; }()";
                 const int64_t sw_raw = n->get_field_int("VpiSize");
                 const uint32_t sliceW = sw_raw > 0 ? static_cast<uint32_t>(sw_raw) : 1u;
                 return (total > 64 ? "vsim_rt::vsim_stream_rl<" : "vsim_stream_rl_u64<") +
@@ -15906,6 +16024,7 @@ protected:
             case OT::Operation: {
                 if (n->get_field_int("VpiOpType") != V::VpiConcatOp) break;
                 lv.concat = true;
+                lv.varies = target_varies(n);
                 uint32_t tot = 0;
                 for (Node* o : lst(n, "Operands")) {
                     LV p = parse_lv(o);
@@ -16087,10 +16206,11 @@ protected:
     void note_write(int id) {
         if (cur_rw_) cur_rw_->writes.insert(id);
     }
-    // An element of an unpacked array at a constant index. Positions count elements here, not bits.
+    // An element of an unpacked array at a constant index. Positions count elements here, not bits, from the first one
+    // stored: a port may name the elements of the same array with other numbers.
     static void note_element(Access& access, const Arr* a, const std::string& index) {
         const auto at = a->akind == 0 && !index.empty() ? constant_index(index) : std::nullopt;
-        if (at) access.insert_bits(a->id, *at, 1);
+        if (at) access.insert_bits(a->id, *at - a->lo, 1);
         else access.insert(a->id);
     }
     void note_store(const LV& lv) {
@@ -16157,13 +16277,16 @@ protected:
         if (lv.concat) {
             const std::string cv = tmp();
             o += I + "{ const auto " + cv + " = " + val + ";\n";
-            uint32_t off = 0;
-            for (size_t i = lv.parts.size(); i-- > 0;) {
-                const LV& p = lv.parts[i];
+            // From left to right if that can matter, as in {i, m[i]} = x.
+            const bool forward = lv.varies;
+            uint32_t off = forward ? std::accumulate(lv.parts.begin(), lv.parts.end(), uint32_t{0}, [](uint32_t n, const LV& p) { return n + p.w; }) : 0;
+            for (size_t n = lv.parts.size(); n > 0; --n) {
+                const LV& p = lv.parts[forward ? lv.parts.size() - n : n - 1];
+                if (forward) off -= p.w;
                 std::string v = lv.w > 64 ? slice_read(cv, lv.w, std::to_string(off), p.w)
                                           : and_mask(off ? "(" + cv + " >> " + std::to_string(off) + ")" : cv, p.w);
                 emit_raw_store(p, v, nba, comb, o, in + 1);
-                off += p.w;
+                if (!forward) off += p.w;
             }
             o += I + "}\n";
             return;
@@ -17882,6 +18005,49 @@ protected:
 
     // Assigns, and asks for another pass of a settle loop when that changed a whole array.
     void gen_assign(Node* lhs, Node* rhs, bool blocking, bool comb, std::string& o, int in, Node* lscope, Node* rscope) {
+        // The value is computed before the target is determined (IEEE 1800-2023 4.9.3), as in a[i] = f() where f changes i.
+        // In a[i] = new[n], n is taken first.
+        const bool allocates = rhs && rhs->object_type() == OT::FuncCall && rhs->name().starts_with("__");
+        const auto sizes = allocates ? lst(rhs, "Tf_call_args") : std::vector<Node*>{};
+        Node* const value_node = !allocates ? rhs : sizes.empty() ? nullptr : sizes.front();
+        if (value_node && !taken_.contains(value_node) && target_varies(lhs) && changes_state(value_node)) {
+            Node* const outer = std::exchange(cur_scope_, rscope);
+            std::string value;
+            Taken taken;
+            if (is_str_expr(value_node)) {
+                taken.kind = Taken::String;
+                value = "std::string(" + gen_str_expr(value_node) + ")";
+            } else if (is_real_expr(value_node)) {
+                taken.kind = Taken::Real;
+                value = "static_cast<double>(" + gen_real(value_node) + ")";
+            } else if (Cls* type = infer_cls(value_node); type && infer_cls(lhs)) {
+                taken.kind = Taken::Handle;
+                value = gen_cls_expr(value_node, type);
+            } else if (plain_bits(value_node)) {
+                const SW own = self(value_node);
+                cur_scope_ = lscope;
+                taken.w = allocates ? std::max(own.w, 32u) : std::max({own.w, self(lhs).w, 1u});
+                cur_scope_ = rscope;
+                taken.s = own.s;
+                value = ty(taken.w) + "(" + gen(value_node, taken.w, own.s) + ")";
+            }
+            cur_scope_ = outer;
+            if (!value.empty()) {
+                taken.variable = tmp();
+                const std::string I = ind_s(in);
+                const size_t before = o.size();
+                o += I + "{\n" + I + "  const auto " + taken.variable + " = " + value + ";\n";
+                taken_.emplace(value_node, taken);
+                std::string store;
+                gen_assign(lhs, rhs, blocking, comb, store, in + 1, lscope, rscope);
+                taken_.erase(value_node);
+                if (store.contains(taken.variable)) {
+                    o += store + I + "}\n";
+                    return;
+                }
+                o.resize(before); // This kind of store has its own way to compute the value.
+            }
+        }
         Arr* whole = nullptr;
         if (comb && blocking && gen_record_assign(lhs, rhs, o, in, lscope, rscope)) return;
         if (track_ && comb && blocking && lhs && lhs->object_type() != OT::Operation) {
@@ -19261,6 +19427,7 @@ protected:
             }
             LV lv;
             lv.concat = true;
+            lv.varies = target_varies(lhs);
             uint32_t tot = 0;
             for (Node* op_l : lst(lhs, "Operands")) {
                 LV p = parse_lv(op_l);
