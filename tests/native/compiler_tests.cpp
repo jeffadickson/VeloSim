@@ -663,6 +663,25 @@ void qualification_boundaries() {
     CHECK(separate.ok() && contains(separate.header_source, "__attribute__((noinline))") &&
           contains(separate.header_source, "_u();") && contains(separate.header_source, "_v();"),
           "child instance processes must retain distinct callable boundaries");
+    // Compilers limit the members of one class, so a model with very many signals inherits them.
+    opts.members_per_model = 0;
+    auto inherited = emit_text("module top(input logic c, input logic [7:0] a, output logic [7:0] y); wire [7:0] x = a + 1; "
+                               "wire [70:0] w = {63'd0, x}; assign y = x ^ (x << 1) ^ w[8:1]; endmodule", "top", opts);
+    CHECK(inherited.ok() && contains(inherited.header_source, "struct Vtop_members0 {") &&
+          contains(inherited.header_source, "struct Vtop : Vtop_members0 {"), "a large model inherits its signals");
+    auto saved_options = opts;
+    saved_options.savable = true;
+    auto saved = emit_text("module top(input logic c, output logic [7:0] y); logic [7:0] kept, twice; always @(posedge c) kept <= kept + 1; "
+                           "assign twice = kept << 1; assign y = twice ^ (twice >> 1); endmodule", "top", saved_options);
+    const size_t base = saved.ok() ? saved.header_source.find("struct Vtop_members0 {") : std::string::npos;
+    CHECK(base != std::string::npos, "a large saved model inherits its signals");
+    if (base != std::string::npos) {
+        const size_t name = saved.header_source.find("uint8_t ", base) + 8;
+        const std::string value = "a.value(" + saved.header_source.substr(name, saved.header_source.find(' ', name) - name) + ");";
+        CHECK(contains(saved.header_source, value.c_str()),
+              "a saved model includes the signals that it inherits");
+    }
+    opts.members_per_model = velosim::compiler::EmitOptions{}.members_per_model;
     opts.four_state = true;
     CHECK(!emit_text(hierarchy, "top", opts).ok(), "reject unsupported four-state outlining");
     opts.inline_processes = true;
