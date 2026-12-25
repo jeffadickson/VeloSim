@@ -28778,6 +28778,7 @@ protected:
     // Registers without a shadow. No other process reads them, so the processes that
     // write them run last in the Active region and store the new values at once.
     std::unordered_set<int> direct_regs_, direct_seqs_;
+    std::unordered_set<int> stored_at_once_; // Variables that a clocked process stores without scheduling
     std::unordered_map<int, const Sig*> direct_sigs_;
     std::unordered_set<int> clock_seqs_; // Processes that can move a clock or reset at once
     bool may_wait_ = false;              // Whether direct registers may have to wait for a commit after all
@@ -29019,6 +29020,16 @@ protected:
             }
         for (const auto& launch : coro_launch_items_)
             for (int w : launch.first->rw.writes) scheduled_by_[w] |= kProcessRan;
+        stored_at_once_.clear();
+        for (int i : parts_[0].seq) {
+            const Item& it = *items_[static_cast<size_t>(i)];
+            for (int w : it.rw.writes) {
+                const auto s = sigs.find(w);
+                const auto a = arrs.find(w);
+                if (s != sigs.end() ? !s->second->nba || s->second->blk_process || s->second->blk_initial
+                                    : a == arrs.end() || !a->second->nba || stores_array(it.code, a->second->cpp)) stored_at_once_.insert(w);
+            }
+        }
         std::map<int, std::set<int>> moved; // What each process changes before a commit
         for (int i : parts_[0].seq) {
             if (quiet_seqs_.count(i)) continue;
@@ -29175,6 +29186,21 @@ protected:
     }
 
     // Whether code only computes: no output, time, random numbers, objects or calls that are not known here.
+    // Three clocks and resets or more are kept in the bits of one word, so all edges take two operations.
+    bool packs_edges(size_t k) const {
+        const auto& P = parts_[k];
+        return P.edge_code.size() >= 3 && P.edge_code.size() <= 64 && !has_seq_udp_ && !startup_edges_;
+    }
+    std::string last_level(size_t k, size_t i) const {
+        const std::string prev = "prev_e" + std::to_string(k);
+        return packs_edges(k) ? "((" + prev + " >> " + std::to_string(i) + ") & 1ULL)" : prev + "_" + std::to_string(i);
+    }
+    std::string set_last_level(size_t k, size_t i, const std::string& value) const {
+        const std::string prev = "prev_e" + std::to_string(k);
+        if (!packs_edges(k)) return prev + "_" + std::to_string(i) + " = " + value + ";";
+        return prev + " = (" + prev + " & ~" + lit(uint64_t{1} << i) + ") | ((static_cast<uint64_t>(" + value + ") & 1ULL) << " + std::to_string(i) + ");";
+    }
+
     bool only_computes(const std::string& code) const {
         static const std::unordered_set<std::string_view> known{
             "if", "for", "while", "switch", "return", "static_cast", "push_back", "set_wide", "set_u64", "from_sext", "from_u64", "extract", "extract_u64",
@@ -29430,7 +29456,11 @@ protected:
         std::map<std::pair<std::vector<std::pair<int, bool>>, std::vector<int>>, std::vector<int>> groups;
         for (int i : parts_[0].seq) {
             const Item& it = *items_[static_cast<size_t>(i)];
-            if (intersects(it.rw.writes, used)) groups[{it.edge_use, it.chg_use}].push_back(i);
+            if (!intersects(it.rw.writes, used)) continue;
+            // Resets rarely come alone, so processes on one clock share a bit whatever their reset.
+            auto clock = it.edge_use;
+            if (clock.size() > 1 && it.chg_use.empty()) clock.resize(1);
+            groups[{clock, it.chg_use}].push_back(i);
         }
         std::vector<const std::vector<int>*> sorted;
         for (const auto& [clocks, list] : groups) sorted.push_back(&list);
@@ -31729,7 +31759,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             for (Sig* s : part.nba_sigs)
                 if (s->mixed) o += "  " + (s->vkind == 0 && s->w > 64 ? stype(s->w) : std::string("uint64_t")) + " _pending" + std::to_string(s->id) + "{};\n";
         for (size_t k = 0; k < parts_.size(); ++k) {
-            for (size_t i = 0; i < parts_[k].edge_code.size(); ++i) {
+            if (packs_edges(k)) o += "  uint64_t prev_e" + std::to_string(k) + " = 0;\n";
+            for (size_t i = 0; i < parts_[k].edge_code.size() && !packs_edges(k); ++i) {
                 o += "  uint8_t prev_e" + std::to_string(k) + "_" + std::to_string(i) + " = 0;\n";
                 if (has_seq_udp_) o += "  uint8_t old_e" + std::to_string(k) + "_" + std::to_string(i) + " = 0;\n";
             }
@@ -32084,7 +32115,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         if (startup_edges_ || use_coro_)
             for (size_t k = 0; k < parts_.size(); ++k)
                 for (size_t i = 0; i < parts_[k].edge_code.size(); ++i)
-                    o += "    prev_e" + std::to_string(k) + "_" + std::to_string(i) + " = " + parts_[k].edge_code[i] + ";\n";
+                    o += "    " + set_last_level(k, i, parts_[k].edge_code[i]) + "\n";
         if (startup_edges_) {
             for (size_t i = 0; i < parts_[0].chg_code.size(); ++i)
                 o += "    prev_c0_" + std::to_string(i) + " = " + parts_[0].chg_code[i] + ";\n";
@@ -32093,7 +32124,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             // A declaration initializer comes before every process, so a clock declared as 1 has no edge at time 0.
             for (size_t k = 0; k < parts_.size(); ++k)
                 for (size_t i = 0; i < parts_[k].edge_code.size(); ++i)
-                    o += "    prev_e" + std::to_string(k) + "_" + std::to_string(i) + " = " + parts_[k].edge_code[i] + ";\n";
+                    o += "    " + set_last_level(k, i, parts_[k].edge_code[i]) + "\n";
         }
         const bool sync_initial_nba = !use_coro_ && !has_delay_ &&
             std::any_of(items_.begin(), items_.end(), [](const auto& it) { return it->k == IK::Initial; });
@@ -32135,9 +32166,9 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         for (size_t k = 0; k < parts_.size(); ++k) {
             for (size_t i = 0; i < parts_[k].edge_code.size(); ++i) {
                 if (opts_.x_initial_edge)
-                    o += "    prev_e" + std::to_string(k) + "_" + std::to_string(i) + " = static_cast<uint8_t>((" + parts_[k].edge_code[i] + ") ^ 1u);\n";
+                    o += "    " + set_last_level(k, i, "static_cast<uint8_t>((" + parts_[k].edge_code[i] + ") ^ 1u)") + "\n";
                 else
-                    o += "    prev_e" + std::to_string(k) + "_" + std::to_string(i) + " = " + parts_[k].edge_code[i] + ";\n";
+                    o += "    " + set_last_level(k, i, parts_[k].edge_code[i]) + "\n";
             }
             for (size_t i = 0; i < parts_[k].chg_code.size(); ++i)
                 o += "    prev_c" + std::to_string(k) + "_" + std::to_string(i) + " = " + parts_[k].chg_code[i] + ";\n";
@@ -32258,6 +32289,21 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 o += wait_processes_ ? "      for (;;) {\n"
                                      : "      for (int _act = 0; _act < 8; ++_act) {\n";
                 for (size_t i = 0; i < P.edge_code.size(); ++i) o += "        const uint8_t c" + std::to_string(i) + " = " + P.edge_code[i] + ";\n";
+                const bool packed = packs_edges(k);
+                // Whether nothing but the edges starts a process
+                const bool edges_only = packed && P.chg_code.empty() && !delayed_edges_ && !(has_delay_ && !oscillators_.empty()) &&
+                    std::all_of(P.seq.begin(), P.seq.end(), [&](int i) {
+                        const Item& it = *items_[static_cast<size_t>(i)];
+                        return it.wait_process < 0 && it.delayed_edge < 0 && !it.edge_use.empty();
+                    });
+                if (packed) {
+                    std::string now;
+                    for (size_t i = 0; i < P.edge_code.size(); ++i)
+                        now += (i ? " | " : "") + std::string("static_cast<uint64_t>(c") + std::to_string(i) + ")" + (i ? " << " + std::to_string(i) : "");
+                    o += "        const uint64_t _levels = " + now + ";\n";
+                    if (edges_only) o += "        if (_levels == prev_e" + K + ") break;\n";
+                    o += "        const uint64_t _rose = _levels & ~prev_e" + K + ", _fell = prev_e" + K + " & ~_levels;\n";
+                }
                 for (size_t i = 0; i < P.chg_code.size(); ++i) o += "        const " + P.chg_types[i] + " cc" + std::to_string(i) + " = " + P.chg_code[i] + ";\n";
                 int j = 0;
                 std::string any;
@@ -32268,10 +32314,15 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 for (int ii : P.seq) {
                     const Item& it = *items_[static_cast<size_t>(ii)];
                     std::string t;
-                    for (auto& [id, pos] : it.edge_use) {
+                    if (packed && it.wait_process < 0 && !it.edge_use.empty()) {
+                        std::array<uint64_t, 2> edges{};
+                        for (auto& [id, pos] : it.edge_use) edges[pos ? 0 : 1] |= uint64_t{1} << id;
+                        t = "((" + (edges[0] ? "(_rose & " + lit(edges[0]) + ")" : "") + (edges[0] && edges[1] ? " | " : "") +
+                            (edges[1] ? "(_fell & " + lit(edges[1]) + ")" : "") + ") != 0)";
+                    } else for (auto& [id, pos] : it.edge_use) {
                         if (!t.empty()) t += " || ";
                         const auto prev = it.wait_process >= 0 ? "_wait_last" + std::to_string(it.wait_process)
-                                                              : "prev_e" + K + "_" + std::to_string(id);
+                                                              : last_level(k, static_cast<size_t>(id));
                         t += pos ? "(c" + std::to_string(id) + " && !" + prev + ")"
                                  : "(!c" + std::to_string(id) + " && " + prev + ")";
                     }
@@ -32313,7 +32364,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     run.push_back({j, seq_id[ii], ii});
                     ++j;
                 }
-                for (size_t i = 0; i < P.edge_code.size(); ++i) {
+                if (packed) o += "        prev_e" + K + " = _levels;\n";
+                for (size_t i = 0; i < P.edge_code.size() && !packed; ++i) {
                     if (has_seq_udp_)
                         o += "        old_e" + K + "_" + std::to_string(i) + " = prev_e" + K + "_" + std::to_string(i) + ";\n";
                     o += "        prev_e" + K + "_" + std::to_string(i) + " = c" + std::to_string(i) + ";\n";
@@ -32353,8 +32405,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                             if (!quiet_seqs_.count(ready.item)) moves[ready.trigger].second |= cause->second;
                         }
                 for (const auto& [t, move] : moves)
-                    o += "        if (t" + std::to_string(t) + ") { _due |= " + lit(move.first) + ";" +
-                         (move.second ? " _changed |= " + lit(move.second) + ";" : std::string()) + " }\n";
+                    o += "        _due |= t" + std::to_string(t) + " ? " + lit(move.first) + " : 0;\n" +
+                         (move.second ? "        _changed |= t" + std::to_string(t) + " ? " + lit(move.second) + " : 0;\n" : std::string());
                 // Without delays the later peers follow from the triggers, for those processes that may finish.
                 std::unordered_map<int, std::string> pending;
                 if (wait_processes_ && !counts) {
@@ -32375,11 +32427,27 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 std::string stores;
                 std::set<std::string> stored; // Triggers of the direct registers
                 std::unordered_map<int, std::string> joined; // Call that replaces the first process of each group
+                std::unordered_set<int> gone;                // The other processes of the groups
+                // Processes that only schedule updates can run in any order. Not those that share a variable which one of
+                // them stores at once.
+                std::unordered_map<int, int> at_once; // How many processes use each such variable
+                for (const auto& ready : run)
+                    for (int w : items_[static_cast<size_t>(ready.item)]->rw.writes)
+                        if (stored_at_once_.count(w)) at_once[w] = 0;
+                for (const auto& ready : run) {
+                    const auto& rw = items_[static_cast<size_t>(ready.item)]->rw;
+                    for (auto& [id, count] : at_once) count += rw.reads.count(id) || rw.writes.count(id);
+                }
+                const auto any_order = [&](int item) {
+                    const Item& it = *items_[static_cast<size_t>(item)];
+                    if (!quiet_seqs_.count(item) || it.wait_process >= 0 || !only_computes(reached_code(it.code))) return false;
+                    const auto shared = [&](int id) { const auto n = at_once.find(id); return n != at_once.end() && n->second > 1; };
+                    return std::none_of(it.rw.writes.begin(), it.rw.writes.end(), shared) && std::none_of(it.rw.reads.begin(), it.rw.reads.end(), shared);
+                };
                 if (skips_settle_ && !counts) {
                     struct Group { std::vector<int> items; std::string yes, no; std::set<int> writes, words; };
                     using Groups = std::map<std::pair<int, std::string>, Group>;
                     Groups groups, last; // The last ones store registers at once
-                    std::unordered_set<int> gone;
                     const auto finish = [&](int trigger, const std::string& condition, Group& g, bool direct) {
                         if (g.items.size() > (direct ? 0 : 1)) {
                             const std::string name = "_seq_group" + K + "_" + std::to_string(joined.size() + stores.size());
@@ -32404,7 +32472,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                         const Item& it = *items_[static_cast<size_t>(ready.item)];
                         const bool direct = direct_seqs_.count(ready.item) != 0;
                         auto parts = quiet_seqs_.count(ready.item) ? only_branches(it.code) : std::nullopt;
-                        if (!direct && (!parts || it.wait_process >= 0 || !only_computes(reached_code(it.code)) || names(it.code, "return"))) {
+                        if (!direct && ((!parts && !any_order(ready.item)) || it.wait_process >= 0 || !only_computes(reached_code(it.code)) || names(it.code, "return"))) {
                             for (auto& [key, g] : groups) finish(key.first, key.second, g, false);
                             continue;
                         }
@@ -32415,7 +32483,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                                     parts.reset();
                                     break;
                                 }
-                        if (!parts) parts = Branches{"", it.code, ""};
+                        if (!parts) parts = Branches{"", direct ? it.code : "    {\n" + it.code + "    }\n", ""};
                         Group& g = (direct ? last : groups)[{ready.trigger, parts->condition}];
                         if (g.yes.size() + g.no.size() > 32 * 1024 || intersects(it.rw.writes, g.writes)) finish(ready.trigger, parts->condition, g, direct);
                         g.items.push_back(ready.item);
@@ -32429,6 +32497,41 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     }
                     for (auto& [key, g] : groups) finish(key.first, key.second, g, false);
                     for (auto& [key, g] : last) finish(key.first, key.second, g, true);
+                    std::erase_if(run, [&](const Run& ready) { return gone.count(ready.item) != 0; });
+                }
+                // Between two others, the processes that can run in any order go together by clock.
+                if (skips_settle_ && !counts && pending.empty()) {
+                    const auto free = [&](const Run& r) { return any_order(r.item); };
+                    for (auto from = run.begin(); from != run.end();) {
+                        from = std::find_if(from, run.end(), free);
+                        const auto to = std::find_if_not(from, run.end(), free);
+                        std::stable_sort(from, to, [](const Run& a, const Run& b) { return a.trigger < b.trigger; });
+                        // The small ones of a clock that were not joined above share a function, which saves their calls.
+                        for (auto at = from; at != to;) {
+                            const auto end = std::find_if(at, to, [&](const Run& r) { return r.trigger != at->trigger; });
+                            std::string body;
+                            std::vector<int> items;
+                            const auto finish = [&] {
+                                if (items.size() > 1) {
+                                    const std::string name = "_seq_group" + K + "_" + std::to_string(joined.size() + stores.size());
+                                    joined_seqs += "  void " + name + "() {\n" + body + "  }\n";
+                                    joined[items.front()] = name + "();";
+                                    gone.insert(items.begin() + 1, items.end());
+                                }
+                                body.clear();
+                                items.clear();
+                            };
+                            for (; at != end; ++at) {
+                                const std::string& code = items_[static_cast<size_t>(at->item)]->code;
+                                if (joined.count(at->item) || names(code, "return") || code.size() > 4096) continue;
+                                if (body.size() + code.size() > 32 * 1024) finish();
+                                body += "    {\n" + code + "    }\n";
+                                items.push_back(at->item);
+                            }
+                            finish();
+                        }
+                        from = to;
+                    }
                     std::erase_if(run, [&](const Run& ready) { return gone.count(ready.item) != 0; });
                 }
                 // Thousands of calls in one loop take a compiler minutes. Then the calls of a clock go into functions, and

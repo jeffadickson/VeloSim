@@ -83,7 +83,7 @@ set(registered_probes
   buspieces
   splitblocks
   splitkeeps
-  consttables consttableonly waitskip splitbus sharedreset localwires
+  consttables consttableonly waitskip manyclocks splitbus sharedreset localwires
   directregs outlinedregs paddedregs viflogic manyregs
   forceskip
   quietclock
