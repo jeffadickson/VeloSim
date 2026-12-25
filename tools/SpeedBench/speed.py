@@ -489,15 +489,13 @@ class Bench:
     def fetch(self):
         """Bring every source to its newest main, or to its fixed commit. Without a network, use what is here."""
         self.src.mkdir(parents=True, exist_ok=True)
-        optional = {name: tuple(place.split()) for name, place in OPEN["repositories"].items()}
-        for name, (address, commit) in {**SOURCES, **optional}.items():
+        for name, (address, commit) in SOURCES.items():
             tree = self.src / name
             for attempt in range(4):
                 try:
                     if not (tree / ".git").exists():
                         shutil.rmtree(tree, ignore_errors=True)
-                        self.git("clone", "-q", *(["--filter=blob:none"] if name in optional else []), address, str(tree),
-                                 limit=600)
+                        self.git("clone", "-q", address, str(tree), limit=600)
                     elif commit is None:
                         self.git("fetch", "-q", "origin", "main", cwd=tree, limit=90)
                     self.git("checkout", "-q", "--detach", "--force", commit or "origin/main", cwd=tree)
@@ -506,13 +504,33 @@ class Bench:
                     last = str(error)
                     time.sleep(20 * attempt)
             else:
-                if name in optional:
-                    self.notes.append(f"{name} could not be fetched, so the designs that need it were left out ({last[:160]}).")
-                    shutil.rmtree(tree, ignore_errors=True)
-                    continue
                 if not (tree / ".git").exists():
                     raise SystemExit(f"Can't get {name}: {last}")
                 self.notes.append(f"{name} could not be fetched, so its last copy was used ({last[:160]}).")
+
+    def fetch_open(self) -> set:
+        """Bring the repositories of the open designs to their fixed commits. Returns those that are missing.
+
+        They get ten minutes in all, so that a slow network doesn't take the time of the other designs.
+        """
+        end = time.time() + 600
+        missing = set()
+        for name, place in OPEN["repositories"].items():
+            address, commit = place.split()
+            tree = self.src / name
+            try:
+                if (tree / ".git").exists() and (self.options.no_fetch or self.git("rev-parse", "HEAD", cwd=tree) == commit):
+                    continue
+                if self.options.no_fetch:
+                    raise Failure("no fetching")
+                shutil.rmtree(tree, ignore_errors=True)
+                self.git("clone", "-q", "--filter=blob:none", "--no-checkout", address, str(tree), limit=max(end - time.time(), 1))
+                self.git("checkout", "-q", "--detach", commit, cwd=tree, limit=max(end - time.time(), 1))
+            except (Failure, subprocess.TimeoutExpired) as error:
+                self.notes.append(f"{name} could not be fetched, so the designs that need it were left out ({str(error)[:160]}).")
+                shutil.rmtree(tree, ignore_errors=True)
+                missing.add(name)
+        return missing
 
     def use_newest_script(self):
         """Once this script is on main, the copy there runs, so fixes to it arrive by themselves."""
@@ -1081,7 +1099,7 @@ def main():
     results.open()
     date = datetime.date.today().isoformat()
     earlier = results.before(date)
-    missing = {name for name in OPEN["repositories"] if not (bench.src / name / ".git").exists()}
+    missing = bench.fetch_open()
     designs = own_designs(bench.src) + open_designs(bench.src, missing) + [rtlmeter_design(bench.src, name) for name in RTLMETER]
     if options.designs:
         wanted = options.designs.split(",")
