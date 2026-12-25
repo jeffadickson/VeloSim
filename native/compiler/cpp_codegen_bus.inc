@@ -17,7 +17,7 @@
 
     // A read of a split bus of which only bits inside a piece are wanted. The select around it finds
     // them in the text with read_of_piece(). The name of the bus stays in text that no select takes
-    // apart, so that folded_in() reports it and the bus is kept whole.
+    // apart, so that misplaced_wires() reports it and the bus is kept whole.
     static std::string piece_text(const std::string& value, int64_t lo, uint32_t w, std::string_view bus) {
         return "(" + value + ")._piece(" + std::to_string(lo) + ", " + std::to_string(w) + ", " + std::string(bus) + ")";
     }
@@ -41,11 +41,11 @@
     // Uses the accesses found by the first pass. A bus qualifies if every access is at a constant position and every
     // read lies within bits that are written together. True if logic must be generated again.
     bool split_buses() {
-        if (!removes_wires()) return false;
+        if (!may_drop_wires()) return false;
         std::unordered_map<int, Sig*> open;
         std::unordered_map<std::string_view, int> ids;
         for (const auto& s : sigs_) {
-            if (s->w < 2 || !may_remove(s.get())) continue;
+            if (s->w < 2 || !plain_wire(*s)) continue;
             open[s->id] = s.get();
             ids.emplace(s->cpp, s->id);
         }

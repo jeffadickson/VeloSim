@@ -235,6 +235,14 @@ package regs_pkg;
       end
       for (int i = 0; i < 16; i++) m.mem.write(status, i, 32'h0101_0101 * i);
       for (int i = 0; i < 16; i++) begin m.mem.read(status, i, data); `EXPECT(data, 32'h0101_0101 * i) end
+      repeat (8) begin
+        if (!m.ctrl.randomize() with { limit.value == 9; enable.value == 1; mode.value inside {[3:5]}; }) `uvm_error("RAND", "ctrl")
+        m.ctrl.update(status); m.ctrl.read(status, data);
+        `EXPECT(data[15:8], 9) `EXPECT(data[0], 1) `EXPECT(data[7:1] inside {[3:5]}, 1)
+      end
+      if (m.ctrl.randomize() with { limit.value == 9; limit.value > 12; }) `uvm_error("RAND", "contradiction")
+      if (!m.randomize() with { ctrl.limit.value > irq.pending.value; irq.pending.value > 3; scratch[2].value.value == 32'h77; }) `uvm_error("RAND", "block")
+      `EXPECT(m.ctrl.limit.value > m.irq.pending.value && m.irq.pending.value > 3, 1) `EXPECT(m.scratch[2].value.value, 32'h77)
       `EXPECT(m.default_map.get_reg_by_offset('h18) == m.scratch[2], 1)
       `EXPECT(m.get_reg_by_name("irq") == m.irq, 1)
     endtask

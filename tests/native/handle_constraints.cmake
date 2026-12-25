@@ -126,15 +126,22 @@ check_model(state_bounds state_bounds "state bounds checked")
 
 check_model(inherited_modes inherited_modes "inherited modes checked")
 
-# A second leaf in a derived parent cannot be committed independently.
+# Both leaves of a derived parent are drawn together.
 file(WRITE "${root}/derived_pair.sv" "class Leaf; rand int x; endclass
-class Parent; rand Leaf first; endclass
+class Parent; rand Leaf first; function new(); first=new; endfunction endclass
 class Child extends Parent; rand Leaf second; endclass
-module t; Child c; initial begin c=new; if (c.randomize()) $stop; end endmodule\n")
-execute_process(COMMAND "${CC_MODEL}" --cc --top t --verilator-compat --Mdir "${root}/derived_pair"
-  "${root}/derived_pair.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
-if(NOT rc STREQUAL "1" OR NOT err MATCHES "RAND_CHILD_GRAPH" OR EXISTS "${root}/derived_pair/Vt.h")
-  message(FATAL_ERROR "inherited child rejection [${rc}] ${err}")
+module t; Child c; int a, b, same; initial begin c=new; if (!c.randomize() || c.second!=null) $stop;
+  c.second=new; repeat (8) begin if (!c.randomize()) $stop; a|=c.first.x; b|=c.second.x; same+=int'(c.first.x==c.second.x); end
+  if (a==0 || b==0 || same>1) $stop; $display(\"derived pair checked\"); $finish; end endmodule\n")
+execute_process(COMMAND "${CC_MODEL}" --binary --top t --verilator-compat --Mdir "${root}/derived_pair"
+  "${root}/derived_pair.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 1200)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "derived pair build [${rc}] ${err}")
+endif()
+execute_process(COMMAND "${root}/derived_pair/Vt${EXT}" RESULT_VARIABLE rc OUTPUT_VARIABLE out TIMEOUT 120)
+string(REPLACE "\r" "" out "${out}")
+if(NOT rc STREQUAL "0" OR NOT out STREQUAL "derived pair checked\n")
+  message(FATAL_ERROR "derived pair trace [${rc}] ${out}")
 endif()
 
 check_model(automatic_entry automatic_entry "block entry checked")

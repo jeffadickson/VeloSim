@@ -34,6 +34,7 @@
 #include <numeric>
 #include <random>
 #include <set>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -683,8 +684,9 @@ struct SigDesc { std::string name, full; int32_t scope = 0; void* ptr = nullptr;
 struct ArrDesc { std::string name, full; int32_t scope = 0; void* base = nullptr; uint32_t ew = 1, stride = 1; int64_t lo = 0, depth = 0; int64_t left = INT64_MIN, right = 0; bool sgn = false; uint32_t b_offset = 0; int kind = 0; std::vector<std::pair<int64_t, int64_t>> bounds; };
 
 struct View { void* ptr = nullptr; uint32_t width = 1; bool sgn = false; void* b_ptr = nullptr; bool dirty_w = false; };
-// Set when a host write lands on a signal the model does not already track as an input; the model re-runs its combinational logic.
-inline bool g_dirty = true;
+// Counts host writes to signals that a model does not track as inputs. Each model compares it with the count it last
+// saw, and recalculates its combinational logic when they differ.
+inline uint64_t g_host_writes = 1;
 
 // The value the design itself stored: forced bits come from `base`, the others from the visible value.
 template <class T, class M> T host_unforced(const T& shown, const M& forced, const T& base) {
@@ -766,7 +768,7 @@ inline uint64_t v_read64(const View& v) {
     uint64_t x; std::memcpy(&x, v.ptr, 8); return x;
 }
 inline void v_write(const View& v, const uint64_t* in) {
-    if (v.dirty_w) g_dirty = true;
+    if (v.dirty_w) ++g_host_writes;
     if (v.b_ptr) {
         const uint32_t n = nwords(v.width); uint64_t* pa = static_cast<uint64_t*>(v.ptr); uint64_t* pb = static_cast<uint64_t*>(v.b_ptr);
         const uint64_t tm = (v.width % 64u) ? mask64(v.width % 64u) : ~0ULL;
@@ -802,7 +804,7 @@ struct Planes {
     explicit Planes(uint32_t n) { if (n <= 8) { a = sa; b = sb; } else { ha.assign(n, 0); hb.assign(n, 0); a = ha.data(); b = hb.data(); } }
 };
 inline void v_write_ab(const View& v, const uint64_t* a, const uint64_t* b) {
-    if (v.dirty_w) g_dirty = true;
+    if (v.dirty_w) ++g_host_writes;
     const uint32_t n = nwords(v.width);
     if (!v.b_ptr) { Planes t(n); for (uint32_t i = 0; i < n; ++i) t.a[i] = a[i] & ~b[i]; v_write(v, t.a); return; }
     const uint64_t tm = (v.width % 64u) ? mask64(v.width % 64u) : ~0ULL;
@@ -3387,6 +3389,8 @@ struct VSlotRef {
     ~VSlotRef() { reset(); }
 
     inline static VSlotRef make(std::coroutine_handle<> c, std::shared_ptr<VProc> proc);
+    // Gives up the slot, whose coroutine is taken already, and returns its process.
+    inline std::shared_ptr<VProc> retire() noexcept;
     void reset() noexcept {
         if (!p) return;
         auto* s = std::exchange(p, nullptr);
@@ -3485,35 +3489,39 @@ template<size_t Bytes, size_t Count> constexpr std::array<RegisterBlocks, (Bytes
     return runs;
 }
 
-// One bit for each of up to 64 bytes that differ.
-inline uint64_t differing_bytes(const unsigned char* a, const unsigned char* b, size_t count) {
-    uint64_t bits = 0;
+// One bit for each of 64 bytes that differ.
+inline uint64_t differing_bytes(const unsigned char* a, const unsigned char* b) {
 #if defined(__AVX2__)
-    if (count >= 64) {
-        const auto half = [&](size_t at) {
-            const __m256i x = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + at)), y = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b + at));
-            return static_cast<uint64_t>(static_cast<uint32_t>(~_mm256_movemask_epi8(_mm256_cmpeq_epi8(x, y))));
-        };
-        return half(0) | half(32) << 32;
-    }
+    const auto half = [&](size_t at) {
+        const __m256i x = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + at)), y = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b + at));
+        return static_cast<uint64_t>(static_cast<uint32_t>(~_mm256_movemask_epi8(_mm256_cmpeq_epi8(x, y))));
+    };
+    return half(0) | half(32) << 32;
 #elif defined(__SSE2__) || defined(_M_X64)
-    if (count >= 64) {
-        const auto quarter = [&](size_t at) {
-            const __m128i x = _mm_loadu_si128(reinterpret_cast<const __m128i*>(a + at)), y = _mm_loadu_si128(reinterpret_cast<const __m128i*>(b + at));
-            return static_cast<uint64_t>(~_mm_movemask_epi8(_mm_cmpeq_epi8(x, y)) & 0xffff);
-        };
-        return quarter(0) | quarter(16) << 16 | quarter(32) << 32 | quarter(48) << 48;
-    }
-#endif
-    for (size_t at = 0; at < count; at += 8) {
-        uint64_t x = 0, y = 0;
-        const size_t size = std::min<size_t>(8, count - at);
-        std::memcpy(&x, a + at, size);
-        std::memcpy(&y, b + at, size);
+    const auto quarter = [&](size_t at) {
+        const __m128i x = _mm_loadu_si128(reinterpret_cast<const __m128i*>(a + at)), y = _mm_loadu_si128(reinterpret_cast<const __m128i*>(b + at));
+        return static_cast<uint64_t>(_mm_movemask_epi8(_mm_cmpeq_epi8(x, y)));
+    };
+    return ~(quarter(0) | quarter(16) << 16 | quarter(32) << 32 | quarter(48) << 48);
+#else
+    uint64_t bits = 0;
+    for (size_t at = 0; at < 64; at += 8) {
+        uint64_t x, y;
+        std::memcpy(&x, a + at, 8);
+        std::memcpy(&y, b + at, 8);
         if (x == y) continue;
-        for (size_t i = 0; i < size; ++i) bits |= static_cast<uint64_t>(a[at + i] != b[at + i]) << (at + i);
+        for (size_t i = 0; i < 8; ++i) bits |= static_cast<uint64_t>(a[at + i] != b[at + i]) << (at + i);
     }
     return bits;
+#endif
+}
+
+// The same for the end of a struct. Apart, because a compiler keeps less in registers around the loop over all blocks with it.
+[[gnu::noinline]] inline uint64_t differing_last_bytes(const unsigned char* a, const unsigned char* b, size_t count) {
+    unsigned char x[64]{}, y[64]{};
+    std::memcpy(x, a, count);
+    std::memcpy(y, b, count);
+    return differing_bytes(x, y);
 }
 
 // Bytes of a block that belong to registers, the last byte of each owner's share, and all before it in that share.
@@ -3541,9 +3549,9 @@ template<size_t Bytes> constexpr std::array<RegisterBytes, (Bytes + 63) / 64> re
 struct FirstMarks { uint32_t word[3]; uint64_t bits[3]; uint32_t next, end; };
 template<size_t Count, size_t Marks> constexpr std::array<FirstMarks, Count> first_marks(const RegisterAt (&regs)[Count], const ReaderMark (&marks)[Marks]) {
     std::array<FirstMarks, Count> all{};
-    for (size_t r = 0; r + 1 < Count; ++r) {
-        size_t next = r + 1;
-        while (regs[next].first == regs[r].first) ++next;
+    size_t next = Count - 1; // The first register after this one with other readers
+    for (size_t r = Count - 1; r-- > 0;) {
+        if (regs[r + 1].first != regs[r].first) next = r + 1;
         uint32_t m = regs[r].first;
         for (size_t i = 0; i < std::size(all[r].word); ++i) {
             all[r].word[i] = marks[m].word;
@@ -3573,7 +3581,7 @@ inline void mark_changed(const Regs& old_values, const Regs& new_values, uint64_
         for (size_t block = runs[n].from; block < runs[n].to; ++block) {
             const size_t at = block * 64;
             const auto [used, last, before] = blocks[block];
-            const uint64_t bytes = differing_bytes(a + at, b + at, std::min<size_t>(64, sizeof(Regs) - at)) & used;
+            const uint64_t bytes = (block < sizeof(Regs) / 64 ? differing_bytes(a + at, b + at) : differing_last_bytes(a + at, b + at, sizeof(Regs) - at)) & used;
             // Adding ones before the last byte of a register carries into it if any of them differs.
             changed[count] = {(((bytes & ~last) + before) | bytes) & last, at};
             count += changed[count].bits != 0;
@@ -3773,6 +3781,18 @@ inline VSlotRef VSlotRef::make(std::coroutine_handle<> c, std::shared_ptr<VProc>
     return ref;
 }
 
+inline std::shared_ptr<VProc> VSlotRef::retire() noexcept {
+    if (p->strong != 1 || p->weak != 1 || !p->proc || p->proc->spare_slot) {
+        auto proc = p->proc;
+        reset();
+        return proc;
+    }
+    // The usual case: nothing else names the slot, so it and the reference change hands uncounted.
+    auto proc = std::move(p->proc);
+    proc->spare_slot.reset(std::exchange(p, nullptr));
+    return proc;
+}
+
 inline void VSlotRef::release(VCoroSlot* s) noexcept {
     if (auto c = std::exchange(s->coro, nullptr)) c.destroy();
     // Dropping the process can free it, along with a slot it was just given back.
@@ -3847,13 +3867,11 @@ struct VCoroHandle {
             }
         }
         auto c = std::exchange(s->coro, nullptr);
-        auto p = s->proc;
-        if (p) {
+        if (VProc* p = s->proc.get()) {
             if (p->suspended_slot.p == s.get()) p->suspended_slot.reset();
             if (p->state != VProc::KILLED) p->state = VProc::RUNNING;
         }
-        s.reset();
-        VProcActiveGuard _active_guard{std::move(p)};
+        VProcActiveGuard _active_guard{s.retire()};
         c.resume();
         return true;
     }
@@ -3867,14 +3885,16 @@ struct VWaitList {
     size_t sweep_at = 64;
 
     void add(VCoroHandle&& h) {
-        std::vector<VCoroHandle> dead;
-        if (items.size() >= sweep_at) {
-            auto first_dead = std::stable_partition(items.begin(), items.end(),
-                                                    [](const VCoroHandle& w) { return !w.dead(); });
-            dead.assign(std::make_move_iterator(first_dead), std::make_move_iterator(items.end()));
-            items.erase(first_dead, items.end());
-            sweep_at = std::max<size_t>(64, items.size() * 2);
+        if (items.size() < sweep_at) {
+            items.push_back(std::move(h));
+            return;
         }
+        std::vector<VCoroHandle> dead;
+        auto first_dead = std::stable_partition(items.begin(), items.end(),
+                                                [](const VCoroHandle& w) { return !w.dead(); });
+        dead.assign(std::make_move_iterator(first_dead), std::make_move_iterator(items.end()));
+        items.erase(first_dead, items.end());
+        sweep_at = std::max<size_t>(64, items.size() * 2);
         items.push_back(std::move(h));
         // Releasing a waiter can run destructors that reach this list, so `dead` goes last.
     }
@@ -3883,6 +3903,10 @@ struct VWaitList {
 
     // Moves the live waiters to the end of `to`. Both lists keep their storage.
     void move_live_to(std::vector<VCoroHandle>& to) {
+        if (to.empty() && std::none_of(items.begin(), items.end(), [](const VCoroHandle& w) { return w.dead(); })) {
+            items.swap(to);
+            return;
+        }
         std::vector<VCoroHandle> dead;
         for (auto& h : items) (h.dead() ? dead : to).push_back(std::move(h));
         items.clear();
@@ -3898,6 +3922,11 @@ struct VResumeBatch {
 
 private:
     bool resume_all(std::vector<VCoroHandle>& queue) {
+        if (queue.size() == 1) {
+            VCoroHandle only = std::move(queue.front());
+            queue.clear();
+            return only.resume();
+        }
         auto batch = std::move(storage);
         batch.swap(queue);
         bool any = false;
@@ -6179,8 +6208,99 @@ public:
 };
 // The temporary, and so the write back, ends with the full expression that contains the call.
 template <class D, bool Out, class S>
-FixedArrayArg<D, Out, S> fixed_array_arg(S& src, int64_t base, std::vector<FixedArrayAxis> axes) {
+FixedArrayArg<D, Out, std::remove_reference_t<S>> fixed_array_arg(S&& src, int64_t base, std::vector<FixedArrayAxis> axes) {
     return {src, base, std::move(axes)};
+}
+
+// Reads one value from a word. `at` is its lowest bit.
+template <class T> void read_bits(T& value, const uint64_t* words, uint32_t at, uint32_t width) {
+    if constexpr (std::is_integral_v<T>) value = static_cast<T>(word_bits(words, at, width));
+    else for (uint32_t k = 0; k * 64 < width; ++k) value.w[k] = word_bits(words, at + k * 64, std::min(width - k * 64, 64u));
+}
+
+// The reverse, into bits that are still zero.
+template <class T> void write_bits(const T& value, uint64_t* words, uint32_t at, uint32_t width) {
+    const auto put = [&](uint64_t bits, uint32_t low, uint32_t count) {
+        const uint32_t word = low / 64, shift = low % 64;
+        if (count < 64) bits &= (uint64_t{1} << count) - 1;
+        words[word] |= bits << shift;
+        if (shift + count > 64) words[word + 1] |= bits >> (64 - shift);
+    };
+    if constexpr (std::is_integral_v<T>) put(static_cast<uint64_t>(value), at, width);
+    else for (uint32_t k = 0; k * 64 < width; ++k) put(value.w[k], at + k * 64, std::min(width - k * 64, 64u));
+}
+
+// The place of the k-th element, counted from the left, in an array variable.
+inline size_t declared_slot(size_t k, std::span<const FixedArrayAxis> axes) {
+    size_t slot = 0, stride = 1;
+    for (auto axis = axes.rbegin(); axis != axes.rend(); ++axis) {
+        const size_t i = k % axis->count;
+        slot += (axis->mirrored ? axis->count - 1 - i : i) * stride;
+        stride *= axis->count;
+        k /= axis->count;
+    }
+    return slot;
+}
+
+// A fixed array inside a structure that is stored as one word, copied to an array of its own.
+// The leftmost element has the highest bits. Mirrored axes are declared as [high:low].
+template <class D, class W>
+D array_from_bits(const W& word, uint32_t width, std::initializer_list<FixedArrayAxis> axes) {
+    uint64_t single = 0;
+    const uint64_t* words = &single;
+    if constexpr (std::is_integral_v<W>) single = static_cast<uint64_t>(word);
+    else words = word.w;
+    D result{};
+    for (size_t k = 0; k < result.size(); ++k)
+        read_bits(result[declared_slot(k, {axes.begin(), axes.size()})], words, static_cast<uint32_t>(result.size() - 1 - k) * width, width);
+    return result;
+}
+
+// A fixed array member of a structure, which has one array inside the other for its dimensions,
+// passed as one flat array. An output is copied back when the full expression ends.
+template <class D, size_t Rank, bool Out, class S> class RecordArrayArg {
+    S& src_;
+    std::array<FixedArrayAxis, Rank> axes_;
+    D value_{};
+    template <size_t Level, class T, class Visit> static void visit(T& value, size_t& k, Visit& each) {
+        if constexpr (Level == Rank) each(value, k++);
+        else for (auto& row : value) visit<Level + 1>(row, k, each);
+    }
+public:
+    RecordArrayArg(S& src, const FixedArrayAxis (&axes)[Rank]) : src_(src), axes_(std::to_array(axes)) {
+        size_t k = 0;
+        auto read = [&](const auto& element, size_t i) { value_[declared_slot(i, axes_)] = element; };
+        visit<0>(src_, k, read);
+    }
+    RecordArrayArg(const RecordArrayArg&) = delete;
+    RecordArrayArg& operator=(const RecordArrayArg&) = delete;
+    ~RecordArrayArg() {
+        if constexpr (Out) {
+            size_t k = 0;
+            auto write = [&](auto& element, size_t i) { element = value_[declared_slot(i, axes_)]; };
+            visit<0>(src_, k, write);
+        }
+    }
+    D& ref() { return value_; }
+};
+template <class D, size_t Rank, bool Out, class S>
+RecordArrayArg<D, Rank, Out, std::remove_reference_t<S>> record_array_arg(S&& src, const FixedArrayAxis (&axes)[Rank]) {
+    return {src, axes};
+}
+
+// The same copy for an output argument. The full expression that contains the call ends with the store.
+template <class D, class Store> class WordArrayArg {
+    D value_;
+    Store store_;
+public:
+    WordArrayArg(D value, Store store) : value_(std::move(value)), store_(std::move(store)) {}
+    WordArrayArg(const WordArrayArg&) = delete;
+    WordArrayArg& operator=(const WordArrayArg&) = delete;
+    ~WordArrayArg() { store_(value_); }
+    D& ref() { return value_; }
+};
+template <class D, class Store> WordArrayArg<D, Store> word_array_arg(D value, Store store) {
+    return {std::move(value), std::move(store)};
 }
 
 struct DpiNoStore { template <class T> void operator()(const T&) const {} };

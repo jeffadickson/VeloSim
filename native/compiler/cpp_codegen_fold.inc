@@ -1,5 +1,6 @@
-// Puts the expression of a wire that is read once into the place that reads it.
-// Part of class Gen; see fold_wires().
+// Combinational wires that need no storage in the model. Part of class Gen.
+// fold_wires() puts the driver of a wire that is read once into the place that reads it.
+// keep_wires_local() keeps a wire that only one block of settled logic uses in a local variable there.
 
     struct Fold { Item* driver = nullptr; Item* reader = nullptr; };
     std::unordered_map<int, Fold> folds_;             // wires that have no storage, by signal id
@@ -97,26 +98,25 @@
         return code;
     }
 
-    // Whether nothing outside the generated logic can look at the model's wires.
-    bool removes_wires() const {
-        return opts_.fold_wires && opts_.inline_processes && !opts_.four_state && !vpi() && !opts_.root_access && !opts_.savable &&
+    // Whether wires may lose their storage: nothing outside the model can look at them.
+    bool may_drop_wires() const {
+        return opts_.fold_wires && opts_.inline_processes && !opts_.four_state && !registry() && !opts_.root_access && !opts_.savable &&
                !cov_active_ && !any_force_ && !opts_.x_initial_mode && !opts_.x_assign_mode;
     }
 
-    // Whether a signal is a plain variable of the model that could go.
-    bool may_remove(const Sig* s) const {
-        return !(s->local || s->copy_of || s->top_port || s->nba || s->forced || s->vkind || s->mixed_record ||
-                 s->string_record || s->parr || s->alias_of || s->static_prop || s->is_static_formal || s->is_scalar_ref ||
-                 s->init || s->cpp.empty() || !std::all_of(s->cpp.begin(), s->cpp.end(), ident_char) ||
-                 (fold_keep_ && fold_keep_->contains(s->cpp)));
+    // An internal variable that holds a plain number.
+    bool plain_wire(const Sig& s) const {
+        return !s.local && !s.copy_of && !s.top_port && !s.nba && !s.forced && !s.vkind && !s.mixed_record && !s.string_record &&
+               !s.parr && !s.alias_of && !host_writes(&s) && !s.static_prop && !s.is_static_formal && !s.is_scalar_ref && !s.init &&
+               !s.cpp.empty() && std::all_of(s.cpp.begin(), s.cpp.end(), ident_char) && !(fold_keep_ && fold_keep_->contains(s.cpp));
     }
 
     // A wire that only one statement of the combinational logic reads needs no storage: its value is
     // computed where it is read. The first pass has found every access, and its text shows how a wire
     // is read. This only decides. The final pass then generates the driver in place of the reference,
-    // see rd(), and folded_in() checks that nothing else mentions the wire.
+    // see rd(), and misplaced_wires() checks that nothing else mentions the wire.
     void fold_wires() {
-        if (!removes_wires()) return;
+        if (!may_drop_wires()) return;
         constexpr size_t max_value = 4096; // Larger values gain nothing and make long lines.
         constexpr int max_depth = 100;     // Compilers limit bracket nesting (Clang: 256).
 
@@ -124,7 +124,7 @@
         std::unordered_map<int, Use> uses;
         std::unordered_map<std::string_view, int> ids; // also of the copies that share the wire's storage
         for (const auto& s : sigs_) {
-            if (s->w > 64 || !may_remove(s.get())) continue;
+            if (!plain_wire(*s) || s->w > 64) continue;
             uses[s->id].wire = s.get();
             ids.emplace(s->cpp, s->id);
         }
@@ -191,6 +191,8 @@
             if (it.rw.writes.size() != 1 || it.implicit_list || (reader.implicit_list && it.rw.reads.empty())) continue;
             if (it.grp >= 0 && it.grp == reader.grp) continue; // Order within one block matters.
             const std::string_view value = only_assignment(it.code, u.wire->cpp);
+            // An assignment to a part keeps the other bits, which then have to be stored.
+            if (names(std::string(value), u.wire->cpp)) continue;
             int nesting = 0;
             if (value.empty() || !pure_value(value, nesting) || !read_once_as_value(reader.code, id, ids)) continue;
             drivers[u.writer] = {id, u.reader};
@@ -284,19 +286,173 @@
         driver.rw = RW{};
         const std::string_view value = only_assignment(code, s->cpp);
         int nesting = 0;
-        // folded_in() finds the name and has the model generated again with the wire in place.
+        // misplaced_wires() finds the name and has the model generated again with the wire in place.
         if (value.empty() || !pure_value(value, nesting)) return "static_cast<uint64_t>(" + s->cpp + ")";
         if (cur_rw_) cur_rw_->reads.insert(rw.reads.begin(), rw.reads.end());
         return "static_cast<uint64_t>(static_cast<" + stype(s->w) + ">(" + std::string(value) + "))";
     }
 
-    // Names of folded wires that generated text still mentions.
-    void find_folded(std::string_view text, std::unordered_set<std::string>& out) const {
-        if (folds_.empty() && buses_.empty()) return;
-        std::unordered_set<std::string_view> gone;
+    // Items that run together, in order, and their code.
+    struct Block {
+        std::vector<int> items;
+        std::string code;
+    };
+    int block_plans_ = 0; // calls of keep_wires_local()
+    struct LocalWire { int plans = 0; size_t mentions = 0; };
+    std::unordered_map<int, LocalWire> local_wires_; // by signal id
+
+    // Follows C++ text and tells whether a statement that starts at a place always runs.
+    struct Reach {
+        std::string_view text;
+        size_t at = 0;
+        char last = ';';             // the last character that is not blank
+        std::vector<bool> outer;     // for each open brace, whether the code around it always runs
+        bool always = true;          // the innermost block does
+        bool left = false;           // an earlier jump may skip what follows
+
+        bool statement(size_t place) {
+            while (at < place) {
+                const char c = text[at];
+                if (c == '"' || c == '\'') {
+                    for (++at; at < text.size() && text[at] != c; ++at)
+                        if (text[at] == '\\') ++at;
+                    ++at;
+                    last = c;
+                    continue;
+                }
+                if (ident_start(c)) {
+                    const size_t start = at;
+                    while (at < text.size() && ident_char(text[at])) ++at;
+                    const std::string_view word = text.substr(start, at - start);
+                    left |= word == "goto" || word == "return" || word == "co_await" || word == "co_return";
+                    last = c;
+                    continue;
+                }
+                if (c == '{') {
+                    outer.push_back(always);
+                    always = always && starts();
+                } else if (c == '}' && !outer.empty()) {
+                    always = outer.back();
+                    outer.pop_back();
+                }
+                if (c != ' ' && c != '\n') last = c;
+                ++at;
+            }
+            return always && !left && starts();
+        }
+        bool starts() const { return last == ';' || last == '{' || last == '}'; }
+    };
+
+    // A wire that one block writes in full before it reads it, and that nothing else uses, keeps no
+    // value between two runs of the block. As a local variable it can stay in a register. This
+    // declares such wires at the top of each block. A model may hold several versions of its logic,
+    // each with its own blocks: a wire that is local in every version has no storage at all, and one
+    // that is local in some is out of date in the model after those have run.
+    // Wires over 64 bits stay in the model: clang reads a part at a variable position of a local one
+    // through far more code.
+    void keep_wires_local(std::vector<Block>& blocks) {
+        ++block_plans_;
+        if (!may_drop_wires()) return;
+        std::unordered_map<std::string_view, const Sig*> wires;
         for (const auto& s : sigs_)
-            if (folds_.contains(s->id) || buses_.contains(s->id)) gone.insert(s->cpp);
-        each_name(text, [&](std::string_view name, size_t) {
-            if (gone.contains(name)) out.emplace(name);
+            if (s->w <= 64 && !folds_.contains(s->id) && !buses_.contains(s->id) && plain_wire(*s)) wires.emplace(s->cpp, s.get());
+        std::unordered_map<int, int> user; // the only block that uses a wire, or -1
+        const auto use = [&](const RW& rw, int block) {
+            for (const auto* list : {&rw.reads, &rw.writes})
+                for (int id : *list)
+                    if (const auto [u, fresh] = user.emplace(id, block); !fresh && u->second != block) u->second = -1;
+        };
+        // Assignments of constant parts run every time and always write the same bits. Bits that no
+        // assignment writes stay zero, so these wires can start at zero as well.
+        std::unordered_set<int> in_parts, not_in_parts;
+        for (const auto& it : items_) {
+            const bool assignment = (it->k == IK::Cont || it->k == IK::Bind) && !it->prim && it->net < 0 && !it->is_inout_bind &&
+                                    !(it->continuous && ref1(it->continuous, "Delay"));
+            for (int w : it->rw.writes) (assignment && !it->rw.reads.contains(w) ? in_parts : not_in_parts).insert(w);
+        }
+        std::vector<int> block_of(items_.size(), -1);
+        for (size_t b = 0; b < blocks.size(); ++b)
+            for (int i : blocks[b].items) block_of[static_cast<size_t>(i)] = static_cast<int>(b);
+        for (size_t i = 0; i < items_.size(); ++i) use(items_[i]->rw, block_of[i]);
+        for (const auto& f : fns_) use(f->rwset, -1);
+        for (const auto& c : classes_)
+            for (const Fn* m : c->methods) use(m->rwset, -1);
+        for (size_t b = 0; b < blocks.size(); ++b) {
+            const std::string_view text = blocks[b].code;
+            struct Seen { size_t count = 0; bool local = false; };
+            std::unordered_map<const Sig*, Seen> seen;
+            std::vector<const Sig*> locals;
+            Reach reach{text};
+            each_name(text, [&](std::string_view name, size_t at) {
+                const auto wire = wires.find(name);
+                if (wire == wires.end()) return;
+                Seen& s = seen[wire->second];
+                if (s.count++) return;
+                const auto u = user.find(wire->second->id);
+                if (u == user.end() || u->second != static_cast<int>(b)) return;
+                if (!in_parts.contains(wire->second->id) || not_in_parts.contains(wire->second->id)) {
+                    const std::string_view after = text.substr(at + name.size());
+                    if (!after.starts_with(" = ") || !reach.statement(at)) return;
+                    bool reads_itself = false;
+                    each_name(after.substr(0, after.find(";\n")), [&](std::string_view other, size_t) { reads_itself |= other == name; });
+                    if (reads_itself) return;
+                }
+                s.local = true;
+                locals.push_back(wire->second);
+            });
+            std::string declarations;
+            for (const Sig* s : locals) {
+                declarations += "    " + wire_declaration(*s);
+                LocalWire& wire = local_wires_[s->id];
+                ++wire.plans;
+                wire.mentions += seen[s].count + 1;
+            }
+            blocks[b].code.insert(0, declarations);
+        }
+    }
+
+    static std::string wire_declaration(const Sig& s) { return stype(s.w) + " " + s.cpp + (s.w > 64 ? "{};\n" : " = 0;\n"); }
+
+    // Final once every version of the settled logic has been through keep_wires_local().
+    bool has_storage(const Sig* s) const {
+        if (folds_.contains(s->id) || buses_.contains(s->id)) return false;
+        const auto wire = local_wires_.find(s->id);
+        return wire == local_wires_.end() || wire->second.plans < block_plans_;
+    }
+
+    // Whether some version of the settled logic keeps a wire local that another one stores.
+    bool outdated_wires() const {
+        return std::any_of(local_wires_.begin(), local_wires_.end(), [&](const auto& wire) { return wire.second.plans < block_plans_; });
+    }
+
+    // After settle_members(): only its text may refer to a wire whose storage can be out of date.
+    void count_outdated_wires(std::string_view settled) {
+        std::unordered_map<std::string_view, LocalWire*> wires;
+        for (const auto& s : sigs_)
+            if (const auto wire = local_wires_.find(s->id); wire != local_wires_.end() && wire->second.plans < block_plans_) {
+                wire->second.mentions = 1; // The declaration of its storage
+                wires.emplace(s->cpp, &wire->second);
+            }
+        each_name(settled, [&](std::string_view name, size_t) {
+            if (const auto wire = wires.find(name); wire != wires.end()) ++wire->second->mentions;
         });
+    }
+
+    // Wires without storage, or with storage that can be out of date, that the generated text
+    // mentions in a place that doesn't know it.
+    std::unordered_set<std::string> misplaced_wires(const std::vector<std::string_view>& texts) const {
+        std::unordered_set<std::string> names;
+        if (folds_.empty() && buses_.empty() && local_wires_.empty()) return names;
+        std::unordered_map<std::string_view, size_t> expected, found;
+        for (const auto& s : sigs_) {
+            if (folds_.contains(s->id) || buses_.contains(s->id)) expected.emplace(s->cpp, 0);
+            else if (local_wires_.contains(s->id)) expected.emplace(s->cpp, local_wires_.at(s->id).mentions);
+        }
+        for (const std::string_view text : texts)
+            each_name(text, [&](std::string_view name, size_t) {
+                if (const auto wire = expected.find(name); wire != expected.end()) ++found[wire->first];
+            });
+        for (const auto& [name, count] : found)
+            if (count != expected.at(name)) names.emplace(name);
+        return names;
     }
