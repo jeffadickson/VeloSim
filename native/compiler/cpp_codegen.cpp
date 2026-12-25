@@ -30268,6 +30268,10 @@ protected:
         for (const auto& launch : coro_launch_items_)
             for (int w : launch.first->rw.writes) scheduled_by_[w] |= kProcessRan;
         for (int w : late_writes_) scheduled_by_[w] |= kProcessRan;
+        // A process without a cause of its own may write what another one writes too.
+        for (int i : parts_[0].seq)
+            if (!seq_causes_.count(i))
+                for (int w : items_[static_cast<size_t>(i)]->rw.writes) scheduled_by_[w] = ~uint64_t{0};
         stored_at_once_.clear();
         for (int i : parts_[0].seq) {
             const Item& it = *items_[static_cast<size_t>(i)];
