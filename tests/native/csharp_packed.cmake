@@ -3125,6 +3125,13 @@ TOTAL 877ff379" OR NOT err STREQUAL "")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "0a 01 0 0123456789abcdef\n0a 01 1 2\n0123456789abcdef1122334455667788266e83a0ff3ac8a0 7723456789abcdef1122334455667788266e83a00a3ac8a0\n21 21 5432\n0a 04 0020\n21 21\n0000000005 0000000164 003ab23cd4" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Part of a record in an instance that comes later mismatch ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "looplocals")
+    # The loop compares what a pass leaves. Writes of a default, or to arrays of the function, don't count as changes.
+    file(READ "${dir}/Vt.h" model)
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "0a 0a 00 00, 0a 0a 0b 00" OR NOT err STREQUAL "" OR
+       NOT model MATCHES "_old[0-9]+ == a[0-9]+_table_" OR model MATCHES "!_chg0")
+      message(FATAL_ERROR "Settle loop with arrays of a function mismatch ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "wideslices")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "'{'h2000000000000000000000000, 'h3, 'hfffffffffffffffffffffffff} '{'h2000000000000000000000000, 'h3, 'hfffffffffffffffffffffffff}\n'{'h9, 'h3, 'hfffffffffffffffffffffffff, 'ha, 'hb} '{'h3, 'h2000000000000000000000000, 'h1}\n'{'{'h0, 'h0}, '{'h0, 'h7000000000000000000000001}, '{'h0, 'h0}} '{'h503, 'h5, 'h7}\n'{'h3, 'hfffffffffffffffffffffffff, 'h3, 'hfffffffffffffffffffffffff} '{'h3, 'hfffffffffffffffffffffffff, 'h3} '{'hfffffffffffffffffffffffff, 'h3} '{'h603, 'h6, 'h7}\n1 0" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Part of an array of wide elements mismatch ${rc} ${out} ${err}")

@@ -759,14 +759,16 @@ class Gen:
         if g.p(0.4) and not ch["port"]: ps.append(f".W({ch['W'] + r.randint(0, 9)})")
         if ch["params"] and g.p(0.6): ps.append(f".P0({g.const(ch['params'][0][1])})")
         if ch["masks"] and g.p(0.6): ps.append(f".M0({ch['masks'][0][1]}'b" + "".join(r.choice("01?") for _ in range(ch["masks"][0][1])) + ")")
-        clk = "gclk" if "G" in doms and g.p(0.4) else "clk"
+        # An inverted clock behind a gated or inverted one may count an edge at time 0. The standard leaves that open.
+        clk = "gclk" if "G" in doms and not ch.get("inverts") and g.p(0.4) else "clk"
         if g.on("derived", 0.5) and not g.delay:
             if "D" in doms and not ch.get("latch") and not ch.get("up") and g.p(0.5):   # it changes with registers on dclk
                 clk = "dclk"; src = src.replace("P", "") + "D"; c = Ctx([s for s in sigs if s.src <= frozenset("NDn")])
-            else:
-                clk = "nclk"
+            elif not ch.get("inverts"):
+                clk = "nclk"; m["inverts"] = True
                 if not m.get("nclk"): m["nclk"] = True; decl.append("logic nclk = 1;"); items.append(["always @(clk) nclk = ~clk;"])
         m["up"] = m.get("up") or ch.get("up")
+        m["inverts"] = m.get("inverts") or ch.get("inverts")
         con = [f".clk({clk})", ".rst_n(rs)" if m.get("rs") and clk != "dclk" and g.p(0.5) else ".rst_n(rst_n)", ".clk2(clk2)"]
         if ch["port"]:
             b = g.new("b"); decl.append(f"{ch['port']} {b}();"); con.append(f".p({b})")
