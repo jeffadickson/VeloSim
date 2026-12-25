@@ -56,6 +56,7 @@ struct Sig {
     bool nba = false;
     bool nba_initial = false; // scheduled by an initial block that never suspends
     bool blk_initial = false; // assigned without scheduling by such a block
+    bool blk_called = false;  // assigned without scheduling by a task or function, which others may call too
     bool lone_store = false;  // such an assignment leaves the shadow as it was
     bool blk_process = false; // assigned without scheduling anywhere else
     bool mixed = false;       // both kinds can meet in one step; commits merge by mask
@@ -16360,7 +16361,10 @@ protected:
             if (!s->local && !comb) {
                 const bool initial = cur_item_ && cur_item_->k == IK::Initial;
                 if (nba) s->nba_initial |= initial;
-                else (initial ? s->blk_initial : s->blk_process) = true;
+                else {
+                    (initial ? s->blk_initial : s->blk_process) = true;
+                    s->blk_called |= cur_fn_ != nullptr;
+                }
             }
             if (host_forced(s) && !shadow && !in_force_) {
                 // Complete the unforced value first. What the design sees is that value under the force.
@@ -30230,7 +30234,7 @@ protected:
     }
 
     // Whether generated code can reach storage that the read and write sets don't list.
-    static bool reaches_objects(const std::string& text) {
+    static bool reaches_objects(const std::string& text, bool calls_reach = true) {
         for (size_t p = text.find("->"); p != std::string::npos; p = text.find("->", p + 2)) {
             const auto from = [&](std::string_view owner) {
                 return p >= owner.size() && text.compare(p - owner.size(), owner.size(), owner) == 0;
@@ -30239,11 +30243,15 @@ protected:
             if (!lambda_result && !from("_proc") && !from("_ctx")) return true;
         }
         for (const char* part : {"spawn(", "_events", "ScalarRef", "_dpi", "shared_ptr<", "_sva"})
-            if (uses(text, part) &&
+            if ((calls_reach || part != std::string_view("_dpi")) && uses(text, part) &&
                 !(part == std::string_view("shared_ptr<") && text.find(part) == text.find("shared_ptr<vsim_rt::VProc> _proc")))
                 return true;
         return false;
     }
+
+    // The same for an edge-triggered process. An imported function changes only its arguments, unless it can call an
+    // exported one or write through VPI.
+    bool edge_reaches_objects(const std::string& code) const { return reaches_objects(code, has_dpi_export_ || vpi()); }
 
     // Whether a process can write to more than the variables that its code names. CODE includes the coroutines that it
     // starts. Ending a process and counting assertions change nothing that the design reads.
@@ -30390,20 +30398,26 @@ protected:
         for (const auto& s : sigs_) sigs[s->id] = s.get();
         for (const auto& a : arrs_) arrs[a->id] = a.get();
         // Signals and arrays of the settled logic that the item writes without scheduling.
+        const auto schedules = [](const Item& it, const Sig& s) { // Only an initial block may store at once
+            return s.nba && !s.blk_process && (!s.blk_initial || (it.k != IK::Initial && !s.blk_called));
+        };
         const auto direct = [&](const Item& it, const std::string& code) {
             std::set<int> out;
             for (int w : it.rw.writes) {
                 if (!used.count(w)) continue;
-                if (const auto s = sigs.find(w); s != sigs.end() && s->second->nba && !s->second->blk_process && !s->second->blk_initial) continue;
+                if (const auto s = sigs.find(w); s != sigs.end() && schedules(it, *s->second)) continue;
                 if (const auto a = arrs.find(w); a != arrs.end() && a->second->nba && !stores_array(code, a->second->cpp)) continue;
                 out.insert(w);
             }
             return out;
         };
+        std::unordered_map<int, std::set<int>> early_writes; // What the others write before the commit, where that is known
         for (int i : parts_[0].seq) {
             const Item& it = *items_[static_cast<size_t>(i)];
             const std::string code = reached_code(it.code);
-            if (!uses(code, "_force_set") && !reaches_objects(code) && direct(it, code).empty()) quiet_seqs_.insert(i);
+            if (uses(code, "_force_set") || edge_reaches_objects(code)) continue;
+            if (auto out = direct(it, code); out.empty()) quiet_seqs_.insert(i);
+            else early_writes.emplace(i, std::move(out));
         }
         std::unordered_map<int, uint64_t> causes; // Of each signal and array
         for (const auto& s : sigs_)
@@ -30480,7 +30494,7 @@ protected:
             for (int w : it.rw.writes) {
                 const auto s = sigs.find(w);
                 const auto a = arrs.find(w);
-                if (s != sigs.end() ? !s->second->nba || s->second->blk_process || s->second->blk_initial
+                if (s != sigs.end() ? !schedules(it, *s->second)
                                     : a == arrs.end() || !a->second->nba || stores_array(it.code, a->second->cpp)) stored_at_once_.insert(w);
             }
         }
@@ -30506,7 +30520,8 @@ protected:
         for (const auto& [i, cause] : seq_causes_)
             for (int w : items_[static_cast<size_t>(i)]->rw.writes) {
                 scheduled_by_[w] |= cause;
-                if (!quiet_seqs_.count(i)) wake(cause, w);
+                const auto early = early_writes.find(i);
+                if (early != early_writes.end() ? early->second.count(w) != 0 : !quiet_seqs_.count(i)) wake(cause, w);
             }
         for (const auto& launch : coro_launch_items_)
             for (int w : launch.first->rw.writes) scheduled_by_[w] |= kProcessRan;
@@ -30516,11 +30531,11 @@ protected:
             if (quiet_seqs_.count(i)) continue;
             const Item& it = *items_[static_cast<size_t>(i)];
             const std::string code = reached_code(it.code);
-            if (reaches_objects(code)) return;
+            if (edge_reaches_objects(code)) return;
             for (int w : it.rw.writes) {
                 const auto s = sigs.find(w);
                 const auto a = arrs.find(w);
-                if (s != sigs.end() ? !s->second->nba || s->second->blk_process || s->second->blk_initial
+                if (s != sigs.end() ? !schedules(it, *s->second)
                                     : a == arrs.end() || !a->second->nba || stores_array(code, a->second->cpp)) moved[i].insert(w);
             }
         }

@@ -1,5 +1,4 @@
-// Many clocks, of which few move at a time. A model reads a clock only when something behind it was written, and copies
-// only the blocks of registers that changed.
+// Many clocks, of which few move at a time. A model reads a clock only when something behind it was written.
 module gate(input logic clk, en, output logic g);
     logic l;
     always_latch if (!clk) l = en;
