@@ -29978,8 +29978,12 @@ protected:
         o += "  uint64_t _changed = ~0ULL;\n  uint64_t _due = 0;\n  bool _woken = false;\n"
                         "  uint64_t _seen_touches = 0;\n" + std::string(vpi() ? "  uint64_t _seen_writes = 0;\n" : "") +
                         "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size())) + "> _run{}" + (may_wait_ && !direct_regs_.empty() ? ", _later{}" : "") + ";\n";
+        if (cov_active_) // The cells that ran since the last comparison of the covered signals
+            o += "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size())) + "> _vcov_cells{};\n";
         for (size_t n = 0; n < parts.size(); ++n)
-            o += "  void _settle_part" + std::to_string(n) + "() {\n" + parts[n] + "    _run[" + std::to_string(n) + "] = 0;\n  }\n";
+            o += "  void _settle_part" + std::to_string(n) + "() {\n" + parts[n] +
+                 (cov_active_ ? "    _vcov_cells[" + std::to_string(n) + "] |= _run[" + std::to_string(n) + "];\n" : std::string()) +
+                 "    _run[" + std::to_string(n) + "] = 0;\n  }\n";
         const auto cause_mask = [&](size_t c) {
             uint64_t mask = 0;
             for (int u : cells_[c])
@@ -30078,7 +30082,7 @@ protected:
                 save += "      const auto _was" + id + " = " + s->cpp + ";\n";
                 compare += "      if (!(_was" + id + " == " + s->cpp + ")) { std::fputs(\"VELOSIM_CHECK_SETTLE " + cstr(s->cpp) + "\\n\", stderr); std::abort(); }\n";
             }
-        o += save + "      eval_comb0();\n" + compare + "    }\n#endif\n  }\n";
+        o += save + "      eval_comb0();\n" + compare + "    }\n#endif\n  }\n" + cov_toggle_method();
         count_outdated_wires(o);
         return o;
     }
@@ -33165,7 +33169,8 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
 
     std::string compat_members(const std::string& cls) {
         std::string o;
-        o += cov_members() + cov_toggle_method();
+        o += cov_members();
+        if (!skips_settle_) o += cov_toggle_method();
         o += "  // ---- Verilator-compatible model API ----\n";
         o += "  VerilatedContext* _ctx = nullptr;\n";
         o += "  VerilatedContext* contextp() const { return _ctx; }\n";

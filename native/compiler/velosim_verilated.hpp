@@ -255,11 +255,15 @@ struct CoveragePoint { const char* key; const char* hier; };
 
 /// Counts the changes since the last call, for the bits in `mask`: two counters for each, rising and falling.
 inline void cover_toggles(uint32_t* hits, uint64_t now, uint64_t& last, uint64_t mask) {
-    for (uint64_t changed = (now ^ last) & mask; changed; changed &= changed - 1) {
-        const uint64_t bit = changed & (~changed + 1);
-        ++hits[2 * std::popcount(mask & (bit - 1)) + ((now & bit) ? 0 : 1)];
-    }
+    uint64_t changed = (now ^ last) & mask;
+    if (!changed) return;
     last = now;
+    const bool from_zero = (mask & (mask + 1)) == 0; // Most signals have all of their bits counted
+    for (; changed; changed &= changed - 1) {
+        const int place = std::countr_zero(changed);
+        const size_t point = static_cast<size_t>(from_zero ? place : std::popcount(mask & ((uint64_t{1} << place) - 1)));
+        ++hits[2 * point + (~now >> place & 1)];
+    }
 }
 }
 
