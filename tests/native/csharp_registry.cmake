@@ -3,7 +3,7 @@
 cmake_minimum_required(VERSION 3.22)
 set(registered_probes
   defaultformals
-  startupedge
+  startupedge startuplogic runseed
   vectorbounds
   typedkeys
   staticlocals calleffects classconstants localqueries discardedrecursion recordarrays objectarrays packedproperties instancefields selffeeding
@@ -88,11 +88,14 @@ set(registered_probes
   splitkeeps
   consttables consttableonly waitskip manyclocks manyedges wholearrays manymemories latestores plaindelays manyparts splitbus sharedreset localwires
   partlydriven processseeds wildconst wildparts wildrepeat
-  splitflow wholebits boolasserts trackedasserts vacuouspass vacuousnested
+  splitflow wholebits boolasserts trackedasserts vacuouspass vacuousnested partlist callorder clockingsteps vifclocking
+  signedparts intresults defaultparts onesigned doublewidth portpatterns partpatterns buspatterns busarrays
+  consttypes constranges constpatterns constsizes enumsigns selfsized laterdefault genvarsigns importedtop instanceslices arraywaits calledparts constupdates
+  hiersigned
   directregs outlinedregs paddedregs viflogic manyregs
-  partloops dividedloop partlyloop recordfields chosenfields followtests
-  startvalues startvalues_4state
-  sharedcode portarrays bitproduct searchloops
+  partloops dividedloop partlyloop recordfields chosenfields followtests wholedefault
+  startvalues startvalues_4state ownvalues_4state
+  sharedcode sharedwire portarrays portnumbers bitproduct searchloops
   forceskip
   quietclock briefsteps
   clocksteps clocknba waitloops
@@ -108,7 +111,7 @@ set(registered_probes
   typebase functionbounds functioncycle scopeset seeded badseed process
   forkstate detached badfork proctimed procfinal
   sequence ordered unsigned frontfix backfix impure stop quiescent
-  forcerelease sliceforce settlereads covergroups covergroupforms crossbins covergroupcounts pastenable sampledclocks pastinitial globalclock bindlist nettypes letscopes textcharacters timeliterals classcovergroups moduleclasses nestedprops disablecurrent disableearly
+  forcerelease forcechain lateclocks actionblocks rootnames lateinstance delayedges specparams nestedparams sliceforce settlereads covergroups covergroupforms crossbins covergroupcounts pastenable sampledclocks pastinitial globalclock bindlist nettypes letscopes textcharacters timeliterals classcovergroups moduleclasses nestedprops disablecurrent disableearly
   changeblocks badforce procassign badprocstmt namedfork_sync baddisable
   alias_live priorityb badargs coro_fork_disable coro_4state_reject
   realargs killedwait

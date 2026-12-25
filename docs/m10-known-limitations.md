@@ -1706,6 +1706,9 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - Property operators may be nested in each other (`implies`, `iff`, `not`, `and`, `or`, `nexttime`, `until`, `eventually`, `always`, `if`, implications, and sequences of constant delays and repetitions) in `assert` and `assume`. Refused inside such a nest: four-state mode, `cover`, assertion control tasks, sampled value functions with a history, a second clock, `disable iff` in the middle, local variables, `case`, `accept_on` and `reject_on`, and the sequence operators `[->`, `[=`, `throughout`, `within` and `intersect`.
 - Properties that are not nested keep the older evaluation: strong operators that are still open when the simulation ends are not always reported (`s_always`, `s_nexttime`, `#=#`, `strong`), and `always p` counts once per clock tick.
 - Assertions are still evaluated in the time step in which `$finish` is called.
+- An assertion on a clock that the design makes (a divided or gated clock, or a variable) looks at the clock after each round of updates of a time step, and takes its values from the start of the step (IEEE 1800-2017 16.5.1, probe `lateclocks`). Its signals are copied at the start of each evaluation. Memories, and signals that a function reads, are not copied: they have their present values. With several worker threads the clock is looked at once, after all updates.
+- In an action block `$sampled(x)` is the value before the clock edge, and `x` alone the value after it. Verilator prints the value before the edge for both.
+- `$past`, `$rose`, `$fell`, `$stable` and `$changed` in an action block sample at the clock of the assertion (16.9.3, probe `actionblocks`). Variables declared there are static unless they are `automatic`, so an initial value applies once.
 
 ### Constructs that used to be ignored silently (C# path)
 - `bind` with a list of instances reaches only those (probe `bindlist`). A name in the list is a path from the top, or from the module that holds the directive. A name without an instance is an error, VFE_BIND.
@@ -1715,6 +1718,17 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - Path delays and timing checks in `specify` blocks and `$sdf_annotate` do nothing. The front end warns once for each of the three, `VFE_IGNORED`. Verilator warns for each use (SPECIFYIGN). The delayed signals of `$setuphold` and `$recrem` do work.
 - Before the first clock tick `$past`, `$rose`, `$fell`, `$stable` and `$changed` see the values that variables get in their declarations (IEEE 1800-2023 16.9.3, probe `pastinitial`). Verilator starts from 0. An expression with a net, a call, or a variable that starts as X still starts from 0.
 - The stochastic queue tasks (`$q_initialize`, `$q_add` and so on) are refused. They used to return 0 and do nothing.
+
+### Forms that Verilator's `vlt` drivers use (C# path)
+- Functions, tasks, variables, parameters, named blocks and interfaces through `$root` (probe `rootnames`). Before, calls were refused.
+- An element of a variable with several dimensions in an instance that comes later in the source, or in another top module, is found when all instances are known (probe `lateinstance`). Before, it silently read 0. A `foreach` over several dimensions of a variable in another instance is refused.
+- A macro from the command line (`+define+`, `-D`) wins over a `` `define`` in the source, with a warning (`override-macro`) if the text differs. `` `undef`` removes it, `` `undefineall`` doesn't. Verilator does the same; the standard says nothing about it.
+- `"""` strings are accepted unless `--std` or `--language` names a standard before IEEE 1800-2023. Two adjacent quotes and a third have no other legal reading. A backslash before a line break inside one keeps the line break, as in Verilator.
+- Directives of other tools, such as `` `suppress_faults``, `` `uselib`` and `` `protect``, are skipped. An unknown name is still an error.
+- Specify parameters are local parameters of their module, at its level and in `specify` blocks (probe `specparams`). For a pair of pulse limits, `PATHPULSE$`, the value is the first. SDF annotation can't change them.
+- A force may follow a net, also a forced one (probe `forcechain`). When a release and another release or read follow each other without a wait in between, forces that follow the released signal keep their value until the process waits.
+- A delay in an `always_ff` is accepted, although IEEE 1800-2023 9.2.2.4 forbids it (probe `delayedges`). Verilator accepts it too.
+- `--protect-ids` covers classes, methods, delays and attributes. Built-in method names, keywords, DPI names and text stay readable; member names in `%p` output are the hidden ones, as in Verilator. A design with `%m` in a text, or with `$c` code that names signals, is refused with this option.
 
 ### Covergroups (C# path)
 A covergroup of a module, interface, program, package or class counts its bins (IEEE 1800-2023 clause 19). `get_inst_coverage()`, `get_coverage()`, `start()`, `stop()`, `sample()` with arguments, clocking events, `iff`, crosses, automatic, array, `with`, `wildcard`, `ignore_bins`, `illegal_bins`, `default` and transition bins with repetitions work, also in classes and generate blocks.
@@ -1727,6 +1741,7 @@ A covergroup of a module, interface, program, package or class counts its bins (
 - `$get_coverage()` and the coverage file do not contain covergroups.
 
 ### Procedural checks, `force` and `assign`
+- After `release` of a net or variable the logic that depends on it runs at once, before the next statement of the same block. The order is free (4.7). Verilator runs it when the block waits.
 - A `force` or procedural `assign` follows its expression. A blocking write in the same step reaches the target before the next statement; a source changed by a continuous assignment reaches it when the logic settles.
 - A real forced onto an integer is rounded (6.12.2).
 - Not supported: a force of a concatenation from a variable, and a force whose expression reads a local variable or a net. These are refused.
@@ -1784,11 +1799,51 @@ adapter through `SYSTEMC_INCLUDE` and `SYSTEMC_LIBDIR` or in `/usr`. Without the
 - `%m` starts with `top` whatever the module instance is called, unless the model is generated with `--vpi`.
 - Tested on Linux with SystemC 2.3.4 only.
 
-## Nets that are constantly 1, at time 0
+## Edges at time 0, and random numbers
 
+- When logic makes a signal 1 at time 0, `@(posedge signal)` sees the edge, so an asynchronous reset that is high from the
+  start resets its registers. IEEE 1800-2023 allows both, because the logic races with the processes that start. Verilator
+  counts the edge with `-O0`, and with optimizations unless it folds the logic into the event. A register declared as 1 has
+  no edge (6.8), and neither has what only copies or inverts one of these or a pin.
 - A net driven by a constant 1 (`assign tck = 1'b1;`) has its value before the first process runs, so `@(posedge tck)` sees
   no edge. IEEE 1800-2023 would let the change from x to 1 count, in a race with the processes that start. Verilator counts
   it or not depending on what it inlines: with `-fno-inline` it gives VeloSim's result. RTLMeter's XiangShan has one such
   register, `dmiBypass.bar.bypass_reg`. It has no effect there.
 - The initial blocks of one module instance draw different random numbers, and all instances of the module the same ones
   (18.14.1). Verilator draws all of them from one sequence.
+- `+verilator+seed+N` changes all random numbers: those of `$urandom`, `$random`, `randomize()` and unset variables. Without
+  it, each run draws the same ones. `$get_initial_random_seed` returns N, or 0 without the option.
+
+## Event lists that don't name everything the block reads
+
+- `always @(a) b = x;` runs when `a` changes and at no other time (IEEE 1800-2023 9.4.2). A list counts as complete, and the
+  block as ordinary combinational logic, if it names every signal that the block reads before writing it. Parts with constant
+  bounds that cover a vector together count as the whole vector.
+- Verilator runs some of these blocks more often: `@(s.f)` also when another field of `s` changes, and `@(v[0:3] or v[5:7])`
+  also when `v[4]` changes.
+
+## The order in which functions are called
+
+- An assignment computes its right side before it determines the target (IEEE 1800-2023 4.9.3): `m[i] = f()` stores at the
+  new `i` if `f` changes `i`. Nonblocking assignments do the same.
+- The standard leaves the order inside an expression open (11.3.5). VeloSim calls functions from left to right, also in
+  concatenations, packed structure patterns (in the order of the members) and `$display` arguments (probe `callorder`).
+  Only a concatenation made of nothing but `$random` calls draws its numbers from right to left (probe `stream`).
+- Verilator differs in cases where any order is legal. It calls the functions of a queue pattern `{f(1), f(2)}` from right to
+  left, calls those of `a <-> b` twice, and in `i + f()` it reads `i` after the call.
+
+## Clocking blocks
+
+- The clocking event marks its block. In the Observed region, after the nonblocking updates, the block takes its samples and
+  then wakes the processes that wait for the block or for one of its inputs. Its outputs change after that (14.13, 14.16;
+  probes `clockingsteps` and `vifclocking`). All of it happens again if the event occurs twice in one time step.
+- Without timing (`--no-timing`) a drive is an ordinary nonblocking assignment, so it comes before the Observed region.
+- Not supported, and refused: `input negedge` and other edge skews, class members and events as clocking inputs, and driving
+  selected bits of an input or output through a virtual interface (`v.cb.p[3:0] <= 1`).
+- `t_clocking_sched`, `t_clocking_sched_timing` and `t_clocking_sched_timing_forkproc`, which the campaign doesn't select,
+  give other texts than Verilator for two reasons. Verilator starts with an event for each variable that a block waits for,
+  in an order of its own, and these designs toggle their clock on it; the standard has no such event for a variable with an
+  initial value (9.4.2), and VeloSim starts these blocks once too, in another order. And a `$strobe` that is called twice in
+  one time step prints twice in VeloSim (21.2.2), once in Verilator. From the first event after time 0 on, a copy without
+  the events at time 0 and without `$strobe` prints the same lines in both, apart from the order in which the processes of
+  one region run.

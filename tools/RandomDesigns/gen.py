@@ -1,0 +1,815 @@
+#!/usr/bin/env python3
+"""Writes one random SystemVerilog design that is legal, free of races and never reads an unset value.
+
+    gen.py SEED [--size 1.0] [--four] [--known-faults] > t.sv
+
+Every simulator must print the same text for it. How races are kept out:
+- Each signal carries the set of clock edges after which it can change: P (rising), N (falling), D (divided clock).
+  A register on the divided clock reads only N and D. A latch with its own enable takes enable and data from different edges.
+- Combinational logic is a graph without loops between bits, although whole signals and blocks may look like loops.
+- `always @(a) b = x` is only made of plain registers that change together.
+- A second clock (Q) never changes at the time of another edge, of the reset or of a print.
+- Indexes stay inside their range, divisors are never zero, every variable has a start value.
+"""
+import argparse, random, sys
+
+
+class Range:   # how the dimension of size n is declared: [n-1+off:off] or [off:off+n-1]
+    off, asc, short = 0, False, True
+    def rng(s, n): return f"[{s.off}:{s.off+n-1}]" if s.asc else f"[{s.off+n-1}:{s.off}]"
+    def at(s, i):
+        """The declared index of position i, a number or an expression."""
+        if not s.off: return str(i)
+        return str(int(i) + s.off) if str(i).isdigit() else f"({i} + {s.off})"
+    def part(s, hi, lo): return f"[{lo+s.off}:{hi+s.off}]" if s.asc else f"[{hi+s.off}:{lo+s.off}]"
+
+class Vec(Range):
+    def __init__(s, w, signed=False, param=False, word=None): s.w, s.signed, s.param, s.word = w, signed, param, word
+    def decl(s):
+        if s.word: return s.word
+        if s.param: return f"logic {'signed ' if s.signed else ''}[W-1:0]"
+        if s.w == 1 and not s.signed: return "logic"
+        return f"logic {'signed ' if s.signed else ''}{s.rng(s.w)}"
+
+class En(Vec):   # enumeration
+    def __init__(s, name, w, labels, signed=False): super().__init__(w, signed, word=name); s.labels = labels
+
+class Pk(Range):   # packed array of vectors
+    # With e, an element has this named type. It keeps its sign then.
+    def __init__(s, n, ew, e=None): s.n, s.e, s.w, s.signed = n, e or Vec(ew), n * (e.w if e else ew), False
+    def decl(s): return f"{s.e.word} {s.rng(s.n)}" if s.e.word else f"logic {s.rng(s.n)}[{s.e.w-1}:0]"
+
+class St:   # packed structure
+    def __init__(s, name, fields): s.name, s.fields, s.w, s.signed = name, fields, sum(t.w for _, t in fields), False
+    def decl(s): return s.name
+
+class Un:   # packed union
+    def __init__(s, name, fields): s.name, s.fields, s.w, s.signed = name, fields, fields[0][1].w, False
+    def decl(s): return s.name
+
+class PkSt(Range):   # packed array of structures
+    def __init__(s, n, e): s.n, s.e, s.w, s.signed = n, e, n * e.w, False
+    def decl(s): return f"{s.e.name} {s.rng(s.n)}"
+
+class Ua(Range):   # unpacked array
+    def __init__(s, n, e): s.n, s.e = n, e
+    def decl(s): return s.e.decl()
+
+class Us:   # unpacked structure
+    def __init__(s, name, fields): s.name, s.fields = name, fields
+    def decl(s): return s.name
+
+class Sig:
+    def __init__(s, name, t, src=(), kind="comb"): s.name, s.t, s.src, s.kind = name, t, frozenset(src), kind
+    def decl(s): return f"{s.t.decl()} {s.name}" + ((f" [{s.t.n}]" if not s.t.off and not s.t.asc and s.t.short else f" {s.t.rng(s.t.n)}") if isinstance(s.t, Ua) else "")
+
+def packed(t): return not isinstance(t, (Ua, Us))
+
+
+class Ctx:
+    """What an expression may read, and what it did read."""
+    def __init__(s, sigs, loops=(), funcs=(), locals_=()):
+        s.sigs, s.loops, s.funcs, s.locals = list(sigs), list(loops), list(funcs), list(locals_)
+        s.read = {}
+    def with_(s, **k):
+        c = Ctx(k.get("sigs", s.sigs), k.get("loops", s.loops), k.get("funcs", s.funcs), k.get("locals", s.locals))
+        c.read = s.read
+        return c
+
+
+class Gen:
+    def __init__(g, seed, size, four=False, known_faults=False):
+        g.r = random.Random(seed); g.seed = seed; g.size = size
+        g.default_ok = True
+        g.structs = []; g.ustructs = []; g.unions = []; g.pkgfuncs = []; g.pkgparams = []; g.modules = []; g.n = 0
+        r = g.r
+        g.style = {k: r.random() for k in ("wide", "signed", "arrays", "structs", "pieces", "merge", "latch", "neg", "gate", "div", "async", "partial", "inst", "func", "genfor", "params", "loops", "usel", "enum", "mem", "iface", "task", "clk2", "delay", "ranges", "union", "pack", "math", "hoist", "genif", "instarr", "words", "named")}
+        g.four, g.known_faults = four, known_faults   # a clock from outside and only what four-state models know
+        if g.four:
+            g.style.update({k: 0 for k in ("neg", "task", "clk2", "delay", "hoist", "iface")})
+            # Four-state models refuse many designs with arrays, so half of the designs go without them.
+            if seed % 2: g.style.update({k: 0 for k in ("arrays", "structs", "union", "mem", "words", "math", "async", "instarr", "named", "ranges")})
+        g.enums = []; g.named = []; g.head = []; g.delay = ""; g.use2 = False
+
+    def on(g, k, scale=1.0): return g.r.random() < g.style[k] * scale
+    def p(g, x): return g.r.random() < x
+    def new(g, pre): g.n += 1; return f"{pre}{g.n}"
+
+    # ---- types
+    def width(g):
+        r = g.r
+        if g.on("wide", 0.35): return r.choice([33, 40, 63, 64, 65, 66, 72, 96, 100, 127, 128, 129, 130, 160, 200])
+        return r.choice([1, 1, 1, 2, 3, 4, 5, 7, 8, 8, 9, 12, 16, 16, 17, 24, 31, 32, 32])
+
+    def vec(g, param_ok=False):
+        r = g.r
+        if param_ok and g.on("params", 0.3): return Vec(g.W, g.on("signed", 0.4), True)
+        if g.enums and g.on("enum", 0.25): return r.choice(g.enums)
+        if g.named and g.on("named", 0.25): return r.choice(g.named)
+        if g.p(0.06): return Vec(32, True, word="int")
+        if g.p(0.03): return Vec(8, True, word="byte")
+        if g.p(0.03): return Vec(64, True, word="longint")
+        return Vec(g.width(), g.on("signed", 0.5))
+
+    def ranged(g, t):
+        """Gives the dimension of t another range."""
+        if isinstance(t, Range) and g.on("ranges", 0.6) and not (isinstance(t, Vec) and (t.w == 1 or t.word or t.param)):
+            t.off, t.asc, t.short = g.r.choice([0, 0, 1, 2, 5]), g.p(0.4), g.p(0.5)
+        return t
+    def ptype(g, param_ok=False): return g.ranged(g.ptype0(param_ok))
+    def type(g, param_ok=False): return g.ranged(g.type0(param_ok))
+
+    def named_array(g, sizes, t):
+        """A packed array of a named type. Verilator 5.050 takes one of a signed type for signed, which it isn't (IEEE 1800-2023 7.4.1)."""
+        return t if t.signed and not g.known_faults else Pk(g.r.choice(sizes), 0, t)
+
+    def ptype0(g, param_ok=False):
+        r = g.r
+        if g.structs and g.on("structs", 0.3): return r.choice(g.structs)
+        if g.unions and g.on("union", 0.3): return r.choice(g.unions)
+        if (g.named or g.enums) and g.on("named", 0.2): return g.named_array([2, 3, 4, 5], r.choice(g.named + g.enums))
+        if g.on("arrays", 0.25): return Pk(r.choice([2, 3, 4, 4, 5, 8]), r.choice([1, 2, 4, 7, 8, 16, 33, 36, 64, 68]) if g.on("wide") else r.choice([1, 2, 3, 4, 8, 8, 9]))
+        if g.structs and g.on("structs", 0.12): return PkSt(r.choice([2, 3, 4]), r.choice(g.structs))
+        return g.vec(param_ok)
+
+    def type0(g, param_ok=False):
+        r = g.r
+        if g.on("arrays", 0.22): return Ua(r.choice([2, 3, 4, 4, 5, 8, 16]), g.ptype())
+        if g.ustructs and g.on("structs", 0.12): return r.choice(g.ustructs)
+        return g.ptype(param_ok)
+
+    def make_structs(g):
+        r = g.r
+        for i in range(r.randint(1, 3)):
+            fs = []
+            for j in range(r.randint(2, 5)):
+                if g.structs and g.p(0.2): t = r.choice(g.structs)
+                elif g.p(0.2): t = Pk(r.choice([2, 3, 4]), r.choice([2, 4, 8, 9]))
+                elif (g.named or g.enums) and g.on("named", 0.5):
+                    t = r.choice(g.named + g.enums)
+                    if g.p(0.4): t = g.named_array([2, 3, 4], t)
+                else: t = Vec(g.width(), g.on("signed", 0.3))
+                fs.append((f"f{j}", t))
+            g.structs.append(St(f"s{i}_t", fs))
+        for i in range(r.randint(1, 2) if g.on("union") else 0):
+            w = r.choice([8, 12, 16, 24, 32, 36, 64, 72, 128]); fs = [Vec(w, g.on("signed", 0.4))]
+            for n in r.sample([2, 4, 3, 8], 2):
+                if w % n == 0: fs.append(Pk(n, w // n))
+            a = r.randint(1, w - 1); half = St(f"h{i}_t", [("hi", Vec(w - a, g.on("signed", 0.4))), ("lo", Vec(a, g.on("signed", 0.4)))])
+            g.structs.append(half); fs.append(half)
+            fs += [x for x in g.structs[:-1] if x.w == w]; r.shuffle(fs)
+            g.unions.append(Un(f"n{i}_t", [(f"m{j}", t) for j, t in enumerate(fs)]))
+        if g.p(0.4):
+            g.ustructs.append(Us("u0_t", [(f"f{j}", g.ptype()) for j in range(r.randint(2, 4))]))
+
+    def make_enums(g):
+        r = g.r
+        for i in range(r.randint(1, 2) if g.on("enum") else 0):
+            w = r.choice([1, 2, 2, 3, 3, 4, 8]); vs = r.sample(range(1 << w), min(1 << w, r.randint(2, 6)))
+            g.enums.append(En(f"e{i}_t", w, [(f"E{i}_{j}", v) for j, v in enumerate(vs)], g.on("signed", 0.4)))
+        for i in range(r.randint(1, 3) if g.on("named") else 0): g.named.append(Vec(min(g.width(), 72), g.p(0.6), word=f"v{i}_t"))
+
+    def typedefs(g):
+        out = [f"typedef enum logic {'signed ' if e.signed else ''}[{e.w-1}:0] {{{', '.join(f'{n} = {e.w}' + chr(39) + ('sh' if e.signed else 'h') + f'{v:x}' for n, v in e.labels)}}} {e.word};" for e in g.enums]
+        out += [f"typedef logic {'signed ' if v.signed else ''}[{v.w-1}:0] {v.word};" for v in g.named]
+        for s in g.structs + g.unions + g.ustructs:
+            body = " ".join(f"{t.decl()} {n};" for n, t in s.fields)
+            out.append(f"typedef {'union' if isinstance(s, Un) else 'struct'} {'packed ' if not isinstance(s, Us) else ''}{{{body}}} {s.name};")
+        return out
+
+    # ---- constants
+    def const(g, w, signed=False):
+        r = g.r
+        v = r.choice([0, 1, (1 << w) - 1, 1 << (w - 1), r.getrandbits(w), r.getrandbits(w), r.getrandbits(w)])
+        b = r.choice("hhd") if w <= 32 else "h"
+        s = "s" if signed else ""
+        return f"{w}'{s}{b}{v:x}" if b == "h" else f"{w}'{s}{b}{v}"
+
+    def init(g, t):
+        # A default goes on to the fields of a structure, which Verilator misses.
+        if isinstance(t, Ua): return "'{default:" + ("'0" if isinstance(t.e, (St, PkSt, Un)) else g.init(t.e)) + "}"
+        if isinstance(t, Us): return "'{" + ", ".join(g.init(x) for _, x in t.fields) + "}"
+        if isinstance(t, En): return g.r.choice(t.labels)[0] if g.p(0.8) else f"{t.word}'({g.const(t.w)})"
+        if g.p(0.25): return "'0"
+        if isinstance(t, St) and g.p(0.4): return "'{" + ", ".join(f"{n}:{g.init(x)}" for n, x in t.fields) + "}"
+        if isinstance(t, Vec) and t.param: return g.const(8)
+        return g.const(t.w, t.signed)
+
+    # ---- reads
+    def index(g, n, c, d=0):
+        """An index that is always below n."""
+        r = g.r
+        ls = [l for l, m in c.loops if m <= n]
+        if ls and g.p(0.6): return r.choice(ls)
+        if g.p(0.35): return str(r.randrange(n))
+        k = n.bit_length() - 1
+        if n == 1 << k and k:
+            v = [s for s in c.sigs if isinstance(s.t, Vec) and s.t.w >= k and not s.t.word]
+            if v:
+                s = r.choice(v); c.read[s.name] = s
+                lo = r.randint(0, s.t.w - k)
+                return f"{s.name}{s.t.part(lo+k-1, lo)}" if s.t.w > 1 or s.t.signed else s.name
+        e, w, sg = g.expr(max(d - 1, 0), c)
+        return f"(32'(unsigned'({e})) % {n})"
+
+    def sub(g, name, t, c, d, depth=0):
+        """Text, width and sign of a packed piece of a place."""
+        r = g.r
+        if isinstance(t, Ua): return g.sub(f"{name}[{t.at(g.index(t.n, c, d))}]", t.e, c, d, depth + 1)
+        if isinstance(t, Us):
+            n, x = r.choice(t.fields); return g.sub(f"{name}.{n}", x, c, d, depth + 1)
+        stop = g.p(0.45)
+        if stop: return name, t.w, t.signed
+        if isinstance(t, (St, Un)):
+            n, x = r.choice(t.fields); return g.sub(f"{name}.{n}", x, c, d, depth + 1)
+        if isinstance(t, PkSt): return g.sub(f"{name}[{t.at(g.index(t.n, c, d))}]", t.e, c, d, depth + 1)
+        if isinstance(t, Pk): return g.sub(f"{name}[{t.at(g.index(t.n, c, d))}]", t.e, c, d, depth + 1)
+        if t.w == 1 or t.word: return name, t.w, t.signed
+        q = r.random()
+        if q < 0.35:
+            hi = r.randrange(t.w); lo = r.randint(0, hi)
+            return f"{name}{t.part(hi, lo)}", hi - lo + 1, False
+        if q < 0.65: return f"{name}[{t.at(g.index(t.w, c, d))}]", 1, False
+        if q < 0.85:
+            k = r.randint(1, min(t.w, 40))
+            if g.p(0.25): return f"{name}[({g.index(t.w-k+1, c, d) if t.w > k else 0}) + {k-1+t.off} -: {k}]", k, False
+            return f"{name}[{t.at(g.index(t.w-k+1, c, d) if t.w > k else 0)} +: {k}]", k, False
+        return name, t.w, t.signed
+
+    def leaf(g, c, d=0):
+        r = g.r
+        q = r.random()
+        if c.locals and q < 0.25:
+            n, t = r.choice(c.locals); return g.sub(n, t, c, d)
+        if c.loops and q < 0.32:
+            return r.choice(c.loops)[0], 32, True
+        if q < 0.42 or not c.sigs:
+            w = g.width() if g.p(0.3) else r.randint(1, 16); s = g.on("signed", 0.4)
+            return g.const(w, s), w, s
+        if g.enums and q < 0.44 and g.on("enum"):
+            e = r.choice(g.enums); return r.choice(e.labels)[0], e.w, e.signed
+        if g.modparams and q < 0.46:
+            n, w, s = r.choice(g.modparams); return n, w, s
+        s = r.choice(c.sigs[-6:]) if g.p(0.3) else r.choice(c.sigs)
+        c.read[s.name] = s
+        return g.sub(s.name, s.t, c, d)
+
+    # ---- expressions
+    def bit(g, d, c):
+        e, w, s = g.expr(d, c)
+        if w == 1: return e
+        return g.r.choice([f"(|{e})", f"(^{e})", f"({e} != 0)", f"(&{e})"])
+
+    def expr(g, d, c):
+        r = g.r
+        if d <= 0 or g.p(0.12): return g.leaf(c, d)
+        q = r.random(); X = lambda k=1: g.expr(d - k, c)
+        if q < 0.30:
+            a, wa, sa = X(); b, wb, sb = X()
+            op = r.choice(["+", "-", "&", "|", "^", "^", "+", "-", "*", "~^"])
+            if op == "*" and (wa + wb > 140 and not g.on("math") or max(wa, wb) > 256): op = "^"
+            return f"({a} {op} {b})", max(wa, wb), sa and sb
+        if q < 0.42:
+            a, wa, sa = X(); b, wb, sb = X()
+            return f"({a} {r.choice(['==', '!=', '<', '<=', '>', '>='])} {b})", 1, False
+        if q < 0.50:
+            a, w, s = X(); op = r.choice(["<<", ">>", ">>>", "<<<", ">>>"])
+            if g.p(0.4): b = str(r.randrange(w + 2))
+            else:
+                b, wb, sb = X(2)
+                if g.p(0.7) and wb > 5: b = f"5'({b})"
+            return f"({a} {op} {b})", w, s
+        if q < 0.60:
+            a, wa, sa = X(); b, wb, sb = X()
+            return f"({g.bit(d-2, c)} ? {a} : {b})", max(wa, wb), sa and sb
+        if q < 0.70:
+            ps = [X(r.choice([1, 2])) for _ in range(r.randint(2, 4))]
+            # Loop variables and unsized numbers have a width too, so all parts are legal.
+            w = sum(p[1] for p in ps)
+            if w > 260: ps = ps[:1]; w = ps[0][1]
+            return "{" + ", ".join(p[0] for p in ps) + "}", w, False
+        if q < 0.73:
+            a, w, s = X(); n = r.randint(2, 5)
+            if w * n > 260: return a, w, s
+            return f"{{{n}{{{a}}}}}", w * n, False
+        if q < 0.79:
+            a, w, s = X(); op = r.choice(["~", "-", "!", "&", "|", "^", "~&", "~|", "~^"])
+            return (f"({op}{a})", w, s) if op in "~-" else (f"({op}{a})", 1, False)
+        if q < 0.84:
+            a, w, s = X(); n = g.width()
+            if n < w and ">>" in a: return a, w, s   # Verilator 5.050 loses bits of a narrower cast of a shift
+            return f"{n}'({a})", n, s
+        if q < 0.89:
+            a, w, s = X()
+            if g.style["signed"] < 0.2: return a, w, s
+            return (f"$signed({a})", w, True) if g.p(0.7) else (f"$unsigned({a})", w, False)
+        if q < 0.91:
+            a, wa, sa = X(); b, wb, sb = X()
+            if max(wa, wb) > 64 and not g.on("math"): return a, wa, sa
+            # An odd divisor is never zero.
+            o = f"{wb}'{'s' if sb else ''}d1" if wb > 1 or not sb else None
+            if o is None or (sb and wb < 3): return a, wa, sa
+            return f"({a} {r.choice('/%')} ({b} | {o}))", max(wa, wb), sa and sb
+        if q < 0.935:
+            a, w, s = X()
+            if w > 24: a, w, s = f"8'({a})", 8, s
+            items = []
+            for _ in range(r.randint(1, 4)):
+                k = r.random()
+                if k < 0.4: items.append(g.const(w))
+                elif k < 0.7: items.append(f"{w}'b" + "".join(r.choice("01??") for _ in range(w)))
+                else:
+                    lo = r.getrandbits(w); hi = r.randint(lo, (1 << w) - 1); items.append(f"[{w}'d{lo}:{w}'d{hi}]")
+            return f"({w}'({a}) inside {{{', '.join(items)}}})" if not s else f"(unsigned'({a}) inside {{{', '.join(items)}}})", 1, False
+        if q < 0.95:
+            a, w, s = X()
+            if w > 24: a, w = f"8'({a})", 8
+            m = [p for p in g.maskparams if p[1] == w]
+            pat = r.choice(m)[0] if m and g.p(0.7) else f"{w}'b" + "".join(r.choice("01?") for _ in range(w))
+            return f"({a} {r.choice(['==?', '!=?'])} {pat})", 1, False
+        if q < 0.953 and g.on("math"):
+            a, w, s = X(); return f"{w}'({a} ** {r.randint(0, 4)})", w, s   # Verilator 5.050 calculates a square with the width of its operand
+        if q < 0.965:
+            a, w, s = X(); return f"{r.choice(['$countones', '$countones', '$clog2'] if not g.four else ['$signed', '$unsigned'])}({a})", 32 if not g.four else w, True
+        if q < 0.975:
+            a, w, s = X(); return (f"(^{a})" if g.four else f"{r.choice(['$onehot', '$onehot0'])}({a})"), 1, False
+        if q < 0.977:
+            a, w, s = g.leaf(c, d); return f"({w}'({{<<{r.choice(['', ''] + [x for x in ('2', '4', '8', '3') if int(x) < w])}{{{a}}}}}) | 1'd0)", w, False   # Verilator misplaces a source of less than a slice
+        if q < 0.985:
+            return f"({g.bit(d-1, c)} {r.choice(['&&', '||'])} {g.bit(d-1, c)})", 1, False
+        fs = [f for f in c.funcs if not f.get("out")]
+        if fs:
+            f = r.choice(fs)
+            for s in f["reads"]: c.read[s.name] = s
+            return f"{f['name']}(" + ", ".join(g.value(t, d - 2, c) for t in f["args"]) + ")", f["ret"].w, f["ret"].signed
+        return X()
+
+    def value(g, t, d, c):
+        """An expression for a whole place of type t."""
+        r = g.r
+        if isinstance(t, (Ua, Us)):
+            same = [s for s in c.sigs if s.t is t or (isinstance(t, Ua) and isinstance(s.t, Ua) and s.t.n == t.n and s.t.e.decl() == t.e.decl())]
+            if same and g.p(0.6):
+                s = r.choice(same); c.read[s.name] = s
+                if g.p(0.3) and len(same) > 1:
+                    o = r.choice(same); c.read[o.name] = o
+                    return f"({g.bit(1, c)} ? {s.name} : {o.name})"
+                return s.name
+            if isinstance(t, Ua):
+                if t.n > 16: return "'{default:" + ("'0" if isinstance(t.e, (St, PkSt, Un)) else g.value(t.e, d - 1, c)) + "}"
+                if g.p(0.2) and g.default_ok and not isinstance(t.e, (St, PkSt, Us, Un)):
+                    return "'{default:" + g.value(t.e, d - 1, c) + "}"
+                return "'{" + ", ".join(g.value(t.e, d - 1, c) for _ in range(t.n)) + "}"
+            return "'{" + ", ".join(f"{n}:{g.value(x, d-1, c)}" for n, x in t.fields) + "}"
+        if isinstance(t, En):
+            same = [s for s in c.sigs if s.t is t]
+            if same and g.p(0.3): x = r.choice(same); c.read[x.name] = x; return x.name
+            return r.choice(t.labels)[0] if g.p(0.4) else f"{t.word}'({t.w}'({g.expr(d, c)[0]}))"
+        if isinstance(t, St) and g.p(0.35):
+            return "'{" + ", ".join(f"{n}:{g.value(x, d-1, c)}" for n, x in t.fields) + "}"
+        if g.p(0.03): return r.choice(["'0", "'1"])
+        return g.expr(d, c)[0]
+
+    # Known gap: '{default:{a, b}} is refused, '{default:({a, b})} is not.
+    def paren(g, e): return f"({e})" if e.startswith("{") else e
+
+    # ---- writes
+    def target(g, name, t, c, whole=0.4):
+        """A place inside name and its type."""
+        r = g.r
+        if g.p(whole): return name, t
+        if isinstance(t, (Ua, PkSt)): return g.target(f"{name}[{t.at(g.index(t.n, c, 1))}]", t.e, c, 0.6)
+        if isinstance(t, (St, Us, Un)):
+            n, x = r.choice(t.fields); return g.target(f"{name}.{n}", x, c, 0.7)
+        if isinstance(t, Pk): return g.target(f"{name}[{t.at(g.index(t.n, c, 1))}]", t.e, c, 0.7)
+        if t.w == 1 or t.word: return name, t
+        q = r.random()
+        if q < 0.4:
+            hi = r.randrange(t.w); lo = r.randint(0, hi); return f"{name}{t.part(hi, lo)}", Vec(hi - lo + 1)
+        if q < 0.7: return f"{name}[{t.at(g.index(t.w, c, 1))}]", Vec(1)
+        k = r.randint(1, min(t.w, 40))
+        return f"{name}[{t.at(g.index(t.w-k+1, c, 1) if t.w > k else 0)} +: {k}]", Vec(k)
+
+    def assign(g, tg, op, c, d=None):
+        r = g.r
+        s = r.choice(tg)
+        if len(tg) > 1 and g.p(0.08):
+            a, b = r.sample(tg, 2)
+            exposed = "." in a.name + b.name   # Verilator 5.050 loses values of interface variables that such a store also reads
+            if (not exposed or g.known_faults) and packed(a.t) and packed(b.t) and not isinstance(a.t, En) and not isinstance(b.t, En):
+                return [f"{{{a.name}, {b.name}}} {op} {g.delay if op == '<=' else ''}{g.expr(3, c)[0]};"]
+        n, t = g.target(s.name, s.t, c, 1 if g.delay and op == "<=" else 0.4)   # Verilator mixes up delayed stores to overlapping parts
+        if op == "=" and isinstance(t, Vec) and not isinstance(t, En) and g.p(0.08):
+            return [f"{n} {r.choice(['+=', '^=', '|=', '-=', '&='])} {g.expr(2, c)[0]};"]
+        if op == "=" and not packed(t): c = c.with_(sigs=[x for x in c.sigs if x.name != s.name])   # Verilator writes such an array while it still reads it
+        return [f"{n} {op} {g.delay if op == '<=' else ''}{g.value(t, r.randint(1, 4) if d is None else d, c)};"]
+
+    def stmts(g, tg, op, c, d, n=None):
+        out = []
+        for _ in range(n or g.r.randint(1, 3)): out += g.stmt(tg, op, c, d)
+        return out
+
+    def stmt(g, tg, op, c, d):
+        r = g.r; q = r.random()
+        if d <= 0 or q < 0.40: return g.assign(tg, op, c)
+        B = lambda x=None: ["  " + l for l in g.stmts(tg, op, x or c, d - 1)]
+        if q < 0.62:
+            out = [f"if ({g.bit(2, c)}) begin"] + B() + ["end"]
+            while g.p(0.3): out[-1] = f"end else if ({g.bit(2, c)}) begin"; out += B() + ["end"]
+            if g.p(0.45): out[-1] = "end else begin"; out += B() + ["end"]
+            return out
+        if q < 0.78:
+            e, w, s = g.expr(2, c)
+            if w > 6 or s: w = r.randint(1, 5); e = f"{w}'({e})"; e = f"unsigned'({e})" if s else e
+            z = g.p(0.35); kw = "casez" if z else r.choice(["case", "case", "unique case", "priority case"])
+            ins = z and g.p(0.4) and not g.four
+            if ins: kw = "case"
+            out = [f"{kw} ({e}){' inside' if ins else ''}"]; seen = set()
+            for _ in range(r.randint(1, 5)):
+                if z:
+                    ls = [f"{w}'b" + "".join(r.choice("01?") for _ in range(w)) for _ in range(r.randint(1, 2))]
+                    m = [p for p in g.maskparams if p[1] == w]
+                    if m and g.p(0.5): ls = [r.choice(m)[0]]
+                else:
+                    ls = [f"{w}'d{v}" for v in {r.getrandbits(w) for _ in range(r.randint(1, 3))} - seen]
+                    seen |= {int(l.split("d")[1]) for l in ls}
+                    if not ls: continue
+                out += [f"  {', '.join(ls)}: begin"] + ["  " + l for l in B()] + ["  end"]
+            if g.p(0.6) or len(out) == 1: out += ["  default: begin"] + ["  " + l for l in B()] + ["  end"]
+            return out + ["endcase"]
+        if q < 0.93 and g.style["loops"] > 0.15 and len(c.loops) < 2:
+            sizes = [s.t.n for s in tg if isinstance(s.t, (Ua, Pk, PkSt))] + [s.t.w for s in tg if isinstance(s.t, Vec) and s.t.w < 40] + [4, 3]
+            room = 512 // (c.loops[0][1] if c.loops else 1)   # nested loops over large arrays take simulators minutes
+            sizes = [n for n in sizes if n <= max(room, 4)]
+            n = r.choice(sizes); v = g.new("i")
+            fe = [s for s in tg if isinstance(s.t, (Ua, Pk, PkSt)) and s.name.isidentifier() and s.t.n <= room]
+            if fe and g.p(0.3):
+                s = r.choice(fe); o = s.t.off
+                return [f"foreach ({s.name}[{v}]) begin"] + ["  " + l for l in g.stmts(tg, op, c.with_(loops=c.loops + [(f"({v} - {o})" if o else v, s.t.n)]), d - 1)] + ["end"]
+            if g.p(0.15):
+                c2 = c.with_(loops=c.loops + [(v, n)]); q = r.random()
+                body = ["    " + l for l in g.stmts(tg, op, c2, d - 1)] + [f"    {v}++;"]
+                hd, tl = (f"while ({v} < {n}) begin", "end") if q < 0.4 else (f"repeat ({n}) begin", "end") if q < 0.7 else ("do begin", f"end while ({v} < {n});")
+                return ["begin", f"  automatic int {v} = 0;", "  " + hd] + body + ["  " + tl, "end"]
+            c2 = c.with_(loops=c.loops + [(v, n)])
+            hd = f"for (int {v} = 0; {v} < {n}; {v}++) begin" if g.p(0.75) else f"for (int {v} = {n-1}; {v} >= 0; {v}--) begin"
+            body = ["  " + l for l in g.stmts(tg, op, c2, d - 1)]
+            if g.p(0.12): body.append(f"  if ({g.bit(1, c2)}) {r.choice(['break', 'continue'])};")
+            return [hd] + body + ["end"]
+        # A block with a local variable.
+        t = g.vec() if g.p(0.6) else g.ptype(); v = g.new("v")
+        out = ["begin", f"  automatic {t.decl()} {v} = {g.value(t, 2, c)};"]
+        tk = [f for f in c.funcs if f.get("out")]
+        if tk and g.p(0.6):   # a task or function that writes the local variable
+            f = r.choice(tk); t = f["out"]; args = ", ".join([g.value(x, 2, c) for x in f["args"]] + [v])
+            out = ["begin", f"  automatic {t.decl()} {v} = {g.init(t)};", f"  {'void' + chr(39) + '(' if f['ret'] else ''}{f['name']}({args}){')' if f['ret'] else ''};"]
+        c2 = c.with_(locals=c.locals + [(v, t)])
+        loc = Sig(v, t)
+        if g.p(0.6): out += ["  " + l for l in g.stmt([loc], "=", c2, d - 1)]
+        return out + ["  " + l for l in g.stmts(tg, op, c2, d - 1)] + ["end"]
+
+    # ---- module parts
+    def function(g, sigs):
+        r = g.r; f = {"name": g.new("fn"), "args": [g.ptype() for _ in range(r.randint(1, 3))], "ret": g.ptype(), "reads": []}
+        names = [f"a{i}" for i in range(len(f["args"]))]
+        ls = list(zip(names, f["args"]))
+        rs = [r.choice(sigs)] if sigs and g.p(0.25) else []
+        c = Ctx(rs, locals_=ls)
+        out = [f"function automatic {f['ret'].decl()} {f['name']}(" + ", ".join(f"input {t.decl()} {n}" for n, t in ls) + ");"]
+        res = Sig("res", f["ret"])
+        out += [f"  {f['ret'].decl()} res = {g.value(f['ret'], 2, c)};"]
+        c = c.with_(locals=ls + [("res", f["ret"])])
+        out += ["  " + l for l in g.stmts([res], "=", c, 2)]
+        if g.p(0.2): out += [f"  if ({g.bit(2, c)}) return {g.value(f['ret'], 2, c)};"]
+        f["reads"] = list(c.read.values())
+        return f, out + ["  return res;", "endfunction"]
+
+    def task(g):
+        r = g.r; f = {"name": g.new("tk"), "args": [g.ptype() for _ in range(r.randint(1, 3))], "ret": Vec(32, True, word="int") if g.p(0.4) else None, "reads": [], "out": g.ptype()}
+        ls = [(f"a{i}", t) for i, t in enumerate(f["args"])]; c = Ctx([], locals_=ls); t = f["out"]
+        kw = "function automatic int" if f["ret"] else "task automatic"
+        out = [f"{kw} {f['name']}(" + ", ".join(f"input {t_.decl()} {n}" for n, t_ in ls) + f", {r.choice(['output', 'inout'])} {t.decl()} z);", f"  z = {g.value(t, 2, c)};"]
+        out += ["  " + l for l in g.stmts([Sig("z", t)], "=", c.with_(locals=ls + [("z", t)]), 2)]
+        return f, out + (["  return 1;", "endfunction"] if f["ret"] else ["endtask"])
+
+    def comb(g, m, sigs, k):
+        """One group of combinational targets. Returns new signals and items (block kind, text lines, reads)."""
+        r = g.r; c = Ctx(sigs, funcs=m["funcs"])
+        q = r.random()
+        if q < 0.28:                                                     # one continuous assignment
+            s = Sig(g.new("w"), g.type(True)); it = f"assign {s.name} = {g.value(s.t, r.randint(1, 5), c)};"
+            items = [("assign", [it])]; new = [s]
+            if g.on("genif", 0.4):
+                k = r.choice([8, 9, 12, 13, 16, 34]); q = f"always_comb {s.name} = {g.value(s.t, 2, c)};"
+                n1, n2 = g.new("gb"), g.new("gb")
+                items = [("gen", [f"if (W >= {k}) begin : {n1}", "  " + it, f"end else begin : {n2}", "  " + q, "end"] if g.p(0.5) else
+                          ["case (W)", f"  {k}, {k+1}: begin : {n1}", "    " + it, "  end", f"  default: begin : {n2}", "    " + q, "  end", "endcase"])]
+        elif q < 0.28 + 0.2 * g.style["pieces"]:                         # pieces that may read earlier pieces
+            t = g.type()
+            while isinstance(t, Un) or isinstance(t, Vec) and (t.w < 2 or t.word): t = g.type()
+            s = Sig(g.new("x"), t); items = []; done = []
+            if isinstance(t, (Ua, PkSt)): ps = [(f"{s.name}[{t.at(i)}]", t.e) for i in range(t.n)]
+            elif isinstance(t, Pk): ps = [(f"{s.name}[{t.at(i)}]", t.e) for i in range(t.n)]
+            elif isinstance(t, (St, Us)): ps = [(f"{s.name}.{n}", x) for n, x in t.fields]
+            else:
+                cuts = sorted({0, t.w} | {r.randint(1, t.w - 1) for _ in range(r.randint(1, 3))})
+                ps = [(f"{s.name}{t.part(b-1, a)}", Vec(b - a)) for a, b in zip(cuts, cuts[1:])]
+            r.shuffle(ps); proc = g.p(0.3)
+            for n, x in ps:
+                cc = c.with_(locals=[(a, y) for a, y in done if not isinstance(y, Vec) or a[-1] != "]" or True] if g.p(0.6) else [])
+                cc.locals = [(a, y) for a, y in cc.locals]
+                if done and g.p(0.5): cc.loops = []
+                txt = g.piece_value(x, r.randint(1, 3), cc)
+                if proc: items.append(("comb", [f"{n} = {txt};"]))
+                else: items.append(("assign", [f"assign {n} = {txt};"]))
+                done.append((n, x))
+            new = [s]
+        elif q < 0.28 + 0.2 * g.style["pieces"] + 0.15 * g.style["genfor"]:   # generate loop, maybe a chain
+            n = r.choice([2, 3, 4, 8]); v = g.new("g")
+            t = Pk(n, r.choice([1, 2, 8, 9, 33, 65])) if g.p(0.6) else Ua(n, g.ptype())
+            g.ranged(t); el = lambda i: f"{s.name}[{t.at(i)}]"
+            s = Sig(g.new("y"), t); prev = f"{s.name}[{v}-1+{t.off}]"; et = t.e
+            c2 = c.with_(loops=[(v, n)])
+            nm = g.new("gb"); chain = g.p(0.5)
+            body = g.value(et, 3, c2)
+            if chain:
+                a = g.value(et, 2, c2.with_(locals=[(prev, et)]))
+                lines = [f"for (genvar {v} = 0; {v} < {n}; {v}++) begin : {nm}", f"  if ({v} == 0) assign {el(v)} = {g.value(et, 2, c)};", f"  else assign {el(v)} = {a};", "end"]
+            elif g.p(0.5): lines = [f"for (genvar {v} = 0; {v} < {n}; {v}++) begin : {nm}", f"  always_comb {el(v)} = {body};", "end"]
+            else: lines = [f"for (genvar {v} = 0; {v} < {n}; {v}++) begin : {nm}", f"  assign {el(v)} = {body};", "end"]
+            items = [("gen", lines)]; new = [s]
+        else:                                                            # a block
+            new = [Sig(g.pre + g.new("c"), g.type(True)) for _ in range(r.choice([1, 1, 2, 3]))]
+            body = [f"{s.name} = {g.value(s.t, r.choice([0, 0, 1, 2]), c)};" for s in new]
+            c2 = c.with_(sigs=sigs + new) if g.p(0.6) else c
+            body += g.stmts(new, "=", c2, r.randint(1, 3), r.randint(1, 4))
+            for s in new: c.read.pop(s.name, None)
+            fr = any(x["reads"] for x in m["funcs"])
+            kind = "comb" if fr or g.p(0.5) else r.choice(["star", "list"])
+            if kind != "comb" and not c.read: kind = "comb"
+            items = [(kind, body)]
+        src = frozenset().union(*[s.src for s in c.read.values()]) if c.read else frozenset()
+        for s in new: s.src = src
+        rd = list(c.read)
+        return new, [(k_, b, rd) for k_, b in items]
+
+    def piece_value(g, t, d, c): return g.value(t, d, c)
+
+    def block(g, kind, body, reads):
+        if kind in ("assign", "gen", "raw"): return body
+        if kind == "comb" or g.four: hd = "always_comb"
+        elif kind == "star": hd = g.r.choice(["always @*", "always @(*)"])
+        else: hd = "always @(" + g.r.choice([" or ", ", "]).join(reads + ["t0"]) + ")"   # t0 runs it once, whatever happens at time 0
+        return [hd + " begin"] + ["  " + b for b in body] + ["end"]
+
+    def module(g, name, children, top=False):
+        r = g.r; m = {"name": name, "funcs": [], "W": 8}
+        g.W = r.choice([8, 8, 12, 16, 33, 70]); g.modparams = []; g.maskparams = []
+        params = [f"parameter int W = {g.W}"]
+        if g.on("params", 0.7):
+            w = r.randint(3, 40); s = g.p(0.3); n = "P0"; g.modparams.append((n, w, s))
+            params.append(f"parameter logic {'signed ' if s else ''}[{w-1}:0] {n} = {g.const(w)}")
+        if g.on("params", 0.7):
+            w = r.choice([3, 4, 5, 8]); g.maskparams.append(("M0", w))
+            params.append(f"parameter logic [{w-1}:0] M0 = {w}'b" + "".join(r.choice("01?") for _ in range(w)))
+        m["params"] = list(g.modparams); m["masks"] = list(g.maskparams); m["W"] = g.W
+        g.modparams = g.modparams + g.pkgparams; m["funcs"] += g.pkgfuncs
+        ins = [Sig(f"in{i}", g.type(True), "PN", "in") for i in range(r.randint(2, 5))]
+        decl = []; items = []; pure = []; consts = []
+        regs = []; bus = g.new("b") if g.on("iface", 0.5) else None; inside = []
+        port = not top and g.on("iface", 0.5)   # the inputs and outputs come in an interface
+        if port:
+            for s in ins: s.name = "p." + s.name
+        for i in range(max(2, int(r.randint(2, 7) * g.size))):
+            dom = "P"
+            if g.on("neg", 0.25): dom = "N"
+            elif g.on("div", 0.25): dom = "D"
+            elif g.on("gate", 0.3): dom = "G"
+            elif g.use2 and g.on("clk2", 0.4): dom = "Q"
+            t = Ua(r.choice([32, 64, 64, 100, 256]), g.ptype()) if not g.delay and g.on("mem", 0.25) else g.ptype(True) if g.delay else g.type(True)
+            regs.append((Sig((bus + "." if bus and g.p(0.5) else "") + g.new("r"), t, "" if g.delay else "P" if dom == "G" else dom, "reg"), dom))
+        doms = {d for _, d in regs}
+        def declare(s, tail):
+            """Declares s here or, if its name says so, in this module's interface."""
+            if bus and s.name.startswith(bus + "."):
+                inside.append((Sig(s.name[len(bus) + 1:], s.t).decl() + tail).replace("[W-1:0]", f"[{g.W}-1:0]"))
+            else: decl.append(s.decl() + tail)
+        for s, _ in regs: declare(s, f" = {g.init(s.t)};")
+        for i in range(r.randint(1, 2) if g.on("task", 0.6) else 0):
+            f, t = g.task(); m["funcs"].append(f); items.append(t)
+        for i in range(2 if g.on("func") else 0):
+            f, t = g.function([s for s in ins if packed(s.t)]); m["funcs"].append(f); items.append(t)
+            if not f["reads"] and g.p(0.7): pure += [(f, t)] * r.choice([1, 1, 2])
+        # f reads signals only through always_comb and assign, see comb()
+        sigs = ins + [s for s, _ in regs]
+        if "D" in doms:
+            decl.append("logic dclk = 0;"); decl.append("logic [1:0] dcnt = 0;")
+            if g.p(0.5): items.append(["always @(posedge clk) dclk <= ~dclk;"])
+            else: items.append(["always_ff @(posedge clk) begin", "  dcnt <= dcnt + 1;", "  dclk <= dcnt[1];", "end"])
+        nblocks = max(2, int(r.randint(2, 7) * g.size)); combs = []; kids = list(children); insts = []
+        latch_ok = g.style["latch"] > 0.4 and not g.sampled
+        for k in range(nblocks):
+            if kids and g.on("inst", 0.5) or (kids and k == nblocks - 1):
+                ch = r.choice(kids)
+                for _ in range(r.choice([1, 1, 2, 3])): sigs += g.instance(ch, sigs, decl, items, m, doms)
+                if g.p(0.5): kids.remove(ch)
+                continue
+            if latch_ok and g.p(0.12):
+                s = Sig(g.new("l"), g.type(), "Nn"); c = Ctx(sigs); decl.append(f"{s.decl()} = {g.init(s.t)};")
+                q = r.random()
+                pr = [x for x, d in regs if d == "P" and isinstance(x.t, Vec)]
+                nr = [x for x, d in regs if d == "N" and isinstance(x.t, Vec) and x.name in g.noreset]
+                hd = r.choice(["always_latch", "always @*" if not g.four else "always_latch"])
+                if q < 0.4: items.append([f"{hd} if (!clk) {s.name} = {g.value(s.t, 3, c)};"])
+                elif q < 0.7:
+                    items.append([f"{hd} if (clk) {s.name} = {g.value(s.t, 3, c)};"]); s.src = frozenset("Pp")
+                else:
+                    s.src = frozenset("P"); en = g.new("en")
+                    decl.append(f"logic {en} = 0;")
+                    items.append([f"always_ff @({"posedge" if g.four else "negedge"} clk) {en} <= {g.bit(2, c)};"])
+                    c = Ctx([x for x in sigs if x.src <= frozenset("P")] or pr)
+                    items.append([f"{hd} if ({en}) {s.name} = {g.value(s.t, 2, c)};"]); s.src = frozenset("PNpn")
+                m["latch"] = True; sigs.append(s); continue
+            if g.on("partial", 0.15):
+                pr = [x for x, d in regs if d in "P" and isinstance(x.t, Vec)]
+                if len(pr) >= 2:
+                    a, x = r.sample(pr, 2)
+                    s = Sig(g.new("h"), g.vec(), "P"); decl.append(f"{s.decl()} = {g.init(s.t)};")
+                    items.append([f"{'always_comb' if g.four else 'always @(' + a.name + ')'} {s.name} = {g.value(s.t, 2, Ctx([a, x]))};"]); sigs.append(s); continue
+            g.pre = bus + "." if bus and g.p(0.3) else ""
+            new, its = g.comb(m, sigs, k)
+            for s in new: declare(s, ";")
+            sigs += new; combs += its
+        # Join blocks that belong to different levels, so that whole blocks look like a loop.
+        cb = [i for i, x in enumerate(combs) if x[0] == "comb"]
+        while len(cb) > 1 and g.on("merge", 0.6):
+            a, b = sorted(r.sample(cb, 2))
+            combs[b] = ("comb", combs[a][1] + combs[b][1], None); combs[a] = None; cb.remove(a)
+        for x in combs:
+            if x and x[0] == "comb" and g.on("hoist", 0.4) and not any("tk" in l for l in x[1]):   # a function can't call a task
+                f = g.new("do"); items.append([f"function automatic void {f}();"] + ["  " + l for l in x[1]] + ["endfunction"]); x = ("comb", [f"{f}();"], None)
+            if x: items.append(g.block(*x))
+        # Registers.
+        left = list(regs); r.shuffle(left)
+        if "G" in doms:
+            decl.append("logic gen_l = 0;"); decl.append("wire gclk;")
+            c = Ctx(sigs); items.append([f"always_latch if (!clk) gen_l = {g.bit(2, c)};"]); items.append(["assign gclk = clk & gen_l;"])
+        while left:
+            s, dom = left.pop(); grp = [s]
+            for o in list(left):
+                if o[1] == dom and g.p(0.35): grp.append(o[0]); left.remove(o)
+            # A latch that opens at the same edge changes in a race with the register.
+            ok = [x for x in sigs if x.src <= frozenset("NDn")] if dom == "D" else [x for x in sigs if {"P": "p", "G": "p", "N": "n"}.get(dom, "-") not in x.src]
+            c = Ctx(ok or grp, funcs=[f for f in m["funcs"] if all(x in ok for x in f["reads"])])
+            edge = {"P": "posedge clk", "N": "posedge clk" if g.four else "negedge clk", "D": "posedge dclk", "G": "posedge gclk", "Q": g.edge2}[dom]
+            kw = r.choice(["always_ff", "always_ff", "always"])
+            rst = [f"{x.name} <= {g.delay}{g.init(x.t)};" for x in grp]
+            reset = g.on("async", 0.7) and dom != "D"
+            split = len(grp) == 1 and not reset and isinstance(s.t, (Ua, Pk, PkSt, St)) and g.on("pieces", 0.5)
+            if split:   # each block writes its own piece
+                t = s.t
+                ps = [(f"{s.name}.{n}", x) for n, x in t.fields] if isinstance(t, St) else [(f"{s.name}[{t.at(i)}]", t.e) for i in range(t.n)]
+                if not isinstance(t, St) and g.p(0.5):
+                    v = g.new("g"); et = ps[0][1]; c2 = c.with_(loops=[(v, t.n)])
+                    items.append([f"for (genvar {v} = 0; {v} < {t.n}; {v}++) begin : {g.new('gb')}", f"  {kw} @({edge})"] + ["    " + l for l in [f"if ({g.bit(2, c2)}) {s.name}[{t.at(v)}] <= {g.delay}{g.value(et, 3, c2)};"]] + ["end"])
+                else:
+                    for n, x in ps: items.append([f"{kw} @({edge}) begin"] + ["  " + l for l in g.stmts([Sig(n, x)], "<=", c, 1)] + ["end"])
+                continue
+            if g.delay:   # Verilator mixes up the order of delayed stores to one signal
+                body = [l for x in grp for l in (g.assign([x], "<=", c) if g.p(0.5) else [f"if ({g.bit(2, c)}) begin"] + ["  " + l for l in g.assign([x], "<=", c)] + ["end"])]
+            else: body = g.stmts(grp, "<=", c, r.randint(1, 3), r.randint(1, 4))
+            if g.on("hoist", 0.4):   # a task that writes the registers of the module
+                f = g.new("do"); items.append([f"task automatic {f}();"] + ["  " + l for l in body] + ["endtask"]); body = [f"{f}();"]
+            if reset:
+                sync = g.p(0.3)
+                items.append([f"{kw} @({edge}{'' if sync else ' or negedge rst_n' if not g.four else ''}) begin", "  if (!rst_n) begin"] + ["    " + l for l in rst] + ["  end else begin"] + ["    " + l for l in body] + ["  end", "end"])
+            else: items.append([f"{kw} @({edge}) begin"] + ["  " + l for l in body] + ["end"])
+        # Outputs: some are registers, some logic of everything not read yet.
+        outs = []
+        c = Ctx(sigs)
+        for i in range(r.randint(2, 5) if g.size >= 1 else r.randint(0, 2)):
+            t = g.type(); outs.append(Sig(f"o{i}", t, "PN")); items.append([f"assign o{i} = {g.value(t, 3, c)};"])
+        rest = [s for s in sigs if s.kind != "in" and packed(s.t)]
+        outs.append(Sig("oh", Vec(32), "PN")); items.append(["assign oh = " + (" ^ ".join(f"32'({'^' if g.p(0.2) else ''}{s.name})" for s in rest) or "0") + ";"])
+        if port:
+            for i in items[-len(outs):]: i[0] = i[0].replace("assign o", "assign p.o", 1)
+        m["ins"], m["outs"], m["port"] = ins, outs, None
+        if any("t0)" in l for i in items for l in i[:1]): decl.append("logic t0 = 0;"); items.append(["always_ff @(posedge clk) t0 <= 1;" if g.four else "initial #1 t0 = 1;"])
+        if bus and inside: decl.insert(0, f"i_{name} {bus}();"); g.modules.append([f"interface i_{name};"] + ["  " + x for x in inside] + ["endinterface"])
+        # The same calls with constant arguments are worked out at build time.
+        for f, t in pure:
+            n = g.new("K"); vs = []
+            for x in f["args"]: v = g.new("kv"); w = g.init(x); vs.append((v, w)); consts.append(f"{x.decl()} {v} = {w};")
+            consts.append(f"localparam {f['ret'].decl()} {n} = {f['name']}({', '.join(w for _, w in vs)});")
+            if not g.four: consts.append(f"initial #1 if ({n} !== {f['name']}({', '.join(v for v, _ in vs)})) $display(\"CONST %m.{n}\");")
+        fn = [i for i in items if i[0].startswith(("function", "task"))] + [consts]; rest = [i for i in items if not i[0].startswith(("function", "task"))]
+        r.shuffle(rest)
+        L = [f"module {name} #({', '.join(params)}) (input logic clk, input logic rst_n, input logic clk2,"]
+        if port:
+            m["port"] = f"p_{name}"
+            for s in ins: s.name = s.name[2:]
+            q = ["  " + s.decl() + ";" for s in ins + outs]; mp = g.p(0.6)
+            if mp: q.append("  modport mp(" + ", ".join([f"input {s.name}" for s in ins] + [f"output {s.name}" for s in outs]) + ");")
+            # Widths that follow W need the parameter there too.
+            g.modules.append([f"interface p_{name} #(parameter int W = {g.W});"] + q + ["endinterface"])
+            L += [f"  p_{name}{'.mp' if mp else ''} p);"]
+        else: L += ["  " + ", ".join(f"input {s.decl()}" for s in ins) + ",", "  " + ", ".join(f"output {s.decl()}" for s in outs) + ");"]
+        for d in decl: L.append("  " + d)
+        for i in fn + rest: L += ["  " + l for l in i]
+        g.modules.append(L + ["endmodule"]); return m
+
+    def instance(g, ch, sigs, decl, items, m, doms):
+        r = g.r; u = g.new("u"); c = Ctx([s for s in sigs if not s.src & {"p", "n"}]); ps = []; src = "PNpn" if ch.get("latch") else "PN"
+        m["latch"] = m.get("latch") or ch.get("latch"); ps = []; new = []
+        saved = g.modparams, g.maskparams
+        if g.p(0.4) and not ch["port"]: ps.append(f".W({ch['W'] + r.randint(0, 9)})")
+        if ch["params"] and g.p(0.6): ps.append(f".P0({g.const(ch['params'][0][1])})")
+        if ch["masks"] and g.p(0.6): ps.append(f".M0({ch['masks'][0][1]}'b" + "".join(r.choice("01?") for _ in range(ch["masks"][0][1])) + ")")
+        con = [f".clk({'gclk' if 'G' in doms and g.p(0.4) else 'clk'})", ".rst_n(rst_n)", ".clk2(clk2)"]
+        if ch["port"]:
+            b = g.new("b"); decl.append(f"{ch['port']} {b}();"); con.append(f".p({b})")
+            for s in ch["ins"]: items.append([f"assign {b}.{s.name} = {g.value(s.t, 2, c)};"])
+            new += [Sig(f"{b}.{s.name}", s.t, src) for s in ch["outs"]]
+        flat = lambda s: packed(s.t) and not isinstance(s.t, En) and not (isinstance(s.t, Vec) and s.t.param)
+        if not ch["port"] and not ps and g.on("instarr", 0.7) and all(flat(s) for s in ch["ins"] + ch["outs"]) and sum(s.t.w for s in ch["ins"] + ch["outs"]) < 400:
+            k = r.randint(2, 4)
+            for s in ch["ins"]:
+                e = g.expr(2, c)[0]; w = s.t.w * (1 if g.p(0.3) else k)
+                con.append(f".{s.name}({w}'({e}))")
+            for s in ch["outs"]:
+                n = Sig(g.new("q"), Vec(s.t.w * k), src); decl.append(n.decl() + ";"); new.append(n); con.append(f".{s.name}({n.name})")
+            items.append([f"{ch['name']} {u} {r.choice([f'[{k}]', f'[{k-1}:0]', f'[0:{k-1}]', f'[{k+2}:3]'])} (" + ", ".join(con) + ");"])
+            return new
+        for s in [] if ch["port"] else ch["ins"]: con.append(f".{s.name}({g.value(s.t, 2, c)})")
+        for s in [] if ch["port"] else ch["outs"]:
+            t = s.t
+            if isinstance(t, Vec) and not isinstance(t, En) and g.p(0.25): t = g.vec()   # another width or sign
+            n = Sig(g.new("q"), t, src); decl.append(n.decl() + ";"); new.append(n)
+            con.append(f".{s.name}({n.name})")
+        r.shuffle(con)
+        items.append([f"{ch['name']}{' #(' + ', '.join(ps) + ')' if ps else ''} {u} ("] + ["  " + x + "," for x in con[:-1]] + ["  " + con[-1] + ");"])
+        return new
+
+    def design(g):
+        r = g.r; g.noreset = set(); g.sampled = g.p(0.35) or g.four
+        g.make_enums(); g.make_structs(); g.use2 = g.on("clk2", 0.6); g.edge2 = r.choice(["posedge clk2", "negedge clk2"])
+        if not g.use2 and g.on("delay", 0.3): g.delay = "#1 "
+        pack = g.typedefs()
+        if g.on("pack"):
+            body = []; g.modparams = []; g.maskparams = []; g.W = 8
+            for i in range(r.randint(0, 3)):
+                w = g.width(); sg = g.on("signed", 0.4); g.pkgparams.append((f"K{i}", w, sg)); body.append(f"localparam logic {'signed ' if sg else ''}[{w-1}:0] K{i} = {g.const(w, sg)};")
+            for i in range(r.randint(0, 2)):
+                g.modparams = list(g.pkgparams); f, t = g.function([]); body += t; g.pkgfuncs.append(f)
+            if g.on("task"): f, t = g.task(); body += t; g.pkgfuncs.append(f)
+            pack = ["package pk;"] + ["  " + l for l in pack + body] + ["endpackage", "import pk::*;"]
+            if g.p(0.4):
+                for i, f in enumerate(g.pkgfuncs): g.pkgfuncs[i] = dict(f, name="pk::" + f["name"])
+                g.pkgparams = [("pk::" + n, w, sg) for n, w, sg in g.pkgparams]
+        ms = []
+        for i in range(r.choice([0, 0, 1, 1, 2, 3]) if g.size >= 1 else r.choice([0, 0, 0, 1])): ms.append(g.module(f"m{i}", ms[-2:]))
+        dut = g.module("dut", ms[-3:], True)
+        L = ["// verilator lint_off DUMMY" if False else f"// random design, seed {g.seed}"] + pack
+        for m in g.modules: L += m
+        cyc = 60
+        T = ["module t(input logic clk);" if g.four else "module t;", "  logic rst_n = 1, clk2 = 0;" if g.four else "  logic clk = 0, rst_n = 1, clk2 = 0;", "  int cyc = 0;", f"  localparam int W = {dut['W']};", f"  logic [63:0] s0 = 64'h{r.getrandbits(64)|1:x}, s1 = 64'h{r.getrandbits(64)|2:x};"]
+        T += ["  function automatic logic [63:0] nx(input logic [63:0] v);", "    v ^= v << 13; v ^= v >> 7; v ^= v << 17; return v;", "  endfunction"]
+        T += [f"  {s.decl()} = {g.init(s.t)};" for s in dut["ins"]] + [f"  {s.decl()};" for s in dut["outs"]]
+        con = ", ".join(f".{s.name}({s.name})" for s in dut["ins"] + dut["outs"])
+        T += [f"  dut dut(.clk(clk), .rst_n(rst_n), .clk2(clk2), {con});"]
+        T += ["  always @(posedge clk) begin", "    s0 <= nx(s0); s1 <= nx(s1 + 64'd1); cyc <= cyc + 1;"]
+        def drive(n, t, k):
+            if isinstance(t, Ua): return [x for i in range(t.n) for x in drive(f"{n}[{t.at(i)}]", t.e, k + i * 5)]
+            if isinstance(t, Us): return [x for i, (f, y) in enumerate(t.fields) for x in drive(f"{n}.{f}", y, k + i * 7)]
+            e = " , ".join(f"s{j%2} >> {(k + 11*j) % 23}" for j in range((t.w + 63) // 64))
+            e = "{" + e + "}" if t.w > 64 else e
+            en = r.choice(["", "", f"if (s1[{k % 60} +: 2] == 0) "])
+            return [f"    {en}{n} <= {t.word + chr(39) + '(' if isinstance(t, En) else ''}{t.w}'({e}){')' if isinstance(t, En) else ''};"]
+        for i, s in enumerate(dut["ins"]): T += drive(s.name, s.t, i * 9 + 1)
+        clk2 = [f"  initial begin #1; forever #{r.choice([5, 15, 20, 35])} clk2 = ~clk2; end"] if g.use2 else []
+        outs = []
+        def flat(n, t):
+            if isinstance(t, Ua):
+                for i in range(t.n): flat(f"{n}[{t.at(i)}]", t.e)
+            elif isinstance(t, Us):
+                for f, y in t.fields: flat(f"{n}.{f}", y)
+            else: outs.append(n)
+        for s in dut["outs"]: flat(s.name, s.t)
+        show = '$display("%0d ' + " ".join("%h" for _ in outs) + '", cyc, ' + ", ".join("{" + o + "}" for o in outs) + ");"
+        if g.four:
+            T += ["    rst_n <= !(cyc inside {2, 3, 30});", f"    {show}", f"    if (cyc == {cyc}) $finish;", "  end"]
+        elif g.sampled:   # reads at the clock edge, as most real designs do
+            T += [f"    {show}", f"    if (cyc == {cyc}) $finish;", "  end", "  always #5 clk = ~clk;"] + clk2
+            T += [f"  initial begin #{r.choice([2, 12, 17])} rst_n = 0; #{r.choice([10, 30])} rst_n = 1; #200 rst_n = 0; #20 rst_n = 1; end"]
+        else:
+            T += ["  end"]
+            if g.p(0.5): T += clk2 + ["  always #5 clk = ~clk;", f"  initial begin #8; repeat ({cyc}) begin {show} #5 {show} #5; end $finish; end",
+                               "  initial begin #7 rst_n = 0; #20 rst_n = 1; #200 rst_n = 0; #20 rst_n = 1; end"]
+            else: T += ([f"  initial begin #2; forever #{r.choice([13, 26])} clk2 = ~clk2; end"] if g.use2 else []) + ["  initial begin", f"    for (int k = 0; k < {cyc}; k++) begin", "      #5 clk = 1; #2 rst_n = (k % 23) != 3;", f"      #1 {show} #2 clk = 0;", f"      #3 {show}", "    end", "    $finish;", "  end"]
+        return "\n".join(L + T + ["endmodule"]) + "\n"
+
+
+if __name__ == "__main__":
+    a = argparse.ArgumentParser(); a.add_argument("seed", type=int); a.add_argument("--size", type=float, default=1.0); a.add_argument("--four", action="store_true", help="only what four-state models accept"); a.add_argument("--known-faults", action="store_true", help="also code that Verilator 5.050 is known to get wrong"); a = a.parse_args()
+    sys.setrecursionlimit(10000)
+    sys.stdout.write(Gen(a.seed, a.size, a.four, a.known_faults).design())

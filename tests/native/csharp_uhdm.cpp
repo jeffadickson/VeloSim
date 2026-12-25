@@ -49,7 +49,7 @@ int usage() {
     std::cerr << "usage: velosim_csharp_uhdm graph.uhdm fresh-output.h "
                  "[--no-inline prefix existing-class-dir] [--public-flat-rw] [--four-state] "
                  "[--split-initial basename existing-dir] [--trace] [--no-timing] [--timescale spec] "
-                 "[--timescale-override spec] [--no-assert-case] [--no-fold-wires] [--x-assign mode] [--x-initial mode] [--autoflush] [--settle-reads] [--early-disable-iff] [--self-driven] "
+                 "[--timescale-override spec] [--no-assert-case] [--no-fold-wires] [--share-code characters] [--x-assign mode] [--x-initial mode] [--autoflush] [--settle-reads] [--early-disable-iff] [--self-driven] "
                  "[--systemc class file] [--pins-bv width] [--pins-sc-uint] [--pins-sc-uint-bool] [--pins-sc-biguint] [--pins-uint8] "
                  "[--vpi product] [--metacomments file] [--vpi-rules file] [--public-depth levels] [--public-params] [--public-ignore] "
                  "[--savable] [--save-state] [--root-access] [--model-name name] [--stats file] [--make-json file] "
@@ -296,6 +296,11 @@ int run(int argc, char** argv) {
             seen_timescale_override = true;
             opts.timescale_override = true;
             if (!parse_timescale_arg(argv[i + 1], tso_unit, tso_prec)) return usage();
+            i += 2;
+        } else if (arg == "--share-code") {
+            const std::string_view value = i + 1 < argc ? argv[i + 1] : "";
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), opts.share_code);
+            if (value.empty() || error != std::errc{} || end != value.data() + value.size()) return usage();
             i += 2;
         } else if (arg == "--no-fold-wires") {
             opts.fold_wires = false;

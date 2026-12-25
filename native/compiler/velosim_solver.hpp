@@ -239,6 +239,14 @@ private:
 __extension__ using Int = __int128;
 using Set = std::vector<std::pair<Int, Int>>; // Sorted, disjoint, inclusive.
 
+// A size as a floating point number, for x >= 0. A direct conversion calls __floattidf, which
+// Clang's Windows link line doesn't have.
+inline double real(Int x) {
+    const double low = static_cast<double>(static_cast<uint64_t>(x));
+    const uint64_t high = static_cast<uint64_t>(x >> 64);
+    return high ? static_cast<double>(high) * 18446744073709551616.0 + low : low;
+}
+
 inline Set normal(Set s) {
     std::sort(s.begin(), s.end());
     Set out;
@@ -552,7 +560,7 @@ public:
             const Lit in = both(less(i.lo, x, sgn, true), less(x, i.hi, sgn, true));
             any = either(any, in);
             const Int span = is_const(i.lo) && is_const(i.hi) ? number(i.hi, sgn) - number(i.lo, sgn) + 1 : 1;
-            d.weights.push_back(static_cast<double>(i.weight) * (i.each && span > 0 ? static_cast<double>(span) : 1.0));
+            d.weights.push_back(static_cast<double>(i.weight) * (i.each && span > 0 ? real(span) : 1.0));
             d.in.push_back(either(guard ^ 1, in));
         }
         hard(guard, any);
@@ -691,7 +699,7 @@ private:
     void make(const void* at, Var v, unsigned w) {
         for (unsigned i = 0; i < w; ++i) v.b.push_back(sat_.fresh());
         const Int span = Int{1} << w;
-        v.domain = v.sgn ? Set{{-(span / 2), span / 2 - 1}} : Set{{0, span - 1}};
+        v.domain = v.sgn ? Set{{-(span >> 1), (span >> 1) - 1}} : Set{{0, span - 1}};
         at_.emplace(at, static_cast<int>(vars_.size()));
         vars_.push_back(std::move(v));
     }
@@ -722,7 +730,7 @@ private:
         // An unsigned extension of a negative number is another value.
         if (d.sgn && v.b.size() > d.b.size() && v.b.back() != d.b.back()) return;
         const Int span = Int{1} << d.b.size();
-        facts_[l] = {v.var, meet({{lo, hi}}, d.sgn ? Set{{-(span / 2), span / 2 - 1}} : Set{{0, span - 1}})};
+        facts_[l] = {v.var, meet({{lo, hi}}, d.sgn ? Set{{-(span >> 1), (span >> 1) - 1}} : Set{{0, span - 1}})};
     }
     bool fact(Lit l, int& v, Set& s) const {
         if (auto it = facts_.find(l); it != facts_.end()) { v = it->second.first; s = it->second.second; return true; }
@@ -730,8 +738,8 @@ private:
         if (it == facts_.end()) return false;
         v = it->second.first;
         const Int span = Int{1} << vars_[v].b.size();
-        Int next = vars_[v].sgn ? -(span / 2) : 0;
-        const Int end = vars_[v].sgn ? span / 2 - 1 : span - 1;
+        Int next = vars_[v].sgn ? -(span >> 1) : 0;
+        const Int end = vars_[v].sgn ? (span >> 1) - 1 : span - 1;
         s.clear();
         for (auto [lo, hi] : it->second.second) { if (next < lo) s.emplace_back(next, lo - 1); next = hi + 1; }
         if (next <= end) s.emplace_back(next, end);
@@ -773,7 +781,7 @@ private:
         double total = 1;
         size_t bits = 0;
         for (int i : part) {
-            total *= static_cast<double>(std::max<Int>(count(vars_[i]), 1));
+            total *= real(std::max<Int>(count(vars_[i]), 1));
             bits += vars_[i].b.size();
         }
         const size_t base = fixed.size();
