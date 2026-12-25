@@ -1,3 +1,5 @@
+// The checks run in Release builds too.
+#undef NDEBUG
 #include "velosim_verilated.hpp"
 #include <cassert>
 #include <cstdio>
