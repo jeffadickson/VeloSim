@@ -6683,7 +6683,7 @@ protected:
         }
         s.sig = root.sig;
         s.w = root.sig->w;
-        s.sgn = start_i == elems.size() && root.sig->sgn; // A selection from it is unsigned
+        s.sgn = start_i == elems.size() && root.sig->sgn; // A part of it has the sign of its own type
         Node* ts = unwrap_ts(ref1(root.sig->node, "Typespec"));
         for (size_t i = start_i; i < elems.size(); ++i) {
             if (elems[i]->object_type() == OT::BitSelect) {
@@ -17538,6 +17538,7 @@ protected:
 
     bool emit_fixed_arr_init_rhs(Arr* la, const std::string& ac, Node* rhs, Node* scope, std::string& o, const std::string& I) {
         if (!la || la->akind != 0 || !rhs) return false;
+        note_write(la->id);
         Node* saved = cur_scope_;
         if (scope) cur_scope_ = scope;
         if (rhs->object_type() == OT::Operation && rhs->get_field_int("VpiOpType") == V::VpiConditionOp) {
@@ -18463,6 +18464,7 @@ protected:
         }
         // 3. Whole array assignment (`a = new[N]`, `q = {}`, `a = b`, `a = '{...}`)
         if (Arr* la = resolve_arr_expr(lhs)) {
+            note_write(la->id); // for every form below: a default without it looks like the only driver and would run just once
             if (la->row || has_projection(rhs)) {
                 if (!blocking || la->queue_limit) unsupported(lhs, "nonblocking or bounded assignment of an array value");
                 const std::string target = arr_expr_cpp(lhs);
