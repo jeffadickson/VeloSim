@@ -21504,6 +21504,85 @@ protected:
         const SvaStep& s = steps[0];
         return !s.dmin && !s.dmax && s.rmin == 1 && s.rmax == 1 && !s.rep_kind && s.match_fn < 0;
     }
+    // A property where every attempt is at one place at a time: delays and repetitions have a fixed length, except the
+    // last delay before the end. Then the open attempts are bits of one word that moves on with each clock tick.
+    // Bit p is the attempt whose next check comes p ticks after its start.
+    struct SvaTrack {
+        struct Check { int leaf; uint64_t at; bool ante, last; }; // Which places evaluate a leaf, and whether it ends the attempt
+        std::vector<Check> checks;
+        int end = 0;            // The last place
+        bool unbounded = false; // An attempt can wait at the last place without a limit
+    };
+    static std::optional<SvaTrack> sva_track(const std::vector<SvaStep>& ante, const std::vector<SvaStep>& cons, bool nonoverlap) {
+        SvaTrack t;
+        int at = 0;
+        const auto add = [&](const std::vector<SvaStep>& steps, bool is_ante) {
+            for (size_t i = 0; i < steps.size(); ++i) {
+                const SvaStep& s = steps[i];
+                const bool final = i + 1 == steps.size(), ranged = s.dmax != s.dmin;
+                if (s.rep_kind || s.match_fn >= 0 || s.rmin != s.rmax || s.rmin < 1 || (s.terminal && !final)) return false;
+                if (ranged && (is_ante || !final || s.rmin != 1)) return false;
+                if (s.dmin > 60 || s.rmin > 60 || at + s.dmin + s.rmin > 60) return false;
+                at += s.dmin;
+                const bool last = final && !is_ante;
+                if (ranged) {
+                    t.unbounded = s.dmax >= 1 << 28;
+                    const int more = t.unbounded ? 0 : s.dmax - s.dmin;
+                    if (more > 60 || at + more > 60) return false;
+                    t.checks.push_back({s.leaf, ((uint64_t{2} << more) - 1) << at, false, true});
+                    at += more;
+                    continue;
+                }
+                const uint64_t before = ((uint64_t{1} << (s.rmin - 1)) - 1) << at;
+                at += s.rmin - 1;
+                if (last && before) t.checks.push_back({s.leaf, before, false, false});
+                t.checks.push_back({s.leaf, last ? uint64_t{1} << at : before | uint64_t{1} << at, is_ante, last});
+            }
+            return !steps.empty();
+        };
+        if (!ante.empty()) {
+            if (!add(ante, true)) return std::nullopt;
+            at += nonoverlap;
+        }
+        if (!add(cons, false)) return std::nullopt;
+        t.end = at;
+        return t;
+    }
+    // One clock tick of such a property. Sets f if it failed.
+    std::string sva_track_tick(const SvaTrack& t, const std::string& prop, const std::vector<std::string>& leaves, const std::string& start,
+                               const std::string& count_pass, const std::string& count_fail, bool neg) const {
+        const bool stays = t.end || t.unbounded;
+        const std::string in = "          ";
+        std::string o = "        {\n" + in + "uint64_t w = " + (stays ? prop + ".open << 1 | " : std::string()) + "uint64_t{" + start + "};\n";
+        const auto result = [&](bool holds, const std::string& n) {
+            const bool passes = holds != neg;
+            const std::string& counts = passes ? count_pass : count_fail;
+            if (counts == "false") return std::string();
+            std::string add = prop + (passes ? ".passes += " : ".fails += ") + n + ";";
+            if (!passes) add += " f = true;";
+            return counts == "true" ? add + " " : "if (" + counts + ") { " + add + " } ";
+        };
+        const auto ones = [&](uint64_t at) {
+            return at & (at - 1) ? "static_cast<uint64_t>(std::popcount(w & " + lit(at) + "))" : std::string("1");
+        };
+        for (const auto& c : t.checks) {
+            const std::string at = lit(c.at), value = "(" + leaves[static_cast<size_t>(c.leaf)] + ")({})", drop = "w &= " + lit(~c.at) + ";";
+            if (c.ante) {
+                o += in + "if ((w & " + at + ") && !" + value + ") " + drop + "\n";
+            } else if (!c.last) {
+                o += in + "if ((w & " + at + ") && !" + value + ") { " + result(false, ones(c.at)) + drop + " }\n";
+            } else if (t.unbounded) {
+                o += in + "if (const uint64_t n = " + prop + ".late + ((w & " + at + ") != 0)) {\n" + in + "  " + drop + "\n" + in + "  if (" + value + ") { " +
+                     result(true, "n") + prop + ".late = 0; }\n" + in + "  else " + prop + ".late = n;\n" + in + "}\n";
+            } else {
+                const uint64_t end = uint64_t{1} << t.end;
+                o += in + "if (w & " + at + ") {\n" + in + "  if (" + value + ") { " + result(true, ones(c.at)) + drop + " }\n" + in + "  else " +
+                     (c.at == end ? "" : "if (w & " + lit(end) + ") ") + "{ " + result(false, "1") + "w &= " + lit(~end) + "; }\n" + in + "}\n";
+            }
+        }
+        if (stays) o += in + prop + ".open = w;\n";
+        return o + "        }\n";
+    }
     struct SvaHist { int depth; std::string expr; int past = 0; };
     size_t sva_past_variables_ = 0;
     struct SvaCtx {
@@ -22548,10 +22627,13 @@ protected:
                     ante_isolate |= stp.rep_kind != 0 || stp.dmax > stp.dmin || stp.rmax > stp.rmin ||
                                     (stp.terminal && i + 1 < cx.ante.size());
                 }
-                // Properties made of Booleans are checked in place, without calls through a table.
+                // Properties with simple sequences are checked in place, without calls through a table.
                 const bool every_match = kind == 2 && a->get_field_bool("VpiIsCoverSequence") && !has_ante && !has_and_rhs && !neg;
-                const bool in_place = !followed_by && !ante_isolate && !has_and_rhs && !every_match && abort_list.empty() && acc_cond.empty() &&
-                                      rej_cond.empty() && cx.local_inits.empty() && one_boolean(cx.cons) && (!has_ante || one_boolean(cx.ante));
+                std::optional<SvaTrack> track;
+                if (!followed_by && !ante_isolate && !has_and_rhs && !every_match && abort_list.empty() && acc_cond.empty() && rej_cond.empty() &&
+                    cx.local_inits.empty() && cx.match_fns.empty() && has_ante == !cx.ante.empty())
+                    track = sva_track(cx.ante, cx.cons, nonov);
+                const bool in_place = track.has_value();
                 std::vector<std::string> leaf_code = cx.leaves;
                 std::string guard_code = br.guard;
                 const std::string I = std::to_string(idx);
@@ -22560,7 +22642,7 @@ protected:
                 std::string tick_dst, tick_if;
                 const bool shares_edge = clk_terms.size() == 1 && clk_terms[0].kind >= 1 && clk_terms[0].kind <= 3;
                 // Such a property never has an attempt open between two ticks.
-                const bool ends_at_once = in_place && !nonov;
+                const bool ends_at_once = in_place && !track->end && !track->unbounded;
                 sva_decl_ += "  vsim_rt::sva::Prop _sva" + I + ";\n";
                 if (shares_edge) {
                 } else if (clk_terms.size() == 1) {
@@ -22637,16 +22719,14 @@ protected:
                 else for (size_t ti = 0; ti < clk_terms.size(); ++ti) emit_term_init(clk_terms[ti], I + "_" + std::to_string(ti));
                 sva_init_ += "    }\n";
                 const std::string kind_bit = "(" + std::to_string(1u << (kind == 2 ? 8 : kind == 1 ? 16 : 0)) + "u)";
-                std::string tick_call = "_sva" + I + (in_place ? ".tick_boolean(" : ".tick(");
-                if (kind != 2 && assert_actions())
-                    tick_call += assertions() + (br.vacuous ? ".vacuous" : ".pass") + kind_bit + ", " + assertions() + ".fail" + kind_bit;
-                else if (in_place) tick_call += kind == 2 || ref1(a, "Stmt") ? "true, true" : "false, true";
-                if (in_place) {
-                    const auto value = [&](const std::vector<SvaStep>& steps) { return "[&] { return (" + leaf_code[static_cast<size_t>(steps[0].leaf)] + ")({}); }"; };
-                    tick_call += ", " + (guard_code.empty() ? std::string("true") : "static_cast<bool>(" + guard_code + ")") + ", " +
-                                 (has_ante ? value(cx.ante) : std::string("[] { return true; }")) + ", " + value(cx.cons);
+                std::string count_pass = "true", count_fail = "true";
+                if (kind != 2 && assert_actions()) {
+                    count_pass = assertions() + (br.vacuous ? ".vacuous" : ".pass") + kind_bit;
+                    count_fail = assertions() + ".fail" + kind_bit;
                 }
-                tick_call += ")";
+                std::string tick_call = "_sva" + I + ".tick(" + (kind != 2 && assert_actions() ? count_pass + ", " + count_fail : std::string()) + ")";
+                // Nothing reads the number of passes without a pass action.
+                if (in_place && kind != 2 && !ref1(a, "Stmt")) count_pass = "false";
                 if (cx.uses_future) tick_call = "(_svf_valid" + I + " ? " + tick_call + " : false)";
                 if (!shares_edge) tick_dst += "    {\n";
                 if (shares_edge) {
@@ -22692,7 +22772,13 @@ protected:
                 const std::string enabled = assertions() + ".enabled" + kind_bit;
                 if (shares_edge) tick_dst += "      {\n";
                 else tick_dst += "      if (edge && " + enabled + ") {\n";
-                tick_dst += "        const bool f = " + tick_call + ";\n";
+                if (in_place) {
+                    const std::string start = guard_code.empty() ? "true" : "static_cast<bool>(" + guard_code + ")";
+                    tick_dst += "        bool f = false;\n" + (cx.uses_future ? "        if (_svf_valid" + I + ")\n" : std::string()) +
+                                sva_track_tick(*track, "_sva" + I, leaf_code, start, count_pass, count_fail, neg);
+                } else {
+                    tick_dst += "        const bool f = " + tick_call + ";\n";
+                }
                 if (cx.uses_future) tick_dst += "        _svf_valid" + I + " = true;\n";
                 const auto hist_now = [&](size_t k) {
                     if (!holds_samples) return cx.hist[k].expr;
@@ -22742,7 +22828,7 @@ protected:
                         // check_disable() only has something to do for an open attempt or a new result.
                         std::string result;
                         if (in_place) {
-                            if (nonov) result = prop + ".waits";
+                            if (!ends_at_once) result = prop + ".open || " + prop + ".late";
                             if (passes != prop + ".passes") result += (result.empty() ? "" : " || ") + passes + " != " + prop + ".passes";
                             if (fails != prop + ".fails") result += (result.empty() ? "" : " || ") + fails + " != " + prop + ".fails";
                         }

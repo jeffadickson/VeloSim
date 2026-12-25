@@ -2548,10 +2548,13 @@ struct Prop {
     std::vector<std::shared_ptr<Attempt>> attempts;
     std::vector<Group> groups, pending;
     bool waits = false; // In a Boolean |=> Boolean, the second one is due at the next tick.
+    // In a property that the model checks in place: one bit for each attempt, and those past the start of ##[n:$].
+    uint64_t open = 0, late = 0;
     uint64_t passes = 0, fails = 0;
 
     void kill() {
         waits = false;
+        open = late = 0;
         ante_th.clear();
         attempts.clear();
         groups.clear();
@@ -2765,27 +2768,17 @@ struct Prop {
         if (accept_cond && accept_cond()) return end(true);
         return reject_cond && reject_cond() && end(false);
     }
-    // The same three steps for a property that is a Boolean, or one Boolean that implies another. The caller has
-    // its expressions at hand, so nothing goes through the tables above.
-    template<class Ante, class Cons>
-    bool tick_boolean(bool pass_action, bool fail_action, bool start, Ante&& if_true, Cons&& then) {
-        bool due = std::exchange(waits, false);
-        if (start && if_true()) (nonoverlap ? waits : due) = true;
-        if (!due) return false;
-        if (then() != neg) { passes += pass_action; return false; }
-        fails += fail_action;
-        return fail_action;
-    }
+    // For properties that the model checks in place.
     template<class Disable> void check_disable(uint64_t passes_done, uint64_t fails_done, Disable&& disabled) {
-        if ((!waits && passes == passes_done && fails == fails_done) || !disabled()) return;
-        waits = false;
+        if ((!open && !late && passes == passes_done && fails == fails_done) || !disabled()) return;
+        open = late = 0;
         passes = passes_done;
         fails = fails_done;
     }
     template<class Disable> void observe_disable(Disable&& disabled) {
-        if (waits && disabled()) waits = false;
+        if ((open || late) && disabled()) open = late = 0;
     }
-    // tick() for such a property whose expressions are in the tables. It needs no threads.
+    // tick() for a property that is a Boolean, or one Boolean that implies another. It needs no threads.
     bool tick_boolean() {
         bool due = std::exchange(waits, false);
         if (!enabled || enabled()) {
