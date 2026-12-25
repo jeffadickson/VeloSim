@@ -23,6 +23,7 @@
 #include <optional>
 #include <queue>
 #include <set>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -31103,30 +31104,85 @@ protected:
     // ---------------- assembly ----------------
     static void emit_wide_runtime(std::string& o) {
         o += R"RT(
-#if defined(__AVX2__)
-#include <immintrin.h>
+#if !defined(VSIM_UNROLL)
+#if defined(__clang__) && defined(__OPTIMIZE__)
+#define VSIM_UNROLL _Pragma("clang loop unroll(full)")
+#else
+#define VSIM_UNROLL
 #endif
-#if defined(_MSC_VER)
+#endif
+#if !defined(__SIZEOF_INT128__)
 #include <intrin.h>
 #endif
 namespace vsim_rt {
 static inline uint64_t mul64(uint64_t a, uint64_t b, uint64_t& hi) {
-#if defined(_MSC_VER)
-  return _umul128(a, b, &hi);
-#else
+#if defined(__SIZEOF_INT128__)
   unsigned __int128 p = static_cast<unsigned __int128>(a) * b; hi = static_cast<uint64_t>(p >> 64); return static_cast<uint64_t>(p);
+#elif defined(_M_ARM64)
+  hi = __umulh(a, b); return a * b;
+#else
+  return _umul128(a, b, &hi);
+#endif
+}
+// The operations on words that processors have instructions for. Written so that Clang finds them on x86 and ARM alike.
+static inline uint64_t add_carry(uint64_t a, uint64_t b, uint64_t& carry) {
+#if defined(__clang__)
+  unsigned long long c = 0; const uint64_t r = __builtin_addcll(a, b, carry, &c); carry = c; return r;
+#else
+  const uint64_t s = a + b, r = s + carry; carry = static_cast<uint64_t>(s < a) | static_cast<uint64_t>(r < s); return r;
+#endif
+}
+static inline uint64_t subtract_borrow(uint64_t a, uint64_t b, uint64_t& borrow) {
+#if defined(__clang__)
+  unsigned long long c = 0; const uint64_t r = __builtin_subcll(a, b, borrow, &c); borrow = c; return r;
+#else
+  const uint64_t d = a - b, r = d - borrow; borrow = static_cast<uint64_t>(a < b) | static_cast<uint64_t>(d < borrow); return r;
+#endif
+}
+// The high word of {hi, lo} << s, and the low word of {hi, lo} >> s, for s below 64.
+static inline uint64_t shl_pair(uint64_t hi, uint64_t lo, unsigned s) {
+#if defined(__SIZEOF_INT128__)
+  return static_cast<uint64_t>((((static_cast<unsigned __int128>(hi) << 64) | lo) << s) >> 64);
+#else
+  return (hi << s) | (lo >> 1 >> (63 - s));
+#endif
+}
+static inline uint64_t shr_pair(uint64_t hi, uint64_t lo, unsigned s) {
+#if defined(__SIZEOF_INT128__)
+  return static_cast<uint64_t>(((static_cast<unsigned __int128>(hi) << 64) | lo) >> s);
+#else
+  return (lo >> s) | (hi << 1 << (63 - s));
 #endif
 }
 static inline int64_t sext64(uint64_t v, unsigned w) { return (w == 0u || w >= 64u) ? static_cast<int64_t>(v) : static_cast<int64_t>(v << (64u - w)) >> (64u - w); }
 template <unsigned Bits> struct Wide {
   static_assert(Bits > 64, "Wide is for values wider than 64 bits");
   static constexpr unsigned Words = (Bits + 63u) / 64u;
-  // Blocks of four words pay off from four words on. Below that, reading 32 bytes back right after writing them
-  // one word at a time stalls the processor, so short values have no padding and stay out of the AVX2 code.
+  // Blocks of four words, with padding, pay off from four words on. Up to 16 words, logic goes word by word all the
+  // same: compilers combine the words of one loop by themselves, and reading a whole block back right after writing
+  // its words one at a time stalls the processor.
   static constexpr bool Blocks = Words >= 4u;
   static constexpr unsigned VW = Blocks ? ((Words + 3u) / 4u) * 4u : Words;
   static constexpr uint64_t Top = (Bits % 64u == 0u) ? ~0ULL : ((1ULL << (Bits % 64u)) - 1ULL);
   alignas(Blocks ? 32 : 16) uint64_t w[VW] = {};
+#if defined(__clang__)
+  typedef uint64_t Block __attribute__((vector_size(32), may_alias));
+  static bool any_bit(const Block& b) { return __builtin_reduce_or(b) != 0; }
+  static Block& block(uint64_t* p) { return *reinterpret_cast<Block*>(p); }
+  static const Block& block(const uint64_t* p) { return *reinterpret_cast<const Block*>(p); }
+#else
+  struct Block {
+    uint64_t w[4];
+    friend Block operator&(const Block& a, const Block& b) { return {{a.w[0] & b.w[0], a.w[1] & b.w[1], a.w[2] & b.w[2], a.w[3] & b.w[3]}}; }
+    friend Block operator|(const Block& a, const Block& b) { return {{a.w[0] | b.w[0], a.w[1] | b.w[1], a.w[2] | b.w[2], a.w[3] | b.w[3]}}; }
+    friend Block operator^(const Block& a, const Block& b) { return {{a.w[0] ^ b.w[0], a.w[1] ^ b.w[1], a.w[2] ^ b.w[2], a.w[3] ^ b.w[3]}}; }
+    Block& operator|=(const Block& b) { return *this = *this | b; }
+  };
+  struct BlockAt { uint64_t* p; void operator=(const Block& b) { for (unsigned i = 0; i < 4; ++i) p[i] = b.w[i]; } };
+  static bool any_bit(const Block& b) { return (b.w[0] | b.w[1] | b.w[2] | b.w[3]) != 0; }
+  static BlockAt block(uint64_t* p) { return {p}; }
+  static Block block(const uint64_t* p) { return {{p[0], p[1], p[2], p[3]}}; }
+#endif
   constexpr void norm() { w[Words - 1] &= Top; }
   static Wide zero() { return Wide(); }
   static Wide ones() { Wide r; for (unsigned i = 0; i < Words; ++i) r.w[i] = ~0ULL; r.norm(); return r; }
@@ -31175,67 +31231,33 @@ template <unsigned Bits> struct Wide {
     }
   }
   friend Wide operator&(const Wide& a, const Wide& b) { Wide r;
-#if defined(__AVX2__)
-    if constexpr (Blocks) {
-      for (unsigned i = 0; i < VW; i += 4) _mm256_store_si256(reinterpret_cast<__m256i*>(r.w + i), _mm256_and_si256(_mm256_load_si256(reinterpret_cast<const __m256i*>(a.w + i)), _mm256_load_si256(reinterpret_cast<const __m256i*>(b.w + i))));
-    } else
-#endif
-    {
-      for (unsigned i = 0; i < Words; ++i) r.w[i] = a.w[i] & b.w[i];
-    }
+    if constexpr (Words > 16u) { for (unsigned i = 0; i < VW; i += 4) block(r.w + i) = block(a.w + i) & block(b.w + i); }
+    else { for (unsigned i = 0; i < Words; ++i) r.w[i] = a.w[i] & b.w[i]; }
     return r; }
   friend Wide operator|(const Wide& a, const Wide& b) { Wide r;
-#if defined(__AVX2__)
-    if constexpr (Blocks) {
-      for (unsigned i = 0; i < VW; i += 4) _mm256_store_si256(reinterpret_cast<__m256i*>(r.w + i), _mm256_or_si256(_mm256_load_si256(reinterpret_cast<const __m256i*>(a.w + i)), _mm256_load_si256(reinterpret_cast<const __m256i*>(b.w + i))));
-    } else
-#endif
-    {
-      for (unsigned i = 0; i < Words; ++i) r.w[i] = a.w[i] | b.w[i];
-    }
+    if constexpr (Words > 16u) { for (unsigned i = 0; i < VW; i += 4) block(r.w + i) = block(a.w + i) | block(b.w + i); }
+    else { for (unsigned i = 0; i < Words; ++i) r.w[i] = a.w[i] | b.w[i]; }
     return r; }
   friend Wide operator^(const Wide& a, const Wide& b) { Wide r;
-#if defined(__AVX2__)
-    if constexpr (Blocks) {
-      for (unsigned i = 0; i < VW; i += 4) _mm256_store_si256(reinterpret_cast<__m256i*>(r.w + i), _mm256_xor_si256(_mm256_load_si256(reinterpret_cast<const __m256i*>(a.w + i)), _mm256_load_si256(reinterpret_cast<const __m256i*>(b.w + i))));
-    } else
-#endif
-    {
-      for (unsigned i = 0; i < Words; ++i) r.w[i] = a.w[i] ^ b.w[i];
-    }
+    if constexpr (Words > 16u) { for (unsigned i = 0; i < VW; i += 4) block(r.w + i) = block(a.w + i) ^ block(b.w + i); }
+    else { for (unsigned i = 0; i < Words; ++i) r.w[i] = a.w[i] ^ b.w[i]; }
     return r; }
   friend Wide operator~(const Wide& a) { Wide r; for (unsigned i = 0; i < Words; ++i) r.w[i] = ~a.w[i]; r.norm(); return r; }
   friend bool operator==(const Wide& a, const Wide& b) {
-#if defined(__AVX2__)
-    if constexpr (Blocks) {
-      __m256i acc = _mm256_setzero_si256();
-      for (unsigned i = 0; i < VW; i += 4) acc = _mm256_or_si256(acc, _mm256_xor_si256(_mm256_load_si256(reinterpret_cast<const __m256i*>(a.w + i)), _mm256_load_si256(reinterpret_cast<const __m256i*>(b.w + i))));
-      return _mm256_testz_si256(acc, acc) != 0;
-    } else
-#endif
-    {
-      uint64_t d = 0; for (unsigned i = 0; i < Words; ++i) d |= a.w[i] ^ b.w[i]; return d == 0;
-    }
+    if constexpr (Blocks) { Block d{}; for (unsigned i = 0; i < VW; i += 4) d |= block(a.w + i) ^ block(b.w + i); return !any_bit(d); }
+    else { uint64_t d = 0; for (unsigned i = 0; i < Words; ++i) d |= a.w[i] ^ b.w[i]; return d == 0; }
   }
   bool any() const {
-#if defined(__AVX2__)
-    if constexpr (Blocks) {
-      __m256i acc = _mm256_setzero_si256();
-      for (unsigned i = 0; i < VW; i += 4) acc = _mm256_or_si256(acc, _mm256_load_si256(reinterpret_cast<const __m256i*>(w + i)));
-      return _mm256_testz_si256(acc, acc) == 0;
-    } else
-#endif
-    {
-      uint64_t d = 0; for (unsigned i = 0; i < Words; ++i) d |= w[i]; return d != 0;
-    }
+    if constexpr (Blocks) { Block d{}; for (unsigned i = 0; i < VW; i += 4) d |= block(w + i); return any_bit(d); }
+    else { uint64_t d = 0; for (unsigned i = 0; i < Words; ++i) d |= w[i]; return d != 0; }
   }
   bool all() const { return *this == ones(); }
   unsigned parity() const { uint64_t x = 0; for (unsigned i = 0; i < Words; ++i) x ^= w[i]; return static_cast<unsigned>(std::popcount(x) & 1); }
   unsigned popcnt() const { unsigned c = 0; for (unsigned i = 0; i < Words; ++i) c += static_cast<unsigned>(std::popcount(w[i])); return c; }
 )RT";
         o += R"RT(
-  friend Wide operator+(const Wide& a, const Wide& b) { Wide r; uint64_t c = 0; for (unsigned i = 0; i < Words; ++i) { const uint64_t x = a.w[i], s = x + b.w[i]; const uint64_t c1 = s < x; const uint64_t t = s + c; const uint64_t c2 = t < s; r.w[i] = t; c = c1 | c2; } r.norm(); return r; }
-  friend Wide operator-(const Wide& a, const Wide& b) { Wide r; uint64_t br = 0; for (unsigned i = 0; i < Words; ++i) { const uint64_t x = a.w[i], y = b.w[i]; const uint64_t d = x - y; const uint64_t b1 = x < y; const uint64_t t = d - br; const uint64_t b2 = d < br; r.w[i] = t; br = b1 | b2; } r.norm(); return r; }
+  friend Wide operator+(const Wide& a, const Wide& b) { Wide r; uint64_t c = 0; VSIM_UNROLL for (unsigned i = 0; i < Words; ++i) r.w[i] = add_carry(a.w[i], b.w[i], c); r.norm(); return r; }
+  friend Wide operator-(const Wide& a, const Wide& b) { Wide r; uint64_t c = 0; VSIM_UNROLL for (unsigned i = 0; i < Words; ++i) r.w[i] = subtract_borrow(a.w[i], b.w[i], c); r.norm(); return r; }
   friend Wide operator-(const Wide& a) { return Wide() - a; }
   friend Wide operator*(const Wide& a, const Wide& b) {
     Wide r;
@@ -31243,9 +31265,30 @@ template <unsigned Bits> struct Wide {
       for (unsigned j = 0; i + j < Words; ++j) { uint64_t hi; const uint64_t lo = mul64(a.w[i], b.w[j], hi);
         const uint64_t t = r.w[i + j] + lo; const uint64_t c1 = t < lo; const uint64_t t2 = t + carry; const uint64_t c2 = t2 < t; r.w[i + j] = t2; carry = hi + c1 + c2; } }
     r.norm(); return r; }
-  Wide shl(uint64_t s) const { if (s >= Bits) return Wide(); Wide r; const unsigned ws = static_cast<unsigned>(s >> 6), bs = static_cast<unsigned>(s & 63);
+  // A shift by an amount that only the simulation knows. Choosing the words without branches avoids wrong guesses,
+  // but moves every word several times, so long values and constant amounts take the direct way.
+#if defined(__clang__)
+  static constexpr bool Chosen = Words <= 8u;
+  static bool varies(uint64_t s) { return !__builtin_constant_p(s); }
+#else
+  static constexpr bool Chosen = false;
+  static bool varies(uint64_t) { return false; }
+#endif
+  Wide shl_chosen(uint64_t s) const {
+    Wide r = *this; const uint64_t in = s < Bits ? ~0ULL : 0ULL; const unsigned bs = static_cast<unsigned>(s & 63);
+    VSIM_UNROLL for (unsigned n = 1; n < Words; n *= 2) { const bool on = ((s >> 6) & n) != 0; VSIM_UNROLL for (unsigned i = Words; i-- > 0;) r.w[i] = on ? (i >= n ? r.w[i - n] : 0ULL) : r.w[i]; }
+    VSIM_UNROLL for (unsigned i = Words; i-- > 0;) r.w[i] = shl_pair(r.w[i], i ? r.w[i - 1] : 0ULL, bs) & in;
+    r.norm(); return r;
+  }
+  Wide shr_chosen(uint64_t s) const {
+    Wide r = *this; const uint64_t in = s < Bits ? ~0ULL : 0ULL; const unsigned bs = static_cast<unsigned>(s & 63);
+    VSIM_UNROLL for (unsigned n = 1; n < Words; n *= 2) { const bool on = ((s >> 6) & n) != 0; VSIM_UNROLL for (unsigned i = 0; i < Words; ++i) r.w[i] = on ? (i + n < Words ? r.w[i + n] : 0ULL) : r.w[i]; }
+    VSIM_UNROLL for (unsigned i = 0; i < Words; ++i) r.w[i] = shr_pair(i + 1 < Words ? r.w[i + 1] : 0ULL, r.w[i], bs) & in;
+    return r;
+  }
+  Wide shl(uint64_t s) const { if constexpr (Chosen) if (varies(s)) return shl_chosen(s); if (s >= Bits) return Wide(); Wide r; const unsigned ws = static_cast<unsigned>(s >> 6), bs = static_cast<unsigned>(s & 63);
     for (unsigned i = ws; i < Words; ++i) { uint64_t v = w[i - ws] << bs; if (bs && i > ws) v |= w[i - ws - 1] >> (64 - bs); r.w[i] = v; } r.norm(); return r; }
-  Wide shr(uint64_t s) const { if (s >= Bits) return Wide(); Wide r; const unsigned ws = static_cast<unsigned>(s >> 6), bs = static_cast<unsigned>(s & 63);
+  Wide shr(uint64_t s) const { if constexpr (Chosen) if (varies(s)) return shr_chosen(s); if (s >= Bits) return Wide(); Wide r; const unsigned ws = static_cast<unsigned>(s >> 6), bs = static_cast<unsigned>(s & 63);
     for (unsigned i = 0; i + ws < Words; ++i) { uint64_t v = w[i + ws] >> bs; if (bs && i + ws + 1 < Words) v |= w[i + ws + 1] << (64 - bs); r.w[i] = v; } return r; }
   Wide sar(uint64_t s) const { const bool neg = top_bit(); if (s >= Bits) return neg ? ones() : Wide(); Wide r = shr(s); if (neg && s > 0) r = r | ones().shl(Bits - s); return r; }
   bool ult(const Wide& b) const { for (unsigned i = Words; i-- > 0;) if (w[i] != b.w[i]) return w[i] < b.w[i]; return false; }
@@ -33277,7 +33320,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 load[b] += parts_[p].cost + 1;
             }
             o += "  alignas(64) std::atomic<uint64_t> _gen{0};\n  alignas(64) std::atomic<uint32_t> _done{0};\n  std::atomic<bool> _stop{false};\n  std::vector<std::thread> _thr;\n";
-            o += "  static inline void relax() {\n#if defined(__x86_64__) || defined(_M_X64)\n    _mm_pause();\n#else\n    std::this_thread::yield();\n#endif\n  }\n";
+            o += "  static inline void relax() {\n#if defined(__x86_64__) || defined(_M_X64)\n    _mm_pause();\n#elif defined(__aarch64__)\n    __asm__ __volatile__(\"isb\");\n#else\n    std::this_thread::yield();\n#endif\n  }\n";
             // Catch inside each bucket so even a failing worker signals
             // completion and the dispatching thread still joins the barrier.
             o += "  void run_bucket(unsigned b) {\n    try {\n    switch (b) {\n";

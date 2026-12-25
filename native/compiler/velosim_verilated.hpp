@@ -28,6 +28,7 @@
 #include <initializer_list>
 #include <functional>
 #include <limits>
+#include <locale>
 #include <map>
 #include <memory>
 #include <optional>
@@ -58,6 +59,14 @@
 #include <immintrin.h>
 #elif defined(__SSE2__) || defined(_M_X64)
 #include <emmintrin.h>
+#elif defined(__ARM_NEON) && defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+
+#if defined(__clang__)
+// SystemVerilog rounds the result of every operator on reals. Without this, a processor that can multiply and add in one step
+// rounds once for both, and a model would print other numbers on ARM than on x86-64.
+#pragma STDC FP_CONTRACT OFF
 #endif
 
 #if defined(_WIN32)
@@ -2283,13 +2292,42 @@ inline int64_t sv_str_atoi(std::string_view s) { return sv_str_parse_int(s, 10);
 inline int64_t sv_str_atohex(std::string_view s) { return sv_str_parse_int(s, 16); }
 inline int64_t sv_str_atobin(std::string_view s) { return sv_str_parse_int(s, 2); }
 inline int64_t sv_str_atooct(std::string_view s) { return sv_str_parse_int(s, 8); }
+// The number at the start of a text, or 0.
+inline double sv_parse_real(const std::string& text) {
+    double val = 0.0;
+#if defined(__cpp_lib_to_chars)
+    // Microsoft's library sets infinity when the number is too large, others leave the value alone.
+    if (std::from_chars(text.data(), text.data() + text.size(), val).ec != std::errc{}) val = 0.0;
+#else
+    // Older versions of libc++, the library of macOS, have std::from_chars for integers only.
+    size_t at = 0;
+    const auto digits = [&] {
+        const size_t start = at;
+        while (at < text.size() && text[at] >= '0' && text[at] <= '9') ++at;
+        return at - start;
+    };
+    if (at < text.size() && text[at] == '-') ++at;
+    size_t found = digits();
+    if (at < text.size() && text[at] == '.') ++at, found += digits();
+    if (!found) return 0.0;
+    size_t end = at;
+    if (at < text.size() && (text[at] == 'e' || text[at] == 'E')) {
+        ++at;
+        if (at < text.size() && (text[at] == '+' || text[at] == '-')) ++at;
+        if (digits()) end = at;
+    }
+    // A stream and not strtod, which depends on the locale that the program has set.
+    std::istringstream in(text.substr(0, end));
+    in.imbue(std::locale::classic());
+    if (!(in >> val)) val = 0.0;
+#endif
+    return val;
+}
 inline uint64_t sv_str_atoreal(std::string_view s) {
     while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
     std::string clean;
     for (char c : s) if (c != '_') clean.push_back(c);
-    double val = 0.0;
-    std::from_chars(clean.data(), clean.data() + clean.size(), val);
-    return std::bit_cast<uint64_t>(val);
+    return std::bit_cast<uint64_t>(sv_parse_real(clean));
 }
 inline std::string sv_str_toupper_s(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
@@ -3558,6 +3596,14 @@ inline uint64_t differing_bytes(const unsigned char* a, const unsigned char* b) 
         return static_cast<uint64_t>(_mm_movemask_epi8(_mm_cmpeq_epi8(x, y)));
     };
     return ~(quarter(0) | quarter(16) << 16 | quarter(32) << 32 | quarter(48) << 48);
+#elif defined(__ARM_NEON) && defined(__aarch64__)
+    // NEON has no instruction that collects one bit per byte. Each byte keeps the bit of its place, and adding neighbors
+    // three times brings 64 of them together.
+    const uint8x16_t place = vreinterpretq_u8_u64(vdupq_n_u64(0x8040201008040201ULL));
+    const auto quarter = [&](size_t at) { return vandq_u8(vmvnq_u8(vceqq_u8(vld1q_u8(a + at), vld1q_u8(b + at))), place); };
+    const uint8x16_t low = vpaddq_u8(quarter(0), quarter(16)), high = vpaddq_u8(quarter(32), quarter(48));
+    const uint8x16_t bits = vpaddq_u8(low, high);
+    return vgetq_lane_u64(vreinterpretq_u64_u8(vpaddq_u8(bits, bits)), 0);
 #else
     uint64_t bits = 0;
     for (size_t at = 0; at < 64; at += 8) {

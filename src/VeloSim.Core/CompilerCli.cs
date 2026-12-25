@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace VeloSim;
 
 /// <summary>Forwards <c>velosim cc ...</c> to the native velosim_cc compiler (Verilator-compatible command line).</summary>
@@ -9,7 +11,8 @@ public static class CompilerCli
         var fromEnvironment = Environment.GetEnvironmentVariable("VELOSIM_CC");
         if (!string.IsNullOrWhiteSpace(fromEnvironment)) return fromEnvironment;
         var name = OperatingSystem.IsWindows() ? "velosim_cc.exe" : "velosim_cc";
-        var relative = new[] { Path.Combine("artifacts", "win-x64", "bin", name), Path.Combine("artifacts", "native-win", "bin", name), Path.Combine("artifacts", "native", "bin", name), Path.Combine("bin", name) };
+        var windows = RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "win-arm64" : "win-x64";
+        var relative = new[] { Path.Combine("artifacts", windows, "bin", name), Path.Combine("artifacts", "native-win", "bin", name), Path.Combine("artifacts", "native", "bin", name), Path.Combine("bin", name) };
         foreach (var start in new[] { Environment.CurrentDirectory, AppContext.BaseDirectory })
         {
             var direct = Path.Combine(start, name);
