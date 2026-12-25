@@ -265,11 +265,15 @@ struct CoveragePoint { const char* key; const char* hier; };
 
 /// Counts the changes since the last call, for the bits in `mask`: two counters for each, rising and falling.
 inline void cover_toggles(uint32_t* hits, uint64_t now, uint64_t& last, uint64_t mask) {
-    for (uint64_t changed = (now ^ last) & mask; changed; changed &= changed - 1) {
-        const uint64_t bit = changed & (~changed + 1);
-        ++hits[2 * std::popcount(mask & (bit - 1)) + ((now & bit) ? 0 : 1)];
-    }
+    uint64_t changed = (now ^ last) & mask;
+    if (!changed) return;
     last = now;
+    const bool from_zero = (mask & (mask + 1)) == 0; // Most signals have all of their bits counted
+    for (; changed; changed &= changed - 1) {
+        const int place = std::countr_zero(changed);
+        const size_t point = static_cast<size_t>(from_zero ? place : std::popcount(mask & ((uint64_t{1} << place) - 1)));
+        ++hits[2 * point + (~now >> place & 1)];
+    }
 }
 }
 
@@ -4587,6 +4591,86 @@ struct VDelaySched {
         }
         clearing = false;
     }
+};
+
+// The stores of `target <= #delay value;`, in the order in which they were made, one batch for each time they are due.
+class LateStores {
+public:
+    using Put = void (*)(void* self, const std::byte* entry, std::vector<std::string>& texts);
+
+    class Batch {
+    public:
+        template <class T> void add(Put put, const T& entry) {
+            static_assert(std::is_trivially_copyable_v<T>);
+            constexpr size_t size = (sizeof(T) + 7) & ~size_t{7};
+            if (bytes_.size() - used_ < sizeof(Head) + size) bytes_.resize(2 * bytes_.size() + sizeof(Head) + size);
+            const Head head{put, size};
+            std::memcpy(bytes_.data() + used_, &head, sizeof head);
+            std::memcpy(bytes_.data() + used_ + sizeof head, &entry, sizeof entry);
+            used_ += sizeof head + size;
+        }
+        size_t keep(std::string text) {
+            texts_.push_back(std::move(text));
+            return texts_.size() - 1;
+        }
+
+    private:
+        friend class LateStores;
+        struct Head {
+            Put put;
+            size_t size;
+        };
+        uint64_t due_ = 0;
+        size_t used_ = 0;
+        std::vector<std::byte> bytes_;
+        std::vector<std::string> texts_;
+    };
+
+    // The batch that is due in `ticks` (more than 0). A new one makes the scheduler call `fire` then.
+    Batch& at(uint64_t now, uint64_t ticks, VDelaySched& sched, VTimedCalls::Call fire, void* self) {
+        const uint64_t due = now + ticks;
+        return last_ && last_->due_ == due ? *last_ : find(due, now, ticks, sched, fire, self);
+    }
+
+    // Makes the stores of the batch that is due first.
+    void run(void* self) {
+        if (open_.empty()) return;
+        last_ = nullptr;
+        std::unique_ptr<Batch> batch = std::move(open_.front());
+        open_.erase(open_.begin());
+        for (size_t p = 0; p < batch->used_;) {
+            Batch::Head head;
+            std::memcpy(&head, batch->bytes_.data() + p, sizeof head);
+            p += sizeof head;
+            head.put(self, batch->bytes_.data() + p, batch->texts_);
+            p += head.size;
+        }
+        batch->used_ = 0;
+        batch->texts_.clear();
+        free_.push_back(std::move(batch));
+    }
+
+private:
+    Batch& find(uint64_t due, uint64_t now, uint64_t ticks, VDelaySched& sched, VTimedCalls::Call fire, void* self) {
+        size_t place = open_.size();
+        while (place && open_[place - 1]->due_ > due) --place;
+        if (place && open_[place - 1]->due_ == due) return *(last_ = open_[place - 1].get());
+        std::unique_ptr<Batch> batch;
+        if (free_.empty()) batch = std::make_unique<Batch>();
+        else {
+            batch = std::move(free_.back());
+            free_.pop_back();
+        }
+        last_ = batch.get();
+        last_->due_ = due;
+        sched.call_after(now, ticks, fire, self, TOUCH_NONE);
+        open_.insert(open_.begin() + static_cast<std::ptrdiff_t>(place), std::move(batch));
+        return *last_;
+    }
+
+    std::vector<std::unique_ptr<Batch>> open_; // The one that is due first is in front
+    std::vector<std::unique_ptr<Batch>> free_;
+    Batch* last_ = nullptr; // The open batch that was asked for last
 };
 
 // Trivially copyable pointer+width view for SystemVerilog `ref` / `const ref`
