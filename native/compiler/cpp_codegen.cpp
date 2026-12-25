@@ -54,6 +54,7 @@ struct Sig {
     bool nba = false;
     bool nba_initial = false; // scheduled by an initial block that never suspends
     bool blk_initial = false; // assigned without scheduling by such a block
+    bool lone_store = false;  // such an assignment leaves the shadow as it was
     bool blk_process = false; // assigned without scheduling anywhere else
     bool mixed = false;       // both kinds can meet in one step; commits merge by mask
     bool local = false;
@@ -15601,6 +15602,8 @@ protected:
             }
             // A blocking write changes the visible value only. At commit, merge
             // scheduled bits over the most recent visible value for this slot.
+            const bool stored_twice = !timed_masks_ && !s->local && s->nba && !s->mixed && !nba && !comb;
+            if (!shadow && !s->local && !comb && (!stored_twice || fgd)) s->lone_store = true;
             if (timed_masks_ && shadow) {
                 const std::string pending = pfx + "_pending" + std::to_string(s->id);
                 body += " " + pending + " |= " + (lv.slice ? written_mask : "~0ULL") + ";";
@@ -15610,7 +15613,7 @@ protected:
                 else if (!lv.slice) body += " " + pending + " = ~" + stype(s->w) + "{};";
                 else if (lv.w <= 64) body += " " + pending + ".set_u64(" + wl + ", " + std::to_string(lv.w) + ", ~0ULL);";
                 else body += " " + pending + ".set_wide(" + wl + ", ~" + stype(lv.w) + "{});";
-            } else if (!timed_masks_ && !s->local && s->nba && !s->mixed && !nba && !comb) {
+            } else if (stored_twice) {
                 body += " " + pfx + s->shadow + " = " + pfx + (host_forced(s) ? host_base(s) : s->cpp) + ";";
             }
             o += fpre;
@@ -29863,7 +29866,7 @@ protected:
         const bool plain = std::all_of(P.nba_sigs.begin(), P.nba_sigs.end(), [](const Sig* s) { return s->top_port || s->vkind == 0; });
         for (const Sig* s : P.nba_sigs)
             if (plain && readers_.count(s->id) && !direct_regs_.count(s->id) && !s->top_port && !s->mixed && !timed_masks_ && !s->shadow.empty()) tested.push_back(s);
-        if (tested.size() < kCompareInBlocks || tested.size() > 32 * 1024) tested.clear();
+        if (tested.size() < kCompareInBlocks) tested.clear();
         const std::unordered_set<const Sig*> blocks(tested.begin(), tested.end());
         for (const Sig* s : P.nba_sigs) {
             const auto r = readers_.find(s->id);
@@ -32684,10 +32687,15 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 if (s->mixed) o += "    _pending" + std::to_string(s->id) + " = {};\n";
             const bool once = keeps_shadows();
             if (once) o += "    if (_shadowed) {\n";
-            std::string changed;
-            for (Sig* s : P.nba_sigs)
-                if (!s->top_port && !direct_regs_.count(s->id) && (s->vkind || s->mixed || s->blk_process || s->blk_initial || unlisted_.count(s->id) || host_writes(s)))
+            std::string changed, equal; // `equal` checks those that initial blocks store to both places
+            for (Sig* s : P.nba_sigs) {
+                if (s->top_port || direct_regs_.count(s->id)) continue;
+                if (s->vkind || s->mixed || s->blk_process || (s->blk_initial && s->lone_store) || unlisted_.count(s->id) || host_writes(s))
                     changed += "      " + s->shadow + " = " + s->cpp + ";\n";
+                else if (once && s->blk_initial)
+                    equal += "      if (!(" + s->shadow + " == " + s->cpp + ")) { std::fputs(\"VELOSIM_CHECK_SETTLE shadow " + cstr(s->cpp) + "\\n\", stderr); std::abort(); }\n";
+            }
+            if (!equal.empty()) changed += "#ifdef VELOSIM_CHECK_SETTLE\n" + equal + "#endif\n";
             if (once) o += changed + "    } else {\n      _shadowed = true;\n  ";
             bool st = false;
             for (Sig* s : P.nba_sigs) st = st || (!s->top_port && !direct_regs_.count(s->id));
@@ -33936,6 +33944,7 @@ EmitResult Gen::run() {
     proven_cases_.clear();
     sva_past_variables_ = 0;
     for (auto& a : arrs_) a->forget_stores();
+    for (auto& s : sigs_) s->lone_store = false;
     for (auto& f : fns_) f->generated = false;
     for (auto& c : classes_)
         for (Fn* m : c->methods) gen_fn(m);
