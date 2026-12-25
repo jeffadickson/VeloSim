@@ -89,6 +89,7 @@ set(registered_probes
   partloops
   forceskip
   quietclock
+  clocksteps clocknba
   delayedassigns delayedclock
   countedloops
   sharedcopies
