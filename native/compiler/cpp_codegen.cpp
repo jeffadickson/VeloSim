@@ -18241,6 +18241,9 @@ protected:
 
     // Assigns, and asks for another pass of a settle loop when that changed a whole array.
     void gen_assign(Node* lhs, Node* rhs, bool blocking, bool comb, std::string& o, int in, Node* lscope, Node* rscope) {
+        // Logic settles until nothing changes, so its nonblocking stores happen at once. In the queue of an array they
+        // would wait for the next clock edge.
+        blocking |= comb;
         // The value is computed before the target is determined (IEEE 1800-2023 4.9.3), as in a[i] = f() where f changes i.
         // In a[i] = new[n], n is taken first.
         const bool allocates = rhs && rhs->object_type() == OT::FuncCall && rhs->name().starts_with("__");

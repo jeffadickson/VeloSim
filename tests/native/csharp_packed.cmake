@@ -3433,6 +3433,21 @@ START_VALUES 4f9e9929718bbf3a" OR NOT err STREQUAL "")
 3fffffffffffffffffff 03030303" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Wrong widths in a forced pattern ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "latcharrays")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "001 080 0010000000000000000001001 0000000400000000000000000 008 001 000000000000001001
+001 '{'h1, 'h0, 'h0, 'h8, 'h0, 'h0, 'h0, 'h0} '{'h1, 'hffe, 'h0, 'h0} '{'h1, 'h2, 'h3, 'hffe} '{'h1, 'h2, 'h3, 'hffe}
+'{'h8, 'h9, 'ha, 'hb} 0001 '{'h8, 'h9, 'hff6, 'hff7} ff7
+008 080 0080000000000000000008008 0000002000000000000000000 008 001 000000000000008008
+008 '{'h1, 'h0, 'h0, 'h8, 'h0, 'h0, 'h0, 'h0} '{'h8, 'hff7, 'h0, 'hff7} '{'h8, 'h9, 'ha, 'hff7} '{'h1, 'h2, 'h3, 'hffe}
+'{'h8, 'h9, 'ha, 'hb} 0001 '{'h8, 'h9, 'hff6, 'hff7} ffe
+008 0b0 0080000000000000000008008 0000002000000000000000000 02b 008 000000000000008008
+008 '{'h1, 'h0, 'h0, 'h8, 'h0, 'h0, 'h2b, 'h0} '{'h8, 'hff7, 'h0, 'hff7} '{'h8, 'h9, 'ha, 'hff7} '{'h8, 'h9, 'ha, 'hff7}
+'{'h2b, 'h2c, 'h2d, 'h2e} 1101 '{'h2b, 'h2c, 'hfd3, 'hfd4} fdb
+02b 0b0 02b000000000000000002b02b 000000ac00000000000000000 02b 008 00000000000002b02b
+02b '{'h1, 'h0, 'h0, 'h8, 'h0, 'h0, 'h2b, 'h0} '{'h2b, 'hfd4, 'h0, 'hfd4} '{'h2b, 'h2c, 'h2d, 'hfd4} '{'h8, 'h9, 'ha, 'hff7}
+'{'h2b, 'h2c, 'h2d, 'h2e} 1101 '{'h2b, 'h2c, 'hfd3, 'hfd4} ff8" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A latch that stores into an array is late ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "looplocals")
     # The loop compares what a pass leaves. Writes of a default, or to arrays of the function, don't count as changes.
     file(READ "${dir}/Vt.h" model)
