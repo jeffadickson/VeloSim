@@ -330,7 +330,7 @@
         a->id = next_id_++;
         a->function_local = true;
         a->ew = static_cast<uint32_t>(width);
-        a->esgn = type->get_field_bool("VpiSigned");
+        a->esgn = signed_type(type);
         a->ets = type;
         a->depth = 1;
         for (const auto& [l, r] : bounds) {

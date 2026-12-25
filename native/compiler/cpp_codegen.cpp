@@ -419,13 +419,14 @@ Node* unwrap_ts(Node* ts) {
     return ts;
 }
 
-bool ts_signed(const Node* n) {
-    Node* ts = unwrap_ts(ref1(n, "Typespec"));
-    // A literal's nominal type refers to its underlying signedness.
-    if (ts && ts->object_type()==OT::EnumTypespec && n->object_type()==OT::Constant)
-        ts=unwrap_ts(ref1(ts,"Base_typespec"));
+// An enumeration has the sign of its base type.
+bool signed_type(Node* ts) {
+    ts = unwrap_ts(ts);
+    if (ts && ts->object_type() == OT::EnumTypespec) ts = unwrap_ts(ref1(ts, "Base_typespec"));
     return ts && ts->get_field_bool("VpiSigned");
 }
+
+bool ts_signed(const Node* n) { return signed_type(ref1(n, "Typespec")); }
 
 // ---- constant helpers over little-endian limb vectors ----
 void limbs_shl_or(std::vector<uint64_t>& v, unsigned bits, unsigned digit) {
@@ -819,7 +820,7 @@ protected:
                 } else {
                     const int64_t mw = ts_width(leaf_ts);
                     mf.w = static_cast<uint32_t>(std::clamp<int64_t>(mw <= 0 ? 1 : mw, 1, kMaxWidth));
-                    mf.sgn = (mf.arr_dims.empty() && !mf.seq_akind) ? ts_signed(m) : (leaf_ts && leaf_ts->get_field_bool("VpiSigned"));
+                    mf.sgn = (mf.arr_dims.empty() && !mf.seq_akind) ? ts_signed(m) : signed_type(leaf_ts);
                 }
             }
             // Whole-record operations that visit elements do not handle several resizable levels.
@@ -6060,7 +6061,7 @@ protected:
                             va.lo += is_un ? 0 : lo;
                             va.w = mw;
                             ts = unwrap_ts(m->get_field_ref("Typespec"));
-                            va.sgn = ts && ts->get_field_bool("VpiSigned");
+                            va.sgn = signed_type(ts);
                             found = true;
                             break;
                         }
@@ -6785,7 +6786,7 @@ protected:
                     s.lo += is_union ? 0 : lo;
                     s.w = mw;
                     ts = unwrap_ts(m->get_field_ref("Typespec"));
-                    s.sgn = ts && ts->get_field_bool("VpiSigned");
+                    s.sgn = signed_type(ts);
                     found = true;
                     break;
                 }
@@ -7660,7 +7661,7 @@ protected:
                     lo += is_union ? 0 : mlo;
                     w = mw;
                     ts = unwrap_ts(m->get_field_ref("Typespec"));
-                    sgn = ts && ts->get_field_bool("VpiSigned");
+                    sgn = signed_type(ts);
                     found = true;
                     break;
                 }
@@ -15228,7 +15229,7 @@ protected:
                 int64_t cw_raw = n->get_field_int("VpiSize");
                 if (cw_raw <= 0 && ts) cw_raw = ts_width(ts);
                 const uint32_t cw = cw_raw > 0 ? static_cast<uint32_t>(std::min<int64_t>(cw_raw, kMaxWidth)) : std::max<uint32_t>(ka.w, 1u);
-                const bool cs = ts ? ts->get_field_bool("VpiSigned") : ka.sgn;
+                const bool cs = ts ? signed_type(ts) : ka.sgn;
                 auto [a4, b4] = ext4_const(ka, cw, cs);
                 ConstVal out;
                 out.w = cw; out.sgn = cs; out.a4 = std::move(a4); out.b4 = std::move(b4);
@@ -18709,15 +18710,12 @@ protected:
                 auto rsub = resolve_fixed_subarray(rhs);
                 if (!rsub) rsub = mirrored_array(rhs, la);
                 if (rsub) {
-                    const bool nba_ok = !opts_.four_state && !la->function_local && !la->block_array &&
-                        la->cpp.rfind("f_", 0) != 0 && la->cpp.find("::") == std::string::npos &&
-                        !la->elem_is_str && !la->elem_is_real && !la->elem_cls && la->elem_vif_def.empty();
                     const auto dst_b = !la->fixed_bounds.empty()
                         ? std::span<const std::pair<int64_t, int64_t>>(la->fixed_bounds)
                         : std::span<const std::pair<int64_t, int64_t>>{};
                     std::pair<int64_t, int64_t> single_dst{la->left, la->right};
                     const auto eff_dst = dst_b.empty() ? std::span<const std::pair<int64_t, int64_t>>(&single_dst, 1) : dst_b;
-                    if ((!blocking && !nba_ok) || la->depth != rsub->sub_depth ||
+                    if ((!blocking && !queues_whole(la)) || la->depth != rsub->sub_depth ||
                         eff_dst.size() != rsub->rem_bounds.size() ||
                         la->ew != rsub->arr->ew || la->esgn != rsub->arr->esgn ||
                         la->elem_is_str != rsub->arr->elem_is_str ||
@@ -18765,10 +18763,7 @@ protected:
                     return;
                 }
                 if (Arr* sa = unpacked_arr_slice(rhs)) {
-                    const bool nba_ok = !opts_.four_state && !la->function_local && !la->block_array &&
-                        la->cpp.rfind("f_", 0) != 0 && la->cpp.find("::") == std::string::npos &&
-                        !la->elem_is_str && !la->elem_is_real && !la->elem_cls && !la->elem_mixed_rec && la->elem_vif_def.empty();
-                    if ((!blocking && !nba_ok) || !sa->fixed_axes.empty() || !la->fixed_axes.empty() ||
+                    if ((!blocking && !queues_whole(la)) || !sa->fixed_axes.empty() || !la->fixed_axes.empty() ||
                         sa->elem_is_str != la->elem_is_str ||
                         sa->elem_is_real != la->elem_is_real || sa->elem_is_shortreal != la->elem_is_shortreal ||
                         (!la->elem_is_real && (sa->ew != la->ew || sa->esgn != la->esgn))) {
@@ -18824,10 +18819,7 @@ protected:
                     // Both assignments and input ports pair elements by declaration
                     // position. Physical slots run from numeric low to high.
                     if (!blocking) {
-                        const bool nba_ok = !opts_.four_state && !la->function_local && !la->block_array &&
-                            la->cpp.rfind("f_", 0) != 0 && la->cpp.find("::") == std::string::npos &&
-                            !la->elem_is_str && !la->elem_is_real && !la->elem_cls && !la->elem_mixed_rec && la->elem_vif_def.empty();
-                        if (!nba_ok) {
+                        if (!queues_whole(la)) {
                             unsupported(rhs, "nonblocking fixed array copy");
                             cur_scope_ = save;
                             return;
@@ -18890,7 +18882,19 @@ protected:
                     SW rs = self(rhs);
                     uint32_t W = std::max(la->ew, rs.w);
                     std::string v = fit(gen(rhs, W, rs.s), W, false, la->ew);
-                    o += I + "{ const auto _bv = " + (la->ew > 64 ? v : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + v + ")")) + "; for (auto& _e : " + ac + ") _e = _bv; }\n";
+                    if (cur_rw_) cur_rw_->writes.insert(la->id);
+                    const std::string each = la->ew > 64 ? v : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + v + ")");
+                    if (blocking) {
+                        o += I + "{ const auto _bv = " + each + "; for (auto& _e : " + ac + ") _e = _bv; }\n";
+                    } else if (queues_whole(la)) {
+                        schedules_whole(la);
+                        la->nba_writes += loop_turns_ * static_cast<uint64_t>(la->depth);
+                        o += I + "{ const auto _bv = " + each + ";\n" + I + "  for (uint32_t _k = 0; _k < " + std::to_string(la->depth) + "u; ++_k) " +
+                             (cur_cls_ ? "_g_top->" : "") + "q_" + la->cpp + ".push_back({_k, " +
+                             (la->ew > 64 ? "_bv" : lit(maskv(la->ew)) + ", static_cast<uint64_t>(_bv)") + "}); }\n";
+                    } else {
+                        unsupported(rhs, "nonblocking fixed array pattern store");
+                    }
                     cur_scope_ = save;
                     return;
                 }
@@ -18957,10 +18961,7 @@ protected:
                         cur_scope_ = save;
                         return;
                     }
-                    const bool nba_ok = !opts_.four_state && !la->function_local && !la->block_array &&
-                        la->cpp.rfind("f_", 0) != 0 && la->cpp.find("::") == std::string::npos &&
-                        !la->elem_is_str && !la->elem_is_real && !la->elem_cls && !la->elem_mixed_rec && la->elem_vif_def.empty();
-                    if (!blocking && !nba_ok) {
+                    if (!blocking && !queues_whole(la)) {
                         unsupported(rhs, "nonblocking fixed array pattern store");
                         cur_scope_ = save;
                         return;
