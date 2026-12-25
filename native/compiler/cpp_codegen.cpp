@@ -29192,7 +29192,7 @@ protected:
         // Forces, compile-time delays and C code change signals in ways that aren't tracked here.
         if (!compat()) return keep("not in compatibility mode");
         if (opts_.threads != 1 || parts_.size() != 1) return keep("threads or partitions");
-        if (cov_active_) return keep("coverage");
+        if (cov_active_ && cyclic_) return keep("coverage, with a loop in the logic");
         const bool live = !live_force().empty();
         if (live && cyclic_) return keep("forces that follow an expression, with a loop in the logic");
         if (delayed_edges_ || startup_edges_ ||
@@ -29337,7 +29337,7 @@ protected:
     static constexpr size_t kCompareInBlocks = 256; // Registers from which on a commit compares them in blocks
     void plan_direct_registers(const std::map<int, std::set<int>>& moved, const std::unordered_map<int, const Sig*>& sigs) {
         const PartInfo& P = parts_[0];
-        if (!opts_.inline_processes || !live_force().empty() || !P.chg_code.empty() || timed_masks_ || (use_coro_ && coro_has_nba_ && !commits_early()) || (has_delay_ && !oscillators_.empty()) || !sva_disable_.empty()) return;
+        if (!opts_.inline_processes || cov_active_ || !live_force().empty() || !P.chg_code.empty() || timed_masks_ || (use_coro_ && coro_has_nba_ && !commits_early()) || (has_delay_ && !oscillators_.empty()) || !sva_disable_.empty()) return;
         // A process that can move an edge may start others before the commit, and those must see the old values.
         std::set<int> clocks; // What the edges hang on
         for (const auto& [id, s] : sigs)
@@ -29972,7 +29972,7 @@ protected:
         // Where nearly everything changes, checking for changes only costs time. Such a model measures for some
         // steps how much really runs, and then may use a version that goes by the causes alone.
         const size_t total = std::accumulate(code.begin(), code.end(), size_t{0}, [](size_t n, const auto& text) { return n + text.size(); });
-        two_versions_ = total <= 1536 * 1024 && !opts_.savable && !code.empty();
+        two_versions_ = total <= 1536 * 1024 && !opts_.savable && !code.empty() && !cov_active_;
         std::string o = two_versions_ ? "  bool _checks = true;\n  uint32_t _steps = 0;\n  uint32_t _next_sample = 64;\n  uint64_t _reached = 0;\n  uint64_t _cost_checked = 0;\n  uint64_t _cost_plain = 0;\n"
                                       : "  static constexpr bool _checks = true;\n";
         o += "  uint64_t _changed = ~0ULL;\n  uint64_t _due = 0;\n  bool _woken = false;\n"
@@ -30032,7 +30032,8 @@ protected:
                  "#ifdef VELOSIM_CHECK_SETTLE\n    _use_checks((_next_sample >> 6) & 1);\n    _next_sample += 64;\n#else\n"
                  "    _use_checks(_cost_checked < _cost_plain);\n    _next_sample = _steps + (_next_sample < 1024 ? 512 : 8192);\n#endif\n  }\n";
         }
-        o += "  void _settle_after(const uint64_t _moved) {\n    _changed = 0;\n    _woken = false;\n"
+        o += "  void _settle_after(const uint64_t _moved) {\n" +
+             (cov_active_ ? "    _vcov_ran |= _woken || (_moved & ~" + lit(kClocksMoved | kTimePassed) + ") != 0;\n" : std::string()) + "    _changed = 0;\n    _woken = false;\n"
              "    _seen_touches = vsim_rt::g_touches.count;\n";
         if (two_versions_)
             o += "    if (!_checks) {\n      _settle_plain(_moved);\n      ++_steps;\n      _choose_version();\n      return;\n    }\n"
@@ -30040,12 +30041,20 @@ protected:
         o += "    if (_moved == ~0ULL) {\n      _run.fill(~0ULL);\n    } else if (_moved) {\n";
         for (const auto& [cause, cells] : woken_) o += wake_cells(cells, "      ", "_moved & " + lit(cause));
         o += "    }\n";
+        if (cov_active_) {
+            // Logic that counts runs for each of its causes, also when no input changed.
+            std::map<uint64_t, std::set<int>> counting;
+            for (int i : parts_[0].comb)
+                if (const uint64_t causes = cov_waits_for(*items_[static_cast<size_t>(i)])) counting[causes].insert(cell_of_.at(i));
+            for (const auto& [causes, cells] : counting) o += wake_cells(cells, "    ", "_vcov_cause & " + lit(causes));
+        }
         for (size_t n = 0; n < parts.size(); ++n) {
             const std::string N = std::to_string(n);
             o += "    if (_run[" + N + "]) " + (two_versions_ ? "{\n      if (_measures) _cost_checked += _checked_cost(" + N + ");\n      _settle_part" + N + "();\n    }\n" : "_settle_part" + N + "();\n");
         }
         if (two_versions_) o += "    if (_measures) _cost_plain += _plain_cost(_moved | _reached);\n    _reached = 0;\n    ++_steps;\n    _choose_version();\n";
-        o += "  }\n  void _settle() {\n    uint64_t _moved = _changed;\n";
+        if (cov_active_) o += "    _vcov_cause = 0;\n    _vcov_on = 1;\n    if (!_vcov_hold && !_vcov_quiet) {\n      _vcov_toggles(_vcov_ran);\n      _vcov_ran = false;\n      _vcov_done = true;\n    }\n";
+        o += "  }\n  void _settle() {\n" + cov_probe_code() + "    uint64_t _moved = _changed;\n";
         // A write through VPI can change any visible signal, also in the middle of an evaluation.
         if (vpi()) o += "    if (vsim_rt::g_host_writes != _seen_writes) {\n      _seen_writes = vsim_rt::g_host_writes;\n      _moved = ~0ULL;\n    }\n";
         if (use_coro_)
@@ -30057,7 +30066,7 @@ protected:
             const std::string live = live_force();
             o += "    if (_force_set" + (live.empty() ? "" : " || " + live) + ") {\n      _force_set = false;\n      eval_comb0();\n    } else";
         }
-        o += "    if (_moved || _woken) _settle_after(_moved);\n";
+        o += "    if (_moved || _woken" + std::string(cov_active_ ? " || _vcov_cause" : "") + ") _settle_after(_moved);\n";
         // Build with this defined to prove that skipped logic would have changed nothing.
         o += "#ifdef VELOSIM_CHECK_SETTLE\n    {\n";
         std::set<int> made;
@@ -33063,7 +33072,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 o += finish_sva;
             }
             if (uses_post_) o += "    vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL);\n";
-            if (cov_active_) o += "    _vcov_toggles();\n";
+            if (cov_active_) o += skips_settle_ ? "    if (!_vcov_done) _vcov_toggles();\n    _vcov_done = false;\n" : "    _vcov_toggles();\n";
             o += "  }\n";
         } else {
             const size_t T = std::min<size_t>(opts_.threads, parts_.size());
