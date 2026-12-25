@@ -90,7 +90,7 @@ set(registered_probes
   partlydriven processseeds wildconst wildparts wildrepeat
   splitflow wholebits boolasserts trackedasserts vacuouspass vacuousnested partlist
   directregs outlinedregs paddedregs viflogic manyregs
-  partloops dividedloop partlyloop recordfields
+  partloops dividedloop partlyloop recordfields wholedefault
   startvalues startvalues_4state
   sharedcode portarrays bitproduct searchloops
   forceskip
