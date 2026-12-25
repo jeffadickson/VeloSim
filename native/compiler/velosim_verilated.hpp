@@ -3459,21 +3459,32 @@ template<class T> inline void copy_registers(T& to, const T& from) {
 struct RegisterAt { uint32_t at, size, first; uint64_t causes; };
 struct ReaderMark { uint32_t word; uint64_t bits; };
 
-// The register that each byte belongs to.
+// The register that each byte belongs to. Neighbors that share their marks count as one.
 template<size_t Bytes, size_t Count> constexpr std::array<uint16_t, Bytes> register_owners(const RegisterAt (&regs)[Count]) {
     std::array<uint16_t, Bytes> owner{};
     for (auto& o : owner) o = 0xffff;
-    for (size_t r = 0; r + 1 < Count; ++r)
-        for (uint32_t b = 0; b < regs[r].size; ++b) owner[regs[r].at + b] = static_cast<uint16_t>(r);
+    uint16_t group = 0;
+    for (size_t r = 0; r + 1 < Count; ++r) {
+        if (r == 0 || regs[r].first != regs[r - 1].first) group = static_cast<uint16_t>(r);
+        for (uint32_t b = 0; b < regs[r].size; ++b) owner[regs[r].at + b] = group;
+    }
     return owner;
 }
 
-// What can update a register in each block of 64 bytes.
-template<size_t Bytes, size_t Count> constexpr std::array<uint64_t, (Bytes + 63) / 64> register_causes(const RegisterAt (&regs)[Count]) {
-    std::array<uint64_t, (Bytes + 63) / 64> causes{};
+// Neighboring blocks of 64 bytes whose registers have the same causes.
+struct RegisterBlocks { uint32_t from, to; uint64_t causes; };
+template<size_t Bytes, size_t Count> constexpr std::array<RegisterBlocks, (Bytes + 63) / 64> register_causes(const RegisterAt (&regs)[Count]) {
+    constexpr size_t blocks = (Bytes + 63) / 64;
+    std::array<uint64_t, blocks> causes{};
     for (size_t r = 0; r + 1 < Count; ++r)
         for (size_t block = regs[r].at / 64; block * 64 < regs[r].at + regs[r].size; ++block) causes[block] |= regs[r].causes;
-    return causes;
+    std::array<RegisterBlocks, blocks> runs{};
+    size_t n = 0;
+    for (size_t block = 0; block < blocks; ++block) {
+        if (block == 0 || causes[block] != causes[block - 1]) runs[n++] = {static_cast<uint32_t>(block), 0, causes[block]};
+        runs[n - 1].to = static_cast<uint32_t>(block + 1);
+    }
+    return runs;
 }
 
 // One bit for each of up to 64 bytes that differ.
@@ -3507,29 +3518,77 @@ inline uint64_t differing_bytes(const unsigned char* a, const unsigned char* b, 
     return bits;
 }
 
-// Marks the readers of every register that differs between two structs.
+// Bytes of a block that belong to registers, the last byte of each owner's share, and all before it in that share.
+struct RegisterBytes { uint64_t used, last, before; };
+template<size_t Bytes> constexpr std::array<RegisterBytes, (Bytes + 63) / 64> register_bytes(const std::array<uint16_t, Bytes>& owner) {
+    std::array<RegisterBytes, (Bytes + 63) / 64> blocks{};
+    for (size_t start = 0; start < Bytes; start += 64) {
+        auto& block = blocks[start / 64];
+        uint16_t next = 0xffff;
+        for (size_t at = std::min(start + 64, Bytes); at-- > start;) {
+            const uint64_t bit = uint64_t{1} << (at % 64);
+            if (owner[at] != 0xffff) block.used |= bit;
+            if (owner[at] != 0xffff && owner[at] != next) {
+                block.last |= bit;
+                next = owner[at];
+            } else {
+                block.before |= bit; // Also the padding inside a share
+            }
+        }
+    }
+    return blocks;
+}
+
+// The first marks of a register in place, since most have no more. The last one fills the rest.
+struct FirstMarks { uint32_t word[3]; uint64_t bits[3]; uint32_t next, end; };
+template<size_t Count, size_t Marks> constexpr std::array<FirstMarks, Count> first_marks(const RegisterAt (&regs)[Count], const ReaderMark (&marks)[Marks]) {
+    std::array<FirstMarks, Count> all{};
+    for (size_t r = 0; r + 1 < Count; ++r) {
+        size_t next = r + 1;
+        while (regs[next].first == regs[r].first) ++next;
+        uint32_t m = regs[r].first;
+        for (size_t i = 0; i < std::size(all[r].word); ++i) {
+            all[r].word[i] = marks[m].word;
+            all[r].bits[i] = marks[m].bits;
+            m += m + 1 < regs[next].first || i + 1 == std::size(all[r].word);
+        }
+        all[r].next = m;
+        all[r].end = regs[next].first;
+    }
+    return all;
+}
+
+// Marks the readers of every register that differs between two structs. What changes is hard to predict, so this lists
+// the blocks with changes first and then goes through all their bits in one loop, without branches that depend on them.
 template<typename Regs, size_t Count, size_t Marks>
 inline void mark_changed(const Regs& old_values, const Regs& new_values, uint64_t fired,
-                         const std::array<uint64_t, (sizeof(Regs) + 63) / 64>& causes, const std::array<uint16_t, sizeof(Regs)>& owner,
-                         const RegisterAt (&regs)[Count], const ReaderMark (&marks)[Marks], uint64_t* run) {
+                         const std::array<RegisterBlocks, (sizeof(Regs) + 63) / 64>& runs, const std::array<uint16_t, sizeof(Regs)>& owner,
+                         const std::array<RegisterBytes, (sizeof(Regs) + 63) / 64>& blocks,
+                         const std::array<FirstMarks, Count>& firsts, const ReaderMark (&marks)[Marks], uint64_t* run) {
     const auto* a = reinterpret_cast<const unsigned char*>(&old_values);
     const auto* b = reinterpret_cast<const unsigned char*>(&new_values);
-    for (size_t at = 0; at < sizeof(Regs); at += 64) {
-        if (!(fired & causes[at / 64])) continue;
-        for (uint64_t bits = differing_bytes(a + at, b + at, std::min<size_t>(64, sizeof(Regs) - at)); bits;) {
-            const uint16_t r = owner[at + static_cast<size_t>(std::countr_zero(bits))];
-            if (r == 0xffff) {
-                bits &= bits - 1;
-                continue;
-            }
-            const size_t end = regs[r].at + regs[r].size - at;
-            bits = end >= 64 ? 0 : bits & (~uint64_t{0} << end);
-            // Most registers have readers in one or two words.
-            uint32_t m = regs[r].first;
-            const uint32_t last = regs[r + 1].first;
-            do run[marks[m].word] |= marks[m].bits;
-            while (++m != last);
+    constexpr size_t total = (sizeof(Regs) + 63) / 64;
+    struct Changed { uint64_t bits; size_t at; } changed[total + 1];
+    size_t count = 0;
+    for (size_t n = 0; n < total && runs[n].to; ++n) {
+        if (!(fired & runs[n].causes)) continue;
+        for (size_t block = runs[n].from; block < runs[n].to; ++block) {
+            const size_t at = block * 64;
+            const auto [used, last, before] = blocks[block];
+            const uint64_t bytes = differing_bytes(a + at, b + at, std::min<size_t>(64, sizeof(Regs) - at)) & used;
+            // Adding ones before the last byte of a register carries into it if any of them differs.
+            changed[count] = {(((bytes & ~last) + before) | bytes) & last, at};
+            count += changed[count].bits != 0;
         }
+    }
+    for (size_t n = 0; n < count;) {
+        uint64_t& bits = changed[n].bits;
+        const FirstMarks& f = firsts[owner[changed[n].at + static_cast<size_t>(std::countr_zero(bits))]];
+        for (size_t i = 0; i < std::size(f.word); ++i) run[f.word[i]] |= f.bits[i];
+        for (uint32_t m = f.next; m < f.end; ++m) run[marks[m].word] |= marks[m].bits;
+        // Kept in memory, because compilers turn a choice between two values into a branch here.
+        bits &= bits - 1;
+        n += bits == 0;
     }
 }
 
