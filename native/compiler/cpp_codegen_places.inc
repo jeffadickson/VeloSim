@@ -243,6 +243,217 @@
         return res_.errors.size() == errors && repeats == repeated_errors_ ? place : Place{};
     }
 
+    // What a path selects inside a structure stored as plain bits: a type, or an array of it.
+    struct WordPart {
+        Node* type = nullptr;
+        std::vector<std::pair<int64_t, int64_t>> bounds;
+    };
+
+    // `type` is the structure, `rest` are the remaining elements of the path, and `selects` is the
+    // number of indices that follow it.
+    WordPart word_part(Node* type, std::span<Node* const> rest, size_t selects = 0) {
+        WordPart part;
+        const auto enter = [&](Node* t) { // Collects the dimensions of an array, and leaves the element type.
+            part.bounds.clear();
+            part.type = nullptr;
+            t = unwrap_ts(t);
+            while (t && t->object_type() == OT::ArrayTypespec) {
+                if (const int64_t kind = t->get_field_int("VpiArrayType"); kind && kind != V::VpiStaticArray) return;
+                const auto ranges = lst(t, "Ranges");
+                if (ranges.empty()) return;
+                for (Node* range : ranges) {
+                    const ConstVal l = parse_const(ref1(range, "Left_expr")), r = parse_const(ref1(range, "Right_expr"));
+                    if (!l.ok || !r.ok || l.fill || r.fill) return;
+                    part.bounds.emplace_back(const_s64(l), const_s64(r));
+                }
+                t = unwrap_ts(ref1(t, "Elem_typespec"));
+            }
+            part.type = t;
+        };
+        const auto select = [&](size_t count) {
+            if (count > part.bounds.size()) part.type = nullptr; // Bits of an element.
+            else part.bounds.erase(part.bounds.begin(), part.bounds.begin() + static_cast<std::ptrdiff_t>(count));
+        };
+        enter(type);
+        for (Node* element : rest) {
+            if (!part.type || part.type->object_type() != OT::StructTypespec || !part.bounds.empty()) return {};
+            size_t count = 0;
+            for (; element && element->object_type() == OT::BitSelect; ++count) {
+                Node* base = ref1(element, "Actual_group");
+                if (!base || base->name() != element->name()) { ++count; break; }
+                element = base;
+            }
+            if (!element) return {};
+            Node* found = nullptr;
+            for (Node* member : lst(part.type, "Members"))
+                if (member->name() == element->name()) found = ref1(member, "Typespec");
+            enter(found);
+            select(count);
+        }
+        select(selects);
+        return part.type ? part : WordPart{};
+    }
+
+    // The same for a whole selection. An index into an array of such a structure is a selection of
+    // bits, and so is a member after it, which then has a type.
+    WordPart word_part(Node* n) {
+        size_t selects = 0, used = 0;
+        Node* path = n;
+        for (; path; path = ref1(path, "Actual_group"), ++selects) {
+            const OT kind = path->object_type();
+            if (kind != OT::BitSelect && kind != OT::PartSelect && kind != OT::IndexedPartSelect) break;
+            if (kind != OT::BitSelect && ref1(path, "Typespec")) break;
+        }
+        if (!path) return {};
+        WordPart part;
+        if (path->object_type() == OT::HierPath) {
+            const auto elems = path_elems(path);
+            const Place place = accepted_place(path, ElementUse::read, &used);
+            if (!place.sig || place.sig->mixed_record || place.sig->vkind || !place.sig->node) return {};
+            part = word_part(ref1(place.sig->node, "Typespec"), std::span<Node* const>(elems).subspan(used), selects);
+        } else if (Node* type = ref1(path, "Typespec"); type && path->object_type() != OT::RefObj) {
+            part = word_part(type, {}, selects);
+        }
+        // A range of elements has another width than one element.
+        int64_t width = part.type ? ts_width(part.type) : 0;
+        for (const auto& [l, r] : part.bounds) width *= std::llabs(l - r) + 1;
+        return width > 0 && width == self(n).w ? part : WordPart{};
+    }
+
+    // The array that such a part is, as a variable without storage.
+    Arr* word_array(WordPart part) {
+        auto& [type, bounds] = part;
+        if (!type || bounds.empty()) return nullptr;
+        const int64_t width = ts_width(type);
+        if (width < 1 || width > kMaxWidth) return nullptr;
+        auto a = std::make_unique<Arr>();
+        a->id = next_id_++;
+        a->function_local = true;
+        a->ew = static_cast<uint32_t>(width);
+        a->esgn = type->get_field_bool("VpiSigned");
+        a->ets = type;
+        a->depth = 1;
+        for (const auto& [l, r] : bounds) {
+            a->depth *= std::llabs(l - r) + 1;
+            if (a->depth * width > kMaxWidth) return nullptr;
+            if (bounds.size() > 1) a->fixed_axes.emplace_back(std::min(l, r), static_cast<uint64_t>(std::llabs(l - r) + 1));
+        }
+        a->left = bounds.size() > 1 ? 0 : bounds[0].first;
+        a->right = bounds.size() > 1 ? a->depth - 1 : bounds[0].second;
+        a->lo = std::min(a->left, a->right);
+        a->fixed_bounds = std::move(bounds);
+        place_arrs_.push_back(std::move(a));
+        return place_arrs_.back().get();
+    }
+
+    bool naming_bits_ = false; // The left side of an assignment or the base of a selection. Their generators use the bits themselves.
+    bool naming_comb_ = false; // The statement belongs to combinational logic.
+
+    // An array inside a structure stored as plain bits, as an array of its own. An output is
+    // written back when the call ends. Returns null, without a message, when that is not possible.
+    Node* unpacked_word_array(Node* path, Arr* a, ElementUse use, Node* from) {
+        const size_t errors = res_.errors.size(), repeats = repeated_errors_;
+        const uint32_t total = static_cast<uint32_t>(a->depth * a->ew);
+        const std::string type = local_storage(a);
+        std::string axes;
+        for (const auto& [l, r] : a->fixed_bounds)
+            axes += (axes.empty() ? "{" : ", {") + std::to_string(std::llabs(l - r) + 1) + (l > r ? ", true}" : ", false}");
+        if (self(path).w != total) return nullptr;
+        std::string text = "vsim_rt::array_from_bits<" + type + ">(" + gen(path, total, false) + ", " + std::to_string(a->ew) + "u, {" + axes + "})";
+        if (use == ElementUse::assign) {
+            const LV lv = parse_lv(path);
+            if (lv.w != total) return nullptr;
+            std::string store;
+            emit_store(lv, fixed_array_bits(a, "_v"), false, naming_comb_, store, 0);
+            text = "vsim_rt::word_array_arg(" + text + ", [&](const " + type + "& _v) {\n" + store + "}).ref()";
+        }
+        if (res_.errors.size() != errors || repeats != repeated_errors_) return nullptr;
+        return place_ref({nullptr, a, text}, from);
+    }
+
+    // A structure stored as plain bits, as the value of one that is stored field by field. Empty
+    // for anything else.
+    std::string record_from_word(Node* n, Node* record) {
+        if (opts_.four_state || !n || n->object_type() == OT::Operation) return {};
+        record = unwrap_ts(record);
+        Node* type = nullptr;
+        if (n->object_type() == OT::RefObj) {
+            if (const Ref r = resolve_ref(n); r.sig && !r.sig->mixed_record && !r.sig->vkind && r.sig->node) type = ref1(r.sig->node, "Typespec");
+        } else if (const Ref b = n->object_type() == OT::BitSelect && !named_member(n) ? base_of(n) : Ref{}; b.arr) {
+            if (b.arr->axes.empty() && !b.arr->row && !b.arr->elem_mixed_rec) type = b.arr->ets;
+        } else if (const WordPart part = word_part(n); part.bounds.empty()) {
+            type = part.type;
+        }
+        type = unwrap_ts(type);
+        if (!type || type->object_type() != OT::StructTypespec || type->get_field_bool("VpiPacked")) return {};
+        const SW sw = self(n);
+        if (sw.w != static_cast<uint32_t>(ts_width(type)) || record_bits(record) != sw.w) return {};
+        return record_value(record, gen(n, sw.w, false));
+    }
+
+    // The width of a structure that is stored field by field although all of its members are plain
+    // bits, because the structure around it needs that. Zero for any other.
+    uint32_t record_bits(Node* record, int depth = 0) const {
+        const auto found = mixed_rec_defs_.find(unwrap_ts(record));
+        if (depth > 32 || found == mixed_rec_defs_.end()) return 0;
+        int64_t total = 0;
+        for (const auto& member : found->second.members) {
+            if (member.is_unsupported_arr || member.cls || member.is_str || member.is_real || member.seq_akind) return 0;
+            int64_t width = member.nested_rec ? record_bits(member.nested_rec, depth + 1) : member.w;
+            if (!width) return 0;
+            for (const auto& [l, r] : member.arr_dims) width *= std::llabs(l - r) + 1;
+            total += width;
+            if (total > kMaxWidth) return 0;
+        }
+        return static_cast<uint32_t>(total);
+    }
+
+    // The value of such a structure, made from its bits.
+    std::string record_value(Node* record, const std::string& bits) {
+        record = unwrap_ts(record);
+        const uint32_t width = record_bits(record);
+        std::string body;
+        record_members("_record", record, width > 64 ? "_word.w" : "&_word", true, body, "  ");
+        return "[&]{ const " + ty(width) + " _word = " + bits + "; uint32_t _at = " + std::to_string(width) + "; " +
+               mixed_rec_defs_.at(record).cpp_name + " _record{};\n" + body + "  return _record; }()";
+    }
+
+    // The bits of such a structure, from the place where it is stored.
+    std::string record_word(Node* record, const std::string& place) {
+        record = unwrap_ts(record);
+        const uint32_t width = record_bits(record);
+        if (width > 64) any_wide_ = true;
+        std::string body;
+        record_members("_record", record, width > 64 ? "_word.w" : "&_word", false, body, "  ");
+        return "[&]{ const auto& _record = " + place + "; " + ty(width) + " _word{}; uint32_t _at = " + std::to_string(width) + ";\n" +
+               body + "  return _word; }()";
+    }
+
+    // Copies the members of a structure from or to a word. `_at` is the position just above the
+    // bits that are left.
+    void record_members(const std::string& target, Node* record, const std::string& words, bool from_word, std::string& o, const std::string& I) {
+        for (const auto& member : mixed_rec_defs_.at(unwrap_ts(record)).members) {
+            std::string place = target + "." + member.cpp_field, pad = I;
+            for (const auto& [l, r] : member.arr_dims) {
+                const std::string i = tmp();
+                o += pad + "for (size_t " + i + " = 0; " + i + " < " + std::to_string(std::llabs(l - r) + 1) + "; ++" + i + ") {\n";
+                place += "[" + i + "]";
+                pad += "  ";
+            }
+            if (member.nested_rec) record_members(place, member.nested_rec, words, from_word, o, pad);
+            else
+                o += pad + "_at -= " + std::to_string(member.w) + "; vsim_rt::" + (from_word ? "read" : "write") + "_bits(" + place + ", " +
+                     words + ", _at, " + std::to_string(member.w) + "u);\n";
+            for (size_t i = member.arr_dims.size(); i-- > 0;) o += I + std::string(2 * i, ' ') + "}\n";
+        }
+    }
+
+    // Whether the base of a selection is a member of something.
+    static bool named_member(Node* n) {
+        while (n && n->object_type() == OT::BitSelect) n = ref1(n, "Actual_group");
+        return n && n->object_type() == OT::HierPath;
+    }
+
     // A reference to a new variable that stands for the place.
     Node* place_ref(const Place& place, Node* from) {
         Node* ref = synth_db_.create(OT::RefObj);
@@ -353,6 +564,13 @@
                 size_t used = 0;
                 crosses_nested_ = false;
                 Place place = accepted_place(n, use, &used);
+                Arr* bits = place.sig && !place.sig->mixed_record && !place.sig->vkind && place.sig->node && !naming_bits_ && !nested_only_
+                    ? word_array(word_part(ref1(place.sig->node, "Typespec"), std::span<Node* const>(elems).subspan(used))) : nullptr;
+                if (bits)
+                    if (Node* array = unpacked_word_array(n, bits, use, n)) {
+                        changed = true;
+                        return array;
+                    }
                 if (!place.ok() || (nested_only_ && !crosses_nested_) || (used <= 1 && elems[0]->object_type() == OT::RefObj)) return n;
                 changed = true;
                 Node* ref = place_ref(place, n);
@@ -366,6 +584,8 @@
                 if (Node* ts = ref1(n, "Typespec")) path->set_ref("Typespec", ts);
                 path->add_list_ref("Path_elems", ref);
                 for (size_t i = used; i < elems.size(); ++i) path->add_list_ref("Path_elems", elems[i]);
+                if (bits)
+                    if (Node* array = unpacked_word_array(path, bits, use, n)) return array;
                 return path;
             }
             case OT::BitSelect: {
@@ -375,14 +595,32 @@
                     changed = true;
                     return place_ref(place, n);
                 }
+                if (!naming_bits_ && !nested_only_)
+                    if (Arr* bits = word_array(word_part(n)))
+                        if (Node* array = unpacked_word_array(n, bits, use, n)) {
+                            changed = true;
+                            return array;
+                        }
+                // What remains selects bits.
+                const bool outer = std::exchange(naming_bits_, true);
                 child("Actual_group", use);
+                naming_bits_ = outer;
                 return n;
             }
             case OT::PartSelect:
             case OT::IndexedPartSelect:
+                if (!naming_bits_ && !nested_only_)
+                    if (Arr* bits = word_array(word_part(n)))
+                        if (Node* array = unpacked_word_array(n, bits, use, n)) {
+                            changed = true;
+                            return array;
+                        }
                 for (const char* field : {"Left_range", "Right_range", "Base_expr", "Width_expr"}) child(field, ElementUse::read);
-                if (Node* base = ref1(n, "Actual_group"); base && (base->object_type() == OT::HierPath || base->object_type() == OT::BitSelect))
+                if (Node* base = ref1(n, "Actual_group"); base && (base->object_type() == OT::HierPath || base->object_type() == OT::BitSelect)) {
+                    const bool outer = std::exchange(naming_bits_, true);
                     child("Actual_group", use);
+                    naming_bits_ = outer;
+                }
                 return n;
             case OT::Operation: {
                 const int64_t op = n->get_field_int("VpiOpType");
@@ -416,9 +654,16 @@
                 if (has_projection(n) && bind_projection(n)) child("With", ElementUse::read);
                 return n;
             }
+            case OT::ContAssign:
+                child("Rhs", ElementUse::read);
+                return n;
             case OT::Assignment:
                 // A nonblocking store happens later, when the text of the place means something else.
-                if (n->get_field_bool("VpiBlocking")) child("Lhs", ElementUse::assign);
+                if (n->get_field_bool("VpiBlocking")) {
+                    naming_bits_ = true;
+                    child("Lhs", ElementUse::assign);
+                    naming_bits_ = false;
+                }
                 child("Rhs", ElementUse::read);
                 return n;
             case OT::CaseItem:
@@ -459,7 +704,7 @@
     }
 
     // Generates a statement, and generates it again with its places named if that was refused.
-    template <class Emit> void with_places(Node* s, std::string& o, Emit&& emit) {
+    template <class Emit> void with_places(Node* s, std::string& o, bool comb, Emit&& emit) {
         const size_t errors = res_.errors.size(), text = o.size(), repeats = repeated_errors_;
         const auto forget = [&] {
             while (res_.errors.size() > errors) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
@@ -479,6 +724,7 @@
         std::vector<std::string> first(res_.errors.begin() + static_cast<std::ptrdiff_t>(errors), res_.errors.end());
         forget();
         bool changed = false;
+        naming_comb_ = comb;
         name_places(s, ElementUse::read, 0, changed);
         self_memo_.clear();
         if (changed) {

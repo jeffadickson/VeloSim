@@ -6,7 +6,7 @@ set(registered_probes
   startupedge
   vectorbounds
   typedkeys
-  staticlocals calleffects
+  staticlocals calleffects classconstants localqueries discardedrecursion recordarrays objectarrays packedproperties instancefields
   returnstorage
   looplifetime
   arrayinitcall
@@ -77,6 +77,7 @@ set(registered_probes
   settleloop
   settleskip
   portrace
+  manyprocesses
   copyread
   onlychanged
   buspieces

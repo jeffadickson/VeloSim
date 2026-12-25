@@ -34,6 +34,7 @@
 #include <numeric>
 #include <random>
 #include <set>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -3555,9 +3556,9 @@ template<size_t Bytes> constexpr std::array<RegisterBytes, (Bytes + 63) / 64> re
 struct FirstMarks { uint32_t word[3]; uint64_t bits[3]; uint32_t next, end; };
 template<size_t Count, size_t Marks> constexpr std::array<FirstMarks, Count> first_marks(const RegisterAt (&regs)[Count], const ReaderMark (&marks)[Marks]) {
     std::array<FirstMarks, Count> all{};
-    for (size_t r = 0; r + 1 < Count; ++r) {
-        size_t next = r + 1;
-        while (regs[next].first == regs[r].first) ++next;
+    size_t next = Count - 1; // The first register after this one with other readers
+    for (size_t r = Count - 1; r-- > 0;) {
+        if (regs[r + 1].first != regs[r].first) next = r + 1;
         uint32_t m = regs[r].first;
         for (size_t i = 0; i < std::size(all[r].word); ++i) {
             all[r].word[i] = marks[m].word;
@@ -6217,8 +6218,99 @@ public:
 };
 // The temporary, and so the write back, ends with the full expression that contains the call.
 template <class D, bool Out, class S>
-FixedArrayArg<D, Out, S> fixed_array_arg(S& src, int64_t base, std::vector<FixedArrayAxis> axes) {
+FixedArrayArg<D, Out, std::remove_reference_t<S>> fixed_array_arg(S&& src, int64_t base, std::vector<FixedArrayAxis> axes) {
     return {src, base, std::move(axes)};
+}
+
+// Reads one value from a word. `at` is its lowest bit.
+template <class T> void read_bits(T& value, const uint64_t* words, uint32_t at, uint32_t width) {
+    if constexpr (std::is_integral_v<T>) value = static_cast<T>(word_bits(words, at, width));
+    else for (uint32_t k = 0; k * 64 < width; ++k) value.w[k] = word_bits(words, at + k * 64, std::min(width - k * 64, 64u));
+}
+
+// The reverse, into bits that are still zero.
+template <class T> void write_bits(const T& value, uint64_t* words, uint32_t at, uint32_t width) {
+    const auto put = [&](uint64_t bits, uint32_t low, uint32_t count) {
+        const uint32_t word = low / 64, shift = low % 64;
+        if (count < 64) bits &= (uint64_t{1} << count) - 1;
+        words[word] |= bits << shift;
+        if (shift + count > 64) words[word + 1] |= bits >> (64 - shift);
+    };
+    if constexpr (std::is_integral_v<T>) put(static_cast<uint64_t>(value), at, width);
+    else for (uint32_t k = 0; k * 64 < width; ++k) put(value.w[k], at + k * 64, std::min(width - k * 64, 64u));
+}
+
+// The place of the k-th element, counted from the left, in an array variable.
+inline size_t declared_slot(size_t k, std::span<const FixedArrayAxis> axes) {
+    size_t slot = 0, stride = 1;
+    for (auto axis = axes.rbegin(); axis != axes.rend(); ++axis) {
+        const size_t i = k % axis->count;
+        slot += (axis->mirrored ? axis->count - 1 - i : i) * stride;
+        stride *= axis->count;
+        k /= axis->count;
+    }
+    return slot;
+}
+
+// A fixed array inside a structure that is stored as one word, copied to an array of its own.
+// The leftmost element has the highest bits. Mirrored axes are declared as [high:low].
+template <class D, class W>
+D array_from_bits(const W& word, uint32_t width, std::initializer_list<FixedArrayAxis> axes) {
+    uint64_t single = 0;
+    const uint64_t* words = &single;
+    if constexpr (std::is_integral_v<W>) single = static_cast<uint64_t>(word);
+    else words = word.w;
+    D result{};
+    for (size_t k = 0; k < result.size(); ++k)
+        read_bits(result[declared_slot(k, {axes.begin(), axes.size()})], words, static_cast<uint32_t>(result.size() - 1 - k) * width, width);
+    return result;
+}
+
+// A fixed array member of a structure, which has one array inside the other for its dimensions,
+// passed as one flat array. An output is copied back when the full expression ends.
+template <class D, size_t Rank, bool Out, class S> class RecordArrayArg {
+    S& src_;
+    std::array<FixedArrayAxis, Rank> axes_;
+    D value_{};
+    template <size_t Level, class T, class Visit> static void visit(T& value, size_t& k, Visit& each) {
+        if constexpr (Level == Rank) each(value, k++);
+        else for (auto& row : value) visit<Level + 1>(row, k, each);
+    }
+public:
+    RecordArrayArg(S& src, const FixedArrayAxis (&axes)[Rank]) : src_(src), axes_(std::to_array(axes)) {
+        size_t k = 0;
+        auto read = [&](const auto& element, size_t i) { value_[declared_slot(i, axes_)] = element; };
+        visit<0>(src_, k, read);
+    }
+    RecordArrayArg(const RecordArrayArg&) = delete;
+    RecordArrayArg& operator=(const RecordArrayArg&) = delete;
+    ~RecordArrayArg() {
+        if constexpr (Out) {
+            size_t k = 0;
+            auto write = [&](auto& element, size_t i) { element = value_[declared_slot(i, axes_)]; };
+            visit<0>(src_, k, write);
+        }
+    }
+    D& ref() { return value_; }
+};
+template <class D, size_t Rank, bool Out, class S>
+RecordArrayArg<D, Rank, Out, std::remove_reference_t<S>> record_array_arg(S&& src, const FixedArrayAxis (&axes)[Rank]) {
+    return {src, axes};
+}
+
+// The same copy for an output argument. The full expression that contains the call ends with the store.
+template <class D, class Store> class WordArrayArg {
+    D value_;
+    Store store_;
+public:
+    WordArrayArg(D value, Store store) : value_(std::move(value)), store_(std::move(store)) {}
+    WordArrayArg(const WordArrayArg&) = delete;
+    WordArrayArg& operator=(const WordArrayArg&) = delete;
+    ~WordArrayArg() { store_(value_); }
+    D& ref() { return value_; }
+};
+template <class D, class Store> WordArrayArg<D, Store> word_array_arg(D value, Store store) {
+    return {std::move(value), std::move(store)};
 }
 
 struct DpiNoStore { template <class T> void operator()(const T&) const {} };
