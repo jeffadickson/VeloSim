@@ -32389,7 +32389,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         o += "\n";
         if (!random_classes_.empty()) o += "#include <sstream>\n#include <locale>\n#include <stdexcept>\n";
         if (compat() || has_dpi_) o += "#include \"velosim_verilated.hpp\"\n\n";
-        if (divides()) o += "#include <atomic>\n#include <cstdlib>\n#include <memory>\n#include \"velosim_threads.hpp\"\n\n// Instructions behind the first marks of a step from which on threads share it. Tests set 0, which also divides while the machine is busy.\n#ifndef VELOSIM_WORTH_DIVIDING\n#define VELOSIM_WORTH_DIVIDING 3000\n#endif\n"
+        if (divides()) o += "#include <atomic>\n#include <cstdlib>\n#include <cstring>\n#include <memory>\n#include \"velosim_threads.hpp\"\n\n// Instructions behind the first marks of a step from which on threads share it. Tests set 0, which also divides while the machine is busy.\n#ifndef VELOSIM_WORTH_DIVIDING\n#define VELOSIM_WORTH_DIVIDING 3000\n#endif\n"
                          "// Counts for a better plan: compile with VELOSIM_COUNT_RUNS, and a run writes them to the file VELOSIM_PLAN_PROFILE names.\n"
                          "#ifdef VELOSIM_COUNT_RUNS\n#include <cstdio>\n#define VELOSIM_RUNS(cell) _counts.cell_ran(cell);\n#else\n#define VELOSIM_RUNS(cell)\n#endif\n\n";
         if (!general_rules_.empty()) o += "#include \"velosim_solver.hpp\"\n\n";
