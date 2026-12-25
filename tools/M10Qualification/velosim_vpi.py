@@ -9,6 +9,8 @@ import re
 import shlex
 import subprocess
 
+import velosim_builds
+
 SOURCES = (".c", ".cpp", ".cc", ".cxx")
 HDL = (".v", ".sv", ".vh", ".svh", ".vg")
 # Accepted without effect: warning policy, names inside Verilator's own output, optimizer and build tuning.
@@ -265,7 +267,10 @@ def compile(test, p):  # pylint: disable=redefined-builtin
         if request.trace:
             host += ["-DVS_TRACE=1", f'-DVS_TRACE_FILE="{test.trace_filename}"']
     binary = str(out / "Vt")
-    test.step("native", 900, [*common, *host, *objects, *request.link, "-o", binary], str(out / "native.log"))
+    # Without a host the application's objects already contain the model.
+    at = common.index("clang++-19")
+    tool = velosim_builds.divided(out / "Vt.h") if host else []
+    test.step("native", 900, [*common[:at], *tool, *common[at:], *host, *objects, *request.link, "-o", binary], str(out / "native.log"))
     if p["make_pli"] and "-ldl" in request.link:
         # This driver's main() opens the application at run time instead of using the linked copy.
         test.step("library", 900, [*common, "-DIS_VPI", "-fPIC", "-shared", test.pli_filename,
