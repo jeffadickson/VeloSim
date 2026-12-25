@@ -115,3 +115,16 @@ counts for the statement that calls it. The number before a statement is its lin
 `ROOT/results/latest.md` is the report of the last night and `ROOT/results/nights/` has the numbers of every night. The
 column "Since the last night" compares with the last run of that design on the same machine. "Unchanged logic" says
 whether VeloSim's model skips logic whose inputs didn't change, or why it recalculates everything.
+
+## Learned groups
+
+VeloSim runs settled logic in groups and skips a group when nothing that it reads has changed. By default the size of the
+logic decides what shares a group. `velosim_csharp_uhdm --learn-groups` makes a model that notes which logic really runs
+together, and writes that at its end to the file in `VELOSIM_GROUPS`. With `--groups FILE` the reader then joins what ran
+together. The file only changes the speed. It is a text file, sorted by module, instance and signal, so it stays useful
+when other parts of the design change: new instances of a known module take over what the module's first instance
+showed, and unknown logic gets small groups of its own. If the file is missing, damaged, of another version or knows less than half
+of the logic, the reader says so and makes the usual model. So it does for small models that can also run everything.
+
+`learn_groups.py` does all of this for one design, times the result against the usual model in turns, and keeps the
+learned groups only if they are faster. Its `--help` has an example.
