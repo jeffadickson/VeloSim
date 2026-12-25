@@ -81,12 +81,13 @@ set(registered_probes
   buspieces
   splitblocks
   splitkeeps
-  directregs outlinedregs paddedregs viflogic manyregs waitskip splitbus
+  directregs outlinedregs paddedregs viflogic manyregs waitskip splitbus sharedreset
   forceskip
   quietclock
   countedloops
   sharedcopies
   foldedwires
+  localwires
   latetarget
   quotient badquotient uniqslots memberread statecheck badcheck
   wildstate badwild wildsweep binary64 badrealkey empty forwarded
