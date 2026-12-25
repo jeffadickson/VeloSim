@@ -541,7 +541,8 @@
     }
 
     void find_constants() {
-        if (!may_drop() || opts_.x_initial_mode || opts_.x_assign_mode || opts_.x_initial_edge || startup_edges_ || has_seq_udp_ || parts_.size() != 1) return;
+        // Assertions are generated later, and could name what is removed here.
+        if (!may_drop() || !sva_items_.empty() || !proc_sva_items_.empty() || opts_.x_initial_mode || opts_.x_assign_mode || opts_.x_initial_edge || startup_edges_ || has_seq_udp_ || parts_.size() != 1) return;
         Constants all;
         for (const auto& s : sigs_) {
             all.names.emplace(s->cpp, s->id);
