@@ -30692,12 +30692,12 @@ template <unsigned Bits> struct Wide {
   void set_u64(int64_t lo, unsigned width, uint64_t v) { set_bits(lo, width, v); }
   template <unsigned B> void set_wide(int64_t lo, const Wide<B>& v) { for (unsigned k = 0; k < Wide<B>::Words; ++k) { const unsigned wd = (k + 1 < Wide<B>::Words) ? 64u : (B - 64u * k); set_bits(lo + 64 * static_cast<int64_t>(k), wd, v.w[k]); } }
   Wide put_u64(int64_t lo, unsigned width, uint64_t v) const { return put_bits(lo, width, v); }
-  template <unsigned B> Wide put_wide(int64_t lo, const Wide<B>& v) const { Wide r = *this; for (unsigned k = 0; k < Wide<B>::Words; ++k) { const unsigned wd = (k + 1 < Wide<B>::Words) ? 64u : (B - 64u * k); r = r.put_bits(lo + 64 * static_cast<int64_t>(k), wd, v.w[k]); } return r; }
+  template <unsigned B> Wide put_wide(int64_t lo, const Wide<B>& v) const { Wide r = *this; for (unsigned k = 0; k < Wide<B>::Words; ++k) { const unsigned wd = (k + 1 < Wide<B>::Words) ? 64u : (B - 64u * k); r.set_bits(lo + 64 * static_cast<int64_t>(k), wd, v.w[k]); } return r; }
 };
 template <unsigned T> inline Wide<T> rep_u64(uint64_t v, unsigned w, uint64_t n) { Wide<T> r;
   if (64u % w == 0u) { for (unsigned i = w; i < 64u; i *= 2u) v |= v << i; for (unsigned i = 0; i < Wide<T>::Words; ++i) r.w[i] = v; r.norm(); return r; }
-  for (uint64_t i = 0; i < n; ++i) r = r.put_bits(static_cast<int64_t>(i * w), w, v); return r; }
-template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint64_t n) { Wide<T> r; for (uint64_t i = 0; i < n; ++i) r = r.put_wide(static_cast<int64_t>(i * B), v); return r; }
+  for (uint64_t i = 0; i < n; ++i) r.set_bits(static_cast<int64_t>(i * w), w, v); return r; }
+template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint64_t n) { Wide<T> r; for (uint64_t i = 0; i < n; ++i) r.set_wide(static_cast<int64_t>(i * B), v); return r; }
 template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t slice_w) {
   if (slice_w == 0u || slice_w >= W) return src;
   Wide<W> out;
@@ -30722,6 +30722,15 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         if (vkind == 3 && c) return "std::shared_ptr<" + c->cpp + ">";
         if (vkind == 2) return "std::string";
         return stype(w);
+    }
+
+    // A small array of plain values that the model stores itself. A settle loop copies it
+    // on every pass, which would cost more than it saves for a memory.
+    static bool cheap_to_compare(const Arr& a) {
+        constexpr uint64_t max_bits = 32 * 1024;
+        return !a.akind && !a.row && !a.sparse_rows && !a.block_array && !a.function_local && !a.static_prop &&
+            !a.elem_cls && !a.elem_is_str && !a.elem_is_event && !a.elem_mixed_rec && a.elem_vif_def.empty() &&
+            a.depth > 0 && static_cast<uint64_t>(a.depth) <= max_bits / std::max<uint32_t>(a.ew, 1);
     }
 
     std::string vif_arr_cpp_storage(const Arr* a) const {
@@ -31818,16 +31827,19 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 // A block may write a default and then the real value. Compare what a pass
                 // leaves behind, so that such a write does not count as a change.
                 std::string save, same;
-                size_t found_sigs = 0;
+                size_t compared = 0;
+                auto compare = [&](int id, const std::string& cpp) {
+                    ++compared;
+                    const std::string old = "_old" + std::to_string(id);
+                    save += "    const auto " + old + " = " + cpp + ";\n";
+                    same += (same.empty() ? "" : " && ") + ("(" + old + " == " + cpp + ")");
+                };
                 for (const auto& sig : sigs_)
-                    if (written.count(sig->id)) {
-                        ++found_sigs;
-                        const std::string old = "_old" + std::to_string(sig->id);
-                        save += "    const auto " + old + " = " + sig->cpp + ";\n";
-                        same += (same.empty() ? "" : " && ") + ("(" + old + " == " + sig->cpp + ")");
-                    }
-                if (found_sigs != written.size()) {
-                    // Arrays and objects keep the change flag their writes set.
+                    if (written.count(sig->id)) compare(sig->id, sig->cpp);
+                for (const auto& a : arrs_)
+                    if (written.count(a->id) && cheap_to_compare(*a)) compare(a->id, a->cpp);
+                if (compared != written.size()) {
+                    // Memories and objects keep the change flag their writes set.
                     save = "    _chg" + K + " = false;\n";
                     same = "!_chg" + K;
                 }
