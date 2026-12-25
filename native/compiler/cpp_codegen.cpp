@@ -28594,7 +28594,8 @@ protected:
                      "    if (now == " + stage.name + ".due) { " +
                      emit_inertial_commit(stage) + " any = true; }\n";
             }
-            o += "    if (any) eval_comb0();\n  }\n";
+            o += !skips_settle_ ? "    if (any) eval_comb0();\n  }\n"
+                                : "    if (any) {\n      _changed |= " + lit(kClocksMoved | kTimePassed) + ";\n      _settle();\n    }\n  }\n";
         }
         o += "  void _coro_sample_init() {\n";
         o += cb_init;
@@ -28749,6 +28750,8 @@ protected:
     // just the clocked part of the logic.
     bool skips_settle_ = false;
     std::string settle_note_;  // Why not
+    mutable std::unordered_multimap<std::string, const Fn*> fns_by_name_; // For reached_code
+    mutable size_t fns_listed_ = 0;
     std::vector<uint8_t> coro_touches_;  // VTouch of each launched process
     std::unordered_set<int> quiet_seqs_; // Edge-triggered items without such writes
 
@@ -28869,15 +28872,22 @@ protected:
     // The code an item runs: its own and that of every function it can call.
     std::string reached_code(const std::string& text) const {
         std::string all = text;
-        std::set<const Fn*> in;
-        for (bool grew = true; grew;) {
-            grew = false;
-            for (const auto& f : fns_)
-                if (f->generated && !in.count(f.get()) && names(all, f->cpp)) {
-                    in.insert(f.get());
-                    all += f->code;
-                    grew = true;
-                }
+        if (fns_by_name_.empty() || fns_listed_ != fns_.size()) {
+            fns_by_name_.clear();
+            for (const auto& f : fns_) fns_by_name_.emplace(f->cpp, f.get());
+            fns_listed_ = fns_.size();
+        }
+        if (fns_by_name_.empty()) return all;
+        // Each name is looked up once, because large designs have many functions and much code.
+        const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+        std::unordered_set<const Fn*> in;
+        for (size_t p = 0; p < all.size();) {
+            if (!word(all[p])) { ++p; continue; }
+            const size_t begin = p;
+            while (p < all.size() && word(all[p])) ++p;
+            const auto [first, last] = fns_by_name_.equal_range(all.substr(begin, p - begin));
+            for (auto f = first; f != last; ++f)
+                if (f->second->generated && in.insert(f->second).second) all += f->second->code;
         }
         return all;
     }
@@ -28911,7 +28921,7 @@ protected:
         if (cov_active_) return keep("coverage");
         const bool live = !live_force().empty();
         if (live && cyclic_) return keep("forces that follow an expression, with a loop in the logic");
-        if (!inertial_.empty() || delayed_edges_ || startup_edges_ ||
+        if (delayed_edges_ || startup_edges_ ||
             (!use_coro_ && (has_delay_ || !conditional_.empty()))) return keep("delays compiled into the model");
         if (opts_.root_access) return keep("root access"); // A plain C++ write leaves no trace
         // An imported function only changes what the call passes to it. Exported ones let C code call back.
@@ -28976,6 +28986,11 @@ protected:
             if (reaches_objects(osc.item->code) || !drives_clocks(out)) return keep("a clock generator that writes more than clocks");
             for (int w : out) causes[w] |= kClocksMoved;
         }
+        // A delayed assignment changes its target when its time has come. Its item names the time, so it runs then too.
+        if (!inertial_.empty())
+            for (const auto& it : items_)
+                if (it->code.find("_inertial") != std::string::npos)
+                    for (int w : it->rw.writes) causes[w] |= kClocksMoved;
         auto direct_causes = causes; // Without what waits for a commit
         process_causes_ = kProcessRan;
         for (const auto& [it, text] : coro_launch_items_) {
@@ -31100,6 +31115,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             res_.dpi_header_source = dpi_header(fns_, ext);
             if (!ext.empty()) o += "extern \"C\" {\n" + ext + "}\n\n";
         }
+        const size_t model_pos = o.size();
         o += "struct " + cls + " {\n";
         if (any_oop_) o += "  static inline thread_local " + cls + "* _g_top = nullptr;\n";
         const std::string bind_owner = any_oop_ ? "    _Owner _owner(this);\n" : "";
@@ -31647,19 +31663,26 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         for (auto& pi : parts_)
             for (Sig* s : pi.nba_sigs)
                 if (!s->top_port) in_struct.insert(s);
-        // Which wires the settled logic can keep in local variables is known at the end, so their storage is added there.
+        // Which wires the settled logic can keep in local variables is known at the end, so all of these are added there.
         const bool wires_later = may_drop_wires();
+        const size_t signals_at = o.size();
+        std::string signals;             // Declarations, in the order of members_in_order()
+        std::vector<std::string> plain;  // Those of up to 64 bits
+        std::string others;
         for (Sig* s : members_in_order()) {
             if (s->local || s->copy_of || in_struct.count(s) || s->top_port || (wires_later && plain_wire(*s))) continue;
-            if (s->mixed_record) o += "  " + sig_cpp_type(s) + " " + s->cpp + "{};\n";
-            else if (s->vkind == 6) o += "  " + vif_struct_name(s->vif_def) + " " + s->cpp + ";\n";
-            else if (s->vkind == 5) o += "  vsim_rt::VEvent " + s->cpp + ";\n";
-            else if (s->vkind == 3 && s->cls) o += "  std::shared_ptr<" + s->cls->cpp + "> " + s->cpp + ";\n";
-            else if (s->vkind == 2) o += "  std::string " + s->cpp + ";\n";
-            else if (s->vkind == 7) o += "  void* " + s->cpp + " = nullptr;\n";
-            else o += "  " + stype(s->w) + " " + s->cpp + (s->w > 64 ? "{};\n" : " = 0;\n");
+            std::string text;
+            if (s->mixed_record) text += "  " + sig_cpp_type(s) + " " + s->cpp + "{};\n";
+            else if (s->vkind == 6) text += "  " + vif_struct_name(s->vif_def) + " " + s->cpp + ";\n";
+            else if (s->vkind == 5) text += "  vsim_rt::VEvent " + s->cpp + ";\n";
+            else if (s->vkind == 3 && s->cls) text += "  std::shared_ptr<" + s->cls->cpp + "> " + s->cpp + ";\n";
+            else if (s->vkind == 2) text += "  std::string " + s->cpp + ";\n";
+            else if (s->vkind == 7) text += "  void* " + s->cpp + " = nullptr;\n";
+            else text += "  " + stype(s->w) + " " + s->cpp + (s->w > 64 ? "{};\n" : " = 0;\n");
+            signals += text;
+            if (!s->mixed_record && s->vkind == 0 && s->w <= 64) plain.push_back(std::move(text));
+            else others += text;
         }
-        const size_t wires_at = o.size();
         for (auto& s : sigs_) {
             if (!s->forced) continue;
             if (s->w > 64 && s->vkind == 0) o += "  " + ty(s->w) + " fz" + std::to_string(s->id) + "{}, fv" + std::to_string(s->id) + "{};\n";
@@ -32605,18 +32628,38 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             o += "    while (_done.load(std::memory_order_acquire) != " + std::to_string(T - 1) + ") relax();\n    if (!_finished) { try { eval_epi();" + react + " } catch (const ModelExit&) {} }\n" + finish_sva + std::string(uses_post_ ? "    vsim_rt::sv_post_flush(_ctx ? _ctx->time() : 0ULL);\n" : "") + "  }\n";
         }
         o += final_code();
-        if (opts_.savable) o += archive_code(o, cls);
+        if (opts_.savable) o += archive_code(o + signals, cls);
         o += "};\n";
         if (has_dpi_export_) {
             o += gen_dpi_export_wrappers(cls);
         }
-        // Wide constants/temporaries can appear without any wide signal; emit the runtime on demand.
-        if (wires_later) {
-            std::string wires;
+        if (wires_later)
             for (const Sig* s : members_in_order())
-                if (plain_wire(*s) && has_storage(s)) wires += "  " + wire_declaration(*s);
-            o.insert(wires_at, wires);
+                if (plain_wire(*s) && has_storage(s)) {
+                    std::string text = "  " + wire_declaration(*s);
+                    signals += text;
+                    if (s->w <= 64) plain.push_back(std::move(text));
+                    else others += text;
+                }
+        if (plain.size() <= opts_.members_per_model) o.insert(signals_at, signals);
+        else {
+            // Clang silently leaves members uninitialized in a class with more than 131,071 initialized ones (seen
+            // with Clang 19). A model with very many signals inherits them from classes below that limit.
+            constexpr size_t kMembersPerClass = 50000;
+            o.insert(signals_at, others);
+            std::string classes, list;
+            for (size_t i = 0; i < plain.size(); ++i) {
+                if (i % kMembersPerClass == 0) {
+                    const std::string name = cls + "_members" + std::to_string(i / kMembersPerClass);
+                    classes += (i ? "};\n" : "") + ("struct " + name + " {\n");
+                    list += (i ? ", " : " : ") + name;
+                }
+                classes += plain[i];
+            }
+            o.insert(model_pos + 7 + cls.size(), list); // After "struct " and the name
+            o.insert(model_pos, classes + "};\n");
         }
+        // Wide constants/temporaries can appear without any wide signal; emit the runtime on demand.
         if (!any_wide_ && (o.find("vsim_rt::Wide<") != std::string::npos || o.find("vsim_rt::wide_const<") != std::string::npos)) {
             std::string rt;
             emit_wide_runtime(rt);
@@ -33340,6 +33383,8 @@ EmitResult emit_cpp26_model(const UhdmDatabase& db, const EmitOptions& opts) {
     // limits when the coroutine scheduler cannot run the design either.
     const auto generate = [&](Gen& g) {
         EmitResult result = g.run();
+        // A result that is about to be replaced by the coroutine scheduler's needs no second try.
+        if (!g.general_timing() && opts.enable_coroutines && g.calendar_limited(result)) return result;
         std::unordered_set<std::string> keep = g.misplaced_wires(result);
         if (keep.empty()) return result;
         // Something outside the combinational logic refers to a wire without storage. Keep those wires.
