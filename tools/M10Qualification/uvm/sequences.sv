@@ -1,4 +1,4 @@
-// Two agents under a virtual sequencer: arbitration, lock and grab, responses, overrides, callbacks.
+// Two agents under a virtual sequencer: arbitration, lock and grab, pipelined responses, sequence library, overrides, callbacks.
 package seq_pkg;
   import uvm_pkg::*;
   typedef enum bit [1:0] {IDLE, LOAD, STORE, SWAP} op_e;
@@ -6,7 +6,8 @@ package seq_pkg;
   class op_item extends uvm_sequence_item;
     rand op_e op; rand bit [15:0] data; rand bit [3:0] tag; string who; bit [15:0] result;
     constraint c_tag { tag < 15; }
-    constraint c_op { op inside {LOAD, STORE, SWAP}; }
+    constraint c_op { op dist {LOAD := 4, STORE := 4, SWAP := 1}; op != IDLE; }
+    constraint c_data { op == SWAP -> data > 16'h8000; solve op before data; }
     `uvm_object_utils_begin(op_item)
       `uvm_field_enum(op_e, op, UVM_ALL_ON)
       `uvm_field_int(data, UVM_ALL_ON | UVM_HEX)
@@ -99,12 +100,36 @@ package seq_pkg;
     virtual function void response_handler(uvm_sequence_item response); answers++; endfunction
     virtual task body();
       use_response_handler(1);
-      `uvm_do(req, get_sequencer(), -1, { data == 16'h1234; })
-      if (req.data != 16'h1234) `uvm_error("DOWITH", req.sprint())
-      `uvm_do(req, get_sequencer(), 300, { tag == 9; })
-      if (req.tag != 9) `uvm_error("TAG", req.sprint())
+      `uvm_do(req, get_sequencer(), -1, { op == STORE; data == 16'h1234; })
+      if (req.data != 16'h1234 || req.op != STORE) `uvm_error("DOWITH", req.sprint())
+      `uvm_do(req, get_sequencer(), 300, { op == SWAP; })
+      if (req.data <= 16'h8000) `uvm_error("SWAP", req.sprint())
       wait (answers == 2);
     endtask
+  endclass
+
+  class op_library extends uvm_sequence_library #(op_item);
+    `uvm_object_utils(op_library)
+    `uvm_sequence_library_utils(op_library)
+    function new(string name = "op_library");
+      super.new(name); init_sequence_library();
+    endfunction
+  endclass
+
+  class lib_a extends burst_seq;
+    `uvm_object_utils(lib_a)
+    `uvm_add_to_seq_lib(lib_a, op_library)
+    static int runs;
+    function new(string name = "lib_a"); super.new(name); label = "lib_a"; endfunction
+    virtual task pre_body(); super.pre_body(); endtask
+    virtual task body(); runs++; super.body(); endtask
+  endclass
+  class lib_b extends burst_seq;
+    `uvm_object_utils(lib_b)
+    `uvm_add_to_seq_lib(lib_b, op_library)
+    static int runs;
+    function new(string name = "lib_b"); super.new(name); label = "lib_b"; endfunction
+    virtual task body(); runs++; super.body(); endtask
   endclass
 
   class top_sequencer extends uvm_sequencer;
@@ -138,7 +163,7 @@ package seq_pkg;
 
   class seq_test extends uvm_test;
     `uvm_component_utils(seq_test)
-    op_agent left, right; top_sequencer vsqr; log_cb cb; uvm_tlm_analysis_fifo #(op_item) seen;
+    op_agent left, right; top_sequencer vsqr; log_cb cb; uvm_tlm_analysis_fifo #(op_item) seen; op_library lib;
     function new(string name, uvm_component parent); super.new(name, parent); endfunction
     virtual function void build_phase(uvm_phase phase);
       super.build_phase(phase);
@@ -156,6 +181,9 @@ package seq_pkg;
       s.start(vsqr);
       if (s.total != 6 + 4 + 3 + 9 + 2) `uvm_error("TOTAL", $sformatf("%0d", s.total))
       d.label = "dropped"; d.count = 2; d.start(left.sqr);
+      lib = op_library::type_id::create("lib"); lib.selection_mode = UVM_SEQ_LIB_RANDC; lib.min_random_count = 4; lib.max_random_count = 4;
+      if (!lib.randomize()) `uvm_error("RAND", "library")
+      lib.start(left.sqr);
       phase.drop_objection(this);
     endtask
     virtual function void check_phase(uvm_phase phase);
@@ -169,6 +197,7 @@ package seq_pkg;
       if (left.drv.drops != 2) `uvm_error("DROP", $sformatf("%0d", left.drv.drops))
       if (cb.calls != left.drv.order.size()) `uvm_error("CB", $sformatf("%0d calls", cb.calls))
       if (right.drv.marked != 4) `uvm_error("OVR", $sformatf("%0d marked", right.drv.marked))
+      if (lib_a::runs != 2 || lib_b::runs != 2) `uvm_error("LIB", $sformatf("%0d %0d", lib_a::runs, lib_b::runs))
       if (seen.used() != left.drv.order.size() + right.drv.order.size()) `uvm_error("SEEN", $sformatf("%0d", seen.used()))
     endfunction
     virtual function void report_phase(uvm_phase phase);

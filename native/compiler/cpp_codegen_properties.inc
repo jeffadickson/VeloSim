@@ -247,9 +247,12 @@
         std::string copy;
         for (size_t i = 0; i < sampled.size(); ++i) copy += values + "[" + std::to_string(i) + "] = " + sampled[i].first + "; ";
         const std::string disabled = dis == "nullptr" ? "false" : "(" + dis + ")()";
+        // Actions wait for the design to settle again. An attempt that holds without one needs no such pass.
+        const std::string ended = !pass.empty() ? "_sva_pending = true;"
+            : "{ _sva_pass_count += " + f + ".passes - " + passed + "; " + passed + " = " + f + ".passes; if (" + f + ".fails != " + failed + ") _sva_pending = true; }";
         sva_observe_ += "    if (_ctx && _ctx->assertKillSeq() != " + kseq + ") { " + kseq + " = _ctx->assertKillSeq(); " + f + ".clear(); }\n"
                         "    if (" + disabled + ") " + f + ".clear();\n"
-                        "    else if (" + f + "_sample) { " + copy + "if (" + f + ".tick(" + values + ")) _sva_pending = true; }\n"
+                        "    else if (" + f + "_sample) { " + copy + "if (" + f + ".tick(" + values + ")) " + ended + " }\n"
                         "    " + f + "_sample = false;\n";
         const auto actions = [&](const std::string& done, const std::string& count, const std::string& body) {
             return "    while (" + done + " != " + f + "." + count + ") {\n      ++" + done + ";\n" + body + "    }\n";

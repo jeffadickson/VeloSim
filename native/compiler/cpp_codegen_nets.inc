@@ -20,6 +20,7 @@ struct NetDriver {
 struct ResolvedNet {
     Sig* sig = nullptr;
     std::vector<NetDriver> drivers;
+    bool part = false; // The one driver of its bits. Other bits of the net are nets of their own.
 };
 struct NetTarget {
     Sig* sig = nullptr;
@@ -53,9 +54,11 @@ static std::string limb_const(std::vector<uint64_t> limbs, uint32_t W) {
     limbs.resize((W + 63u) / 64u, 0);
     limbs_mask(limbs, W);
     if (W <= 64) return lit(limbs[0]);
-    std::string s = ty(W) + "::fromw(";
-    for (size_t i = 0; i < limbs.size(); ++i) s += (i ? ", " : "") + lit(limbs[i]);
-    return s + ")";
+    std::string words;
+    for (size_t i = 0; i < limbs.size(); ++i) words += (i ? ", " : "") + lit(limbs[i]);
+    // A lookup table must not be built again for each element read from it.
+    if (limbs.size() >= 4 && limbs.size() <= 1024) return "vsim_rt::wide_const<" + std::to_string(W) + ", " + words + ">";
+    return ty(W) + "::fromw(" + words + ")";
 }
 
 static std::string range_const(uint32_t lo, uint32_t w, uint32_t W) {
@@ -69,6 +72,27 @@ bool is_undriven_z_net(const Sig* s) const {
     return net_drivers_known_ && s && !s->local && !s->top_port && !s->init && !s->alias_of &&
            s->vkind == 0 && !touched_net_sigs_.contains(s->id) &&
            (s->is_net ? s->net_type == V::VpiTri || s->net_type == V::VpiWire : implicit_net_ports_.contains(s->id));
+}
+
+// Variables that a process assigns. An output port declared with a type parameter can
+// look like a net, but one that a process assigns is a variable.
+void note_process_targets() {
+    Node* const saved = cur_scope_;
+    const std::function<void(Node*)> note = [&](Node* target) {
+        if (target && target->object_type() == OT::Operation) {
+            for (Node* part : lst(target, "Operands")) note(part);
+        } else if (Sig* s = target ? quietly([&] { return z_base(target); }) : nullptr) touched_net_sigs_.insert(s->id);
+    };
+    const auto visit = [&](Node* stmt) {
+        if (stmt->object_type() == OT::Assignment) note(ref1(stmt, "Lhs"));
+    };
+    for (const auto& it : items_) {
+        if (it->k == IK::Cont || it->k == IK::Bind) continue;
+        cur_scope_ = it->lscope;
+        walk_coro_ast(it->body, visit);
+        for (Node* stmt : it->segment) walk_coro_ast(stmt, visit);
+    }
+    cur_scope_ = saved;
 }
 
 void note_net_writes(const RW& rw, bool driver) {
@@ -384,6 +408,102 @@ static bool default_strength(const NetDriver& d) {
     return (d.s0 == 0 || d.s0 == 64) && (d.s1 == 0 || d.s1 == 64);
 }
 
+// The operands of an expression that can pass a floating bit on, as in may_float().
+static std::vector<Node*> floating_operands(Node* n) {
+    auto ops = lst(n, "Operands");
+    const int64_t op = n->get_field_int("VpiOpType");
+    if (op == V::VpiConditionOp && ops.size() == 3) return {ops[1], ops[2]};
+    if (op == V::VpiMultiConcatOp && ops.size() == 2) return {ops[1]};
+    if (op == V::VpiStreamLROp || op == V::VpiStreamRLOp || op == V::VpiConcatOp || op == V::VpiCastOp) return {ops.begin(), ops.end()};
+    return {};
+}
+
+// The names in operands of === and in case statements, the only places that tell a floating bit from a 0.
+std::unordered_set<std::string> compared_names() {
+    std::unordered_set<std::string> names;
+    const auto add = [&](Node* n, auto&& again, int depth = 0) -> void {
+        if (!n || depth > 64) return;
+        if (n->object_type() == OT::Operation) {
+            for (Node* part : floating_operands(n)) again(part, again, depth + 1);
+            return;
+        }
+        const std::string path(n->name());
+        for (size_t at = 0; at < path.size();) {
+            const size_t end = std::min(path.find_first_of(".[] ", at), path.size());
+            if (end > at) names.insert(path.substr(at, end - at));
+            at = end + 1;
+        }
+        if (n->object_type() == OT::HierPath)
+            for (Node* part : lst(n, "Path_elems")) again(part, again, depth + 1);
+    };
+    for (Node* n : db_.get_factory(OT::Operation)) {
+        const int64_t op = n->get_field_int("VpiOpType");
+        if (op == V::VpiCaseEqOp || op == V::VpiCaseNeqOp)
+            for (Node* side : lst(n, "Operands")) add(side, add);
+    }
+    for (Node* n : db_.get_factory(OT::CaseStmt)) {
+        add(ref1(n, "VpiCondition"), add);
+        for (Node* item : lst(n, "Case_items"))
+            for (Node* label : lst(item, "VpiExprs")) add(label, add);
+    }
+    return names;
+}
+
+// Drops the drive planes that can't change a value. A floating bit reads as 0, so without a second driver, a
+// pull or a comparison that sees it the net is an ordinary one. Partly connected structures often look like this.
+void drop_planes(const std::vector<Sig*>& order, std::unordered_map<Sig*, std::vector<NetDriver>>& drivers,
+                 const std::unordered_set<Sig*>& joined, std::unordered_set<Sig*>& resolved) {
+    if (floating_.empty() || !compat()) return;
+    // Whether every bit that floats in the expression has the value 0.
+    const auto zero = [&](Node* n, auto&& again, int depth = 0) -> bool {
+        if (!n || depth > 64) return false;
+        if (!may_float(n)) return true;
+        if (n->object_type() == OT::Constant || resolve_const_node(n)) return false;
+        const auto parts = n->object_type() == OT::Operation ? floating_operands(n) : std::vector<Node*>{};
+        return std::ranges::all_of(parts, [&](Node* part) { return again(part, again, depth + 1); });
+    };
+    const auto names = compared_names();
+    std::unordered_set<const Sig*> aliased; // Known by a second name
+    for (const auto& s : sigs_)
+        if (s->alias_of) aliased.insert(s->alias_of);
+    std::unordered_set<const Sig*> needed;
+    std::vector<Sig*> open;
+    const auto need = [&](Sig* s) { if (needed.insert(s).second) open.push_back(s); };
+    for (Sig* s : order) {
+        const auto& ds = drivers[s];
+        std::vector<bool> driven(s->w);
+        bool plain = !s->top_port && !s->forced && !s->alias_of && !aliased.contains(s) && s->node && !joined.contains(s) && !names.contains(std::string(s->node->name()));
+        for (const NetDriver& d : ds) {
+            cur_scope_ = d.scope;
+            plain = plain && !d.pull && !d.prim && default_strength(d) && zero(d.rhs, zero);
+            for (uint32_t b = d.lo; plain && b < d.lo + d.w; ++b) {
+                plain = !driven[b];
+                driven[b] = true;
+            }
+        }
+        if (!plain) need(s);
+    }
+    while (!open.empty()) {
+        Sig* const s = open.back();
+        open.pop_back();
+        for (const NetDriver& d : drivers[s]) {
+            cur_scope_ = d.scope;
+            const auto sources = [&](Node* n, auto&& again, int depth = 0) -> void {
+                if (!n || depth > 64) return;
+                if (n->object_type() == OT::Operation) {
+                    for (Node* part : floating_operands(n)) again(part, again, depth + 1);
+                } else if (Sig* from = quietly([&] { return z_base(n); })) need(from);
+            };
+            if (d.rhs) sources(d.rhs, sources);
+        }
+    }
+    for (Sig* s : order)
+        if (!needed.contains(s)) {
+            floating_.erase(s);
+            resolved.erase(s);
+        }
+}
+
 void resolve_nets() {
     struct Use { Item* item; std::vector<NetTarget> targets; std::vector<Sig*> sigs; uint32_t w = 0; bool ok = true; };
     Node* const saved_scope = cur_scope_;
@@ -395,6 +515,7 @@ void resolve_nets() {
     for (const auto& [node, control] : net_controls_)
         if (auto it = sig_by_node_.find(node); it != sig_by_node_.end()) delayed.insert(it->second);
     net_drivers_known_ = true;
+    note_process_targets();
 
     const auto plain_storage = [](const Sig* s) {
         return !s->local && s->vkind == 0 && !s->mixed_record && !s->is_scalar_ref && !s->string_record && (s->is_net || !s->init);
@@ -564,6 +685,7 @@ void resolve_nets() {
         cur_scope_ = ds[0].scope;
         if (Sig* from = quietly([&] { return resolve_ref(ds[0].rhs).sig; }); from && from->w == s->w) port_source_[s] = from;
     }
+    const std::unordered_set<Sig*> joined_nets = resolved;
     const auto floats = [&](const NetDriver& d) {
         if (d.pull) return false;
         if (d.s0 == 1 || d.s1 == 1) return true;
@@ -590,6 +712,7 @@ void resolve_nets() {
                 if (maybe[b] && !sure[b]) { floating_.insert(s); again = true; break; }
         }
     }
+    drop_planes(order, drivers, joined_nets, resolved);
     for (bool again = true; again;) {
         again = false;
         for (Sig* s : order)
@@ -632,18 +755,41 @@ void resolve_nets() {
     std::unordered_set<Sig*> placed;
     std::vector<std::unique_ptr<Item>> out;
     out.reserve(items_.size());
+    // Drivers of separate bits don't meet, so each can be logic of its own. The bits of a wide net
+    // that depend on each other, such as a selection tree in one vector, then settle in order.
+    const auto separate = [&](Sig* s) {
+        const auto& ds = drivers[s];
+        if (ds.size() < 2 || s->w <= 64 || is_wired(s)) return false;
+        std::vector<bool> taken(s->w);
+        uint64_t bits = 0;
+        for (const NetDriver& d : ds) {
+            if (d.pull || !default_strength(d)) return false;
+            for (uint32_t b = d.lo; b < d.lo + d.w; ++b) {
+                if (taken[b]) return false;
+                taken[b] = true;
+            }
+            bits += d.w;
+        }
+        return bits == s->w || s->is_net;
+    };
     const auto place = [&](Sig* s) {
         if (!placed.insert(s).second) return;
-        auto it = std::make_unique<Item>();
-        it->net = static_cast<int>(nets_.size());
-        it->lscope = it->rscope = drivers[s].front().scope;
-        nets_.push_back({s, std::move(drivers[s])});
+        const auto add = [&](std::vector<NetDriver> ds, bool part) {
+            auto it = std::make_unique<Item>();
+            it->net = static_cast<int>(nets_.size());
+            it->lscope = it->rscope = ds.front().scope;
+            nets_.push_back({s, std::move(ds), part});
+            out.push_back(std::move(it));
+        };
         if (floating_.contains(s)) {
             Sig* plane = new_sig(nullptr, s->cpp + "__en", s->w, false, false);
             plane->is_2state = true;
             drive_planes_[s] = plane;
         }
-        out.push_back(std::move(it));
+        const bool parts = separate(s);
+        std::vector<NetDriver> ds = std::move(drivers[s]);
+        if (!parts) return add(std::move(ds), false);
+        for (NetDriver& d : ds) add({d}, true);
     };
     for (auto& it : items_) {
         const auto found = replaced.find(it.get());
@@ -712,7 +858,8 @@ static int strength_rank(uint8_t code) {
 
 void emit_net(const ResolvedNet& net, bool comb, std::string& o, int in) {
     Sig* const s = net.sig;
-    const uint32_t W = s->w;
+    // Bits with a driver of their own are resolved and stored by themselves.
+    const uint32_t base = net.part ? net.drivers.front().lo : 0, W = net.part ? net.drivers.front().w : s->w;
     Node* const saved = cur_scope_;
     const std::string I = ind_s(in);
     bool up = false, down = false, uniform = true;
@@ -740,20 +887,21 @@ void emit_net(const ResolvedNet& net, bool comb, std::string& o, int in) {
     std::vector<Text> texts;
     for (const NetDriver* d : list) {
         cur_scope_ = d->scope ? d->scope : top_node_;
-        Text t{{}, range_const(d->lo, d->w, W), d->s0, d->s1};
+        const uint32_t lo = d->lo - base;
+        Text t{{}, range_const(lo, d->w, W), d->s0, d->s1};
         if (d->pull) {
             t.value = d->pull > 0 ? t.plane : zeroc(W);
             if (!t.s0) t.s0 = d->pull > 0 ? 1 : 32;
             if (!t.s1) t.s1 = d->pull > 0 ? 32 : 1;
         } else if (d->prim) {
             auto [value, enable] = gate_drive(d->prim);
-            t.value = place_bits(fit(value, 1, false, d->w), d->w, 0, d->w, d->lo, W);
+            t.value = place_bits(fit(value, 1, false, d->w), d->w, 0, d->w, lo, W);
             if (!enable.empty()) t.plane = "(" + enable + " ? " + t.plane + " : " + zeroc(W) + ")";
         } else {
             const SW sw = self(d->rhs);
             const uint32_t ctx = std::max(d->ctx_w, sw.w);
-            t.value = place_bits(gen(d->rhs, ctx, sw.s), ctx, d->src_lo, d->w, d->lo, W);
-            if (may_float(d->rhs)) t.plane = place_bits(gen_plane(d->rhs, ctx, sw.s), ctx, d->src_lo, d->w, d->lo, W);
+            t.value = place_bits(gen(d->rhs, ctx, sw.s), ctx, d->src_lo, d->w, lo, W);
+            if (may_float(d->rhs)) t.plane = place_bits(gen_plane(d->rhs, ctx, sw.s), ctx, d->src_lo, d->w, lo, W);
             t.copy = d->rhs->object_type() != OT::Operation && d->rhs->object_type() != OT::Constant;
         }
         uniform = uniform && (t.s0 == 0 || t.s0 == 64) && (t.s1 == 0 || t.s1 == 64);
@@ -795,10 +943,12 @@ void emit_net(const ResolvedNet& net, bool comb, std::string& o, int in) {
     LV lv;
     lv.sig = s;
     lv.w = W;
+    lv.slice = net.part;
+    if (net.part) lv.lo = std::to_string(base);
     if (auto it = drive_planes_.find(s); it != drive_planes_.end()) {
         std::string plane;
         for (const Text& t : texts) plane += (plane.empty() ? "" : " | ") + t.plane;
-        if (!s->is_net) { // Unassigned bits of a variable are not high impedance.
+        if (!s->is_net && !net.part) { // Unassigned bits of a variable are not high impedance.
             std::vector<uint64_t> spare((W + 63u) / 64u, ~uint64_t{0});
             for (const NetDriver& d : net.drivers)
                 for (uint32_t b = d.lo; b < d.lo + d.w; ++b) spare[b / 64] &= ~(uint64_t{1} << (b % 64));
@@ -807,6 +957,8 @@ void emit_net(const ResolvedNet& net, bool comb, std::string& o, int in) {
         LV pv;
         pv.sig = it->second;
         pv.w = W;
+        pv.slice = lv.slice;
+        pv.lo = lv.lo;
         emit_store(pv, plane, false, comb, o, in + 1);
     }
     emit_store(lv, value, false, comb, o, in + 1);
@@ -829,6 +981,15 @@ static const char* net_helper() {
   // wand. `kind` is 0 for wire, 1 for wor and 2 for wand.
   template <class T> struct NetDrive { T value, driven; int rank0, rank1; };
   template <class T> static T vsim_resolve_net(int kind, const T& pull, std::initializer_list<NetDrive<T>> drivers) {
+    const auto level = [&](int rank) { return [rank](const auto& d) { return d.rank0 == rank && d.rank1 == rank; }; };
+    if (drivers.size() && drivers.begin()->rank0 > 0 && std::all_of(drivers.begin(), drivers.end(), level(drivers.begin()->rank0))) {
+      T ones{}, zeros{};
+      for (const auto& d : drivers) {
+        ones = ones | (d.value & d.driven);
+        zeros = zeros | (d.driven & ~d.value);
+      }
+      return (kind == 2 ? T(ones & ~zeros) : ones) | (pull & ~(ones | zeros));
+    }
     T out{}, known{};
     for (int rank = 7; rank > 0; --rank) {
       T ones{}, zeros{};

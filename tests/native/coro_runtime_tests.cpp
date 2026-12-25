@@ -644,6 +644,19 @@ void test_slot_references() {
     // Still named by a weak reference, so the slot is neither live nor reusable.
     assert(!weak.lock() && !p->spare_slot && p.use_count() == 1);
     weak.reset();
+    // Retiring a slot hands over its process, and gives the slot back only if nothing else names it.
+    {
+        auto slot = VSlotRef::make(nullptr, p);
+        const VCoroSlot* where = slot.get();
+        auto owner = slot.retire();
+        assert(owner == p && !slot && p.use_count() == 2 && p->spare_slot.get() == where);
+        auto shared = VSlotRef::make(nullptr, p);
+        auto other = shared;
+        owner = shared.retire();
+        assert(owner == p && !shared && other->proc == p && other->strong == 1 && !p->spare_slot);
+    }
+    assert(p.use_count() == 1 && p->spare_slot);
+    assert(!VSlotRef::make(nullptr, nullptr).retire());
     // The slot holds the last reference to its process.
     auto last = VSlotRef::make(nullptr, std::move(p));
     last.reset();
