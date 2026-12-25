@@ -1008,6 +1008,19 @@ inline std::string sv_fmt_time(std::string ticks, int width) {
     return sv_time_field(std::move(ticks), width);
 }
 inline std::string sv_fmt_time(uint64_t ticks, int width) { return sv_fmt_time(std::to_string(ticks), width); }
+// Adds a digit to the width or precision of a format. A field is at most 16 million columns wide.
+inline int sv_field_digit(int so_far, char digit) { return std::min(so_far * 10 + (digit - '0'), 1 << 24); }
+// printf for a real number, whatever its length: 1e300 with %f has 308 characters.
+inline std::string sv_real_text(const char* spec, double value) {
+    char buf[512];
+    const int n = std::snprintf(buf, sizeof buf, spec, value);
+    if (n < 0) return {};
+    if (static_cast<size_t>(n) < sizeof buf) return std::string(buf, static_cast<size_t>(n));
+    std::string s(static_cast<size_t>(n) + 1, '\0');
+    std::snprintf(s.data(), s.size(), spec, value);
+    s.pop_back();
+    return s;
+}
 // %f / %e / %g with optional field width and precision (`%6.3f`, `%.2e`, `%10g`), C printf semantics.
 inline std::string fmt_real(double dv, char sp, int width, int prec) {
     if (std::isnan(dv) || std::isinf(dv)) {
@@ -1020,9 +1033,7 @@ inline std::string fmt_real(double dv, char sp, int width, int prec) {
     if (width > 0) spec += std::to_string(width);
     if (prec >= 0) spec += "." + std::to_string(prec);
     spec += sp;
-    char buf[512];
-    std::snprintf(buf, sizeof buf, spec.c_str(), dv);
-    return buf;
+    return sv_real_text(spec.c_str(), dv);
 }
 // %t with a real argument, which keeps its fraction when $timeformat shows one. `scale` is the number of ticks per unit.
 inline std::string fmt_real_time(double units, uint64_t scale, bool minw, int width) {
@@ -1032,10 +1043,9 @@ inline std::string fmt_real_time(double units, uint64_t scale, bool minw, int wi
     // Powers of ten are combined first, so that the value is rounded only once.
     const double ticks = static_cast<double>(scale);
     const double shown = !T.set ? std::round(units * ticks) : exponent < 0 ? units * ticks / std::pow(10.0, -exponent) : units * (ticks * std::pow(10.0, exponent));
-    char buf[512];
-    std::snprintf(buf, sizeof buf, "%.*f", T.set ? std::clamp(T.prec, 0, 100) : 0, shown);
-    if (T.set) return sv_time_field(buf, minw ? 0 : (width > 0 ? width : -1));
-    std::string r = buf;
+    const std::string text = sv_real_text(("%." + std::to_string(T.set ? std::clamp(T.prec, 0, 100) : 0) + "f").c_str(), shown);
+    if (T.set) return sv_time_field(text, minw ? 0 : (width > 0 ? width : -1));
+    std::string r = text;
     const size_t columns = minw ? 0 : static_cast<size_t>(width > 0 ? width : 20);
     if (r.size() < columns) r.insert(0, columns - r.size(), ' ');
     return r;
@@ -1310,9 +1320,9 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
             if (left && ++c >= f.size()) break;
             bool minw = false; int width = 0;
             if (f[c] == '0') { minw = true; ++c; }
-            while (c < f.size() && f[c] >= '0' && f[c] <= '9') { width = width * 10 + (f[c] - '0'); ++c; }
+            while (c < f.size() && f[c] >= '0' && f[c] <= '9') { width = sv_field_digit(width, f[c]); ++c; }
             int prec = -1;
-            if (c < f.size() && f[c] == '.') { ++c; prec = 0; while (c < f.size() && f[c] >= '0' && f[c] <= '9') { prec = prec * 10 + (f[c] - '0'); ++c; } }
+            if (c < f.size() && f[c] == '.') { ++c; prec = 0; while (c < f.size() && f[c] >= '0' && f[c] <= '9') { prec = sv_field_digit(prec, f[c]); ++c; } }
             if (c >= f.size()) break;
             char sp = static_cast<char>(std::tolower(static_cast<unsigned char>(f[c])));
             if (sp == 'm') { if (text.scope) out += text.scope; else out += sv_modname(); continue; }
@@ -2155,10 +2165,6 @@ inline int64_t sv_dist_chi_square(double dof) {
 inline int64_t sv_dist_t(double dof) {
     return static_cast<int64_t>(std::llround(std::student_t_distribution<double>(dof > 0.0 ? dof : 1.0)(sv_rng())));
 }
-inline uint64_t sv_rtoi(uint64_t bits) {
-    const double d = std::bit_cast<double>(bits);
-    return static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(d))) & 0xffffffffULL;
-}
 // real -> integral by value, rounding half away from zero; the low 64 bits of the two's-complement result even when
 // the value is outside int64 (IEEE 1800 6.12.2: the vector receives the integer, truncated to its width).
 inline uint64_t sv_real_to_u64(double d) {
@@ -2169,6 +2175,8 @@ inline uint64_t sv_real_to_u64(double d) {
     else m = static_cast<uint64_t>(std::fmod(a, 18446744073709551616.0));
     return d < 0 ? (0ULL - m) : m;
 }
+// $rtoi drops the fraction. A number that doesn't fit an integer keeps its low 32 bits, as other conversions do.
+inline uint64_t sv_rtoi(uint64_t bits) { return sv_real_to_u64(std::trunc(std::bit_cast<double>(bits))) & 0xffffffffULL; }
 inline uint64_t sv_itor(int64_t v) { return std::bit_cast<uint64_t>(static_cast<double>(v)); }
 inline uint32_t sv_shortreal_to_bits(double d) { return std::bit_cast<uint32_t>(static_cast<float>(d)); }
 inline double sv_bits_to_shortreal(uint32_t b) { return static_cast<double>(std::bit_cast<float>(b)); }
@@ -2402,10 +2410,10 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, [[maybe_unu
             bool zpad = false; int minw = -1;
             if (c + 1 < f.size() && f[c + 1] == '0') { zpad = true; ++c; minw = 0; }
             while (c + 1 < f.size() && std::isdigit(static_cast<unsigned char>(f[c + 1]))) {
-                minw = (minw < 0 ? 0 : minw) * 10 + (f[++c] - '0');
+                minw = sv_field_digit(std::max(minw, 0), f[++c]);
             }
             int prec = -1;
-            if (c + 1 < f.size() && f[c + 1] == '.') { ++c; prec = 0; while (c + 1 < f.size() && std::isdigit(static_cast<unsigned char>(f[c + 1]))) prec = prec * 10 + (f[++c] - '0'); }
+            if (c + 1 < f.size() && f[c + 1] == '.') { ++c; prec = 0; while (c + 1 < f.size() && std::isdigit(static_cast<unsigned char>(f[c + 1]))) prec = sv_field_digit(prec, f[++c]); }
             if (c + 1 >= f.size()) break;
             const char sp = static_cast<char>(std::tolower(static_cast<unsigned char>(f[++c])));
             if (sp == 'm') { if (args[0].scope) out += args[0].scope; else out += sv_modname(); continue; }
