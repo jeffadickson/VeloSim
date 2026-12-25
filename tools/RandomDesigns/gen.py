@@ -624,6 +624,7 @@ class Gen:
             f, t = g.function([s for s in ins if packed(s.t)]); m["funcs"].append(f); items.append(t)
             if not f["reads"] and g.p(0.7): pure += [(f, t)] * r.choice([1, 1, 2])
         ties = g.tied(decl, items) if g.on("tied") else []; m["ties"] = ties
+        if not g.four: items += g.tied_writes("", m)
         own = []
         for style, make in (("text", g.text_function), ("containers", g.container_function)):
             if g.on(style, 0.6): f, t = make(); own.append(f); items.append(t)
@@ -819,7 +820,7 @@ class Gen:
             for s in r.sample(inner, min(len(inner), r.randint(1, 3))): new.append(Sig(f"{way}{u}.{s.name}", s.t, src))
             fs = [f for f in ch["own"] if not f["reads"]]
             if fs and g.p(0.5): f = r.choice(fs); m["funcs"].append(dict(f, name=f"{way}{u}.{f['name']}"))
-        if not g.four: items += g.tied_writes(u, ch)
+        if not g.four: items += g.tied_writes(u + ".", ch)
         r.shuffle(con)
         items.append([f"{ch['name']}{' #(' + ', '.join(ps) + ')' if ps else ''} {u} ("] + ["  " + x + "," for x in con[:-1]] + ["  " + con[-1] + ");"])
         return new
@@ -829,7 +830,7 @@ class Gen:
         """Signals that keep one value unless another module writes them."""
         r = g.r; new = []
         for _ in range(r.randint(1, 5)):
-            t = Vec(1) if g.p(0.3) else g.ptype(); s = Sig(g.new("k"), t, kind="tie"); v = g.init(t); new.append(s)
+            t = Vec(1) if g.p(0.3) else g.ptype() if g.four or g.p(0.6) else g.type(True); s = Sig(g.new("k"), t, kind="tie"); v = g.init(t); new.append(s)
             k = r.choice(["never", "never", "wire", "itself", "same", "off"]); s.free = k == "never"
             if k == "wire": decl.append(f"{s.decl()};"); items.append([r.choice([f"assign {s.name} = {v};", f"always_comb {s.name} = {v};"])]); continue
             if g.unset(t): decl.append(f"{s.decl()};"); v = g.zero(t)
@@ -857,20 +858,71 @@ class Gen:
             return f"{{{n}'({v}), {g.const(t.w - n)}}}" if q < 0.4 else f"{{{g.const(t.w - n)}, {n}'({v})}}" if q < 0.8 else f"({v}) & {g.const(t.w)}"
         return v
 
-    def tied_writes(g, path, ch):
-        """Writes from outside to signals that nothing else writes, at times when nothing else happens: clocks have
-        a period of 10 or 13, and one of the test benches prints at 8 and 13 of 13."""
-        r = g.r; out = []
-        for s in ch.get("ties", []):
-            if not s.free or not g.p(0.35) or isinstance(s.t, Vec) and s.t.param: continue
-            at = sorted(r.sample([x for x in range(14, 500, 10) if x % 13 in (1, 3, 4, 12)], 2)); n = f"{path}.{s.name}"; q = r.random()
-            if ch["name"] != "dut" and not g.known_faults: q *= 0.75   # Verilator 5.050 sometimes forces the signal in other instances of the module too
-            if q < 0.55: L = [f"{n} = {g.init(s.t)};"]
-            elif q < 0.75: L = [f"{n} = {g.init(s.t)};", f"#{at[1] - at[0]} {n} = {g.init(s.t)};"]
-            elif q >= 0.85: L = [f"force {n} = {g.init(s.t)};"] + ([f"#{at[1] - at[0]} release {n};"] if g.p(0.6) else [])
-            else: L = [f"{n} <= {g.init(s.t)};"]
-            out.append([f"initial begin"] + [f"  #{at[0]};"] + ["  " + l for l in L] + ["end"])
+    def places(g, n, t):
+        """Parts of the variable n that one statement can write, with their types."""
+        out = [(n, t)]
+        if isinstance(t, (Ua, Pk, PkSt)): i = g.r.randrange(t.n); out += g.places(f"{n}[{t.at(i)}]", t.e)
+        elif isinstance(t, (St, Us)): f, x = g.r.choice(t.fields); out += g.places(f"{n}.{f}", x)
+        elif isinstance(t, Vec) and not isinstance(t, En) and not t.param and not t.word and t.w > 1:
+            lo = g.r.randrange(t.w); hi = g.r.randrange(lo, t.w)
+            out += [(f"{n}[{t.at(lo)}]", Vec(1)), (n + t.part(hi, lo), Vec(hi - lo + 1))]
         return out
+
+    def split(g, n, t):
+        """Parts of the variable n that don't overlap, so that several blocks can write them at the same time."""
+        if isinstance(t, (Ua, Pk, PkSt)): out = [(f"{n}[{t.at(i)}]", t.e) for i in range(t.n)]
+        elif isinstance(t, St): out = [(f"{n}.{f}", x) for f, x in t.fields]
+        elif isinstance(t, Vec) and not isinstance(t, En) and not t.param and not t.word and t.w > 1:
+            c = g.r.randrange(1, t.w); out = [(n + t.part(t.w - 1, c), Vec(t.w - c)), (n + t.part(c - 1, 0), Vec(c))]
+        else: return [(n, t)]
+        return [y for x in out for y in (g.split(*x) if len(out) < 9 and g.p(0.3) else [x])]
+
+    def starts(g, path, ch):
+        """Initial blocks that never wait. They write signals that nothing else writes at time 0, some of them one signal in parts."""
+        r = g.r; blocks = [[] for _ in range(r.randint(1, 6))]
+        for s in ch.get("ties", []):
+            if not s.free or getattr(s, "started", path and not packed(s.t) and g.p(0.3)) or isinstance(s.t, Vec) and s.t.param or not g.p(0.6): continue
+            if not path: s.started = True
+            n = path + s.name; k = r.random()
+            if isinstance(s.t, Ua) and k < 0.3: v = g.new("i"); r.choice(blocks).extend([f"for (int {v} = 0; {v} < {s.t.n}; {v}++)", f"  {n}[{v}{f' + {s.t.off}' if s.t.off else ''}] = {g.init(s.t.e)};"])
+            elif k < 0.75:
+                for q, t in g.split(n, s.t):
+                    if g.p(0.8): r.choice(blocks).append(f"{q} {r.choice(['=', '=', '=', '<='])} {g.init(t)};")
+            else:   # what the block has written itself can be read again
+                L = [f"{n} = {g.init(s.t)};"]
+                for q, t in g.places(n, s.t)[1:]: L.append(f"{q} = {q} {r.choice(['+', '^'])} {g.const(t.w)};" if isinstance(t, Vec) and not isinstance(t, En) else f"{q} = {g.init(t)};")
+                r.choice(blocks).extend(L)
+        return [["initial begin"] + ["  " + l for l in b] + ["end"] for b in blocks if b]
+
+    def tied_writes(g, path, ch):
+        """Initial blocks that write signals that nothing else writes. With a path they are outside of the module ch.
+        They write at times when nothing else happens: clocks have a period of 10 or 13, and one of the test benches
+        prints at 8 and 13 of 13. Blocks inside and outside use different times, and so do two blocks for one signal."""
+        r = g.r; out = []; blocks = []
+        for s in ch.get("ties", []):
+            if not s.free or not g.p(0.45) or isinstance(s.t, Vec) and s.t.param: continue
+            at = r.sample([x for x in range(4 if path else 14, 500, 20) if x % 13 in (1, 3, 4, 12)], r.choice([1, 2, 2, 3, 4])); n = path + s.name
+            if path and packed(s.t) and (ch["name"] == "dut" or g.known_faults) and g.p(0.2):   # Verilator 5.050 sometimes forces the signal in other instances of the module too
+                at.sort(); blocks.append([(at[0], [f"force {n} = {g.init(s.t)};"])] + ([(at[1], [f"release {n};"])] if len(at) > 1 else [])); continue
+            writes = []
+            for x in at:
+                L = []
+                for _ in range(r.choice([1, 1, 2, 3])):
+                    q, t = r.choice(g.places(n, s.t)); k = r.random()
+                    if isinstance(s.t, Ua) and k < 0.25: v = g.new("i"); L += [f"for (int {v} = 0; {v} < {s.t.n}; {v}++)" + (f" if ({v} & 1)" if g.p(0.4) else ""), f"  {n}[{v}{f' + {s.t.off}' if s.t.off else ''}] = {g.init(s.t.e)};"]
+                    elif isinstance(t, Vec) and not isinstance(t, En) and k < 0.45: L.append(f"{q} = {q} {r.choice(['+', '^', '-'])} {g.const(t.w)};")
+                    else: L.append(f"{q} {'<=' if len(at) == 1 and g.p(0.3) else '='} {g.init(t)};")
+                if any("<=" in l and "for" not in l for l in L): L = [l.replace(" = ", " <= ", 1) for l in L if "for" not in l and not l.startswith("  ")] or [f"{n} = {g.init(s.t)};"]
+                writes.append((x, L))
+            k = r.randint(1, len(writes)) if g.p(0.5) else len(writes)   # one block, or two that write the same signal
+            blocks += [sorted(b, key=lambda w: w[0]) for b in (writes[:k], writes[k:]) if b]
+        while len(blocks) > 1 and g.p(0.4):   # one block that writes several signals
+            a, b = blocks.pop(), blocks.pop(); blocks.insert(0, sorted(a + b, key=lambda w: w[0]))
+        for b in blocks:
+            L = ["initial begin"]; now = 0
+            for x, w in b: L += ([f"  #{x - now};"] if x != now else []) + ["  " + l for l in w]; now = x
+            out.append(L + ["end"])
+        return out + (g.starts(path, ch) if g.p(0.8) else [])
 
     def rebound(g, t):
         """The same array type with other bounds."""
@@ -1007,7 +1059,7 @@ class Gen:
         T += [f"  {s.decl()} = {g.init(s.t)};" for s in dut["ins"]] + [f"  {s.decl()};" for s in dut["outs"]]
         con = ", ".join(f".{s.name}({s.name})" for s in dut["ins"] + dut["outs"])
         T += [f"  dut dut(.clk(clk), .rst_n(rst_n), .clk2(clk2), {con});"]
-        if not g.four: T += ["  " + l for i in g.tied_writes(r.choice(["dut", "t.dut", "$root.t.dut"]), dut) for l in i]
+        if not g.four: T += ["  " + l for i in g.tied_writes(r.choice(["dut.", "t.dut.", "$root.t.dut."]), dut) for l in i]
         T += ["  always @(posedge clk) begin", "    s0 <= nx(s0); s1 <= nx(s1 + 64'd1); cyc <= cyc + 1;"]
         def drive(n, t, k):
             if isinstance(t, Ua): return [x for i in range(t.n) for x in drive(f"{n}[{t.at(i)}]", t.e, k + i * 5)]
