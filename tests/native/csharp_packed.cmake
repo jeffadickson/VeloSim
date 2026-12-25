@@ -2649,6 +2649,7 @@ in time: 6
     endif()
     if(probe STREQUAL "tiedasserts")
       string(REGEX MATCHALL "if [(][(]static_cast<uint64_t>[(]s[0-9]+_dead_en[)]" enables "${model}")
+      list(REMOVE_DUPLICATES enables) # A group repeats the code of its processes
       list(LENGTH enables enables)
       if(NOT enables EQUAL 1)
         message(FATAL_ERROR "Assertions kept logic that can never run: ${enables} processes")
