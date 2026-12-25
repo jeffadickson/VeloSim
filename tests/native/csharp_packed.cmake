@@ -621,7 +621,7 @@ foreach(probe IN LISTS selected_probes)
   execute_process(COMMAND ${probe_command} WORKING_DIRECTORY "${probe_work}"
     RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
   string(STRIP "${out}" out)
-  if(probe MATCHES "^(searchloops|sharedcode|portarrays|bitproduct|partloops|directregs)$")
+  if(probe MATCHES "^(startvalues|searchloops|sharedcode|portarrays|bitproduct|partloops|directregs)$")
     # A model may have two versions of its settled logic. Kept on either one, it has to do the same.
     foreach(version IN ITEMS checked plain)
       execute_process(COMMAND "${CMAKE_COMMAND}" -E env "VELOSIM_SETTLE=${version}" ${probe_command} WORKING_DIRECTORY "${probe_work}"
@@ -2265,6 +2265,19 @@ TOTAL 877ff379" OR NOT err STREQUAL "")
     list(LENGTH tables tables)
     if(NOT tables EQUAL 10)
       message(FATAL_ERROR "${tables} tables for checksums instead of 10")
+    endif()
+  elseif(probe STREQUAL "startvalues")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "STARTS ffee b852 36a2 99c93ae6\nSTARTS 7afb16ff 122" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A variable misses its start value ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "startvalues_4state")
+    string(CONCAT expected
+      "00010100 00111100 00000101 xxxx0011 00100110 2\n"
+      "01000011 11001001 xxxxxxxx xxxx0010 10000100 2\n"
+      "xxxxxxxx xxxxxxxx xxxxxxxx xxxx001x 000001x0 2\n"
+      "00010110 01000010 00000101 xxxx0101 00101010 2")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A four-state variable misses its start value ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "searchloops")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "SEARCH 34f32cb8 64c552ef 20c1" OR NOT err STREQUAL "")
