@@ -14,11 +14,10 @@ module t;
   for (genvar g = 0; g < N; g++) begin : ring
     link #(.I(g)) l(.sel, .in, .prev(w[(g + N - 1) % N]), .after(w[g]));
   end
-  // C code could call this at any time, so the model recalculates the whole ring at once.
-  export "DPI-C" function ring_size;
-  function int ring_size();
-    return N;
-  endfunction
+  // Logic that calls C code makes the model recalculate everything at once.
+  import "DPI-C" function int abs(input int x);
+  int distance, from = 0;
+  always_comb distance = abs(from);
   int same;
   initial begin
     foreach (w[i]) begin

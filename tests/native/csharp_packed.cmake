@@ -2166,6 +2166,31 @@ UPWARDNAMES_OK]=])
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
       message(FATAL_ERROR "Wrong upward name result ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "forceloops")
+    set(expected [=[
+ 1 0 00 00 03 13 14 0
+ 2 0 01 11 00 10 03 0
+ 3 0 02 00 03 13 16 0
+ 4 0 03 15 04 14 0d 1
+ 5 0 01 36 25 35 0c 1
+ 6 0 02 00 26 36 3c 0
+ 7 0 03 38 27 37 06 1
+ 8 0 04 00 28 38 40 0
+48 58
+ 9 0 04 00 49 59 5b 0
+10 0 07 5b 4a 5a 07 1
+5a 5c 07
+11 0 0a 00 5b 5a 5c 0
+12 0 0d 5e 5c 5d 01 1
+13 0 10 00 5d 50 52 0
+14 0 10 00 13 10 12 0
+15 0 01 12 00 11 01 0
+16 0 01 11 00 10 31 0
+17 0 02 00 03 13 24 0
+]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong value with forces in a loop ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "partforces")
     set(expected [=[
 001 0

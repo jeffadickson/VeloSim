@@ -31865,9 +31865,11 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     const std::string live = "_sfact_" + es, seen = fse.target->cpp;
                     live_exprs_code += "    if (" + nz(live, fse.w) + ") { _any = true; const int64_t _fl = " + fse.lo + "; ";
                     if (fse.target->w > 64) {
-                        const std::string put = fse.w <= 64 ? ".set_u64(_fl, " + std::to_string(fse.w) + ", _sv); " : ".set_wide(_fl, _sv); ";
-                        live_exprs_code += "const " + ty(fse.w) + " _sv = (" + slice_read("fv" + tid, fse.target->w, "_fl", fse.w) + " & ~" + live + ") | (" + val + " & " + live + "); if (!(" + slice_read(seen, fse.target->w, "_fl", fse.w) + " == _sv)) _live_moved = true; fv" +
-                             tid + put + seen + put + "}\n";
+                        const std::string put = fse.w <= 64 ? ".set_u64(_fl, " + std::to_string(fse.w) + ", " : ".set_wide(_fl, ";
+                        const std::string from = "const " + ty(fse.w) + " _val = " + val + " & " + live + "; const " + ty(fse.w);
+                        // Bits that were released since belong to the logic again.
+                        live_exprs_code += from + " _was = " + slice_read(seen, fse.target->w, "_fl", fse.w) + ", _now = (_was & ~" + live + ") | _val; if (!(_was == _now)) { " +
+                             seen + put + "_now); _live_moved = true; } fv" + tid + put + "(" + slice_read("fv" + tid, fse.target->w, "_fl", fse.w) + " & ~" + live + ") | _val); }\n";
                         continue;
                     }
                     live_exprs_code += "const uint64_t _fm = (" + live + " << _fl) & " + lit(maskv(fse.target->w)) +
