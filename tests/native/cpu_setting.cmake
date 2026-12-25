@@ -3,12 +3,14 @@ string(RANDOM LENGTH 12 run)
 set(root "${OUT}/${run}")
 file(MAKE_DIRECTORY "${root}")
 file(WRITE "${root}/t.sv" [=[module t;
-  logic [199:0] a, b; logic [15:0] v [32]; logic [31:0] sum;
+  logic [199:0] a, b; logic [15:0] v [32]; logic [31:0] sum; real tenth, ten;
   initial begin
     a = {200{1'b1}} >> 7; b = 200'h1234_5678_9abc_def0_0fed_cba9 << 71; sum = 0;
     foreach (v[i]) v[i] = 16'(i * 7919);
     foreach (v[i]) sum += v[i] * v[31 - i];
-    $display("%h %h %h %b %0d", a & b, a ^ b, ~(a | b), a == b, sum);
+    // 0.1 * 10.0 rounds to 1. One rounding for both operators would leave 5.55e-17.
+    tenth = $itor(v[1] - 7918) / 10.0; ten = $itor(v[1] - 7909);
+    $display("%h %h %h %b %0d %g", a & b, a ^ b, ~(a | b), a == b, sum, tenth * ten - 1.0);
     $finish;
   end
 endmodule
@@ -28,7 +30,7 @@ function(build id expected)
 endfunction()
 function(run id)
   execute_process(COMMAND "${root}/${id}/Vprobe${EXT}" RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
-  if(NOT result STREQUAL "0" OR NOT err STREQUAL "" OR NOT out MATCHES "^[0-9a-f]+ [0-9a-f]+ [0-9a-f]+ 0 [0-9]+\n$")
+  if(NOT result STREQUAL "0" OR NOT err STREQUAL "" OR NOT out MATCHES "^[0-9a-f]+ [0-9a-f]+ [0-9a-f]+ 0 [0-9]+ 0\n$")
     message(FATAL_ERROR "${id}: ${result} [${out}] [${err}]")
   endif()
   set(out "${out}" PARENT_SCOPE)
