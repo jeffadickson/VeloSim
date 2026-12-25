@@ -2543,7 +2543,6 @@ struct Prop {
     bool has_ante = false, nonoverlap = false, neg = false, followed_by = false, sync_abort = false;
     bool ante_isolate = false, has_and_rhs = false;
     bool every_match = false; // cover sequence: an attempt can match more than once
-    uint64_t last_kill_seq = 0;
     Seq ante, cons, cons2;
     std::vector<Thread> ante_th;
     std::vector<std::shared_ptr<Attempt>> attempts;
