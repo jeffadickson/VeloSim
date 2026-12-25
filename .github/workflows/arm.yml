@@ -1,0 +1,127 @@
+# Builds VeloSim and runs the quick tests on an Apple silicon Mac and a Windows ARM machine. It starts only by hand.
+# See docs/arm-support.md.
+name: ARM hardware
+on:
+  workflow_dispatch:
+    inputs:
+      machine:
+        description: Machines to test
+        type: choice
+        options: [both, macos-26, windows-11-arm]
+        default: both
+      frontend_ref:
+        description: Branch or commit of velosim-frontend
+        default: main
+permissions:
+  contents: read
+concurrency:
+  group: arm-${{ github.ref }}-${{ inputs.machine }}
+  cancel-in-progress: true
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.machine == 'both' && '["macos-26", "windows-11-arm"]' || format('["{0}"]', inputs.machine)) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: VeloSim
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: jeffadickson/velosim-frontend
+          ref: ${{ inputs.frontend_ref }}
+          path: velosim-frontend
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: jeffadickson/RailwayForge
+          path: RailwayForge
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - name: Find the ARM tools (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VS=%%i"
+          call "%VS%\VC\Auxiliary\Build\vcvarsarm64.bat" || exit /b 1
+          >>"%GITHUB_ENV%" echo INCLUDE=%INCLUDE%
+          >>"%GITHUB_ENV%" echo LIB=%LIB%
+          >>"%GITHUB_ENV%" echo CC=C:/Program Files/LLVM/bin/clang.exe
+          >>"%GITHUB_ENV%" echo CXX=C:/Program Files/LLVM/bin/clang++.exe
+          >>"%GITHUB_ENV%" echo VELOSIM_CXX=C:/Program Files/LLVM/bin/clang++.exe
+      - name: Install Ninja
+        run: command -v ninja || if [ "$RUNNER_OS" = macOS ]; then brew install ninja; else python -m pip install ninja; fi
+      - name: Versions
+        run: |
+          "${CXX:-c++}" --version
+          cmake --version
+          ninja --version
+          dotnet --version
+          if [ "$RUNNER_OS" = macOS ]; then sysctl -n machdep.cpu.brand_string hw.ncpu; else echo "$PROCESSOR_IDENTIFIER, $NUMBER_OF_PROCESSORS processors"; fi
+      - name: Build the native programs
+        run: |
+          cmake -G Ninja -S VeloSim -B build -DCMAKE_BUILD_TYPE=Release -DVELOSIM_BUILD_COMPILER=ON \
+            "-DVELOSIM_VFE_CPP_DIR=$(pwd -W 2>/dev/null || pwd)/velosim-frontend/cpp"
+          # One failed file shouldn't hide the others.
+          ninja -C build -k 0
+      - name: Native tests
+        if: ${{ !cancelled() }}
+        run: ctest --test-dir build -j 3 --timeout 1200 --output-on-failure --output-junit native-tests.xml
+      - name: Thread tests, 200 times
+        # A mistake in the order of memory accesses shows up only now and then, and never on x86-64.
+        if: ${{ !cancelled() }}
+        run: for i in $(seq 200); do build/bin/velosim_threads_tests > threads.log 2>&1 || { echo "run $i"; cat threads.log; exit 1; }; done
+      - name: C# front end
+        if: ${{ !cancelled() }}
+        working-directory: velosim-frontend/csharp
+        run: |
+          dotnet build src/Vfe.Cli -c Debug -v q
+          dotnet build src/Vfe.Cli -c Release -v q
+          dotnet run --project tests/Vfe.Tests -c Release > "$GITHUB_WORKSPACE/frontend-tests.log" 2>&1 || status=$?
+          grep -v '\[PASS\]' "$GITHUB_WORKSPACE/frontend-tests.log" | tail -60
+          exit ${status:-0}
+      - name: C# probes (macOS)
+        # The probe script needs a Unix system.
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: |
+          cat > names.cmake <<'END'
+          cmake_minimum_required(VERSION 3.22)
+          include(${SOURCE}/tests/native/csharp_registry.cmake)
+          list(JOIN registered_probes "\n" text)
+          file(WRITE names.txt "${text}\n")
+          END
+          cmake -DSOURCE="$PWD/VeloSim" -P names.cmake
+          mkdir probes
+          export ROOT="$PWD"
+          probe() {
+            mkdir "probes/$1"
+            if cmake "-DVELOSIM_CSHARP_PROBES=$1" "-DCLI=$ROOT/velosim-frontend/csharp/src/Vfe.Cli/bin/Release/net11.0/vfe-cs.dll" \
+              -DDOTNET=dotnet "-DREADER=$ROOT/build/bin/velosim_csharp_uhdm" "-DHOST=$ROOT/VeloSim/tests/native/csharp_host.cpp" \
+              "-DRUNTIME=$ROOT/VeloSim/native/compiler" -DCXX=clang++ "-DOUTPUT=$ROOT/probes/$1" \
+              -P "$ROOT/VeloSim/tests/native/csharp_packed.cmake" > "probes/$1.log" 2>&1
+            then echo "$1" >> passed.txt; else echo "$1" >> failed.txt; fi
+            rm -rf "probes/$1"
+          }
+          export -f probe
+          touch passed.txt failed.txt
+          xargs -P 3 -I{} bash -c 'probe "$1"' _ {} < names.txt
+          echo "$(wc -l < passed.txt) probes passed, $(wc -l < failed.txt) failed"
+          while read -r name; do echo "== $name"; tail -15 "probes/$name.log"; done < failed.txt
+          [ ! -s failed.txt ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: arm-${{ matrix.os }}
+          path: |
+            build/native-tests.xml
+            frontend-tests.log
+            probes/*.log
