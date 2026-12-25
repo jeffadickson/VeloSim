@@ -6,11 +6,13 @@ param(
     [string]$BuildDir = '',
     [string]$InstallDir = ''
 )
-# Native Windows x64 build of VeloSim (+ velosim_cc and vfe-cpp). No WSL required.
+# Native Windows build of VeloSim (+ velosim_cc and vfe-cpp), for the kind of processor it runs on (x64 or ARM64). No WSL required.
 $ErrorActionPreference = 'Stop'
+$arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+if ($arch -notin 'x64', 'arm64') { throw "No Windows build for $arch processors." }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if (-not $BuildDir) { $BuildDir = Join-Path $repo 'artifacts\native-win' }
-if (-not $InstallDir) { $InstallDir = Join-Path $repo 'artifacts\win-x64' }
+if (-not $InstallDir) { $InstallDir = Join-Path $repo "artifacts\win-$arch" }
 $vfe = (Resolve-Path (Join-Path $repo '..\veloformal\velosim-frontend\cpp') -ErrorAction SilentlyContinue)
 $compiler = -not $Standalone
 if ($compiler -and -not $vfe) { throw 'velosim-frontend/cpp not found next to the repo (needed unless -Standalone).' }
@@ -19,7 +21,7 @@ $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer
 if (-not (Test-Path $vswhere)) { throw 'vswhere.exe not found; install Visual Studio Build Tools (C++ workload).' }
 $vs = & $vswhere -latest -products * -property installationPath
 if (-not $vs) { throw 'No Visual Studio installation with C++ tools found.' }
-$vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+$vcvars = Join-Path $vs $(if ($arch -eq 'arm64') { 'VC\Auxiliary\Build\vcvarsarm64.bat' } else { 'VC\Auxiliary\Build\vcvars64.bat' })
 
 $cmakeArgs = @('-S', "`"$repo`"", '-B', "`"$BuildDir`"", '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release')
 if ($compiler) { $cmakeArgs += @('-DVELOSIM_BUILD_COMPILER=ON', "-DVELOSIM_VFE_CPP_DIR=`"$($vfe.Path -replace '\\','/')`"") }

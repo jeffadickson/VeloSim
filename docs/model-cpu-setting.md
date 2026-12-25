@@ -4,9 +4,9 @@ Models can be built for any CPU of the same kind, or for the instructions of one
 
 | Setting | Meaning |
 |---|---|
-| `portable` | Baseline instructions (SSE2 on x86-64). The program runs on other computers. |
+| `portable` | Baseline instructions (SSE2 on x86-64, NEON on ARM). The program runs on other computers. |
 | `native` | Everything the building computer has. The program may not start elsewhere. |
-| a name, such as `x86-64-v3` | Passed to the C++ compiler as `-march=`. |
+| a name, such as `x86-64-v3` or `apple-m1` | Passed to the C++ compiler as `-march=`, or on ARM as `-mcpu=` unless it starts with `armv`. |
 
 - `velosim_cc --build` and `--binary` take `--cpu <setting>`, or read `VELOSIM_CPU` when the option is absent. The default is `native`, as before.
 - The qualification adapters read `VELOSIM_CPU`. Their default is `portable`, as before.

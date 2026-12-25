@@ -41,13 +41,15 @@ namespace vsim_rt {
 // Two lines, because Intel processors fetch cache lines in pairs.
 inline constexpr std::size_t kThreadLine = 128;
 
+// Waits about as long as a look at another lane's count takes. On ARM that is an instruction barrier: "yield" does nothing on
+// most processors, and then the spinning loops below would give up far too soon.
 inline void cpu_relax() noexcept {
 #if defined(__x86_64__) || defined(_M_X64)
     _mm_pause();
-#elif defined(_MSC_VER) && defined(_M_ARM64)
-    __yield();
 #elif defined(__aarch64__)
-    __asm__ __volatile__("yield");
+    __asm__ __volatile__("isb");
+#elif defined(_M_ARM64)
+    __isb(_ARM64_BARRIER_SY);
 #endif
 }
 
