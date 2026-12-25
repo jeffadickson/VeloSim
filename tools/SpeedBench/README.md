@@ -50,8 +50,19 @@ A design that VeloSim can't build or run stays in the report as a failure, with 
 
 The core set runs every night: `FIR-direct`, `FIR-bank`, `FFT-stream`, `FFT-parallel` (in `designs/`), `RV32I`
 (`examples/rv32i_core.sv`), `PicoRV32` with Dhrystone, and `Servant`, `VeeR-EH1` and `XuanTie-E902` from
-[RTLMeter](https://github.com/verilator/rtlmeter) with CoreMark. RTLMeter's other designs fill the time that is left,
-those not run for the longest time first.
+[RTLMeter](https://github.com/verilator/rtlmeter) with CoreMark. After them come the twelve in `designs/open/`, also
+every night. RTLMeter's other designs fill the time that is left, those not run for the longest time first.
+
+`designs/open/designs.yaml` lists open source designs that stress other things than processors do: ciphers, floating point,
+a JPEG decoder, a memory controller, a network controller, an AXI crossbar and a network of routers. The script clones their
+repositories at fixed commits. If one can't be cloned, its designs are left out and the report says so. The testbenches here
+are our own, and so are the whole of `ModExp` and `NoC-8x8`. Don't copy the designs' sources into this repository: the
+SDRAM controller is under the GPL. To add a design, write a testbench that repeats its work until `+max_cycles` and ends
+by itself after the short amount given in `check`, then add it to the list.
+
+The processors run `designs/open/firmware.c`, built with clang-19 as `--target=riscv32-unknown-elf -mabi=ilp32 -O2
+-ffreestanding -fno-builtin -nostdlib -fuse-ld=lld-19 -T link.ld`, with `-march=rv32imc_zicsr -DN=1024` for Ibex and
+`-march=rv32im_zicsr -DN=16384` for biRISC-V.
 
 `designs/dhry.hex` is the Dhrystone program from the PicoRV32 repository (`ef203c2`), built with its own C library and
 `-O3 -march=rv32im_zicsr`. The only change is that it reads the number of passes from address `0x3fff0`, where
@@ -62,6 +73,11 @@ those not run for the longest time first.
 Every night also records VeloSim's hot spots: the share of time per function of the model, and its busiest lines. They
 come from one more run after the timing, with `sampler.cpp` loaded into the same program, so no profiler is needed.
 VeloSim's models are compiled with line numbers for this, which doesn't change their machine code.
+
+The report starts with what needs work. "Slower than the last time" lists designs whose speed against Verilator fell by more
+than 7% since their last run on this machine. "Where VeloSim is behind" lists the designs that Verilator runs faster,
+worst first, with the functions and the statements of the generated model that take the most time. Time in a small helper
+counts for the statement that calls it. The number before a statement is its line in `ROOT/work/DESIGN/velosim/Vt.h`.
 
 `ROOT/results/latest.md` is the report of the last night and `ROOT/results/nights/` has the numbers of every night. The
 column "Since the last night" compares with the last run of that design on the same machine. "Unchanged logic" says

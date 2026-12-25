@@ -41,6 +41,7 @@ SOURCES = {  # name: (address, commit, or None for the newest main)
     "rtlmeter": ("https://github.com/verilator/rtlmeter", "17db338"),
     "picorv32": ("https://github.com/YosysHQ/picorv32", "ef203c2"),
 }
+OPEN = yaml.safe_load((HERE / "designs/open/designs.yaml").read_text())
 CXX = "clang++-19"
 CXX_OPTIONS = ["-O3", "-fvectorize", "-fslp-vectorize"]  # For both simulators.
 # Line numbers for the hot spots. They go into separate sections: the machine code stays the same.
@@ -51,6 +52,7 @@ SKIP_NOTE = re.compile(r"^\s*// Recalculates (?:(only) logic|all logic after eac
 # A timing counts as uncertain above these: processors used by other programs, percent of Windows in use, and the
 # fastest run against the slowest.
 BUSY_PROCESSORS, BUSY_WINDOWS, UNSTEADY = 0.3, 15, 1.15
+SLOWER = 0.93  # A design whose speed against Verilator fell below this share of the last night's is listed.
 MOST_OUTPUT = 50_000_000  # Characters read from a wavediff
 KEPT_NIGHTS = 5  # Nights whose waveforms stay on disk when the two wavediffs disagree.
 CYCLES_FILE = "_rtlmeter_cycles.txt"
@@ -64,7 +66,8 @@ class Design:
     clock: str
     sources: list
     program: str
-    core: bool = False
+    core: bool = False  # Built and timed first, together.
+    nightly: bool = False  # Timed every night after the core set.
     includes: list = dataclasses.field(default_factory=list)
     defines: dict = dataclasses.field(default_factory=dict)
     cpp: list = dataclasses.field(default_factory=list)
@@ -103,6 +106,32 @@ def own_designs(src: Path) -> list:
                          [designs / "picorv32_tb.v", src / "picorv32/picorv32.v"], "Dhrystone", core=True,
                          options=["--no-assert-case"], long_files=[designs / "dhry.hex"],
                          check_args=["+iterations=100"], check_files=[designs / "dhry.hex"]))
+    return result
+
+
+def open_designs(src: Path, missing: set) -> list:
+    """The designs in designs/open/designs.yaml. Without its repositories a design has no sources and is left out."""
+    folder = HERE / "designs/open"
+
+    def files(text):
+        group, found = src, []
+        for line in (text or "").splitlines():
+            if line.endswith(":"):
+                group = src / line[:-1]
+            else:
+                found += [group / name for name in line.split()]
+        return found
+    result = []
+    for name, d in OPEN["designs"].items():
+        sources, includes = files(d.get("sources")), files(d.get("includes"))
+        if any(f.relative_to(src).parts[0] in missing for f in [*sources, *includes]):
+            continue
+        extra = [folder / d["file"]] if "file" in d else []
+        # Both simulators leave out the case checks, as for PicoRV32.
+        result.append(Design(name, d["top"], f"{d['top']}.{d['clock']}", [*sources, folder / (d["top"] + ".sv")],
+                             d["program"], nightly=True, includes=includes,
+                             defines=dict.fromkeys(d.get("defines", []), 1), options=["--no-assert-case"],
+                             long_files=extra, check_args=[d["check"]], check_files=extra))
     return result
 
 
@@ -479,6 +508,30 @@ class Bench:
                     raise SystemExit(f"Can't get {name}: {last}")
                 self.notes.append(f"{name} could not be fetched, so its last copy was used ({last[:160]}).")
 
+    def fetch_open(self) -> set:
+        """Bring the repositories of the open designs to their fixed commits. Returns those that are missing.
+
+        They get ten minutes in all, so that a slow network doesn't take the time of the other designs.
+        """
+        end = time.time() + 600
+        missing = set()
+        for name, place in OPEN["repositories"].items():
+            address, commit = place.split()
+            tree = self.src / name
+            try:
+                if (tree / ".git").exists() and (self.options.no_fetch or self.git("rev-parse", "HEAD", cwd=tree) == commit):
+                    continue
+                if self.options.no_fetch:
+                    raise Failure("no fetching")
+                shutil.rmtree(tree, ignore_errors=True)
+                self.git("clone", "-q", "--filter=blob:none", "--no-checkout", address, str(tree), limit=max(end - time.time(), 1))
+                self.git("checkout", "-q", "--detach", commit, cwd=tree, limit=max(end - time.time(), 1))
+            except (Failure, subprocess.TimeoutExpired) as error:
+                self.notes.append(f"{name} could not be fetched, so the designs that need it were left out ({str(error)[:160]}).")
+                shutil.rmtree(tree, ignore_errors=True)
+                missing.add(name)
+        return missing
+
     def use_newest_script(self):
         """Once this script is on main, the copy there runs, so fixes to it arrive by themselves."""
         newest = self.src / "VeloSim/tools/SpeedBench/speed.py"
@@ -488,7 +541,7 @@ class Bench:
             os.execv(sys.executable, [sys.executable, "-B", str(newest), *sys.argv[1:], "--fetched"])
 
     def build_tools(self):
-        for name in SOURCES:
+        for name in [*SOURCES, *(n for n in OPEN["repositories"] if (self.src / n / ".git").exists())]:
             self.commits[name] = self.git("rev-parse", "--short=10", "HEAD", cwd=self.src / name)
         version = subprocess.run([self.options.verilator, "--version"], capture_output=True, text=True).stdout
         if f"Verilator {VERILATOR_VERSION} " not in version:
@@ -554,7 +607,7 @@ class Bench:
         folder = out / "include"
         folder.mkdir(parents=True, exist_ok=True)
         for f in design.includes:
-            shutil.copy(f, folder)
+            shutil.copytree(f, folder / f.name, dirs_exist_ok=True) if f.is_dir() else shutil.copy(f, folder)
         shutil.copy(self.src / "rtlmeter/rtl/__rtlmeter_top_include.vh", folder)
         return folder
 
@@ -617,7 +670,8 @@ class Bench:
     def verilator(self, design: Design, trace: bool) -> tuple:
         """Build a Verilator model, or reuse the one from an earlier night if nothing in it changed."""
         key = hashlib.sha256()
-        for f in [*design.sources, *design.includes, *design.cpp, *design.cpp_includes, self.utilities()]:
+        includes = [f for i in design.includes for f in (sorted(i.rglob("*.*")) if i.is_dir() else [i])]
+        for f in [*design.sources, *includes, *design.cpp, *design.cpp_includes, self.utilities()]:
             key.update(Path(f).read_bytes())
         threads = str(self.options.threads)
         key.update(json.dumps([VERILATOR_VERSION, CXX, CXX_OPTIONS, design.top, design.clock, design.defines,
@@ -739,15 +793,20 @@ class Bench:
                  self.options.seconds * 20 + 60, dict(os.environ, LD_PRELOAD=str(self.sampler), SPEED_BENCH_SAMPLES=str(file)))
         samples = collections.Counter(file.read_text().split())
         places = [a for a in samples if a.startswith("0x")]
-        found = subprocess.run(["addr2line", "-Cfe", str(exe)], input="\n".join(places), capture_output=True, text=True,
-                               timeout=300).stdout.splitlines()
+        found = subprocess.run(["addr2line", "-aiCfe", str(exe)], input="\n".join(places), capture_output=True, text=True,
+                               timeout=300).stdout
         source = (exe.parent / "Vt.h").read_text(errors="replace").splitlines()
         functions, lines = collections.Counter(), collections.Counter()
-        for address, function, place in zip(places, found[::2], found[1::2]):
-            functions[re.sub(r"^Vt::|\(.*", "", function)] += samples[address]
-            path, _, number = place.split(" ")[0].rpartition(":")
-            if path.endswith("/Vt.h") and number.isdigit() and int(number) > 0:
-                lines[source[int(number) - 1].strip()[:160]] += samples[address]
+        # Each address is followed by the function and place of every inlined call, innermost first.
+        for address, calls in zip(places, re.split(r"^0x[0-9a-f]+\n", found, flags=re.MULTILINE)[1:]):
+            calls = calls.splitlines()
+            functions[re.sub(r"^Vt::|\(.*", "", calls[0])] += samples[address]
+            # The statement of the model that the time went to, not the line of the helper that it calls.
+            for place in reversed(calls[1::2]):
+                path, _, number = place.split(" ")[0].rpartition(":")
+                if path.endswith("/Vt.h") and number.isdigit() and int(number) > 0:
+                    lines[f"{number}: {source[int(number) - 1].strip()[:240]}"] += samples[address]
+                    break
         for name, number in samples.items():
             if not name.startswith("0x"):
                 functions[f"{name} (library)"] += number
@@ -865,7 +924,7 @@ def speed(value: float) -> str:
 
 
 def report(night: dict, earlier: list) -> str:
-    rows, failures, shaky = [], [], []
+    rows, failures, shaky, behind, slower = [], [], [], [], []
     for name, d in night["designs"].items():
         old = next((n["designs"][name] for n in earlier if n["designs"].get(name, {}).get("speed")), None)
         if d.get("failure"):
@@ -875,6 +934,15 @@ def report(night: dict, earlier: list) -> str:
         ours, theirs = d["speed"]["velosim"], d["speed"]["verilator"]
         ratio = ours["rate"] / theirs["rate"]
         against = f"{ratio:.2f}x faster" if ratio >= 1 else f"{1 / ratio:.1f}x slower"
+        if ratio < 1 and (hot := d.get("hot")):
+            behind.append((ratio, [
+                f"- **{name}**, {ratio:.2f} of Verilator's speed. Functions: "
+                + ", ".join(f"`{f}` {share:.0f}%" for f, share in list(hot["functions"].items())[:3]),
+                *(f"  - {share:.1f}%, line `{line}`" for line, share in list(hot["lines"].items())[:6])]))
+        if old:
+            before = old["speed"]["velosim"]["rate"] / old["speed"]["verilator"]["rate"]
+            if ratio < SLOWER * before:
+                slower.append((ratio / before, f"- **{name}**: {ratio:.2f} of Verilator's speed, {before:.2f} the last time"))
         change = f"{(ours['rate'] / old['speed']['velosim']['rate'] - 1) * 100:+.0f}%" if old else "first time"
         waves = d.get("waves")
         skips = d.get("skipping")
@@ -894,7 +962,7 @@ def report(night: dict, earlier: list) -> str:
         parts = [f"`{f}` {share:.0f}%" + (f" (was {old.get(f, 0):.0f}%)" if old else "")
                  for f, share in list(d["hot"]["functions"].items())[:5]]
         hot += [f"- **{name}**: " + ", ".join(parts),
-                *(f"  - {share:.1f}%: `{line[:110]}`" for line, share in list(d["hot"]["lines"].items())[:3])]
+                *(f"  - {share:.1f}%, line `{line[:110]}`" for line, share in list(d["hot"]["lines"].items())[:3])]
     tools = []
     for name, d in night["designs"].items():
         if found := (d.get("waves") or {}).get("tools"):
@@ -914,7 +982,9 @@ def report(night: dict, earlier: list) -> str:
             f"{night['runs']} runs. Slowest first.", "",
             "| Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Unchanged logic | Waveforms |",
             "|---|---|---|---|---|---|---|---|", *[row for _, row in sorted(rows)], ""]
-    for title, lines in (("Notes", [f"- {n}" for n in night["notes"]]), ("Failures", failures),
+    for title, lines in (("Slower than the last time", [line for _, line in sorted(slower)]),
+                         ("Where VeloSim is behind, worst first", [line for _, part in sorted(behind) for line in part]),
+                         ("Notes", [f"- {n}" for n in night["notes"]]), ("Failures", failures),
                          ("Waveform tools", tools), ("VeloSim's hot spots", hot), ("Uncertain timings", shaky),
                          ("Not run tonight", [f"- {n}" for n in night["not_run"]])):
         if lines:
@@ -941,10 +1011,11 @@ def stop_time(text: str) -> float:
 
 
 def order(designs: list, earlier: list) -> list:
-    """The core set first. Then the others, those not run for the longest time first."""
+    """The core set first, then the others of every night, then the rest, those not run for the longest time first."""
     def last_run(design):
         return next((n["date"] for n in earlier if design.name in n["designs"]), "")
-    return [d for d in designs if d.core] + sorted((d for d in designs if not d.core), key=last_run)
+    return ([d for d in designs if d.core] + [d for d in designs if d.nightly]
+            + sorted((d for d in designs if not d.core and not d.nightly), key=last_run))
 
 
 def skipping(model: str) -> dict:
@@ -1028,7 +1099,8 @@ def main():
     results.open()
     date = datetime.date.today().isoformat()
     earlier = results.before(date)
-    designs = own_designs(bench.src) + [rtlmeter_design(bench.src, name) for name in RTLMETER]
+    missing = bench.fetch_open()
+    designs = own_designs(bench.src) + open_designs(bench.src, missing) + [rtlmeter_design(bench.src, name) for name in RTLMETER]
     if options.designs:
         wanted = options.designs.split(",")
         if unknown := set(wanted) - {d.name for d in designs}:

@@ -1,0 +1,190 @@
+# Open source designs with test programs of our own, timed every night by speed.py. The testbenches are in this folder.
+# The designs' sources come from their repositories at a fixed commit and are never copied into this one: SDRAM's is
+# under the GPL. A group of files starts with its folder and a colon. An include that is a folder keeps its name.
+repositories:
+  aes: https://github.com/secworks/aes 953247a75a0cc63de0c77fd3c51d85b0fe81e924
+  sha256: https://github.com/secworks/sha256 ccb3c08a2e268dfffd14d0a9f3fc55bf36de2b48
+  chacha: https://github.com/secworks/chacha c853bb38937b4f4616ea9ca9a8667617aa3de065
+  common_cells-1.40: https://github.com/pulp-platform/common_cells 1281545696eb3fcba50ec5b4275993476a3c710e
+  cvfpu: https://github.com/openhwgroup/cvfpu e02e0ad8d9871d0ac3ba032151d9049141a2ea27
+  core_jpeg: https://github.com/ultraembedded/core_jpeg bb03cce45d0b7459d395486e9e1db3de1b416bd2
+  core_sdram_axi4: https://github.com/ultraembedded/core_sdram_axi4 c4becd60f0ce9ada991d894e36036b9429446922
+  verilog-ethernet: https://github.com/alexforencich/verilog-ethernet 77320a9471d19c7dd383914bc049e02d9f4f1ffb
+  verilog-axis: https://github.com/alexforencich/verilog-axis 48ff7a7e2ef782cf778d47910cf85835c64b1bce
+  common_cells: https://github.com/pulp-platform/common_cells 1adcbe9310df0486372aece00843cb9bb19e2278
+  axi: https://github.com/pulp-platform/axi 5210dd43453c63c596d5bad32c4e751dec1396e3
+  biriscv: https://github.com/ultraembedded/biriscv 6af9c4be5a0807d368eaad5e49af52322e31d073
+  ibex: https://github.com/lowRISC/ibex 35c95d7a1324bcb6cd0a89c4276949301e8b4823
+
+designs:
+  AES:
+    program: encrypts and decrypts blocks
+    top: aes_tb
+    clock: clk
+    check: +blocks=200
+    sources: |
+      aes/src/rtl:
+        aes_core.v aes_decipher_block.v aes_encipher_block.v aes_inv_sbox.v aes_key_mem.v aes_sbox.v
+  SHA256:
+    program: hashes blocks
+    top: sha256_tb
+    clock: clk
+    check: +blocks=300
+    sources: |
+      sha256/src/rtl:
+        sha256_core.v sha256_k_constants.v sha256_w_mem.v
+  ChaCha20:
+    program: key stream blocks
+    top: chacha_tb
+    clock: clk
+    check: +blocks=500
+    sources: |
+      chacha/src/rtl:
+        chacha_core.v chacha_qr.v
+  CVFPU:
+    program: random double and single precision operations
+    top: fpu_tb
+    clock: clk
+    check: +ops=20000
+    sources: |
+      common_cells-1.40/src:
+        cf_math_pkg.sv lzc.sv rr_arb_tree.sv
+      cvfpu/src:
+        fpnew_pkg.sv fpnew_cast_multi.sv fpnew_classifier.sv
+      cvfpu/vendor/opene906/E906_RTL_FACTORY/gen_rtl/clk/rtl:
+        gated_clk_cell.v
+      cvfpu/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl:
+        pa_fdsu_ctrl.v pa_fdsu_ff1.v pa_fdsu_pack_single.v pa_fdsu_prepare.v pa_fdsu_round_single.v
+        pa_fdsu_special.v pa_fdsu_srt_single.v pa_fdsu_top.v
+      cvfpu/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fpu/rtl:
+        pa_fpu_dp.v pa_fpu_frbus.v pa_fpu_src_type.v
+      cvfpu/vendor/openc910/C910_RTL_FACTORY/gen_rtl/vfdsu/rtl:
+        ct_vfdsu_ctrl.v ct_vfdsu_double.v ct_vfdsu_ff1.v ct_vfdsu_pack.v ct_vfdsu_prepare.v ct_vfdsu_round.v
+        ct_vfdsu_scalar_dp.v ct_vfdsu_srt_radix16_bound_table.v ct_vfdsu_srt_radix16_with_sqrt.v ct_vfdsu_srt.v
+        ct_vfdsu_top.v
+      cvfpu/src:
+        fpnew_divsqrt_th_32.sv fpnew_divsqrt_th_64_multi.sv
+      cvfpu/vendor/cvw/fma:
+        fmalza.sv
+      cvfpu/src:
+        fpnew_fma.sv fpnew_fma_multi.sv fpnew_noncomp.sv fpnew_opgroup_block.sv fpnew_opgroup_fmt_slice.sv
+        fpnew_opgroup_multifmt_slice.sv fpnew_rounding.sv fpnew_top.sv
+    includes: |
+      common_cells-1.40/include:
+        common_cells
+  JPEG:
+    program: decodes a 256 x 192 picture
+    top: jpeg_tb
+    clock: clk
+    check: +pictures=1
+    sources: |
+      core_jpeg/src_v:
+        jpeg_bitbuffer.v jpeg_core.v jpeg_dht.v jpeg_dht_std_cx_ac.v jpeg_dht_std_cx_dc.v jpeg_dht_std_y_ac.v
+        jpeg_dht_std_y_dc.v jpeg_dqt.v jpeg_idct.v jpeg_idct_fifo.v jpeg_idct_ram.v jpeg_idct_ram_dp.v
+        jpeg_idct_transpose.v jpeg_idct_transpose_ram.v jpeg_idct_x.v jpeg_idct_y.v jpeg_input.v jpeg_mcu_id.v
+        jpeg_mcu_proc.v jpeg_output.v jpeg_output_cx_ram.v jpeg_output_fifo.v jpeg_output_y_ram.v
+    file: picture.hex
+  SDRAM:
+    program: random bursts
+    top: sdram_tb
+    clock: clk
+    check: +bursts=500
+    sources: |
+      core_sdram_axi4/src_v:
+        sdram_axi.v sdram_axi_core.v sdram_axi_pmem.v
+  Ethernet10G:
+    program: random packets, two clocks
+    top: eth_tb
+    clock: logic_clk
+    check: +packets=200
+    sources: |
+      verilog-ethernet/rtl:
+        eth_mac_10g_fifo.v eth_mac_10g.v axis_xgmii_rx_64.v axis_xgmii_tx_64.v lfsr.v mac_ctrl_rx.v mac_ctrl_tx.v
+        mac_pause_ctrl_rx.v mac_pause_ctrl_tx.v ptp_clock_cdc.v
+      verilog-axis/rtl:
+        axis_async_fifo.v axis_async_fifo_adapter.v axis_adapter.v
+  ModExp:
+    program: 1,024-bit exponentiations
+    top: modexp_tb
+    clock: clk
+    check: +runs=1
+  NoC-8x8:
+    program: random flits through 64 routers
+    top: noc_tb
+    clock: clk
+    check: +flits=20000
+  AXI-Crossbar:
+    program: random bursts, 8 masters, 8 memories
+    top: xbar_tb
+    clock: clk
+    check: +bursts=3000
+    sources: |
+      common_cells/src:
+        cc_pkg.sv cc_lzc.sv cc_addr_decode.sv cc_addr_decode_dync.sv cc_counter.sv cc_delta_counter.sv cc_fifo.sv
+        cc_rr_arb_tree.sv cc_spill_register.sv cc_spill_register_flushable.sv cc_stream_register.sv
+        cc_onehot_to_bin.sv
+      axi/src:
+        axi_pkg.sv axi_err_slv.sv axi_demux_simple.sv axi_demux_id_counters.sv axi_demux.sv axi_mux.sv
+        axi_id_prepend.sv axi_xbar_unmuxed.sv axi_xbar.sv axi_multicut.sv axi_cut.sv axi_atop_filter.sv
+    includes: |
+      axi/include:
+        axi
+      common_cells/include:
+        common_cells
+    defines: [ASSERTS_OFF, VERILATOR]
+  biRISC-V:
+    program: sorting, CRC, matrices, primes
+    top: biriscv_tb
+    clock: clk
+    check: +passes=1
+    sources: |
+      biriscv/src/core:
+        biriscv_alu.v biriscv_csr.v biriscv_csr_regfile.v biriscv_decode.v biriscv_decoder.v biriscv_divider.v
+        biriscv_exec.v biriscv_fetch.v biriscv_frontend.v biriscv_issue.v biriscv_lsu.v biriscv_mmu.v
+        biriscv_multiplier.v biriscv_npc.v biriscv_pipe_ctrl.v biriscv_regfile.v biriscv_trace_sim.v
+        biriscv_xilinx_2r1w.v riscv_core.v
+      biriscv/src/icache:
+        icache.v icache_data_ram.v icache_tag_ram.v
+      biriscv/src/dcache:
+        dcache.v dcache_axi.v dcache_axi_axi.v dcache_core.v dcache_core_data_ram.v dcache_core_tag_ram.v
+        dcache_if_pmem.v dcache_mux.v dcache_pmem_mux.v
+      biriscv/src/top:
+        riscv_top.v
+    includes: |
+      biriscv/src/core:
+        biriscv_defs.v
+    file: biriscv/firmware.hex
+  Ibex:
+    program: sorting, CRC, matrices, primes
+    top: ibex_tb
+    clock: clk
+    check: +passes=4
+    sources: |
+      ibex/vendor/lowrisc_ip/ip/prim/rtl:
+        prim_util_pkg.sv prim_mubi_pkg.sv prim_secded_pkg.sv prim_count_pkg.sv prim_cipher_pkg.sv
+      ibex/vendor/lowrisc_ip/ip/prim_generic/rtl:
+        prim_ram_1p_pkg.sv prim_pkg.sv
+      ibex/rtl:
+        ibex_pkg.sv ibex_cheriot_pkg.sv
+      ibex/vendor/lowrisc_ip/ip/prim_generic/rtl:
+        prim_buf.sv prim_clock_gating.sv prim_flop.sv prim_flop_2sync.sv prim_ram_1p.sv prim_clock_mux2.sv
+      ibex/vendor/lowrisc_ip/ip/prim/rtl:
+        prim_secded_inv_39_32_dec.sv prim_secded_inv_39_32_enc.sv prim_secded_inv_28_22_enc.sv
+        prim_secded_inv_28_22_dec.sv prim_secded_inv_64_57_enc.sv prim_secded_inv_64_57_dec.sv
+        prim_sec_anchor_buf.sv prim_mubi4_sync.sv prim_mubi4_sender.sv prim_lfsr.sv prim_onehot_check.sv
+        prim_count.sv prim_fifo_sync.sv prim_fifo_sync_cnt.sv
+      ibex/rtl:
+        ibex_alu.sv ibex_branch_predict.sv ibex_cheriot_ex.sv ibex_compressed_decoder.sv ibex_controller.sv
+        ibex_core.sv ibex_counter.sv ibex_cs_registers.sv ibex_csr.sv ibex_decoder.sv ibex_dummy_instr.sv
+        ibex_ex_block.sv ibex_fetch_fifo.sv ibex_icache.sv ibex_id_stage.sv ibex_if_stage.sv
+        ibex_load_store_unit.sv ibex_lockstep.sv ibex_multdiv_fast.sv ibex_multdiv_slow.sv ibex_pmp.sv
+        ibex_prefetch_buffer.sv ibex_register_file_ff.sv ibex_top.sv ibex_trvk.sv ibex_wb_stage.sv
+    includes: |
+      ibex/vendor/lowrisc_ip/ip/prim/rtl:
+        prim_assert_dummy_macros.svh prim_assert_sec_cm.svh prim_assert_standard_macros.svh
+        prim_assert_yosys_macros.svh prim_fifo_assert.svh prim_macros.svh prim_secded_inc.svh
+        prim_util_get_scramble_params.svh prim_util_memload.svh prim_assert.sv prim_flop_macros.sv
+      ibex/vendor/lowrisc_ip/dv/sv/dv_utils:
+        dv_fcov_macros.svh
+    file: ibex/firmware.hex
+    defines: [SYNTHESIS]

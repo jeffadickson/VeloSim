@@ -2032,6 +2032,42 @@ end 716: 210 2530 29507 207 3571 3677 7038 d024adaa" OR NOT err STREQUAL "")
     if(model MATCHES "unread = static_cast")
       message(FATAL_ERROR "Logic that nothing reads was kept")
     endif()
+  elseif(probe STREQUAL "clocksteps")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "25: count is 3, late 2 copied 2
+35: late edge, late 2 copied 2 count 4
+45: same time as an edge, clk 1 count 4
+70: both clocks 1 1
+70: either, clk 0 late 0 count 7 late 5
+75: either, clk 1 late 0 count 7 late 5
+84: either, clk 0 late 0 count 8 late 6
+85: same time as an edge, clk 1 count 8
+125: same time as an edge, clk 1 count 12
+165: same time as an edge, clk 1 count 16
+205: same time as an edge, clk 1 count 20
+245: same time as an edge, clk 1 count 24
+285: same time as an edge, clk 1 count 28
+325: same time as an edge, clk 1 count 32
+365: same time as an edge, clk 1 count 36
+395: end 40 28 39 99 85 39" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A step that moves a clock went wrong ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "_clock_1_wait\\(\\);" OR NOT model MATCHES "clock_alone")
+      message(FATAL_ERROR "A clock with a computed period runs as a process")
+    endif()
+  elseif(probe STREQUAL "clocknba")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "5: clk 0 count 0
+5: clk 1 count 0
+6: clk 1 count 1 seen 0
+50: clk 0 count 5
+55: clk 0 count 5
+250: end 25 24 8 8" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A clock moved before its scheduled update ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "_coro_settle\\(0\\)")
+      message(FATAL_ERROR "A clock that only schedules its level takes the long path")
+    endif()
   elseif(probe STREQUAL "forceskip")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "forced 20 40
 held 20 40 07
