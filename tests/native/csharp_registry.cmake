@@ -45,7 +45,17 @@ set(registered_probes
   wholeunique objectarray queuebounds shiftlimit badshiftlimit objectpins previous
   contractclass badcontractclass widecycle largecycle reductions dispatch family
   childcycle structvalue distguard disttables badtable tailseq publicflat vpiobjects
-  vpilate vpimemory rootaccess systemc savedmodel timeprint equalchoice queuegrowth
+  rootaccess systemc savedmodel timeprint equalchoice queuegrowth >>
+=======
+  choices joins nulldraw nullmethod callbacks nested
+  cyclic badcycle modes badmode sharedmode
+  badshared guardedpin powers mixedgraph chain
+  badchain members wholeunique objectarray
+  queuebounds shiftlimit badshiftlimit objectpins previous
+  contractclass badcontractclass widecycle largecycle reductions
+  dispatch family childcycle structvalue distguard
+  disttables badtable tailseq publicflat vpiobjects rootaccess systemc savedmodel timeprint equalchoice queuegrowth vpilate vpimemory
+>>>>>>> theirs
   ragged rowstate rowsize rowrecursion livestate baddefault missingqueue
   forevernested mixedforeach badtypednew externdefault typednew pkgextern unitimports
   wordkey externfactory externtype externmethod inheritedtype methodexit methodfork
