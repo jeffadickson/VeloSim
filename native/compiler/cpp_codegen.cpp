@@ -138,6 +138,7 @@ struct Arr {
         nba_writes = nba_moving = 0;
         nba_span = direct_span = {INT64_MAX, INT64_MIN};
     }
+    Arr* copy_of = nullptr;   // An array that only ever copies this one and has no storage of its own
     bool nba_apart = false;   // Both kinds store to the array, but never to the same elements
     bool nba_realign = false; // An initial block stores to it directly
     Node* elem_mixed_rec = nullptr;
@@ -1040,6 +1041,7 @@ protected:
     bool any_wide_ = false;
     std::unordered_set<int> cyc_left_;
     std::unordered_map<int, Sig*> copies_; // Signals that share the storage of their source
+    std::unordered_map<int, Arr*> array_copies_; // Likewise arrays
     std::unordered_map<int, int> loop_of_; // Settle loop of an item, if any
     int next_grp_ = 0;
     std::string init_code_;
@@ -10876,6 +10878,7 @@ protected:
 
 #include "cpp_codegen_places.inc"
 #include "cpp_codegen_loops.inc"
+#include "cpp_codegen_share.inc"
 
     // One element of an array member of a record. This only asks, so it leaves no errors behind.
     MixedRecAccess record_element(Node* n) {
@@ -29033,7 +29036,8 @@ protected:
         std::unordered_map<std::string_view, int> ids;
         for (const auto& s : sigs_)
             if (!s->copy_of) ids.emplace(std::string_view(s->cpp).substr(s->cpp.find('.') + 1), s->id); // A copy has the name of its source
-        for (const auto& a : arrs_) ids.emplace(a->cpp, a->id);
+        for (const auto& a : arrs_)
+            if (!a->copy_of) ids.emplace(a->cpp, a->id);
         const auto list_all = [&](Item& it, const std::string& code) {
             std::set<int> named;
             named_storage(code, ids, named);
@@ -29298,7 +29302,8 @@ protected:
         static const std::unordered_set<std::string_view> known{
             "if", "for", "while", "switch", "return", "static_cast", "push_back", "set_wide", "set_u64", "from_sext", "from_u64", "extract", "extract_u64",
             "get64", "resize", "any", "Wide", "vsim_slice_shr", "vsim_sext", "vsim_shl", "vsim_shr", "vsim_sar", "vsim_ard", "vsim_bit", "vsim_rep",
-            "vsim_map_rd", "rep_u64", "rep_wide", "zero", "ones", "fromw", "put_u64", "put_wide"};
+            "vsim_map_rd", "rep_u64", "rep_wide", "zero", "ones", "fromw", "put_u64", "put_wide", "vsim_smod", "vsim_umod", "vsim_sdiv", "vsim_udiv", "vsim_par",
+            "vsim_ard_w", "vsim_bits_back", "bit", "shl", "shr", "low64", "parity", "put", "sv_tri_resolve_u64"};
         if (reaches_objects(code) || code.find("_ctx") != std::string::npos || code.find("throw") != std::string::npos || code.find("static ") != std::string::npos) return false;
         const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
         for (size_t p = code.find('('); p != std::string::npos; p = code.find('(', p + 1)) {
@@ -29666,8 +29671,9 @@ protected:
     static size_t instructions(const std::string& text) { return text.size() / 40; }
     bool two_versions_ = false; // Whether the model can also settle without checking for changes
 
-    std::string settle_members(const std::vector<std::string>& bodies, const std::vector<int>& firsts) {
+    std::string settle_members(std::vector<std::string>& bodies, const std::vector<int>& firsts) {
         constexpr size_t target = 64 * 1024;
+        const std::string shared = share_items(bodies, firsts);
         std::vector<std::string> code(cells_.size());
         for (size_t j = 0; j < bodies.size(); ++j) code[static_cast<size_t>(cell_of_.at(firsts[j]))] += bodies[j];
         std::vector<Block> blocks(code.size());
@@ -29730,9 +29736,10 @@ protected:
         // Where nearly everything changes, checking for changes only costs time. Such a model measures for some
         // steps how much really runs, and then may use a version that goes by the causes alone.
         const size_t total = std::accumulate(code.begin(), code.end(), size_t{0}, [](size_t n, const auto& text) { return n + text.size(); });
-        two_versions_ = total <= 1536 * 1024 && !opts_.savable && !code.empty();
+        two_versions_ = total <= 2048 * 1024 && !opts_.savable && !code.empty();
         std::string o = two_versions_ ? "  bool _checks = true;\n  uint32_t _steps = 0;\n  uint32_t _next_sample = 64;\n  uint64_t _reached = 0;\n  uint64_t _cost_checked = 0;\n  uint64_t _cost_plain = 0;\n"
                                       : "  static constexpr bool _checks = true;\n";
+        o += shared;
         o += "  uint64_t _changed = ~0ULL;\n  uint64_t _due = 0;\n  bool _woken = false;\n"
                         "  uint64_t _seen_touches = 0;\n" + std::string(vpi() ? "  uint64_t _seen_writes = 0;\n" : "") +
                         "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size())) + "> _run{}" + (may_wait_ && !direct_regs_.empty() ? ", _later{}" : "") + ";\n";
@@ -30232,21 +30239,23 @@ protected:
         }
     }
 
-    static Sig* storage(Sig* s) {
+    template<class Variable> static Variable* storage(Variable* s) {
         while (s->copy_of) s = s->copy_of;
         return s;
     }
 
     // A read of a shared copy is a read of its source.
     void use_sources(RW& rw) const {
-        if (copies_.empty()) return;
+        if (copies_.empty() && array_copies_.empty()) return;
         for (auto* ids : {&rw.reads, &rw.writes}) {
             const Access before = *ids;
+            const auto replace = [&](int id, int source) {
+                ids->erase(id);
+                ids->join(before, id, source);
+            };
             for (int id : before)
-                if (const auto copy = copies_.find(id); copy != copies_.end()) {
-                    ids->erase(id);
-                    ids->join(before, id, storage(copy->second)->id);
-                }
+                if (const auto copy = copies_.find(id); copy != copies_.end()) replace(id, storage(copy->second)->id);
+                else if (const auto array = array_copies_.find(id); array != array_copies_.end()) replace(id, storage(array->second)->id);
         }
     }
 
@@ -30354,6 +30363,7 @@ protected:
         std::set<int> written, read;
         std::unordered_map<std::string_view, int> ids;
         for (const auto& s : sigs_) ids.emplace(s->cpp, s->id);
+        for (const auto& a : arrs_) ids.emplace(a->cpp, a->id);
         // Likewise a combinational block that writes the source and reads the copy, whose statements may be items of their own.
         std::unordered_map<int, std::set<int>> group_reads;
         std::unordered_map<int, std::vector<const Item*>> block_writers;
@@ -30375,10 +30385,37 @@ protected:
                 return it->rw.reads.count(copy) || (it->grp >= 0 && group_reads.at(it->grp).count(copy));
             });
         };
+        std::unordered_map<int, Arr*> arrays; // The ones of the model that only a copy of their name could show
+        std::set<int> stored_directly; // by processes, before a commit
+        for (const auto& a : arrs_) {
+            if (a->akind || a->static_prop || a->function_local || a->block_array || a->forced || host_writes(a.get()) || a->cpp.starts_with("f_") ||
+                a->elem_is_str || a->elem_is_event || a->elem_cls) continue;
+            arrays[a->id] = a.get();
+            if (written.count(a->id) && std::any_of(items_.begin(), items_.end(), [&](const auto& it) {
+                    return it->k != IK::Cont && it->k != IK::Bind && it->k != IK::Comb && it->rw.writes.count(a->id) && stores_array(reached_code(it->code), a->cpp);
+                })) stored_directly.insert(a->id);
+        }
+        const auto whole_array = [&](Node* n, const std::set<int>& named) -> Arr* {
+            if (!n || n->object_type() != OT::RefObj || named.size() != 1) return nullptr;
+            const auto found = arrays.find(*named.begin());
+            return found == arrays.end() ? nullptr : found->second;
+        };
         for (const auto& it : items_) {
             if ((it->k != IK::Cont && it->k != IK::Bind) || it->prim || it->net >= 0 || it->is_inout_bind) continue;
             if (it->continuous && ref1(it->continuous, "Delay")) continue;
             if (it->lhs && net_controls_.contains(ref1(it->lhs, "Actual_group"))) continue; // The net has a delay of its own
+            if (Arr *to = whole_array(it->lhs, it->rw.writes), *from = to ? whole_array(it->rhs, it->rw.reads) : nullptr; from) {
+                const bool renames_it = copies_array(it->code, *to, *from);
+                from = storage(from);
+                if (!renames_it || from == to || writers[to->id] != 1 || to->nba || read_by_writer(from->id, to->id) ||
+                    (stored_directly.contains(from->id) && read.count(to->id))) continue;
+                to->copy_of = from;
+                array_copies_.emplace(to->id, to);
+                it->is_shared_copy = true;
+                it->code.clear();
+                it->rw = RW{};
+                continue;
+            }
             Sig* copy = whole(it->lhs, it->rw.writes);
             Sig* source = whole(it->rhs, it->rw.reads);
             // Only the text shows that a piece of a split bus is renamed: the source has the bus itself.
@@ -30398,7 +30435,14 @@ protected:
             it->code.clear();
             it->rw = RW{};
         }
+        for (const auto& [id, array] : array_copies_) array->cpp = storage(array)->cpp;
         for (const auto& it : items_) use_sources(it->rw);
+    }
+
+    // Whether the text of an item is only `copy = source;`. The names of both are still their own.
+    static bool copies_array(const std::string& code, const Arr& copy, const Arr& source) {
+        const size_t begin = code.find_first_not_of(" \n");
+        return begin != std::string::npos && code.substr(begin) == copy.cpp + " = " + source.cpp + ";\n";
     }
 
     // A continuous assignment runs again when a bit that it reads and drives has changed. A process
@@ -31201,7 +31245,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         const bool mt = parts_.size() >= 2;
         std::string o;
         o += "// Generated by velosim_cc (direct C++26 RTL compiler). Do not edit.\n#pragma once\n";
-        o += "#if defined(__clang__) && defined(__OPTIMIZE__)\n#define VSIM_UNROLL _Pragma(\"clang loop unroll(full)\")\n#else\n#define VSIM_UNROLL\n#endif\n";
+        o += "#if defined(__clang__) && defined(__OPTIMIZE__)\n#define VSIM_UNROLL _Pragma(\"clang loop unroll(full)\")\n#else\n#define VSIM_UNROLL\n#endif\n#if defined(_MSC_VER)\n#define VSIM_NOINLINE __declspec(noinline)\n#else\n#define VSIM_NOINLINE __attribute__((noinline))\n#endif\n";
         o += "#include <array>\n#include <bit>\n#include <cmath>\n#include <cstddef>\n#include <cstdint>\n#include <vector>\n";
         if (any_oop_ || any_container_ || use_coro_) o += "#include <algorithm>\n#include <deque>\n#include <map>\n#include <set>\n#include <memory>\n#include <numeric>\n#include <utility>\n";
         if (method_fork_site_) o+="#include <functional>\n#include <utility>\n";
@@ -31848,7 +31892,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 }
         }
         for (auto& a : arrs_) {
-            if (a->function_local || a->block_array || a->cpp.rfind("f_", 0) == 0) continue; // Declared by block or class.
+            if (a->copy_of || a->function_local || a->block_array || a->cpp.rfind("f_", 0) == 0) continue; // Declared by block or class.
             if (a->akind == 1) {
                 o += "  std::vector<" + arr_elem_cpp_type(a.get()) + "> " + a->cpp + ";\n";
                 continue;
@@ -32220,7 +32264,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         if (opts_.autoflush) o += "    vsim_rt::sv_autoflush_flag() = true;\n";
         if (has_dpi_) o += std::string("    _register_dpi_scopes(") + (compat() ? "nm" : "\"TOP\"") + ");\n";
         for (auto& a : arrs_)
-            if (a->akind == 0 && !a->function_local && !a->block_array && a->cpp.rfind("f_", 0) != 0 && a->depth > 65536) o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", " + arr_elem_cpp_type(a.get()) + "{});\n";
+            if (a->akind == 0 && !a->copy_of && !a->function_local && !a->block_array && a->cpp.rfind("f_", 0) != 0 && a->depth > 65536) o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", " + arr_elem_cpp_type(a.get()) + "{});\n";
         if (deferred_start()) {
             if (registry()) o += "    _register_vpi(nm);\n";
             if (opts_.vpi_objects) o += "    _register_vpi_objects(nm);\n";
