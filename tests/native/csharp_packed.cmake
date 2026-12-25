@@ -2021,6 +2021,15 @@ end 716: 210 2530 29507 207 3571 3677 7038 d024adaa" OR NOT err STREQUAL "")
     if(model MATCHES "unread = static_cast")
       message(FATAL_ERROR "Logic that nothing reads was kept")
     endif()
+  elseif(probe STREQUAL "briefsteps")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "na=197 nb=141 old=13931 both=9548 falls=141
+seen=13 zero=1287 waits=1397 mix=11e10bb7 time=1975" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A step with only a clock went wrong ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "bool _brief = false;")
+      message(FATAL_ERROR "The model has no short way for a clock")
+    endif()
   elseif(probe STREQUAL "forceskip")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "forced 20 40
 held 20 40 07

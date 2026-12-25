@@ -4055,6 +4055,12 @@ struct VTimedQueue {
         touches = first.touches;
         return true;
     }
+    // Whether one such function is all that is due.
+    bool only_call_due(uint64_t now) const noexcept {
+        return first.call && first_at <= now && (rest.empty() || rest.begin()->first > now);
+    }
+    bool due(uint64_t now) const noexcept { return !empty() && next_at() <= now; }
+    [[gnu::always_inline]] void run_only_call() { VTimed::run_call(std::exchange(first.call, nullptr), first.self, first.touches); }
     void add_call(uint64_t deadline, VTimed::Call call, void* self, uint8_t touches) {
         if (!first.empty() || (!rest.empty() && deadline >= rest.begin()->first)) {
             add(deadline, VTimed{call, self, touches});
@@ -4252,6 +4258,11 @@ struct VDelaySched {
             any |= next.run();
         }
         return any;
+    }
+
+    // Whether a clock is all there is to run at this time, apart from what `busy` stands for.
+    bool only_clock_due(uint64_t now) const noexcept {
+        return dyn_trigs.empty() && timed_events.empty() && timed.only_call_due(now);
     }
 
     bool has_active() const {

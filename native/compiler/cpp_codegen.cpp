@@ -28485,6 +28485,27 @@ protected:
                std::none_of(coro_trigs_.begin(), coro_trigs_.end(), [](const auto& tr) { return tr.observed; });
     }
 
+    // Whether only new inputs and processes, not the time itself, make logic settle.
+    bool settles_on_change() const { return commits_early() && !woken_.count(kTimePassed); }
+    // Whether a time step in which only a clock runs may take a shorter way than the scheduler's loops.
+    bool steps_briefly() const { return settles_on_change() && !clock_timers_.empty() && !coro_has_wait_ && !cov_active_; }
+
+    // Most time steps of a design with its own clock only move that clock. This does what the scheduler would do for
+    // such a step, without looking for processes to resume, and goes to the scheduler if some have to run after all.
+    std::string clock_step(const std::string& wake) const {
+        const std::string busy = "_coro_sched.busy && _coro_busy()"; // The first test alone answers nearly always.
+        return "      bool _brief = false;\n"
+               "      if (!_moved && " + wake + "!_coro_nba_pending && _coro_sched.only_clock_due(_now) && !(" + busy + ")) {\n"
+               "        do {\n          snap0();\n          _coro_sched.timed.run_only_call();\n          if (_finished) break;\n"
+               "          _coro_check_triggers();\n          if (" + busy + ") break;\n"
+               "          int _left = eval_p0();\n"
+               "          if (!_left && _coro_nba_pending && !_finished && !(" + busy + ")) {\n            _coro_nba_pending = false;\n"
+               "            _due |= " + lit(process_causes_) + ";\n            commit0();\n" + (keeps_shadows() ? "" : "            snap0();\n") + "            _settle();\n"
+               "            _coro_check_triggers();\n            if (" + busy + ") break;\n            _left = eval_p0();\n          }\n"
+               "          _brief = _left != 2 && !_coro_nba_pending && !(" + busy + ") && !_coro_sched.timed.due(_now);\n        } while (false);\n"
+               "        if (!_brief && !_finished) _coro_settle();\n      } else";
+    }
+
     // Whether outside code may store into a signal at any time, or look at it before a commit.
     bool host_writes(const Sig* s) const { return opts_.emit_vpi || vpi_visible_.contains(s); }
     bool host_writes(const Arr* a) const { return opts_.emit_vpi || vpi_visible_arrs_.contains(a); }
@@ -32126,14 +32147,16 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
             if (use_coro_) {
                 const std::string wake = drains_finish() ? "!_finishing && " : "";
                 // Between two evaluations only the inputs and the time change.
-                const bool still = commits_early() && !woken_.count(kTimePassed);
+                const bool still = settles_on_change();
+                const bool brief = steps_briefly();
                 if (still) o += "const bool _moved = pin_changed0();\n      if (_moved) _changed |= " + lit(kInputsMoved) + ";\n      ";
                 else if (skips_settle_) o += "_changed |= " + lit(kTimePassed) + ";\n      if (pin_changed0()) _changed |= " +
                                         lit(kInputsMoved) + ";\n      ";
-                o += std::string("const uint64_t _now = _coro_now();\n      ") + (still ? "if (_moved || !_coro_sched.dyn_trigs.empty()) " : "") + "_coro_check_triggers();\n"
+                o += std::string("const uint64_t _now = _coro_now();\n      ") + (still ? "if (_moved || !_coro_sched.dyn_trigs.empty()) " : "") + "_coro_check_triggers();\n" +
+                     (brief ? clock_step(wake) : std::string()) +
                      "      if (!_finished) { " + std::string(coro_has_nba_ ? "snap0(); " : "") + "_coro_sched.resume_timed(_now); _coro_settle(); }\n"
                      + (commits_early() ? "" : "      if (!_finished) eval_p0();\n") +
-                     "      if (!_finished) { for (unsigned _dl = 0; _dl < 1000000u && !_finished; ++_dl) {\n"
+                     "      if (" + std::string(brief ? "!_brief && " : "") + "!_finished) { for (unsigned _dl = 0; _dl < 1000000u && !_finished; ++_dl) {\n"
                      "        if (" + wake + "_coro_sched.has_timed_at(_now)) { _coro_sched.resume_timed(_now); _coro_settle(); continue; }\n"
                      "        if (!_coro_busy()) break;\n"
                      "        if (" + (wake.empty() ? "_coro_sched.has_active() || _coro_sched.has_zero()" : "(!_finishing && (_coro_sched.has_active() || _coro_sched.has_zero()))") +
