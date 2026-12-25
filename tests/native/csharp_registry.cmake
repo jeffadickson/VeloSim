@@ -82,6 +82,7 @@ set(registered_probes
   manyprocesses
   deepnest
   widejoin
+  manylevels
   splitfold
   plainstarts
   copyread
