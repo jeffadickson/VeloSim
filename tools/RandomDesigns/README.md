@@ -18,6 +18,7 @@ python3 -B tools/RandomDesigns/shrink.py found/s17.sv                      # a s
 | `run.py` | Compares many designs. It exits with 1 if one differs. `--help` lists the partners |
 | `nightly.py` | Runs for a limited time, about 80 designs a minute on four processors. It prints each finding with its seed as VELOSIM (certain), VERILATOR (certain) or CHECK, counts refused designs, and writes `summary.txt`. It exits with 1 for VELOSIM or CHECK. To repeat one: `--first SEED --count 1` |
 | `shrink.py` | Removes lines and parts of expressions while the difference stays |
+| `c_functions.cpp` | The C functions that designs import |
 | `sim.py` | Builds and runs the models. Its first lines list the environment variables |
 
 It needs Linux, Python 3.9, clang 19, the .NET runtime of the front end and, except with `--against`, Verilator 5.050. The
@@ -28,6 +29,12 @@ default size take about 5 minutes against Verilator.
 
 - Verilator 5.050 refuses about 5% of the designs, and about 1% differ because of its own faults. Known ones: a narrow
   cast of a wide right shift, double shifts that are merged, and a signed right shift by at least the width. Check the standard for each difference.
+- More known faults of Verilator 5.050: actions of assertions run before other processes read what they write at the same edge
+  (the designs copy their counters at the other edge), `cover property` never runs its action, `get` of a mailbox misses
+  logic that reads the variable, arguments of `push_back` are calculated with too few bits, and `'{default: ...}` is refused
+  for some arrays of enumerations.
+- An inverted clock behind a gated or another inverted clock may count an edge at time 0. The standard leaves that open, and
+  the generator avoids it.
 - Verilator takes a packed array of a signed named type for signed, although the array as a whole is unsigned (IEEE 1800-2023
   7.4.1). `{p.a, p.b} = {p.b, p.a}` on interface variables gives both the same value there. The generator leaves both out, unless
   `gen.py` gets `--known-faults`.

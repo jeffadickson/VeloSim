@@ -20,7 +20,13 @@ FRONT_END = [os.environ.get("DOTNET", "dotnet"), VFE] if VFE.endswith(".dll") el
 MEMORY = 4 << 30   # bytes for one compiler or model
 CLOCKED = ["-DVS_TIMING_LOOP=1", "-DVS_SIM_TIME=1100ULL", "-DVS_MULT=1ULL"]
 SELF_DRIVEN = [*CLOCKED, "-DVS_SELF_DRIVEN=1"]
+C_FUNCTIONS = Path(__file__).with_name("c_functions.cpp")
 lock = threading.Lock()
+
+
+def imported(folder):
+    """The C functions, if the design imports them."""
+    return [C_FUNCTIONS] if '"DPI-C"' in (Path(folder) / "t.sv").read_text() else []
 
 
 def sh(command, folder, seconds, memory=True, **env):
@@ -68,7 +74,7 @@ def velosim(folder, name="model", options=(), flags=("-O0",), settle="checked", 
     if code: return ("generator crashed" if code < 0 or code > 100 else "generator refused"), out
     defines = CLOCKED if outside_clock else SELF_DRIVEN
     headers = [] if flags[0] != "-O0" else compiled_header("velosim", '#include "velosim_verilated.hpp"\n', [f"-I{RUNTIME}"])
-    code, out = sh([CXX, "-std=c++20", *flags, "-pthread", "-w", "-I.", f"-I{RUNTIME}", *headers, *defines, HOST, "-o", "model"], sub, 300)
+    code, out = sh([CXX, "-std=c++20", *flags, "-pthread", "-w", "-I.", f"-I{RUNTIME}", *headers, *defines, HOST, *imported(folder), "-o", "model"], sub, 300)
     if code: return "bad C++", out
     code, out = sh(["./model"], sub, 30, VELOSIM_SETTLE=settle)
     if code: return ("model hangs" if code == -99 else "model crashed" if code < 0 else "model failed"), out[-3000:]
@@ -81,7 +87,7 @@ def verilator_runtime():
     flags = [*(f"-DVM_{x}=0" for x in ("COVERAGE", "SC", "TRACE", "TRACE_FST", "TRACE_VCD", "TRACE_SAIF")), "-DVM_TIMING=1", f"-I{root}", f"-I{root}/vltstd"]
     headers = compiled_header("verilator", '#include "verilated.h"\n#include "verilated_timing.h"\n', flags)
     folder = headers[1].parent
-    objects = [folder / f"{x}.o" for x in ("verilated", "verilated_timing", "verilated_random", "verilated_threads")]
+    objects = [folder / f"{x}.o" for x in ("verilated", "verilated_timing", "verilated_random", "verilated_threads", "verilated_dpi")]
     with lock, open(folder / "lock", "w") as file:
         fcntl.flock(file, fcntl.LOCK_EX)
         for o in objects:
@@ -101,7 +107,7 @@ def verilator(folder, *options):
     if code: return "Verilator refused", out
     parts = sorted(p.name for p in (folder / "verilator").glob("*.cpp") if p.name != "Vt__ALL.cpp")
     (folder / "verilator/all.cpp").write_text("".join(f'#include "{p}"\n' for p in parts))
-    code, out = sh([CXX, "-std=c++20", "-O0", "-pthread", "-w", *verilator_runtime(), "-I.", "all.cpp", "-o", "model"], folder / "verilator", 300)
+    code, out = sh([CXX, "-std=c++20", "-O0", "-pthread", "-w", *verilator_runtime(), "-I.", "all.cpp", *imported(folder), "-o", "model"], folder / "verilator", 300)
     if code: return "Verilator's C++ is bad", out
     code, out = sh(["verilator/model"], folder, 30)
     # Verilator 5.050 gets some constant functions wrong, so the lines about them count only for VeloSim.
