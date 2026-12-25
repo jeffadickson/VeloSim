@@ -1720,6 +1720,8 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - The stochastic queue tasks (`$q_initialize`, `$q_add` and so on) are refused. They used to return 0 and do nothing.
 
 ### Forms that Verilator's `vlt` drivers use (C# path)
+- Functions, tasks, variables, parameters, named blocks and interfaces through `$root` (probe `rootnames`). Before, calls were refused.
+- An element of a variable with several dimensions in an instance that comes later in the source, or in another top module, is found when all instances are known (probe `lateinstance`). Before, it silently read 0. A `foreach` over several dimensions of a variable in another instance is refused.
 - A macro from the command line (`+define+`, `-D`) wins over a `` `define`` in the source, with a warning (`override-macro`) if the text differs. `` `undef`` removes it, `` `undefineall`` doesn't. Verilator does the same; the standard says nothing about it.
 - `"""` strings are accepted unless `--std` or `--language` names a standard before IEEE 1800-2023. Two adjacent quotes and a third have no other legal reading. A backslash before a line break inside one keeps the line break, as in Verilator.
 - Directives of other tools, such as `` `suppress_faults``, `` `uselib`` and `` `protect``, are skipped. An unknown name is still an error.

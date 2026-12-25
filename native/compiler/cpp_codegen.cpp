@@ -2378,6 +2378,8 @@ protected:
         cur_scope_idx_ = static_cast<int>(scope_meta_.size()) - 1;
     }
 
+    std::unordered_map<Node*, std::unordered_map<std::string, Node*>> named_blocks_; // The named blocks in each scope
+
     void collect_block_vars(Node* st, Node* scope, bool local, Fn* fn, Node* startup_root=nullptr) {
         if (!st) return;
         struct Restore { int& index; int saved; ~Restore() { index = saved; } } restore{cur_scope_idx_, cur_scope_idx_};
@@ -2387,6 +2389,7 @@ protected:
             case OT::NamedFork:
             case OT::Begin:
             case OT::NamedBegin:
+                if (st->object_type() == OT::NamedBegin || st->object_type() == OT::NamedFork) named_blocks_[scope][tail_name(st->name())] = st;
                 for (Node* v : lst(st, "Variables")) {
                     register_var(v,st,local,fn);
                     // A nested sequential or fork block can be re-entered in a loop
@@ -5277,7 +5280,9 @@ protected:
 
     Node* resolve_concrete_iface(Node* n, std::string* out_def = nullptr) {
         if (!n) return nullptr;
-        if (n->object_type() == OT::RefObj || n->object_type() == OT::BitSelect) {
+        Node* const array = n->object_type() == OT::BitSelect ? ref1(n, "Actual_group") : nullptr;
+        const bool element = array && array->object_type() == OT::HierPath; // `top.i[1]`
+        if (!element && (n->object_type() == OT::RefObj || n->object_type() == OT::BitSelect)) {
             Node* ag = ref1(n, "Actual_group");
             if (ag && (ag->object_type() == OT::ModuleInst || ag->object_type() == OT::InterfaceInst) && !ag->def_name().empty()) {
                 std::string d = tail_name(ag->def_name());
@@ -5302,12 +5307,23 @@ protected:
             }
             return nullptr;
         }
-        if (n->object_type() == OT::HierPath) {
-            auto elems = path_elems(n);
+        if (n->object_type() == OT::HierPath || element) {
+            auto elems = path_elems(element ? array : n);
             if (elems.empty()) return nullptr;
+            if (element) {
+                Node* const index = ref1(n, "VpiIndex");
+                const ConstVal at = index ? parse_const(index) : ConstVal{};
+                if (!at.ok || at.fill) return nullptr;
+                elems.back() = indexed_elem(elems.back(), const_s64(at));
+            }
             Node* sc = nullptr;
             size_t idx = 1;
             std::string nm0 = scope_elem_name(elems[0]);
+            if (nm0 == "$root") {
+                sc = elems.size() > 1 ? root_scope(elems[1]->name()) : nullptr;
+                if (!sc) return nullptr;
+                idx = 2;
+            }
             for (Node* p = cur_scope_; p && !sc; p = p->parent) {
                 if (tail_name(p->name()) == nm0) { sc = p; idx = 1; break; }
                 auto cit = child_scopes_.find(p);
@@ -5317,7 +5333,7 @@ protected:
                 }
             }
             if (!sc && top_node_) {
-                if (nm0 == "$root" || nm0 == tail_name(top_node_->name())) {
+                if (nm0 == tail_name(top_node_->name())) {
                     sc = top_node_;
                     idx = 1;
                 } else if (auto cit = child_scopes_.find(top_node_); cit != child_scopes_.end()) {
@@ -5393,6 +5409,11 @@ protected:
             Node* sc = nullptr;
             size_t idx = 1;
             const std::string nm0 = scope_elem_name(elems[0]);
+            if (nm0 == "$root") {
+                sc = elems.size() > 1 ? root_scope(elems[1]->name()) : nullptr;
+                if (!sc) return false;
+                idx = 2;
+            }
             for (Node* p = cur_scope_; p && !sc; p = p->parent) {
                 if (tail_name(p->name()) == nm0) { sc = p; break; }
                 if (auto cit = child_scopes_.find(p); cit != child_scopes_.end()) {
@@ -5400,7 +5421,7 @@ protected:
                 }
             }
             if (!sc && top_node_) {
-                if (nm0 == "$root" || nm0 == tail_name(top_node_->name())) sc = top_node_;
+                if (nm0 == tail_name(top_node_->name())) sc = top_node_;
                 else if (auto cit = child_scopes_.find(top_node_); cit != child_scopes_.end()) {
                     if (auto jt = cit->second.find(nm0); jt != cit->second.end()) sc = jt->second;
                 }
@@ -6435,6 +6456,14 @@ protected:
 
     // Path elements with nested HierPath prefixes spliced in (`(this.foo).x` -> this, foo, x) and a redundant
     // leading `this` before `super` dropped (`this.super.m` -> super, m).  Phase 1e.
+    // A copy of a path element that names one element of an instance array.
+    Node* indexed_elem(Node* elem, int64_t index) {
+        synth_elems_.push_back(std::make_unique<Node>(*elem));
+        Node* const copy = synth_elems_.back().get();
+        copy->set_string("VpiName", elem->name() + "[" + std::to_string(index) + "]");
+        return copy;
+    }
+
     std::vector<Node*> path_elems(Node* hp) {
         std::vector<Node*> out;
         auto raw = lst(hp, "Path_elems");
@@ -6454,10 +6483,7 @@ protected:
                 Node* last = inner.back();
                 ConstVal ix = parse_const(ref1(e, "VpiIndex"));
                 if (!last || !ix.ok) { out.push_back(e); continue; }
-                synth_elems_.push_back(std::make_unique<Node>(*last));
-                Node* se = synth_elems_.back().get();
-                se->set_string("VpiName", last->name() + "[" + std::to_string(static_cast<int64_t>(ix.v())) + "]");
-                out.push_back(se);
+                out.push_back(indexed_elem(last, static_cast<int64_t>(ix.v())));
             } else {
                 out.push_back(e);
             }
@@ -6483,6 +6509,12 @@ protected:
             return bn + "[" + std::to_string(const_s64(ix)) + "]";
         }
         return e->name();
+    }
+
+    // The top that `$root.name` starts at.
+    Node* root_scope(const std::string& name) const {
+        if (const auto top = top_by_name_.find(name); top != top_by_name_.end()) return top->second;
+        return top_node_ && (name == tail_name(top_node_->name()) || name == tail_name(top_node_->def_name())) ? top_node_ : nullptr;
     }
 
     // Bind the static prefix once per lookup. The first unconsumed
@@ -6517,6 +6549,8 @@ protected:
                             auto jt = cit->second.find(nm);
                             if (jt != cit->second.end()) { sc = jt->second; ++idx; continue; }
                         }
+                        if (const auto blocks = named_blocks_.find(sc); blocks != named_blocks_.end())
+                            if (const auto block = blocks->second.find(nm); block != blocks->second.end()) { sc = block->second; ++idx; continue; }
                         break;
                     }
                     if (!sc || idx >= elems.size()) return false;
@@ -6621,14 +6655,8 @@ protected:
             // An explicit root must select the elaborated top. Never
             // retry a miss as a relative path in a same-named child.
             if (absolute) {
-                if (elems.size() >= 3) {
-                    if (auto tit = top_by_name_.find(elems[1]->name()); tit != top_by_name_.end())
-                        return try_walk(tit->second, 2) ? root : Ref{};
-                }
-                if (!top_node_ || elems.size() < 3 ||
-                    (elems[1]->name() != tail_name(top_node_->name()) &&
-                     elems[1]->name() != tail_name(top_node_->def_name()))) return {};
-                return try_walk(top_node_, 2) ? root : Ref{};
+                Node* const top = elems.size() >= 3 ? root_scope(elems[1]->name()) : nullptr;
+                return top && try_walk(top, 2) ? root : Ref{};
             }
             bool ok = false;
             if (elems.size() >= 2) {
@@ -13525,6 +13553,7 @@ protected:
             auto kt = nit->second.find(call->name());
             return kt != nit->second.end() ? kt->second.fn : nullptr;
         };
+        if (names[0] == "$root") return names.size() > 1 ? walk(root_scope(names[1]), 2) : nullptr;
         // Each enclosing scope is searched for a child of that name first. An
         // enclosing instance then also answers to its own instance and module
         // names (IEEE 1800-2023 23.8).
