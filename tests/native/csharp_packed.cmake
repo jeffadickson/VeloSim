@@ -1929,6 +1929,22 @@ foreach(probe IN LISTS selected_probes)
     if(NOT model MATCHES "_sva16.open" OR model MATCHES "_sva17.open")
       message(FATAL_ERROR "Attempts must be bits of a word if, and only if, one is long enough")
     endif()
+  elseif(probe STREQUAL "partlist")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "all: 0000 1, 03 03 03 02 12, 34 30
+x: 0000 1, 03 03 03 02 12, 34 30
+a: 1010 1, 03 03 03 02 12, 34 30
+x: 1010 1, 03 03 03 02 12, 34 30
+n: 1010 1, 03 03 03 02 12, 34 30
+w: 1010 1, 03 03 03 02 12, 34 30
+v: 1010 7, 03 03 03 02 12, 34 30
+mem[1]: 1010 7, 03 63 03 02 12, 34 30
+i: 1010 7, 06 06 06 03 12, 34 30
+s.g: 1010 7, 06 06 06 03 17, 34 30
+bus[3]: 1010 7, 06 06 06 03 17, 3c 30
+w: 1010 7, 06 06 06 03 17, 3c 30
+bus[0]: 1010 7, 06 06 06 03 17, 3d 36")
+      message(FATAL_ERROR "A block must run only when its event list changes ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "vacuouspass")
     if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "default: 4/0 4/0 4/0 3/0 2/0 0/4 4/0 4/0 4/0 4/0 4/0 4/0 0/4 4/0 4/0 0/4 0/4 cover 0 4 0
 vacuous off: 0/0 0/0 0/0 0/0 0/0 0/4 0/0 0/0 0/0 0/0 0/0 4/0 0/4 0/0 0/0 0/4 0/4 cover 0 4 0
