@@ -23,6 +23,7 @@
 #include <optional>
 #include <queue>
 #include <set>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -1041,6 +1042,7 @@ protected:
     std::unordered_set<int> cyc_left_;
     std::unordered_map<int, Sig*> copies_; // Signals that share the storage of their source
     std::unordered_map<int, int> loop_of_; // Settle loop of an item, if any
+    std::set<int> value_loops_;            // Settle loops that need no change flag
     int next_grp_ = 0;
     std::string init_code_;
     struct ScopeMeta { std::string name, def; int parent = -1; bool pkg = false; int timeunit = -12, timeprec = -12; Node* node = nullptr; };
@@ -24038,11 +24040,13 @@ protected:
             p.chg_types.clear();
             p.chg_ids.clear();
         }
-        // Only a settle loop needs to see its writes.
+        // Only a settle loop needs to see its writes, and only if it can't compare what a pass left behind.
         const bool all = cov_active_ || !force_links_.empty() || !force_exprs_.empty() || !force_slice_exprs_.empty() ||
                          !force_sources_.empty();
+        find_value_loops();
         for (size_t i = 0; i < items_.size(); ++i) {
-            track_ = cyclic_ && (all || loop_of_.count(static_cast<int>(i)));
+            const auto loop = loop_of_.find(static_cast<int>(i));
+            track_ = cyclic_ && (all || (loop != loop_of_.end() && !value_loops_.contains(loop->second)));
             gen_item(*items_[i]);
             use_sources(items_[i]->rw);
         }
@@ -30967,6 +30971,166 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         return stype(w);
     }
 
+    using Ranges = std::vector<std::pair<int64_t, int64_t>>;
+    static Ranges join_ranges(Ranges ranges) {
+        std::ranges::sort(ranges);
+        Ranges joined;
+        for (const auto& [lo, hi] : ranges) {
+            if (!joined.empty() && lo <= joined.back().second) joined.back().second = std::max(joined.back().second, hi);
+            else joined.emplace_back(lo, hi);
+        }
+        return joined;
+    }
+
+    // The bits that the items write of each wide vector, where they write only a part of it.
+    std::map<int, Ranges> parts_of(const std::vector<int>& items, const std::unordered_map<int, uint32_t>& wide) {
+        std::map<int, Ranges> parts;
+        std::set<int> whole;
+        for (int i : items) {
+            const Access& writes = items_[static_cast<size_t>(i)]->rw.writes;
+            for (int w : writes) {
+                const auto* ranges = writes.ranges(w);
+                if (!ranges || !wide.contains(w)) whole.insert(w);
+                else parts[w].insert(parts[w].end(), ranges->begin(), ranges->end());
+            }
+        }
+        std::erase_if(parts, [&](auto& entry) {
+            auto& [w, ranges] = entry;
+            if (whole.contains(w)) return true;
+            ranges = join_ranges(std::move(ranges));
+            int64_t bits = 0;
+            for (const auto& [lo, hi] : ranges) bits += hi - lo + 64;
+            const int64_t all = wide.at(w);
+            return ranges.front().first < 0 || ranges.back().second > all || bits > all / 2;
+        });
+        return parts;
+    }
+
+    // A settle loop whose later passes run only what follows from a value that changed. Nothing for a loop that is too
+    // small to gain from that.
+    std::string selective_loop(std::span<const int> order) {
+        constexpr size_t kChunk = 5000; // Characters of code
+        // Neighbors share a test. The statements of one block always run together.
+        std::vector<std::vector<int>> chunks;
+        size_t size = kChunk;
+        int block = -1;
+        std::unordered_map<int, std::pair<size_t, size_t>> place; // Chunk and position of an item
+        for (size_t n = 0; n < order.size(); ++n) {
+            const Item& it = *items_[static_cast<size_t>(order[n])];
+            if (size >= kChunk && (it.grp < 0 || it.grp != block)) {
+                chunks.emplace_back();
+                size = 0;
+            }
+            block = it.grp;
+            size += it.code.size();
+            chunks.back().push_back(order[n]);
+            place[order[n]] = {chunks.size() - 1, n};
+        }
+        if (chunks.size() < 3) return {};
+        // One writer may override another, so both would have to run again. That needs all of the loop.
+        std::unordered_map<int, std::map<size_t, Ranges>> writers; // of each variable, by chunk. Without ranges for all of it.
+        for (int i : order) {
+            const Access& writes = items_[static_cast<size_t>(i)]->rw.writes;
+            for (int w : writes) {
+                const auto [known, fresh] = writers[w].try_emplace(place[i].first);
+                const auto* ranges = writes.ranges(w);
+                if (!ranges || (!fresh && known->second.empty())) known->second.clear();
+                else known->second.insert(known->second.end(), ranges->begin(), ranges->end());
+            }
+        }
+        for (const auto& [id, by_chunk] : writers) {
+            if (by_chunk.size() < 2) continue;
+            Ranges all;
+            for (const auto& [chunk, ranges] : by_chunk) {
+                if (ranges.empty()) return {};
+                const Ranges joined = join_ranges(ranges);
+                all.insert(all.end(), joined.begin(), joined.end());
+            }
+            std::ranges::sort(all);
+            for (size_t n = 1; n < all.size(); ++n)
+                if (all[n].first < all[n - 1].second) return {};
+        }
+        std::unordered_map<int, std::string> names;
+        std::unordered_map<int, uint32_t> wide; // Vectors that take several words
+        for (const auto& s : sigs_) {
+            names[s->id] = s->cpp;
+            if (s->vkind == 0 && s->w > 64) wide[s->id] = s->w;
+        }
+        for (const auto& a : arrs_) names[a->id] = a->cpp;
+        const size_t words = (chunks.size() + 63) / 64;
+        const auto wake = [&](const std::set<int>& readers, const std::string& condition) {
+            std::map<int, uint64_t> bits;
+            for (int c : readers) bits[c / 64] |= uint64_t{1} << (c % 64);
+            std::string o = "      { const uint64_t _new = -static_cast<uint64_t>((" + condition + ") != 0);";
+            for (const auto& [word, mask] : bits) o += " _again[" + std::to_string(word) + "] |= _new & " + lit(mask) + ";";
+            return o + " }\n";
+        };
+        std::string o = "    {\n    uint64_t _again[" + std::to_string(words) + "];\n    for (uint64_t& _word : _again) _word = ~0ULL;\n";
+        if (chunks.size() % 64) o += "    _again[" + std::to_string(words - 1) + "] = " + lit((uint64_t{1} << (chunks.size() % 64)) - 1) + ";\n";
+        o += "    for (int _it = 0; _it < " + std::to_string(std::max<size_t>(32, order.size() + 1)) + "; ++_it) {\n";
+        for (size_t c = 0; c < chunks.size(); ++c) {
+            const std::string word = "_again[" + std::to_string(c / 64) + "]";
+            if (c % 64 == 0) o += "    if (" + word + ") {\n";
+            using Part = std::tuple<int, int64_t, int64_t>; // Variable and bits, or all of it if they end at 0
+            std::map<Part, std::set<int>> readers;
+            const std::map<int, Ranges> parts = parts_of(chunks[c], wide);
+            std::string text;
+            for (int i : chunks[c]) {
+                const Item& it = *items_[static_cast<size_t>(i)];
+                text += it.code;
+                const auto fed = feeds_.find(i);
+                if (fed == feeds_.end()) continue;
+                for (int j : fed->second) {
+                    const auto at = place.find(j);
+                    if (at == place.end() || (at->second.first == c && at->second.second > place[i].second)) continue;
+                    for (int w : it.rw.writes) {
+                        const RW& to = items_[static_cast<size_t>(j)]->rw;
+                        if (!to.reads.count(w) || !it.rw.writes.overlaps(to.reads, w)) continue;
+                        const int reader = static_cast<int>(at->second.first);
+                        if (const auto known = parts.find(w); known != parts.end()) {
+                            for (const auto& [lo, hi] : known->second) {
+                                Access part;
+                                part.insert_bits(w, lo, static_cast<uint32_t>(hi - lo));
+                                if (part.overlaps(to.reads, w) && part.overlaps(it.rw.writes, w)) readers[{w, lo, hi}].insert(reader);
+                            }
+                        } else readers[{w, 0, 0}].insert(reader);
+                    }
+                }
+            }
+            std::map<std::set<int>, std::string> conditions;
+            const std::string bit = lit(uint64_t{1} << (c % 64));
+            o += "    if (" + word + " & " + bit + ") {\n      " + word + " &= ~" + bit + ";\n";
+            for (const auto& [part, to] : readers) {
+                const auto& [w, lo, hi] = part;
+                const std::string old = "_old" + std::to_string(w) + (hi ? "_" + std::to_string(lo) : "");
+                const std::string name = hi ? slice_read(names.at(w), wide.at(w), std::to_string(lo), static_cast<uint32_t>(hi - lo)) : names.at(w);
+                o += "      const auto " + old + " = " + name + ";\n";
+                auto& condition = conditions[to];
+                condition += (condition.empty() ? "" : " | ") + ("!(" + old + " == " + name + ")");
+            }
+            o += text;
+            for (const auto& [to, condition] : conditions) o += wake(to, condition);
+            o += "    }\n";
+            if (c % 64 == 63 || c + 1 == chunks.size()) o += "    }\n";
+        }
+        std::string any;
+        for (size_t n = 0; n < words; ++n) any += (n ? " | " : "") + ("_again[" + std::to_string(n) + "]");
+        return o + "    if (!(" + any + ")) break;\n    }\n    }\n";
+    }
+
+    // The settle loops that compare everything they write by value. Their writes need no change flag, so a write to a
+    // part of a vector can change it in place.
+    void find_value_loops() {
+        std::set<int> plain;
+        for (const auto& sig : sigs_) plain.insert(sig->id);
+        for (const auto& a : arrs_)
+            if (cheap_to_compare(*a)) plain.insert(a->id);
+        value_loops_.clear();
+        for (const auto& [item, loop] : loop_of_) value_loops_.insert(loop);
+        for (const auto& [item, loop] : loop_of_)
+            if (!std::ranges::includes(plain, items_[static_cast<size_t>(item)]->rw.writes)) value_loops_.erase(loop);
+    }
+
     // A small array of plain values that the model stores itself. A settle loop copies it
     // on every pass, which would cost more than it saves for a memory.
     static bool cheap_to_compare(const Arr& a) {
@@ -32091,6 +32255,20 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     continue;
                 }
                 const int loop = found->second;
+                if (skips_settle_ && value_loops_.contains(loop)) {
+                    size_t end = j;
+                    while (end < order.size() && loop_of_.contains(order[end]) && loop_of_.at(order[end]) == loop) ++end;
+                    if (std::string text = selective_loop({order.data() + j, end - j}); !text.empty()) {
+                        std::set<int> written;
+                        for (; j < end; ++j) {
+                            const auto& w = items_[static_cast<size_t>(order[j])]->rw.writes;
+                            written.insert(w.begin(), w.end());
+                        }
+                        --j;
+                        bodies.push_back(text + follow(written));
+                        continue;
+                    }
+                }
                 std::string text;
                 std::set<int> written;
                 size_t items = 0;
@@ -32117,6 +32295,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 for (const auto& a : arrs_)
                     if (written.count(a->id) && cheap_to_compare(*a)) compare(a->id, a->cpp);
                 if (compared != written.size()) {
+                    if (value_loops_.contains(loop)) throw std::logic_error("a settle loop writes more than it was generated for");
                     // Memories and objects keep the change flag their writes set.
                     save = "    _chg" + K + " = false;\n";
                     same = "!_chg" + K;

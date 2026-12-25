@@ -75,6 +75,7 @@ set(registered_probes
   graphstate methods bits pure badpure externals resetx
   generalsched arraydelay finishstep firstevent dottedcalls functask arraylocals untimedmailbox recordhandle modportexport disablegenerate
   settleloop
+  looppasses
   settleskip
   portrace
   manyprocesses
