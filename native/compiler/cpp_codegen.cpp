@@ -32531,20 +32531,23 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 std::unordered_map<int, std::string> joined; // Call that replaces the first process of each group
                 std::unordered_set<int> gone;                // The other processes of the groups
                 // Processes that only schedule updates can run in any order. Not those that share a variable which one of
-                // them stores at once.
+                // them stores at once, nor those that schedule the same variable, where the last one wins.
                 std::unordered_map<int, int> at_once; // How many processes use each such variable
                 for (const auto& ready : run)
                     for (int w : items_[static_cast<size_t>(ready.item)]->rw.writes)
                         if (stored_at_once_.count(w)) at_once[w] = 0;
+                std::unordered_map<int, int> writers;
                 for (const auto& ready : run) {
                     const auto& rw = items_[static_cast<size_t>(ready.item)]->rw;
+                    for (int w : rw.writes) ++writers[w];
                     for (auto& [id, count] : at_once) count += rw.reads.count(id) || rw.writes.count(id);
                 }
                 const auto any_order = [&](int item) {
                     const Item& it = *items_[static_cast<size_t>(item)];
                     if (!quiet_seqs_.count(item) || it.wait_process >= 0 || !only_computes(reached_code(it.code))) return false;
                     const auto shared = [&](int id) { const auto n = at_once.find(id); return n != at_once.end() && n->second > 1; };
-                    return std::none_of(it.rw.writes.begin(), it.rw.writes.end(), shared) && std::none_of(it.rw.reads.begin(), it.rw.reads.end(), shared);
+                    return std::none_of(it.rw.writes.begin(), it.rw.writes.end(), [&](int id) { return shared(id) || writers.at(id) > 1; }) &&
+                           std::none_of(it.rw.reads.begin(), it.rw.reads.end(), shared);
                 };
                 if (skips_settle_ && !counts) {
                     struct Group { std::vector<int> items; std::string yes, no; std::set<int> writes, words; };
