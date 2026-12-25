@@ -4380,7 +4380,8 @@ protected:
         // Split a combinational block into per-statement items (sequential order is kept by group edges)
         // so statement-level dataflow, not block-level dataflow, decides evaluation order.
         if (it->k == IK::Comb && it->body && (it->body->object_type() == OT::Begin || it->body->object_type() == OT::NamedBegin)) {
-            auto stmts = lst(it->body, "Stmts");
+            const auto own = lst(it->body, "Stmts");
+            std::vector<Node*> stmts(own.begin(), own.end());
             bool has_call = false;
             auto scan_calls = [&](auto&& self_c, Node* n, int depth = 0) -> void {
                 if (!n || has_call || depth > 32) return;
@@ -4399,8 +4400,10 @@ protected:
                 for (Node* op : lst(n, "Operands")) self_c(self_c, op, depth + 1);
             };
             for (Node* st1 : stmts) scan_calls(scan_calls, st1);
+            for (Node* v : lst(it->body, "Variables"))
+                if (v->get_field_bool("VpiAutomatic")) scan_calls(scan_calls, ref1(v, "Expr"));
             // A disable of the block itself has to skip the statements that follow it.
-            if (stmts.size() > 1 && !has_call && !contains_disable_of(it->body, it->body)) {
+            if (stmts.size() > 1 && !has_call && !contains_disable_of(it->body, it->body) && add_start_values(it->body, stmts)) {
                 const int g = next_grp_++;
                 int gi = 0;
                 for (Node* st1 : stmts) {
@@ -4419,6 +4422,54 @@ protected:
             }
         }
         items_.push_back(std::move(it));
+    }
+
+    // The assignment that gives a variable of a block its value whenever the block is entered. Null when it takes more than that.
+    Node* start_value(Node* block, Node* variable) {
+        const auto found = sig_by_node_.find(variable);
+        if (found == sig_by_node_.end()) return nullptr;
+        const Sig& s = *found->second;
+        if (s.vkind || s.mixed_record || s.string_record || s.parr || s.is_shortreal) return nullptr;
+        Node* value = ref1(variable, "Expr");
+        if (!value) {
+            value = synth_db_.create(OT::Constant);
+            value->set_string("VpiValue", opts_.four_state && !s.is_2state ? "BIN:" + std::string(s.w, 'x') : "UINT:0");
+            value->set_int("VpiSize", s.w);
+        }
+        Node* target = synth_db_.create(OT::RefObj);
+        target->set_string("VpiName", variable->name());
+        target->set_ref("Actual_group", variable);
+        Node* assignment = synth_db_.create(OT::Assignment);
+        assignment->set_bool("VpiBlocking", true);
+        assignment->set_int("VpiOpType", V::VpiAssignmentOp);
+        assignment->set_ref("Lhs", target);
+        assignment->set_ref("Rhs", value);
+        assignment->parent = block;
+        target->parent = assignment;
+        for (Node* n : {assignment, target}) {
+            n->file = variable->file;
+            n->line_no = variable->line_no;
+            n->column_no = variable->column_no;
+        }
+        return assignment;
+    }
+
+    // Puts the start values of a block's own variables before its statements, except where nothing can read them.
+    // False when the block has to stay whole.
+    bool add_start_values(Node* block, std::vector<Node*>& statements) {
+        std::vector<Node*> starts;
+        for (Node* variable : lst(block, "Variables")) {
+            if (!variable->get_field_bool("VpiAutomatic")) continue;
+            const auto s = sig_by_node_.find(variable);
+            if (s == sig_by_node_.end()) return false;
+            Assigned known = follow_assignments(variable, s->second->id);
+            if (assigns_before_reading(block, known)) continue;
+            Node* start = start_value(block, variable);
+            if (!start) return false;
+            starts.push_back(start);
+        }
+        statements.insert(statements.begin(), starts.begin(), starts.end());
+        return true;
     }
 
     // A function that calls itself. Inside it, its name is also the variable that holds the result.
@@ -30938,6 +30989,7 @@ protected:
         switch (s->object_type()) {
             case OT::Begin:
             case OT::NamedBegin:
+                if (std::ranges::any_of(lst(s, "Variables"), [&](Node* own) { return uses(ref1(own, "Expr")); })) return false;
                 return std::ranges::all_of(lst(s, "Stmts"),
                                            [&](Node* child) { return assigns_before_reading(child, known, depth + 1); });
             case OT::Assignment: {
