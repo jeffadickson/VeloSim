@@ -2280,7 +2280,8 @@ inline int64_t sv_str_atooct(std::string_view s) { return sv_str_parse_int(s, 8)
 inline double sv_parse_real(const std::string& text) {
     double val = 0.0;
 #if defined(__cpp_lib_to_chars)
-    std::from_chars(text.data(), text.data() + text.size(), val);
+    // Microsoft's library sets infinity when the number is too large, others leave the value alone.
+    if (std::from_chars(text.data(), text.data() + text.size(), val).ec != std::errc{}) val = 0.0;
 #else
     // Older versions of libc++, the library of macOS, have std::from_chars for integers only.
     size_t at = 0;

@@ -29,7 +29,7 @@ There was no ARM hardware for this (December 24, 2026).
 
 | | Linux on ARM | macOS on Apple silicon | Windows on ARM |
 |---|---|---|---|
-| Native programs and tests compile | yes, Clang 19 | yes, Clang and libc++ from Zig 0.17.1 | yes, same Clang with MinGW libraries |
+| Native programs and tests compile | yes, Clang 19 | yes, Clang and libc++ from Zig 0.17.1 | yes, same Clang with MinGW libraries; the main files also with Clang 23 and Microsoft's library |
 | Tests run | yes, under QEMU 8.2 | no | no |
 
 - Linux on ARM, emulated: all 71 CTest tests, with models built for `apple-m1`; the 614 tests of the C# front end on .NET 11 for ARM64; the 447 probes of
@@ -41,7 +41,7 @@ There was no ARM hardware for this (December 24, 2026).
 
 - Running anything on macOS or Windows on ARM, including the crash guard of co-simulation plugins, which changes the stack pointer of a
   Windows ARM thread.
-- Building with Apple's own Clang and with Microsoft's C++ library for ARM (`tools/build-windows.ps1` picks the ARM tools there).
+- Building with Apple's own Clang, and linking with Microsoft's C++ library for ARM (`tools/build-windows.ps1` picks the ARM tools there).
 - Threads: an emulator on an x86-64 machine doesn't reorder memory accesses as an ARM processor does, so passing there proves little.
 - All speeds.
 
