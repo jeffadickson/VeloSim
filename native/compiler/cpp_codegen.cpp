@@ -5350,7 +5350,7 @@ protected:
                     auto jt = cit->second.find(nmi);
                     if (jt != cit->second.end()) { sc = jt->second; ++idx; continue; }
                 }
-                if (idx + 1 == elems.size() && !sc->def_name().empty()) {
+                if (!element && idx + 1 == elems.size() && !sc->def_name().empty()) {
                     std::string d = tail_name(sc->def_name());
                     if (find_iface_inst_idx(sc, d) >= 0) {
                         if (scope_names_[sc].find(nmi) == scope_names_[sc].end() &&
