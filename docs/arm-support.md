@@ -45,6 +45,11 @@ There was no ARM hardware for this (December 24, 2026).
 - Threads: an emulator on an x86-64 machine doesn't reorder memory accesses as an ARM processor does, so passing there proves little.
 - All speeds.
 
+## Testing on real ARM machines
+
+The workflow `.github/workflows/arm.yml` ("ARM hardware") builds everything and runs the quick tests on GitHub's Apple silicon and Windows ARM machines.
+It starts only by hand: on GitHub under Actions, "ARM hardware", "Run workflow". The machines are free for public repositories.
+
 ## Testing on emulated ARM
 
 On an x86-64 Linux machine with `clang-19`, `lld-19`, `g++-aarch64-linux-gnu` and `qemu-user-static`, and QEMU registered with binfmt_misc:
