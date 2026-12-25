@@ -329,6 +329,7 @@ bool join_copies(const std::vector<std::pair<size_t, size_t>>& pieces) {
     return true;
 }
 
+std::vector<std::unique_ptr<Item>> split_items_; // The blocks that parts have replaced, which folds_ still names
 // Splits the statements in settle loops, and keeps the result if it takes logic out of a loop.
 void split_loops() {
     if (!cyclic_ || cov_active_ || process_type_ || opts_.four_state || opts_.threads != 1 || any_force_) return;
@@ -352,6 +353,7 @@ void split_loops() {
         const int block = grp >= 0 ? grp : next_grp_++;
         for (size_t c = 0; c < copies.size(); ++c) {
             copies[c]->grp = block;
+            copies[c]->split_from = whole[i].get(); // It reads the wires that are folded into the block
             copies[c]->gidx = gidx + shift[block] + static_cast<int>(c);
             gen_item(*copies[c]);
             use_sources(copies[c]->rw);
@@ -370,6 +372,8 @@ void split_loops() {
     if (any) order_again();
     if (any && loop_of_.size() < before) {
         if (join_copies(pieces)) order_again();
+        for (auto& item : whole)
+            if (item) split_items_.push_back(std::move(item));
         return;
     }
     for (size_t i = 0; i < whole.size(); ++i)

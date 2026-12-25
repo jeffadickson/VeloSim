@@ -9,6 +9,8 @@
     std::vector<BlockCopies> block_copies_;
     std::unordered_set<int> indexed_; // signals used at a position that is only known at run time, or by their name
 
+    std::unordered_map<int, uint32_t> element_width_; // of signals with elements that are chosen at run time
+
     void note_indexed(const Sig* s) {
         indexed_.insert(s->id);
         if (!s->local && s->w > 64 && plain_wire(*s)) selects_record_ = true;
@@ -34,6 +36,7 @@
 
     // WIDTH bits from bit LO of a base made by piece_text(), or nothing if BASE is anything else.
     static std::optional<std::string> read_of_piece(std::string_view base, const std::string& lo, uint32_t width) {
+        if (const auto element = read_of_element(base, lo, width)) return element;
         constexpr std::string_view call = ")._piece(";
         const size_t end = base.rfind(call);
         if (end == std::string_view::npos || !base.starts_with('(') || !base.ends_with(')')) return std::nullopt;
@@ -46,6 +49,74 @@
         const std::string value(base.substr(1, end - 1));
         if (*at >= from && *at + width <= from + w) return slice_read(value, w, std::to_string(*at - from), width);
         return piece_text(value, from - *at, w, numbers.substr(second + 2)); // a row that holds the wanted bits
+    }
+
+    // A select of one of the equal elements of a vector, as in reply[port].data. INDEX has the element's number.
+    struct Element { std::string index; uint32_t w = 0, count = 0; };
+    static constexpr uint32_t kMostElements = 16;
+
+    // The element of S that select SEL reads, if its position is a number times the width W of an element.
+    std::optional<Element> chosen_element(const Sig* s, const Node* sel, uint32_t w) {
+        if (s->w <= 64 || w < 2 || s->w % w || s->w / w > kMostElements || !plain_wire(*s) || !may_drop_wires()) return std::nullopt;
+        if (sel->object_type() != OT::IndexedPartSelect || sel->get_field_int("VpiIndexedPartSelectType") == V::VpiNegIndexed) return std::nullopt;
+        if (s->has_range && s->right_range != 0) return std::nullopt;
+        Node* const at = ref1(sel, "Base_expr");
+        if (!at || at->object_type() != OT::Operation || at->get_field_int("VpiOpType") != V::VpiMultOp) return std::nullopt;
+        const auto factors = lst(at, "Operands");
+        if (factors.size() != 2) return std::nullopt;
+        for (size_t i : {0, 1}) {
+            if (factors[i]->object_type() != OT::Constant || factors[1 - i]->object_type() == OT::Constant) continue;
+            const ConstVal size = parse_const(factors[i]);
+            const SW number = self(factors[1 - i]);
+            if (!size.ok || size.v() != w || number.s || number.w + std::bit_width(w) >= std::min(self(at).w, 32u)) continue;
+            const std::string index = gen(factors[1 - i], number.w, false);
+            int nesting = 0;
+            if (pure_value(index, nesting)) return Element{index, w, s->w / w};
+        }
+        return std::nullopt;
+    }
+
+    // Bits LO to LO + W - 1 of the chosen element.
+    std::string choose(Sig* s, const Element& e, uint32_t lo, uint32_t w) {
+        // Field by field if the elements are split.
+        std::set<uint32_t> ends{lo + w};
+        if (const auto bus = buses_.find(s->id); bus != buses_.end())
+            for (const BusPiece& p : bus->second)
+                if (const auto at = static_cast<uint32_t>(p.lo % e.w); at > lo && at < lo + w) ends.insert(at);
+        std::vector<std::pair<std::string, uint32_t>> parts;
+        uint32_t from = lo;
+        for (uint32_t end : ends) {
+            const uint32_t width = end - from;
+            std::string part = (width > 64 ? "vsim_rt::pick<" + std::to_string(width) + ">(" : "vsim_pick(") + e.index;
+            for (uint32_t i = 0; i < e.count; ++i) part += ", " + read_bits({s, i * e.w + from, width});
+            parts.emplace_back(part + ")", width);
+            from = end;
+        }
+        std::reverse(parts.begin(), parts.end());
+        return parts.size() == 1 ? parts.front().first : joined_parts(std::move(parts), w);
+    }
+
+    // The same for a select, wrapped so that read_of_element() finds it in the text of the select's base.
+    std::string gen_element(Sig* s, const Element& e, uint32_t lo, uint32_t w) {
+        return "(" + choose(s, e, lo, w) + ")._element(" + std::to_string(lo) + ", " + std::to_string(w) + ", " + std::to_string(e.w) + ", " + s->cpp + ")";
+    }
+
+    static std::optional<std::string> read_of_element(std::string_view base, const std::string& lo, uint32_t width) {
+        constexpr std::string_view call = ")._element(";
+        const size_t end = base.rfind(call);
+        if (end == std::string_view::npos || !base.starts_with('(') || !base.ends_with(')') || constant_index(lo)) return std::nullopt;
+        std::string_view numbers = base.substr(end + call.size(), base.size() - end - call.size() - 1);
+        if (numbers.find_first_of("()") != std::string_view::npos) return std::nullopt;
+        const auto next = [&] {
+            const size_t comma = numbers.find(", ");
+            const auto number = static_cast<uint32_t>(*constant_index(std::string(numbers.substr(0, comma))));
+            numbers.remove_prefix(comma + 2);
+            return number;
+        };
+        const uint32_t from = next(), w = next(), size = next();
+        if (width != size) return std::nullopt;
+        const std::string value(base.substr(1, end - 1));
+        return w == size ? "(" + value + ")" : piece_text(value, from, w, numbers);
     }
 
     // Bits [lo, lo + w) of a split bus, as one value.
@@ -101,6 +172,30 @@
         return found;
     }
 
+    // Constant bits of an element that is chosen at run time, as in reply[port].data.
+    struct ChosenBits { Sig* sig = nullptr; Element element; uint32_t lo = 0, w = 0; };
+    std::optional<ChosenBits> chosen_bits(Node* n, unsigned depth = 0) {
+        if (!n || depth > 8 || (n->object_type() != OT::PartSelect && n->object_type() != OT::IndexedPartSelect)) return std::nullopt;
+        const Ref base = base_of(n);
+        const uint32_t w = self(n).w;
+        if (base.sig) {
+            const auto element = chosen_element(base.sig, n, w);
+            return element ? std::optional(ChosenBits{base.sig, *element, 0, w}) : std::nullopt;
+        }
+        if (!base.expr || base.expr == n) return std::nullopt;
+        auto bits = chosen_bits(base.expr, depth + 1);
+        if (!bits) return std::nullopt;
+        std::optional<int64_t> at;
+        if (n->object_type() == OT::PartSelect)
+            at = map_part_lo(base, const_s64(parse_const(ref1(n, "Left_range"))), const_s64(parse_const(ref1(n, "Right_range"))));
+        else if (int64_t left = 0, right = 0; n->get_field_int("VpiIndexedPartSelectType") != V::VpiNegIndexed && (!get_packed_range(base, left, right) || right == 0))
+            at = constant_index(as_sel_i64(ref1(n, "Base_expr")));
+        if (!at || *at < 0 || *at + w > bits->w) return std::nullopt;
+        bits->lo += static_cast<uint32_t>(*at);
+        bits->w = w;
+        return bits;
+    }
+
     // Where the bits of an assigned value come from.
     struct Source { uint32_t at = 0; Bits from; };
     struct Sources {
@@ -108,6 +203,39 @@
         std::vector<std::pair<uint32_t, uint32_t>> whole; // calculated together, first and last bit + 1
         bool pure = true;
     };
+
+    // The operands that N puts side by side unchanged, from bit 0 up: those of a concatenation, a replicated signal
+    // for each of its copies, or the low bits that a cast keeps. Empty for anything else.
+    struct Part { Node* value; uint32_t at, w; };
+    std::vector<Part> parts_of(Node* n) {
+        std::vector<Part> parts;
+        if (!n || n->object_type() != OT::Operation || is_real_expr(n) || is_str_expr(n)) return parts;
+        const auto ops = lst(n, "Operands");
+        uint32_t at = 0;
+        const auto add = [&](Node* o, uint32_t w) {
+            if (w) parts.push_back({o, at, w});
+            at += w;
+        };
+        switch (n->get_field_int("VpiOpType")) {
+            case V::VpiConcatOp:
+                for (size_t i = ops.size(); i-- > 0;) add(ops[i], self_concat_w(ops[i]));
+                break;
+            case V::VpiMultiConcatOp: {
+                const ConstVal count = parse_const(ops[0]);
+                if (ops.size() != 2 || !count.ok || count.v() > 64 || !fixed_bits(ops[1], cur_scope_)) break;
+                const uint32_t w = self_concat_w(ops[1]);
+                if (w >= 8) for (uint64_t i = 0; i < static_cast<uint64_t>(count.v()); ++i) add(ops[1], w);
+                break;
+            }
+            case V::VpiCastOp: {
+                const uint32_t w = self(n).w;
+                if (!is_real_expr(ops[0]) && !is_str_expr(ops[0]) && w <= self(ops[0]).w) add(ops[0], w);
+                break;
+            }
+            default: break;
+        }
+        return parts;
+    }
 
     // Bits [lo, lo + w) of N as they reach bit AT of the value. The operators are those that treat every bit alike.
     void find_sources(Node* n, Node* scope, uint32_t lo, uint32_t w, uint32_t at, Sources& out, unsigned depth = 0) {
@@ -122,19 +250,27 @@
         const auto ops = n->object_type() == OT::Operation ? lst(n, "Operands") : decltype(lst(n, "Operands")){};
         const int64_t op = ops.empty() ? 0 : n->get_field_int("VpiOpType");
         const auto simple = [&](Node* o) { std::set<int> reads; return find_reads(o, reads); };
-        switch (op) {
-            case V::VpiConcatOp: {
-                uint32_t from = 0;
-                for (size_t i = ops.size(); i-- > 0;) {
-                    const uint32_t width = self_concat_w(ops[i]), to = from + width;
-                    if (width && to > lo && from < lo + w) {
-                        const uint32_t first = std::max(from, lo), last = std::min(to, lo + w);
-                        find_sources(ops[i], scope, first - from, last - first, at + first - lo, out, depth + 1);
-                    }
-                    from = to;
-                }
-                break;
+        std::optional<ChosenBits> chosen;
+        if (simple(n)) {
+            RW ignored;
+            RW* const rw = std::exchange(cur_rw_, &ignored);
+            chosen = chosen_bits(n);
+            cur_rw_ = rw;
+        }
+        const auto parts = parts_of(n);
+        const bool extended = op == V::VpiCastOp && self(n).s && lo + w > self(n).w;
+        if (chosen) {
+            if (lo < chosen->w)
+                for (uint32_t i = 0; i < chosen->element.count; ++i)
+                    out.copies.push_back({at, {chosen->sig, i * chosen->element.w + chosen->lo + lo, std::min(w, chosen->w - lo)}});
+        }
+        else if (!parts.empty() && !extended) {
+            for (const Part& p : parts) {
+                const uint32_t first = std::max(p.at, lo), last = std::min(p.at + p.w, lo + w);
+                if (first < last) find_sources(p.value, scope, first - p.at, last - first, at + first - lo, out, depth + 1);
             }
+        }
+        else switch (op) {
             case V::VpiConditionOp:
                 out.pure = out.pure && ops.size() == 3 && simple(ops[0]);
                 if (!out.pure) break;
@@ -165,26 +301,27 @@
         if (const auto bits = fixed_bits(n, cur_scope_); bits && lo + w <= bits->w) return read_bits({bits->sig, bits->lo + lo, w});
         const auto ops = n->object_type() == OT::Operation ? lst(n, "Operands") : decltype(lst(n, "Operands")){};
         const int64_t op = ops.empty() ? 0 : n->get_field_int("VpiOpType");
-        switch (op) {
-            case V::VpiConcatOp: {
-                std::vector<std::pair<std::string, uint32_t>> parts;
-                uint32_t from = 0, covered = 0;
-                for (size_t i = ops.size(); i-- > 0;) {
-                    const uint32_t width = self_concat_w(ops[i]), to = from + width;
-                    if (width && to > lo && from < lo + w) {
-                        const uint32_t first = std::max(from, lo), last = std::min(to, lo + w);
-                        parts.emplace_back(gen_bits(ops[i], width, false, first - from, last - first), last - first);
-                        covered += last - first;
-                    }
-                    from = to;
-                }
-                if (covered < w) parts.emplace_back(zeroc(w - covered), w - covered);
-                std::reverse(parts.begin(), parts.end());
-                return parts.size() == 1 ? parts.front().first : joined_parts(std::move(parts), w);
+        if (std::set<int> reads; find_reads(n, reads))
+            if (const auto chosen = chosen_bits(n); chosen && lo + w <= chosen->w) return choose(chosen->sig, chosen->element, chosen->lo + lo, w);
+        const auto operands = parts_of(n);
+        if (!operands.empty() && !(op == V::VpiCastOp && self(n).s && lo + w > self(n).w)) {
+            std::vector<std::pair<std::string, uint32_t>> parts;
+            uint32_t covered = 0;
+            for (const Part& p : operands) {
+                const uint32_t first = std::max(p.at, lo), last = std::min(p.at + p.w, lo + w);
+                if (first >= last) continue;
+                const SW type = self(p.value);
+                parts.emplace_back(gen_bits(p.value, std::max(type.w, p.w), type.s, first - p.at, last - first), last - first);
+                covered += last - first;
             }
+            if (covered < w) parts.emplace_back(zeroc(w - covered), w - covered);
+            std::reverse(parts.begin(), parts.end());
+            return parts.size() == 1 ? parts.front().first : joined_parts(std::move(parts), w);
+        }
+        switch (op) {
             case V::VpiConditionOp: {
                 const uint32_t sc = self(ops[0]).w;
-                const std::string condition = nz(gen(ops[0], sc, false), sc);
+                const std::string condition = nz(gen(ops[0], sc, self(ops[0]).s), sc);
                 return "(" + condition + " ? " + gen_bits(ops[1], W, S, lo, w) + " : " + gen_bits(ops[2], W, S, lo, w) + ")";
             }
             case V::VpiBitAndOp: case V::VpiBitOrOp: case V::VpiBitXorOp: {
@@ -279,13 +416,9 @@
                 if (lo < from->w) copies.push_back({{to.sig, to.lo, std::min(w, from->w - lo)}, {from->sig, from->lo + lo, std::min(w, from->w - lo)}});
                 return;
             }
-            if (!n || n->object_type() != OT::Operation || n->get_field_int("VpiOpType") != V::VpiConcatOp) return;
-            const auto parts = lst(n, "Operands");
-            uint32_t from = 0;
-            for (size_t i = parts.size(); i-- > 0;) {
-                const uint32_t width = self_concat_w(parts[i]), end = from + width, first = std::max(from, lo), last = std::min(end, lo + w);
-                if (first < last) again(parts[i], first - from, last - first, Bits{to.sig, to.lo + first - lo, last - first}, again, level + 1);
-                from = end;
+            for (const Part& p : parts_of(n)) {
+                const uint32_t first = std::max(p.at, lo), last = std::min(p.at + p.w, lo + w);
+                if (first < last) again(p.value, first - p.at, last - first, Bits{to.sig, to.lo + first - lo, last - first}, again, level + 1);
             }
         };
         switch (s->object_type()) {
@@ -351,6 +484,16 @@
         gen_part(*fixed_bits(it.lhs, it.lscope), it.rhs, it.lscope, it.rscope, it.piece_lo, it.piece_w, true, it.code, 2);
     }
 
+    // Whether a signal is best kept whole although it could be cut at AT: its elements are chosen by number, and nobody
+    // reads less than an element. One of up to 64 bits is found faster in one vector than among several variables.
+    bool whole_elements(int id, const std::set<uint32_t>& at, const std::vector<std::pair<int64_t, int64_t>>& reads) const {
+        const auto element = element_width_.find(id);
+        if (element == element_width_.end()) return false;
+        const uint32_t w = element->second;
+        return std::ranges::all_of(reads, [&](const auto& bits) { return bits.second - bits.first >= w; }) &&
+               (w <= 64 || std::ranges::all_of(at, [&](uint32_t c) { return c % w == 0; }));
+    }
+
     // Uses the accesses found by the first pass to give the parts of a wire variables of their own. A vector qualifies
     // if every access is at a constant position and every read lies within bits that are written together. One of over
     // 64 bits, such as a record, may also be read and written whole. It is cut where it is written in parts and where
@@ -406,7 +549,7 @@
                 }
         }
         std::map<int, std::vector<Range>> split;
-        const auto assigned = cut_records(open, written, split);
+        const auto assigned = cut_records(open, written, read, split);
         for (const auto& [id, s] : open) {
             if (whole.contains(id) || split.contains(id)) continue;
             auto pieces = written[id];
@@ -418,6 +561,9 @@
             }
             if (last == 0) continue;
             pieces.resize(last + 1);
+            std::set<uint32_t> cuts;
+            for (const Range& p : pieces) cuts.insert(static_cast<uint32_t>(p.first));
+            if (whole_elements(id, cuts, read[id])) continue;
             const auto inside = [&](const Range& r) {
                 const auto next = std::upper_bound(pieces.begin(), pieces.end(), r.first, [](int64_t at, const Range& p) { return at < p.first; });
                 return next != pieces.begin() && r.second <= std::prev(next)->second;
@@ -489,6 +635,7 @@
     // where these begin and end.
     std::map<const Item*, std::set<uint32_t>> cut_records(const std::unordered_map<int, Sig*>& open,
                                                           const std::unordered_map<int, std::vector<std::pair<int64_t, int64_t>>>& written,
+                                                          std::unordered_map<int, std::vector<std::pair<int64_t, int64_t>>>& read,
                                                           std::map<int, std::vector<std::pair<int64_t, int64_t>>>& split) {
         block_copies_.clear();
         std::set<int> records;
@@ -566,7 +713,7 @@
             // Single bits of a wide vector cost more apart than together.
             size_t dropped = 0;
             for (const auto& [id, at] : cuts)
-                if (at.size() + 1 > open.at(id)->w / 8) dropped += records.erase(id);
+                if (at.size() + 1 > open.at(id)->w / 6 || whole_elements(id, at, read[id])) dropped += records.erase(id);
             if (!dropped) break;
         }
         for (int id : records) {
