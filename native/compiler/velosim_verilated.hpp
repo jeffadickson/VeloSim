@@ -684,8 +684,9 @@ struct SigDesc { std::string name, full; int32_t scope = 0; void* ptr = nullptr;
 struct ArrDesc { std::string name, full; int32_t scope = 0; void* base = nullptr; uint32_t ew = 1, stride = 1; int64_t lo = 0, depth = 0; int64_t left = INT64_MIN, right = 0; bool sgn = false; uint32_t b_offset = 0; int kind = 0; std::vector<std::pair<int64_t, int64_t>> bounds; };
 
 struct View { void* ptr = nullptr; uint32_t width = 1; bool sgn = false; void* b_ptr = nullptr; bool dirty_w = false; };
-// Set when a host write lands on a signal the model does not already track as an input; the model re-runs its combinational logic.
-inline bool g_dirty = true;
+// Counts host writes to signals that a model does not track as inputs. Each model compares it with the count it last
+// saw, and recalculates its combinational logic when they differ.
+inline uint64_t g_host_writes = 1;
 
 // The value the design itself stored: forced bits come from `base`, the others from the visible value.
 template <class T, class M> T host_unforced(const T& shown, const M& forced, const T& base) {
@@ -767,7 +768,7 @@ inline uint64_t v_read64(const View& v) {
     uint64_t x; std::memcpy(&x, v.ptr, 8); return x;
 }
 inline void v_write(const View& v, const uint64_t* in) {
-    if (v.dirty_w) g_dirty = true;
+    if (v.dirty_w) ++g_host_writes;
     if (v.b_ptr) {
         const uint32_t n = nwords(v.width); uint64_t* pa = static_cast<uint64_t*>(v.ptr); uint64_t* pb = static_cast<uint64_t*>(v.b_ptr);
         const uint64_t tm = (v.width % 64u) ? mask64(v.width % 64u) : ~0ULL;
@@ -803,7 +804,7 @@ struct Planes {
     explicit Planes(uint32_t n) { if (n <= 8) { a = sa; b = sb; } else { ha.assign(n, 0); hb.assign(n, 0); a = ha.data(); b = hb.data(); } }
 };
 inline void v_write_ab(const View& v, const uint64_t* a, const uint64_t* b) {
-    if (v.dirty_w) g_dirty = true;
+    if (v.dirty_w) ++g_host_writes;
     const uint32_t n = nwords(v.width);
     if (!v.b_ptr) { Planes t(n); for (uint32_t i = 0; i < n; ++i) t.a[i] = a[i] & ~b[i]; v_write(v, t.a); return; }
     const uint64_t tm = (v.width % 64u) ? mask64(v.width % 64u) : ~0ULL;
