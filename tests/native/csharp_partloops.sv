@@ -38,7 +38,26 @@ module csharp_partloops;
         turned[(c * 8 + r) * 4 +: 4] = grid[(r * 8 + c) * 4 +: 4];
   end
 
+  // A round robin arbiter: nested loops with a variable of their own.
+  logic [4:0][2:0] want, last, grant;
+  logic [4:0] granted, taken, empty;
+  assign want = flat[14:0];
+  assign empty = seed[27:23];
+  always_comb begin
+    taken = '0;
+    for (int o = 0; o < 5; o++) begin
+      granted[o] = 0;
+      grant[o] = '0;
+      for (int k = 1; k <= 5; k++) begin
+        automatic int i = (int'(last[o]) + k) % 5;
+        if (!granted[o] && !empty[i] && int'(want[i]) == o) begin granted[o] = 1; grant[o] = 3'(i); end
+      end
+      if (granted[o]) taken[grant[o]] = 1;
+    end
+  end
+
   always_ff @(posedge clk) begin
+    for (int o = 0; o < 5; o++) if (granted[o]) last[o] <= grant[o];
     seed <= {seed[30:0], seed[31] ^ seed[21] ^ seed[1] ^ seed[0]};
     flat <= next;
     for (int i = 1; i < 32; i++) if (we && wa == 5'(i)) file[i] <= seed + b;
@@ -48,7 +67,7 @@ module csharp_partloops;
       if (flat[i * 32 +: 8] == seed[7:0]) break;
       mark[i] <= mark[i] ^ flat[i * 32 + 3];
     end
-    hash <= {hash[26:0], hash[31:27]} ^ a ^ b ^ odd[31:0] ^ odd[99:68] ^ turned[95:64];
+    hash <= {hash[26:0], hash[31:27]} ^ a ^ b ^ odd[31:0] ^ odd[99:68] ^ turned[95:64] ^ {grant, taken, granted, 7'b0};
   end
   assign ra = seed[4:0];
   assign rb = seed[9:5];
@@ -59,6 +78,7 @@ module csharp_partloops;
     flat = '0;
     file = '0;
     grid = '0;
+    last = '0;
     for (int n = 0; n < 2000; n++) begin
       #1 clk = 1;
       #1 clk = 0;

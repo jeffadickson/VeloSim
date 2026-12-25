@@ -293,7 +293,14 @@
             if (depth > 200) return false;
             switch (s->object_type()) {
                 case OT::Begin:
-                    if (!lst(s, "Variables").empty()) return false;
+                    if (!lst(s, "Array_vars").empty()) return false;
+                    for (Node* variable : lst(s, "Variables")) {
+                        switch (variable->object_type()) {
+                            case OT::BitVar: case OT::LogicVar: case OT::ByteVar: case OT::ShortIntVar: case OT::IntVar: case OT::LongIntVar: break;
+                            default: return false;
+                        }
+                        if (!plain_value(ref1(variable, "Expr"), plain_value)) return false;
+                    }
                     for (Node* part : lst(s, "Stmts")) if (!again(part, again, depth + 1)) return false;
                     return true;
                 case OT::IfStmt: case OT::IfElse:
@@ -382,11 +389,11 @@
     static constexpr size_t kUnrolledSize = 256 * 1024; // Characters of code that a loop may turn into
     size_t unrolled_size_ = 0;                          // of the unrolled loops within the current one
 
-    // Whether a loop body reads or writes parts of a vector of several words. A part at a variable place needs
-    // a range check, a word address and shifts across two words. Once the index is a constant, they are gone.
+    // Whether a loop body reads or writes parts of a vector at places that depend on the index. Such a part needs
+    // range checks, masks and shifts, and a wide vector a word address too. Once the index is a constant, they are gone.
     static bool gains_from_unrolling(std::string_view text, std::string_view index) {
         if (text.find("co_await") != std::string_view::npos || text.find(index) == std::string_view::npos) return false;
-        for (const std::string_view part : {".extract_u64(", ".extract<", ".set_u64(", ".set_wide(", ".get64("})
+        for (const std::string_view part : {".extract_u64(", ".extract<", ".set_u64(", ".set_wide(", ".get64(", "vsim_bit(", "vsim_slice_shr(", "vsim_smod("})
             if (text.find(part) != std::string_view::npos) return true;
         return false;
     }
