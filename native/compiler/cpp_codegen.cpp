@@ -29972,6 +29972,46 @@ protected:
         const std::string prev = "prev_e" + std::to_string(k);
         return packs_edges(k) ? "((" + edge_word(prev, i / 64) + " >> " + std::to_string(i % 64) + ") & 1ULL)" : prev + "_" + std::to_string(i);
     }
+    // Which clocks logic drives, for each part. Registers, constants and pins have their value before the first process
+    // starts, and so has what copies or inverts one of them.
+    std::vector<std::vector<char>> rises_at_start() const {
+        std::unordered_map<int, std::vector<const Item*>> writers;
+        for (const auto& it : items_)
+            for (int w : it->rw.writes) writers[w].push_back(it.get());
+        std::unordered_map<int, const Sig*> sigs;
+        std::unordered_map<std::string_view, int> ids;
+        for (const auto& s : sigs_) {
+            sigs.emplace(s->id, s.get());
+            if (!s->copy_of) ids.emplace(std::string_view(s->cpp).substr(s->cpp.find('.') + 1), s->id);
+        }
+        const auto by_logic = [&](int id) {
+            for (std::set<int> seen; seen.insert(id).second;) {
+                const auto by = writers.find(id);
+                if (by == writers.end()) return false;
+                std::set<int> from;
+                for (const Item* it : by->second) {
+                    if (it->k != IK::Cont && it->k != IK::Bind && it->k != IK::Comb) return false;
+                    for (int r : it->rw.reads) {
+                        const auto sig = sigs.find(r);
+                        if (r != id && (writers.contains(r) || (sig != sigs.end() && (sig->second->top_port || host_writes(sig->second))))) from.insert(r);
+                    }
+                }
+                if (from.empty()) return false;
+                const auto only = sigs.find(*from.begin());
+                if (from.size() > 1 || only == sigs.end() || only->second->w != 1) return true;
+                id = *from.begin(); // A copy or the inverse
+            }
+            return true; // It depends on itself
+        };
+        std::vector<std::vector<char>> found(parts_.size());
+        for (size_t k = 0; k < parts_.size(); ++k)
+            for (const auto& code : parts_[k].edge_code) {
+                std::set<int> named;
+                named_storage(code, ids, named);
+                found[k].push_back(std::any_of(named.begin(), named.end(), by_logic));
+            }
+        return found;
+    }
     std::string set_last_level(size_t k, size_t i, const std::string& value) const {
         std::string prev = "prev_e" + std::to_string(k);
         if (!packs_edges(k)) return prev + "_" + std::to_string(i) + " = " + value + ";";
@@ -33370,22 +33410,21 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         // `initial` reads continuously-assigned nets (`wire [2:0] X = 3'b110; ... if (sub[0].x ...)`) with
         // their driven values (IEEE 1800 leaves the order unspecified; Verilator constant-folds them).
         o += "    init_static();\n";
+        // What logic makes 1 rises at time 0, so the level from before it settles counts. A declaration initializer comes
+        // before every process (6.8): a clock declared as 1 has no edge at time 0.
+        const auto rising = rises_at_start();
+        const auto last_levels = [&](size_t k, bool by_logic) {
+            for (size_t i = 0; i < parts_[k].edge_code.size(); ++i)
+                if (rising[k][i] == by_logic) o += "    " + set_last_level(k, i, parts_[k].edge_code[i]) + "\n";
+        };
+        for (size_t k = 0; k < parts_.size(); ++k) last_levels(k, true);
         for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
-        // Declaration initializers establish the history before time-zero processes (6.8).
         if (startup_edges_ || use_coro_)
-            for (size_t k = 0; k < parts_.size(); ++k)
-                for (size_t i = 0; i < parts_[k].edge_code.size(); ++i)
-                    o += "    " + set_last_level(k, i, parts_[k].edge_code[i]) + "\n";
+            for (size_t k = 0; k < parts_.size(); ++k) last_levels(k, false);
         if (startup_edges_) {
             const auto compared = compared_changes(parts_[0]);
             for (size_t i = 0; i < compared.size(); ++i)
                 if (compared[i]) o += "    prev_c0_" + std::to_string(i) + " = " + parts_[0].chg_code[i] + ";\n";
-        }
-        else if (use_coro_ && !opts_.x_initial_edge) {
-            // A declaration initializer comes before every process, so a clock declared as 1 has no edge at time 0.
-            for (size_t k = 0; k < parts_.size(); ++k)
-                for (size_t i = 0; i < parts_[k].edge_code.size(); ++i)
-                    o += "    " + set_last_level(k, i, parts_[k].edge_code[i]) + "\n";
         }
         const bool sync_initial_nba = !use_coro_ && !has_delay_ &&
             std::any_of(items_.begin(), items_.end(), [](const auto& it) { return it->k == IK::Initial; });
@@ -33432,7 +33471,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             for (size_t i = 0; i < parts_[k].edge_code.size(); ++i) {
                 if (opts_.x_initial_edge)
                     o += "    " + set_last_level(k, i, "static_cast<uint8_t>((" + parts_[k].edge_code[i] + ") ^ 1u)") + "\n";
-                else
+                else if (use_coro_ || !rising[k][i]) // Without processes that wait, the first evaluation sees the rise.
                     o += "    " + set_last_level(k, i, parts_[k].edge_code[i]) + "\n";
             }
             const auto compared = compared_changes(parts_[k]);

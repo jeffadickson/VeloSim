@@ -8,6 +8,8 @@ Uses the folders, sources and designs of speed.py. For each design it compares
   - at two times, the end included, the value of every register, memory element and stored wire.
 VeloSim's models are the optimized ones, without waveforms: the state is read out after the step (--save-state). Wires
 that the optimizer removed can't be compared. Their values show in whatever they feed.
+The simulators draw different random numbers. Where results differ, VeloSim runs again with other seeds, and what changes
+with the seed is reported as a note. So is the same text in another order.
 """
 import argparse
 import concurrent.futures
@@ -21,6 +23,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 
 import speed
@@ -36,6 +39,7 @@ LEGAL = {
     "Vortex": r"mem_rsp.*data|\.rsp_data(_in)?$|\.core_rsp_in_data$",
 }
 MOST = 20  # Differences listed for each design
+SEEDS = range(2, 12)  # For designs that draw random numbers, whose sequence differs between the simulators
 
 
 def values(path: Path) -> dict:
@@ -68,6 +72,12 @@ def values(path: Path) -> dict:
     return {name: found[code] for name, code in codes.items() if code in found and name not in twice}
 
 
+def printed(run) -> list:
+    """The text of a run, without Verilator's own lines about $finish."""
+    # Initial blocks may start in any order, RTLMeter's too.
+    return sorted((l for l in run.output.splitlines() if not l.startswith("- ")), key=lambda l: not l.startswith("RTLMeter:"))
+
+
 def first_time(path: Path) -> int:
     with open(path, encoding="utf-8", errors="replace") as file:
         for line in file:
@@ -95,18 +105,21 @@ class Comparison:
             cycles = int(cycles * min(max(self.seconds / max(probe.cpu, 0.01), 2), 20))
         runs = {side: self.run(design, exe, side, f"+max_cycles={cycles}") for side, exe in models.items()}
         (ours_in, ours), (theirs_in, theirs) = runs["velosim"], runs["verilator"]
-        found = []
+        found, notes = [], []
         if ours.cycles != theirs.cycles:
             found.append(f"{ours.cycles} cycles, Verilator {theirs.cycles}")
 
-        def text(run):  # Without Verilator's own lines about $finish. Initial blocks may start in any order, RTLMeter's too.
-            lines = [l for l in run.output.splitlines() if not l.startswith("- ")]
-            return sorted(lines, key=lambda l: not l.startswith("RTLMeter:"))
-        a, b = text(ours), text(theirs)
+        a, b = printed(ours), printed(theirs)
         if a != b:
             at = next((n for n, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
             show = [lines[at][:150] if at < len(lines) else "(end)" for lines in (a, b)]
-            found.append(f"text differs from line {at + 1}: {show[0]!r}, Verilator {show[1]!r}")
+            where = f"from line {at + 1}: {show[0]!r}, Verilator {show[1]!r}"
+            if sorted(a) == sorted(b):
+                notes.append(f"same text in another order {where}")
+            elif self.random_text(design, models, cycles, a, b):
+                notes.append(f"text depends on random numbers {where}")
+            else:
+                found.append(f"text differs {where}")
 
         def files(folder):
             return {f.relative_to(folder): f for f in sorted(folder.rglob("*"))
@@ -114,24 +127,47 @@ class Comparison:
         a, b = files(ours_in), files(theirs_in)
         found += [f"only {'VeloSim' if f in a else 'Verilator'} wrote the file {f}" for f in sorted(a.keys() ^ b.keys())]
         found += [f"the file {f} differs" for f in sorted(a.keys() & b.keys()) if a[f].read_bytes() != b[f].read_bytes()]
-        return found, theirs.cycles, theirs.cycles < cycles
+        return found, notes, theirs.cycles, theirs.cycles < cycles
+
+    def random_text(self, design, models, cycles, ours, theirs) -> bool:
+        """Whether other seeds explain the difference: VeloSim then prints Verilator's lines and not its own."""
+        extra, missing = Counter(ours) - Counter(theirs), Counter(theirs) - Counter(ours)
+        before = (extra, missing)
+        for tried, seed in enumerate(SEEDS):
+            if tried == 3 and (extra, missing) == before:  # Nothing here depends on the seed.
+                break
+            try:
+                run = self.run(design, models["velosim"], "velosim", f"+verilator+seed+{seed}", f"+max_cycles={cycles}")[1]
+            except Failure:
+                continue
+            lines = Counter(printed(run))
+            extra = Counter({l: n for l, n in extra.items() if lines[l] >= ours.count(l)})
+            missing = Counter({l: n for l, n in missing.items() if lines[l] < theirs.count(l)})
+            if not extra and not missing:
+                return True
+        return False
+
+    def stored(self, design, models, when, *args) -> dict:
+        """Every stored value of VeloSim's model at a time."""
+        folder = self.bench.work / design.name / "state-velosim"
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir(parents=True)
+        for f in design.long_files:
+            shutil.copy(f, folder)
+        speed.command([models["velosim"], *design.long_args, *args, f"+state_time={when}"], folder, folder / "run.log", self.seconds * 40 + 120, what="state")
+        if not (folder / "state.vcd").is_file():
+            raise Failure(f"state: VeloSim's model ended before time {when}")
+        found = values(folder / "state.vcd")
+        (folder / "state.vcd").unlink()
+        return found
 
     def state(self, design, models, cycles) -> dict:
         """Compare every stored value after the falling clock edge that ends a cycle."""
         folder, _ = self.run(design, models["verilator"], "verilator", "+trace", "+state", f"+max_cycles={cycles}")
         theirs = folder / "trace.vcd"
         when = first_time(theirs)
-        ours = self.bench.work / design.name / "state-velosim"
-        shutil.rmtree(ours, ignore_errors=True)
-        ours.mkdir(parents=True)
-        for f in design.long_files:
-            shutil.copy(f, ours)
-        speed.command([models["velosim"], *design.long_args, f"+state_time={when}"], ours, ours / "run.log", self.seconds * 40 + 120, what="state")
-        if not (ours / "state.vcd").is_file():
-            raise Failure(f"state: VeloSim's model ended before time {when}")
-        a, b = values(ours / "state.vcd"), values(theirs)
+        a, b = self.stored(design, models, when), values(theirs)
         theirs.unlink()
-        (ours / "state.vcd").unlink()
         shared = a.keys() & b.keys()
         legal = re.compile(LEGAL.get(design.name, "$^"))
 
@@ -140,17 +176,42 @@ class Comparison:
                 return False
             return not legal.search(f"{name[0]}.{name[1]}")
         wrong = sorted(n for n in shared if differs(n))
+        wrong, random = self.without_random(design, models, when, a, b, wrong)
         return {"cycles": cycles, "time": when, "compared": len(shared), "bits": sum(int(n[2]) for n in shared),
-                "only_velosim": len(a) - len(shared), "only_verilator": len(b) - len(shared), "different": len(wrong),
+                "only_velosim": len(a) - len(shared), "only_verilator": len(b) - len(shared), "different": len(wrong), "random": random,
                 "first": [f"{scope}.{name} [{width} bits]: {a[scope, name, width][:80]}, Verilator {b[scope, name, width][:80]}"
                           for scope, name, width in wrong[:MOST]]}
 
+    def without_random(self, design, models, when, ours, theirs, wrong) -> tuple:
+        """Drop the names whose differing bits all depend on random numbers. Returns the rest and how many were dropped."""
+        def bits(value):
+            return int(value, 2) if set(value) <= {"0", "1"} else None
+        differ = {n: bits(ours[n]) ^ bits(theirs[n]) for n in wrong if None not in (bits(ours[n]), bits(theirs[n]))}
+        left, moved = dict(differ), False
+        for tried, seed in enumerate(SEEDS):
+            if not left or (tried == 3 and not moved):  # Nothing here depends on the seed.
+                break
+            try:
+                other = self.stored(design, models, when, f"+verilator+seed+{seed}")
+            except Failure:  # The program can end earlier with other numbers.
+                continue
+            for name in list(left):
+                value = bits(other.get(name, "x"))
+                if value is None:
+                    continue
+                moved = moved or value != bits(ours[name])
+                left[name] &= ~(value ^ bits(ours[name]))
+                if not left[name]:
+                    del left[name]
+        rest = [n for n in wrong if n not in differ or n in left]
+        return rest, len(wrong) - len(rest)
+
     def design(self, design) -> dict:
-        start, result = time.time(), {"differences": [], "states": []}
+        start, result = time.time(), {"differences": [], "notes": [], "states": []}
         try:
             models = {"velosim": self.bench.velosim(design, False)[0], "verilator": self.bench.verilator(design, True)[0]}
             result["build"] = round(time.time() - start)
-            result["differences"], result["cycles"], result["ended"] = self.outputs(design, models)
+            result["differences"], result["notes"], result["cycles"], result["ended"] = self.outputs(design, models)
             last = result["cycles"] - 1 if result["ended"] else result["cycles"]
             for cycles in sorted({max(last // 10, 1), last}):
                 result["states"].append(self.state(design, models, cycles))
@@ -182,7 +243,10 @@ def report(night: dict) -> str:
     for name, r in sorted(night["designs"].items()):
         found = [f"- not compared: {r['failure']}"] if "failure" in r else []
         found += [f"- {d}" for d in r["differences"]]
+        found += [f"- note: {n}" for n in r["notes"]]
         for s in r["states"]:
+            if s["random"]:
+                found.append(f"- note: after {s['cycles']:,} cycles, {s['random']:,} names differ in bits that depend on random numbers")
             if s["different"]:
                 found += [f"- after {s['cycles']:,} cycles, {s['different']:,} of {s['compared']:,} names differ:", *(f"  - `{d}`" for d in s["first"])]
         if found:

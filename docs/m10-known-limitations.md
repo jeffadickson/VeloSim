@@ -1784,8 +1784,12 @@ adapter through `SYSTEMC_INCLUDE` and `SYSTEMC_LIBDIR` or in `/usr`. Without the
 - `%m` starts with `top` whatever the module instance is called, unless the model is generated with `--vpi`.
 - Tested on Linux with SystemC 2.3.4 only.
 
-## Nets that are constantly 1, at time 0
+## Edges at time 0, and random numbers
 
+- When logic makes a signal 1 at time 0, `@(posedge signal)` sees the edge, so an asynchronous reset that is high from the
+  start resets its registers. IEEE 1800-2023 allows both, because the logic races with the processes that start. Verilator
+  counts the edge with `-O0`, and with optimizations unless it folds the logic into the event. A register declared as 1 has
+  no edge (6.8), and neither has what only copies or inverts one of these or a pin.
 - A net driven by a constant 1 (`assign tck = 1'b1;`) has its value before the first process runs, so `@(posedge tck)` sees
   no edge. IEEE 1800-2023 would let the change from x to 1 count, in a race with the processes that start. Verilator counts
   it or not depending on what it inlines: with `-fno-inline` it gives VeloSim's result. RTLMeter's XiangShan has one such
