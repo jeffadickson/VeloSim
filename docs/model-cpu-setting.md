@@ -30,8 +30,29 @@ runs vary by about 20%, so only larger differences mean something.
 VeeR EH1 has two VeloSim runs. For each simulator, the program output was the same for every setting.
 
 Before models recalculated only what a change reaches, VeeR EH1 ran at 0.77 with either setting. The AVX2 code for registers of 65 to 191
-bits was the main cause, so the generated `Wide` type now uses it from 193 bits on, and shorter values have no padding.
-That made XuanTie E902 5 to 14% faster with every setting. The other designs didn't change measurably.
+bits was the main cause, because it read whole blocks right after they had been written word by word, which stalls the processor.
+
+## Wide vectors
+
+Vectors of more than 64 bits are `Wide` in a generated model. It is written in C++ without instructions of one processor, so the
+same model serves x86-64 and ARM. What decides its speed is a form that the compiler recognizes:
+
+- Clang turns copies, AND, OR, XOR and choices of up to 16 words into vector instructions by itself, SSE2 in a portable build.
+  Written by hand with SSE2, 128-bit logic was no faster, and a choice between two values was twice as slow.
+- Longer logic, and every comparison from four words on, uses blocks of four words (Clang's vector types).
+- Add and subtract use the compiler's carry functions, and their loops are unrolled, so they become one chain of add-with-carry.
+- A shift of up to eight words by a variable amount has no branches. A constant amount and longer vectors take the direct loop.
+
+On whole designs (December 25, 2026, one thread, median of 15 to 21 paired runs, speed relative to the previous code):
+
+| Design | portable | x86-64-v3 |
+|---|---|---|
+| ModExp, 1,024-bit adders | 1.11 | 1.07 |
+| CVFPU | 1.01 | 1.12 |
+| Ibex | not measured | 1.08 |
+| AES, ChaCha20, VeeR EH1 | 0.96 to 1.02 | 0.97 to 1.00 |
+
+Two copies of the same program differ by up to 4% in this comparison.
 
 Larger gains need loops that the compiler can vectorize in the first place, which the next section describes.
 
@@ -40,7 +61,7 @@ Larger gains need loops that the compiler can vectorize in the first place, whic
 `native/compiler/cpp_codegen_loops.inc` gives array code a form that Clang can vectorize, with any CPU setting:
 
 - A `for` loop that declares its counter and has constant bounds becomes a plain C++ loop with a local counter. Its body may hold assignments,
-  conditions and further loops. Function calls, `break` and delays keep the general form, and so does a model with VPI, tracing or coverage.
+  to fields of structures too, `if`, `case` and further loops. Function calls, `break` and delays keep the general form, and so does a model with VPI, tracing or coverage.
 - An array element whose index can't leave the array is read and written without a bounds check.
 - `sum += value` as the only statement of a loop adds up in a local variable and is cut to its width once.
 - An array that a clock rewrites largely, such as a delay line, gets a second array for its nonblocking assignments. The commit copies the range
