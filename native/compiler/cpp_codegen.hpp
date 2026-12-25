@@ -76,6 +76,8 @@ struct EmitOptions {
     bool allow_delays = true;
     /// Keep per-instance process boundaries in native two-state code.
     bool inline_processes = true;
+    /// Above this many signals, a model inherits its plain signals from classes of its own. Tests lower it.
+    size_t members_per_model = 60000;
     /// Compute a wire that is read once where it is read, without storing it (--no-fold-wires disables).
     bool fold_wires = true;
     bool keep_unread = false; // Generate logic whose result nothing reads, too
