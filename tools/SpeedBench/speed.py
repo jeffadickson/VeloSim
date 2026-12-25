@@ -651,7 +651,9 @@ class Bench:
             if option.startswith("-G"):
                 elaborate += ["-G", option[2:]]
             elif option == "--timescale":
-                generate += [option, next(options)]
+                scale = next(options)
+                elaborate += [option, scale]  # Time literals become numbers there.
+                generate += [option, scale]
             elif option in ("--unroll-count", "--unroll-stmts"):  # These only tune Verilator.
                 next(options)
             elif option in ("--autoflush", "--no-assert-case"):
