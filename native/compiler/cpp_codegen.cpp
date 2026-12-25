@@ -465,11 +465,11 @@ public:
     bool general_timing() const { return general_timing_; }
     // Whether delays compiled into the model make it recalculate more logic after each change than a scheduler costs.
     bool settles_too_much() const {
-        if (use_coro_ || skips_settle_ || !has_delay_ || opts_.threads != 1 || parts_.size() != 1) return false;
-        size_t code = 0;
-        for (int i : parts_[0].comb) code += items_[static_cast<size_t>(i)]->code.size();
-        return code > 16384;
+        return settled_code() > 16384;
     }
+    // Set before run(): end it as soon as it is clear that the scheduler has to run the design. A large design takes a minute.
+    bool stops_early_ = false;
+    bool stopped_for_settling() const { return stopped_for_settling_; }
     bool skips_settle() const { return skips_settle_; }
     // Wires without storage that the finished model still refers to, which must then keep it.
     std::unordered_set<std::string> misplaced_wires(const EmitResult& result) const {
@@ -491,6 +491,14 @@ public:
     }
 
 protected:
+    bool stopped_for_settling_ = false;
+    size_t settled_code() const {
+        if (use_coro_ || skips_settle_ || !has_delay_ || opts_.threads != 1 || parts_.size() != 1) return 0;
+        size_t code = 0;
+        for (int i : parts_[0].comb) code += items_[static_cast<size_t>(i)]->code.size();
+        return code;
+    }
+
     const UhdmDatabase& db_;
     UhdmDatabase synth_db_;
     EmitOptions opts_;
@@ -24373,11 +24381,22 @@ protected:
         // Only a settle loop needs to see its writes, and only if it can't compare what a pass left behind.
         const bool all = cov_active_;
         find_value_loops();
+        size_t settled = 0;
         for (size_t i = 0; i < items_.size(); ++i) {
             const auto loop = loop_of_.find(static_cast<int>(i));
             track_ = cyclic_ && (all || (loop != loop_of_.end() && !value_loops_.contains(loop->second)));
             gen_item(*items_[i]);
             use_sources(items_[i]->rw);
+            if (!stops_early_) continue;
+            if (has_delay_ && mixed_clock_scope_ && !general_timing_) calendar_limit(mixed_clock_scope_, "mixed scope timescales");
+            if (calendar_limited(res_)) return;
+            // So much logic is still too much when the parts that nothing reads are gone.
+            const Item& it = *items_[i];
+            if (it.k == IK::Cont || it.k == IK::Bind || it.k == IK::Comb) settled += it.code.size();
+            if (settled > 1'000'000 && has_delay_ && !use_coro_ && opts_.threads == 1 && res_.ok()) {
+                stopped_for_settling_ = true;
+                return;
+            }
         }
         track_ = cyclic_;
         for (const auto& osc : oscillators_) {
@@ -31127,6 +31146,7 @@ protected:
         // Likewise a combinational block that writes the source and reads the copy, whose statements may be items of their own.
         std::unordered_map<int, std::set<int>> group_reads;
         std::unordered_map<int, std::vector<const Item*>> block_writers;
+        std::unordered_map<int, std::vector<const Item*>> process_writers;
         for (const auto& it : items_) {
             if (it->k == IK::Cont || it->k == IK::Bind) continue;
             if (it->k == IK::Comb) {
@@ -31135,6 +31155,7 @@ protected:
                 continue;
             }
             written.insert(it->rw.writes.begin(), it->rw.writes.end());
+            for (int w : it->rw.writes) process_writers[w].push_back(it.get());
             named_storage(reached_code(it->code), ids, read);
             // The reads of a clocked process also name its clocks, which it doesn't read at another time.
             if (it->k != IK::Seq) read.insert(it->rw.reads.begin(), it->rw.reads.end());
@@ -31151,9 +31172,9 @@ protected:
             if (a->akind || a->static_prop || a->function_local || a->block_array || a->forced || host_writes(a.get()) || a->cpp.starts_with("f_") ||
                 a->elem_is_str || a->elem_is_event || a->elem_cls) continue;
             arrays[a->id] = a.get();
-            if (written.count(a->id) && std::any_of(items_.begin(), items_.end(), [&](const auto& it) {
-                    return it->k != IK::Cont && it->k != IK::Bind && it->k != IK::Comb && it->rw.writes.count(a->id) && stores_array(reached_code(it->code), a->cpp);
-                })) stored_directly.insert(a->id);
+            const auto by = process_writers.find(a->id);
+            if (by != process_writers.end() && std::any_of(by->second.begin(), by->second.end(), [&](const Item* it) { return stores_array(reached_code(it->code), a->cpp); }))
+                stored_directly.insert(a->id);
         }
         const auto whole_array = [&](Node* n, const std::set<int>& named) -> Arr* {
             if (!n || n->object_type() != OT::RefObj || named.size() != 1) return nullptr;
@@ -31916,8 +31937,10 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             if (cheap_to_compare(*a)) plain.insert(a->id);
         value_loops_.clear();
         for (const auto& [item, loop] : loop_of_) value_loops_.insert(loop);
-        for (const auto& [item, loop] : loop_of_)
-            if (!std::ranges::includes(plain, items_[static_cast<size_t>(item)]->rw.writes)) value_loops_.erase(loop);
+        for (const auto& [item, loop] : loop_of_) {
+            const auto& writes = items_[static_cast<size_t>(item)]->rw.writes;
+            if (!std::all_of(writes.begin(), writes.end(), [&](int id) { return plain.contains(id); })) value_loops_.erase(loop);
+        }
     }
 
     // A small array of plain values that the model stores itself. A settle loop copies it
@@ -34635,6 +34658,8 @@ EmitResult Gen::run() {
     if ((has_named_events_ || has_ipc_) && !use_coro_) {
         calendar_limit(top_node_, "named events and IPC primitives require two-state coroutine execution");
     }
+    const auto needs_scheduler = [&] { return stopped_for_settling_ || (stops_early_ && calendar_limited(res_)); };
+    if (needs_scheduler()) return std::move(res_);
     std::stable_partition(items_.begin(), items_.end(), [](const std::unique_ptr<Item>& it) {
         return it->is_event_init;
     });
@@ -34663,6 +34688,7 @@ EmitResult Gen::run() {
         for (auto& a : arrs_) a->forget_stores();
         gen_all();
     }
+    if (needs_scheduler()) return std::move(res_);
     // A net written by a process or a task is not left floating.
     for (const auto& it : items_) note_net_writes(it->rw, it->k == IK::Cont || it->k == IK::Bind);
     for (const auto& f : fns_) note_net_writes(f->rwset, false);
@@ -34686,6 +34712,12 @@ EmitResult Gen::run() {
             for (Sig* sig : part.nba_sigs)
                 if (sig->w > 64 || sig->vkind != 0)
                     calendar_limit(top_node_, "timed NBA to wide or nonintegral variable");
+    if (needs_scheduler()) return std::move(res_);
+    // The final names make the code a little longer, so it can't fall below the limit of settles_too_much().
+    if (stops_early_ && res_.ok() && settled_code() > 20000) {
+        stopped_for_settling_ = true;
+        return std::move(res_);
+    }
     // Final pass: emit code with the final names and partition-local edge tables.
     reset_coro_emit();
     proven_cases_.clear();
@@ -34745,6 +34777,9 @@ EmitResult generate_model(const UhdmDatabase& db, const EmitOptions& opts) {
     };
     EmitResult result;
     bool timing = false;
+    // The first attempt may end before it is complete. If the scheduler can't run the design either, it is repeated in
+    // full, for its model or for all of its messages.
+    bool early = true, stopped = false, settling = false;
     // Classes that the constraint solver draws, because no specialized plan fits all their constraints.
     std::unordered_set<const UhdmNode*> solved;
     for (;;) {
@@ -34753,9 +34788,22 @@ EmitResult generate_model(const UhdmDatabase& db, const EmitOptions& opts) {
         {
             Gen g(db, opts, timing);
             g.chosen_ = &solved;
+            g.stops_early_ = early && !timing && opts.enable_coroutines;
             attempt = generate(g);
-            limited = !timing && opts.enable_coroutines && (g.calendar_limited(attempt) || (attempt.ok() && g.settles_too_much()));
+            limited = !timing && opts.enable_coroutines && (g.calendar_limited(attempt) || g.stopped_for_settling() || (attempt.ok() && g.settles_too_much()));
+            if (limited && g.stops_early_) stopped = true;
+            if (g.stopped_for_settling()) settling = true;
             better = result.header_source.empty() || g.skips_settle();
+            if (stopped && !limited && (!attempt.ok() || (settling && !g.skips_settle()))) {
+                early = stopped = settling = timing = false;
+                solved.clear();
+                result = {};
+                continue;
+            }
+            if (g.stopped_for_settling()) {
+                timing = true;
+                continue;
+            }
             more = !limited && g.more_general(solved, attempt.ok());
         }
         if (attempt.ok() && better) result = std::move(attempt);
