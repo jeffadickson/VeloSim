@@ -7,7 +7,7 @@ difference. The designs are legal, free of races and never read an unset value, 
 export VFE=.../vfe-cs READER=.../velosim_csharp_uhdm VERILATOR=.../bin/verilator
 python3 -B tools/RandomDesigns/nightly.py --minutes 6 --out nightly         # new seeds each day, sorted by whose fault it is
 python3 -B tools/RandomDesigns/run.py 1 500 --out found                    # against Verilator 5.050
-python3 -B tools/RandomDesigns/run.py 1 500 --against trace,save,check,O3  # VeloSim's options against each other
+python3 -B tools/RandomDesigns/run.py 1 500 --against trace,save,check,share,O3  # VeloSim's options against each other
 python3 -B tools/RandomDesigns/run.py 1 500 --against four                 # four-state against two-state models
 python3 -B tools/RandomDesigns/shrink.py found/s17.sv                      # a shorter design with the same difference
 ```
@@ -27,8 +27,9 @@ default size take about 5 minutes against Verilator.
 ## Reading the results
 
 - Verilator 5.050 refuses about 5% of the designs, and about 1% differ because of its own faults. Known ones: a narrow
-  cast of a wide right shift, double shifts that are merged, `%` on a packed array of a signed named type (the array as a whole
-  is unsigned, IEEE 1800-2023 7.4.1), and a signed right shift by at least the width. Check the standard for each difference.
+  cast of a wide right shift, double shifts that are merged, and a signed right shift by at least the width. Check the standard for each difference.
+- Verilator takes a packed array of a signed named type for signed, although the array as a whole is unsigned (IEEE 1800-2023
+  7.4.1). The generator leaves such arrays out, unless `gen.py` gets `--signed-arrays`.
 - Four-state models refuse many designs with arrays or records. That is a clear error and not a difference.
 - Legal differences at time 0 between two-state and four-state models, which `gen.py --four` avoids: a falling clock edge from x to 0,
   and `always @(a)` or `always @*` blocks, which don't run until something changes.

@@ -7,8 +7,8 @@ Each design runs on VeloSim and Verilator, and on one more kind of VeloSim model
 design compares a four-state with a two-state model instead. The seeds follow from the date, so each night has its own.
 Every finding is printed with its seed, in one of these groups:
 
-    VELOSIM    VeloSim's fault for certain: it crashes, hangs, writes C++ that doesn't compile, or two of its models differ
-    CHECK      VeloSim and Verilator differ, or only VeloSim refuses the design. Read the design and the standard
+    VELOSIM    VeloSim's fault for certain: it crashes, writes C++ that doesn't compile, or two of its models differ
+    CHECK      VeloSim and Verilator differ, or only VeloSim refuses the design or takes too long. Read the design and the standard
     VERILATOR  Verilator's fault for certain: without its optimizer it gives VeloSim's result
     REFUSED    Verilator refuses the design or can't build it, or a four-state model refuses it. Only counted
 
@@ -21,13 +21,13 @@ from pathlib import Path
 import run, sim
 
 OWN = ["trace", "save", "check", "nofold"]
-CERTAIN = {"front end crashed", "generator crashed", "bad C++", "model hangs", "model crashed", "model failed", "DIFFERENT"}
+CERTAIN = {"front end crashed", "generator crashed", "bad C++", "model crashed", "model failed", "DIFFERENT"}
 
 
 def judge(folder, seed):
     """A list of (group, text) for the design t.sv in this folder."""
     four = seed % 5 == 0
-    found = run.compare(folder, ["four"] if four else [OWN[seed % 5 - 1]])
+    found = run.compare(folder, ["four"] if four else ["share" if seed % 5 == 1 else OWN[seed // 5 % len(OWN)]])
     out = []
     for partner, kind, detail in found:
         if kind == "same": continue
@@ -53,7 +53,8 @@ def one(seed, a, end):
     if time.time() > end: return seed, None
     with tempfile.TemporaryDirectory(prefix=f"seed{seed}_", dir=sim.WORK) as folder:
         folder = Path(folder)
-        command = [sys.executable, Path(__file__).parent / "gen.py", seed, "--size", a.size, *(["--four"] if seed % 5 == 0 else [])]
+        size = a.size * (3 if seed % 5 == 1 else 1)   # small designs rarely have equal instances
+        command = [sys.executable, Path(__file__).parent / "gen.py", seed, "--size", size, *(["--four"] if seed % 5 == 0 else [])]
         code, text = sim.sh(command, folder, 60)
         if code: return seed, [("CHECK", f"gen.py failed: {sim.brief(text)}")]
         (folder / "t.sv").write_text(text)

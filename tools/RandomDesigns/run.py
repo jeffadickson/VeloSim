@@ -8,6 +8,7 @@
     trace       a model that records waveforms
     save        a model that can save its state
     nofold      a model with every wire kept
+    share       a model whose equal instances share their code however small it is
     check       a model that stops when skipped logic would have changed something
     O3          the optimized model
     four        the four-state model, on designs that such models accept
@@ -20,7 +21,8 @@ import sim
 
 # name: options of the generator, options of the C++ compiler, the version of the settled logic to run
 MODELS = {"trace": (["--trace"], ["-O0", "-DVS_TRACE=1"], "checked"), "save": (["--save-state"], ["-O0"], "plain"),
-          "nofold": (["--no-fold-wires"], ["-O0"], "checked"), "check": ([], ["-O0", "-DVELOSIM_CHECK_SETTLE"], "plain"),
+          "nofold": (["--no-fold-wires"], ["-O0"], "checked"), "share": (["--share-code", "0"], ["-O0"], "checked"),
+          "check": ([], ["-O0", "-DVELOSIM_CHECK_SETTLE"], "plain"),
           "O3": ([], ["-O3"], "plain"), "four": (["--four-state"], ["-O0"], "checked")}
 
 
@@ -43,6 +45,9 @@ def compare(folder, partners):
             options, flags, settle = MODELS[partner]
             kind, text = sim.velosim(folder, partner, options, flags, settle, outside_clock=four)
             detail = kind == "ok" and sim.first_difference(text, base)
+            if partner == "share" and kind == "ok" and not detail:   # its other version reads wires in another way
+                text = sim.sh(["./model"], folder / partner, 30, VELOSIM_SETTLE="plain")[1]
+                detail = sim.first_difference(text, base)
         found.append((partner, "DIFFERENT", detail) if detail else (partner, "same" if kind == "ok" else kind, text))
     return found
 

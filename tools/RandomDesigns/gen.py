@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes one random SystemVerilog design that is legal, free of races and never reads an unset value.
 
-    gen.py SEED [--size 1.0] [--four] > t.sv
+    gen.py SEED [--size 1.0] [--four] [--signed-arrays] > t.sv
 
 Every simulator must print the same text for it. How races are kept out:
 - Each signal carries the set of clock edges after which it can change: P (rising), N (falling), D (divided clock).
@@ -78,13 +78,13 @@ class Ctx:
 
 
 class Gen:
-    def __init__(g, seed, size, four=False):
+    def __init__(g, seed, size, four=False, signed_arrays=False):
         g.r = random.Random(seed); g.seed = seed; g.size = size
         g.default_ok = True
         g.structs = []; g.ustructs = []; g.unions = []; g.pkgfuncs = []; g.pkgparams = []; g.modules = []; g.n = 0
         r = g.r
         g.style = {k: r.random() for k in ("wide", "signed", "arrays", "structs", "pieces", "merge", "latch", "neg", "gate", "div", "async", "partial", "inst", "func", "genfor", "params", "loops", "usel", "enum", "mem", "iface", "task", "clk2", "delay", "ranges", "union", "pack", "math", "hoist", "genif", "instarr", "words", "named")}
-        g.four = four   # a clock from outside and only what four-state models know
+        g.four, g.signed_arrays = four, signed_arrays   # a clock from outside and only what four-state models know
         if g.four:
             g.style.update({k: 0 for k in ("neg", "task", "clk2", "delay", "hoist", "iface")})
             # Four-state models refuse many designs with arrays, so half of the designs go without them.
@@ -119,11 +119,15 @@ class Gen:
     def ptype(g, param_ok=False): return g.ranged(g.ptype0(param_ok))
     def type(g, param_ok=False): return g.ranged(g.type0(param_ok))
 
+    def named_array(g, sizes, t):
+        """A packed array of a named type. Verilator 5.050 takes one of a signed type for signed, which it isn't (IEEE 1800-2023 7.4.1)."""
+        return t if t.signed and not g.signed_arrays else Pk(g.r.choice(sizes), 0, t)
+
     def ptype0(g, param_ok=False):
         r = g.r
         if g.structs and g.on("structs", 0.3): return r.choice(g.structs)
         if g.unions and g.on("union", 0.3): return r.choice(g.unions)
-        if (g.named or g.enums) and g.on("named", 0.2): return Pk(r.choice([2, 3, 4, 5]), 0, r.choice(g.named + g.enums))
+        if (g.named or g.enums) and g.on("named", 0.2): return g.named_array([2, 3, 4, 5], r.choice(g.named + g.enums))
         if g.on("arrays", 0.25): return Pk(r.choice([2, 3, 4, 4, 5, 8]), r.choice([1, 2, 4, 7, 8, 16, 33, 36, 64, 68]) if g.on("wide") else r.choice([1, 2, 3, 4, 8, 8, 9]))
         if g.structs and g.on("structs", 0.12): return PkSt(r.choice([2, 3, 4]), r.choice(g.structs))
         return g.vec(param_ok)
@@ -143,7 +147,7 @@ class Gen:
                 elif g.p(0.2): t = Pk(r.choice([2, 3, 4]), r.choice([2, 4, 8, 9]))
                 elif (g.named or g.enums) and g.on("named", 0.5):
                     t = r.choice(g.named + g.enums)
-                    if g.p(0.4): t = Pk(r.choice([2, 3, 4]), 0, t)
+                    if g.p(0.4): t = g.named_array([2, 3, 4], t)
                 else: t = Vec(g.width(), g.on("signed", 0.3))
                 fs.append((f"f{j}", t))
             g.structs.append(St(f"s{i}_t", fs))
@@ -434,8 +438,10 @@ class Gen:
             return out + ["endcase"]
         if q < 0.93 and g.style["loops"] > 0.15 and len(c.loops) < 2:
             sizes = [s.t.n for s in tg if isinstance(s.t, (Ua, Pk, PkSt))] + [s.t.w for s in tg if isinstance(s.t, Vec) and s.t.w < 40] + [4, 3]
+            room = 512 // (c.loops[0][1] if c.loops else 1)   # nested loops over large arrays take simulators minutes
+            sizes = [n for n in sizes if n <= max(room, 4)]
             n = r.choice(sizes); v = g.new("i")
-            fe = [s for s in tg if isinstance(s.t, (Ua, Pk, PkSt)) and s.name.isidentifier()]
+            fe = [s for s in tg if isinstance(s.t, (Ua, Pk, PkSt)) and s.name.isidentifier() and s.t.n <= room]
             if fe and g.p(0.3):
                 s = r.choice(fe); o = s.t.off
                 return [f"foreach ({s.name}[{v}]) begin"] + ["  " + l for l in g.stmts(tg, op, c.with_(loops=c.loops + [(f"({v} - {o})" if o else v, s.t.n)]), d - 1)] + ["end"]
@@ -803,6 +809,6 @@ class Gen:
 
 
 if __name__ == "__main__":
-    a = argparse.ArgumentParser(); a.add_argument("seed", type=int); a.add_argument("--size", type=float, default=1.0); a.add_argument("--four", action="store_true", help="only what four-state models accept"); a = a.parse_args()
+    a = argparse.ArgumentParser(); a.add_argument("seed", type=int); a.add_argument("--size", type=float, default=1.0); a.add_argument("--four", action="store_true", help="only what four-state models accept"); a.add_argument("--signed-arrays", action="store_true", help="also packed arrays of signed named types"); a = a.parse_args()
     sys.setrecursionlimit(10000)
-    sys.stdout.write(Gen(a.seed, a.size, a.four).design())
+    sys.stdout.write(Gen(a.seed, a.size, a.four, a.signed_arrays).design())
