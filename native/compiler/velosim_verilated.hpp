@@ -3545,9 +3545,9 @@ template<size_t Bytes> constexpr std::array<RegisterBytes, (Bytes + 63) / 64> re
 struct FirstMarks { uint32_t word[3]; uint64_t bits[3]; uint32_t next, end; };
 template<size_t Count, size_t Marks> constexpr std::array<FirstMarks, Count> first_marks(const RegisterAt (&regs)[Count], const ReaderMark (&marks)[Marks]) {
     std::array<FirstMarks, Count> all{};
-    for (size_t r = 0; r + 1 < Count; ++r) {
-        size_t next = r + 1;
-        while (regs[next].first == regs[r].first) ++next;
+    size_t next = Count - 1; // The first register after this one with other readers
+    for (size_t r = Count - 1; r-- > 0;) {
+        if (regs[r + 1].first != regs[r].first) next = r + 1;
         uint32_t m = regs[r].first;
         for (size_t i = 0; i < std::size(all[r].word); ++i) {
             all[r].word[i] = marks[m].word;

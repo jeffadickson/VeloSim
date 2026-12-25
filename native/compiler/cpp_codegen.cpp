@@ -8499,6 +8499,28 @@ protected:
     }
 
     // Runtime description of what the flat element list of `a` stands for.
+    // The calls that register the names of a design. Tens of thousands of them in one function take a compiler minutes,
+    // so they are put into functions of limited size.
+    struct Registrations {
+        std::string functions, group;
+        int count = 0;
+        std::string& next() { // Where the next name goes, with everything that belongs to it
+            if (group.size() > 64 * 1024) close();
+            return group;
+        }
+        void close() {
+            functions += "  void _register_names" + std::to_string(count++) + "(vsim_rt::Runtime& rt) {\n" + group + "  }\n";
+            group.clear();
+        }
+        std::string calls() {
+            if (!count) return group;
+            close();
+            std::string o;
+            for (int i = 0; i < count; ++i) o += "    _register_names" + std::to_string(i) + "(rt);\n";
+            return o;
+        }
+    };
+
     static std::string array_shape(const Arr& a) {
         std::string o;
         if (a.elem_is_real) o += "    rt.arrs.back().kind = 1;\n";
@@ -29477,12 +29499,16 @@ protected:
                 for (const auto& [word, bits] : words) marks += "      {" + std::to_string(word) + ", " + lit(bits) + "},\n";
                 count += words.size();
             }
+            // Compilers limit the work for a constant. Clang stops at a million steps, and each byte takes several.
+            size_t bytes = 0;
+            for (const Sig* s : tested) bytes += s->w / 8 + 1;
+            const std::string when = tested.size() > 8192 || bytes > 48 * 1024 ? "const" : "constexpr";
             o += "    static constexpr vsim_rt::RegisterAt _regs[] = {\n" + list + "      {sizeof(NbaRegs0), 0, " + std::to_string(count) + ", 0}};\n"
                  "    static constexpr vsim_rt::ReaderMark _marks[] = {\n" + marks + "    };\n"
-                 "    static constexpr auto _owner = vsim_rt::register_owners<sizeof(NbaRegs0)>(_regs);\n"
-                 "    static constexpr auto _causes = vsim_rt::register_causes<sizeof(NbaRegs0)>(_regs);\n"
-                 "    static constexpr auto _bytes = vsim_rt::register_bytes(_owner);\n"
-                 "    static constexpr auto _firsts = vsim_rt::first_marks(_regs, _marks);\n"
+                 "    static " + when + " auto _owner = vsim_rt::register_owners<sizeof(NbaRegs0)>(_regs);\n"
+                 "    static " + when + " auto _causes = vsim_rt::register_causes<sizeof(NbaRegs0)>(_regs);\n"
+                 "    static " + when + " auto _bytes = vsim_rt::register_bytes(_owner);\n"
+                 "    static " + when + " auto _firsts = vsim_rt::first_marks(_regs, _marks);\n"
                  "    vsim_rt::mark_changed(static_cast<const NbaRegs0&>(R0), N0, _fired, _causes, _owner, _bytes, _firsts, _marks, _run.data());\n";
         }
         for (const auto& [cause, cells] : always) o += wake_cells(cells, "    ", cause == ~uint64_t{0} ? "" : "_fired & " + lit(cause));
@@ -32377,15 +32403,40 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                     for (auto& [key, g] : last) finish(key.first, key.second, g, true);
                     std::erase_if(run, [&](const Run& ready) { return gone.count(ready.item) != 0; });
                 }
+                // Thousands of calls in one loop take a compiler minutes. Then the calls of a clock go into functions, and
+                // the test of the clock stays here, so that a clock that doesn't tick costs no call.
+                constexpr size_t kManyCalls = 5000, kCallsPerFunction = 64;
+                const bool outline = !counts && pending.empty() && run.size() > kManyCalls;
+                int outlined = 0;
+                std::string calls; // Of the function being filled
+                size_t filled = 0;
                 for (size_t r = 0; r < run.size(); ++r) {
                     const bool opens = r == 0 || run[r - 1].trigger != run[r].trigger;
                     const bool closes = r + 1 == run.size() || run[r + 1].trigger != run[r].trigger;
-                    o += opens ? "        if (t" + std::to_string(run[r].trigger) + ") { " : std::string("          ");
-                    if (counts) o += "_startup_peer_pending = --ready != 0; ";
-                    if (const auto p = pending.find(run[r].item); p != pending.end()) o += "_startup_peer_pending = " + p->second + "; ";
-                    if (cov_active_) o += "_vcov_next |= " + lit(cov_triggers_[run[r].item]) + "; ";
+                    std::string call;
+                    if (counts) call += "_startup_peer_pending = --ready != 0; ";
+                    if (const auto p = pending.find(run[r].item); p != pending.end()) call += "_startup_peer_pending = " + p->second + "; ";
+                    if (cov_active_) call += "_vcov_next |= " + lit(cov_triggers_[run[r].item]) + "; ";
                     const auto group = joined.find(run[r].item);
-                    o += (group != joined.end() ? group->second : run_process("seq" + std::to_string(run[r].seq) + "();")) + (closes ? " }\n" : "\n");
+                    call += group != joined.end() ? group->second : run_process("seq" + std::to_string(run[r].seq) + "();");
+                    o += opens ? "        if (t" + std::to_string(run[r].trigger) + ") { " : outline ? "" : "          ";
+                    if (!outline) o += call;
+                    else {
+                        const bool local = call.find("_was") != std::string::npos; // Names a variable of the caller
+                        if (!local) {
+                            calls += "    " + call + "\n";
+                            ++filled;
+                        }
+                        if (filled && (filled == kCallsPerFunction || closes || local)) {
+                            const std::string name = "_calls" + K + "_" + std::to_string(outlined++);
+                            joined_seqs += "  void " + name + "() {\n" + calls + "  }\n";
+                            o += name + "(); ";
+                            calls.clear();
+                            filled = 0;
+                        }
+                        if (local) o += call + " ";
+                    }
+                    o += closes ? " }\n" : outline ? "" : "\n";
                 }
                 if (!pending.empty()) o += "        _startup_peer_pending = false;\n";
                 if (calendar) o += "        if (slot_due) { _startup_peer_pending = false; _run_startup_slot(); }\n";
@@ -32592,42 +32643,43 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
         o += "  void trace(VerilatedVcdC* tfp, int = 99) { if (tfp) tfp->attach(&vsim_rt::Runtime::instance()); }\n";
         o += "  void _register_vpi(const char* nm) {\n    auto& rt = vsim_rt::Runtime::instance();\n";
         o += "    rt.attach(_ctx, [this] { eval(); }, this, \"" + cstr(opts_.vpi_product) + "\");\n    rt.model_name = nm ? nm : \"\";\n";
+        Registrations names;
         for (const ScopeMeta& sm : scope_meta_)
-            o += "    rt.add_scope(\"" + cstr(sm.name) + "\", \"" + cstr(sm.def) + "\", " + std::to_string(sm.parent) + (sm.pkg ? ", true, " : ", false, ") + std::to_string(sm.timeunit) + ", " + std::to_string(sm.timeprec) + ");\n";
+            names.next() += "    rt.add_scope(\"" + cstr(sm.name) + "\", \"" + cstr(sm.def) + "\", " + std::to_string(sm.parent) + (sm.pkg ? ", true, " : ", false, ") + std::to_string(sm.timeunit) + ", " + std::to_string(sm.timeprec) + ");\n";
         for (auto& s : sigs_) {
             if ((s->local && !s->alias_of) || s->sv_name.empty() || s->mixed_record || s->vkind == 3 || s->vkind == 5 || s->vkind == 6 || s->vkind == 7) continue;
             Sig* target = s.get();
             while (target->alias_of) target = target->alias_of;
             std::string ptr_arg = (target->vkind == 2) ? "nullptr" : ("static_cast<void*>(&" + target->cpp + ")");
-            o += "    rt.add_sig(" + std::to_string(s->scope_idx) + ", \"" + cstr(s->sv_name) + "\", " + ptr_arg + ", " +
+            names.next() += "    rt.add_sig(" + std::to_string(s->scope_idx) + ", \"" + cstr(s->sv_name) + "\", " + ptr_arg + ", " +
                  std::to_string(s->w) + ", " + std::to_string(s->dir) + ", " + (s->sgn ? "true" : "false") + ", " + std::to_string(s->left_range) + ", " +
                  std::to_string(s->right_range) + ", " + (s->has_range ? "true" : "false") + ", nullptr, " + (s->top_port ? "false" : "true") + ");\n";
-            if (s->trace_off) o += "    rt.sigs.back().traceable = false;\n";
-            if (s->vkind) o += "    rt.sigs.back().kind = " + std::to_string(s->vkind) + ";\n";
-            if (s->vkind == 2) o += "    rt.sigs.back().str_ptr = &" + target->cpp + ";\n";
+            if (s->trace_off) names.group += "    rt.sigs.back().traceable = false;\n";
+            if (s->vkind) names.group += "    rt.sigs.back().kind = " + std::to_string(s->vkind) + ";\n";
+            if (s->vkind == 2) names.group += "    rt.sigs.back().str_ptr = &" + target->cpp + ";\n";
             if (s->packed_ranges.size() > 1) {
-                o += "    rt.sigs.back().packed_ranges = {";
+                names.group += "    rt.sigs.back().packed_ranges = {";
                 for (size_t ri = 0; ri < s->packed_ranges.size(); ++ri) {
-                    if (ri) o += ", ";
-                    o += "{" + std::to_string(s->packed_ranges[ri].first) + ", " + std::to_string(s->packed_ranges[ri].second) + "}";
+                    if (ri) names.group += ", ";
+                    names.group += "{" + std::to_string(s->packed_ranges[ri].first) + ", " + std::to_string(s->packed_ranges[ri].second) + "}";
                 }
-                o += "};\n";
+                names.group += "};\n";
             }
         }
         for (auto& a : arrs_) {
             if (a->sv_name.empty() || a->akind != 0 || a->elem_cls || a->elem_is_str || a->elem_is_event || a->cpp.rfind("f_", 0) == 0) continue;
-            o += "    rt.add_arr(" + std::to_string(a->scope_idx) + ", \"" + cstr(a->sv_name) + "\", static_cast<void*>(" + a->cpp + ".data()), " +
+            names.next() += "    rt.add_arr(" + std::to_string(a->scope_idx) + ", \"" + cstr(a->sv_name) + "\", static_cast<void*>(" + a->cpp + ".data()), " +
                  std::to_string(a->ew) + ", sizeof(" + stype(a->ew) + "), " + std::to_string(a->lo) + ", " + std::to_string(a->depth) + ", " +
                  (a->esgn ? "true" : "false") + ");\n" +
                  "    rt.arrs.back().left = " + std::to_string(a->left) + "; rt.arrs.back().right = " + std::to_string(a->right) + ";\n";
-            o += array_shape(*a);
+            names.group += array_shape(*a);
         }
         for (const ParamMeta& pm : param_meta_) {
-            o += "    rt.add_param(" + std::to_string(pm.scope) + ", \"" + cstr(pm.name) + "\", " + lit(pm.val) + ", " + std::to_string(pm.w) + ", " + (pm.sgn ? "true" : "false") + ");\n";
-            if (pm.real) o += "    rt.sigs.back().kind = 1;\n";
+            names.next() += "    rt.add_param(" + std::to_string(pm.scope) + ", \"" + cstr(pm.name) + "\", " + lit(pm.val) + ", " + std::to_string(pm.w) + ", " + (pm.sgn ? "true" : "false") + ");\n";
+            if (pm.real) names.group += "    rt.sigs.back().kind = 1;\n";
         }
-        if (!deferred_start()) o += cov_traced_counters();
-        o += "  }\n";
+        if (!deferred_start()) names.group += cov_traced_counters();
+        o += names.calls() + "  }\n" + names.functions;
         return o;
     }
 
