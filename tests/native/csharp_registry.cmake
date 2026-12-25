@@ -79,6 +79,7 @@ set(registered_probes
   portrace
   savestate
   manyprocesses
+  deepnest
   copyread
   onlychanged
   buspieces
@@ -92,7 +93,7 @@ set(registered_probes
   sharedcode portarrays bitproduct
   forceskip
   quietclock briefsteps
-  clocksteps clocknba
+  clocksteps clocknba waitloops
   delayedassigns delayedclock
   elementparts elementparts_4state
   countedloops widework

@@ -1,3 +1,5 @@
+// The checks run in Release builds too.
+#undef NDEBUG
 #include "velosim_verilated.hpp"
 #include <cassert>
 #include <cstdio>
@@ -526,7 +528,7 @@ void test_timed_queue_order() {
         if (action < (growing ? 6u : 3u)) {
             const uint64_t deadline = now + 1 + rng() % 12;
             auto p = VProc::spawn(nullptr);
-            queue.add(deadline, VCoroHandle{std::noop_coroutine(), p});
+            queue.add(deadline, VTimed{VCoroHandle{std::noop_coroutine(), p}});
             auto at = std::upper_bound(expected.begin(), expected.end(), deadline,
                                        [](uint64_t d, const auto& e) { return d < e.first; });
             expected.insert(at, {deadline, std::move(p)});
@@ -592,6 +594,80 @@ void test_call_after_keeps_turn() {
     assert(h.sched.next_time(0) == h.now);
     h.sched.clear();
     assert(h.sched.next_time(0) == ~0ULL && p.use_count() == 1);
+}
+
+struct ManyClocks {
+    RuntimeHarness h;
+    std::mt19937 rng{11};
+    std::vector<int> log;
+    std::vector<std::pair<uint64_t, int>> expected;  // by time, then in the order they were added
+
+    void expect(uint64_t deadline, int id) {
+        expected.insert(std::upper_bound(expected.begin(), expected.end(), deadline, [](uint64_t d, const auto& e) { return d < e.first; }),
+                        {deadline, id});
+    }
+    uint64_t pause(int id) { return id % 4 ? 5 * (1 + id % 3) : 1 + rng() % 12; }
+};
+struct ManyClocksOne {
+    ManyClocks& all;
+    int id;
+    void wait() {
+        const uint64_t ticks = all.pause(id);
+        all.expect(all.h.now + ticks, id);
+        all.h.sched.call_after(all.h.now, ticks, [](void* self) {
+            auto& c = *static_cast<ManyClocksOne*>(self);
+            c.all.log.push_back(c.id);
+            c.wait();
+        }, this, TOUCH_CLOCK);
+    }
+};
+
+void test_many_clocks_and_processes() {
+    // Clocks and processes of equal and random periods, against a plain sorted list.
+    for (int clocks : {1, 2, 3, 20}) {
+        for (int processes : {0, 1, 5}) {
+            ManyClocks m;
+            auto process = [&m](std::shared_ptr<VProc> p, int id) -> VCoro {
+                for (;;) {
+                    const uint64_t ticks = m.pause(id);
+                    m.expect(m.h.now + ticks, id);
+                    co_await m.h.sched.delay(m.h.now, ticks, p);
+                    if (p->state == VProc::KILLED) co_return;
+                    m.log.push_back(id);
+                }
+            };
+            std::vector<ManyClocksOne> clock;
+            for (int i = 0; i < clocks; ++i) clock.push_back({m, i + 1});
+            for (auto& c : clock) c.wait();
+            for (int i = 0; i < processes; ++i) (void)process(VProc::spawn(nullptr, &m.h.sched), 100 + i);
+            m.h.sched.busy = false;
+            size_t alone = 0;
+            for (int step = 0; step < 2000; ++step) {
+                const uint64_t next = m.expected.front().first;
+                assert(m.h.sched.next_time(m.h.now) == next && !m.h.sched.has_timed_at(next - 1));
+                m.h.now = next;
+                std::vector<int> due;
+                while (m.expected.front().first == next) {
+                    due.push_back(m.expected.front().second);
+                    m.expected.erase(m.expected.begin());
+                    if (m.expected.empty()) break;
+                }
+                const bool only_clocks = std::all_of(due.begin(), due.end(), [](int id) { return id < 100; });
+                assert(m.h.sched.clock_alone(next) == only_clocks);
+                m.log.clear();
+                if (only_clocks) {
+                    m.h.sched.run_clocks(next);
+                    ++alone;
+                } else {
+                    assert(m.h.sched.resume_timed(next));
+                }
+                assert(m.log == due && !m.h.sched.has_timed_at(next));
+            }
+            assert((processes == 0) == (alone == 2000) && (alone > 0 || clocks < 4));
+            m.h.sched.clear();
+            assert(m.h.sched.next_time(0) == ~0ULL);
+        }
+    }
 }
 
 void test_waits_by_plain_pointer() {
@@ -685,6 +761,100 @@ void test_killed_waiters_do_not_fire() {
     for (const auto& p : procs) assert(p.use_count() == 1);
 }
 
+// A loop that only waits goes back to its list without being resumed, in turn with processes that are.
+void test_loops_wait_in_place() {
+    VDelaySched sched;
+    VTriggerSched trig{.sched = &sched};
+    std::vector<std::string> log;
+    auto loop = [&](std::shared_ptr<VProc> p, int id, int left) -> VCoro {
+        VProcFinishGuard fg{p};
+        auto stays = [&](bool changed) {
+            log.push_back("ask " + std::to_string(id) + (changed ? "+" : ""));
+            return --left != 0;
+        };
+        co_await trig.await_loop(p.get(), stays);
+        if (p->state == VProc::KILLED) co_return;
+        log.push_back("run " + std::to_string(id));
+    };
+    auto plain = [&](std::shared_ptr<VProc> p) -> VCoro {
+        VProcFinishGuard fg{p};
+        co_await trig.await_trigger(p.get());
+        if (p->state == VProc::KILLED) co_return;
+        log.push_back("plain");
+    };
+    auto start = [&](auto&& body, auto... args) {
+        auto p = VProc::spawn(nullptr, &sched);
+        VProcActiveGuard guard(p);
+        (void)body(p, args...);
+        return p;
+    };
+    const auto a = start(loop, 0, 2), b = start(loop, 1, 3), c = start(plain), d = start(loop, 2, 2), e = start(loop, 3, 9);
+    trig.fire();
+    assert(trig.resume_ready());
+    // Only the first question and those after a resumed process say that something may have changed.
+    assert((log == std::vector<std::string>{"ask 0+", "ask 1", "plain", "ask 2+", "ask 3"}));
+    assert(trig.waiting.items.size() == 4 && trig.ready_q.empty() && !g_active_vproc);
+    log.clear();
+    b->suspend(); // Isn't asked while it is suspended
+    e->kill_tree();
+    trig.fire();
+    trig.resume_ready();
+    assert((log == std::vector<std::string>{"ask 0+", "run 0", "ask 2+", "run 2"}));
+    assert(a->state == VProc::FINISHED && c->state == VProc::FINISHED && d->state == VProc::FINISHED && trig.waiting.empty());
+    b->resume();
+    sched.resume_deferred();
+    assert(log.back() == "run 1" && b->state == VProc::FINISHED);
+    // Alone in the list
+    const auto f = start(loop, 4, 2);
+    log.clear();
+    for (int i = 0; i < 2; ++i) {
+        trig.fire();
+        assert(trig.resume_ready());
+    }
+    assert((log == std::vector<std::string>{"ask 4+", "ask 4+", "run 4"}) && f->state == VProc::FINISHED);
+}
+
+// Of the processes on `wait (x)`, only those whose condition holds are resumed. The others keep their order.
+void test_conditions_without_resuming() {
+    VDelaySched sched;
+    VWaitSched waits;
+    std::vector<int> log;
+    bool flags[5]{};
+    auto waiter = [&](std::shared_ptr<VProc> p, int id) -> VCoro {
+        VProcFinishGuard fg{p};
+        const auto holds = [&]() -> bool { return flags[id]; };
+        while (!holds()) {
+            co_await waits.await_until(p.get(), holds);
+            if (p->state == VProc::KILLED) co_return;
+        }
+        log.push_back(id);
+    };
+    std::vector<std::shared_ptr<VProc>> procs;
+    for (int i = 0; i < 5; ++i) {
+        procs.push_back(VProc::spawn(nullptr, &sched));
+        VProcActiveGuard guard(procs.back());
+        (void)waiter(procs.back(), i);
+    }
+    assert(!waits.any_to_run());
+    waits.resume_all();
+    assert(log.empty() && waits.waiting.size() == 5);
+    flags[1] = flags[3] = true;
+    assert(waits.any_to_run());
+    waits.resume_all();
+    assert((log == std::vector<int>{1, 3}) && waits.waiting.size() == 3);
+    procs[0]->suspend();
+    procs[2]->kill_tree();
+    waits.resume_all();
+    assert(waits.waiting.size() == 1); // The suspended one is held by its process, the killed one is gone
+    flags[0] = flags[4] = true;
+    waits.resume_all();
+    assert((log == std::vector<int>{1, 3, 4}) && waits.waiting.empty());
+    procs[0]->resume();
+    sched.resume_deferred();
+    assert((log == std::vector<int>{1, 3, 4, 0}));
+    for (const auto& p : procs) assert(p->is_dead());
+}
+
 } // namespace
 
 int main() {
@@ -700,9 +870,12 @@ int main() {
     test_wait_storage_is_reused();
     test_timed_queue_order();
     test_call_after_keeps_turn();
+    test_many_clocks_and_processes();
     test_waits_by_plain_pointer();
     test_slot_references();
     test_killed_waiters_do_not_fire();
+    test_loops_wait_in_place();
+    test_conditions_without_resuming();
     std::puts("CORO_RUNTIME_TESTS_OK");
     return 0;
 }
