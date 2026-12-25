@@ -1636,15 +1636,22 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
   on a virtual interface, a scoreboard, the configuration database, factory overrides and objections.
   Files that rely on macros from an earlier file need `vfe-cs --single-unit`.
 - UVM 2020 3.1 compiles and runs too, with and without the DPI code, checked with the same programs and testbench.
-- `python3 tools/M10Qualification/velosim_uvm.py` runs 16 checks: Verilator's hello test and six testbenches (agent, registers,
-  sequences, transaction-level ports, phases, data objects) on both libraries. These drivers aren't in the 2,238-driver
-  inventory. Constraints on the fields of a nested object, `dist` together with other constraints, `uvm_sequence_library`
-  and covergroups are not covered, because VeloSim does not support them well enough yet.
+- `python3 tools/M10Qualification/velosim_uvm.py` runs 18 checks: Verilator's hello test and seven testbenches (agent, registers,
+  sequences, transaction-level ports, phases, data objects, coverage) on both libraries. These drivers aren't in the 2,238-driver
+  inventory. Constraints on the fields of registers, `dist` with other constraints and `uvm_sequence_library` are covered.
 - A character of a string inside a queue of an object (`h.names[0][1] = "x"`) can be read but not stored. That is refused.
 - A `chandle` cannot be the index of an associative array yet, and a parameterized class cannot be declared
   inside another parameterized class. A method cannot return a fixed array of real numbers. All three are refused.
 - A module parameter whose value comes from a constant of a class declared in the same module
   (`localparam int N = c::N`) is refused. Declare the class in a package.
+- Common constraint shapes are drawn by code written for them. All others go to a general solver. It gives
+  every solution the same probability when there are few candidate values or most of them fit. When only a few of very many
+  values fit, it draws one variable after the other, and some solutions are then more likely than others.
+  An element outside an array reads as zero in a constraint. A constraint that follows a null handle makes `randomize`
+  return 0 with a warning.
+  Not supported yet: values wider than 64 bits in a constraint, wildcards, random associative or
+  multi-dimensional arrays, functions with random arguments, `disable soft`, a `default` item in `dist`, `randc`
+  wider than 16 bits, and a power whose base and exponent are both random when the exponent has more than 8 bits.
 - A constraint in a package class that cannot be solved yet stops the simulation when the object is
   randomized. A constraint outside a package, or one that the design itself draws, is refused at compile time.
 - A default argument may use the formals before it, as `uvm_report` does. When the caller's value for such a
