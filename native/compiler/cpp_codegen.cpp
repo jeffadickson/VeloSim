@@ -321,6 +321,7 @@ struct Item {
     int grp = -1;  // statements split from one always_comb share a group
     int gidx = 0;
     std::unordered_set<const Node*> left_out; // statements that another copy of this item runs
+    bool no_checks = false; // another copy reports violations of `unique` and `priority`
     std::vector<std::pair<int, bool>> edge_use;
     std::vector<int> chg_use;
     // Straight-line initial segments share one process counter per instance.
@@ -18911,7 +18912,7 @@ protected:
             if (q == 2) return 2;
             return 0;
         };
-        const int qual = get_if_qual(s);
+        const int qual = cur_item_ && cur_item_->no_checks ? 0 : get_if_qual(s);
         if (qual == 0) return false;
 
         struct IfArm { Node* cond; Node* stmt; };
@@ -19478,7 +19479,7 @@ protected:
                             } else include(e);
                         }
                 }
-                const int qual = get_stmt_qual(s);
+                const int qual = cur_item_ && cur_item_->no_checks ? 0 : get_stmt_qual(s);
                 const std::string cv = tmp();
                 const bool is_str_case = is_string_case(s, c);
                 if (is_str_case)
@@ -28901,7 +28902,7 @@ protected:
         static const std::unordered_set<std::string_view> known{
             "if", "for", "while", "switch", "return", "static_cast", "push_back", "set_wide", "set_u64", "from_sext", "from_u64", "extract", "extract_u64",
             "get64", "resize", "any", "Wide", "vsim_slice_shr", "vsim_sext", "vsim_shl", "vsim_shr", "vsim_sar", "vsim_ard", "vsim_bit", "vsim_rep",
-            "vsim_map_rd", "rep_u64"};
+            "vsim_map_rd", "rep_u64", "rep_wide", "zero", "ones", "fromw", "put_u64", "put_wide"};
         if (reaches_objects(code) || code.find("_ctx") != std::string::npos || code.find("throw") != std::string::npos || code.find("static ") != std::string::npos) return false;
         const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
         for (size_t p = code.find('('); p != std::string::npos; p = code.find('(', p + 1)) {
@@ -29972,6 +29973,7 @@ protected:
         for (const auto& it : items_) use_sources(it->rw);
     }
 
+    std::unordered_map<int, std::set<int>> feeds_; // which items each one has to run before
     void topo_order() {
         std::vector<int> comb;
         std::unordered_map<int, int> wcount;
@@ -30050,6 +30052,7 @@ protected:
                     }
             }
         }
+        feeds_ = succ;
         std::unordered_map<int, int> group;
         std::vector<std::vector<int>> members;
         find_loops(comb, succ, group, members);
