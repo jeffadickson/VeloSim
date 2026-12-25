@@ -3137,6 +3137,38 @@
    "started": "01:52",
    "build": {},
    "failure": "generate: stopped after 300 s"
+  },
+  "BlackParrot": {
+   "program": "cmark",
+   "started": "01:54",
+   "build": {
+    "velosim": {
+     "elaborate": 13.6,
+     "generate": 28.1,
+     "compile": 76.5
+    },
+    "verilator": {
+     "verilate": 17.7,
+     "compile": 25.1
+    }
+   },
+   "skipping": {
+    "on": false,
+    "reason": "combinational logic uses objects"
+   },
+   "loops": [
+    158,
+    89,
+    76,
+    72,
+    67,
+    59,
+    4,
+    4,
+    4,
+    4
+   ],
+   "failure": "run: not finished after 150 s"
   }
  },
  "not_run": [],
