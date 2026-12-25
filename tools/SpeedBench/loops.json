@@ -1,7 +1,8 @@
 {
  "AES": [],
- "AXI-Crossbar": [2776],
+ "AXI-Crossbar": [400],
  "CVFPU": [],
+ "Caliptra": [184, 19, 19, 19, 17, 8, 2],
  "ChaCha20": [],
  "Ethernet10G": [],
  "FFT-parallel": [],
@@ -12,6 +13,7 @@
  "JPEG": [],
  "ModExp": [],
  "NoC-8x8": [],
+ "OpenTitan": [203, 77, 77, 77],
  "PicoRV32": [],
  "RV32I": [],
  "SDRAM": [],
@@ -19,8 +21,8 @@
  "Servant": [],
  "VeeR-EH1": [],
  "VeeR-EH2": [],
- "VeeR-EL2": [22, 2],
- "XuanTie-C910": [128, 128, 5, 5, 5, 5],
+ "VeeR-EL2": [17, 2],
+ "XuanTie-C910": [],
  "XuanTie-E902": [],
  "XuanTie-E906": [],
  "biRISC-V": []

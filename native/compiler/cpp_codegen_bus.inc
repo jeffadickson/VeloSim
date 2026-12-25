@@ -9,8 +9,13 @@
     std::vector<BlockCopies> block_copies_;
     std::unordered_set<int> indexed_; // signals used at a position that is only known at run time, or by their name
 
+    std::vector<int> newly_indexed_;   // the same in the order in which they came, to take back what a loop added
+
+    void add_indexed(int id) {
+        if (indexed_.insert(id).second) newly_indexed_.push_back(id);
+    }
     void note_indexed(const Sig* s) {
-        indexed_.insert(s->id);
+        add_indexed(s->id);
         if (!s->local && s->w > 64 && plain_wire(*s)) selects_record_ = true;
     }
 
@@ -121,7 +126,7 @@
         Node* const outer = std::exchange(cur_scope_, scope);
         const auto ops = n->object_type() == OT::Operation ? lst(n, "Operands") : decltype(lst(n, "Operands")){};
         const int64_t op = ops.empty() ? 0 : n->get_field_int("VpiOpType");
-        const auto simple = [&](Node* o) { std::set<int> reads; return find_reads(o, reads); };
+        const auto simple = [&](Node* o) { Access reads; return find_reads(o, reads); };
         switch (op) {
             case V::VpiConcatOp: {
                 uint32_t from = 0;
@@ -158,48 +163,6 @@
         const std::string value = slice_read(rd(b.sig), b.sig->w, std::to_string(b.lo), b.w);
         read_piece_ = outer;
         return value;
-    }
-
-    // Bits [lo, lo + w) of N, evaluated with W bits. See find_sources().
-    std::string gen_bits(Node* n, uint32_t W, bool S, uint32_t lo, uint32_t w) {
-        if (const auto bits = fixed_bits(n, cur_scope_); bits && lo + w <= bits->w) return read_bits({bits->sig, bits->lo + lo, w});
-        const auto ops = n->object_type() == OT::Operation ? lst(n, "Operands") : decltype(lst(n, "Operands")){};
-        const int64_t op = ops.empty() ? 0 : n->get_field_int("VpiOpType");
-        switch (op) {
-            case V::VpiConcatOp: {
-                std::vector<std::pair<std::string, uint32_t>> parts;
-                uint32_t from = 0, covered = 0;
-                for (size_t i = ops.size(); i-- > 0;) {
-                    const uint32_t width = self_concat_w(ops[i]), to = from + width;
-                    if (width && to > lo && from < lo + w) {
-                        const uint32_t first = std::max(from, lo), last = std::min(to, lo + w);
-                        parts.emplace_back(gen_bits(ops[i], width, false, first - from, last - first), last - first);
-                        covered += last - first;
-                    }
-                    from = to;
-                }
-                if (covered < w) parts.emplace_back(zeroc(w - covered), w - covered);
-                std::reverse(parts.begin(), parts.end());
-                return parts.size() == 1 ? parts.front().first : joined_parts(std::move(parts), w);
-            }
-            case V::VpiConditionOp: {
-                const uint32_t sc = self(ops[0]).w;
-                const std::string condition = nz(gen(ops[0], sc, false), sc);
-                return "(" + condition + " ? " + gen_bits(ops[1], W, S, lo, w) + " : " + gen_bits(ops[2], W, S, lo, w) + ")";
-            }
-            case V::VpiBitAndOp: case V::VpiBitOrOp: case V::VpiBitXorOp: {
-                const char* sign = op == V::VpiBitAndOp ? " & " : op == V::VpiBitOrOp ? " | " : " ^ ";
-                std::string value = gen_bits(ops[0], W, S, lo, w);
-                for (size_t i = 1; i < ops.size(); ++i) value = "(" + value + sign + gen_bits(ops[i], W, S, lo, w) + ")";
-                return value;
-            }
-            case V::VpiBitNegOp: {
-                const std::string value = "(~" + gen_bits(ops[0], W, S, lo, w) + ")";
-                return w > 64 ? value : and_mask(value, w);
-            }
-            default:
-                return slice_read(gen(n, W, S), W, std::to_string(lo), w);
-        }
     }
 
     // Whether an item of its own stores this piece instead of the block that is being generated.
@@ -322,11 +285,12 @@
                 const int64_t op = s->get_field_int("VpiOpType");
                 if (!s->get_field_bool("VpiBlocking") || ref1(s, "Delay_control") || ref1(s, "Event_control")) return false;
                 Node* const lhs = ref1(s, "Lhs");
-                if (std::set<int> reads; !find_reads(ref1(s, "Rhs"), reads)) return false; // It may do more than give a value
+                if (Access reads; !find_reads(ref1(s, "Rhs"), reads)) return false; // It may do more than give a value
                 const auto to = fixed_bits(lhs, cur_scope_);
                 if (!to) { // Anything but a constant part of a signal: nothing is known about what it names.
-                    std::set<int> sets, reads;
-                    if (!find_targets(lhs, sets, reads)) return false;
+                    std::set<int> sets;
+                    Access writes, reads;
+                    if (!find_targets(lhs, sets, writes, reads)) return false;
                     std::erase_if(copies, [&](const Copy& c) { return sets.contains(c.to.sig->id) || sets.contains(c.from.sig->id); });
                     return true;
                 }
@@ -338,17 +302,31 @@
         }
     }
 
-    // An assignment whose target is split runs in pieces, each an item of its own.
+    // An assignment whose target is split runs in pieces, each an item of its own. This is what such an item stores.
+    LV piece_target(const Item& it) {
+        LV whole;
+        const Bits to = it.piece_to ? Bits{it.piece_to, 0, it.piece_to->w} : *fixed_bits(it.lhs, it.lscope);
+        const uint32_t lo = it.piece_to ? 0 : to.lo + it.piece_lo;
+        whole.sig = to.sig;
+        whole.w = it.piece_w;
+        whole.slice = lo || whole.w != to.sig->w;
+        if (whole.slice) whole.lo = std::to_string(lo);
+        return whole;
+    }
+
     void gen_piece(Item& it) {
-        if (it.piece_to) {
-            const Bits from{it.piece_from, it.piece_lo, it.piece_w};
-            LV whole;
-            whole.sig = it.piece_to;
-            whole.w = it.piece_w;
-            emit_store(whole, read_bits(from), false, true, it.code, 2);
-            return;
+        // All of the piece, or the bits of it that this copy of the item assigns. See split_item().
+        for (const auto& [at, w] : owned_runs(target_parts(piece_target(it)), it.piece_w)) {
+            const uint32_t lo = it.piece_lo + static_cast<uint32_t>(at);
+            if (it.piece_to) {
+                LV part;
+                part.sig = it.piece_to;
+                part.w = w;
+                part.slice = w != it.piece_to->w;
+                if (part.slice) part.lo = std::to_string(at);
+                emit_store(part, read_bits({it.piece_from, lo, w}), false, true, it.code, 2);
+            } else gen_part(*fixed_bits(it.lhs, it.lscope), it.rhs, it.lscope, it.rscope, lo, w, true, it.code, 2);
         }
-        gen_part(*fixed_bits(it.lhs, it.lscope), it.rhs, it.lscope, it.rscope, it.piece_lo, it.piece_w, true, it.code, 2);
     }
 
     // Uses the accesses found by the first pass to give the parts of a wire variables of their own. A vector qualifies
@@ -401,7 +379,7 @@
                         whole.insert(id);
                         (*ranges)[id].emplace_back(0, s->second->w);
                     }
-                    else if (!bits || std::any_of(bits->begin(), bits->end(), [&](const Range& r) { return r.first < 0 || r.second > s->second->w; })) open.erase(s);
+                    else if (!bits || access->counted(id) || std::any_of(bits->begin(), bits->end(), [&](const Range& r) { return r.first < 0 || r.second > s->second->w; })) open.erase(s);
                     else (*ranges)[id].insert((*ranges)[id].end(), bits->begin(), bits->end());
                 }
         }

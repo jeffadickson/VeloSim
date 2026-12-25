@@ -7,6 +7,7 @@ public:
 
     std::pair<iterator, bool> insert(int id) {
         bits_.erase(id);
+        counted_.erase(id);
         return Base::insert(id);
     }
     template <class It>
@@ -16,7 +17,7 @@ public:
     void merge(Access& other) {
         for (int id : other) join(other, id, id);
     }
-    void insert_bits(int id, int64_t lo, uint32_t w) {
+    void insert_bits(int id, int64_t lo, int64_t w) {
         if (Base::insert(id).second) bits_[id];
         const auto known = bits_.find(id);
         if (known == bits_.end()) return; // the whole signal already
@@ -27,24 +28,33 @@ public:
     void join(const Access& other, int from, int to) {
         const auto known = other.bits_.find(from);
         if (known == other.bits_.end()) { insert(to); return; }
-        for (const auto& [lo, hi] : known->second) insert_bits(to, lo, static_cast<uint32_t>(hi - lo));
+        for (const auto& [lo, hi] : known->second) insert_bits(to, lo, hi - lo);
+        if (other.counted_.contains(from) && bits_.contains(to)) counted_.insert(to);
     }
     iterator erase(const_iterator at) {
         bits_.erase(*at);
+        counted_.erase(*at);
         return Base::erase(at);
     }
     size_t erase(int id) {
         bits_.erase(id);
+        counted_.erase(id);
         return Base::erase(id);
     }
+    // The positions of some of these bits depend on the counter of a loop.
+    void note_counted(int id) { if (bits_.contains(id)) counted_.insert(id); }
+    bool counted(int id) const { return counted_.contains(id); }
     void clear() {
+        counted_.clear();
         bits_.clear();
         Base::clear();
     }
     // Whether both touch a common bit of a signal that both contain.
     bool overlaps(const Access& other, int id) const {
         const auto a = bits_.find(id), b = other.bits_.find(id);
-        if (a == bits_.end() || b == other.bits_.end()) return true;
+        const auto any = [](const auto& ranges) { return std::ranges::any_of(ranges, [](const auto& r) { return r.first < r.second; }); }; // Some are only named.
+        if (a == bits_.end()) return b == other.bits_.end() || any(b->second);
+        if (b == other.bits_.end()) return any(a->second);
         for (const auto& [alo, ahi] : a->second)
             for (const auto& [blo, bhi] : b->second)
                 if (alo < bhi && blo < ahi) return true;
@@ -57,6 +67,7 @@ public:
     }
 
 private:
+    std::set<int> counted_;
     std::map<int, std::vector<std::pair<int64_t, int64_t>>> bits_; // no entry for a signal that is used whole
 };
 
@@ -64,7 +75,8 @@ private:
 // differences and products. Nothing if it reads a variable or uses anything else.
 class ConstantIndex {
 public:
-    explicit ConstantIndex(std::string_view text) : s_(text) {}
+    using Values = std::unordered_map<std::string_view, int64_t>; // of loop counters
+    explicit ConstantIndex(std::string_view text, const Values* values = nullptr) : s_(text), values_(values) {}
     std::optional<int64_t> value() {
         const auto v = expression();
         blanks();
@@ -73,6 +85,7 @@ public:
 
 private:
     std::string_view s_;
+    const Values* values_;
     void blanks() { while (!s_.empty() && s_.front() == ' ') s_.remove_prefix(1); }
     bool take(std::string_view word) {
         blanks();
@@ -117,6 +130,19 @@ private:
             return static_cast<int64_t>(static_cast<uint64_t>(*v) << up) >> up;
         }
         blanks();
+        if (values_ && s_.starts_with("int64_t{")) {
+            s_.remove_prefix(8);
+            const auto v = expression();
+            return v && take("}") ? v : std::nullopt;
+        }
+        if (values_ && s_.starts_with("_i")) {
+            size_t n = 2;
+            while (n < s_.size() && std::isdigit(static_cast<unsigned char>(s_[n]))) ++n;
+            const auto counter = values_->find(s_.substr(0, n));
+            if (counter == values_->end()) return std::nullopt;
+            s_.remove_prefix(n);
+            return counter->second;
+        }
         if (s_.empty() || !std::isdigit(static_cast<unsigned char>(s_.front()))) return std::nullopt;
         const bool hex = s_.starts_with("0x");
         if (hex) s_.remove_prefix(2);
