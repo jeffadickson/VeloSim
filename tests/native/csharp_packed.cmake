@@ -2382,6 +2382,13 @@ MANYCLOCKS_OK]=])
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
       message(FATAL_ERROR "Wrong many clocks result ${rc} ${out} ${err}")
     endif()
+  elseif(probe STREQUAL "longconcat")
+    set(expected [=[
+0 7ccf885f33e67ccf99f33e67d
+LONGCONCAT_OK]=])
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong long concatenation result ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "recordrows")
     set(expected [=[
 3 1

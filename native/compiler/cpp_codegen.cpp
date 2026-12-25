@@ -13073,6 +13073,32 @@ protected:
             std::to_string(width)+", "+std::to_string(parts.size())+", "+std::to_string(step)+
             ", "+std::to_string(bit)+">()";
     }
+    // The value of parts and their widths, the most significant one first. Each part is a call on the result of the
+    // one before it, and a compiler runs out of stack on thousands of them, so a long list is joined in groups.
+    std::string joined_parts(std::vector<std::pair<std::string, uint32_t>> parts, uint32_t total) {
+        while (parts.size() > 128 && total > 64) {
+            std::vector<std::pair<std::string, uint32_t>> groups;
+            for (size_t at = 0; at < parts.size(); at += 64) {
+                const auto first = parts.begin() + static_cast<std::ptrdiff_t>(at);
+                std::vector<std::pair<std::string, uint32_t>> group(first, first + static_cast<std::ptrdiff_t>(std::min<size_t>(64, parts.size() - at)));
+                const uint32_t w = std::accumulate(group.begin(), group.end(), uint32_t{0}, [](uint32_t n, const auto& part) { return n + part.second; });
+                groups.emplace_back(joined_parts(std::move(group), w), w);
+            }
+            parts = std::move(groups);
+        }
+        std::string code = total <= 64 ? std::string() : ty(total) + "::zero()";
+        uint32_t shift = 0;
+        for (size_t i = parts.size(); i-- > 0;) {
+            const auto& [text, w] = parts[i];
+            const std::string at = std::to_string(shift);
+            if (total <= 64) code += (code.empty() ? "" : " | ") + (shift ? "(" + text + " << " + at + ")" : text);
+            else if (w <= 64) code += ".put_u64(" + at + ", " + std::to_string(w) + ", " + text + ")";
+            else code += ".put_wide(" + at + ", " + text + ")";
+            shift += w;
+        }
+        return total <= 64 ? "(" + code + ")" : code;
+    }
+
 
     // The operands of a | b | c | ..., when there are so many that one pair of parentheses for each
     // operator would pass the nesting limit of the C++ compiler. Clang stops at 256.
@@ -14842,25 +14868,7 @@ protected:
                     total += w;
                 }
                 if (total == 0) return "0ULL";
-                if (total <= 64) {
-                    std::string code;
-                    uint32_t shift = 0;
-                    for (size_t i = parts.size(); i-- > 0;) {
-                        std::string term = shift ? "(" + parts[i].first + " << " + std::to_string(shift) + ")" : parts[i].first;
-                        code = code.empty() ? term : code + " | " + term;
-                        shift += parts[i].second;
-                    }
-                    return "(" + code + ")";
-                }
-                std::string code = ty(static_cast<uint32_t>(total)) + "::zero()";
-                uint32_t shift = 0;
-                for (size_t i = parts.size(); i-- > 0;) {
-                    code += parts[i].second <= 64
-                                ? ".put_u64(" + std::to_string(shift) + ", " + std::to_string(parts[i].second) + ", " + parts[i].first + ")"
-                                : ".put_wide(" + std::to_string(shift) + ", " + parts[i].first + ")";
-                    shift += parts[i].second;
-                }
-                return code;
+                return joined_parts(std::move(parts), static_cast<uint32_t>(total));
             }
             case V::VpiMultiConcatOp: {
                 ConstVal c = parse_const(op(0));
@@ -14892,26 +14900,8 @@ protected:
                     err("streaming concatenation exceeds kMaxWidth");
                     return zeroc(sw.w);
                 }
-                std::string cat;
-                if (total <= 64) {
-                    uint32_t shift = 0;
-                    for (size_t i = parts.size(); i-- > 0;) {
-                        std::string term = shift ? "(" + parts[i].first + " << " + std::to_string(shift) + ")" : parts[i].first;
-                        cat = cat.empty() ? term : cat + " | " + term;
-                        shift += parts[i].second;
-                    }
-                    cat = "(" + cat + ")";
-                } else {
-                    any_wide_ = true;
-                    cat = ty(static_cast<uint32_t>(total)) + "::zero()";
-                    uint32_t shift = 0;
-                    for (size_t i = parts.size(); i-- > 0;) {
-                        cat += parts[i].second <= 64
-                                   ? ".put_u64(" + std::to_string(shift) + ", " + std::to_string(parts[i].second) + ", " + parts[i].first + ")"
-                                   : ".put_wide(" + std::to_string(shift) + ", " + parts[i].first + ")";
-                        shift += parts[i].second;
-                    }
-                }
+                if (total > 64) any_wide_ = true;
+                const std::string cat = joined_parts(std::move(parts), static_cast<uint32_t>(total));
                 const int64_t sw_raw = n->get_field_int("VpiSize");
                 const uint32_t sliceW = sw_raw > 0 ? static_cast<uint32_t>(sw_raw) : 1u;
                 return (total > 64 ? "vsim_rt::vsim_stream_rl<" : "vsim_stream_rl_u64<") +
