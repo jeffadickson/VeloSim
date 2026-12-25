@@ -6,6 +6,7 @@
 
 std::unordered_map<int, int> clocked_cell_;            // Of each process that can be left out: its number, after the cells, watches and edges
 int clocked_cells_ = 0;
+std::set<int> preset_cells_;                           // Those with registers that initial blocks store to as well
 std::unordered_map<int, int> clocked_owner_;           // Of each register that a group commits: the number of the group
 
 size_t clocked_word() const { return edge_run_word(edge_run_words()); } // Where their bits begin in `_run`
@@ -85,14 +86,20 @@ void pin_clocked_inputs() {
 void plan_clocked_cells(const std::unordered_map<int, const Sig*>& sigs, const std::unordered_map<int, const Arr*>& arrs, const std::set<int>& unseen) {
     clocked_cell_.clear();
     clocked_owner_.clear();
+    preset_cells_.clear();
     clocked_cells_ = 0;
     if (!may_skip_clocked() || !keeps_shadows()) return;
     std::unordered_map<int, int> writers;
     for (const auto& it : items_)
         if (it->k != IK::Initial)
             for (int w : it->rw.writes) ++writers[w];
+    std::set<int> preset; // What an initial block stores at once. A group with it is due after such a block ran.
     for (const auto& [it, text] : coro_launch_items_)
-        for (int w : it->rw.writes) writers[w] += 2;
+        for (int w : it->rw.writes) {
+            const auto s = sigs.find(w);
+            if (it->k == IK::Initial && s != sigs.end() && s->second->blk_initial && !s->second->nba_initial && !s->second->blk_process && !s->second->blk_called) preset.insert(w);
+            else writers[w] += 2;
+        }
     for (const auto& f : fns_)
         if (f->generated)
             for (int w : f->rwset.writes) writers[w] += 2;
@@ -132,6 +139,7 @@ void plan_clocked_cells(const std::unordered_map<int, const Sig*>& sigs, const s
         if (group.cell < 0 || group.size + it.code.size() > opts_.clocked_group) group = {first_clocked() + clocked_cells_++, 0};
         group.size += it.code.size();
         clocked_cell_[i] = group.cell;
+        if (intersects(it.rw.writes, preset)) preset_cells_.insert(group.cell);
     }
 }
 
@@ -155,12 +163,12 @@ int clocked_owner(int id) const {
 
 // The first and the last register of each group, in the order of the struct.
 std::map<int, std::pair<const Sig*, const Sig*>> group_registers() const {
-    std::vector<const Sig*> sorted;
-    for (const Sig* s : parts_[0].nba_sigs)
-        if (clocked_owner_.count(s->id)) sorted.push_back(s);
+    // All of them, because the order inside a group depends on what comes before it.
+    std::vector<const Sig*> sorted(parts_[0].nba_sigs.begin(), parts_[0].nba_sigs.end());
     sort_registers(sorted);
     std::map<int, std::pair<const Sig*, const Sig*>> groups;
-    for (const Sig* s : sorted) groups.try_emplace(clocked_owner(s->id), s, s).first->second.second = s;
+    for (const Sig* s : sorted)
+        if (clocked_owner_.count(s->id)) groups.try_emplace(clocked_owner(s->id), s, s).first->second.second = s;
     return groups;
 }
 

@@ -30448,6 +30448,10 @@ protected:
                 for (int w : osc.item->rw.writes)
                     if (!settled_use.count(w)) unseen.insert(w);
         }
+        const std::set<int> clocked_use = used;
+        if (may_skip_clocked()) // A process has to run after an initial block that stores to its registers
+            for (int i : parts_[0].seq)
+                for (int w : items_[static_cast<size_t>(i)]->rw.writes) used.insert(w);
         process_causes_ = kProcessRan;
         for (const auto& [it, text] : coro_launch_items_) {
             const std::string code = reached_code(text);
@@ -30464,7 +30468,7 @@ protected:
         for (int w : late_writes_) causes[w] |= kProcessRan;
         skips_settle_ = true;
         open_loops();
-        group_clocks(used);
+        group_clocks(clocked_use);
         std::set<int> timed;
         for (const auto& [i, cause] : item_causes_)
             if (cause) timed.insert(i);
@@ -30514,6 +30518,7 @@ protected:
             for (uint64_t bit : {kInputsMoved, kClocksMoved, kProcessRan})
                 if (cause & bit) wake(bit, id);
         for (int i : timed) woken_[kTimePassed].insert(cell_of_.at(i));
+        for (int cell : preset_cells_) woken_[kProcessRan].insert(cell);
         if (any_force_)
             for (int id : forced_storage()) wake(kForced, id);
         for (int i : holding) woken_[kForced].insert(cell_of_.at(i));
