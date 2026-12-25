@@ -6,7 +6,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Unchanged logic | Waveforms |
 |---|---|---|---|---|---|---|---|
 | AXI-Crossbar | random bursts, 8 masters, 8 memories | 298.0K | 62.1K | 4.8x slower (uncertain) | first time | skipped | same |
-| Vortex | sgemm | 23.4K | 7.0K | 3.3x slower (uncertain) | first time | skipped | not compared |
+| Vortex | sgemm | 23.4K | 7.0K | 3.3x slower (uncertain) | first time | skipped | differ |
 | XuanTie-C906 | cmark | 27.9K | 16.9K | 1.7x slower (uncertain) | first time | skipped | same |
 | HummingbirdV2-E203 | cmark | 469.3K | 303.6K | 1.5x slower (uncertain) | first time | skipped | same |
 | XuanTie-E906 | cmark | 93.0K | 72.2K | 1.3x slower (uncertain) | first time | skipped | same |
@@ -71,6 +71,14 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.4%, line `243816: if (t11) { _seq_group0_35();`
   - 0.4%, line `213498: s23215_xx_dbg_info.set_wide(_t120073, vsim_rt::Wide<298>::zero().put_u64(0, 27, static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint32_t>(static_cast<uint32_t>(((static_cast<uint64_t>((static_cast<uint64_t>(static_cast<uint64_t>(sta`
 
+## Notes
+
+- Vortex waveforms: 7010 tb.mem_rsp[0].data_d [511:0] 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+
+## Failures
+
+- **Caliptra**: run: not finished after 150 s
+
 ## Waveform tools
 
 - FIR-direct (1.1 MB): wavetools same in 0.04 s, WaveForge same in 0.01 s. Values written twice at one time: VeloSim 0, Verilator 0
@@ -99,6 +107,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - VeeR-EH2 (152.3 MB): wavetools same in 12.94 s, WaveForge same in 2.52 s. Values written twice at one time: VeloSim 0, Verilator 0
 - XuanTie-E906 (29.1 MB): wavetools same in 3.48 s, WaveForge same in 0.96 s. Values written twice at one time: VeloSim 0, Verilator 0
 - XuanTie-C906 (17.5 MB): wavetools same in 4.82 s, WaveForge same in 2.18 s. Values written twice at one time: VeloSim 0, Verilator 0
+- Vortex (31.2 MB): wavetools differ in 0.76 s, WaveForge differ in 0.32 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
