@@ -1722,6 +1722,7 @@ A covergroup of a module, interface, program, package or class counts its bins (
 - `full_case` and `parallel_case` work as comments and in a `.vlt` file, as do `timing_off` and `timing_on`. Other directives in a `.vlt` file are refused.
 
 - `t_timing_osc`: `a <= #d b` takes the value of `b` when the statement runs (9.4.5); the expected output takes it when the delay ends.
+- `a <= #d b` in clocked blocks (tests/native/csharp_latestores.sv; Verilator 5.050 differs in each case, without a warning): the value and the place are fixed when the statement runs (9.4.5, 10.4.2). Verilator overwrites a value that still waits when the delay is longer than the time between two edges, or when a loop runs the same statement again. It also stores past the end of a small array into an element at the front, where 7.4.5 has no effect. Its model never finishes with `always @* a <= #1 b;`.
 - `t_display`, `t_display_noopt`: `\r` is not an escape sequence and a backslash before a line break in a string joins the lines (5.9), and each null argument prints a space (21.2.1). The expected output differs in all three.
 - `t_gen_upscope`, `t_genfor_signed`: only the order of `initial` processes in different instances differs, which 4.7 leaves open.
 - `t_config_rules`: a configuration names the modules `m42alt` and `m43alt`, which the test never declares, so VeloSim refuses it (33.4.1.5). The other rules work: one source file may be compiled into several libraries.

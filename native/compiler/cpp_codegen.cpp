@@ -459,6 +459,14 @@ public:
         : db_(db), opts_(opts), general_timing_(general_timing) {}
     EmitResult run();
     bool general_timing() const { return general_timing_; }
+    // Whether delays compiled into the model make it recalculate more logic after each change than a scheduler costs.
+    bool settles_too_much() const {
+        if (use_coro_ || skips_settle_ || !has_delay_ || opts_.threads != 1 || parts_.size() != 1) return false;
+        size_t code = 0;
+        for (int i : parts_[0].comb) code += items_[static_cast<size_t>(i)]->code.size();
+        return code > 16384;
+    }
+    bool skips_settle() const { return skips_settle_; }
     // Wires without storage that the finished model still refers to, which must then keep it.
     std::unordered_set<std::string> misplaced_wires(const EmitResult& result) const {
         std::vector<std::string_view> texts{result.header_source, result.initial_source, result.systemc_source};
@@ -4123,6 +4131,14 @@ protected:
                 (!general_timing_ && (mixed_clock_scope_ || !net_controls_.empty())))
                 return false;
             bool found = false;
+            const auto starts_at_edges = [&] {
+                if (root->object_type() != OT::EventControl) return false;
+                std::vector<std::pair<bool, Node*>> edges;
+                bool level = false, conflict = false;
+                Node* guard = nullptr;
+                collect_edges(resolve_clocking_event(ref1(root, "VpiCondition"), scope).first, edges, level, &guard, &conflict);
+                return !edges.empty() && !level;
+            };
             auto scan = [&](auto&& self_s, Node* cur, bool top_ec) -> void {
                 if (!cur || found) return;
                 switch (cur->object_type()) {
@@ -4148,7 +4164,7 @@ protected:
                         if (is_ipc_block_call(cur)) { found = true; return; }
                         return;
                     case OT::Assignment:
-                        if (ref1(cur, "Delay_control") || ref1(cur, "Event_control")) { found = true; return; }
+                        if ((ref1(cur, "Delay_control") || ref1(cur, "Event_control")) && !(starts_at_edges() && stores_late(cur, scope))) found = true;
                         return;
                     case OT::SysTaskCall:
                         if (cur->name() == "vfe.event.trigger" || cur->name() == "vfe.event.nbtrigger" ||
@@ -10883,6 +10899,7 @@ protected:
 
 #include "cpp_codegen_places.inc"
 #include "cpp_codegen_loops.inc"
+#include "cpp_codegen_late.inc"
 #include "cpp_codegen_share.inc"
 
     // One element of an array member of a record. This only asks, so it leaves no errors behind.
@@ -20241,6 +20258,7 @@ protected:
             }
             case OT::Assignment: {
                 if ((ref1(s, "Delay_control") || ref1(s, "Event_control")) && opts_.allow_delays) {
+                    if (!comb && emit_late_store(s, o, in)) return;
                     calendar_limit(s, "intra-assignment timing control requires two-state coroutine execution");
                     return;
                 }
@@ -25416,6 +25434,9 @@ protected:
         coro_trigs_.clear();
         coro_trig_map_.clear();
         coro_helper_id_ = 0;
+        late_stores_ = false;
+        late_writes_.clear();
+        late_members_.clear();
         coro_has_wait_ = false;
         coro_has_nba_ = false;
         proc_sva_items_.clear();
@@ -25596,7 +25617,7 @@ protected:
                             break;
                         }
                         case OT::Assignment:
-                            if (ref1(s, "Delay_control") || ref1(s, "Event_control") ||
+                            if (((ref1(s, "Delay_control") || ref1(s, "Event_control")) && !stores_late(s, s, t)) ||
                                 (!s->get_field_bool("VpiBlocking") && !clocking_blocks_.empty() &&
                                  resolve_clocking_output(ref1(s, "Lhs"), s).ok))
                                 need = true;
@@ -25826,8 +25847,11 @@ protected:
             else if (itp->k == IK::Periodic) {
                 if (!is_simple_osc(itp->body)) trigger = true;
                 else check_trigger(itp->body, nullptr);
-            } else if (itp->k == IK::Seq && !clocking_blocks_.empty()) {
-                check_trigger(itp->body, nullptr);
+            } else if (itp->k == IK::Seq) {
+                if (!clocking_blocks_.empty()) check_trigger(itp->body, nullptr);
+                walk_coro_ast(itp->body, [&](Node* s) {
+                    if (s->object_type() == OT::Assignment && has_late_delay(s)) trigger = true;
+                });
             }
         }
         for (Fn* t : all_tasks) {
@@ -28014,6 +28038,7 @@ protected:
                     unsupported(s, "malformed intra-assignment timing control");
                     return;
                 }
+                if (emit_late_store(s, o, in)) return;
                 if (!blocking) coro_has_nba_ = true;
                 auto emit_intra_wait = [&](std::string& dst, int wi, const std::string& dly_var, const std::string& cev_var) -> bool {
                     const std::string WI = ind_s(wi);
@@ -29300,6 +29325,7 @@ protected:
             } else process_causes_ = ~uint64_t{0};
             coro_touches_.push_back(touch);
         }
+        for (int w : late_writes_) causes[w] |= kProcessRan;
         skips_settle_ = true;
         group_clocks(used);
         std::set<int> timed;
@@ -29329,6 +29355,7 @@ protected:
             }
         for (const auto& launch : coro_launch_items_)
             for (int w : launch.first->rw.writes) scheduled_by_[w] |= kProcessRan;
+        for (int w : late_writes_) scheduled_by_[w] |= kProcessRan;
         stored_at_once_.clear();
         for (int i : parts_[0].seq) {
             const Item& it = *items_[static_cast<size_t>(i)];
@@ -32352,7 +32379,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         for (auto& f : fns_)
             if (f->generated && !f->owner_cls) o += f->code;
         for (const auto& [name, body] : embedded_adapters_) o += body;
-        if (use_coro_) o += coro_helpers_;
+        if (use_coro_) o += coro_helpers_ + late_members();
         int sid = 0;
         std::unordered_map<int, int> seq_id;
         for (size_t i = 0; i < items_.size(); ++i)
@@ -34019,15 +34046,16 @@ EmitResult emit_cpp26_model(const UhdmDatabase& db, const EmitOptions& opts) {
     std::unordered_set<const UhdmNode*> solved;
     for (;;) {
         EmitResult attempt;
-        bool limited = false, more = false;
+        bool limited = false, more = false, better = true;
         {
             Gen g(db, opts, timing);
             g.chosen_ = &solved;
             attempt = generate(g);
-            limited = !timing && opts.enable_coroutines && g.calendar_limited(attempt);
+            limited = !timing && opts.enable_coroutines && (g.calendar_limited(attempt) || (attempt.ok() && g.settles_too_much()));
+            better = result.header_source.empty() || g.skips_settle();
             more = !limited && g.more_general(solved, attempt.ok());
         }
-        if (attempt.ok()) result = std::move(attempt);
+        if (attempt.ok() && better) result = std::move(attempt);
         else if (result.errors.empty() && result.header_source.empty()) result = std::move(attempt); // The first refusal says most.
         if (limited) timing = true;
         else if (!more) return result;
