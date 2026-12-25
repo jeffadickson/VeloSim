@@ -1836,6 +1836,35 @@ foreach(probe IN LISTS selected_probes)
     if(NOT model MATCHES "= vsim_bits_back\\(")
       message(FATAL_ERROR "A loop that turns a vector around still moves single bits")
     endif()
+  elseif(probe STREQUAL "trackedasserts")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0: 238 685
+1: 475 446
+2: 659 263
+3: 533 391
+4: 131 792
+5: 62 861
+6: 43 879
+7: 131 107
+8: 106 131
+9: 119 334
+10: 919 0
+11: 239 684
+12: 576 229
+13: 799 0
+14: 238 1651
+15: 1651 237
+16: 226 641
+17: 237 623
+18: 72 852
+19: 208 607
+20: 204 199
+236")
+      message(FATAL_ERROR "Sequences of fixed length count something else ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "_sva16.open" OR model MATCHES "_sva17.open")
+      message(FATAL_ERROR "Attempts must be bits of a word if, and only if, one is long enough")
+    endif()
   elseif(probe STREQUAL "boolasserts")
     if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "0: 687 237
 1: 677 246
@@ -2003,6 +2032,42 @@ end 716: 210 2530 29507 207 3571 3677 7038 d024adaa" OR NOT err STREQUAL "")
     if(model MATCHES "unread = static_cast")
       message(FATAL_ERROR "Logic that nothing reads was kept")
     endif()
+  elseif(probe STREQUAL "clocksteps")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "25: count is 3, late 2 copied 2
+35: late edge, late 2 copied 2 count 4
+45: same time as an edge, clk 1 count 4
+70: both clocks 1 1
+70: either, clk 0 late 0 count 7 late 5
+75: either, clk 1 late 0 count 7 late 5
+84: either, clk 0 late 0 count 8 late 6
+85: same time as an edge, clk 1 count 8
+125: same time as an edge, clk 1 count 12
+165: same time as an edge, clk 1 count 16
+205: same time as an edge, clk 1 count 20
+245: same time as an edge, clk 1 count 24
+285: same time as an edge, clk 1 count 28
+325: same time as an edge, clk 1 count 32
+365: same time as an edge, clk 1 count 36
+395: end 40 28 39 99 85 39" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A step that moves a clock went wrong ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "_clock_1_wait\\(\\);" OR NOT model MATCHES "clock_alone")
+      message(FATAL_ERROR "A clock with a computed period runs as a process")
+    endif()
+  elseif(probe STREQUAL "clocknba")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "5: clk 0 count 0
+5: clk 1 count 0
+6: clk 1 count 1 seen 0
+50: clk 0 count 5
+55: clk 0 count 5
+250: end 25 24 8 8" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A clock moved before its scheduled update ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "_coro_settle\\(0\\)")
+      message(FATAL_ERROR "A clock that only schedules its level takes the long path")
+    endif()
   elseif(probe STREQUAL "forceskip")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "forced 20 40
 held 20 40 07
@@ -2026,6 +2091,16 @@ TOTAL 877ff379" OR NOT err STREQUAL "")
     file(READ "${dir}/Vt.h" model)
     if(NOT model MATCHES "DirectRegs0 {" OR NOT model MATCHES "_held")
       message(FATAL_ERROR "No register was stored directly")
+    endif()
+  elseif(probe STREQUAL "partloops")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "PARTS 99f7b0b4 0aa83571 cfdceb65 1533cd2e" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Loops over parts of wide vectors are wrong ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    string(REGEX MATCHALL "VSIM_UNROLL for" unrolled "${model}")
+    list(LENGTH unrolled unrolled)
+    if(unrolled LESS 8)
+      message(FATAL_ERROR "${unrolled} loops over parts of wide vectors are unrolled")
     endif()
   elseif(probe STREQUAL "sharedreset")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "RESET f8356106" OR NOT err STREQUAL "")
@@ -2116,6 +2191,30 @@ TOTAL 877ff379" OR NOT err STREQUAL "")
   elseif(probe STREQUAL "viflogic")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "VIF_LOGIC 0" OR NOT err STREQUAL "")
       message(FATAL_ERROR "A commit undid what logic drives in an interface ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "manyclocks")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "MANY_CLOCKS a2a6c5a7 5bd2 a868 a35e bf45 3" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Registers on several clocks and resets went wrong ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "_levels == prev_e0|_rose = _levels")
+      message(FATAL_ERROR "The edges of several clocks aren't found together")
+    endif()
+  elseif(probe STREQUAL "wholearrays")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "WHOLE_ARRAYS ca36f185 1e690be9 8f8d" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Arrays that are assigned as a whole went wrong ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "[.]differs[(]")
+      message(FATAL_ERROR "Readers of an array run again although it was assigned what it held")
+    endif()
+  elseif(probe STREQUAL "manyedges")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "MANY_EDGES a6d7553e 10 5cbf" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Edges of 151 clocks and resets went wrong ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    if(NOT model MATCHES "_levelsw2 = ")
+      message(FATAL_ERROR "The edges of many clocks aren't found together")
     endif()
   elseif(probe STREQUAL "waitskip")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "WAIT_SKIP c7964f51 113" OR NOT err STREQUAL "")
