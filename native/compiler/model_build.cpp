@@ -39,6 +39,10 @@ using Args = std::vector<std::string>;
 // One compiler per this many tokens of moved code. Every file costs the time to read the header again.
 constexpr size_t kTokensPerFile = 60'000, kLargestFile = 250'000;
 constexpr size_t kModelTokens = 1200, kRuntimeTokens = 200;
+// A model with this many virtual functions contains a class library such as UVM.
+constexpr size_t kClassLibrary = 500;
+// There, larger functions of the model move too, because each part would compile all that its own functions reach.
+constexpr size_t kLibraryTokens = 60;
 // LLVM settings for generated code, which has far larger functions and blocks than people write. They are internal to LLVM
 // and may be missing in another version, so each one is tried out before it is used.
 // The instruction scheduler compares every load and store of a block with every other one until it has seen this many.
@@ -269,6 +273,7 @@ private:
     fs::path pch;  // The precompiled header for files that use the model
     std::string header, prefix;  // The divided model header, and its includes of the runtime
     std::vector<MovedFunction> moved;
+    bool class_library = false;
     Args tuning, huge_tuning;    // kTuning and kHugeTuning, if this compiler knows them
     std::vector<Job> work;
     std::vector<fs::path> objects;
@@ -289,7 +294,16 @@ private:
         model = fs::absolute(opt.model).lexically_normal();
         std::string source = read(model);
         PieceOptions pieces;
-        pieces.min_tokens = kModelTokens;
+        size_t virtuals = 0;
+        for (size_t at = source.find("\n  virtual "); at != source.npos; at = source.find("\n  virtual ", at + 1)) ++virtuals;
+        class_library = virtuals >= kClassLibrary;
+        // Every part needs the same templates of the library, so together they take twice the time of one file.
+        if (class_library && jobs < 3) fail("a class library takes longer in parts with fewer than 3 jobs");
+        // Without optimization nothing is inlined, so no function needs to stay in the header.
+        const auto level = std::find_if(command.flags.rbegin(), command.flags.rend(), [](const std::string& f) { return f.rfind("-O", 0) == 0; });
+        const bool optimized = level != command.flags.rend() && *level != "-O0";
+        pieces.min_tokens = !class_library ? kModelTokens : optimized ? kLibraryTokens : 1;
+        pieces.min_nested_tokens = class_library ? 1 : kModelTokens;
         pieces.plain_constructor_class = 200'000;
         pieces.line_file = model.generic_string();
         if (std::none_of(command.flags.begin(), command.flags.end(),
@@ -507,8 +521,9 @@ private:
         for (const MovedFunction& f : moved) tokens += f.tokens;
         // Several files per processor, so that one long file at the end doesn't leave the others idle. Huge models get
         // more, because the memory of a compiler grows with its file.
-        const auto groups = balance(moved, std::max(std::min<size_t>(tokens / kTokensPerFile + 1, size_t{jobs} * 3),
-                                                    tokens / kLargestFile));
+        const auto groups = class_library ? in_order(moved, std::min<size_t>(tokens / kTokensPerFile + 1, jobs))
+                                          : balance(moved, std::max(std::min<size_t>(tokens / kTokensPerFile + 1, size_t{jobs} * 3),
+                                                                    tokens / kLargestFile));
         Args base{command.compiler};
         base.push_back("-I" + folder.string());
         base.push_back("-I" + cache.string());

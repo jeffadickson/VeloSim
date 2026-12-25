@@ -19,7 +19,6 @@ std::vector<std::vector<int>> task_words_;       // Words of `_run` of each task
 std::vector<int> word_task_;
 std::vector<size_t> word_cost_;                  // Average cost of a cell in each word
 struct ClockedTask { std::string code; size_t cost; int trigger; int lane; };
-std::set<int> moved_early_;                       // What clocked processes change before the commit
 std::vector<ClockedTask> clocked_tasks_;         // What the plan for clocked processes runs
 std::vector<size_t> task_cost_;
 
@@ -35,7 +34,7 @@ int lane_of_word(int word) const { return task_lane_[static_cast<size_t>(word_ta
 std::vector<std::vector<size_t>> incoming_;
 std::vector<Outside> outside_;
 
-bool divides() const { return opts_.plan_threads > 1 && !opts_.savable; } // A saved model has no place for threads
+bool divides() const { return opts_.plan_threads > 1 && !opts_.savable && !cov_active_; } // Saved models and coverage counters know nothing of threads
 
 // Whether an item may run on any thread: no output, time or anything else outside of the design's own variables.
 bool stays_in_order(int item) const {
@@ -281,7 +280,7 @@ std::string commit_lanes() const {
         }
         for (const Arr* a : P.nba_arrs) {
             if (!commits_on_lane(a) || lane_of(a->id) != static_cast<int>(lane)) continue;
-            if (const auto r = readers_.find(a->id); r != readers_.end()) body += wake_cells(r->second, "      ", "!q_" + a->cpp + ".empty()", &out);
+            if (const auto r = readers_.find(a->id); r != readers_.end()) body += wake_cells(r->second, "      ", a->nba_copy && a->nba_whole ? "q_" + a->cpp + ".differs(" + a->cpp + ")" : "!q_" + a->cpp + ".empty()", &out);
             if (a->nba_copy) stores += "    q_" + a->cpp + ".commit(" + a->cpp + ");\n";
             else if (a->ew > 64) stores += "    for (const auto& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = w.val;\n";
             else stores += "    for (const Nba& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = static_cast<" + stype(a->ew) + ">((static_cast<uint64_t>(" + a->cpp + "[w.idx]) & ~w.mask) | w.val);\n";

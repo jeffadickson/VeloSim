@@ -8,6 +8,16 @@ from pathlib import Path
 import shlex
 
 
+def divided(model):
+    """The words before a Clang command that build the model in several parts, with the runtime compiled ahead.
+
+    VELOSIM_SINGLE_FILE=1 keeps the model in one file. Without the tool beside the reader there are no words.
+    """
+    reader = os.environ.get("VELOSIM_CSHARP_READER")
+    tool = Path(reader).with_name("velosim_build") if reader else None
+    return [str(tool), "--model", str(model), "--"] if tool and tool.is_file() else []
+
+
 def leave_out(test, command):
     """Take the place of one build or run command of the driver. False if the command is something else."""
     build = BUILDS.get(test.name)

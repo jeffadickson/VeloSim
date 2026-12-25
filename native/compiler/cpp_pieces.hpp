@@ -11,6 +11,9 @@ namespace velosim::compiler {
 struct PieceOptions {
     /// Functions with fewer tokens stay in the header, where every caller can inline them.
     size_t min_tokens = 1200;
+    /// The same for functions of classes inside another class. Virtual functions in the header are compiled again by
+    /// every file that uses their class.
+    size_t min_nested_tokens = 1200;
     /// Also move functions of namespaces. Otherwise only member functions move.
     bool namespace_functions = false;
     /// Moved constructors of classes with at least this many tokens are compiled without optimization. They run once, and
@@ -39,5 +42,9 @@ Pieces divide_header(std::string_view source, const PieceOptions& options);
 
 /// Deals functions out to at most `count` groups of similar size. Neighbours stay in source order inside a group.
 std::vector<std::vector<size_t>> balance(const std::vector<MovedFunction>& moved, size_t count);
+
+/// The same with neighbors kept together, so that the functions of a class share its templates. The groups differ in size
+/// by up to one function.
+std::vector<std::vector<size_t>> in_order(const std::vector<MovedFunction>& moved, size_t count);
 
 } // namespace velosim::compiler
