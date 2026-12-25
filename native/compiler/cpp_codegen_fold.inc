@@ -27,7 +27,7 @@
     // `depth` receives its deepest bracket nesting.
     static bool pure_value(std::string_view e, int& depth) {
         static const std::unordered_set<std::string_view> calls = {
-            "vsim_ard", "vsim_bit", "vsim_par", "vsim_rep", "vsim_sar", "vsim_sdiv", "vsim_sext", "vsim_shl",
+            "vsim_ard", "vsim_bit", "vsim_par", "vsim_pick", "vsim_rep", "vsim_sar", "vsim_sdiv", "vsim_sext", "vsim_shl",
             "vsim_shr", "vsim_slice_shr", "vsim_smod", "vsim_udiv", "vsim_umod"};
         int level = 0;
         depth = 0;
