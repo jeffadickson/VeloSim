@@ -21,7 +21,7 @@
     }
     std::string formula_leaf(FormulaCode& code, Node* n) {
         const uint32_t w = std::max<uint32_t>(self(n).w, 1);
-        code.values.push_back(nz(gen(n, w, false), w));
+        code.values.push_back(nz(gen(n, w, self(n).s), w));
         return formula_node(code, "leaf(" + std::to_string(code.values.size() - 1) + ")");
     }
 
