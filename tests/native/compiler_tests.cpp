@@ -712,7 +712,9 @@ void qualification_boundaries() {
     CHECK(live.ok() && contains(live.header_source, "_force_from"), "timed force keeps a live source");
     auto live_expr = emit_text("module top; logic a; wire b; assign b=0; initial begin force b=~a; #1 release b; end endmodule", "top", opts);
     CHECK(live_expr.ok() && contains(live_expr.header_source, "_force_from"), "timed unary force expression keeps a live source");
-    for (const char* bad : {"force b=b;", "force a=b;", "force b=a+b;"}) {
+    auto live_net = emit_text("module top; logic a; wire b; assign b=0; initial begin force a=b; #1 release a; end endmodule", "top", opts);
+    CHECK(live_net.ok() && contains(live_net.header_source, "_force_from"), "timed force of a variable keeps a net as its live source");
+    for (const char* bad : {"force b=b;", "force b=a+b;"}) {
         auto rejected = emit_text(std::string("module top; logic a; wire b; initial begin ") +
                                   bad + " #1 $finish; end endmodule", "top", opts);
         CHECK(!rejected.ok(), "unsupported force dependency must not become a snapshot");
@@ -1126,6 +1128,16 @@ void wave231_regressions() {
         auto r = emit_text("module top; int a, b, last; always @(a + b) last <= a + b; endmodule", "top", opts);
         CHECK(r.ok() && contains(r.header_source, "prev_c0_"),
               "B3: always @(expr) with NBA emits prev_c change detection");
+    });
+
+    // A complete event list makes plain logic, however long the expression is. One missing name doesn't.
+    section([&] {
+        std::string sum = "a[0]";
+        for (int bit = 1; bit < 200; ++bit) sum += " + a[" + std::to_string(bit % 32) + "]";
+        for (const bool complete : {true, false}) {
+            auto r = emit_text("module top; int a, b, s; always @(a" + std::string(complete ? " or b" : "") + ") s = " + sum + " + b; endmodule", "top", mk_opts());
+            CHECK(r.ok() && contains(r.header_source, "prev_c0_") != complete, "event list: only an incomplete one needs change detection");
+        }
     });
 
     // 10. P3-1: A clocking block at a named event @e marks itself at the event and samples its #0 input later.

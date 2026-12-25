@@ -265,7 +265,7 @@ int main(int argc, char** argv) {
     }).detach();
 #endif
     if (context.gotError()) return 1; // Invalid reset options must not start simulation.
-    vsim_rt::sv_srandom(0);
+    if (!vsim_rt::run_seed) vsim_rt::sv_srandom(0); // +verilator+seed+ has set one
 #ifdef VS_STATE_FILE
     for (int i = 1; i < argc; ++i)
         if (constexpr std::string_view name = "+state_time="; std::string_view(argv[i]).starts_with(name)) state_time = std::strtoull(argv[i] + name.size(), nullptr, 10);

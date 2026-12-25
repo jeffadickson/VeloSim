@@ -762,7 +762,8 @@ class Bench:
         a, b = runs["velosim"], runs["verilator"]
 
         def text(run):  # $finish messages and Verilator's own report differ by design.
-            return [l for l in run.output.splitlines() if l.strip() and not re.match(r"- |RTLMeter:", l)]
+            # Initial blocks may start in any order, so the order of lines can differ too. compare_state.py lists that.
+            return sorted(l for l in run.output.splitlines() if l.strip() and not re.match(r"- |RTLMeter:", l))
         if a.cycles != b.cycles:
             raise Failure(f"check: {a.cycles} cycles, Verilator {b.cycles}")
         if text(a) != text(b):

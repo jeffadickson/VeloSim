@@ -100,7 +100,7 @@
 
     // Everything that holds code of the concurrent assertions, but for their clocks.
     std::array<std::string*, 13> assertion_parts() {
-        return {&sva_start_, &sva_decl_, &sva_init_, &sva_tick_, &sva_tick_ev_, &sva_actions_, &sva_observe_, &sva_disable_, &sva_final_, &sva_refresh_,
+        return {&sva_start_, &sva_decl_, &sva_init_, &sva_tick_, &sva_tick_ev_, &sva_actions_, &sva_observe_, &sva_disable_, &sva_final_, &sva_action_tick_,
                 &sva_kill_, &sva_kill_ev_, &sva_keep_};
     }
     std::string assertion_code(const std::array<size_t, 13>& from, size_t first_edge) {
@@ -137,6 +137,11 @@
         calendar_limits_ = limits;
         sva_past_variables_ = past;
         sva_edges_.resize(edges);
+        // Which signals move, and their names, follow from what is left of the design.
+        sva_late_clocks_ = sva_late_ = false;
+        sva_moving_.clear();
+        sva_members_.clear();
+        sva_presampled_.clear();
         if (!ok) return std::nullopt;
         return code;
     }
