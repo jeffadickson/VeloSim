@@ -39,6 +39,8 @@ struct EmitOptions {
     std::string class_name;
     /// Worker threads for automatic independent-partition evaluation (1 = single-threaded).
     uint32_t threads = 1;
+    /// Threads that share the work of one clock cycle (1 = none, and the model has no code for them).
+    uint32_t plan_threads = 1;
     /// Verilator-style model API (VerilatedContext constructor, contextp(), eventsPending(), nextTimeSlot()).
     bool verilator_compat = false;
     /// Register scopes/signals/arrays with the VPI runtime (velosim_verilated.hpp).
