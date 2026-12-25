@@ -6,7 +6,7 @@ set(registered_probes
   startupedge
   vectorbounds
   typedkeys
-  staticlocals calleffects classconstants localqueries discardedrecursion recordarrays objectarrays packedproperties instancefields
+  staticlocals calleffects classconstants localqueries discardedrecursion recordarrays objectarrays packedproperties instancefields selffeeding
   returnstorage
   looplifetime
   arrayinitcall
@@ -83,6 +83,7 @@ set(registered_probes
   buspieces
   splitblocks
   splitkeeps
+  consttables consttableonly waitskip splitbus sharedreset localwires
   directregs outlinedregs paddedregs viflogic manyregs
   forceskip
   quietclock

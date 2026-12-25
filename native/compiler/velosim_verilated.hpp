@@ -3402,6 +3402,8 @@ struct VSlotRef {
     ~VSlotRef() { reset(); }
 
     inline static VSlotRef make(std::coroutine_handle<> c, std::shared_ptr<VProc> proc);
+    // Gives up the slot, whose coroutine is taken already, and returns its process.
+    inline std::shared_ptr<VProc> retire() noexcept;
     void reset() noexcept {
         if (!p) return;
         auto* s = std::exchange(p, nullptr);
@@ -3500,35 +3502,39 @@ template<size_t Bytes, size_t Count> constexpr std::array<RegisterBlocks, (Bytes
     return runs;
 }
 
-// One bit for each of up to 64 bytes that differ.
-inline uint64_t differing_bytes(const unsigned char* a, const unsigned char* b, size_t count) {
-    uint64_t bits = 0;
+// One bit for each of 64 bytes that differ.
+inline uint64_t differing_bytes(const unsigned char* a, const unsigned char* b) {
 #if defined(__AVX2__)
-    if (count >= 64) {
-        const auto half = [&](size_t at) {
-            const __m256i x = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + at)), y = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b + at));
-            return static_cast<uint64_t>(static_cast<uint32_t>(~_mm256_movemask_epi8(_mm256_cmpeq_epi8(x, y))));
-        };
-        return half(0) | half(32) << 32;
-    }
+    const auto half = [&](size_t at) {
+        const __m256i x = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + at)), y = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b + at));
+        return static_cast<uint64_t>(static_cast<uint32_t>(~_mm256_movemask_epi8(_mm256_cmpeq_epi8(x, y))));
+    };
+    return half(0) | half(32) << 32;
 #elif defined(__SSE2__) || defined(_M_X64)
-    if (count >= 64) {
-        const auto quarter = [&](size_t at) {
-            const __m128i x = _mm_loadu_si128(reinterpret_cast<const __m128i*>(a + at)), y = _mm_loadu_si128(reinterpret_cast<const __m128i*>(b + at));
-            return static_cast<uint64_t>(~_mm_movemask_epi8(_mm_cmpeq_epi8(x, y)) & 0xffff);
-        };
-        return quarter(0) | quarter(16) << 16 | quarter(32) << 32 | quarter(48) << 48;
-    }
-#endif
-    for (size_t at = 0; at < count; at += 8) {
-        uint64_t x = 0, y = 0;
-        const size_t size = std::min<size_t>(8, count - at);
-        std::memcpy(&x, a + at, size);
-        std::memcpy(&y, b + at, size);
+    const auto quarter = [&](size_t at) {
+        const __m128i x = _mm_loadu_si128(reinterpret_cast<const __m128i*>(a + at)), y = _mm_loadu_si128(reinterpret_cast<const __m128i*>(b + at));
+        return static_cast<uint64_t>(_mm_movemask_epi8(_mm_cmpeq_epi8(x, y)));
+    };
+    return ~(quarter(0) | quarter(16) << 16 | quarter(32) << 32 | quarter(48) << 48);
+#else
+    uint64_t bits = 0;
+    for (size_t at = 0; at < 64; at += 8) {
+        uint64_t x, y;
+        std::memcpy(&x, a + at, 8);
+        std::memcpy(&y, b + at, 8);
         if (x == y) continue;
-        for (size_t i = 0; i < size; ++i) bits |= static_cast<uint64_t>(a[at + i] != b[at + i]) << (at + i);
+        for (size_t i = 0; i < 8; ++i) bits |= static_cast<uint64_t>(a[at + i] != b[at + i]) << (at + i);
     }
     return bits;
+#endif
+}
+
+// The same for the end of a struct. Apart, because a compiler keeps less in registers around the loop over all blocks with it.
+[[gnu::noinline]] inline uint64_t differing_last_bytes(const unsigned char* a, const unsigned char* b, size_t count) {
+    unsigned char x[64]{}, y[64]{};
+    std::memcpy(x, a, count);
+    std::memcpy(y, b, count);
+    return differing_bytes(x, y);
 }
 
 // Bytes of a block that belong to registers, the last byte of each owner's share, and all before it in that share.
@@ -3588,7 +3594,7 @@ inline void mark_changed(const Regs& old_values, const Regs& new_values, uint64_
         for (size_t block = runs[n].from; block < runs[n].to; ++block) {
             const size_t at = block * 64;
             const auto [used, last, before] = blocks[block];
-            const uint64_t bytes = differing_bytes(a + at, b + at, std::min<size_t>(64, sizeof(Regs) - at)) & used;
+            const uint64_t bytes = (block < sizeof(Regs) / 64 ? differing_bytes(a + at, b + at) : differing_last_bytes(a + at, b + at, sizeof(Regs) - at)) & used;
             // Adding ones before the last byte of a register carries into it if any of them differs.
             changed[count] = {(((bytes & ~last) + before) | bytes) & last, at};
             count += changed[count].bits != 0;
@@ -3788,6 +3794,18 @@ inline VSlotRef VSlotRef::make(std::coroutine_handle<> c, std::shared_ptr<VProc>
     return ref;
 }
 
+inline std::shared_ptr<VProc> VSlotRef::retire() noexcept {
+    if (p->strong != 1 || p->weak != 1 || !p->proc || p->proc->spare_slot) {
+        auto proc = p->proc;
+        reset();
+        return proc;
+    }
+    // The usual case: nothing else names the slot, so it and the reference change hands uncounted.
+    auto proc = std::move(p->proc);
+    proc->spare_slot.reset(std::exchange(p, nullptr));
+    return proc;
+}
+
 inline void VSlotRef::release(VCoroSlot* s) noexcept {
     if (auto c = std::exchange(s->coro, nullptr)) c.destroy();
     // Dropping the process can free it, along with a slot it was just given back.
@@ -3862,13 +3880,11 @@ struct VCoroHandle {
             }
         }
         auto c = std::exchange(s->coro, nullptr);
-        auto p = s->proc;
-        if (p) {
+        if (VProc* p = s->proc.get()) {
             if (p->suspended_slot.p == s.get()) p->suspended_slot.reset();
             if (p->state != VProc::KILLED) p->state = VProc::RUNNING;
         }
-        s.reset();
-        VProcActiveGuard _active_guard{std::move(p)};
+        VProcActiveGuard _active_guard{s.retire()};
         c.resume();
         return true;
     }
@@ -3882,14 +3898,16 @@ struct VWaitList {
     size_t sweep_at = 64;
 
     void add(VCoroHandle&& h) {
-        std::vector<VCoroHandle> dead;
-        if (items.size() >= sweep_at) {
-            auto first_dead = std::stable_partition(items.begin(), items.end(),
-                                                    [](const VCoroHandle& w) { return !w.dead(); });
-            dead.assign(std::make_move_iterator(first_dead), std::make_move_iterator(items.end()));
-            items.erase(first_dead, items.end());
-            sweep_at = std::max<size_t>(64, items.size() * 2);
+        if (items.size() < sweep_at) {
+            items.push_back(std::move(h));
+            return;
         }
+        std::vector<VCoroHandle> dead;
+        auto first_dead = std::stable_partition(items.begin(), items.end(),
+                                                [](const VCoroHandle& w) { return !w.dead(); });
+        dead.assign(std::make_move_iterator(first_dead), std::make_move_iterator(items.end()));
+        items.erase(first_dead, items.end());
+        sweep_at = std::max<size_t>(64, items.size() * 2);
         items.push_back(std::move(h));
         // Releasing a waiter can run destructors that reach this list, so `dead` goes last.
     }
@@ -3898,6 +3916,10 @@ struct VWaitList {
 
     // Moves the live waiters to the end of `to`. Both lists keep their storage.
     void move_live_to(std::vector<VCoroHandle>& to) {
+        if (to.empty() && std::none_of(items.begin(), items.end(), [](const VCoroHandle& w) { return w.dead(); })) {
+            items.swap(to);
+            return;
+        }
         std::vector<VCoroHandle> dead;
         for (auto& h : items) (h.dead() ? dead : to).push_back(std::move(h));
         items.clear();
@@ -3913,6 +3935,11 @@ struct VResumeBatch {
 
 private:
     bool resume_all(std::vector<VCoroHandle>& queue) {
+        if (queue.size() == 1) {
+            VCoroHandle only = std::move(queue.front());
+            queue.clear();
+            return only.resume();
+        }
         auto batch = std::move(storage);
         batch.swap(queue);
         bool any = false;
