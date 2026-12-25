@@ -95,10 +95,10 @@ class Gen:
         g.structs = []; g.ustructs = []; g.unions = []; g.pkgfuncs = []; g.pkgparams = []; g.modules = []; g.n = 0
         r = g.r
         g.style = {k: r.random() for k in ("wide", "signed", "arrays", "structs", "pieces", "merge", "latch", "neg", "gate", "div", "async", "partial", "inst", "func", "genfor", "params", "loops", "usel", "enum", "mem", "iface", "task", "clk2", "delay", "ranges", "union", "pack", "math", "hoist", "genif", "instarr", "words", "named",
-            "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined", "tied", "knots", "writers", "many", "clocks")}
+            "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined", "tied", "knots", "writers", "many", "clocks", "reports")}
         g.four, g.known_faults = four, known_faults   # a clock from outside and only what four-state models know
         if g.four:
-            g.style.update({k: 0 for k in ("neg", "task", "clk2", "delay", "hoist", "iface", "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined", "knots", "writers", "many", "clocks")})
+            g.style.update({k: 0 for k in ("neg", "task", "clk2", "delay", "hoist", "iface", "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined", "knots", "writers", "many", "clocks", "reports")})
             # Four-state models refuse many designs with arrays, so half of the designs go without them.
             if seed % 2: g.style.update({k: 0 for k in ("arrays", "structs", "union", "mem", "words", "math", "async", "instarr", "named", "ranges")})
         # Logic that can never change is removed only in designs without assertions, so half of the designs with much of it have none.
@@ -732,6 +732,7 @@ class Gen:
             else: items.append([f"{kw} @({edge}) begin"] + ["  " + l for l in body] + ["end"])
         for s in waits: items += g.process(s, sigs)
         for s in counts: items += g.assertion(s, sigs, top)
+        if not g.four and not g.delay and g.on("reports", 0.7): g.reports(ck, sigs, decl, items)
         # Outputs: some are registers, some logic of everything not read yet.
         outs = []
         c = Ctx(sigs)
@@ -1184,6 +1185,47 @@ class Gen:
         # After join_any the first branch has finished 4 time units after the edge, and nothing else happens then.
         return [[B] + loc + clean([f"  {loop} begin", "    @(posedge clk);", "    fork", f"      {a}", f"      {b}", f"    {end[0]}", f"    {end[1]}" if end[1] else "",
                               f"    {s.name} <= {at(last, 2, both)};", "  end", "end"])]
+
+    def reports(g, ck, sigs, decl, items):
+        """Clocked blocks that only print, as checkers do. Most are silent for many cycles, then print at each edge for a while.
+        Every line starts with RP and the time, because blocks that run at the same edge may print in any order."""
+        r = g.r; n, h, o = g.new("rn"), g.new("rh"), g.new("ro"); at = r.choice([5, 9, 17]); q = g.vec()
+        decl.append(f"int {n} = 0, {o} = 0; {q.decl()} {h} = {g.init(q)};")
+        early = Ctx([x for x in sigs if "p" not in x.src])
+        items.append([f"always_ff @(posedge clk) begin", f"  {n} <= {n} + 1;", f"  if ({n} % {at} == 3) {h} <= {g.value(q, 2, early)};", f"  if ({n} % {r.randint(2, 7)} == 0) {o} <= {o} + 1;", "end"])
+        for _ in range(r.randint(2, 8)):
+            dom = r.choice("PPPNG"); k = g.new("rp")
+            names = ck["P" if dom != "G" else "G"] or ["clk"]; edge = f"{'negedge' if dom == 'N' else 'posedge'} {r.choice(names)}"
+            own = [Sig(h, q, "P"), Sig(n, INT, "P")]
+            c = Ctx([x for x in sigs if ("n" if dom == "N" else "p") not in x.src] + own * 2)
+            low = r.randint(0, 45)
+            when = r.choice([f"{n} % 64 == {r.randint(1, 55)}", f"{n} > {low} && {n} < {low + r.randint(2, 15)}", f"{h}[0]", f"{h} == {h}_{k}", f"$time > {low * 10} && $time < {low * 10 + 95}", f"$time % 70 == {r.choice([5, 8, 3])}", ""])
+            if "_rp" in when: decl.append(f"{q.decl()} {h}_{k} = {g.init(q)};"); items.append([f"always_ff @(posedge clk) if ({n} % 23 == 9) {h}_{k} <= {h};"])
+            if when == "" or g.p(0.4): when = f"({when}) && {g.bit(2, c)}" if when else f"{g.bit(1, c)} && {g.bit(1, c)}"
+            def text(more=()):
+                """The format and the values of one line."""
+                vs = [*more] + [r.choice([lambda: g.value(g.vec(), 1, c), lambda: o, lambda: n, lambda: h, lambda: g.value(g.vec(), 2, c)])() for _ in range(r.randint(0, 3))]
+                vs = [v if v.isidentifier() else n if "{<<" in v or "{>>" in v else f"{{{v}}}" for v in vs]   # Verilator 5.050 prints too many bits of some signed values and casts
+                return f'"RP %0t {k}{r.choice(["", ":", " %%"])}' + "".join(r.choice([" %0d", " %h", " %b", " %0h"]) if v not in more else " %0d" for v in vs) + '"' + "".join(f", {v}" for v in ["$time", *vs])
+            def tell(more=()):
+                x = r.random(); f = text(more)
+                if x < 0.6: return [f"$display({f});"]
+                if x < 0.75: return [f"$write({f[:f.index(chr(34), 1)]} \", {f[f.index(chr(34), 1) + 3:]});", f'$display("%0d", {o});']
+                if x < 0.9: return [f"$fwrite({r.choice(['1', '32' + chr(39) + 'h8000_0001'])}, {f[:f.index(chr(34), 1)]}\\n\"{f[f.index(chr(34), 1) + 1:]});"]
+                return [f"$display({f});", f"$display({text()});"]
+            kind = r.choice(["if", "if", "if", "else", "assert", "count", "last", "case", "loop", "reset"]); pre = []; head = r.choice(["always_ff", "always", "always"])
+            if kind == "if": body = [f"if ({when}) begin"] + ["  " + l for l in tell()] + ["end"]
+            elif kind == "else": body = [f"if ({when}) begin"] + ["  " + l for l in tell()] + [f"end else if ({n} == {r.randint(1, 55)}) begin"] + ["  " + l for l in tell()] + ["end"]
+            elif kind == "assert": body = [f"assert (!({when})) else begin"] + ["  " + l for l in tell()] + ["end"]
+            elif kind == "count":   # counts its own runs or reports
+                head = "always"; v = g.new("rv"); every = g.p(0.5); body = [f"static int {v} = 0;"] + ([f"{v} = {v} + 1;"] if every else []) + [f"if ({when}) begin"] + ([] if every else [f"  {v}++;"]) + ["  " + l for l in tell([v])] + ["end"]
+            elif kind == "last":   # compares with the edge before
+                v = g.new("rv"); head = "always"; e = g.value(q, 1, c); body = [f"static {q.decl()} {v} = 0;", f"automatic {q.decl()} {v}_ = {e};", f"if ({v} != {v}_ && ({when})) begin"] + ["  " + l for l in tell([v])] + ["end", f"{v} = {v}_;"]
+            elif kind == "case": body = [f"case ({n}[{r.randint(3, 4)} +: 2])"] + [x for i in r.sample(range(4), 2) for x in [f"  {i}: if ({when}) begin"] + ["    " + l for l in tell()] + ["  end"]] + ["  default: ;", "endcase"]
+            elif kind == "loop": v = g.new("i"); body = [f"for (int {v} = 0; {v} < {r.randint(2, 4)}; {v}++) if (({n} >> {v}) % 32 == {r.randint(1, 30)}) begin"] + ["  " + l for l in tell([v])] + ["end"]
+            else: body = [f"if (!rst_n) begin if ({n} > 0) $display(\"RP %0t {k} reset\", $time); end else if ({when}) begin"] + ["  " + l for l in tell()] + ["end"]; edge += r.choice([" or negedge rst_n", ""])
+            items.append([f"{head} @({edge}) begin"] + ["  " + l for l in body] + ["end"])
+        if g.p(0.15): items.append([f"always @(posedge clk) if ({n} == {r.randint(20, 58)} && {g.bit(1, early)}) begin", f'  {r.choice(["$finish;", "$finish;", "$warning(;)".replace(";", chr(34) + "RP" + chr(34)) + ";"])}', "end"])
 
     def assertion(g, s, sigs, top):
         """An assertion that counts in s how often it fails, or a cover statement that counts matches."""

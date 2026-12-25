@@ -26435,18 +26435,21 @@ protected:
                 "_aborted = _finished = true; _ctx->gotFinish(true); return; }\n";
         code += opts_.four_state ? "    snap();\n" : "    snap0();\n";
         code += "    try { _run_startup_slot();\n";
+        // Latches see what a process stores at once before its nonblocking stores happen.
+        const bool later = std::any_of(sigs_.begin(), sigs_.end(), [](const auto& sig) { return sig->nba; });
+        const std::string active = !later ? "" : opts_.four_state ? " settle();" : " eval_comb0();";
         if (waiting) {
             // Active wakeups precede NBA. A commit may in turn release
             // another blocked process, requiring a fresh NBA snapshot.
             code += "      _wake_conditions();\n"
                     "      commit0(); _settle_conditions();\n";
         } else if (opts_.four_state) {
-            code += "      if (!_finished) { commit(); settle(); }\n";
+            code += "      if (!_finished) {" + active + " commit(); settle(); }\n";
         } else if (startup_edges_) {
             // Blocking clock changes wake readers before the pending NBA
             // writes commit. The first active pass shares this slot's snapshot.
             code += "      eval_comb0(); eval_p0(true);\n";
-        } else code += "      if (!_finished) { commit0(); eval_comb0(); }\n";
+        } else code += "      if (!_finished) {" + active + " commit0(); eval_comb0(); }\n";
         code += "    } catch (const ModelExit&) {}\n  }\n"
                 "  void _run_startup_slot() {\n    switch (_slot++) {\n    case 0: {\n";
         // ModelExit leaves the flag set only when a later peer in the
@@ -30782,14 +30785,21 @@ protected:
         return false;
     }
 
+    // Counting assertions changes nothing that the design reads.
+    static std::string without_counts(std::string code) {
+        for (const std::string_view counter : {"_sva_pass_count", "_sva_fail_count", "_sva_cover_count"})
+            for (size_t p = 0; (p = code.find(counter, p)) != std::string::npos;) code.erase(p, counter.size());
+        return code;
+    }
+
     // Whether a process can write to more than the variables that its code names. CODE includes the coroutines that it
-    // starts. Ending a process and counting assertions change nothing that the design reads. An imported function only
-    // changes what the call passes to it, unless it can call an exported one or write through VPI. An open array hands out
-    // the storage itself.
+    // starts. Ending a process changes nothing that the design reads. An imported function only changes what the call
+    // passes to it, unless it can call an exported one or write through VPI. An open array hands out the storage itself.
     bool process_reaches_objects(std::string code) const {
         const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
-        for (const std::string_view harmless : {"_sva_pass_count", "_sva_fail_count", "_sva_cover_count", "_proc->process_owner()->kill_fork_children"})
-            for (size_t p = 0; (p = code.find(harmless, p)) != std::string::npos;) code.erase(p, harmless.size());
+        code = without_counts(std::move(code));
+        const std::string_view harmless = "_proc->process_owner()->kill_fork_children";
+        for (size_t p = 0; (p = code.find(harmless, p)) != std::string::npos;) code.erase(p, harmless.size());
         // Removes calls that start with CALL, up to the end of their arguments (a file name and a line), and AFTER behind them.
         const auto remove = [&](const std::string& call, std::string_view after) {
             for (size_t p = 0; (p = code.find(call, p)) != std::string::npos;) {
@@ -31337,7 +31347,8 @@ protected:
             "if", "for", "while", "switch", "return", "static_cast", "push_back", "set_wide", "set_u64", "from_sext", "from_u64", "extract", "extract_u64", "piece_u64",
             "get64", "resize", "any", "Wide", "vsim_slice_shr", "vsim_sext", "vsim_shl", "vsim_shr", "vsim_sar", "vsim_ard", "vsim_bit", "vsim_rep",
             "vsim_map_rd", "rep_u64", "rep_wide", "zero", "ones", "fromw", "put_u64", "put_wide", "WideJoin", "u64", "wide", "value", "vsim_smod", "vsim_umod", "vsim_sdiv", "vsim_udiv", "vsim_par",
-            "vsim_ard_w", "vsim_pick", "pick", "vsim_bits_back", "bit_product", "VSIM_ONE_BRANCH", "bit", "shl", "shr", "low64", "parity", "put", "sv_tri_resolve_u64", "all"};
+            "vsim_ard_w", "vsim_pick", "pick", "vsim_bits_back", "bit_product", "VSIM_ONE_BRANCH", "bit", "shl", "shr", "low64", "parity", "put", "sv_tri_resolve_u64", "all",
+            "part", "shift_amount", "sar", "top_bit", "popcnt", "ult", "ule", "ugt", "uge", "slt", "sle", "sgt", "sge", "udiv", "umod", "sdiv", "smod"};
         if (reaches_objects(code) || code.find("_ctx") != std::string::npos || code.find("throw") != std::string::npos || code.find("static ") != std::string::npos) return false;
         const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
         for (size_t p = code.find('('); p != std::string::npos; p = code.find('(', p + 1)) {
@@ -32166,10 +32177,16 @@ protected:
         if (started) {
             std::string wakes, ends;
             size_t end = 0;
+            std::unordered_map<int, std::vector<int>> writers; // Cells that write a variable
+            for (const auto& [i, cell] : cell_of_)
+                for (int w : items_[static_cast<size_t>(i)]->rw.writes) writers[w].push_back(cell);
             for (const auto& stores : coro_stores_) {
                 std::map<int, uint64_t> words;
                 for (int w : stores)
                     if (const auto r = readers_.find(w); r != readers_.end())
+                        for (int c : r->second) words[cell_bit_[static_cast<size_t>(c)].first] |= uint64_t{1} << cell_bit_[static_cast<size_t>(c)].second;
+                for (int w : stores) // Logic that writes the same variable, such as a latch with a start value, has to write again
+                    if (const auto r = writers.find(w); r != writers.end())
                         for (int c : r->second) words[cell_bit_[static_cast<size_t>(c)].first] |= uint64_t{1} << cell_bit_[static_cast<size_t>(c)].second;
                 for (const auto& [i, cell] : clocked_cell_) // A group that stores to the same registers has to store again
                     if (preset_cells_.contains(cell) && intersects(items_[static_cast<size_t>(i)]->rw.writes, stores))
@@ -32178,7 +32195,7 @@ protected:
                 ends += (ends.empty() ? "" : ", ") + std::to_string(end += words.size());
             }
             o += "  uint32_t _starting = 0; // The process that _coro_start() runs\n"
-                 "  // Marks the logic that reads what this process stores.\n"
+                 "  // Marks the logic that reads or also writes what this process stores.\n"
                  "  void _wake_started() {\n" + std::string(two_versions_ ? "    if (!_checks) {\n      _changed |= " + lit(process_causes_) + ";\n      return;\n    }\n" : "") +
                  "    struct Wake { uint32_t word; uint64_t bits; };\n"
                  "    static constexpr Wake _wakes[] = {\n" + wakes + "      {0, 0}\n    };\n"
@@ -34731,7 +34748,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             if (items_[i]->k == IK::Seq) {
                 seq_id[static_cast<int>(i)] = sid;
                 const int id = sid++;
-                if (!direct_seqs_.count(static_cast<int>(i))) o += "  void seq" + std::to_string(id) + "() {\n" + items_[i]->code + "  }\n";
+                if (!direct_seqs_.count(static_cast<int>(i))) o += "  void seq" + std::to_string(id) + "() {\n" + (reports_.count(static_cast<int>(i)) ? marks_reports(static_cast<int>(i)) : items_[i]->code) + "  }\n";
             }
         o += "  void init_static() {\n";
         if (cov_active_) o += "    _vcov_on = _vcov_static;\n    _vcov_static = 0;\n";
@@ -35537,7 +35554,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     std::map<int, std::vector<Branches>> bodies; // Those with the same condition test it once
                     for (const auto& ready : run) {
                         const auto cell = clocked_cell_.find(ready.item);
-                        if (cell == clocked_cell_.end()) continue;
+                        if (cell == clocked_cell_.end() || reports_.count(ready.item)) continue;
                         clocked[cell->second].first = ready.trigger;
                         const std::string& code = items_[static_cast<size_t>(ready.item)]->code;
                         const auto parts = only_branches(code).value_or(Branches{"", "    {\n" + code + "    }\n", ""});
@@ -35706,6 +35723,10 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     if (cov_active_) call += "_vcov_next |= " + lit(cov_triggers_[run[r].item]) + "; ";
                     const auto group = joined.find(run[r].item);
                     call += group != joined.end() ? group->second : run_process("seq" + std::to_string(run[r].seq) + "();");
+                    if (reports_.count(run[r].item)) {
+                        call = report_call(run[r].item, call);
+                        joined_seqs += due_again(run[r].item);
+                    }
                     if (watched.contains(run[r].trigger)) {
                         // Neighbors in one word share a function, which is only called when one of them has changed.
                         const int first = watched.at(run[r].trigger), word = first / 64;
