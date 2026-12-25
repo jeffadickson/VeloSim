@@ -1811,3 +1811,19 @@ adapter through `SYSTEMC_INCLUDE` and `SYSTEMC_LIBDIR` or in `/usr`. Without the
   bounds that cover a vector together count as the whole vector.
 - Verilator runs some of these blocks more often: `@(s.f)` also when another field of `s` changes, and `@(v[0:3] or v[5:7])`
   also when `v[4]` changes.
+
+## Clocking blocks
+
+- The clocking event marks its block. In the Observed region, after the nonblocking updates, the block takes its samples and
+  then wakes the processes that wait for the block or for one of its inputs. Its outputs change after that (14.13, 14.16;
+  probes `clockingsteps` and `vifclocking`). All of it happens again if the event occurs twice in one time step.
+- Without timing (`--no-timing`) a drive is an ordinary nonblocking assignment, so it comes before the Observed region.
+- Not supported, and refused: `input negedge` and other edge skews, class members and events as clocking inputs, and driving
+  selected bits of an input or output through a virtual interface (`v.cb.p[3:0] <= 1`).
+- `t_clocking_sched`, `t_clocking_sched_timing` and `t_clocking_sched_timing_forkproc`, which the campaign doesn't select,
+  give other texts than Verilator for two reasons. Verilator starts with an event for each variable that a block waits for,
+  in an order of its own, and these designs toggle their clock on it; the standard has no such event for a variable with an
+  initial value (9.4.2), and VeloSim starts these blocks once too, in another order. And a `$strobe` that is called twice in
+  one time step prints twice in VeloSim (21.2.2), once in Verilator. From the first event after time 0 on, a copy without
+  the events at time 0 and without `$strobe` prints the same lines in both, apart from the order in which the processes of
+  one region run.
