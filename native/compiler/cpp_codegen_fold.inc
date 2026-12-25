@@ -97,14 +97,26 @@
         return code;
     }
 
+    // Whether nothing outside the generated logic can look at the model's wires.
+    bool removes_wires() const {
+        return opts_.fold_wires && opts_.inline_processes && !opts_.four_state && !registry() && !opts_.root_access && !opts_.savable &&
+               !cov_active_ && !any_force_ && !opts_.x_initial_mode && !opts_.x_assign_mode;
+    }
+
+    // Whether a signal is a plain variable of the model that could go.
+    bool may_remove(const Sig* s) const {
+        return !(s->local || s->copy_of || s->top_port || s->nba || s->forced || s->vkind || s->mixed_record ||
+                 s->string_record || s->parr || s->alias_of || host_writes(s) || s->static_prop || s->is_static_formal ||
+                 s->is_scalar_ref || s->init || s->cpp.empty() || !std::all_of(s->cpp.begin(), s->cpp.end(), ident_char) ||
+                 (fold_keep_ && fold_keep_->contains(s->cpp)));
+    }
+
     // A wire that only one statement of the combinational logic reads needs no storage: its value is
     // computed where it is read. The first pass has found every access, and its text shows how a wire
     // is read. This only decides. The final pass then generates the driver in place of the reference,
     // see rd(), and folded_in() checks that nothing else mentions the wire.
     void fold_wires() {
-        if (!opts_.fold_wires || !opts_.inline_processes || opts_.four_state || registry() || opts_.root_access || opts_.savable || cov_active_ ||
-            any_force_ || opts_.x_initial_mode || opts_.x_assign_mode)
-            return;
+        if (!removes_wires()) return;
         constexpr size_t max_value = 4096; // Larger values gain nothing and make long lines.
         constexpr int max_depth = 100;     // Compilers limit bracket nesting (Clang: 256).
 
@@ -112,11 +124,7 @@
         std::unordered_map<int, Use> uses;
         std::unordered_map<std::string_view, int> ids; // also of the copies that share the wire's storage
         for (const auto& s : sigs_) {
-            if (s->local || s->copy_of || s->top_port || s->nba || s->forced || s->vkind || s->mixed_record ||
-                s->string_record || s->parr || s->alias_of || host_writes(s.get()) || s->static_prop || s->is_static_formal || s->is_scalar_ref ||
-                s->init || s->w > 64 || s->cpp.empty() || !std::all_of(s->cpp.begin(), s->cpp.end(), ident_char) ||
-                (fold_keep_ && fold_keep_->contains(s->cpp)))
-                continue;
+            if (s->w > 64 || !may_remove(s.get())) continue;
             uses[s->id].wire = s.get();
             ids.emplace(s->cpp, s->id);
         }
@@ -284,10 +292,10 @@
 
     // Names of folded wires that generated text still mentions.
     void find_folded(std::string_view text, std::unordered_set<std::string>& out) const {
-        if (folds_.empty()) return;
+        if (folds_.empty() && buses_.empty()) return;
         std::unordered_set<std::string_view> gone;
         for (const auto& s : sigs_)
-            if (folds_.contains(s->id)) gone.insert(s->cpp);
+            if (folds_.contains(s->id) || buses_.contains(s->id)) gone.insert(s->cpp);
         each_name(text, [&](std::string_view name, size_t) {
             if (gone.contains(name)) out.emplace(name);
         });
