@@ -1,6 +1,6 @@
 # VeloSim
 
-[CPU instructions for models](docs/model-cpu-setting.md) covers the `--cpu` setting.
+[CPU instructions for models](docs/model-cpu-setting.md) covers the `--cpu` setting. [The two versions of a model](docs/model-versions.md) covers `VELOSIM_SETTLE`.
 [Apple silicon and Windows on ARM](docs/arm-support.md) lists what was checked there and the rules for portable code.
 [Signals of interest](docs/signals-of-interest.md) is the design rule for fast models.
 
