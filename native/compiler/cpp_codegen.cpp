@@ -11227,6 +11227,7 @@ protected:
 #include "cpp_codegen_late.inc"
 #include "cpp_codegen_share.inc"
 #include "cpp_codegen_watch.inc"
+#include "cpp_codegen_constant.inc"
 
     // One element of an array member of a record. This only asks, so it leaves no errors behind.
     MixedRecAccess record_element(Node* n) {
@@ -31331,11 +31332,15 @@ protected:
 
     // Removes logic whose results nothing reads, such as the text for a waveform viewer that many cores compute.
     // What prints, stops, draws a random number or has another effect stays, with all that it depends on.
-    void drop_unread() {
-        // Waveforms, code that reads by name and coverage can read any signal, and assertions are generated later.
-        if (!compat() || opts_.keep_unread || opts_.four_state || opts_.emit_trace || cov_active_ || opts_.emit_vpi || opts_.root_access ||
+    // Waveforms, code that reads by name and coverage can read any signal, and assertions are generated later.
+    bool may_drop() {
+        return !(!compat() || opts_.keep_unread || opts_.four_state || opts_.emit_trace || cov_active_ || opts_.emit_vpi || opts_.root_access ||
             has_dpi_export_ || !classes_.empty() || !used_vif_defs_.empty() || !embedded_adapters_.empty() || !opts_.systemc_name.empty() ||
-            !sva_items_.empty() || !proc_sva_items_.empty() || !clocking_blocks_.empty() || any_force_) return;
+            !sva_items_.empty() || !proc_sva_items_.empty() || !clocking_blocks_.empty() || any_force_);
+    }
+
+    void drop_unread() {
+        if (!may_drop()) return;
         std::unordered_map<std::string_view, int> ids;
         std::set<int> outside;
         for (const auto& s : sigs_) {
@@ -35027,8 +35032,10 @@ EmitResult Gen::run() {
     for (const auto& c : classes_)
         for (const Fn* m : c->methods) note_net_writes(m->rwset, false);
     discover_sva_writes();
+    find_constants();
     find_products();
     drop_unread();
+    drop_unused_clocks();
     share_copies();
     fold_wires();
     topo_order();
@@ -35057,6 +35064,8 @@ EmitResult Gen::run() {
         if (f->is_dpi_export || f->is_dpi_import) gen_fn(f.get());
     for (auto& c : classes_) gen_finit(c.get());
     gen_all();
+    use_constants();
+    if (!constants_.empty()) drop_unused_clocks();
     cov_find_causes();
     // The generated comb order may differ per partition; keep the global topological order.
     gen_init_values();

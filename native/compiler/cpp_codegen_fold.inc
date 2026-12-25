@@ -280,7 +280,8 @@
         loop_labels_ = std::move(labels);
         chg_ = std::move(flag);
         part_of_ = wanted;
-        const std::string code = std::move(driver.code);
+        std::string code = std::move(driver.code);
+        put_constants(code); // The reader may be an item that keeps its names
         const RW rw = std::move(driver.rw);
         driver.code.clear();
         driver.rw = RW{};
