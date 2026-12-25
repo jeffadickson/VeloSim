@@ -335,6 +335,9 @@ struct Item {
     int grp = -1;  // statements split from one always_comb share a group
     int gidx = 0;
     std::unordered_set<const Node*> left_out; // statements that another copy of this item runs
+    uint32_t piece_lo = 0, piece_w = 0; // the bits of the assigned value that this item stores, or no width for all
+    Sig *piece_to = nullptr, *piece_from = nullptr; // a piece of a record that a block only copied, and its source
+    std::unordered_set<int> moved;      // such pieces, which this block doesn't store any more
     bool no_checks = false; // another copy reports violations of `unique` and `priority`
     std::vector<std::pair<int, bool>> edge_use;
     std::vector<int> chg_use;
@@ -4377,7 +4380,8 @@ protected:
         // Split a combinational block into per-statement items (sequential order is kept by group edges)
         // so statement-level dataflow, not block-level dataflow, decides evaluation order.
         if (it->k == IK::Comb && it->body && (it->body->object_type() == OT::Begin || it->body->object_type() == OT::NamedBegin)) {
-            auto stmts = lst(it->body, "Stmts");
+            const auto own = lst(it->body, "Stmts");
+            std::vector<Node*> stmts(own.begin(), own.end());
             bool has_call = false;
             auto scan_calls = [&](auto&& self_c, Node* n, int depth = 0) -> void {
                 if (!n || has_call || depth > 32) return;
@@ -4396,8 +4400,10 @@ protected:
                 for (Node* op : lst(n, "Operands")) self_c(self_c, op, depth + 1);
             };
             for (Node* st1 : stmts) scan_calls(scan_calls, st1);
+            for (Node* v : lst(it->body, "Variables"))
+                if (v->get_field_bool("VpiAutomatic")) scan_calls(scan_calls, ref1(v, "Expr"));
             // A disable of the block itself has to skip the statements that follow it.
-            if (stmts.size() > 1 && !has_call && !contains_disable_of(it->body, it->body)) {
+            if (stmts.size() > 1 && !has_call && !contains_disable_of(it->body, it->body) && add_start_values(it->body, stmts)) {
                 const int g = next_grp_++;
                 int gi = 0;
                 for (Node* st1 : stmts) {
@@ -4416,6 +4422,54 @@ protected:
             }
         }
         items_.push_back(std::move(it));
+    }
+
+    // The assignment that gives a variable of a block its value whenever the block is entered. Null when it takes more than that.
+    Node* start_value(Node* block, Node* variable) {
+        const auto found = sig_by_node_.find(variable);
+        if (found == sig_by_node_.end()) return nullptr;
+        const Sig& s = *found->second;
+        if (s.vkind || s.mixed_record || s.string_record || s.parr || s.is_shortreal) return nullptr;
+        Node* value = ref1(variable, "Expr");
+        if (!value) {
+            value = synth_db_.create(OT::Constant);
+            value->set_string("VpiValue", opts_.four_state && !s.is_2state ? "BIN:" + std::string(s.w, 'x') : "UINT:0");
+            value->set_int("VpiSize", s.w);
+        }
+        Node* target = synth_db_.create(OT::RefObj);
+        target->set_string("VpiName", variable->name());
+        target->set_ref("Actual_group", variable);
+        Node* assignment = synth_db_.create(OT::Assignment);
+        assignment->set_bool("VpiBlocking", true);
+        assignment->set_int("VpiOpType", V::VpiAssignmentOp);
+        assignment->set_ref("Lhs", target);
+        assignment->set_ref("Rhs", value);
+        assignment->parent = block;
+        target->parent = assignment;
+        for (Node* n : {assignment, target}) {
+            n->file = variable->file;
+            n->line_no = variable->line_no;
+            n->column_no = variable->column_no;
+        }
+        return assignment;
+    }
+
+    // Puts the start values of a block's own variables before its statements, except where nothing can read them.
+    // False when the block has to stay whole.
+    bool add_start_values(Node* block, std::vector<Node*>& statements) {
+        std::vector<Node*> starts;
+        for (Node* variable : lst(block, "Variables")) {
+            if (!variable->get_field_bool("VpiAutomatic")) continue;
+            const auto s = sig_by_node_.find(variable);
+            if (s == sig_by_node_.end()) return false;
+            Assigned known = follow_assignments(variable, s->second->id);
+            if (assigns_before_reading(block, known)) continue;
+            Node* start = start_value(block, variable);
+            if (!start) return false;
+            starts.push_back(start);
+        }
+        statements.insert(statements.begin(), starts.begin(), starts.end());
+        return true;
     }
 
     // A function that calls itself. Inside it, its name is also the variable that holds the result.
@@ -10957,6 +11011,7 @@ protected:
 
     std::string rd_raw(Sig* s) {
         if (!s->local && cur_rw_) {
+            indexed_.insert(s->id);
             if (read_piece_ && read_piece_->sig == s) cur_rw_->reads.insert_bits(s->id, read_piece_->lo, read_piece_->w);
             else cur_rw_->reads.insert(s->id);
         }
@@ -10970,7 +11025,10 @@ protected:
 
     std::string rd(Sig* s) {
         if (Item* driver = folded_driver(s)) return folded_value(s, *driver);
+        if (buses_.contains(s->id)) return read_pieces(s, 0, s->w);
+        const bool indexed = indexed_.contains(s->id);
         std::string nm = rd_raw(s);
+        if (!indexed) indexed_.erase(s->id);
         if (s->vkind == 2) return compat() ? ("vsim_rt::sv_str_to_u64(" + nm + ")") : "0ULL";
         if (s->vkind == 5) return "((" + nm + ").is_null() ? 0ULL : 1ULL)";
         if (s->vkind == 6) return "(static_cast<bool>(" + nm + ") ? 1ULL : 0ULL)";
@@ -14271,6 +14329,9 @@ protected:
         const auto at = select_piece(sel, lo, w);
         if (const BusPiece* piece = at ? bus_piece(s, at->first, at->second) : nullptr)
             return piece_text(rd(piece->sig), piece->lo, piece->sig->w, s->cpp);
+        if (!at) note_indexed(s);
+        else if (at->first >= 0 && at->first + at->second <= s->w && buses_.contains(s->id))
+            return piece_text(read_pieces(s, at->first, at->second), at->first, at->second, s->cpp);
         const auto outer = std::exchange(read_piece_, at ? std::optional<ReadPiece>({s, at->first, at->second}) : std::nullopt);
         std::string value = rd(s);
         read_piece_ = outer;
@@ -15775,6 +15836,7 @@ protected:
             if (const auto at = lv.slice && buses_.contains(s->id) ? constant_index(lv.lo) : std::nullopt)
                 if (const BusPiece* piece = bus_piece(s, *at, lv.w)) {
                     LV part;
+                    if (moved_out(piece->sig)) return;
                     part.sig = piece->sig;
                     part.w = lv.w;
                     part.slice = lv.w != piece->sig->w;
@@ -15782,6 +15844,12 @@ protected:
                     emit_raw_store(part, val, nba, comb, o, in);
                     return;
                 }
+            if (const auto at = buses_.contains(s->id) ? (lv.slice ? constant_index(lv.lo) : std::optional<int64_t>(0)) : std::nullopt;
+                at && *at >= 0 && *at + lv.w <= s->w) {
+                store_pieces(s, *at, lv.w, val, nba, comb, o, in);
+                return;
+            }
+            if (lv.slice && !constant_index(lv.lo)) note_indexed(s);
             if (s->is_scalar_ref) {
                 const std::string tgt = (cur_cls_ && !s->local) ? ("_g_top->" + s->cpp) : s->cpp;
                 if (!lv.slice) {
@@ -17388,6 +17456,7 @@ protected:
     // Assigns, and asks for another pass of a settle loop when that changed a whole array.
     void gen_assign(Node* lhs, Node* rhs, bool blocking, bool comb, std::string& o, int in, Node* lscope, Node* rscope) {
         Arr* whole = nullptr;
+        if (comb && blocking && gen_record_assign(lhs, rhs, o, in, lscope, rscope)) return;
         if (track_ && comb && blocking && lhs && lhs->object_type() != OT::Operation) {
             Node* const outer = std::exchange(cur_scope_, lscope);
             whole = resolve_arr_expr(lhs);
@@ -21758,13 +21827,13 @@ protected:
     }
     // One clock tick of such a property. Sets f if it failed.
     std::string sva_track_tick(const SvaTrack& t, const std::string& prop, const std::vector<std::string>& leaves, const std::string& start,
-                               const std::string& count_pass, const std::string& count_fail, bool neg) const {
+                               const std::string& count_pass, const std::string& count_fail, const std::string& count_vacuous, bool neg) const {
         const bool stays = t.end || t.unbounded;
         const std::string in = "          ";
         std::string o = "        {\n" + in + "uint64_t w = " + (stays ? prop + ".open << 1 | " : std::string()) + "uint64_t{" + start + "};\n";
-        const auto result = [&](bool holds, const std::string& n) {
+        const auto result = [&](bool holds, const std::string& n, bool vacuous = false) {
             const bool passes = holds != neg;
-            const std::string& counts = passes ? count_pass : count_fail;
+            const std::string& counts = !passes ? count_fail : vacuous ? count_vacuous : count_pass;
             if (counts == "false") return std::string();
             std::string add = prop + (passes ? ".passes += " : ".fails += ") + n + ";";
             if (!passes) add += " f = true;";
@@ -21776,7 +21845,8 @@ protected:
         for (const auto& c : t.checks) {
             const std::string at = lit(c.at), value = "(" + leaves[static_cast<size_t>(c.leaf)] + ")({})", drop = "w &= " + lit(~c.at) + ";";
             if (c.ante) {
-                o += in + "if ((w & " + at + ") && !" + value + ") " + drop + "\n";
+                const std::string vacuous = result(true, ones(c.at), true);
+                o += in + "if ((w & " + at + ") && !" + value + ") " + (vacuous.empty() ? drop : "{ " + vacuous + drop + " }") + "\n";
             } else if (!c.last) {
                 o += in + "if ((w & " + at + ") && !" + value + ") { " + result(false, ones(c.at)) + drop + " }\n";
             } else if (t.unbounded) {
@@ -22365,6 +22435,9 @@ protected:
         }
         obs += "      }\n";
         if (nonov) obs += "      if (" + va + ") ++" + nxt + ";\n";
+        if (ante_node && !pass.empty())
+            obs += "      if (!" + va + (assert_actions() ? " && " + assertions() + ".vacuous(" + std::to_string(a->object_type() == OT::Assume || has_attr(a, "vfe.assume.1") ? 1u << 16 : 1u) + "u)" : std::string()) +
+                   ") ++" + pcnt + ";\n";
         obs += "      if (" + pcnt + " || " + fcnt + ") _sva_pending = true;\n";
         obs += "    }\n    " + sample + " = false;\n";
         sva_observe_ += obs;
@@ -22931,14 +23004,19 @@ protected:
                 else for (size_t ti = 0; ti < clk_terms.size(); ++ti) emit_term_init(clk_terms[ti], I + "_" + std::to_string(ti));
                 sva_init_ += "    }\n";
                 const std::string kind_bit = "(" + std::to_string(1u << (kind == 2 ? 8 : kind == 1 ? 16 : 0)) + "u)";
-                std::string count_pass = "true", count_fail = "true";
+                std::string count_pass = "true", count_fail = "true", count_vacuous = "true";
                 if (kind != 2 && assert_actions()) {
-                    count_pass = assertions() + (br.vacuous ? ".vacuous" : ".pass") + kind_bit;
+                    count_vacuous = assertions() + ".vacuous" + kind_bit;
+                    count_pass = br.vacuous ? count_vacuous : assertions() + ".pass" + kind_bit;
                     count_fail = assertions() + ".fail" + kind_bit;
                 }
-                std::string tick_call = "_sva" + I + ".tick(" + (kind != 2 && assert_actions() ? count_pass + ", " + count_fail : std::string()) + ")";
+                std::string tick_call = "_sva" + I + ".tick(" + (kind != 2 && assert_actions() ? count_pass + ", " + count_fail + ", " + count_vacuous : std::string()) + ")";
                 // Nothing reads the number of passes without a pass action.
                 if (in_place && kind != 2 && !ref1(a, "Stmt")) count_pass = "false";
+                // An implication without a match only runs the pass action, and never covers anything.
+                const bool counts_vacuous = has_ante && kind != 2 && ref1(a, "Stmt");
+                if (!counts_vacuous) count_vacuous = "false";
+                else if (!in_place) sva_init_ += "    _sva" + I + ".counts_vacuous = true;\n";
                 if (cx.uses_future) tick_call = "(_svf_valid" + I + " ? " + tick_call + " : false)";
                 if (!shares_edge) tick_dst += "    {\n";
                 if (shares_edge) {
@@ -22987,7 +23065,7 @@ protected:
                 if (in_place) {
                     const std::string start = guard_code.empty() ? "true" : "static_cast<bool>(" + guard_code + ")";
                     tick_dst += "        bool f = false;\n" + (cx.uses_future ? "        if (_svf_valid" + I + ")\n" : std::string()) +
-                                sva_track_tick(*track, "_sva" + I, leaf_code, start, count_pass, count_fail, neg);
+                                sva_track_tick(*track, "_sva" + I, leaf_code, start, count_pass, count_fail, count_vacuous, neg);
                 } else {
                     tick_dst += "        const bool f = " + tick_call + ";\n";
                 }
@@ -23059,9 +23137,7 @@ protected:
                         std::string obs = "    if (const uint64_t _n_act = _sva" + I + ".active()) {\n";
                         obs += "      for (const auto& _ab : _sva" + I + ".aborts) {\n";
                         obs += "        if (_ab.sync || !_ab.cond || !_ab.cond()) continue;\n";
-                        obs += "        const bool _is_fail = (";
-                        obs += neg ? "_ab.accept" : "!_ab.accept";
-                        obs += ");\n";
+                        obs += "        const bool _is_fail = !_ab.accept;\n";
                         obs += "        if (_is_fail) {\n";
                         obs += "          " + (kind != 2 && assert_actions() ? "if (" + assertions() + ".fail" + kind_bit + ") " : std::string()) + "_sva" + I + ".fails += _n_act;\n";
                         if (kind != 2 && fail_code.empty() && pass_code.empty())
@@ -24205,6 +24281,10 @@ protected:
                 if (lower_inertial(it)) break;
                 [[fallthrough]];
             case IK::Bind: {
+                if (it.piece_w) {
+                    gen_piece(it);
+                    break;
+                }
                 const Sig* held = host_held(it.lhs, it.lscope);
                 if (held) it.code += "    const auto _keep = " + held->cpp + ";\n";
                 cov_statement(it.continuous, it.code, 2, [&] {
@@ -30883,6 +30963,7 @@ protected:
         switch (s->object_type()) {
             case OT::Begin:
             case OT::NamedBegin:
+                if (std::ranges::any_of(lst(s, "Variables"), [&](Node* own) { return uses(ref1(own, "Expr")); })) return false;
                 return std::ranges::all_of(lst(s, "Stmts"),
                                            [&](Node* child) { return assigns_before_reading(child, known, depth + 1); });
             case OT::Assignment: {

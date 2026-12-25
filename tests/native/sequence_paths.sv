@@ -24,7 +24,8 @@ module t;
     #1 clk=0; guard=1; start=0;
     #1 clk=1;
     #1 clk=0;
-    if (matched!=1 || failed!=0) $stop;
+    // Three ticks without start pass vacuously.
+    if (matched!=4 || failed!=0) $stop;
     $display("matched=%0d failed=%0d",matched,failed);
     $finish;
   end
