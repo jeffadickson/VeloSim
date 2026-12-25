@@ -3431,35 +3431,58 @@ struct VSlotWeakRef {
 // ones it saw when it last settled, so it settles again only after something ran that matters.
 enum VTouch : uint8_t { TOUCH_NONE = 0, TOUCH_CLOCK = 1, TOUCH_ANY = 2 };
 struct VTouches {
-    uint64_t clock = 0;
-    uint64_t any = 0;
+    uint64_t count = 0; // both counts, the one for TOUCH_ANY in the upper half
     uint8_t running = TOUCH_NONE; // the process that runs now, which may have written already
-    void add(uint8_t touch) {
-        clock += touch == TOUCH_CLOCK;
-        any += touch == TOUCH_ANY;
-    }
+    void add(uint8_t touch) { count += static_cast<uint64_t>(touch >> 1) << 32 | (touch & 1u); }
+    // What differs between two counts. A carry out of the lower half only settles too much.
+    static bool any(uint64_t moved) { return moved >> 32 != 0; }
+    static bool clock(uint64_t moved) { return static_cast<uint32_t>(moved) != 0; }
 };
 inline thread_local VTouches g_touches;
+
+// Copies registers of a size known here in place, because a call to memcpy costs more than most copies.
+template<class T> inline void copy_registers(T& to, const T& from) {
+#if defined(__has_builtin)
+#if __has_builtin(__builtin_memcpy_inline)
+    if constexpr (std::is_trivially_copyable_v<T> && sizeof(T) <= 1024) {
+        __builtin_memcpy_inline(&to, &from, sizeof(T));
+        return;
+    }
+#endif
+#endif
+    to = from;
+}
 
 // Where a register lies in its struct, the first of its reader marks and what can update it.
 struct RegisterAt { uint32_t at, size, first; uint64_t causes; };
 struct ReaderMark { uint32_t word; uint64_t bits; };
 
-// The register that each byte belongs to.
+// The register that each byte belongs to. Neighbors that share their marks count as one.
 template<size_t Bytes, size_t Count> constexpr std::array<uint16_t, Bytes> register_owners(const RegisterAt (&regs)[Count]) {
     std::array<uint16_t, Bytes> owner{};
     for (auto& o : owner) o = 0xffff;
-    for (size_t r = 0; r + 1 < Count; ++r)
-        for (uint32_t b = 0; b < regs[r].size; ++b) owner[regs[r].at + b] = static_cast<uint16_t>(r);
+    uint16_t group = 0;
+    for (size_t r = 0; r + 1 < Count; ++r) {
+        if (r == 0 || regs[r].first != regs[r - 1].first) group = static_cast<uint16_t>(r);
+        for (uint32_t b = 0; b < regs[r].size; ++b) owner[regs[r].at + b] = group;
+    }
     return owner;
 }
 
-// What can update a register in each block of 64 bytes.
-template<size_t Bytes, size_t Count> constexpr std::array<uint64_t, (Bytes + 63) / 64> register_causes(const RegisterAt (&regs)[Count]) {
-    std::array<uint64_t, (Bytes + 63) / 64> causes{};
+// Neighboring blocks of 64 bytes whose registers have the same causes.
+struct RegisterBlocks { uint32_t from, to; uint64_t causes; };
+template<size_t Bytes, size_t Count> constexpr std::array<RegisterBlocks, (Bytes + 63) / 64> register_causes(const RegisterAt (&regs)[Count]) {
+    constexpr size_t blocks = (Bytes + 63) / 64;
+    std::array<uint64_t, blocks> causes{};
     for (size_t r = 0; r + 1 < Count; ++r)
         for (size_t block = regs[r].at / 64; block * 64 < regs[r].at + regs[r].size; ++block) causes[block] |= regs[r].causes;
-    return causes;
+    std::array<RegisterBlocks, blocks> runs{};
+    size_t n = 0;
+    for (size_t block = 0; block < blocks; ++block) {
+        if (block == 0 || causes[block] != causes[block - 1]) runs[n++] = {static_cast<uint32_t>(block), 0, causes[block]};
+        runs[n - 1].to = static_cast<uint32_t>(block + 1);
+    }
+    return runs;
 }
 
 // One bit for each of up to 64 bytes that differ.
@@ -3493,29 +3516,77 @@ inline uint64_t differing_bytes(const unsigned char* a, const unsigned char* b, 
     return bits;
 }
 
-// Marks the readers of every register that differs between two structs.
+// Bytes of a block that belong to registers, the last byte of each owner's share, and all before it in that share.
+struct RegisterBytes { uint64_t used, last, before; };
+template<size_t Bytes> constexpr std::array<RegisterBytes, (Bytes + 63) / 64> register_bytes(const std::array<uint16_t, Bytes>& owner) {
+    std::array<RegisterBytes, (Bytes + 63) / 64> blocks{};
+    for (size_t start = 0; start < Bytes; start += 64) {
+        auto& block = blocks[start / 64];
+        uint16_t next = 0xffff;
+        for (size_t at = std::min(start + 64, Bytes); at-- > start;) {
+            const uint64_t bit = uint64_t{1} << (at % 64);
+            if (owner[at] != 0xffff) block.used |= bit;
+            if (owner[at] != 0xffff && owner[at] != next) {
+                block.last |= bit;
+                next = owner[at];
+            } else {
+                block.before |= bit; // Also the padding inside a share
+            }
+        }
+    }
+    return blocks;
+}
+
+// The first marks of a register in place, since most have no more. The last one fills the rest.
+struct FirstMarks { uint32_t word[3]; uint64_t bits[3]; uint32_t next, end; };
+template<size_t Count, size_t Marks> constexpr std::array<FirstMarks, Count> first_marks(const RegisterAt (&regs)[Count], const ReaderMark (&marks)[Marks]) {
+    std::array<FirstMarks, Count> all{};
+    for (size_t r = 0; r + 1 < Count; ++r) {
+        size_t next = r + 1;
+        while (regs[next].first == regs[r].first) ++next;
+        uint32_t m = regs[r].first;
+        for (size_t i = 0; i < std::size(all[r].word); ++i) {
+            all[r].word[i] = marks[m].word;
+            all[r].bits[i] = marks[m].bits;
+            m += m + 1 < regs[next].first || i + 1 == std::size(all[r].word);
+        }
+        all[r].next = m;
+        all[r].end = regs[next].first;
+    }
+    return all;
+}
+
+// Marks the readers of every register that differs between two structs. What changes is hard to predict, so this lists
+// the blocks with changes first and then goes through all their bits in one loop, without branches that depend on them.
 template<typename Regs, size_t Count, size_t Marks>
 inline void mark_changed(const Regs& old_values, const Regs& new_values, uint64_t fired,
-                         const std::array<uint64_t, (sizeof(Regs) + 63) / 64>& causes, const std::array<uint16_t, sizeof(Regs)>& owner,
-                         const RegisterAt (&regs)[Count], const ReaderMark (&marks)[Marks], uint64_t* run) {
+                         const std::array<RegisterBlocks, (sizeof(Regs) + 63) / 64>& runs, const std::array<uint16_t, sizeof(Regs)>& owner,
+                         const std::array<RegisterBytes, (sizeof(Regs) + 63) / 64>& blocks,
+                         const std::array<FirstMarks, Count>& firsts, const ReaderMark (&marks)[Marks], uint64_t* run) {
     const auto* a = reinterpret_cast<const unsigned char*>(&old_values);
     const auto* b = reinterpret_cast<const unsigned char*>(&new_values);
-    for (size_t at = 0; at < sizeof(Regs); at += 64) {
-        if (!(fired & causes[at / 64])) continue;
-        for (uint64_t bits = differing_bytes(a + at, b + at, std::min<size_t>(64, sizeof(Regs) - at)); bits;) {
-            const uint16_t r = owner[at + static_cast<size_t>(std::countr_zero(bits))];
-            if (r == 0xffff) {
-                bits &= bits - 1;
-                continue;
-            }
-            const size_t end = regs[r].at + regs[r].size - at;
-            bits = end >= 64 ? 0 : bits & (~uint64_t{0} << end);
-            // Most registers have readers in one or two words.
-            uint32_t m = regs[r].first;
-            const uint32_t last = regs[r + 1].first;
-            do run[marks[m].word] |= marks[m].bits;
-            while (++m != last);
+    constexpr size_t total = (sizeof(Regs) + 63) / 64;
+    struct Changed { uint64_t bits; size_t at; } changed[total + 1];
+    size_t count = 0;
+    for (size_t n = 0; n < total && runs[n].to; ++n) {
+        if (!(fired & runs[n].causes)) continue;
+        for (size_t block = runs[n].from; block < runs[n].to; ++block) {
+            const size_t at = block * 64;
+            const auto [used, last, before] = blocks[block];
+            const uint64_t bytes = differing_bytes(a + at, b + at, std::min<size_t>(64, sizeof(Regs) - at)) & used;
+            // Adding ones before the last byte of a register carries into it if any of them differs.
+            changed[count] = {(((bytes & ~last) + before) | bytes) & last, at};
+            count += changed[count].bits != 0;
         }
+    }
+    for (size_t n = 0; n < count;) {
+        uint64_t& bits = changed[n].bits;
+        const FirstMarks& f = firsts[owner[changed[n].at + static_cast<size_t>(std::countr_zero(bits))]];
+        for (size_t i = 0; i < std::size(f.word); ++i) run[f.word[i]] |= f.bits[i];
+        for (uint32_t m = f.next; m < f.end; ++m) run[marks[m].word] |= marks[m].bits;
+        // Kept in memory, because compilers turn a choice between two values into a branch here.
+        bits &= bits - 1;
+        n += bits == 0;
     }
 }
 
@@ -3942,13 +4013,16 @@ struct VTimed {
     bool dead() const { return !call && process.dead(); }
     bool run() {
         if (!call) return process.resume();
+        run_call(call, self, touches);
+        return true;
+    }
+    static void run_call(Call call, void* self, uint8_t touches) {
         const uint8_t outer = g_touches.running;
         g_touches.add(outer);
         g_touches.running = touches;
         call(self);
         g_touches.add(touches);
         g_touches.running = outer;
-        return true;
     }
 };
 
@@ -3970,6 +4044,25 @@ struct VTimedQueue {
         if (!first.empty()) insert(rest.begin(), first_at, std::move(first));
         first_at = deadline;
         first = std::move(h);
+    }
+
+    // The usual clock: a function that is due and calls itself again. It needs no entry moved around.
+    bool take_call(uint64_t now, VTimed::Call& call, void*& self, uint8_t& touches) {
+        if (!first.call || first_at > now) return false;
+        call = std::exchange(first.call, nullptr);
+        self = first.self;
+        touches = first.touches;
+        return true;
+    }
+    void add_call(uint64_t deadline, VTimed::Call call, void* self, uint8_t touches) {
+        if (!first.empty() || (!rest.empty() && deadline >= rest.begin()->first)) {
+            add(deadline, VTimed{call, self, touches});
+            return;
+        }
+        first_at = deadline;
+        first.call = call;
+        first.self = self;
+        first.touches = touches;
     }
 
     VTimed pop() {
@@ -4042,6 +4135,9 @@ struct VDelaySched {
     };
     std::vector<VDynTrigger> dyn_trigs;
     std::vector<VCoroHandle> dyn_ready;
+    // Set by whatever queues something to run at the present time, here or in a trigger of the model. The model
+    // clears it when it finds every such queue empty, so between two events one test answers for all of them.
+    bool busy = true;
     bool clearing = false;
 
     struct ActiveAwaitable {
@@ -4052,6 +4148,7 @@ struct VDelaySched {
             if (sched.clearing || (proc && proc->state == VProc::KILLED)) {
                 return false;
             }
+            sched.busy = true;
             sched.deferred.emplace_back(h, std::move(proc));
             return true;
         }
@@ -4068,8 +4165,10 @@ struct VDelaySched {
             if (sched.clearing || (proc && proc->state == VProc::KILLED)) {
                 return false;
             }
-            if (is_zero) sched.zero_delay.emplace_back(h, wait_owner(std::move(proc)));
-            else sched.timed.add(deadline, VCoroHandle{h, wait_owner(std::move(proc))});
+            if (is_zero) {
+                sched.busy = true;
+                sched.zero_delay.emplace_back(h, wait_owner(std::move(proc)));
+            } else sched.timed.add(deadline, VCoroHandle{h, wait_owner(std::move(proc))});
             return true;
         }
         void await_resume() const noexcept {}
@@ -4089,11 +4188,12 @@ struct VDelaySched {
     // Calls fn(self) after `ticks` (more than 0), in turn with the processes that wake at that time.
     // To repeat, fn calls this again. The caller keeps `self` alive until then or until clear().
     void call_after(uint64_t now, uint64_t ticks, VTimed::Call fn, void* self, uint8_t touches = TOUCH_ANY) {
-        if (!clearing) timed.add(now + ticks, VTimed{fn, self, touches});
+        if (!clearing) timed.add_call(now + ticks, fn, self, touches);
     }
 
     void defer_handle(VCoroHandle&& h) {
         if (clearing || h.dead()) return;
+        busy = true;
         deferred.emplace_back(std::move(h));
     }
 
@@ -4104,6 +4204,7 @@ struct VDelaySched {
         }
         VCoroHandle h;
         h.slot = VSlotRef::make(c, std::move(p));
+        busy = true;
         deferred.emplace_back(std::move(h));
     }
 
@@ -4137,7 +4238,15 @@ struct VDelaySched {
             timed_events.erase(it);
             if (fn) { g_touches.add(TOUCH_ANY); fn(); any = true; }
         }
+        VTimed::Call call;
+        void* self;
+        uint8_t touches;
         while (!timed.empty() && timed.next_at() <= now) {
+            if (timed.take_call(now, call, self, touches)) {
+                VTimed::run_call(call, self, touches);
+                any = true;
+                continue;
+            }
             VTimed next = timed.pop();
             any |= next.run();
         }
@@ -4155,7 +4264,7 @@ struct VDelaySched {
     }
 
     uint64_t next_time(uint64_t now) const {
-        if (has_active() || has_zero() || !nba_events.empty()) return now;
+        if (busy && (has_active() || has_zero() || !nba_events.empty())) return now;
         uint64_t best = timed.next_live();
         if (!timed_events.empty()) best = std::min(best, timed_events.begin()->first);
         return best;
@@ -4190,6 +4299,7 @@ struct VDelaySched {
         for (auto& dt : batch) {
             if (dt.waiter.dead()) continue;
             if (dt.poll && dt.poll()) {
+                busy = true;
                 dyn_ready.push_back(std::move(dt.waiter));
             } else if (!dt.waiter.dead()) {
                 dyn_trigs.push_back(std::move(dt));
@@ -4198,6 +4308,8 @@ struct VDelaySched {
     }
 
     bool resume_dyn_triggers() { return batches.run(dyn_ready); }
+
+    bool queues_empty() const { return deferred.empty() && zero_delay.empty() && dyn_ready.empty() && nba_events.empty(); }
 
     void clear() {
         clearing = true;
@@ -4255,6 +4367,7 @@ struct VTriggerSched {
     VWaitList waiting;
     std::vector<VCoroHandle> ready_q;
     VResumeBatch batches;
+    VDelaySched* sched = nullptr; // Learns that something is ready
     uint64_t last_fire_time = ~uint64_t{0};
 
     template <class Proc> struct TriggerAwaitable {
@@ -4278,7 +4391,9 @@ struct VTriggerSched {
 
     void fire(uint64_t now = ~uint64_t{0}) {
         if (now != ~uint64_t{0}) last_fire_time = now;
-        if (!waiting.empty()) waiting.move_live_to(ready_q);
+        if (waiting.empty()) return;
+        if (sched) sched->busy = true;
+        waiting.move_live_to(ready_q);
     }
 
     bool resume_ready() { return batches.run(ready_q); }
@@ -4492,8 +4607,10 @@ struct VEvent {
         st->has_triggered = true;
         st->triggered_at = now;
         std::vector<VCoroHandle> dropped;
-        if (sched && !sched->clearing) st->waiters.move_live_to(sched->deferred);
-        else dropped = st->waiters.take();
+        if (sched && !sched->clearing) {
+            sched->busy = true;
+            st->waiters.move_live_to(sched->deferred);
+        } else dropped = st->waiters.take();
         auto obs = st->observers;
         std::erase_if(st->observers, [](const std::weak_ptr<VEventObserver>& w) { return w.expired(); });
         for (const auto& wo : obs) {
@@ -4505,6 +4622,7 @@ struct VEvent {
         auto s = st;
         if (!s || !sched || sched->clearing) return;
         if (delay_ticks == 0) {
+            sched->busy = true;
             sched->nba_events.push_back([s, now, sched]() { VEvent{s}.trigger(now, sched); });
         } else {
             const uint64_t tgt = now + delay_ticks;
