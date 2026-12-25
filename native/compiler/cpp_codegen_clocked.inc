@@ -2,9 +2,9 @@
 // At a clock edge, most registers of a large design keep their values, because nothing that their processes read has
 // changed since the edge before. A process that only schedules updates gives the same ones again in that case, and the
 // registers hold them already. Such processes form groups. Each group has a bit in `_run`, after those of the settled
-// logic, and is marked in the same way: by cells and commits whose results differ and by what comes from outside.
+// logic and the watches, and is marked in the same way: by cells and commits whose results differ and by what comes from outside.
 
-std::unordered_map<int, int> clocked_cell_;            // Of each process that can be left out: its number, after the cells
+std::unordered_map<int, int> clocked_cell_;            // Of each process that can be left out: its number, after the cells and watches
 int clocked_cells_ = 0;
 
 bool may_skip_clocked() const {
@@ -120,7 +120,7 @@ void plan_clocked_cells(const std::unordered_map<int, const Sig*>& sigs, const s
         });
         if (!stays || !marked) continue;
         Open& group = open[it.edge_use];
-        if (group.cell < 0 || group.size + it.code.size() > opts_.clocked_group) group = {static_cast<int>(cells_.size()) + clocked_cells_++, 0};
+        if (group.cell < 0 || group.size + it.code.size() > opts_.clocked_group) group = {static_cast<int>(cells_.size() + watches_.size()) + clocked_cells_++, 0};
         group.size += it.code.size();
         clocked_cell_[i] = group.cell;
     }
