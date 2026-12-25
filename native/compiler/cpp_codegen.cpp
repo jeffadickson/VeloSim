@@ -32538,7 +32538,7 @@ template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t
                 if (plain_wire(*s) && has_storage(s)) wires += "  " + wire_declaration(*s);
             o.insert(wires_at, wires);
         }
-        if (!any_wide_ && o.find("vsim_rt::Wide<") != std::string::npos) {
+        if (!any_wide_ && (o.find("vsim_rt::Wide<") != std::string::npos || o.find("vsim_rt::wide_const<") != std::string::npos)) {
             std::string rt;
             emit_wide_runtime(rt);
             o.insert(wide_insert_pos, rt);
