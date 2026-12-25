@@ -95,9 +95,27 @@ std::string gen_bits(Node* n, uint32_t full, bool sign, int64_t lo, uint32_t w, 
     const auto of_whole = [&] { return slice_read(gen(n, full, sign), full, std::to_string(lo), w); };
     if (!n || depth > 64 || (lo == 0 && w == full)) return of_whole();
     const SW own = self(n);
+    if (Access reads; !is_operation(n) && find_reads(n, reads))
+        if (const auto chosen = chosen_bits(n); chosen && lo + w <= chosen->w) return choose(chosen->sig, chosen->element, chosen->lo + static_cast<uint32_t>(lo), w);
     if (is_operation(n)) {
         const auto ops = lst(n, "Operands");
         const auto part = [&](size_t i) { return gen_bits(ops[i], full, sign, lo, w, depth + 1); };
+        const auto operands = parts_of(n);
+        if (!operands.empty() && !(n->get_field_int("VpiOpType") == V::VpiCastOp && own.s && lo + w > own.w)) {
+            std::vector<std::pair<std::string, uint32_t>> joined; // from the right
+            uint32_t covered = 0;
+            for (const Part& p : operands) {
+                const int64_t first = std::max<int64_t>(p.at, lo), last = std::min<int64_t>(int64_t{p.at} + p.w, lo + w);
+                if (first >= last) continue;
+                const SW type = self(p.value);
+                const auto some = static_cast<uint32_t>(last - first);
+                joined.emplace_back(gen_bits(p.value, std::max(type.w, p.w), type.s, first - p.at, some, depth + 1), some);
+                covered += some;
+            }
+            if (covered < w) joined.emplace_back(zeroc(w - covered), w - covered);
+            std::ranges::reverse(joined);
+            return joined.size() == 1 ? joined.front().first : joined_parts(std::move(joined), w);
+        }
         const auto inverted = [&](const std::string& v) { return w > 64 ? "(~" + v + ")" : and_mask("(~" + v + ")", w); };
         switch (n->get_field_int("VpiOpType")) {
             case V::VpiBitNegOp: return inverted(part(0));
@@ -109,27 +127,11 @@ std::string gen_bits(Node* n, uint32_t full, bool sign, int64_t lo, uint32_t w, 
                 if (ops.size() != 3) break;
                 if (const auto fixed = decided(ops[0])) return part(*fixed ? 1 : 2);
                 const uint32_t cw = std::max<uint32_t>(self(ops[0]).w, 1);
-                return "(" + nz(gen(ops[0], cw, false), cw) + " ? " + part(1) + " : " + part(2) + ")";
-            }
-            case V::VpiConcatOp: {
-                std::vector<std::pair<std::string, uint32_t>> joined; // from the left
-                int64_t at = 0, end = lo + w;
-                for (size_t i = ops.size(); i-- > 0;) {
-                    const uint32_t ow = self_concat_w(ops[i]);
-                    const int64_t from = std::max(lo, at), to = std::min(end, at + ow);
-                    if (from < to) {
-                        const auto some = static_cast<uint32_t>(to - from);
-                        joined.emplace_back(gen_bits(ops[i], ow, false, from - at, some, depth + 1), some);
-                    }
-                    at += ow;
-                }
-                if (at < end) joined.emplace_back(zeroc(static_cast<uint32_t>(end - std::max(lo, at))), static_cast<uint32_t>(end - std::max(lo, at)));
-                std::ranges::reverse(joined);
-                return joined.size() == 1 ? joined.front().first : joined_parts(std::move(joined), w);
+                return "(" + nz(gen(ops[0], cw, self(ops[0]).s), cw) + " ? " + part(1) + " : " + part(2) + ")";
             }
             case V::VpiMultiConcatOp: {
                 const uint32_t ow = self_concat_w(ops[1]);
-                if (ow && lo / ow == (lo + w - 1) / ow && lo + w <= own.w) return gen_bits(ops[1], ow, false, lo % ow, w, depth + 1);
+                if (ow && lo / ow == (lo + w - 1) / ow && lo + w <= own.w) return gen_bits(ops[1], ow, self(ops[1]).s, lo % ow, w, depth + 1);
                 break;
             }
             default: break;
@@ -145,7 +147,7 @@ std::string gen_bits(Node* n, uint32_t full, bool sign, int64_t lo, uint32_t w, 
             return slice_read(rd_piece(s, n, std::to_string(lo), w), s->w, std::to_string(lo), w);
         }
     const auto outer = std::exchange(part_of_, std::optional<PartOf>({n, lo, w}));
-    std::string value = gen(n, own.w, false);
+    std::string value = gen(n, own.w, sign);
     part_of_ = outer;
     return slice_read(value, own.w, std::to_string(lo), w);
 }

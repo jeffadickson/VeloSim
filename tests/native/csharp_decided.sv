@@ -12,6 +12,7 @@ module t;
   always #5 clk = ~clk;
   logic [15:0] x = 16'h1357;
   int n = 0;
+  logic signed [6:0] low = -1; logic signed [7:0] one = 1; // of different widths, so their signs count
   logic v0, r0, v1, r1;
   logic [7:0] d0, q0, d1, q1;
   fifo #(.PASS(0)) a(clk, v0, d0, r0, q0);
@@ -25,6 +26,6 @@ module t;
     x <= {x[14:0], x[15] ^ x[13] ^ x[12] ^ x[10]};
     n <= n + 1;
     $display("%b%b %h %h  %b%b %h %h", v0, r0, d0, q0, v1, r1, d1, q1);
-    if (n == 40) begin $display("DECIDED_OK"); $finish; end
+    if (n == 40) begin $display("%b%b", (low + one) && 1'b1, 1'b0 || (low + one)); $display("DECIDED_OK"); $finish; end
   end
 endmodule

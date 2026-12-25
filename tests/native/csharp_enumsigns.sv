@@ -1,0 +1,186 @@
+// Elements and members of signed enums and signed named types keep their sign.
+package p;
+    typedef enum logic signed [2:0] {EA=3'sd1,EB=-3'sd2} se_t;
+    typedef logic signed [3:0] n_t;
+endpackage
+module a;
+    import p::*;
+    typedef struct packed {se_t s; n_t n; n_t [2:0] nv; se_t [1:0] v; logic signed [1:0][3:0] w; byte b; n_t [1:0][1:0] vv;} k_t;
+    typedef struct {se_t s; n_t [1:0] nv; se_t a[2]; n_t [1:0] c [2];} u_t;
+    typedef union packed {k_t k; logic [$bits(k_t)-1:0] r;} un_t;
+    k_t r;
+    u_t u;
+    un_t x;
+    k_t ra[2];
+    se_t e;
+    se_t [1:0] ev;
+    n_t [3:0] nv;
+    n_t [1:0][1:0] n2;
+    se_t ea[3];
+    n_t [1:0] na [2];
+    logic signed [3:0][3:0] lv;
+    integer i=1;
+    logic [15:0] q;
+    localparam k_t PK='1;
+    localparam n_t [3:0] PN='1;
+    localparam se_t [1:0] PE='1;
+    function automatic logic [15:0] f(input n_t [1:0] a, input se_t [1:0] b, input int j);
+        n_t [1:0] l;
+        l=a;
+        return l[j]+b[j]*16'sd3;
+    endfunction
+    initial begin
+        r='1;
+        r.w=8'h9c;
+        u.s=EB;
+        u.nv='1;
+        u.a[1]=EB;
+        u.c[1]='1;
+        x='1;
+        ra[1]='1;
+        e=EB;
+        ev='1;
+        nv='1;
+        n2='1;
+        ea[1]=EB;
+        na[1]='1;
+        lv='1;
+        #1;
+        q=r.s;
+        $display("1 %h",q);
+        q=r.n;
+        $display("2 %h",q);
+        q=r.nv[1];
+        $display("3 %h",q);
+        q=r.nv[i];
+        $display("4 %h",q);
+        q=r.v[0];
+        $display("5 %h",q);
+        q=r.v[i];
+        $display("6 %h",q);
+        q=r.w;
+        $display("7 %h",q);
+        q=r.w[0];
+        $display("8 %h",q);
+        q=r.b;
+        $display("9 %h",q);
+        q=r.vv[1][0];
+        $display("10 %h",q);
+        q=r.vv[i];
+        $display("11 %h",q);
+        q=u.s;
+        $display("12 %h",q);
+        q=u.nv[i];
+        $display("13 %h",q);
+        q=u.a[i];
+        $display("14 %h",q);
+        q=u.c[i][i];
+        $display("15 %h",q);
+        q=u.c[1][0];
+        $display("16 %h",q);
+        q=x.k.s;
+        $display("17 %h",q);
+        q=x.k.nv[i];
+        $display("18 %h",q);
+        q=ra[i].s;
+        $display("19 %h",q);
+        q=ra[i].nv[i];
+        $display("20 %h",q);
+        q=ra[1].v[0];
+        $display("21 %h",q);
+        q=e;
+        $display("22 %h",q);
+        q=ev[0];
+        $display("23 %h",q);
+        q=ev[i];
+        $display("24 %h",q);
+        q=nv[2];
+        $display("25 %h",q);
+        q=nv[i];
+        $display("26 %h",q);
+        q=n2[i][0];
+        $display("27 %h",q);
+        q=n2[1];
+        $display("28 %h",q);
+        q=ea[i];
+        $display("29 %h",q);
+        q=na[i][i];
+        $display("30 %h",q);
+        q=na[1][0];
+        $display("31 %h",q);
+        q=na[i];
+        $display("32 %h",q);
+        q=lv[i];
+        $display("33 %h",q);
+        q=lv;
+        $display("34 %h",q);
+        q=f(nv[1:0],ev,i);
+        $display("35 %h",q);
+        q=f('1,'1,1);
+        $display("36 %h",q);
+        q=PK.s;
+        $display("37 %h",q);
+        q=PK.nv[1];
+        $display("38 %h",q);
+        q=PK.nv[i];
+        $display("39 %h",q);
+        q=PN[1];
+        $display("40 %h",q);
+        q=PN[i];
+        $display("41 %h",q);
+        q=PE[0];
+        $display("42 %h",q);
+        q=PE[i];
+        $display("43 %h",q);
+        q=PK.v[0];
+        $display("44 %h",q);
+        $display("45 %b %b %b %b", r.s<0, r.nv[i]<0, nv[i]<0, ev[i]<0);
+        $display("46 %0d %0d %0d %0d %0d", r.s, r.nv[1], nv[i], ev[1], r.v[i]);
+        q=r.nv[1]>>>2;
+        $display("47 %h",q);
+        q=r.nv[2:1];
+        $display("48 %h",q);
+        q=nv[2:2];
+        $display("49 %h",q);
+        q=nv[1][3:0];
+        $display("50 %h",q);
+        q=nv[1][1];
+        $display("51 %h",q);
+    end
+endmodule
+typedef enum logic signed [0:0] {A=1'sh1,B=1'sh0} e_t;
+typedef logic signed [0:0] n_t;
+typedef logic signed [2:0] m_t;
+module b;
+    e_t [4:0] c='1;
+    n_t [4:0] d='1;
+    m_t [4:0] m='1;
+    logic [3:0] i=2;
+    initial begin
+        #2 $display("%b %b %b", c[3]<16'sd0, d[3]<16'sd0, m[3]<16'sd0);
+        $display("%b %b %b", c[i]<16'sd0, d[i]<16'sd0, m[i]<16'sd0);
+    end
+endmodule
+typedef enum logic signed [0:0] {G=1'sh1,H=1'sh0} f_t;
+module c;
+    f_t [4:0] c;
+    logic [15:0] in3=1;
+    logic a,b;
+    logic signed [0:0] s=0;
+    always_comb begin
+        c='0;
+        for(int i=0;i<3;i++) begin
+            if(in3) c=(({i}-(i-i))^i);
+            if (((c[3]<16'sd65535))) c=G;
+        end
+    end
+    initial begin
+        #3 $display("%h %b %b %b", c, c[3]<16'sd65535, s<16'sd65535, c[in3]<16'sd65535);
+    end
+endmodule
+module t;
+    a a();
+    b b();
+    c c();
+    initial #100 $finish;
+endmodule
