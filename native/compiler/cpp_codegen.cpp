@@ -26435,18 +26435,21 @@ protected:
                 "_aborted = _finished = true; _ctx->gotFinish(true); return; }\n";
         code += opts_.four_state ? "    snap();\n" : "    snap0();\n";
         code += "    try { _run_startup_slot();\n";
+        // Latches see what a process stores at once before its nonblocking stores happen.
+        const bool later = std::any_of(sigs_.begin(), sigs_.end(), [](const auto& sig) { return sig->nba; });
+        const std::string active = !later ? "" : opts_.four_state ? " settle();" : " eval_comb0();";
         if (waiting) {
             // Active wakeups precede NBA. A commit may in turn release
             // another blocked process, requiring a fresh NBA snapshot.
             code += "      _wake_conditions();\n"
                     "      commit0(); _settle_conditions();\n";
         } else if (opts_.four_state) {
-            code += "      if (!_finished) { commit(); settle(); }\n";
+            code += "      if (!_finished) {" + active + " commit(); settle(); }\n";
         } else if (startup_edges_) {
             // Blocking clock changes wake readers before the pending NBA
             // writes commit. The first active pass shares this slot's snapshot.
             code += "      eval_comb0(); eval_p0(true);\n";
-        } else code += "      if (!_finished) { commit0(); eval_comb0(); }\n";
+        } else code += "      if (!_finished) {" + active + " commit0(); eval_comb0(); }\n";
         code += "    } catch (const ModelExit&) {}\n  }\n"
                 "  void _run_startup_slot() {\n    switch (_slot++) {\n    case 0: {\n";
         // ModelExit leaves the flag set only when a later peer in the
@@ -32175,10 +32178,16 @@ protected:
         if (started) {
             std::string wakes, ends;
             size_t end = 0;
+            std::unordered_map<int, std::vector<int>> writers; // Cells that write a variable
+            for (const auto& [i, cell] : cell_of_)
+                for (int w : items_[static_cast<size_t>(i)]->rw.writes) writers[w].push_back(cell);
             for (const auto& stores : coro_stores_) {
                 std::map<int, uint64_t> words;
                 for (int w : stores)
                     if (const auto r = readers_.find(w); r != readers_.end())
+                        for (int c : r->second) words[cell_bit_[static_cast<size_t>(c)].first] |= uint64_t{1} << cell_bit_[static_cast<size_t>(c)].second;
+                for (int w : stores) // Logic that writes the same variable, such as a latch with a start value, has to write again
+                    if (const auto r = writers.find(w); r != writers.end())
                         for (int c : r->second) words[cell_bit_[static_cast<size_t>(c)].first] |= uint64_t{1} << cell_bit_[static_cast<size_t>(c)].second;
                 for (const auto& [i, cell] : clocked_cell_) // A group that stores to the same registers has to store again
                     if (preset_cells_.contains(cell) && intersects(items_[static_cast<size_t>(i)]->rw.writes, stores))
@@ -32187,7 +32196,7 @@ protected:
                 ends += (ends.empty() ? "" : ", ") + std::to_string(end += words.size());
             }
             o += "  uint32_t _starting = 0; // The process that _coro_start() runs\n"
-                 "  // Marks the logic that reads what this process stores.\n"
+                 "  // Marks the logic that reads or also writes what this process stores.\n"
                  "  void _wake_started() {\n" + std::string(two_versions_ ? "    if (!_checks) {\n      _changed |= " + lit(process_causes_) + ";\n      return;\n    }\n" : "") +
                  "    struct Wake { uint32_t word; uint64_t bits; };\n"
                  "    static constexpr Wake _wakes[] = {\n" + wakes + "      {0, 0}\n    };\n"
