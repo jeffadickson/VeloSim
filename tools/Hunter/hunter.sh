@@ -40,6 +40,17 @@ fetch() {   # the network has a time limit, because the router sometimes gives a
     for r in VeloSim velosim-frontend; do git -C "$SRC/$r" checkout -q --detach FETCH_HEAD || return 1; done
 }
 
+projects() {   # the testbenches of Jeff's other repositories, one file each. Those left out need files or arguments that their own scripts make
+    local r skip='(^|/)(evidence|build|\.tools)/|mt2/tests|tb_(axi_ecc_system|bitmanip|exec|multiplier_exhaustive|packet|packet_demo|trace|formal_model_context|mister_cdc)\.|bch_trial|fractions\.|thermal_tb|ecc_sweep|hash_tb|nor_tb|secure_tb|library_replay'
+    mkdir -p "$ROOT/projects"
+    for r in CDCForge RISCue Verilog-IP fpga-starwars-kv260; do
+        if [ -d "$ROOT/projects/$r/.git" ]; then timeout 120 git -C "$ROOT/projects/$r" fetch -q --depth 1 origin HEAD && git -C "$ROOT/projects/$r" checkout -q --detach FETCH_HEAD
+        else timeout 600 git clone -q --depth 1 "https://github.com/jeffadickson/$r.git" "$ROOT/projects/$r"; fi || say "could not fetch $r"
+    done
+    rm -rf "$ROOT/work/projects"; mkdir -p "$ROOT/work/projects"
+    for r in "$ROOT"/projects/*/; do python3 "$TOOLS/../Hunter/own.py" "${r%/}" "$ROOT/work/projects" --skip "$skip"; done > "$ROOT/projects.log" 2>&1
+}
+
 build() {   # the reader at -O1, because one of its files takes a quarter of an hour at -O3
     (cd "$SRC/velosim-frontend/csharp" && dotnet build src/Vfe.Cli/Vfe.Cli.csproj -c Release --disable-build-servers) > "$ROOT/build-front.log" 2>&1 || return 1
     { cmake -S "$SRC/VeloSim" -B "$ROOT/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG" -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 \
@@ -81,6 +92,7 @@ while ! stopped; do
     TOOLS=$ROOT/tools/RandomDesigns
     clang++-19 -std=c++2c -O3 -march=native -Wall -Wextra -pthread -isystem "$SRC/RailwayForge/ports/cpp26/include" \
         -isystem "$SRC/LogForge/sdks/cpp/include" "$TOOLS/../Hunter/hunter.cpp" -o "$ROOT/hunter" || { phase failed; exit 1; }
+    projects
     export VFE=$SRC/velosim-frontend/csharp/src/Vfe.Cli/bin/Release/net11.0/vfe-cs.dll READER VELOSIM_SOURCE=$SRC/VeloSim
     READER=$(find "$ROOT/build" -name velosim_csharp_uhdm -type f | head -1)
     say "running"

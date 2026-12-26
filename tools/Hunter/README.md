@@ -29,6 +29,8 @@ sign-in (`-Uninstall` undoes that). Without the window, `touch OUT/stop` stops H
   to `done/` by itself, and one that comes back is reported. Where Verilator gets a case wrong, `cases/NAME.out` has the right
   output, checked by hand against the standard, and Verilator is not asked. One design of ten is a variation of such an example (`vary.py`): another width, sign,
   operator, constant or clock edge. Faults in variations of an open failure count as repeats.
+- The testbenches of CDCForge, RISCue, Verilog-IP and the Star Wars port run once on every new VeloSim too, at `-O3`. `own.py` makes one file of
+  each, from clones of their newest state. One that passed and fails later is reported as `again-NAME`.
 - Three of ten designs run on a model built with `-O3 -march=native`, one on a four-state model, and the others on quick builds.
 - It uses six processors at most (`--jobs`) at the lowest priority, and waits while a speed run or nightly holds its lock.
 - Logs come from LogForge and stay below 8 MB. Designs that agree are only counted. Results are RailwayForge values: what a design printed,

@@ -297,10 +297,12 @@ static Outcome velosim(const fs::path& folder, const Model& m, bool outside_cloc
 }
 
 // The output of another simulator, without its own messages and without the lines about constant functions, which Verilator gets wrong.
+// Neither is a $fatal of a run that ended well: Verilator goes on with the other blocks of the time step in which $finish was called.
 static string plain_output(const string& text) {
+    const auto after_finish = [](const string& l) { return l.starts_with("[") && has(l, "] %Fatal: "); };
     string r;
     std::istringstream s(text);
-    for (string l; std::getline(s, l);) if (!l.starts_with("- ") && !l.starts_with("CONST") && !l.starts_with("WARNING:") && !l.starts_with("         ") && !has(l, "$finish called at")) r += l + "\n";
+    for (string l; std::getline(s, l);) if (!l.starts_with("- ") && !l.starts_with("-Info: ") && !after_finish(l) && !l.starts_with("CONST") && !l.starts_with("WARNING:") && !l.starts_with("         ") && !has(l, "$finish called at")) r += l + "\n";
     return r;
 }
 
@@ -344,13 +346,16 @@ static Plan plan(long seed) {
 }
 // Small examples of earlier failures: tools/Hunter/cases, and new/ and done/ of the output folder. Each is run once on every new
 // VeloSim, and one design of ten is a variation of one, to find related faults.
-static vector<fs::path> cases;
+static vector<fs::path> cases, projects;   // projects: testbenches of Jeff's other repositories, made by own.py. Too large to vary
+static bool is_project(const fs::path& f) { return std::find(projects.begin(), projects.end(), f) != projects.end(); }
 static void find_cases() {
     std::error_code e;
     for (auto& f : fs::directory_iterator(tools / "../Hunter/cases", e)) if (f.path().extension() == ".sv") cases.push_back(f.path());
     for (const char* d : {"new", "done"})
         for (auto& f : fs::directory_iterator(out / d, e)) if (fs::exists(f.path() / "small.sv") && fs::file_size(f.path() / "small.sv") < 200'000) cases.push_back(f.path() / "small.sv");
     std::sort(cases.begin(), cases.end());
+    for (auto& f : fs::directory_iterator(work / "projects", e)) if (f.path().extension() == ".sv") projects.push_back(f.path());
+    std::sort(projects.begin(), projects.end());
 }
 static string case_name(const fs::path& f) { return f.filename() == "small.sv" ? f.parent_path().filename().string() : f.stem().string(); }
 static fs::path right_output(fs::path f) { return f.replace_extension(".out"); }   // only for designs that Verilator gets wrong
@@ -394,7 +399,8 @@ static vector<Finding> judge(const fs::path& folder, const Plan& p) {
     }
     const Outcome other = verilator(folder);
     if (other.is_err()) {
-        if (!found.empty() && found[0].group == "CHECK") found.clear();   // neither accepts it
+        const bool both_fatal = !works && base.error().kind == "model failed" && other.error().kind == "Verilator's model failed";   // its own $fatal
+        if (!found.empty() && (found[0].group == "CHECK" || both_fatal)) found.clear();   // neither accepts it
         found.push_back({"REFUSED", "verilator", other.error().kind, brief(other.error().text)});
         return found;
     }
@@ -621,7 +627,25 @@ static bool sound(const fs::path& folder) {
     return !r.code && !has(r.text(), "%Warning-");
 }
 
+static void only_the_design(const fs::path& folder) {   // for another try, because the generator overwrites nothing
+    vector<fs::path> rest;
+    for (auto& s : fs::directory_iterator(folder)) if (s.path().filename() != "t.sv" && s.path().filename() != "right.txt") rest.push_back(s.path());
+    for (auto& s : rest) fs::remove_all(s);
+}
+
 static const auto bad = [](const Finding& f) { return f.group == "VELOSIM" || f.group == "CHECK"; };
+
+// Forgets what a failure looked like once it is gone, so that the same one in another design is new and no repeat.
+static void forget(const fs::path& folder) {
+    const auto a = read_about(folder);
+    if (!a) return;
+    std::lock_guard l(books);
+    seen.erase(a->f.partner + "|" + a->f.kind + "|" + signature(a->f.detail));
+    seen.erase(a->f.partner + "|" + std::to_string(std::hash<string>{}(signature(read(folder / "small.sv")))));
+    string text;
+    for (auto& s : seen) text += s + "\n";
+    write(out / "seen.txt", text);
+}
 
 // Runs an earlier failure again. An open one that is gone is closed, and one that comes back is reported.
 static void again(const fs::path& file) {
@@ -631,8 +655,16 @@ static void again(const fs::path& file) {
     fs::create_directories(folder);
     fs::copy_file(file, folder / "t.sv");
     if (const auto right = right_output(file); fs::exists(right)) fs::copy_file(right, folder / "right.txt");
-    auto found = judge(folder, {false, "check", 0.3, false});
-    if (std::any_of(found.begin(), found.end(), bad)) found = judge(folder, {false, "check", 0.3, false});   // a full disk or a busy PC is no finding
+    vector<Finding> found;
+    for (const char* partner : {"check", "vector"}) {   // -O3 too, because some faults only show there
+        if (is_project(file) && partner == string("check")) continue;
+        for (int tries = 0; tries < 2; ++tries) {   // a full disk or a busy PC is no finding
+            only_the_design(folder);
+            found = judge(folder, {false, partner, 0.3, false});
+            if (std::none_of(found.begin(), found.end(), bad)) break;
+        }
+        if (std::any_of(found.begin(), found.end(), bad)) break;
+    }
     const auto f = std::find_if(found.begin(), found.end(), bad);
     static std::mutex one_at_a_time;
     std::lock_guard l(one_at_a_time);
@@ -641,8 +673,10 @@ static void again(const fs::path& file) {
     { std::lock_guard b(books); ++counts["reruns"]; }
     if (f == found.end()) {
         repeats(mark);
+        if (const fs::path open = out / "new" / ("again-" + name); fs::exists(open)) fs::rename(open, out / "done" / ("again-" + name), e);
         if (is_open(file)) {
             Log::info("fixed", {{"case", name}, {"velosim", commit}});
+            forget(file.parent_path());
             fs::rename(file.parent_path(), out / "done" / name, e);
         }
     } else if (!is_open(file)) {
@@ -652,7 +686,7 @@ static void again(const fs::path& file) {
         const fs::path to = out / "new" / ("again-" + name);
         if (passed && !fs::exists(to) && !name.starts_with("again-")) {
             fs::create_directories(to);
-            fs::copy_file(file, to / "small.sv");
+            if (!is_project(file)) fs::copy_file(file, to / "small.sv");
             fs::copy_file(file, to / "t.sv");
             write(to / "about.txt", about_text({0, {f->group, f->partner, f->kind, "Worked before, and fails again. " + f->detail}}));
         }
@@ -679,7 +713,7 @@ static void one(long seed) {
         }
         found = judge(folder, p);
         if (std::any_of(found.begin(), found.end(), bad)) {   // once more, so that a full disk or a busy PC is no finding
-            for (auto& s : fs::directory_iterator(folder)) if (s.path().filename() != "t.sv") fs::remove_all(s.path());
+            only_the_design(folder);
             const auto again = judge(folder, p);
             for (auto& f : found) if (bad(f) && std::none_of(again.begin(), again.end(), [&](auto& g) { return g.partner == f.partner && g.kind == f.kind; })) {
                 drop(seed, f, "not when tried again");
@@ -802,7 +836,7 @@ int main(int argc, char** argv) {
     find_cases();
     write_findings();
     vector<fs::path> reruns;
-    if (read(work / "cases-ran-on") != commit) reruns = cases;
+    if (read(work / "cases-ran-on") != commit) { reruns = cases; reruns.insert(reruns.end(), projects.begin(), projects.end()); }
     std::atomic<size_t> next_case{0}, cases_done{0};
 
     std::atomic<long> started{0}, ended{0};
