@@ -178,6 +178,7 @@ public:
 
         // Pass 1 discovers non-blocking targets and combinationally written state; pass 2 emits with that knowledge.
         for (const auto& f : fns_) for (const Sig* p : f->params) if (p->parr) argument_arrs4_.insert(p->parr);
+        for (const auto& f : fns_) if (f->fixed_result) argument_arrs4_.insert(f->fixed_result);
         gen_all4();
         gen_all4();
         std::erase_if(comb_arrs_, [&](const Arr* a) { return lasts_one_call4(a); });
@@ -249,7 +250,7 @@ private:
     static bool plain4(const Arr* a) { return a->elem_is_real || a->elem_is_str; }
     static std::string type4(const Arr* a) { return a->elem_is_str ? "std::string" : a->elem_is_real ? "uint64_t" : LT(a->ew); }
     static std::string type4(const Sig* s) { return s->vkind == 1 ? "uint64_t" : s->vkind == 2 ? "std::string" : LT(s->w); }
-    static std::string result4(const Fn* f) { return f->ret_str ? "std::string" : f->ret && f->ret->vkind == 1 ? "uint64_t" : LT(f->rw); }
+    static std::string result4(const Fn* f) { return f->fixed_result ? array_type4(f->fixed_result) : f->ret_str ? "std::string" : f->ret && f->ret->vkind == 1 ? "uint64_t" : LT(f->rw); }
     static std::string initv(const Arr* a) { return type4(a) + (plain4(a) ? "{}" : two_state4(a) ? "::zero()" : "::allx()"); }
     std::string initv(const Sig* s) const { return plain4(s) ? type4(s) + "{}" : LT(s->w) + (two_state4(s) ? "::zero()" : (s->is_net || implicit_net_ports_.contains(s->id)) && !s->local && !s->top_port ? "::allz()" : "::allx()"); }
 
@@ -1175,8 +1176,7 @@ private:
         if (lasts_one_call4(a)) o += I + array_type4(a) + " " + a->cpp + fresh + ";\n";
         else o += I + a->cpp + ".assign" + fresh + ";\n";
         if (!a->init || fixed_array_start4(a, scope, o)) return;
-        if (plain4(a)) unsupported(a->init, "four-state array start value");
-        else assign_array4(whole_array4(a), a->init, false, comb, o, in, scope);
+        assign_array4(whole_array4(a), a->init, false, comb, o, in, scope);
     }
     static Array4 whole_array4(Arr* a) {
         Array4 whole;
@@ -1196,7 +1196,7 @@ private:
             note_read4(whole->id);
             return whole->cpp;
         }
-        if (formal->akind || plain4(formal)) return {};
+        if (formal->akind) return {};
         // Under a name of its own, since the value can come from the same argument of an outer call.
         Arr passed = *formal;
         passed.cpp = tmp();
@@ -1205,7 +1205,7 @@ private:
         std::string value;
         if (!array_value4(n, to.bounds, passed.ew, "0", &passed, value)) return {};
         code = "[&] { " + array_type4(formal) + " _v(" + std::to_string(to.depth()) + "u), " + passed.cpp + "(_v.size());\n" + value;
-        return code + "for (size_t _i = 0; _i < _v.size(); ++_i) " + passed.cpp + "[" + slots4(to) + "] = " + stored4(formal, "_v[_i]") + "; return " + passed.cpp + "; }()";
+        return code + "for (size_t _i = 0; _i < _v.size(); ++_i) " + passed.cpp + "[" + slots4(to) + "] = " + item4(formal, "_v[_i]") + "; return " + passed.cpp + "; }()";
     }
     // Copies an output argument to the array that the call names.
     bool array_result4(const Arr* formal, const std::string& from, Node* n, std::string& o, int in, bool comb) {
@@ -1220,16 +1220,18 @@ private:
             o += stored(whole);
             return true;
         }
-        const auto to = plain4(formal) ? std::nullopt : array4(n);
+        const auto to = array4(n, formal);
         const Array4 source{nullptr, array_bounds(formal), {}};
         if (!to || to->depth() != source.depth() || to->arr->ew != formal->ew) return false;
         o += I + "{ const vsim_rt::Idx _to = " + to->base + "; if (!_to.x) for (size_t _i = 0; _i < " + std::to_string(source.depth()) + "u; ++_i) " + to->arr->cpp + "[static_cast<size_t>(_to.v) + " +
-             slots4(*to) + "] = " + stored4(to->arr, from + "[" + slots4(source) + "]") + "; }";
+             slots4(*to) + "] = " + item4(to->arr, from + "[" + slots4(source) + "]") + "; }";
         o += stored(to->arr);
         return true;
     }
 
-    std::optional<Array4> array4(Node* n) {
+    static std::string item4(const Arr* a, const std::string& value) { return plain4(a) ? value : stored4(a, value); }
+    // LIKE: an array of reals or strings, if N may be one too.
+    std::optional<Array4> array4(Node* n, const Arr* like = nullptr) {
         if (!n) return {};
         Array4 whole;
         whole.arr = resolve_arr_expr(n);
@@ -1238,7 +1240,8 @@ private:
         if (part) whole.arr = part->arr;
         const Arr* a = whole.arr;
         if (a) note_read4(a->id);
-        if (!a || a->akind || a->elem_is_str || a->elem_is_real || a->elem_is_event || a->elem_cls || a->elem_mixed_rec || !a->elem_vif_def.empty()) return {};
+        if (!a || a->akind || a->elem_is_event || a->elem_cls || a->elem_mixed_rec || !a->elem_vif_def.empty()) return {};
+        if (like && plain4(like) ? type4(a) != type4(like) || a->elem_is_shortreal != like->elem_is_shortreal : plain4(a)) return {};
         whole.bounds = array_bounds(a);
         if (!part) return whole;
         std::string code = "[&]() -> vsim_rt::Idx { int64_t _off = 0; ";
@@ -1274,11 +1277,14 @@ private:
     // of an array with these bounds.
     bool array_value4(Node* n, std::span<const std::pair<int64_t, int64_t>> bounds, uint32_t w, const std::string& from, const Arr* target, std::string& o, int depth = 0) {
         if (!n || depth > 32) return false;
+        const bool plain = plain4(target);
         const int64_t count = bounds_depth(bounds);
         const auto each = [&](const std::string& what) {
             return "for (size_t _i = 0; _i < " + std::to_string(count) + "u; ++_i) _v[" + from + " + _i] = " + what + ";";
         };
         const auto element = [&](Node* item) {
+            if (target->elem_is_str) return gen_str_expr(item);
+            if (target->elem_is_real) return real_store_expr(target->elem_is_shortreal, gen_real(item));
             const SW sw = self(item);
             const uint32_t W = std::max(w, sw.w);
             return fit4(gen4(item, W, sw.s), W, false, w);
@@ -1287,10 +1293,16 @@ private:
             o += "_v[" + from + "] = " + element(n) + ";\n";
             return true;
         }
-        if (const auto source = array4(n)) {
+        if (Fn* const made = n->object_type() == OT::FuncCall ? resolve_fn(n) : nullptr; made && made->fixed_result) {
+            const Array4 source{nullptr, array_bounds(made->fixed_result), {}};
+            if (made->fixed_result->ew != w || type4(made->fixed_result) != type4(target) || source.depth() != count || source.bounds.size() != bounds.size()) return false;
+            o += "{ const auto _made = " + made_call4(n, made) + "; " + each("_made[" + slots4(source) + "]") + " }\n";
+            return true;
+        }
+        if (const auto source = array4(n, target)) {
             if (source->arr->ew != w || source->depth() != count || source->bounds.size() != bounds.size()) return false;
             o += "{ const vsim_rt::Idx _from = " + source->base + "; " +
-                 each("_from.x ? " + LT(w) + (two_state4(source->arr) ? "::zero()" : "::allx()") + " : " + source->arr->cpp + "[static_cast<size_t>(_from.v) + " + slots4(*source) + "]") + " }\n";
+                 each("_from.x ? " + initv(source->arr) + " : " + source->arr->cpp + "[static_cast<size_t>(_from.v) + " + slots4(*source) + "]") + " }\n";
             return true;
         }
         // The front end writes '{default: value} as the value alone, or repeats it where the value is an operation.
@@ -1306,13 +1318,13 @@ private:
                     if (!array_value4(fill, bounds.subspan(1), w, from + " + " + std::to_string(i * (count / rows)), target, o, depth + 1)) return false;
                 return true;
             }
-            o += "{ const " + LT(w) + " _fill = " + element(fill) + "; " + each("_fill") + " }\n";
+            o += "{ const " + type4(target) + " _fill = " + element(fill) + "; " + each("_fill") + " }\n";
             return true;
         }
         if (n->object_type() != OT::Operation) return false;
         const int64_t op = n->get_field_int("VpiOpType");
         const auto parts = lst(n, "Operands");
-        if (op == V::VpiConditionOp && parts.size() == 3) {
+        if (op == V::VpiConditionOp && parts.size() == 3 && !plain) {
             const SW sc = self(parts[0]);
             const std::string test = tmp();
             std::string yes, no;
@@ -1343,7 +1355,7 @@ private:
             std::vector<int64_t> sizes;
             int64_t total = 0;
             for (Node* item : items) {
-                const auto part = array4(item);
+                const auto part = array4(item, target);
                 sizes.push_back(part && part->bounds.size() == 1 ? part->depth() : 1);
                 total += sizes.back();
             }
@@ -1351,7 +1363,7 @@ private:
                 int64_t at = 0;
                 for (size_t i = 0; i < items.size(); at += sizes[i++]) {
                     const std::pair<int64_t, int64_t> part[] = {{0, sizes[i] - 1}};
-                    if (!array_value4(items[i], array4(items[i]) ? std::span(part) : std::span(part, 0), w, from + " + " + std::to_string(at), target, o, depth + 1)) return false;
+                    if (!array_value4(items[i], array4(items[i], target) ? std::span(part) : std::span(part, 0), w, from + " + " + std::to_string(at), target, o, depth + 1)) return false;
                 }
                 return true;
             }
@@ -1373,16 +1385,16 @@ private:
         Node* save = std::exchange(cur_scope_, rscope);
         const bool known = array_value4(rhs, to.bounds, a->ew, "0", a, value);
         cur_scope_ = save;
-        if (!known) {
+        if (!known || (nba && plain4(a))) {
             unsupported(rhs, "four-state value of a whole array");
             return;
         }
         if (comb) comb_arrs_.insert(a);
         if (nba) a->nba = true;
         const std::string depth = std::to_string(to.depth()) + "u";
-        o += I + "{ std::vector<" + LT(a->ew) + "> _v(" + depth + ");\n" + value;
+        o += I + "{ std::vector<" + type4(a) + "> _v(" + depth + ");\n" + value;
         o += I + "  const vsim_rt::Idx _to = " + to.base + ";\n" + I + "  if (!_to.x) for (size_t _i = 0; _i < " + depth + "; ++_i) ";
-        const std::string slot = "static_cast<size_t>(_to.v) + " + slots4(to), item = stored4(a, "_v[_i]");
+        const std::string slot = "static_cast<size_t>(_to.v) + " + slots4(to), item = item4(a, "_v[_i]");
         if (nba) o += "q_" + a->cpp + ".push_back({static_cast<uint32_t>(" + slot + "), " + item + "});\n";
         else o += a->cpp + "[" + slot + "] = " + item + ";\n";
         o += I + "}\n";
@@ -1433,7 +1445,7 @@ private:
             cur_scope_ = save;
             return;
         }
-        if (const auto to = array4(lhs)) {
+        if (const auto to = array4(lhs, resolve_arr_expr(lhs))) {
             assign_array4(*to, rhs, !blocking, comb, o, in, rscope);
             cur_scope_ = save;
             return;
@@ -1505,6 +1517,7 @@ private:
     static const char* refused_call4(Node* call, const Fn* f) {
         const auto args = lst(call, "Tf_call_args");
         if (f->is_dpi_import) return "call of an imported C function";
+        if (f->sequence_result || f->return_map) return "function that returns a queue, a dynamic array or a map";
         if (f->owner_cls || f->interface_inputs) return "call of a method or with an interface argument";
         if (args.size() != f->params.size() || std::ranges::any_of(args, [](const Node* a) { return !a; })) return "call with missing arguments";
         if (std::ranges::any_of(f->params, [](const Sig* p) { return p->parr ? p->parr->akind || !p->parr->elem_vif_def.empty() || p->parr->elem_cls || p->parr->elem_is_event || p->parr->elem_mixed_rec : p->vkind && !plain4(p); }))
@@ -1839,7 +1852,10 @@ private:
                     else o += I + "return;\n";
                     return;
                 }
-                if (Node* v = ref1(s, "VpiCondition"); v && cur_fn_->ret_str) {
+                if (Arr* const result = cur_fn_->fixed_result) {
+                    if (Node* v = ref1(s, "VpiCondition"); v && resolve_arr_expr(v) != result) assign_array4(whole_array4(result), v, false, comb, o, in, cur_scope_);
+                    o += I + "return " + result->cpp + ";\n";
+                } else if (Node* v = ref1(s, "VpiCondition"); v && cur_fn_->ret_str) {
                     o += I + "return " + gen_str_expr(v) + ";\n";
                 } else if (v && cur_fn_->ret && cur_fn_->ret->vkind == 1) {
                     o += I + "return " + plain_store4(cur_fn_->ret, v) + ";\n";
@@ -1855,10 +1871,29 @@ private:
             case OT::Assignment:
                 gen_assign4(ref1(s, "Lhs"), ref1(s, "Rhs"), s->get_field_bool("VpiBlocking"), comb, o, in, cur_scope_, cur_scope_);
                 return;
-            case OT::MethodTaskCall:
+            case OT::MethodTaskCall: {
+                static const std::map<std::string, std::string> writes = {{"putc", "putc_s"}, {"itoa", "itoa_s"}, {"hextoa", "hextoa_s"}, {"octtoa", "octtoa_s"}, {"bintoa", "bintoa_s"}, {"realtoa", "realtoa_s"}};
+                Node* const text = ref1(s, "Prefix");
+                const auto args = lst(s, "Tf_call_args");
+                const auto write = writes.find(s->name());
+                if (text && write != writes.end() && args.size() == (write->first == "putc" ? 2u : 1u) && is_str_expr(text)) {
+                    LV4 to = parse_lv4(text);
+                    to.plain = true;
+                    const std::string name = tmp();
+                    const SW own = self(args.back());
+                    const std::string value = write->first == "realtoa" ? "std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(args[0]) + "))"
+                                            : write->first == "putc" ? as_i64(args[0]) + ", " + to64(known_bits(args[1], own.w, own.s), own.w)
+                                            : write->first == "itoa" ? "static_cast<int32_t>(" + integer_argument(args[0]) + ")" : integer_argument(args[0]);
+                    o += I + "{ std::string " + name + " = " + gen_str_expr(text) + ";\n" + I + "  vsim_rt::sv_str_" + write->second + "(" + name + ", " + value + ");\n";
+                    if (to.sig) store_whole4(to.sig, name, false, comb, o, in + 1);
+                    else emit_store4(to, name, false, comb, o, in + 1);
+                    o += I + "}\n";
+                    return;
+                }
                 unsupported(s,is_scope_draw(s) ? "four-state std::randomize" :
                             "four-state method task "+s->name());
                 return;
+            }
             case OT::TaskCall:
             case OT::FuncCall: {
                 Fn* f = resolve_fn(s);
@@ -2244,11 +2279,12 @@ private:
             c = "  " + LT(p->w) + " " + p->cpp + " = " + initv(p) + ";\n" + c;
             if (i >= f->param_dirs.size() || f->param_dirs[i] != 2) c += "    " + p->cpp + " = _in" + std::to_string(i) + ";\n";
         }
-        if (!f->is_task && result4(f) != LT(f->rw)) c += "    " + result4(f) + " _ret{};\n";
+        if (f->fixed_result) c += "    " + result4(f) + " " + f->fixed_result->cpp + "(" + std::to_string(f->fixed_result->depth) + "u, " + initv(f->fixed_result) + ");\n";
+        else if (!f->is_task && result4(f) != LT(f->rw)) c += "    " + result4(f) + " _ret{};\n";
         else if (!f->is_task) c += "    " + LT(f->rw) + " _ret = " + LT(f->rw) + (two_state4(f) ? "::zero();\n" : "::allx();\n");
         for (Sig* l : f->locals) c += "    " + type4(l) + " " + l->cpp + " = " + initv(l) + ";\n";
         c += body;
-        if (!f->is_task) c += "    return _ret;\n";
+        if (!f->is_task) c += "    return " + (f->fixed_result ? f->fixed_result->cpp : std::string("_ret")) + ";\n";
         c += "  }\n";
         fn_code4_.emplace_back(f, std::move(c));
         if (acts4(body)) acting_fns_.insert(f->cpp);

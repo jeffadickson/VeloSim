@@ -11238,23 +11238,11 @@ protected:
                 SW csw = self(args[1]);
                 return "([&]() -> uint64_t { vsim_rt::sv_str_putc_s(" + sr + ", " + as_i64(args[0]) + ", " + to64(gen(args[1], std::max<uint32_t>(csw.w, 1), csw.s), std::max<uint32_t>(csw.w, 1)) + "); return 0ULL; }())";
             }
-            if (mname == "itoa" && !args.empty()) return "([&]() -> uint64_t { vsim_rt::sv_str_itoa_s(" + sr + ", " + as_i64(args[0]) + "); return 0ULL; }())";
-            if (mname == "hextoa" && !args.empty()) {
-                SW vsw = self(args[0]);
-                return "([&]() -> uint64_t { vsim_rt::sv_str_hextoa_s(" + sr + ", " + to64(gen(args[0], std::max<uint32_t>(vsw.w, 1), vsw.s), std::max<uint32_t>(vsw.w, 1)) + "); return 0ULL; }())";
-            }
-            if (mname == "octtoa" && !args.empty()) {
-                SW vsw = self(args[0]);
-                return "([&]() -> uint64_t { vsim_rt::sv_str_octtoa_s(" + sr + ", " + to64(gen(args[0], std::max<uint32_t>(vsw.w, 1), vsw.s), std::max<uint32_t>(vsw.w, 1)) + "); return 0ULL; }())";
-            }
-            if (mname == "bintoa" && !args.empty()) {
-                SW vsw = self(args[0]);
-                return "([&]() -> uint64_t { vsim_rt::sv_str_bintoa_s(" + sr + ", " + to64(gen(args[0], std::max<uint32_t>(vsw.w, 1), vsw.s), std::max<uint32_t>(vsw.w, 1)) + "); return 0ULL; }())";
-            }
-            if (mname == "realtoa" && !args.empty()) {
-                SW vsw = self(args[0]);
-                return "([&]() -> uint64_t { vsim_rt::sv_str_realtoa_s(" + sr + ", " + to64(gen(args[0], std::max<uint32_t>(vsw.w, 1), vsw.s), std::max<uint32_t>(vsw.w, 1)) + "); return 0ULL; }())";
-            }
+            if (mname == "itoa" && !args.empty()) return "([&]() -> uint64_t { vsim_rt::sv_str_itoa_s(" + sr + ", static_cast<int32_t>(" + integer_argument(args[0]) + ")); return 0ULL; }())";
+            if ((mname == "hextoa" || mname == "octtoa" || mname == "bintoa") && !args.empty())
+                return "([&]() -> uint64_t { vsim_rt::sv_str_" + mname + "_s(" + sr + ", " + integer_argument(args[0]) + "); return 0ULL; }())";
+            if (mname == "realtoa" && !args.empty())
+                return "([&]() -> uint64_t { vsim_rt::sv_str_realtoa_s(" + sr + ", std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(args[0]) + "))); return 0ULL; }())";
             if (mname == "atoi") return "static_cast<uint64_t>(vsim_rt::sv_str_atoi(" + sr + "))";
             if (mname == "atohex") return "static_cast<uint64_t>(vsim_rt::sv_str_atohex(" + sr + "))";
             if (mname == "atobin") return "static_cast<uint64_t>(vsim_rt::sv_str_atobin(" + sr + "))";
@@ -28880,6 +28868,14 @@ protected:
         for (const CoroDynScope* ds : active_dyn_scopes_)
             args += ", " + ds->var_name;
         return args;
+    }
+
+    // The argument of itoa and its relatives is an integer (6.16.11).
+    std::string integer_argument(Node* n) {
+        if (is_real_expr(n)) return "static_cast<uint32_t>(std::llround(" + gen_real(n) + "))";
+        const SW own = self(n);
+        const uint32_t w = std::max<uint32_t>(own.w, 32);
+        return "static_cast<uint32_t>(" + to64(opts_.four_state ? known_bits(n, w, own.s) : gen(n, w, own.s), w) + ")";
     }
 
     // Large arguments of a coroutine come by reference, and its first statements copy them. It runs those before it can

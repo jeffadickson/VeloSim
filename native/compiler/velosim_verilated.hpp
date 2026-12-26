@@ -1085,7 +1085,7 @@ inline bool shows_unknown(char spec) {
     return spec == 'b' || spec == 'o' || spec == 'h' || spec == 'x' || spec == 'd' || spec == 'u' || spec == 'z' || spec == 'v';
 }
 inline void check_logic_spec(const FmtArg& a, char spec) {
-    if (a.k == FmtArg::LogicBits && !shows_unknown(spec)) {
+    if (a.k == FmtArg::LogicBits && !shows_unknown(spec) && spec != 'p') {
         std::fprintf(stderr, "VSIM_UNSUPPORTED four-state X/Z conversion %%%c\n", spec);
         std::exit(1);
     }

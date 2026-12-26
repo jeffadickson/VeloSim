@@ -763,7 +763,9 @@ void resolve_nets() {
     // that depend on each other, such as a selection tree in one vector, then settle in order.
     const auto separate = [&](Sig* s) {
         const auto& ds = drivers[s];
-        if (ds.size() < 2 || s->w <= 64 || is_wired(s)) return false;
+        // A four-state variable has other bits that procedures assign: storing it as a whole would set them to z.
+        const bool shared = opts_.four_state && !s->is_net;
+        if (((ds.size() < 2 || s->w <= 64) && !shared) || is_wired(s)) return false;
         std::vector<bool> taken(s->w);
         uint64_t bits = 0;
         for (const NetDriver& d : ds) {
@@ -774,7 +776,7 @@ void resolve_nets() {
             }
             bits += d.w;
         }
-        return bits == s->w || s->is_net;
+        return bits == s->w || s->is_net || shared;
     };
     const auto place = [&](Sig* s) {
         if (!placed.insert(s).second) return;

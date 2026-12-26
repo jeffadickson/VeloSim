@@ -45,8 +45,8 @@ public sealed partial class Gen
         void Without(string keys) { foreach (var k in keys.Split(' ')) style[k] = 0; }
         if (four)
         {
-            Without("neg clk2 delay rst0 assert import text containers process bounds many clocks reports calls forces objects stores buses waits drives far rows");
-            // Four-state models refuse many designs with arrays, so half of the designs go without them.
+            Without("neg clk2 delay rst0 assert import containers process bounds many clocks reports calls objects stores buses waits drives far rows");
+            // Four-state models refuse some designs with arrays, so half of the designs go without them.
             if (!seed.IsEven) Without("arrays structs union mem words math async instarr named ranges");
         }
         // Only what Icarus 12 reads.
