@@ -534,6 +534,8 @@ protected:
     int next_tmp_ = 0;
     std::vector<std::unique_ptr<Sig>> sigs_;
     std::vector<std::unique_ptr<Arr>> arrs_;
+    std::unordered_set<int> containers_; // arrays and records with arrays, for only_way_to_arguments
+    std::pair<size_t, size_t> containers_seen_;
     std::vector<std::unique_ptr<Fn>> fns_;
     std::unordered_map<Fn*, std::vector<Fn*>> interface_variants_;
     std::vector<std::unique_ptr<Cls>> classes_;
@@ -2875,7 +2877,7 @@ protected:
                 }
                 a->assoc_str_key = (iakey == "assoc_string");
                 a->wildcard_key = (iakey == "assoc_wildcard");
-                if (iat == V::VpiAssocArray && iakey == "assoc_class") bind_map_domain(a.get(), io, its2, "class");
+                if (iat == V::VpiAssocArray) bind_map_domain(a.get(), io, its2, iakey.starts_with("assoc_") ? iakey.substr(6) : iakey);
                 a->sv_name = io->name();
                 any_container_ = true;
                 if (a->ew > 64) any_wide_ = true;
@@ -24816,6 +24818,31 @@ protected:
         cur_scope_ = save_scope;
     }
 
+    // Whether F may work on the caller's array itself. An output or inout argument is a variable of its own, so another
+    // way to the same array, such as a second argument or the variable's name, would see the difference.
+    bool only_way_to_arguments(const Fn* f, const std::string& body) {
+        if (f->owner_cls || body.find("->") != std::string::npos) return false;
+        if (std::ranges::count_if(f->params, [](const Sig* p) { return p->parr || p->mixed_record; }) != 1) return false;
+        if (containers_seen_ != std::pair(sigs_.size(), arrs_.size())) {
+            containers_seen_ = {sigs_.size(), arrs_.size()};
+            containers_.clear();
+            for (const auto& a : arrs_) containers_.insert(a->id);
+            for (const auto& s : sigs_) if (s->mixed_record) containers_.insert(s->id);
+        }
+        const auto outside = [&](int id) {
+            return containers_.contains(id) && std::ranges::none_of(f->params, [&](const Sig* p) { return p->parr && p->parr->id == id; }) &&
+                   std::ranges::none_of(f->automatic_containers, [&](const Arr* a) { return a->id == id; });
+        };
+        return std::ranges::none_of(f->rwset.reads, outside) && std::ranges::none_of(f->rwset.writes, outside);
+    }
+
+    // The variable of an array argument that is copied out at the end. A large one doesn't belong on the stack.
+    std::string own_argument(const Arr* a, int dir, const std::string& given) const {
+        const std::string type = array_argument(a), value = dir == 3 ? "(" + given + ")" : "()";
+        if (a->akind == 0) return "    auto _held" + given + " = std::make_unique<" + type + ">" + value + ";\n    auto& " + a->cpp + " = *_held" + given + ";\n";
+        return "    " + type + " " + a->cpp + (dir == 3 ? " = " + given : "{}") + ";\n";
+    }
+
     void gen_fn(Fn* f) {
         if (f->generated || f->in_progress) return;
         if (f->is_dpi_import) {
@@ -24896,6 +24923,11 @@ protected:
             const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
             return dir == 1 && !p->parr && !p->is_static_formal && (p->vkind == 3 || p->vkind == 2) && writes_name(body, p->cpp);
         };
+        const bool shared = only_way_to_arguments(f, body);
+        const auto own_array = [&](size_t i) {
+            const Sig* p = f->params[i];
+            return p->parr && !p->is_static_formal && !shared && (f->param_dirs[i] == 2 || f->param_dirs[i] == 3);
+        };
         std::string c = static_result ? "  "+rtype+" "+slot+"{};\n" : "";
         c += "  " + vkw + rtype + " " + f->cpp + "(";
         for (size_t i = 0, emitted = 0; i < f->params.size(); ++i) {
@@ -24903,7 +24935,7 @@ protected:
             if (emitted++) c += ", ";
             const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
             const std::string pt = sig_cpp_type(f->params[i], false);
-            const std::string aname = f->params[i]->is_static_formal || copied(i) ? ("_arg_" + std::to_string(i)) : f->params[i]->cpp;
+            const std::string aname = f->params[i]->is_static_formal || copied(i) || (f->params[i]->parr && i < f->param_dirs.size() && own_array(i)) ? ("_arg_" + std::to_string(i)) : f->params[i]->cpp;
             if (Arr* pa = f->params[i]->parr) {
                 c += array_argument(pa) + (dir != 1 ? "& " : " ") + aname;
             } else if (dir != 1) c += pt + "& " + aname;
@@ -24917,6 +24949,17 @@ protected:
         for (size_t i = 0; i < f->params.size(); ++i)
             if (!f->bindings.contains(f->params[i]) && copied(i))
                 c += "    " + sig_cpp_type(f->params[i], false) + " " + f->params[i]->cpp + " = _arg_" + std::to_string(i) + ";\n";
+        std::string copy_out;
+        for (size_t i = 0; i < f->params.size() && i < f->param_dirs.size(); ++i) {
+            const Sig* p = f->params[i];
+            if (f->bindings.contains(f->params[i]) || !p->parr || p->is_static_formal) continue;
+            const std::string given = "_arg_" + std::to_string(i);
+            if (own_array(i)) {
+                c += own_argument(p->parr, f->param_dirs[i], given);
+                copy_out += given + " = std::move(" + p->parr->cpp + "); ";
+            } else if (f->param_dirs[i] == 2) c += "    " + p->parr->cpp + " = std::remove_reference_t<decltype(" + p->parr->cpp + ")>{};\n";
+        }
+        if (!copy_out.empty()) c += "    const vsim_rt::AtExit _copy_out{[&] { " + copy_out + "}};\n";
         if (!f->static_formal_decls.empty()) {
             for (size_t i = 0; i < f->params.size(); ++i) {
                 Sig* p = f->params[i];
@@ -30596,6 +30639,9 @@ protected:
             return fn_ds && (p->parr ? fn_ds->arr_fields.contains(p->parr) : fn_ds->sig_fields.contains(p));
         };
 
+        // An output or inout array is a variable of its own until the task ends.
+        const auto own_array = [&](Sig* p, int dir) { return p->parr && !p->is_static_formal && !in_frame(p) && (dir == 2 || dir == 3); };
+
         // Parameter list: pass all input params BY VALUE (never const&) across co_await boundaries!
         std::vector<std::string> arg_names;
         std::string sig = "  " + vkw + "vsim_rt::VCoro " + f->cpp + "(";
@@ -30608,7 +30654,7 @@ protected:
                 continue;
             }
             const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
-            std::string aname = (p->is_static_formal || in_frame(p)) ? ("_arg_" + std::to_string(i)) : p->cpp;
+            std::string aname = (p->is_static_formal || in_frame(p) || own_array(p, dir)) ? ("_arg_" + std::to_string(i)) : p->cpp;
             arg_names.push_back(aname);
             sig += ", ";
             const std::string pt = sig_cpp_type(p, false);
@@ -30654,6 +30700,8 @@ protected:
                 }
             }
         }
+        for (size_t i = 0; i < f->params.size() && i < f->param_dirs.size(); ++i)
+            if (!arg_names[i].empty() && own_array(f->params[i], f->param_dirs[i])) c += own_argument(f->params[i]->parr, f->param_dirs[i], arg_names[i]);
         if (fn_ds) {
             c += "    auto " + fn_ds->var_name + " = std::make_shared<" + fn_ds->struct_name + ">();\n";
             active_dyn_scopes_.push_back(fn_ds);
@@ -30718,8 +30766,8 @@ protected:
         c += "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
         for (size_t i = 0; i < f->params.size(); ++i) {
             Sig* p = f->params[i];
-            if ((!p->is_static_formal && !in_frame(p)) || arg_names[i].empty()) continue;
             const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
+            if ((!p->is_static_formal && !in_frame(p) && !own_array(p, dir)) || arg_names[i].empty()) continue;
             if (dir != 1 && !p->is_scalar_ref && !(p->parr && fn_ds && fn_ds->by_reference.contains(p->parr))) {
                 c += "    " + arg_names[i] + " = " + (p->parr ? p->parr->cpp : p->cpp) + ";\n";
             }

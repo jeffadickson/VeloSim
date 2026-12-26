@@ -2016,7 +2016,7 @@ private:
             }
             if (pattern && !flat_record_format(arg).empty()) unsupported(arg, "four-state %p of a structure");
             const SW type = self(arg);
-            if (Node* const domain = pattern || format.find("%s") != std::string::npos || format.find("%0s") != std::string::npos ? printed_enum4(arg) : nullptr) {
+            if (Node* const domain = pattern || format.find_first_of("sSP") != std::string::npos ? printed_enum4(arg) : nullptr) {
                 list += "[&]() { auto _enum = vsim_rt::fmt_logic(" + gen4(arg, type.w, type.s) + ", " + BL(type.s) + "); if (_enum.k != vsim_rt::FmtArg::LogicBits) switch (_enum.u) { ";
                 for (Node* member : lst(domain, "Enum_consts"))
                     list += "case " + lit(parse_const(member).v()) + ": _enum.enum_name = \"" + cstr(member->name()) + "\"; break; ";

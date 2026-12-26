@@ -27,6 +27,7 @@ if nothing ran. To repeat one: `--first SEED --count 1`. `shrink` goes on from i
 | `Design.cs`, `Modules.cs`, `Pieces.cs`, `Processes.cs`, `Expressions.cs`, `Types.cs` | The generator, from the whole design down to its types |
 | `Objects.cs` | Classes, queues, maps and interfaces |
 | `Rows.cs` | Arrays whose elements are arrays (`--with rows`) |
+| `Scratch.cs` | Local arrays, queues, maps and texts in blocks, loops, functions and tasks (`--with scratch`) |
 | `Timed.cs` | Tasks that wait, clocking blocks, indexes far outside, generate conditions |
 | `Choices.cs` | All random choices |
 | `Simulators.cs` | Builds and runs the models. Its first lines list the environment variables |
@@ -75,6 +76,8 @@ The random numbers are those of Python's `random.Random(seed)`, because the gene
   keys of maps as if they were unsigned, reads elements that a slice of an empty queue doesn't have, loses drives of a clocking
   output that has a skew while an earlier one is on its way, refuses casts like `e_t'(8'(8'h80 + e))` in some functions, and
   refuses two instances of a module with an `interface` port.
+- Verilator 5.050 stores calculated elements of a pattern for a queue or a dynamic array with too many bits (`bit [2:0] q[$] = '{a}`),
+  gives them the sign of the array's elements, and prints `1'(a)` with all bits of a signed `a`.
 - Four-state models refuse many designs with arrays or records. That is a clear error and not a difference.
 - Legal differences at time 0 between two-state and four-state models, which `generator --four` avoids: a falling clock edge from x to 0,
   and `always @(a)` or `always @*` blocks, which don't run until something changes.

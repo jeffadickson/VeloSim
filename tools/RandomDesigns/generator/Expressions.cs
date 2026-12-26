@@ -29,7 +29,7 @@ public sealed partial class Gen
         "wide", "signed", "arrays", "structs", "pieces", "merge", "latch", "neg", "gate", "div", "async", "partial", "inst", "func", "genfor", "params", "loops", "usel", "enum", "mem", "iface", "task", "clk2",
         "delay", "ranges", "union", "pack", "math", "hoist", "genif", "instarr", "words", "named", "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined",
         "tied", "knots", "writers", "many", "clocks", "reports", "calls", "forces", "fields", "choices", "objects", "stores", "buses",
-        "waits", "drives", "far", "decided", "rows",
+        "waits", "drives", "far", "decided", "rows", "scratch",
     ];
 
     public Gen(Choices choices, BigInteger seed, double size, bool four, bool knownFaults, bool plain, string with = "")
@@ -50,7 +50,7 @@ public sealed partial class Gen
             if (!seed.IsEven) Without("arrays structs union mem words math async instarr named ranges");
         }
         // Only what Icarus 12 reads.
-        if (plain) Without("structs union arrays mem words enum named math task delay iface hier derived assert import text containers process bounds joined knots writers many reports calls tied ranges instarr merge neg clk2 hoist rst0 syncreset clocks objects stores buses waits drives far decided rows");
+        if (plain) Without("structs union arrays mem words enum named math task delay iface hier derived assert import text containers process bounds joined knots writers many reports calls tied ranges instarr merge neg clk2 hoist rst0 syncreset clocks objects stores buses waits drives far decided rows scratch");
         // Logic that can never change is removed only in designs without assertions, so half of the designs with much of it have none.
         if (style["tied"] > 0.5 && !seed.IsEven) style["assert"] = 0;
     }

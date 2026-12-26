@@ -4149,6 +4149,13 @@ struct VProc : std::enable_shared_from_this<VProc> {
     }
 };
 
+// Runs its function when a block is left in any way.
+template <class F> struct AtExit {
+    F run;
+    ~AtExit() { run(); }
+};
+template <class F> AtExit(F) -> AtExit<F>;
+
 struct VProcActiveGuard {
     std::shared_ptr<VProc>& active;
     std::shared_ptr<VProc> prev;
