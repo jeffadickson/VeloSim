@@ -429,7 +429,7 @@ public sealed partial class Gen
             return k < 0.7 ? $"{Pick("$rose", "$fell", "$stable", "$changed")}({(P(0.5) ? X(1) : x)})" : X();
         }
         var ready = $"{s.Name}_n > 4";
-        var body = Pick($"{ready} |-> {V()}", $"{ready} && {V()} |-> {V()}", $"{ready} && {V()} |=> {V()}", $"{ready} && {V()} |-> ##{Between(1, 3)} {V()}", $"{ready} && {V()} ##1 {V()} |-> {V()}", $"not ({ready} && {V()})");
+        var body = Pick($"{ready} |-> {V()}", $"{ready} && {V()} |-> {V()}", $"{ready} && {V()} |=> {V()}", $"{ready} && {V()} |-> ##{Between(1, 3)} {V()}", $"{ready} && {V()} ##1 {V()} |-> {(knownFaults ? V() : $"({V()} != 0)")}", $"not ({ready} && {V()})");
         if (!body.Contains("|=>") && !body.Contains("##") && top && P(0.5)) body = $"disable iff (!rst_n) {body}";
         List<List<string>> o = [[$"always_ff @(posedge clk) if ({s.Name}_n < 9) {s.Name}_n <= {s.Name}_n + 1;"]];
         if (knownFaults && P(0.2)) o.Add([$"{n}: cover property (@(posedge clk) {ready} && {V()}) {Count("=")}"]);
