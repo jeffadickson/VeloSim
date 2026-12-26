@@ -66,7 +66,7 @@ def generated(folder, inputs, outputs, text, options=()):
     header = (folder / "Vt.h").read_text()
     settle = "m->init_static(); settle(*m);"
     if four:   # one round of its loop, which goes on until nothing changes
-        round_ = re.search(r"\n  void settle\(\) \{\n    for \([^\n]*\n(.*?)\n      bool _c = false;", header, re.S)[1]
+        round_ = re.search(r"\n  void settle\(\) \{\n    for \([^\n]*\n(?:      if \(_it [^\n]*\n)?(.*?)\n      bool _c = false;", header, re.S)[1]
         header = header.replace("\n  void settle() {", "\n  void one_round() {\n" + round_ + "\n  }\n  void settle() {", 1)
         # Unpacked arrays are on the heap. Here they are part of the model, read by the same code.
         sizes = dict(re.findall(r"\b(a\d+_\w+)\.assign\((\d+),", header))
@@ -283,7 +283,7 @@ def constant_design(seed, count):
     for k in range(count):
         e = numbers.make(r.randint(0, 3))
         name, w = f"y{k}", r.choice([e.w, *r.choices(sv.EDGES, k=2)])
-        how = r.choice(["typed", "untyped", "index", "packed", "memory", "generate", "part"])
+        how = r.choice(["typed", "untyped", "index", "packed", "memory", "generate", "part", "function", "function"])
         if how == "typed":
             pw, signed = r.choice(sv.EDGES), r.random() < .5
             value = sv.fixed(f"P{k}", pw, signed, lambda e=e, pw=pw: sv.stored(e, pw))
@@ -295,6 +295,7 @@ def constant_design(seed, count):
         elif how == "index": o = assigned(name, sv.select(r.choice(vectors), numbers.sized(e)), w)
         elif how == "packed": o = assigned(name, writer.packed[0].element(numbers.sized(e)), w)
         elif how == "memory": o = assigned(name, writer.memories[0].element(numbers.sized(e)), w)
+        elif how == "function": o = constant_function(r, seed + 3 + k, f"g{k}", numbers, e, name, w)
         elif how == "part":
             v = r.choice(vectors)
             o = assigned(name, sv.select(v, numbers.sized(e), r.randint(1, v.w), r.choice(["+:", "-:"])), w)
@@ -306,6 +307,27 @@ def constant_design(seed, count):
             o.term = sv.simplify(sv.If(sv.truth(e.term()), o.term, other.term))
         outputs.append(o)
     return inputs, outputs, []
+
+
+def constant_function(r, seed, name, numbers, e, output, w):
+    """A parameter whose value comes from a function with statements. The front end runs it."""
+    formals, actuals = [], []
+    for k, actual in enumerate((e, numbers.make(1))):
+        v = sv.Variable(f"v{k}", r.choice([n for n in sv.EDGES if n <= 70]), r.random() < .5)
+        kept = four_state_mode() and r.random() < .7   # otherwise the type is `bit`, which has no x and z
+        v.term = sv.stored(actual, v.w)
+        if not kept and four_state_mode(): v.term, v.two_state = sv.two_state(v.term), True
+        formals.append((v, "logic" if kept else "bit"))
+        actuals.append(actual.text)
+    writer = sv.Writer(seed, [v for v, _ in formals], 130)
+    writer.constant = True
+    inner = block(r, writer, name, r.choice(sv.EDGES), writer.make(2), r.choice(["steps", "places"]))
+    ports = ", ".join(f"input {kind} {'signed ' * v.signed}[{v.w - 1}:0] {v.name}" for v, kind in formals)
+    body = inner.code.split("begin\n", 1)[1].rsplit("\n", 1)[0]
+    o = assigned(output, sv.fixed(f"P{name}", inner.w, False, lambda: inner.term), w)
+    o.code = (f"  function automatic logic [{inner.w - 1}:0] {name}({ports});\n{body}\n  endfunction\n"
+              f"  localparam P{name} = {name}({', '.join(actuals)});\n{o.code}")
+    return o
 
 
 def table_designs():
