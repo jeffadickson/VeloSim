@@ -96,7 +96,7 @@ class Address:
 
 
 class Either:
-    """One of two addresses in different objects."""
+    """One of two addresses in different objects or variables."""
     def __init__(self, condition, a, b):
         self.condition, self.a, self.b = condition, a, b
 
@@ -524,9 +524,9 @@ class Function:
         if isinstance(a, list): return [self.choose(c, x, y) for x, y in zip(a, b)]
         if isinstance(a, Either) or isinstance(b, Either): return Either(c, a, b)
         if isinstance(a, Address):
-            if a.base is b.base or a.base == b.base:
-                move = lambda x: z3.BitVecVal(x.at, 64) if x.moving is None else x.moving + x.at
-                return Address(a.base, 0, z3.If(c, move(a), move(b)))
+            if (a.base is b.base or a.base == b.base) and a.at == b.at:   # else it may be two variables
+                if a.moving is None and b.moving is None: return a
+                return Address(a.base, a.at, z3.If(c, *(z3.BitVecVal(0, 64) if x.moving is None else x.moving for x in (a, b))))
             return Either(c, a, b)
         return z3.If(c, a, b)
 
