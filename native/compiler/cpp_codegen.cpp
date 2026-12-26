@@ -312,6 +312,9 @@ struct LV {
     // and must not reach the neighbours. `at` counts from `from`, the start of a part of `width` bits, and selects `w` bits.
     struct Inner { std::string from, at; uint32_t width, w; bool whole; };
     std::vector<Inner> inner;
+    // A signal behind a virtual interface: where a nonblocking store goes, and the signals that can be meant.
+    std::string later_lval, later_name;
+    std::vector<Sig*> later_sigs;
 };
 
 enum class IK { Cont, Bind, Comb, Seq, Initial, Final, Periodic };
@@ -5411,6 +5414,23 @@ protected:
                     rr = ca.field_sig->right_range;
                     return true;
                 }
+                // A member of a structure that an object or an interface holds
+                const auto member_range = [&](Node* type, uint32_t width) {
+                    if (!is_scalar_vec_ts(type) || lst(type, "Ranges").size() != 1 || !extract_node_range(type)) return false;
+                    if (std::llabs(lr - rr) + 1 == static_cast<int64_t>(width)) return true;
+                    lr = rr = 0;
+                    return false;
+                };
+                if (ClsAccess ca = resolve_cls_hier(b.expr); ca.ok && ca.is_slice && member_range(ca.slice_ts, ca.slice_w)) return true;
+                if (const VifAccess va = resolve_vif_member(b.expr); va.ok && va.is_slice) {
+                    if (member_range(va.slice_ts, va.w)) return true;
+                } else if (va.ok && va.vkind == 0 && !va.all_sigs.empty())
+                    if (const Sig* s = va.all_sigs[0]; s->has_range && s->packed_ranges.size() <= 1 &&
+                        std::llabs(static_cast<int64_t>(s->left_range) - static_cast<int64_t>(s->right_range)) + 1 == static_cast<int64_t>(s->w)) {
+                        lr = s->left_range;
+                        rr = s->right_range;
+                        return true;
+                    }
             } else if (b.expr->object_type() == OT::FuncCall || b.expr->object_type() == OT::MethodFuncCall) {
                 if (Fn* rf = resolve_any_fn_call(b.expr); rf && rf->ret && !rf->ret_akind &&
                     rf->ret->has_range) {
@@ -6191,6 +6211,7 @@ protected:
         Arr* proto_arr = nullptr;
         bool is_slice = false;
         uint32_t lo = 0;
+        Node* slice_ts = nullptr;
         std::vector<Sig*> all_sigs;
         std::vector<Arr*> all_arrs;
         Node* param_node = nullptr;
@@ -6202,8 +6223,31 @@ protected:
 
     std::string vif_ptr_expr(const VifAccess& va, bool write_nba = false, Node* err_loc = nullptr) {
         const std::string h = err_loc ? checked_instance(err_loc, va.handle_expr) : va.handle_expr;
-        if (write_nba && timed_masks_) return "(" + h + ")._later_" + sanitize(va.member) + "()";
+        if (write_nba && (timed_masks_ || va.vkind == 0)) return "(" + h + ")._later_" + sanitize(va.member) + "()";
         return "(*(" + h + ")." + (write_nba ? "_n_" : "_m_") + sanitize(va.member) + ")";
+    }
+    // Whether the modport of the view, if it has one, lets the member be written.
+    bool vif_member_writable(const VifAccess& va, Node* target) {
+        if (!va.root_is_modport) return true;
+        if (va.root_modport.empty()) {
+            unsupported(target, "virtual interface input modport view");
+            return false;
+        }
+        const auto* instances = find_iface_or_proto(va.vif_def);
+        if (!instances) return true;
+        for (Node* inst : *instances)
+            for (Node* mp : lst(inst, "Modports")) {
+                if (!mp || mp->name() != va.root_modport) continue;
+                for (Node* io : lst(mp, "Io_decls")) {
+                    if (!io || io->name() != va.member) continue;
+                    if (io->get_field_int("VpiDirection") != V::VpiInput) return true;
+                    unsupported(target, "virtual interface input write through input modport");
+                    return false;
+                }
+                unsupported(target, "virtual interface input member not in modport");
+                return false;
+            }
+        return true;
     }
     std::string vif_arr_expr(const VifAccess& va, Node* err_loc = nullptr) {
         const std::string h = err_loc ? checked_instance(err_loc, va.handle_expr) : va.handle_expr;
@@ -6216,6 +6260,7 @@ protected:
         if (cur_rw_) {
             for (Sig* s : va.all_sigs) cur_rw_->writes.insert(s->id);
         }
+        for (Sig* s : va.all_sigs) s->blk_process = true;
         const std::string dst = vif_ptr_expr(va, false, arg);
         const std::string v = fit(wb, src_w, src_sgn, va.w);
         if (va.is_slice) {
@@ -6398,6 +6443,7 @@ protected:
                     if (!found) return VifAccess{};
                 }
                 va.is_slice = true;
+                va.slice_ts = ts;
                 va.vkind = 0;
             }
             va.ok = true;
@@ -10470,8 +10516,27 @@ protected:
             emit_array_call(dst, arg, "_a", body, "  ");
             return body + "  return _a; }()";
         }
+        // A pattern for an array with several dimensions
+        if (std::vector<Node*> items; dst->akind == 0 && dst->fixed_bounds.size() > 1 && dst->axes.empty() && dst->elem_vif_def.empty() &&
+            !dst->elem_mixed_rec && !dst->elem_cls && !dst->elem_is_real && arg->object_type() == OT::Operation &&
+            flatten_fixed_pattern(arg, dst->fixed_bounds, 0, items) && static_cast<int64_t>(items.size()) == dst->depth) {
+            std::string body = "[&]() { " + local_storage(dst) + " _a{};\n";
+            for (size_t i = 0; i < items.size(); ++i) {
+                const SW own = self(items[i]);
+                const uint32_t w = std::max(dst->ew, own.w);
+                const std::string value = dst->elem_is_str ? gen_str_expr(items[i]) : fit(gen(items[i], w, own.s), w, false, dst->ew);
+                body += "  _a[" + std::to_string(map_fixed_ordinal_to_slot(dst->fixed_bounds, static_cast<int64_t>(i))) + "] = " +
+                        (dst->elem_is_str || dst->ew > 64 ? value : "static_cast<" + arr_elem_cpp_type(dst) + ">(" + value + ")") + ";\n";
+            }
+            return body + "  return _a; }()";
+        }
         std::string s = arr_expr_cpp(arg);
         if (!s.empty()) return s;
+        if (const auto ops = lst(arg, "Operands"); arg->object_type() == OT::Operation && arg->get_field_int("VpiOpType") == V::VpiConditionOp && ops.size() == 3) {
+            const SW test = self(ops[0]);
+            return "(" + nz(gen(ops[0], test.w, test.s), test.w) + " ? " + local_storage(dst) + "(" + gen_arr_arg(nullptr, param, dir, ops[1]) + ") : " +
+                   local_storage(dst) + "(" + gen_arr_arg(nullptr, param, dir, ops[2]) + "))";
+        }
         if (!(arg->object_type() == OT::FuncCall && arg->name() == "__empty_queue__") && !is_null_node(arg))
             unsupported(arg, "unsupported array argument");
         return local_storage(dst) + "{}";
@@ -11339,6 +11404,7 @@ protected:
             if (mname == "exists" && !args.empty()) return "static_cast<uint64_t>(" + ac + ".count(" + array_key(a, args[0]) + ") > 0)";
             if (mname == "push_back" && !args.empty()) {
                 if (a->elem_cls) return "(" + ac + ".push_back(" + gen_cls_expr(args[0], a->elem_cls) + "), 0ULL)";
+                if (!a->elem_vif_def.empty()) return "(" + ac + ".push_back(" + gen_vif_expr(args[0], a->elem_vif_def) + "), 0ULL)";
                 if (a->elem_is_str) return "(" + ac + ".push_back(" + gen_str_expr(args[0]) + "), 0ULL)";
                 if (a->elem_mixed_rec) return "(" + ac + ".push_back(" + mixed_record_value(a->elem_mixed_rec, args[0]) + "), 0ULL)";
                 SW av = self(args[0]);
@@ -11347,6 +11413,7 @@ protected:
             }
             if (mname == "push_front" && !args.empty()) {
                 if (a->elem_cls) return "(" + ac + ".push_front(" + gen_cls_expr(args[0], a->elem_cls) + "), 0ULL)";
+                if (!a->elem_vif_def.empty()) return "(" + ac + ".push_front(" + gen_vif_expr(args[0], a->elem_vif_def) + "), 0ULL)";
                 if (a->elem_is_str) return "(" + ac + ".push_front(" + gen_str_expr(args[0]) + "), 0ULL)";
                 if (a->elem_mixed_rec) return "(" + ac + ".push_front(" + mixed_record_value(a->elem_mixed_rec, args[0]) + "), 0ULL)";
                 SW av = self(args[0]);
@@ -11360,6 +11427,7 @@ protected:
             }
             if (mname == "insert" && args.size() >= 2) {
                 if (a->elem_cls) return "(vsim_seq_insert(" + ac + ", " + as_i64(args[0]) + ", " + gen_cls_expr(args[1], a->elem_cls) + "), 0ULL)";
+                if (!a->elem_vif_def.empty()) return "(vsim_seq_insert(" + ac + ", " + as_i64(args[0]) + ", " + gen_vif_expr(args[1], a->elem_vif_def) + "), 0ULL)";
                 if (a->elem_is_str) return "(vsim_seq_insert(" + ac + ", " + as_i64(args[0]) + ", " + gen_str_expr(args[1]) + "), 0ULL)";
                 if (a->elem_mixed_rec) return "(vsim_seq_insert(" + ac + ", " + as_i64(args[0]) + ", " + mixed_record_value(a->elem_mixed_rec, args[1]) + "), 0ULL)";
                 SW av = self(args[1]);
@@ -14787,6 +14855,9 @@ protected:
                 }
             }
             case OT::BitSelect: {
+                // A virtual interface as a condition: whether it is set.
+                if (Ref held = base_of(n); held.arr && !held.arr->elem_vif_def.empty() && held.arr->axes.empty() && held.arr->fixed_axes.empty())
+                    return "(static_cast<bool>(" + gen_vif_expr(n, held.arr->elem_vif_def) + ") ? 1ULL : 0ULL)";
                 if (n->get_field_string("VpiDecompile").rfind("vfe.subarray:", 0) == 0) return unsupported(n, "row of an array used as a value"), zeroc(32);
                 if (Node* text = text_of_character(n))
                     return "static_cast<uint64_t>(vsim_rt::sv_str_getc_s(" + gen_str_expr(text) + ", " + as_i64(ref1(n, "VpiIndex")) + "))";
@@ -16743,6 +16814,21 @@ protected:
                 return lv;
             }
             case OT::HierPath: {
+                if (const VifAccess va = resolve_vif_member(n, /*write=*/true); va.ok && !va.all_sigs.empty() && va.vkind == 0) {
+                    if (!vif_member_writable(va, n)) return lv;
+                    if (cur_rw_)
+                        for (Sig* s : va.all_sigs) cur_rw_->writes.insert(s->id);
+                    lv.mixed_lval = vif_ptr_expr(va, false, n);
+                    lv.later_lval = "(" + checked_instance(n, va.handle_expr) + ")";
+                    lv.later_name = sanitize(va.member);
+                    lv.later_sigs = va.all_sigs;
+                    lv.mixed_field_w = va.all_sigs[0]->w;
+                    lv.target = n;
+                    lv.w = va.w;
+                    lv.slice = va.is_slice;
+                    if (va.is_slice) lv.lo = std::to_string(va.lo);
+                    return lv;
+                }
                 if (MixedRecAccess ma = resolve_mixed_rec_access(n, ElementUse::assign); ma.ok && !ma.seq_akind && !ma.is_str && (!ma.nested_rec || record_bits(ma.nested_rec))) {
                     lv.record = ma.is_packed_slice ? nullptr : ma.nested_rec;
                     lv.mixed_lval = ma.expr;
@@ -17169,6 +17255,22 @@ protected:
             return;
         }
         if (!lv.mixed_lval.empty()) {
+            for (Sig* s : lv.later_sigs) (nba ? s->nba : s->blk_process) = true;
+            if (nba && !lv.later_lval.empty()) {
+                LV next = lv;
+                next.later_sigs.clear();
+                next.mixed_lval = "(*" + lv.later_lval + "._n_" + lv.later_name + ")";
+                next.later_lval.clear();
+                o += I + "{\n";
+                if (lv.slice) {
+                    next.lo = tmp();
+                    o += I + "  const int64_t " + next.lo + " = " + lv.lo + ";\n";
+                }
+                o += I + "  " + lv.later_lval + "._mark_" + lv.later_name + "(" + (lv.slice ? next.lo + ", " + std::to_string(lv.w) : "0, " + std::to_string(lv.w)) + ");\n";
+                emit_raw_store(next, val, false, comb, o, in + 1);
+                o += I + "}\n";
+                return;
+            }
             if (nba) {
                 if (lv.moves) unsupported(lv.target, "nonblocking store to part of a sequence's element");
                 else schedule_field_store(lv, val, comb, o, in);
@@ -19074,65 +19176,18 @@ protected:
         // 0b. Virtual interface member write / NBA (`vif.sig = v`, `vif.sig <= v`)
         if (lhs && lhs->object_type() == OT::HierPath) {
             VifAccess va = resolve_vif_member(lhs, /*write=*/true);
-            if (va.ok && !va.all_sigs.empty()) {
-                if (va.root_is_modport) {
-                    if (va.root_modport.empty()) {
-                        unsupported(lhs, "virtual interface input modport view");
-                        cur_scope_ = save;
-                        return;
-                    }
-                    bool found_mp = false;
-                    bool listed = false;
-                    bool input_only = false;
-                    if (const auto* iinsts = find_iface_or_proto(va.vif_def)) {
-                        for (Node* inst : *iinsts) {
-                            for (Node* mp : lst(inst, "Modports")) {
-                                if (!mp || mp->name() != va.root_modport) continue;
-                                found_mp = true;
-                                for (Node* io : lst(mp, "Io_decls")) {
-                                    if (io && io->name() == va.member) {
-                                        listed = true;
-                                        if (io->get_field_int("VpiDirection") == V::VpiInput)
-                                            input_only = true;
-                                        break;
-                                    }
-                                }
-                                break;
-                            }
-                            if (found_mp) break;
-                        }
-                    }
-                    if (found_mp && input_only) {
-                        unsupported(lhs, "virtual interface input write through input modport");
-                        cur_scope_ = save;
-                        return;
-                    }
-                    if (found_mp && !listed) {
-                        unsupported(lhs, "virtual interface input member not in modport");
-                        cur_scope_ = save;
-                        return;
-                    }
+            if (va.ok && !va.all_sigs.empty() && !va.is_slice) {
+                if (!vif_member_writable(va, lhs)) {
+                    cur_scope_ = save;
+                    return;
                 }
-                if (!blocking) {
-                    for (Sig* s : va.all_sigs) s->nba = true;
-                }
+                for (Sig* s : va.all_sigs) (blocking ? s->blk_process : s->nba) = true;
                 if (cur_rw_) {
                     for (Sig* s : va.all_sigs) cur_rw_->writes.insert(s->id);
                 }
                 const std::string dst = vif_ptr_expr(va, !blocking, lhs);
                 cur_scope_ = rscope;
-                if (va.is_slice) {
-                    SW rs = self(rhs);
-                    const uint32_t FW = va.all_sigs[0]->w;
-                    const uint32_t W = std::max({rs.w, va.w, 1u});
-                    const std::string v = fit(gen(rhs, W, rs.s), W, false, va.w);
-                    if (FW > 64) {
-                        o += I + dst + " = " + with_bits("(" + dst + ")", va.lo, va.w, v) + ";\n";
-                    } else {
-                        const uint64_t m = maskv(va.w) << va.lo;
-                        o += I + dst + " = static_cast<" + stype(FW) + ">((static_cast<uint64_t>(" + dst + ") & ~" + lit(m) + ") | ((static_cast<uint64_t>(" + v + ") << " + std::to_string(va.lo) + ") & " + lit(m) + "));\n";
-                    }
-                } else if (va.vkind == 3 && va.cls) {
+                if (va.vkind == 3 && va.cls) {
                     o += I + dst + " = " + gen_cls_expr(rhs, va.cls) + ";\n";
                 } else if (va.vkind == 5) {
                     o += I + dst + " = " + gen_event_expr(rhs) + ";\n";
@@ -22128,6 +22183,8 @@ protected:
                                 }
                                 o += I + "return f_retarr;\n";
                             }
+                        } else if (Fn* rf = resolve_any_fn_call(v); rf && rf->fixed_result && same_fixed_domain(fr, rf->fixed_result)) {
+                            o += I + "return " + gen_self(v, self(v)) + ";\n";
                         } else if (!same_fixed_domain(fr, resolve_arr_expr(v)))
                             unsupported(v, "incompatible fixed array return expression");
                         else o += I + "return " + arr_expr_cpp(v) + ";\n";
@@ -30449,7 +30506,7 @@ protected:
                     VifAccess va = resolve_vif_member(lhs, /*write=*/true);
                     if (va.ok && !va.all_sigs.empty()) {
                         for (Sig* sg : va.all_sigs) {
-                            if (!blocking) sg->nba = true;
+                            (blocking ? sg->blk_process : sg->nba) = true;
                             if (cur_rw_) cur_rw_->writes.insert(sg->id);
                         }
                         std::string val_ty, val_init;
@@ -30474,17 +30531,12 @@ protected:
                         }
                         auto emit_vif_store = [&](std::string& dst_out, int ind, const std::string& vname, bool write_nba) {
                             std::string pad(static_cast<size_t>(ind * 2), ' ');
-                            const std::string dst = vif_ptr_expr(va, write_nba, lhs);
                             if (va.is_slice) {
-                                const uint32_t FW = va.all_sigs[0]->w;
-                                if (FW > 64) {
-                                    dst_out += pad + dst + " = " + with_bits("(" + dst + ")", va.lo, va.w, vname) + ";\n";
-                                } else {
-                                    const uint64_t m = maskv(va.w) << va.lo;
-                                    dst_out += pad + dst + " = static_cast<" + stype(FW) + ">((static_cast<uint64_t>(" + dst + ") & ~" +
-                                               lit(m) + ") | ((static_cast<uint64_t>(" + vname + ") << " + std::to_string(va.lo) + ") & " + lit(m) + "));\n";
-                                }
-                            } else if (va.vkind == 2 || va.vkind == 3 || va.vkind == 5) {
+                                emit_store(parse_lv(lhs), vname, write_nba, false, dst_out, ind);
+                                return;
+                            }
+                            const std::string dst = vif_ptr_expr(va, write_nba, lhs);
+                            if (va.vkind == 2 || va.vkind == 3 || va.vkind == 5) {
                                 dst_out += pad + dst + " = " + vname + ";\n";
                             } else {
                                 dst_out += pad + dst + " = " + (va.w > 64 ? vname : ("static_cast<" + stype(va.w) + ">(" + vname + ")")) + ";\n";
@@ -34861,7 +34913,15 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
 
     std::string emit_vif_defs(const std::string& cls) const {
         const std::vector<std::string> defs = ordered_used_vif_defs();
-        std::string o = "\n  // ---- virtual interface handles ----\n";
+        std::string o = "\n  // ---- virtual interface handles ----\n"
+                        "  template <class Mask> static void _mark_scheduled(Mask& mask, int64_t lo, uint32_t w) {\n"
+                        "    const int64_t end = std::min<int64_t>(lo + w, sizeof(Mask) * 8);\n"
+                        "    for (lo = std::max<int64_t>(lo, 0); lo < end; lo += 64) {\n"
+                        "      const auto part = static_cast<unsigned>(std::min<int64_t>(end - lo, 64));\n"
+                        "      if constexpr (sizeof(Mask) == 8) mask |= ~0ULL >> (64 - part) << lo;\n"
+                        "      else mask.set_u64(lo, part, ~0ULL);\n"
+                        "    }\n"
+                        "  }\n";
         for (const auto& def : defs)
             o += "  struct " + vif_struct_name(def) + ";\n";
         for (const auto& def : defs) {
@@ -34877,7 +34937,11 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 o += "    " + st + "* _m_" + sn + " = nullptr;\n";
                 o += "    " + st + "* _n_" + sn + " = nullptr;\n";
                 // A commit takes over only what is marked as scheduled.
-                if (timed_masks_) o += "    uint64_t* _p_" + sn + " = nullptr;\n    " + st + "& _later_" + sn + "() const { if (_p_" + sn + ") *_p_" + sn + " = ~0ULL; return *_n_" + sn + "; }\n";
+                if (timed_masks_ || ms.vkind == 0) {
+                    const std::string mask = ms.vkind == 0 && ms.w > 64 && !timed_masks_ ? st : "uint64_t";
+                    o += "    " + mask + "* _p_" + sn + " = nullptr;\n    " + st + "& _later_" + sn + "() const { if (_p_" + sn + ") *_p_" + sn + " = ~" + mask + "{}; return *_n_" + sn + "; }\n";
+                    if (ms.vkind == 0) o += "    void _mark_" + sn + "(int64_t lo, uint32_t w) const { if (_p_" + sn + ") _mark_scheduled(*_p_" + sn + ", lo, w); }\n";
+                }
             }
             for (const auto& ma : lay.arrs) {
                 const std::string at = vif_arr_cpp_storage(ma.proto);
@@ -34906,8 +34970,8 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
     // A blocking write must not cancel an update that another statement or
     // process already scheduled for the same variable (IEEE 1800-2023 4.9.4).
     // Variables written both ways therefore record which bits are scheduled.
-    // Updates scheduled through a virtual interface carry no mask, so the
-    // variables such a handle can reach keep the unmasked commit.
+    // A virtual interface has a pointer to the mask of each vector. Its other
+    // members carry none, so they keep the unmasked commit.
     void mark_mixed_writes() {
         for (auto& part : parts_)
             for (Sig* s : part.nba_sigs)
@@ -34927,7 +34991,11 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 if (names == scope_names_.end()) continue;
                 for (const auto& member : layout.sigs)
                     if (const auto found = names->second.find(member.name); found != names->second.end() && found->second.sig)
-                        found->second.sig->mixed = found->second.sig->partly_driven = false;
+                        {
+                        Sig* sig = found->second.sig;
+                        sig->mixed = sig->vkind == 0 && (sig->mixed || sig->partly_driven);
+                        sig->partly_driven = false;
+                    }
             }
         }
     }
@@ -34955,7 +35023,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                         if (vif_sig_cpp_ty(s->vkind, s->w, s->cls, {}) != vif_sig_cpp_ty(ms.vkind, ms.w, ms.cls, {})) continue;
                         const std::string sn = sanitize(ms.name);
                         o += "    " + slot + "._m_" + sn + " = &" + s->cpp + "; " + slot + "._n_" + sn + " = &" + ((s->nba && !direct_regs_.count(s->id) && !s->top_port && !s->shadow.empty()) ? s->shadow : s->cpp) + ";\n";
-                        if (timed_masks_ && s->nba && !s->shadow.empty()) o += "    " + slot + "._p_" + sn + " = &_pending" + std::to_string(s->id) + ";\n";
+                        if ((timed_masks_ || s->mixed) && s->nba && !s->shadow.empty()) o += "    " + slot + "._p_" + sn + " = &_pending" + std::to_string(s->id) + ";\n";
                     }
                     for (const auto& ma : lay.arrs) {
                         auto jt = nit->second.find(ma.name);
