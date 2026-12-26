@@ -326,7 +326,9 @@ void sva_assertions() {
     CHECK(contains(r.header_source, "if (_sva_edge0_ && _ctx->assertions().enabled(1u))"), "clocked assertions respect the host context");
     auto four = o;
     four.four_state = true;
-    auto missing = emit_text("module a(input clk, input d); assert property (@(posedge clk) d); endmodule", "a", four);
+    auto known = emit_text("module a(input clk, input d); assert property (@(posedge clk) d); endmodule", "a", four);
+    CHECK(known.ok() && contains(known.header_source, "_sva_tick();") && contains(known.header_source, "vsim_rt::lv_posedge"), "four-state models check concurrent assertions");
+    auto missing = emit_text("module a(input clk, input [3:0] d); property p; logic [3:0] v; @(posedge clk) (d[0], v = d) |=> d == v; endproperty assert property (p); endmodule", "a", four);
     CHECK(!missing.ok(), "never silently omit an unsupported four-state property");
     CHECK(contains(r.header_source, "_svh"), "sampled-value history emitted");
     CHECK(contains(r.header_source, "++_sva_fail_count"), "immediate assertion failure counter emitted");

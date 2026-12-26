@@ -180,6 +180,7 @@ public:
         for (const auto& f : fns_) for (const Sig* p : f->params) if (p->parr) argument_arrs4_.insert(p->parr);
         for (const auto& f : fns_) if (f->fixed_result) argument_arrs4_.insert(f->fixed_result);
         gen_all4();
+        discover_sva_writes();
         gen_all4();
         std::erase_if(comb_arrs_, [&](const Arr* a) { return lasts_one_call4(a); });
         if (has_delay_ && (!compat4() || !opts_.allow_delays || !opts_.uniform_timescale ||
@@ -187,9 +188,8 @@ public:
             std::ranges::any_of(sigs_, [](const auto& s) { return s->nba; }) ||
             std::ranges::any_of(arrs_, [](const auto& a) { return a->nba; })))
             unsupported(top, "four-state timed startup requires single-thread blocking processes with uniform timing and no VPI or edges");
-        if (!sva_items_.empty())
-            unsupported(sva_items_.front().node, "four-state concurrent assertion");
         gen_init4();
+        gen_sva();
         if (res_.ok()) res_.header_source = assemble4(cls);
         return std::move(res_);
     }
@@ -615,6 +615,13 @@ private:
                 if (n->name() == "$bits" && args.size() == 1 && args[0] && !resolve_arr_expr(args[0]) &&
                     unsized_bits(args[0]).empty())
                     return LT(sw.w) + "::from({" + std::to_string(self(args[0]).w) + "ULL}, {0ULL})";
+                if (const std::string past = history_call4(n, args); !past.empty()) return past;
+                if (n->name() == "$sampled" && args.size() == 1 && !is_str_expr(args[0]) && !is_real_expr(args[0]) && !resolve_arr_expr(args[0])) {
+                    const SW a = self(args[0]);
+                    const std::string value = gen4(args[0], a.w, a.s);
+                    // Both are read after the updates of the clock tick, but $sampled is the value before them.
+                    return (sva_in_disable_ && !opts_.early_disable) || sva_in_action_ ? kept_sample4(LT(a.w), value) : value;
+                }
                 if (n->name() == "$isunknown" && args.size() == 1) {
                     const SW a = self(args[0]);
                     return "vsim_rt::lv_bit1((" + gen4(args[0], a.w, a.s) + ").has_unknown(), 0)";
@@ -1504,6 +1511,106 @@ private:
         return "vsim_rt::lv_truth(" + gen4(c, sc.w, sc.s) + ")";
     }
 
+    // ---------------- assertions ----------------
+    std::string sva_value(Node* e, uint32_t w, bool sgn) override { return gen4(e, w, sgn); }
+    std::string sva_true(Node* e) override { return truth4(e); }
+    std::string sva_same(Node* a, Node* b, uint32_t w, bool sgn) override { return "(" + gen4(a, w, sgn) + ").same(" + gen4(b, w, sgn) + ")"; }
+    std::string sva_clock_level(const std::string& value) override { return "vsim_rt::lv_edge(" + value + ")"; }
+    std::string sva_edge_test(int kind, const std::string& before, const std::string& now) override {
+        const std::string rises = "vsim_rt::lv_posedge(" + before + ", " + now + ")", falls = "vsim_rt::lv_negedge(" + before + ", " + now + ")";
+        return kind == 1 ? rises : kind == 2 ? falls : "(" + rises + " || " + falls + ")";
+    }
+    std::string sva_kept_type(const Sig* s) override { return type4(s); }
+    void sva_statement(Node* s, std::string& o, int in) override { gen_stmt4(s, o, in, false); }
+
+    // A value as it was before anything ran in the present time step, for code that runs later in it.
+    std::string kept_sample4(const std::string& type, const std::string& value) {
+        const std::string name = "_svasample" + std::to_string(next_name_++);
+        sva_decl_ += "  " + type + " " + name + "{};\n";
+        sva_keep_ += "    " + name + " = " + value + ";\n";
+        return name;
+    }
+
+    // $past, $rose, $fell, $stable, $changed (16.9.3), or nothing for another function.
+    std::string history_call4(Node* n, std::span<Node* const> args) {
+        std::string name = n->name();
+        const bool global = name.ends_with("_gclk");
+        if (global) name.resize(name.size() - 5);
+        if (name != "$past" && name != "$rose" && name != "$fell" && name != "$stable" && name != "$changed") return "";
+        if (args.empty() || is_str_expr(args[0]) || is_real_expr(args[0]) || resolve_arr_expr(args[0])) return "";
+        const auto given = [&](size_t i) {
+            return i < args.size() && args[i] && !(args[i]->object_type() == OT::Operation && args[i]->get_field_int("VpiOpType") == V::VpiNullOp);
+        };
+        const SW a = self(args[0]);
+        const bool low = name == "$rose" || name == "$fell"; // These look at the lowest bit only.
+        const std::string type = low ? "uint8_t" : LT(a.w);
+        const std::string value = low ? "vsim_rt::lv_edge(" + gen4(args[0], a.w, a.s) + ")" : gen4(args[0], a.w, a.s);
+        const std::string gate = name == "$past" && given(2) ? truth4(args[2]) : "";
+        int depth = 1;
+        if (name == "$past" && given(1)) {
+            const ConstVal ticks = eval_const_4state(args[1]);
+            if (ticks.ok && ticks.v() >= 1 && ticks.v() <= 1u << 20) depth = static_cast<int>(ticks.v());
+            else unsupported(n, "$past with a number of ticks that is not a constant from 1 to 1048576");
+        }
+        const auto samples = [&](int count) { return "vsim_rt::Samples<" + type + ", " + std::to_string(count) + ">"; };
+        const auto result = [&](const std::string& history) {
+            const std::string before = history + "[" + std::to_string(depth - 1) + "]";
+            if (name == "$past") return before;
+            return "vsim_rt::lv_bit1(" + (name == "$rose" ? value + " == 1 && " + before + " != 1" : name == "$fell" ? value + " == 0 && " + before + " != 0" :
+                                          (name == "$stable" ? "" : "!") + std::string("(") + value + ").same(" + before + ")") + ", 0)";
+        };
+        if (sva_in_action_) {
+            // An action runs after the updates of the tick, so the tick itself works out the result.
+            const std::string action = "_svact" + std::to_string(next_name_++), history = action + "h";
+            sva_decl_ += "  " + samples(depth) + " " + history + ";\n  " + LT(name == "$past" ? a.w : 1) + " " + action + "{};\n";
+            sva_start_ += "    " + history + ".start(" + value + ");\n";
+            sva_action_tick_ += action + " = " + presampled(result(history)) + "; " + (gate.empty() ? "" : "if (" + presampled(gate) + ") ") + history + ".push(" + presampled(value) + "); ";
+            return action;
+        }
+        if (sva_ctx_) {
+            const std::string history = "_svh" + std::to_string(sva_ctx_->idx) + "_" + std::to_string(sva_ctx_->hist.size());
+            sva_ctx_->hist.push_back({depth, value, 0, 64, gate, true, samples(depth)});
+            return result(history);
+        }
+        if (clocked4_) {
+            const std::string history = "_sh_" + std::to_string(next_seq_hist_id_++);
+            clocked4_->seq_hists.push_back({history, depth, value, 0, 64, gate, true, samples(depth)});
+            return result(history);
+        }
+        return "";
+    }
+    Item* clocked4_ = nullptr; // The clocked process whose statements are being made
+
+    // What a clocked process samples when it starts goes into its histories when it ends.
+    void sample_histories4(Item& it) {
+        std::string first, last;
+        for (size_t k = 0; k < it.seq_hists.size(); ++k) {
+            const auto& history = it.seq_hists[k];
+            const std::string now = "_shc_" + std::to_string(k);
+            first += "    const auto " + now + " = " + history.expr + ";\n";
+            if (!history.gate.empty()) first += "    const bool " + now + "_on = " + history.gate + ";\n";
+            last += "    " + (history.gate.empty() ? "" : "if (" + now + "_on) ") + history.var + ".push(" + now + ");\n";
+        }
+        it.code = first + it.code + last;
+    }
+
+    std::string assertion_members4() {
+        std::string o;
+        for (const auto& it : items_) for (const auto& history : it->seq_hists) o += "  " + history.type + " " + history.var + ";\n";
+        o += sva_decl_;
+        if (!sva_kill_.empty()) o += "  uint64_t _sva_kill_seq = 0;\n";
+        for (size_t i = 0; i < sva_edges_.size(); ++i) o += "  uint8_t _sva_clk" + std::to_string(i) + " = 2;\n";
+        if (!sva_keep_.empty()) o += "  void _sva_keep() {\n" + sva_keep_ + "  }\n";
+        if (!sva_tick_.empty()) o += "  void _sva_tick() {\n" + sva_tick_body(sva_tick_, sva_kill_, false) + "  }\n";
+        if (!sva_disable_.empty()) o += "  bool _sva_ticked = false;\n  void _sva_disable() {\n    if (!_sva_ticked) return;\n    _sva_ticked = false;\n" + sva_disable_ + "  }\n";
+        if (sva_observes()) o += "  void _sva_observe() {\n" + std::string(sva_disable_.empty() ? "" : "    _sva_disable();\n") + sva_observe_ + "  }\n";
+        if (!sva_actions_.empty()) {
+            const std::string actions = divide_actions(o);
+            o += "  bool _sva_pending = false;\n  void _sva_react() {\n    _sva_pending = false;\n" + actions + "  }\n";
+        }
+        return o;
+    }
+
     bool in_comb4_ = false; // Making a statement or an expression of combinational logic
     bool continuous4_ = false;        // In a continuous assignment or port connection
     bool reads_local4_ = false;
@@ -1646,18 +1753,25 @@ private:
             }
             case OT::IfStmt:
             case OT::IfElse: {
-                o += I + "if (" + truth4(ref1(s, "VpiCondition")) + ") {\n";
+                const std::string condition = truth4(ref1(s, "VpiCondition"));
+                const bool asserts = stmt_has_concurrent_sva(s);
+                o += I + "if (" + condition + ") {\n";
+                if (asserts) proc_sva_conds_.push_back(condition);
                 gen_branch4(ref1(s, "VpiStmt"), o, in + 1, comb);
+                if (asserts) proc_sva_conds_.pop_back();
                 o += I + "}";
                 if (Node* e = ref1(s, "VpiElseStmt")) {
                     o += " else {\n";
+                    if (asserts) proc_sva_conds_.push_back("!" + condition);
                     gen_branch4(e, o, in + 1, comb);
+                    if (asserts) proc_sva_conds_.pop_back();
                     o += I + "}";
                 }
                 o += "\n";
                 return;
             }
             case OT::CaseStmt: {
+                if (stmt_has_concurrent_sva(s)) unsupported(s, "four-state concurrent assertion in a case statement");
                 const int64_t ct = s->get_field_int("VpiCaseType");
                 if (s->get_field_int("VpiRandType") == 2) {
                     unsupported(s, "four-state randcase weights");
@@ -1906,6 +2020,16 @@ private:
                 else o += I + "{\n" + before + I + "  " + (f->is_task ? "" : "(void)") + call + ";\n" + after + I + "}\n";
                 return;
             }
+            case OT::Restrict: return;
+            case OT::AssertStmt:
+            case OT::Assume:
+            case OT::Cover: {
+                if (!opts_.assertions || never_fails(s) || std::ranges::any_of(proc_sva_items_, [&](const SvaItem& p) { return p.node == s; })) return;
+                std::string guard;
+                for (const auto& condition : proc_sva_conds_) guard = guard.empty() ? condition : "(" + guard + ") && (" + condition + ")";
+                proc_sva_items_.push_back({s, cur_scope_, std::move(guard)});
+                return;
+            }
             case OT::ImmediateAssert:
             case OT::ImmediateAssume:
             case OT::ImmediateCover: {
@@ -1968,7 +2092,7 @@ private:
                     const size_t first = nm == "$stop" ? args.size() : nm == "$fatal" ? 1 : 0;
                     list = logic_format_list(args, first);
                     if (!diagnostic || !list.empty())
-                        o += I + "vsim_rt::sv_print(" + BL(plain_name != "$write") + ", '" + radix + "', {" + list + "}, _ctx ? _ctx->time() : 0ULL);\n";
+                        o += I + "vsim_rt::sv_print(" + BL(plain_name != "$write") + ", '" + radix + "', {" + list + "}, _ctx ? _ctx->time() : 0ULL, " + std::to_string(scope_ticks_per_unit()) + "ULL);\n";
                     if (!diagnostic) return;
                     // File names are data. A percent in a path must never
                     // consume an argument or change the diagnostic text.
@@ -2640,7 +2764,11 @@ private:
                     it.guard4 = truth4(it.iff);
                     cur_scope_ = it.rscope;
                 }
+                it.seq_hists.clear();
+                clocked4_ = &it;
                 gen_stmt4(it.body, it.code, 2, false);
+                clocked4_ = nullptr;
+                sample_histories4(it);
                 break;
             case IK::Periodic:
                 unsupported(it.body, "four-state periodic process");
@@ -2850,10 +2978,11 @@ private:
         // `always @(a)` runs when a changes. Before the host sets the inputs it would only spread their x,
         // and a clock made there would then rise at time 0.
         if (std::ranges::any_of(items_, [](const auto& it) { return it->waits_first || it->runs_once; })) o += "  bool _started = false;\n";
-        o += "  bool _pending = false; // Scheduled updates that aren't stored yet\n  bool _finished = false;\n  bool _aborted = false;\n  uint64_t _sva_fail_count = 0;\n\n";
+        o += "  bool _pending = false; // Scheduled updates that aren't stored yet\n  bool _finished = false;\n  bool _aborted = false;\n  uint64_t _sva_pass_count = 0, _sva_fail_count = 0, _sva_cover_count = 0;\n\n";
         if (compat4()) o += compat_members4();
         o += follow_forces4();
         for (auto& [f, code] : fn_code4_) o += code;
+        o += assertion_members4();
         int sid = 0;
         std::unordered_map<size_t, int> seq_id;
         for (size_t i = 0; i < items_.size(); ++i)
@@ -2915,11 +3044,15 @@ private:
         o += "    try {\n    settle();\n    init_var_values();\n";
         for (size_t i = 0; i < watch4_.size(); ++i) o += "    prev_w" + std::to_string(i) + " = " + watch4_[i].second + ";\n";
         o += "    settle();\n    snap();\n";
+        for (const auto& it : items_) for (const auto& history : it->seq_hists) o += "    " + history.var + ".start(" + history.expr + ");\n";
+        o += sva_start_ + sva_init_;
+        if (!sva_kill_.empty()) o += "    _sva_kill_seq = _ctx->assertKillSeq();\n";
         o += has_delay_ ? "    resume_initial();\n" : initial_code();
         o += "    if (!_finished) settle();\n    } catch (const ModelExit&) {}\n";
         for (const Arr* a : comb_arrs_) o += "    p_" + a->cpp + " = " + a->cpp + ";\n";
         if (uses_post_) o += "    if (_finished && !_aborted) vsim_rt::sv_post_flush(_ctx->time());\n";
         for (size_t i = 0; i < edge_code4_.size(); ++i) o += "    prev_e" + std::to_string(i) + " = " + edge_code4_[i] + ";\n";
+        for (size_t i = 0; i < sva_edges_.size(); ++i) o += "    _sva_clk" + std::to_string(i) + " = " + sva_edges_[i].value + ";\n";
         // What the initial blocks scheduled is stored in the first eval, when all processes wait.
         o += "    _pending = true;\n";
         if (vpi4()) o += "    _register_vpi(nm);\n";
@@ -2931,7 +3064,9 @@ private:
         o += "  void eval() {\n    if (_finished) return;\n    try {\n";
         if (std::ranges::any_of(items_, [](const auto& it) { return it->waits_first || it->runs_once; })) o += "    _started = true;\n";
         if (has_delay_) o += "    resume_initial(); if (_finished) return;\n";
-        o += "    if (!_pending) snap();\n    settle();\n    for (int _i = 0;; ++_i) {\n      if (_i > 10000) unsettled();\n";
+        const std::string tick = sva_tick_.empty() ? "" : " _sva_tick();";
+        if (!sva_keep_.empty()) o += "    _sva_keep();\n";
+        o += "    if (!_pending) snap();\n    settle();" + tick + "\n    for (int _i = 0;; ++_i) {\n      if (_i > 10000) unsettled();\n";
         for (size_t i = 0; i < edge_code4_.size(); ++i) o += "      const uint8_t c" + std::to_string(i) + " = " + edge_code4_[i] + ";\n";
         for (size_t i = 0; i < watch4_.size(); ++i) o += "      const auto w" + std::to_string(i) + " = " + watch4_[i].second + ";\n";
         int j = 0;
@@ -2955,9 +3090,16 @@ private:
         for (size_t i = 0; i < edge_code4_.size(); ++i) o += "      prev_e" + std::to_string(i) + " = c" + std::to_string(i) + ";\n";
         for (size_t i = 0; i < watch4_.size(); ++i) o += "      prev_w" + std::to_string(i) + " = w" + std::to_string(i) + ";\n";
         // Scheduled updates wait until no process has anything left to do (4.4.2).
-        o += "      if (!(" + (any.empty() ? std::string("false") : any) + ")) {\n        if (!_pending) break;\n        _pending = false;\n        commit();\n        snap();\n        settle();\n        continue;\n      }\n      _pending = true;\n";
+        o += "      if (!(" + (any.empty() ? std::string("false") : any) + ")) {\n        if (!_pending) {\n" +
+             std::string(sva_observes() ? "          _sva_observe();\n" : "") +
+             (sva_actions_.empty() ? "" : "          if (_sva_pending) { _sva_react(); _pending = true; settle();" + tick + " continue; }\n") +
+             "          break;\n        }\n        _pending = false;\n        commit();\n        snap();\n        settle();" + tick + "\n        continue;\n      }\n      _pending = true;\n";
         for (auto& [lj, sq] : run) o += "      if (t" + std::to_string(lj) + ") seq" + std::to_string(sq) + "();\n";
-        o += "      settle();\n    }\n    } catch (const ModelExit&) {}\n" + std::string(uses_post_ ? "    vsim_rt::sv_post_flush(_ctx->time());\n" : "") + "  }\n";
+        o += "      settle();" + tick + "\n    }\n    } catch (const ModelExit&) {}\n";
+        // A finish still lets the assertions that this step completed report.
+        if (sva_observes() || !sva_actions_.empty())
+            o += "    if (_finished && !_aborted) { try {" + std::string(sva_observes() ? " _sva_observe();" : "") + (sva_actions_.empty() ? "" : " if (_sva_pending) _sva_react();") + " } catch (const ModelExit&) {} }\n";
+        o += std::string(uses_post_ ? "    vsim_rt::sv_post_flush(_ctx->time());\n" : "") + "  }\n";
         o += final_code() + "};\n";
         return o;
     }

@@ -1085,7 +1085,7 @@ inline bool shows_unknown(char spec) {
     return spec == 'b' || spec == 'o' || spec == 'h' || spec == 'x' || spec == 'd' || spec == 'u' || spec == 'z' || spec == 'v';
 }
 inline void check_logic_spec(const FmtArg& a, char spec) {
-    if (a.k == FmtArg::LogicBits && !shows_unknown(spec) && spec != 'p') {
+    if (a.k == FmtArg::LogicBits && !shows_unknown(spec) && spec != 'p' && spec != 't') {
         std::fprintf(stderr, "VSIM_UNSUPPORTED four-state X/Z conversion %%%c\n", spec);
         std::exit(1);
     }
@@ -1359,6 +1359,10 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
             if (args[i].two_state && !shows_unknown(sp)) args[i] = args[i].known();
             const FmtArg& a = args[i++];
             check_logic_spec(a, sp);
+            if (sp == 't' && a.k == FmtArg::LogicBits) {
+                out += fmt_unknown_digits(a, 'd', minw, width > 0 ? width : minw || left ? 0 : 20, left);
+                continue;
+            }
             if (a.enum_name && (sp == 's' || sp == 'p')) {
                 out += enum_text(a, sp, width, left, minw);
                 continue;
@@ -2510,37 +2514,25 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, [[maybe_unu
                 out += enum_text(a, sp, minw, left, zpad);
                 continue;
             }
-            if (sp == 't' && left && a.k != FmtArg::S && a.k != FmtArg::R) {
-                const size_t start = out.size();
-                uint64_t ticks = scale ? scale : 1;
-                if (!sv_timefmt().set) ticks = 1;
-                else if (!scale) for (int unit = sv_design_time().prec; unit < sv_design_time().unit; ++unit) ticks *= 10;
-                if (a.real_value) out += fmt_real_time(std::bit_cast<double>(a.u), ticks, true, 0);
-                else out += sv_timefmt().set ? sv_fmt_time(a.low_word() * ticks, 0) : std::to_string(a.low_word());
-                pad_time_right(out, start, zpad, minw);
-                continue;
-            }
             if (sp == 't') {
-                if (minw > 0) zpad = false;  // A time is padded with blanks, also in %03t.
-                // Like a numeric conversion, %t consumes its own argument.
-                // Only an explicit time format needs conversion into ticks.
-                if (a.real_value) {
-                    uint64_t ticks = scale ? scale : 1;
-                    if (!sv_timefmt().set) ticks = 1; // as for an integral argument below
-                    else if (!scale) for (int unit = sv_design_time().prec; unit < sv_design_time().unit; ++unit) ticks *= 10;
-                    out += fmt_real_time(std::bit_cast<double>(a.u), ticks, zpad, minw);
+                if (a.k == FmtArg::LogicBits) {
+                    out += fmt_unknown_digits(a, 'd', zpad && minw == 0, minw > 0 ? minw : zpad || left ? 0 : 20, left);
                     continue;
                 }
-                if (a.k==FmtArg::S || a.k==FmtArg::R) {
+                if (a.k == FmtArg::S || a.k == FmtArg::R) {
                     std::fputs("VSIM_UNSUPPORTED string formatting %t requires an integral value\n", stderr);
                     std::exit(1);
                 }
-                if (sv_timefmt().set) {
-                    uint64_t ticks = a.low_word();
-                    if (scale) ticks *= scale;
-                    else for (int unit=sv_design_time().prec; unit<sv_design_time().unit; ++unit) ticks *= 10;
-                    out += sv_fmt_time(ticks, zpad ? 0 : minw);
-                } else out += fmt_digits(a, 'd', zpad, minw < 0 ? 0 : minw);
+                // The argument is in time units of the scope, and %t shows it in those of $timeformat, at first the smallest precision (20.4.3).
+                uint64_t unit = scale ? scale : 1;
+                if (!scale) for (int at = sv_design_time().prec; at < sv_design_time().unit; ++at) unit *= 10;
+                if (minw > 0) zpad = false;  // A time is padded with blanks, also in %03t.
+                const size_t start = out.size();
+                const int field = zpad || left ? 0 : minw;
+                if (a.real_value) out += fmt_real_time(std::bit_cast<double>(a.u), unit, zpad || left, field);
+                else if (sv_timefmt().set) out += sv_fmt_time(a.low_word() * unit, field);
+                else out += fmt_digits(FmtArg::u64(a.low_word() * unit, 64, false), 'd', zpad || left, std::max(field, 0));
+                if (left) pad_time_right(out, start, zpad, minw);
                 continue;
             }
             if (sp == 'p' && a.quote_pattern) { out += pattern_string(a.r); continue; }
