@@ -991,8 +991,16 @@ template <class T, size_t N, bool Whole> struct NbaCopy {
                     groups[kind->second].push_back(s->second);
                 }
         std::vector<Sig*> order;
-        for (const auto& group : groups) order.insert(order.end(), group.begin(), group.end());
+        std::unordered_set<size_t> rows;
+        const auto add = [&](Sig* s) {
+            const auto row = pick_row_of_.find(s->id);
+            if (row == pick_row_of_.end()) order.push_back(s);
+            else if (rows.insert(row->second).second)
+                for (int id : pick_rows_[row->second]) order.push_back(by_id.at(id));
+        };
+        for (const auto& group : groups)
+            for (Sig* s : group) add(s);
         for (const auto& s : sigs_)
-            if (!placed.contains(s.get())) order.push_back(s.get());
+            if (!placed.contains(s.get())) add(s.get());
         return order;
     }

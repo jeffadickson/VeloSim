@@ -28,7 +28,7 @@
     // `depth` receives its deepest bracket nesting.
     static bool pure_value(std::string_view e, int& depth) {
         static const std::unordered_set<std::string_view> calls = {
-            "vsim_ard", "vsim_bit", "vsim_par", "vsim_pick", "vsim_rep", "vsim_sar", "vsim_sdiv", "vsim_sext", "vsim_shl",
+            "vsim_ard", "vsim_bit", "vsim_par", "vsim_pick", "vsim_pick_from", "vsim_rep", "vsim_sar", "vsim_sdiv", "vsim_sext", "vsim_shl",
             "vsim_shr", "vsim_slice_shr", "vsim_smod", "vsim_udiv", "vsim_umod"};
         int level = 0;
         depth = 0;
@@ -359,7 +359,7 @@
         if (!may_drop_wires()) return;
         std::unordered_map<std::string_view, const Sig*> wires;
         for (const auto& s : sigs_)
-            if (s->w <= 64 && !folds_.contains(s->id) && !buses_.contains(s->id) && !turns_back_.contains(s->id) && plain_wire(*s)) wires.emplace(s->cpp, s.get());
+            if (s->w <= 64 && !folds_.contains(s->id) && !buses_.contains(s->id) && !turns_back_.contains(s->id) && !pick_row_of_.contains(s->id) && plain_wire(*s)) wires.emplace(s->cpp, s.get());
         each_name(shared, [&](std::string_view name, size_t) { wires.erase(name); });
         std::unordered_map<int, int> user; // the only block that uses a wire, or -1
         const auto use = [&](const RW& rw, int block) {
