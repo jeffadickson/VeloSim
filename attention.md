@@ -1,9 +1,10 @@
 # To look at after the speed run 2026-12-26
 
-14 open. The run is still going.
+15 open. The run is still going.
 
 - **HammerBlade** wrong result since 2026-12-25, last run 2026-12-25: check: output differs: 'spmd_testbench.clock_gen with cycle_time_p 1000', Verilator 'MACHINE SETTINGS:'
 - **XuanTie-E902** waveforms differ since 2026-12-26, last run 2026-12-26: 0 tb.x_uart_mnt.sout_flop 1 != 0
+- **HummingbirdV2-E203** waveforms differ since 2026-12-26, last run 2026-12-26: 0 tb_top.u_e203_soc_top.io_pads_qspi0_cs_0_o_oval 1 != 0
 - **Vortex** waveforms differ since 2026-12-25, last run 2026-12-25: 7010 tb.mem_rsp[0].data_d [511:0] 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 - **XiangShan** waveforms differ since 2026-12-25, last run 2026-12-25: 0 tb.top.l_soc.misc.debugModule.debug.dmOuter.dmiBypass.bar.bypass_reg 0 != 1
 - **Caliptra** failed since 2026-12-25, last run 2026-12-25: run: not finished after 150 s
@@ -35,7 +36,7 @@
   - 0.2%, line `1288543: if (((static_cast<uint64_t>(_now32840_) & static_cast<uint64_t>(static_cast<uint64_t>(_now32839_) == `
   - 0.2%, line `1538563: _now255319_ = static_cast<uint8_t>((static_cast<uint64_t>((static_cast<uint64_t>(_now255466_) != 0)) `
 
-## Merges between the good run of 2026-12-25 and that of 2026-12-26: XuanTie-E902
+## Merges between the good run of 2026-12-25 and that of 2026-12-26: XuanTie-E902, HummingbirdV2-E203
 
 - VeloSim c8a28dbe #240: Four-state casts to two-state types turn x and z into 0; proofs for four-state models
 - VeloSim bca48675 #238: Random designs: all tools in C#, no Python
