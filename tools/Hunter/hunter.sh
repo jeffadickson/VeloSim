@@ -56,7 +56,7 @@ projects() {   # the testbenches of Jeff's other repositories, one file each. Th
 }
 
 build() {
-    bash "$BUILD" front "$SRC" "$ROOT/build" > "$ROOT/build-front.log" 2>&1 && bash "$BUILD" reader "$SRC" "$ROOT/build" "$(nproc --ignore=6)" > "$ROOT/build-native.log" 2>&1
+    bash "$BUILD" front "$SRC" "$ROOT/build" > "$ROOT/build-front.log" 2>&1 && bash "$BUILD" generator "$SRC" "$ROOT/build" > "$ROOT/build-generator.log" 2>&1 && bash "$BUILD" reader "$SRC" "$ROOT/build" "$(nproc --ignore=6)" > "$ROOT/build-native.log" 2>&1
 }
 
 build_unless_stopped() {   # build, or 1 if it fails or is stopped

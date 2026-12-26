@@ -387,7 +387,7 @@ static const fs::path* varied(long seed) { return seed % 10 == 9 && !cases.empty
 static Args generator(long seed) {
     if (const auto* f = varied(seed)) return {python, "-B", tools / "../Hunter/vary.py", *f, std::to_string(seed)};
     const Plan p = plan(seed);
-    return Args{python, "-B", tools / "gen.py", std::to_string(seed), "--size", p.size == 0.9 ? "0.9" : "0.3"} + (p.four ? Args{"--four"} : p.plain ? Args{"--plain"} : Args{});
+    return Args{dotnet, tools / "generator/bin/Release/net11.0/generator.dll", std::to_string(seed), "--size", p.size == 0.9 ? "0.9" : "0.3"} + (p.four ? Args{"--four"} : p.plain ? Args{"--plain"} : Args{});
 }
 
 struct Finding { string group, partner, kind, detail; };   // group: VELOSIM, CHECK, VERILATOR or REFUSED, as in nightly.py
@@ -601,7 +601,7 @@ static void live_status(const string& state, long this_run, double rate) {
 struct About { long seed; Finding f; };
 static string about_text(const About& a) {
     string c;
-    for (auto& x : generator(a.seed)) c += (c.empty() ? "" : " ") + (has(x, "/gen.py") ? "tools/RandomDesigns/gen.py" : has(x, "/vary.py") ? "tools/Hunter/vary.py" : x);
+    for (auto& x : generator(a.seed)) c += (c.empty() ? "" : " ") + (has(x, "/generator.dll") ? "tools/RandomDesigns/generator/bin/Release/net11.0/generator.dll" : has(x, "/vary.py") ? "tools/Hunter/vary.py" : x);
     return std::to_string(a.seed) + "\n" + a.f.group + "\n" + a.f.partner + "\n" + a.f.kind + "\n" + a.f.detail + "\n" + c + "\n" + commit + "\n" + now() + "\n";
 }
 static std::optional<About> read_about(const fs::path& folder) {
@@ -794,7 +794,7 @@ static void one(long seed) {
     const Plan p = plan(seed);
     const auto made = sh(generator(seed), folder, 120);
     vector<Finding> found;
-    if (made.code) found.push_back({"CHECK", "gen.py", "failed", brief(made.text())});
+    if (made.code) found.push_back({"CHECK", "generator", "failed", brief(made.text())});
     else {
         write(folder / "t.sv", made.out);
         if (varied(seed) && !sound(folder)) {

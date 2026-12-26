@@ -1,4 +1,4 @@
-// The C functions that random designs import. gen.py declares them (C_FUNCTIONS). None keeps a state.
+// The C functions that random designs import. The generator declares them (CFunctions). None keeps a state.
 #include "svdpi.h"
 #include <cstdint>
 #include <cstring>

@@ -23,7 +23,7 @@ sign-in (`-Uninstall` undoes that). Without the window, `touch OUT/stop` stops H
   `log/` lists every one with its seed and the reason, so a wrong decision can be found.
 - To silence a fault that Verilator is known to have, add a line to `known.txt`: `verilator`, a tab, a regular expression for the small
   example, a tab, the reason. When a failure is dealt with, move its folder from `new/` to `done/`.
-- Two of ten designs are plain (`gen.py --plain`), so that Icarus can run about two thirds of them. It is compared even where VeloSim and Verilator
+- Two of ten designs are plain (`generator --plain`), so that Icarus can run about two thirds of them. It is compared even where VeloSim and Verilator
   agree, because both can be wrong. Icarus 12 is wrong by itself in about 1 of 20, so for now these are only counted and logged ("Icarus is alone").
 - Every fault goes back in. `cases/` and the small examples in `new/` and `done/` run once on every new VeloSim. An open failure that is gone moves
   to `done/` by itself, and one that comes back is reported. Where Verilator gets a case wrong, `cases/NAME.out` has the right

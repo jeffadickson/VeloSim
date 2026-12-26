@@ -5,6 +5,7 @@ Set in the environment:
     READER     the generator, .../velosim_csharp_uhdm
     VERILATOR  Verilator 5.050, .../bin/verilator (only for comparisons with Verilator)
     CXX        clang++ with C++20, by default clang++-19
+    DOTNET     the .NET 11 program, by default dotnet
     VELOSIM_SOURCE  the VeloSim checkout with the headers, by default the one that holds this file
     WORK       a folder for scratch files and compiled headers, by default a folder in the system's temporary folder
 """
@@ -24,6 +25,21 @@ CLOCKED = ["-DVS_TIMING_LOOP=1", "-DVS_SIM_TIME=1100ULL", "-DVS_MULT=1ULL"]
 SELF_DRIVEN = [*CLOCKED, "-DVS_SELF_DRIVEN=1"]
 C_FUNCTIONS = Path(__file__).with_name("c_functions.cpp")
 lock = threading.Lock()
+
+
+def generator():
+    """The command of the generator in generator/, which is built here when it is older than its source."""
+    here = Path(__file__).with_name("generator"); dll = Path(os.environ.get("GENERATOR") or here / "bin/Release/net11.0/generator.dll"); dotnet = os.environ.get("DOTNET", "dotnet")
+    old = lambda: not dll.exists() or dll.stat().st_mtime < max(f.stat().st_mtime for f in [*here.glob("*.cs"), *here.glob("*.csproj")])
+    with lock:
+        if "GENERATOR" not in os.environ and old():
+            with open(here / ".lock", "w") as other:   # another process may be building it
+                fcntl.flock(other, fcntl.LOCK_EX)
+                if old():
+                    made = subprocess.run([dotnet, "build", here, "-c", "Release", "--disable-build-servers", "-v", "q"], capture_output=True, text=True)
+                    if made.returncode: sys.exit(f"The generator does not build:\n{made.stdout}{made.stderr}")
+                    os.utime(dll)
+    return [dotnet, dll]
 
 
 def imported(folder):
@@ -117,7 +133,7 @@ def verilator(folder, *options):
 
 
 def icarus(folder):
-    """Builds and runs t.sv with Icarus, which reads only designs of gen.py --plain and small examples."""
+    """Builds and runs t.sv with Icarus, which reads only designs of generator --plain and small examples."""
     if imported(folder): return "Icarus has no C functions", ""
     code, out = sh(["iverilog", "-g2012", "-s", "t", "-o", "icarus.vvp", "t.sv"], folder, 60)
     if code: return "Icarus can't read it", out

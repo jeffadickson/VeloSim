@@ -65,9 +65,9 @@ def compare(folder, partners):
 def one(seed, a):
     with tempfile.TemporaryDirectory(prefix=f"seed{seed}_", dir=sim.WORK) as folder:
         folder = Path(folder)
-        command = [sys.executable, Path(__file__).parent / "gen.py", seed, "--size", a.size, *(["--four"] if "four" in a.partners else ["--plain"] if "icarus" in a.partners else [])]
+        command = [*sim.generator(), seed, "--size", a.size, *(["--four"] if "four" in a.partners else ["--plain"] if "icarus" in a.partners else [])]
         code, out = sim.sh(command, folder, 60)
-        if code: return seed, [("gen.py", "failed", out)]
+        if code: return seed, [("generator", "failed", out)]
         (folder / "t.sv").write_text(out)
         found = compare(folder, a.partners)
         if any(kind != "same" for _, kind, _ in found):
