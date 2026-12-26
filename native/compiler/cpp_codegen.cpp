@@ -4594,6 +4594,71 @@ protected:
         return false;
     }
 
+    // Tasks that can wait, and the names of those that are called without a reference to the declaration: methods, and
+    // tasks of other instances. A process that is taken for a waiting one still does the same.
+    std::unordered_set<const Node*> waiting_tasks_;
+    std::unordered_set<std::string> waiting_names_;
+    bool waiting_listed_ = false;
+
+    static std::string last_name(const std::string& name) {
+        const auto at = name.find_last_of(".:");
+        return at == std::string::npos ? name : name.substr(at + 1);
+    }
+    bool calls_waiting_task(Node* root) {
+        if (!waiting_listed_) {
+            waiting_listed_ = true;
+            const auto& tasks = db_.get_factory(OT::Task);
+            for (size_t before = ~size_t{0}; before != waiting_tasks_.size();) {
+                before = waiting_tasks_.size();
+                for (Node* task : tasks)
+                    if (!waiting_tasks_.contains(task) && may_wait(ref1(task, "Stmt"))) {
+                        waiting_tasks_.insert(task);
+                        waiting_names_.insert(last_name(task->name()));
+                    }
+            }
+        }
+        return !waiting_tasks_.empty() && calls_waiting(root);
+    }
+    // Visits the statements that a process runs itself, without those of a fork that it doesn't wait for.
+    template <class Visit> void walk_own(Node* root, Visit&& visit) const {
+        std::unordered_set<const Node*> apart;
+        walk_coro_ast(root, [&](Node* s) {
+            if (apart.contains(s)) return;
+            if ((s->object_type() == OT::ForkStmt || s->object_type() == OT::NamedFork) && s->get_field_int("VpiJoinType") == V::VpiJoinNone)
+                for (Node* part : lst(s, "Stmts")) walk_coro_ast(part, [&](Node* inner) { apart.insert(inner); });
+            visit(s);
+        });
+    }
+    bool calls_waiting(Node* root) const {
+        bool found = false;
+        walk_own(root, [&](Node* s) {
+            if (found || (s->object_type() != OT::TaskCall && s->object_type() != OT::MethodTaskCall)) return;
+            Node* task = ref1(s, "Task");
+            found = task && task->object_type() == OT::Task ? waiting_tasks_.contains(task) : waiting_names_.contains(last_name(s->name()));
+        });
+        return found;
+    }
+    bool may_wait(Node* root) const {
+        bool found = calls_waiting(root);
+        walk_own(root, [&](Node* s) {
+            switch (s->object_type()) {
+                case OT::DelayControl:
+                case OT::EventControl:
+                case OT::WaitStmt:
+                case OT::WaitFork: found = true; break;
+                case OT::Assignment:
+                    if (s->get_field_bool("VpiBlocking") && (ref1(s, "Delay_control") || ref1(s, "Event_control"))) found = true;
+                    break;
+                case OT::SysTaskCall: if (s->name() == "vfe.event.wait_order") found = true; break;
+                case OT::MethodTaskCall:
+                    if (s->name() == "await" || (has_ipc_ && (s->name() == "get" || s->name() == "put" || s->name() == "peek"))) found = true;
+                    break;
+                default: break;
+            }
+        });
+        return found;
+    }
+
     void add_process(Node* p, Node* scope) {
         auto it = std::make_unique<Item>();
         it->lscope = it->rscope = scope;
@@ -4664,9 +4729,12 @@ protected:
             const bool only_drives = at == V::VpiAlwaysFF && !at_clocking && !general_timing_;
             if (!root || (at != V::VpiAlways && at != V::VpiAlwaysFF && !at_clocking) || !opts_.enable_coroutines || opts_.four_state || !compat() ||
                 !opts_.require_executable_timing || !opts_.allow_delays || opts_.threads != 1 ||
-                !opts_.uniform_timescale ||
-                (!general_timing_ && (mixed_clock_scope_ || !net_controls_.empty())))
+                !opts_.uniform_timescale)
                 return false;
+            if (!general_timing_ && (mixed_clock_scope_ || !net_controls_.empty())) {
+                if (!only_drives && calls_waiting_task(root)) calendar_limit(root, "task with delays in a process of mixed timing");
+                return false;
+            }
             bool found = false;
             const auto starts_at_edges = [&] {
                 if (root->object_type() != OT::EventControl) return false;
@@ -4698,7 +4766,8 @@ protected:
                         return;
                     case OT::TaskCall:
                     case OT::MethodTaskCall:
-                        if (is_ipc_block_call(cur)) { found = !only_drives; return; }
+                        // The process goes on, and looks for its event again, when the task has ended.
+                        if (is_ipc_block_call(cur) || calls_waiting_task(cur)) { found = !only_drives; return; }
                         return;
                     case OT::Assignment:
                         if ((ref1(cur, "Delay_control") || ref1(cur, "Event_control")) && !(starts_at_edges() && stores_late(cur, scope))) found = !only_drives;
@@ -14763,10 +14832,6 @@ protected:
                 Fn* f = resolve_fn(n);
                 if (!f) return zeroc(sw.w);
                 gen_fn(f);
-                if (cur_rw_) {
-                    for (int id : f->rwset.reads) cur_rw_->reads.join(f->rwset.reads, id, id);
-                    cur_rw_->writes.insert(f->rwset.writes.begin(), f->rwset.writes.end());
-                }
                 auto args = lst(n, "Tf_call_args");
                 bool any_out = false;
                 for (int d : f->param_dirs) if (d != 1) any_out = true;
@@ -22086,10 +22151,6 @@ protected:
                     return;
                 }
                 gen_fn(f);
-                if (cur_rw_) {
-                    for (int id : f->rwset.reads) cur_rw_->reads.join(f->rwset.reads, id, id);
-                    cur_rw_->writes.insert(f->rwset.writes.begin(), f->rwset.writes.end());
-                }
                 auto args = lst(s, "Tf_call_args");
                 const std::string fcpp = callee(f, s);
                 std::string pre, post, call = fcpp + "(";
@@ -23000,10 +23061,6 @@ protected:
             if (f->params[i]->vkind || f->params[i]->parr || f->params[i]->mixed_record || f->params[i]->is_scalar_ref ||
                 f->bindings.contains(f->params[i])) return {};
         gen_fn(f);
-        if (cur_rw_) {
-            cur_rw_->reads.insert(f->rwset.reads.begin(), f->rwset.reads.end());
-            cur_rw_->writes.insert(f->rwset.writes.begin(), f->rwset.writes.end());
-        }
         const std::string name = "_c_" + f->cpp;
         if (auto& body = embedded_adapters_[name]; body.empty()) {
             std::string params, before, args, after;
@@ -24896,7 +24953,15 @@ protected:
         return "    " + type + " " + a->cpp + (dir == 3 ? " = " + given : "{}") + ";\n";
     }
 
+    // Generates a function or task for the code that calls it, which then reads and writes what the function does.
     void gen_fn(Fn* f) {
+        make_fn(f);
+        if (!cur_rw_ || cur_rw_ == &f->rwset) return;
+        for (int id : f->rwset.reads) cur_rw_->reads.join(f->rwset.reads, id, id);
+        cur_rw_->writes.insert(f->rwset.writes.begin(), f->rwset.writes.end());
+    }
+
+    void make_fn(Fn* f) {
         if (f->generated || f->in_progress) return;
         if (f->is_dpi_import) {
             f->generated = true;
@@ -31658,7 +31723,7 @@ protected:
     }
 
     // The code an item runs: its own and that of every function it can call or coroutine it can start.
-    std::string reached_code(const std::string& text) const {
+    std::string reached_code(const std::string& text, std::unordered_set<const Fn*>* reached = nullptr) const {
         std::string all = text;
         if (fns_by_name_.empty() || fns_listed_ != fns_.size()) {
             fns_by_name_.clear();
@@ -31680,6 +31745,7 @@ protected:
             for (auto f = first; f != last; ++f)
                 if (f->second->generated && in.insert(f->second).second) all += f->second->code;
         }
+        if (reached) *reached = std::move(in);
         return all;
     }
 
@@ -31735,14 +31801,18 @@ protected:
             if (!s->copy_of) ids.emplace(std::string_view(s->cpp).substr(s->cpp.find('.') + 1), s->id); // A copy has the name of its source
         for (const auto& a : arrs_)
             if (!a->copy_of) ids.emplace(a->cpp, a->id);
-        const auto list_all = [&](Item& it, const std::string& code) {
+        const auto list_all = [&](Item& it, const std::string& text) {
+            // Of functions that call each other, the first to be complete doesn't list what the other one writes.
+            std::unordered_set<const Fn*> reached;
+            const std::string code = reached_code(text, &reached);
+            for (const Fn* f : reached) it.rw.writes.insert(f->rwset.writes.begin(), f->rwset.writes.end());
             std::set<int> named;
             named_storage(code, ids, named);
             for (int id : named)
                 if (!it.rw.reads.count(id) && it.rw.writes.insert(id).second) unlisted_.insert(id);
         };
-        for (int i : parts_[0].seq) list_all(*items_[static_cast<size_t>(i)], reached_code(items_[static_cast<size_t>(i)]->code));
-        for (const auto& [it, text] : coro_launch_items_) list_all(*it, reached_code(text));
+        for (int i : parts_[0].seq) list_all(*items_[static_cast<size_t>(i)], items_[static_cast<size_t>(i)]->code);
+        for (const auto& [it, text] : coro_launch_items_) list_all(*it, text);
         sink_into_clocked();
         std::set<int> used, made;
         for (int i : parts_[0].comb) {
@@ -36830,11 +36900,12 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             // with Clang 19). A model with very many signals inherits them from classes below that limit.
             constexpr size_t kMembersPerClass = 50000;
             o.insert(signals_at, others);
-            std::string classes, list;
+            // Clang needs minutes to optimize the constructors of such classes, which only store start values once.
+            std::string classes = "#if defined(__clang__)\n#define VSIM_START_VALUES [[clang::optnone, clang::noinline]]\n#else\n#define VSIM_START_VALUES\n#endif\n", list;
             for (size_t i = 0; i < plain.size(); ++i) {
                 if (i % kMembersPerClass == 0) {
                     const std::string name = cls + "_members" + std::to_string(i / kMembersPerClass);
-                    classes += (i ? "};\n" : "") + ("struct " + name + " {\n");
+                    classes += (i ? "};\n" : "") + ("struct " + name + " {\n  VSIM_START_VALUES " + name + "() {}\n");
                     list += (i ? ", " : " : ") + name;
                 }
                 classes += plain[i];

@@ -672,6 +672,7 @@ void qualification_boundaries() {
                                "wire [70:0] w = {63'd0, x}; assign y = x ^ (x << 1) ^ w[8:1]; endmodule", "top", opts);
     CHECK(inherited.ok() && contains(inherited.header_source, "struct Vtop_members0 {") &&
           contains(inherited.header_source, "struct Vtop : Vtop_members0 {"), "a large model inherits its signals");
+    CHECK(inherited.ok() && contains(inherited.header_source, "  VSIM_START_VALUES Vtop_members0() {}"), "start values of a large model aren't optimized");
     auto saved_options = opts;
     saved_options.savable = true;
     auto saved = emit_text("module top(input logic c, output logic [7:0] y); logic [7:0] kept, twice; always @(posedge c) kept <= kept + 1; "

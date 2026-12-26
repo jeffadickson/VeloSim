@@ -55,6 +55,15 @@ public sealed partial class Gen
         for (var left = fixedTask ? 1 : Between(1, 2); left > 0; left--)
         {
             var (f, ins, ot, io) = r.One(tasks); if (fixedTask) f = tasks[^1].Name; if (fixedTask) (f, ins, ot, io) = tasks[^1];
+            // A block that starts the task at an edge looks for its edge again only when the task has ended.
+            if (P(0.35))
+            {
+                var counter = new Sig(New("r"), INT, Edges.P | Edges.N | Edges.T); string o = New("v"), q = New("v"), g = New("pr"); var up = P(0.7); decl.Add($"{counter.Decl()} = 0;"); made.Add(counter);
+                decl.AddRange([$"{new Sig(o, ot).Decl()} = {Init(ot)};", $"{io.Decl()} {q} = {Init(io)};"]);
+                var at = new Ctx(Settled(sigs, up ? Edges.p : Edges.n), locals: [(q, io)]);
+                items.Add([$"always @({(up ? "posedge" : "negedge")} clk) begin : {g}", $"  {f}({Join(ins.Select(t => Value(t, 2, at)))}, {o}, {q});", $"  {counter.Name} {Pick("=", "<=")} {counter.Name} + 1;", "end"]);
+                continue;
+            }
             string z = New("v"), y = New("v"); List<(string, Ty)> own = [(z, ot), (y, io)]; var (wait, not) = Moment(); var direct = P(0.25); var last = P(0.7) ? Edges.P : Edges.N; var c = new Ctx(Settled(sigs, not), locals: own);
             var s = new Sig(New("r"), direct ? ot : NewType(), direct ? Edges.T : last); decl.Add($"{s.Decl()} = {Init(s.T)};"); made.Add(s); string call = $"{f}({Join(ins.Select(t => Value(t, 2, c)))}, ";
             var edge = last == Edges.P ? "@(posedge clk);" : "@(negedge clk);"; var late = new Ctx(Settled(sigs, last == Edges.P ? Edges.p : Edges.n), locals: own);

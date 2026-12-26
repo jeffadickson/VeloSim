@@ -47,7 +47,7 @@ public static class Runs
     }
 
     static readonly string[] Own = ["trace", "save", "check", "nofold"];
-    static readonly string[] Certain = ["front end crashed", "generator crashed", "bad C++", "model crashed", "model failed", "DIFFERENT"];
+    static readonly string[] Certain = ["front end crashed", "generator crashed", "bad C++", "model crashed", "model failed", "DIFFERENT", "broke a constraint"];
 
     /// <summary>What is wrong with the design t.sv in this folder, in the groups that Nightly explains.</summary>
     static List<(string Group, string Text)> Judge(Simulators sim, string folder, long seed)
@@ -62,6 +62,7 @@ public static class Runs
         var (how, text) = sim.RunVerilator(folder);
         if (how != "ok") return o.Count > 0 && o[0].Item1 == "CHECK" ? [("REFUSED", how)] : [.. o, ("REFUSED", how)];   // neither accepts it
         if (found[0].Partner == "velosim") return o;
+        if (text.Contains("RULE")) return [.. o, ("VERILATOR", "Verilator broke a constraint")];
         var usual = sim.RunModel(Path.Combine(folder, "model"), "checked").Text; var difference = Simulators.FirstDifference(usual, text);
         if (difference == "") return o;
         var slow = sim.RunVerilator(folder, "-O0");

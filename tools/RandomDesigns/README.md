@@ -28,6 +28,7 @@ if nothing ran. To repeat one: `--first SEED --count 1`. `shrink` goes on from i
 | `Objects.cs` | Classes, queues, maps and interfaces |
 | `Rows.cs` | Arrays whose elements are arrays (`--with rows`) |
 | `Scratch.cs` | Local arrays, queues, maps and texts in blocks, loops, functions and tasks (`--with scratch`) |
+| `Constraints.cs` | Classes with random variables and constraints that check their own draws (`--with constraints`) |
 | `Timed.cs` | Tasks that wait, clocking blocks, indexes far outside, generate conditions |
 | `Choices.cs` | All random choices |
 | `Simulators.cs` | Builds and runs the models. Its first lines list the environment variables |
@@ -57,6 +58,8 @@ The random numbers are those of Python's `random.Random(seed)`, because the gene
 
 - Verilator 5.050 refuses about 5% of the designs, and about 1% differ because of its own faults. Known ones: a narrow
   cast of a wide right shift, double shifts that are merged, and a signed right shift by at least the width. Check the standard for each difference.
+- Designs with constraints print a line with RULE when a draw breaks one. Verilator 5.050 does that in about a third of them (fields
+  over 64 bits, arrays, `solve before`, cyclic variables), which counts as its fault. VeloSim must never do it.
 - More known faults of Verilator 5.050: actions of assertions run before other processes read what they write at the same edge
   (the designs copy their counters at the other edge), `cover property` never runs its action, `get` of a mailbox misses
   logic that reads the variable, arguments of `push_back` are calculated with too few bits, and `'{default: ...}` is refused
@@ -65,6 +68,8 @@ The random numbers are those of Python's `random.Random(seed)`, because the gene
   only signals of the module that has one instance.
 - An element of an unpacked array pattern, `'{signed >>> n, ...}`, is shifted as unsigned by Verilator 5.050 if the elements of the
   array are unsigned, and `'{signed / n, ...}` is divided as unsigned. A forced signal that is the index of a nonblocking store still has its old value there.
+- A clocked process that reads a variable through a virtual interface in an object, and calls methods of that object, may read the new
+  value of a nonblocking store of the same edge in Verilator 5.050, also with -O0 (seed 7361).
 - Initial blocks may write one signal together, but at time 0 each writes other parts of it.
 - Some registers have no start value. Both simulators start them with 0 here, so they are not a difference in two-state models.
 - An inverted clock behind a gated or another inverted clock may count an edge at time 0. The standard leaves that open, and
@@ -86,5 +91,7 @@ The random numbers are those of Python's `random.Random(seed)`, because the gene
   when a row with a fixed size goes to a variable, takes a negative index for a very large one, and stops with an internal error
   when both sides of an assignment ask for the size of the queue or a fixed row has elements over 64 bits. `next()` and `prev()` of
   an associative array find nothing when the key isn't in it.
+- An assertion `a ##1 b |-> (c || d)` never fails in Verilator 5.050, nor does one that ends in `inside` with several items, which
+  it turns into `||`. The generator adds `!= 0` there, except with `--known-faults`.
 - A method of a class inside a module sometimes sees the new value of a signal at the clock edge that stores it in Verilator 5.050.
   Print the signal before the edge: the method has to use that value.

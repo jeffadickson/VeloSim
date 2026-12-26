@@ -192,7 +192,7 @@ public sealed partial class Gen
             if (delay == "" && On("stores", 0.35)) { sigs.AddRange(P(0.5) ? Queue(sigs, decl, items) : Map(sigs, decl, items)); continue; }
             if (delay == "" && On("rows", 0.3)) { sigs.AddRange(Rows(sigs, decl, items)); continue; }
             if (delay == "" && On("scratch", 0.3)) { sigs.AddRange(Scratch(sigs, decl, items)); continue; }
-            if (delay == "" && On("constraints", 0.5)) { sigs.AddRange(Constraints(sigs, decl, items)); continue; }
+            if (delay == "" && On("constraints", 0.12)) { sigs.AddRange(Constraints(sigs, decl, items)); continue; }
             if (delay == "" && On("buses", 0.3)) { sigs.AddRange(Buses(sigs, decl, items)); m.Low = true; continue; }   // the clock goes on through a port of the interface, which is an edge at time 0
             if (delay == "" && On("waits", 0.25)) { sigs.AddRange(Waiting(sigs, decl, items)); continue; }
             if (delay == "" && On("drives", 0.25)) { sigs.AddRange(Drives(sigs, decl, items)); continue; }

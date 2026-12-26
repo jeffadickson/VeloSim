@@ -198,7 +198,8 @@ public sealed partial class Gen
             body.Add($"automatic int {ok}, {wrong} = 0;");
             if (none != null) body.AddRange(free.Select(f => $"automatic {Declared(f)} {old}{f.Name} = {h}.{f.Name};"));
             var given = $"{held.W}'({Value(new Vec(held.W), 1, c)})";
-            body.Add($"{h}.{state} = {(use && held.Signed ? $"~{mask}" : above ? $"{given} | {mask}" : $"{given} & {mask}")};");
+            var kept = use && held.Signed ? $"~{mask}" : above ? $"{given} | {mask}" : $"{given} & {mask}";
+            body.Add($"{h}.{state} = {(held.Type != "" ? $"{held.Type}'({kept})" : kept)};");
             if (still != null) body.AddRange([$"{h}.{still.Name} = {(still.Type != "" ? $"{still.Type}'({still.Lit(still.Number)})" : still.Lit(still.Number))};", $"{h}.{still.Name}.rand_mode(0);"]);
             body.Add($"{ok} = {h}.randomize(){(with.Count == 0 ? "" : $" with {{ {string.Join(" ", with)} }}")};");
             if (none != null)
