@@ -4698,6 +4698,14 @@ protected:
         if (p->object_type() != OT::Always) return;
         int64_t at = p->get_field_int("VpiAlwaysType");
         Node* st = ref1(p, "Stmt");
+        const auto is_event_here = [&](Node* e) {
+            const size_t nerr = res_.errors.size();
+            Node* saved_sc = std::exchange(cur_scope_, scope);
+            const bool ev = is_event_expr(e);
+            cur_scope_ = saved_sc;
+            while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+            return ev;
+        };
         auto expr_uses_named_event = [&](auto&& self_e, Node* e, unsigned d = 0) -> bool {
             if (!e || d > 64) return false;
             if (e->object_type() == OT::NamedEvent) return true;
@@ -4710,17 +4718,11 @@ protected:
                 }
             }
             if (e->object_type() == OT::BitSelect || e->object_type() == OT::VarSelect)
-                return self_e(self_e, ref1(e, "Actual_group"), d + 1);
+                return self_e(self_e, ref1(e, "Actual_group"), d + 1) || is_event_here(e);
             if (e->object_type() == OT::HierPath) {
                 auto elems = path_elems(e);
                 if (!elems.empty() && self_e(self_e, elems.back(), d + 1)) return true;
-                const size_t nerr = res_.errors.size();
-                Node* saved_sc = cur_scope_;
-                cur_scope_ = scope;
-                const bool ev = is_event_expr(e);
-                cur_scope_ = saved_sc;
-                while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
-                return ev || names_event_ahead(elems, scope);
+                return is_event_here(e) || names_event_ahead(elems, scope);
             }
             if (e->object_type() == OT::Operation) {
                 for (Node* op : lst(e, "Operands"))
@@ -11280,7 +11282,8 @@ protected:
                 if (with_iter_expr(n, kx, kw, ks, &indexed)) {
                     // The frontend currently describes item.index as an int.
                     // Never substitute a position for a nonintegral map key.
-                    if (indexed && (mname == "sort" || mname == "rsort" || a->akind == 0 ||
+                    if (indexed && (mname == "sort" || mname == "rsort" ||
+                                    (a->akind == 0 && mname != "sum" && mname != "product" && mname != "and" && mname != "or" && mname != "xor") ||
                                     (a->akind == 3 && (a->assoc_str_key || a->key_cls || !a->key_width || a->key_width > 32)))) {
                         unsupported(n, "unsupported index domain for array method with clause");
                         return "0ULL";
@@ -11310,9 +11313,11 @@ protected:
                     const uint64_t m = kw >= 64 ? ~0ULL : ((1ULL << kw) - 1ULL);
                     const std::string ms = std::to_string(m) + "ULL";
                     auto red = [&](const std::string& init, const std::string& op) {
-                        const std::string counter = indexed && a->akind != 3 ? "uint64_t _pos = 0; " : "";
+                        // The order doesn't matter here, so a fixed array starts with its lowest index.
+                        const std::string counter = indexed && a->akind != 3
+                            ? "int64_t _pos = " + std::to_string(a->akind == 0 ? std::min(a->left, a->right) : 0) + "; " : "";
                         const std::string index = !indexed ? "" : a->akind == 3
-                            ? ", static_cast<uint32_t>(_x.first)" : ", _pos++";
+                            ? ", static_cast<uint32_t>(_x.first)" : ", static_cast<uint32_t>(_pos++)";
                         // Length and equality must observe the full string.
                         const std::string item = text_fold ? "_x" : "vsim_seq_val(_x)";
                         return "[&]{ auto _kf = " + keyfn + "; uint64_t _r = " + init + "; " + counter + "for (const auto& _x : " + ac +
@@ -22075,11 +22080,10 @@ protected:
                 return;
             }
             case OT::BreakStmt:
-                o += I + "break;\n";
+                o += I + leave_loop("break;") + "\n";
                 return;
             case OT::ContinueStmt:
-                if (!loop_labels_.empty() && !loop_labels_.back().empty()) o += I + "goto " + loop_labels_.back() + ";\n";
-                else o += I + "continue;\n";
+                o += I + continue_loop() + "\n";
                 return;
             case OT::ReturnStmt: {
                 if (!cur_fn_) {
@@ -29512,6 +29516,25 @@ protected:
         });
     }
 
+    // Stands in loop_labels_ for a block that became a function of its own, because something disables it.
+    // Jumps out of the block tell the caller where to go on.
+    static constexpr const char* own_function = "@";
+
+    std::string leave_loop(const std::string& code, const char* jump = "BREAK") const {
+        if (loop_labels_.empty() || loop_labels_.back() != own_function) return code;
+        return "{ _proc->jump = vsim_rt::VProc::" + std::string(jump) + "; co_return; }";
+    }
+
+    std::string continue_loop() const {
+        const bool labelled = !loop_labels_.empty() && !loop_labels_.back().empty();
+        return leave_loop(labelled ? "goto " + loop_labels_.back() + ";" : "continue;", "CONTINUE");
+    }
+
+    std::string leave_task() const {
+        if (std::find(loop_labels_.begin(), loop_labels_.end(), own_function) == loop_labels_.end()) return "goto _coro_task_ret;";
+        return "{ _proc->jump = vsim_rt::VProc::RETURN; co_return; }";
+    }
+
     void gen_plain_coro_stmt(Node* s, std::string& o, int in) {
         if (!s) return;
         with_places(s, o, false, [&] { gen_coro_stmt_once(s, o, in); });
@@ -29540,7 +29563,9 @@ protected:
                     cur_scope_ = s;
                     const bool push_blk = !tail_name(s->name()).empty() && tail_name(s->name()) != "$vfe$randsequence";
                     if (push_blk) named_block_stack_.push_back(tail_name(s->name()));
+                    loop_labels_.push_back(own_function);
                     for (Node* c : lst(s, "Stmts")) gen_coro_stmt(c, hb, 2);
+                    loop_labels_.pop_back();
                     if (push_blk) named_block_stack_.pop_back();
                     cur_scope_ = saved_sc;
                     if (pushed_ds) active_dyn_scopes_.pop_back();
@@ -29554,6 +29579,14 @@ protected:
                     o += I + "  " + top + "_dq_" + std::to_string(dqid) + ".add(_bp);\n";
                     o += I + "  co_await " + hname + "(" + coro_helper_params_args("_bp", has_self) + ");\n";
                     o += I + "  if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                    // The block can also end because of a jump to a place outside of it.
+                    auto pass_on = [&](const char* jump, auto&& code) {
+                        if (hb.contains("_proc->jump = vsim_rt::VProc::" + std::string(jump) + ";"))
+                            o += I + "  if (_bp->jump == vsim_rt::VProc::" + jump + ") " + code() + "\n";
+                    };
+                    pass_on("BREAK", [&] { return leave_loop("break;"); });
+                    pass_on("CONTINUE", [&] { return continue_loop(); });
+                    pass_on("RETURN", [&] { return leave_task(); });
                     o += I + "}\n";
                     return;
                 }
@@ -29964,14 +29997,13 @@ protected:
                 return;
             }
             case OT::BreakStmt:
-                o += I + "break;\n";
+                o += I + leave_loop("break;") + "\n";
                 return;
             case OT::ContinueStmt:
-                if (!loop_labels_.empty() && !loop_labels_.back().empty()) o += I + "goto " + loop_labels_.back() + ";\n";
-                else o += I + "continue;\n";
+                o += I + continue_loop() + "\n";
                 return;
             case OT::ReturnStmt:
-                o += I + "goto _coro_task_ret;\n";
+                o += I + leave_task() + "\n";
                 return;
             case OT::MethodTaskCall: {
                 if (!super_new(s) && !resolve_scope_fn(s)) {

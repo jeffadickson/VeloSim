@@ -469,7 +469,7 @@
             copy.init = nullptr;
             Node* type = copy.node;
             var = synth_db_.create(type ? type->object_type() : OT::LogicVar);
-            if (type) {
+            if (type && type->object_type() != OT::NamedEvent) {
                 var->set_int("VpiSize", copy.w);
                 if (Node* ts = ref1(type, "Typespec")) var->set_ref("Typespec", ts);
             }
