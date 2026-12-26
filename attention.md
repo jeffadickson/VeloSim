@@ -2,13 +2,13 @@
 
 13 open. The run is still going.
 
+- **Caliptra** wrong result since 2026-12-26, last run 2026-12-26: check: output differs: ' >>> SoC: Ready for Fuses deasserted after polling 1 times', Verilator '* TESTCASE PASSED'
 - **HammerBlade** wrong result since 2026-12-25, last run 2026-12-25: check: output differs: 'spmd_testbench.clock_gen with cycle_time_p 1000', Verilator 'MACHINE SETTINGS:'
 - **XuanTie-E902** waveforms differ since 2026-12-26, last run 2026-12-26: 0 tb.x_uart_mnt.sout_flop 1 != 0
 - **HummingbirdV2-E203** waveforms differ since 2026-12-26, last run 2026-12-26: 0 tb_top.u_e203_soc_top.io_pads_qspi0_cs_0_o_oval 1 != 0
 - **XuanTie-E906** waveforms differ since 2026-12-26, last run 2026-12-26: 0 tb.x_uart_mnt.sout_flop 1 != 0
-- **Vortex** waveforms differ since 2026-12-25, last run 2026-12-25: 7010 tb.mem_rsp[0].data_d [511:0] 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+- **Vortex** waveforms differ since 2026-12-25, last run 2026-12-26: 7010 tb.mem_rsp[0].data_d [511:0] 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 - **XiangShan** waveforms differ since 2026-12-25, last run 2026-12-25: 0 tb.top.l_soc.misc.debugModule.debug.dmOuter.dmiBypass.bar.bypass_reg 0 != 1
-- **Caliptra** failed since 2026-12-25, last run 2026-12-25: run: not finished after 150 s
 - **NVDLA** failed since 2026-12-25, last run 2026-12-25: generate: stopped after 300 s
 - **BlackParrot** failed since 2026-12-25, last run 2026-12-25: run: not finished after 150 s
 - **OpenTitan** failed since 2026-12-25, last run 2026-12-25: generate: stopped after 300 s
