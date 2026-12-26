@@ -101,7 +101,7 @@ set(registered_probes
   directregs outlinedregs paddedregs viflogic manyregs latchcommit twowriters actioncommit startmarks startmany
   partloops dividedloop partlyloop foldedreads recordfields chosenfields errorport followtests smallfields wholedefault
   startvalues startvalues_4state startclock_4state ownvalues_4state
-  sharedcode sharedwire sharedruns startlatch startlatchslot portarrays portnumbers bitproduct searchloops
+  sharedcode sharedwire startlatch startlatchslot portarrays portnumbers bitproduct searchloops
   forceskip forcewake forcecopies forcefields wakeups
   loopvec loopblock looparr loopcall unreadvars decided pieceofpiece dividedbits manyactions
   bigregs samestore quietstores rowbits heavycell farwriters

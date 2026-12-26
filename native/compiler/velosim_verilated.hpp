@@ -3661,17 +3661,6 @@ struct VTouches {
 };
 inline thread_local VTouches g_touches;
 
-// The place of a member in the model, for functions that repeated parts of a design share. All copies have the same type.
-template<class Member, class Like> constexpr uint32_t place_of(size_t at) {
-    static_assert(std::is_same_v<Member, Like>);
-    return static_cast<uint32_t>(at);
-}
-#if defined(__GNUC__) || defined(__clang__)
-#pragma GCC diagnostic ignored "-Winvalid-offsetof"
-#endif
-#define VSIM_PLACE(member, like) \
-    vsim_rt::place_of<decltype(member), decltype(like)>(__builtin_offsetof(std::remove_cvref_t<decltype(*this)>, member))
-
 // Copies registers of a size known here in place, because a call to memcpy costs more than most copies.
 template<class T> inline void copy_registers(T& to, const T& from) {
 #if defined(__has_builtin)
