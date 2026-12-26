@@ -1805,6 +1805,10 @@ adapter through `SYSTEMC_INCLUDE` and `SYSTEMC_LIBDIR` or in `/usr`. Without the
   start resets its registers. IEEE 1800-2023 allows both, because the logic races with the processes that start. Verilator
   counts the edge with `-O0`, and with optimizations unless it folds the logic into the event. A register declared as 1 has
   no edge (6.8), and neither has what only copies or inverts one of these or a pin.
+  XuanTie-E902 and E906 show it in `tb.x_uart_mnt.sout_flop`: its clock is `div_counter >= N ? 0 : 1`, which is 1 as soon
+  as the logic has run, so the register takes `sout` at time 0. Verilator gives 1 with `-O0` and 0 with `-O3`. The reset
+  clears the register in both. HummingbirdV2-E203 differs from optimized Verilator in 815 values, from
+  `tb_top.u_e203_soc_top.io_pads_qspi0_cs_0_o_oval` at time 0 on, and in none from Verilator with `-O0` (2,000 cycles).
 - A net driven by a constant 1 (`assign tck = 1'b1;`) has its value before the first process runs, so `@(posedge tck)` sees
   no edge. IEEE 1800-2023 would let the change from x to 1 count, in a race with the processes that start. Verilator counts
   it or not depending on what it inlines: with `-fno-inline` it gives VeloSim's result. RTLMeter's XiangShan has one such

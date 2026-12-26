@@ -202,7 +202,8 @@ public sealed partial class Gen
                 "delete" => [$"if ({m}.exists({k}) && {Bit(1, c)}) {m}.delete({k});"],
                 "walk" when ordered => ["begin", $"  automatic {kd} {x};", $"  if ({m}.first({x})) do {n} = {n} * 3 + {mix}; while ({m}.next({x}));", "end"],
                 "last" when ordered => ["begin", $"  automatic {kd} {x};", $"  if ({m}.{Pick("last", "first")}({x})) begin {n} += {mix}; {k} = {x}; end", "end"],
-                "step" when ordered => ["begin", $"  automatic {kd} {x} = {k};", $"  if ({m}.{Pick("prev", "next")}({x})) {n} += {mix};", "end"],
+                // Verilator 5.050 finds no neighbor of a key that isn't in the array.
+                "step" when ordered => ["begin", $"  automatic {kd} {x} = {k};", $"  if ({(knownFaults ? "" : $"{m}.exists({x}) && ")}{m}.{Pick("prev", "next")}({x})) {n} += {mix};", "end"],
                 "each" => [$"foreach ({m}[{x}]) {n} += {mix} + 1;"],
                 _ => [$"{n} += {m}.{Pick("num", "size")}();"],
             });

@@ -26,6 +26,7 @@ if nothing ran. To repeat one: `--first SEED --count 1`. `shrink` goes on from i
 |---|---|
 | `Design.cs`, `Modules.cs`, `Pieces.cs`, `Processes.cs`, `Expressions.cs`, `Types.cs` | The generator, from the whole design down to its types |
 | `Objects.cs` | Classes, queues, maps and interfaces |
+| `Rows.cs` | Arrays whose elements are arrays (`--with rows`) |
 | `Timed.cs` | Tasks that wait, clocking blocks, indexes far outside, generate conditions |
 | `Choices.cs` | All random choices |
 | `Simulators.cs` | Builds and runs the models. Its first lines list the environment variables |
@@ -62,7 +63,7 @@ The random numbers are those of Python's `random.Random(seed)`, because the gene
 - A `force` on a signal of one instance sometimes reaches another instance of the module in Verilator 5.050. The generator forces
   only signals of the module that has one instance.
 - An element of an unpacked array pattern, `'{signed >>> n, ...}`, is shifted as unsigned by Verilator 5.050 if the elements of the
-  array are unsigned. A forced signal that is the index of a nonblocking store still has its old value there.
+  array are unsigned, and `'{signed / n, ...}` is divided as unsigned. A forced signal that is the index of a nonblocking store still has its old value there.
 - Initial blocks may write one signal together, but at time 0 each writes other parts of it.
 - Some registers have no start value. Both simulators start them with 0 here, so they are not a difference in two-state models.
 - An inverted clock behind a gated or another inverted clock may count an edge at time 0. The standard leaves that open, and
@@ -77,3 +78,10 @@ The random numbers are those of Python's `random.Random(seed)`, because the gene
 - Four-state models refuse many designs with arrays or records. That is a clear error and not a difference.
 - Legal differences at time 0 between two-state and four-state models, which `generator --four` avoids: a falling clock edge from x to 0,
   and `always @(a)` or `always @*` blocks, which don't run until something changes.
+- Faults of Verilator 5.050 with arrays of arrays, which the generator avoids except with `--known-faults`: it keeps too many bits
+  of what is calculated in a pattern for a row, walks a fixed array of queues as if its first index were 0, pops once per element
+  when a row with a fixed size goes to a variable, takes a negative index for a very large one, and stops with an internal error
+  when both sides of an assignment ask for the size of the queue or a fixed row has elements over 64 bits. `next()` and `prev()` of
+  an associative array find nothing when the key isn't in it.
+- A method of a class inside a module sometimes sees the new value of a signal at the clock edge that stores it in Verilator 5.050.
+  Print the signal before the edge: the method has to use that value.
