@@ -870,9 +870,12 @@ void emit_net(const ResolvedNet& net, bool comb, std::string& o, int in) {
     const std::string I = ind_s(in);
     bool up = false, down = false, uniform = true;
     std::vector<const NetDriver*> list;
+    // A pull is stronger than a weak driver, and as strong as one with the strength pull.
+    const auto weak = [](uint8_t code) { const int rank = strength_rank(code); return rank > 0 && rank <= strength_rank(32); };
+    const bool beaten = std::any_of(net.drivers.begin(), net.drivers.end(), [&](const NetDriver& d) { return !(d.pull && default_strength(d)) && (weak(d.s0) || weak(d.s1)); });
     for (const NetDriver& d : net.drivers) {
-        // A pull on the whole net only decides the bits nobody drives.
-        if (d.pull && d.w == W && default_strength(d)) (d.pull > 0 ? up : down) = true;
+        // Otherwise a pull on the whole net only decides the bits nobody drives.
+        if (d.pull && d.w == W && default_strength(d) && !beaten) (d.pull > 0 ? up : down) = true;
         else list.push_back(&d);
     }
     NetDriver both_low;

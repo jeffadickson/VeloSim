@@ -369,7 +369,7 @@ private:
             const auto small = kept.find(text(i));
             if (small != kept.end() && seen.insert(text(i)).second) size += small->second;
         }
-        moved.push_back({std::move(def), size});
+        moved.push_back({std::move(def), size, plain_constructor(f, place, in_class)});
 
         std::string decl;
         if (!qualified) {

@@ -260,7 +260,14 @@ public sealed partial class Gen
             {
                 decl.AddRange([$"class {h};", $"  {type} v;", $"  function new({type} v); this.v = v; endfunction", $"  function void mark(input {vt.Decl()} a); v.mark <= a; endfunction", $"  function {ft.Decl()} mix(input {at.Decl()} a); return v.mix(a); endfunction", "endclass", $"{h} {vi} = new({pick});"]);
                 var w = new Sig(New("r"), ft, Edges.P); decl.Add($"{w.Decl()} = {Init(ft)};"); made.Add(w);
-                items.Add(["always @(posedge clk) begin", $"  if ({Bit(2, early)}) {vi}.mark({Value(vt, 2, early)});", .. same ? new[] { $"  {s.Name} <= {vi}.v.d;" } : [], $"  {w.Name} <= {vi}.mix({Value(at, 2, early)});", "end"]); Load($"{vi}.v", "");
+                string mark = $"  if ({Bit(2, early)}) {vi}.mark({Value(vt, 2, early)});", get = $"  {s.Name} <= {vi}.v.d;";
+                if (knownFaults) items.Add(["always @(posedge clk) begin", mark, get, $"  {w.Name} <= {vi}.mix({Value(at, 2, early)});", "end"]);
+                else
+                {
+                    // Verilator 5.050 sometimes reads the value here that a nonblocking store of the same edge gives.
+                    s.Src = w.Src = Edges.N;
+                    items.Add(["always @(posedge clk) begin", mark, "end", "always @(negedge clk) begin", get, $"  {w.Name} <= {vi}.mix({Value(at, 2, new Ctx(Settled(sigs, Edges.n)))});", "end"]);
+                }
             }
             else { decl.Add($"{type} {vi} = {pick};"); items.Add(["always @(posedge clk) begin", $"  if ({Bit(2, early)}) {vi}.mark <= {Value(vt, 2, early)};", .. same ? new[] { $"  if ({vi}.go) {s.Name} <= {vi}.d;" } : [], "end"]); Load(vi, $"if ({vi}.go) "); }
         }

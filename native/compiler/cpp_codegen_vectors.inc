@@ -353,7 +353,7 @@ std::optional<ArrayPlace> array_place(Node* n) {
             place = ArrayPlace{a, 0, a->fixed_bounds};
             if (place->bounds.empty()) place->bounds.emplace_back(a->left, a->right);
         }
-    } else if (const auto sub = resolve_fixed_subarray(n))
+    } else if (const auto sub = resolve_fixed_subarray(n); sub && !sub->path)
         if (const auto first = first_element(*sub)) place = ArrayPlace{sub->arr, *first, {sub->rem_bounds.begin(), sub->rem_bounds.end()}};
     // An array that only renames another one has the same elements in the same order.
     if (place) place->arr = storage(place->arr);
