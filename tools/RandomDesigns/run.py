@@ -65,7 +65,7 @@ def compare(folder, partners):
 def one(seed, a):
     with tempfile.TemporaryDirectory(prefix=f"seed{seed}_", dir=sim.WORK) as folder:
         folder = Path(folder)
-        command = [*sim.generator(), seed, "--size", a.size, *(["--four"] if "four" in a.partners else ["--plain"] if "icarus" in a.partners else [])]
+        command = [*sim.generator(), seed, "--size", a.size, *(["--with", a.style] if a.style else []), *(["--four"] if "four" in a.partners else ["--plain"] if "icarus" in a.partners else [])]
         code, out = sim.sh(command, folder, 60)
         if code: return seed, [("generator", "failed", out)]
         (folder / "t.sv").write_text(out)
@@ -82,6 +82,7 @@ def main():
     p.add_argument("--seeds", help="these seeds instead of the range")
     p.add_argument("--against", default="verilator"); p.add_argument("--size", type=float, default=0.3)
     p.add_argument("--jobs", type=int, default=4); p.add_argument("--out", default="random-found")
+    p.add_argument("--with", dest="style", help="kinds of code that each design should have, such as objects,buses")
     a = p.parse_args()
     a.partners = a.against.split(",")
     if unknown := set(a.partners) - set(MODELS) - {"verilator", "verilator-O0", "icarus"}: p.error(f"unknown partner {', '.join(sorted(unknown))}")

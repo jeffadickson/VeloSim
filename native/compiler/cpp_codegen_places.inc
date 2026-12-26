@@ -817,8 +817,7 @@
         if (is_real_expr(n)) return "static_cast<double>(" + gen_real(n) + ")";
         const SW sw = self(n);
         if (sw.w > 64) {
-            if (sw.s) unsupported(n, "wide signed key of an array method");
-            return ty(sw.w) + "(" + gen(n, sw.w, sw.s) + ")";
+            return ty(sw.w) + "(" + gen(n, sw.w, sw.s) + ")" + (sw.s ? ".ordered()" : "");
         }
         const std::string bits = "static_cast<uint64_t>(" + gen(n, sw.w, sw.s) + ")";
         return sw.s ? "vsim_sext(" + bits + ", " + std::to_string(sw.w) + ")" : bits;
@@ -835,7 +834,25 @@
         Arr* a = resolve_arr_expr(prefix);
         if (cur_rw_) cur_rw_->reads.insert(a->id);
         const std::string id = std::to_string(projection_id(call)), method = call->name();
-        const std::string item = "_wi" + id, at = "_wp" + id, key = ordered_value(with);
+        const std::string item = "_wi" + id, at = "_wp" + id;
+        const std::string each = a->akind == 3 ? "for (auto& [" + at + ", " + item + "] : _array) { (void)" + at + "; (void)" + item + "; "
+            : "int64_t " + at + " = -1; for (auto& " + item + " : _array) { ++" + at + "; ";
+        static const std::map<std::string, std::string> folds{{"sum", "+"}, {"product", "*"}, {"and", "&"}, {"or", "|"}, {"xor", "^"}};
+        if (const auto fold = folds.find(method); fold != folds.end()) {
+            const SW sw = self(with);
+            const bool real = is_real_expr(with);
+            if (target || is_str_expr(with) || infer_cls(with) || (real && fold->second != "+" && fold->second != "*")) {
+                unsupported(call, "array method " + method + " with this clause");
+                return "{}";
+            }
+            const std::string type = real ? "double" : sw.w > 64 ? ty(sw.w) : "uint64_t";
+            const std::string value = type + "(" + (real ? gen_real(with) : gen(with, sw.w, sw.s)) + ")";
+            const std::string total = "[&]() -> " + type + " { auto& _array = " + arr_expr_cpp(prefix) + "; " + type + " _total{}; bool _any = false; " +
+                each + "const " + type + " _now = " + value + "; _total = _any ? " + type + "(_total " + fold->second + " _now) : _now; _any = true; } return " +
+                (real || sw.w >= 64 ? "_total" : "_total & " + lit(maskv(sw.w))) + "; }()";
+            return real ? "std::bit_cast<uint64_t>(" + total + ")" : total;
+        }
+        const std::string key = ordered_value(with);
         const std::string condition = [&] {
             const SW sw = self(with);
             return is_real_expr(with) ? "(" + gen_real(with) + ") != 0.0" : infer_cls(with) ? "static_cast<bool>(" + key + ")"
@@ -857,19 +874,17 @@
         const std::string selected = !index ? item : target && !target->assoc_str_key && !target->elem_is_str && !target->elem_cls
             ? "static_cast<" + arr_elem_cpp_type(target) + ">(" + at + ")" : at;
         std::string code = "[&]() -> " + type + " { auto _array = " + arr_expr_cpp(prefix) + "; " + type + " _found; ";
-        const std::string loop = a->akind == 3 ? "for (auto& [" + at + ", " + item + "] : _array) { (void)" + at + "; (void)" + item + "; "
-            : "int64_t " + at + " = -1; for (auto& " + item + " : _array) { ++" + at + "; ";
         if (method == "find" || method == "find_index")
-            code += loop + "if (" + condition + ") _found.push_back(" + selected + "); } ";
+            code += each + "if (" + condition + ") _found.push_back(" + selected + "); } ";
         else if (method == "find_first" || method == "find_first_index")
-            code += loop + "if (" + condition + ") { _found.push_back(" + selected + "); break; } } ";
+            code += each + "if (" + condition + ") { _found.push_back(" + selected + "); break; } } ";
         else if (method == "find_last" || method == "find_last_index")
-            code += loop + "if (" + condition + ") { _found.clear(); _found.push_back(" + selected + "); } } ";
+            code += each + "if (" + condition + ") { _found.clear(); _found.push_back(" + selected + "); } } ";
         else if (method == "unique" || method == "unique_index")
-            code += "auto _seen = vsim_key_set([&](auto& " + item + ") { return " + key + "; }, _array); " + loop +
+            code += "auto _seen = vsim_key_set([&](auto& " + item + ") { return " + key + "; }, _array); " + each +
                     "if (_seen.insert(" + key + ").second) _found.push_back(" + selected + "); } ";
         else if (method == "min" || method == "max")
-            code += "bool _any = false; auto _best = vsim_key_of([&](auto& " + item + ") { return " + key + "; }, _array); " + loop +
+            code += "bool _any = false; auto _best = vsim_key_of([&](auto& " + item + ") { return " + key + "; }, _array); " + each +
                     "auto _now = " + key + "; if (!_any || " + (method == "min" ? "_now < _best" : "_best < _now") +
                     ") { _any = true; _best = _now; _found.clear(); _found.push_back(" + selected + "); } } ";
         else unsupported(call, "array method " + method + " with this clause");
@@ -972,6 +987,26 @@
         }
         unsupported(n, "expression as a whole array");
         return storage + "{}";
+    }
+
+    // The %p text of an array whose elements are arrays, or of a map.
+    std::string nested_array_text(Arr* a, const std::string& access) {
+        if (a->key_cls || a->elem_cls || a->elem_mixed_rec) {
+            unsupported(top_node_, "pattern text of an array of arrays with handles or unpacked records");
+            return "std::string()";
+        }
+        const bool map = a->akind == 3;
+        if (!a->row && !map) return needs_array_text(a) ? array_text(a, access) : "vsim_rt::sequence_pattern(" + access + ", " + std::to_string(a->ew) + ")";
+        const std::string width = std::to_string(a->ew), value = map ? "_e.second" : "_e";
+        const std::string key = !map ? "" : a->assoc_str_key ? "vsim_rt::pattern_string(_e.first) + \":\" + "
+            : a->key_width > 64 ? "vsim_rt::pattern_hex(vsim_rt::FmtArg::wide(_e.first.w, " + std::to_string(a->key_width) + ", false)) + \":\" + "
+                                : "vsim_rt::pattern_hex(vsim_rt::FmtArg::u64(static_cast<uint64_t>(_e.first), " +
+                                  std::to_string(a->key_width ? a->key_width : 64) + ", false)) + \":\" + ";
+        const bool down = !a->akind && a->left > a->right;
+        return "[&]() { std::string _s = \"'{\"; bool _f = true; const auto& _all = " + access + "; for (" +
+               (down ? "size_t _i = _all.size(); _i-- > 0;" : "const auto& _e : _all") + ") { " + (down ? "const auto& _e = _all[_i]; " : "") +
+               "if (!_f) _s += \", \"; _f = false; _s += " + key +
+               (a->row ? nested_array_text(a->row, value) : "vsim_rt::sequence_pattern(" + value + ", " + width + ")") + "; } return _s + \"}\"; }()";
     }
 
     // Methods of an array whose elements are arrays. Empty for the ones that need no element.

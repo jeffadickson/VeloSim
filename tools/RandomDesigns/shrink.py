@@ -18,7 +18,7 @@ WARNINGS = ("PINMISSING", "IMPLICIT", "MULTIDRIVEN", "UNDRIVEN", "SELRANGE")
 
 def sound(src):
     """Every variable of a combinational block starts with an assignment to all of it, and no read comes before."""
-    if any("return" not in f and " void " not in f for f in re.findall(r"^\s*function.*?endfunction", src, re.S | re.M)): return False
+    if any("return" not in f and not re.search(r"\bvoid\b|\bnew\b *[(;]", f.split("\n")[0]) for f in re.findall(r"^\s*function.*?endfunction", src, re.S | re.M)): return False
     for m in re.finditer(r"^  (always_comb|always @\(?\*\)?|always @\([^()]*\)) begin\n(.*?)^  end$", src, re.S | re.M):
         if m.group(1).startswith("always @(") and "edge" in m.group(1): continue
         ok = set()
@@ -387,6 +387,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix="shrink_", dir=sim.WORK) as folder:
         (Path(folder) / "t.sv").write_text(src); usual = lint(folder)[1]
     want = classify(src, a.against, usual=usual)
+    if want is None:   # a refusal or a crash is a fault in any legal design
+        want = classify(src, a.against, strict=False, usual=usual)
+        if want and "DIFFERENT" in want: want = None
     if a.only_class: print(want); return
     print("class:", want, src.count("\n"), "lines", flush=True)
     if want in (None, "same"): sys.exit("nothing to shrink")

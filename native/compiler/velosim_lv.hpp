@@ -89,6 +89,17 @@ template <unsigned W> struct Lv {
         return r;
     }
     template <unsigned VW> Lv put_idx(const Idx& lo, const Lv<VW>& v) const { return lo.x ? *this : put(lo.v, v); }
+    // Stores what lies inside the part of `width` bits that starts at `from`. `at` counts from there.
+    template <unsigned VW> Lv put_inside(const Idx& from, const Idx& at, int64_t width, const Lv<VW>& v) const {
+        if (from.x || at.x || at.v >= width || at.v <= -static_cast<int64_t>(VW)) return *this;
+        if (at.v >= 0 && at.v + static_cast<int64_t>(VW) <= width) return put(from.v + at.v, v);
+        Lv r = *this;
+        for (unsigned i = 0; i < VW; ++i) {
+            const int64_t d = at.v + static_cast<int64_t>(i), to = from.v + d;
+            if (d >= 0 && d < width && to >= 0 && to < static_cast<int64_t>(W)) r.set_bit(to, v.bit_a(i), v.bit_b(i));
+        }
+        return r;
+    }
     template <unsigned OW> Lv<OW> slice(int64_t lo) const {
         if (lo >= static_cast<int64_t>(W)) return Lv<OW>::allx();
         Lv<OW> r;
@@ -388,6 +399,8 @@ template <unsigned W> Idx lv_idx(const Lv<W>& x, bool sgn) {
     return r;
 }
 inline Idx lv_idx_const(int64_t v) { Idx r; r.v = v; return r; }
+// The position `i` in a row, unknown when the row itself is not one of those that exist.
+inline Idx lv_idx_in_row(const Idx& row, int64_t last, const Idx& i) { return row.x || row.v < 0 || row.v > last ? Idx{0, true} : i; }
 template <unsigned W> Lv<1> lv_bitsel(const Lv<W>& x, const Idx& i) {
     if (i.x || i.v < 0 || i.v >= static_cast<int64_t>(W)) return lv_x1();
     return lv_bit1(x.bit_a(i.v), x.bit_b(i.v));

@@ -116,6 +116,7 @@ bool emit_late_store(Node* s, std::string& o, int in) {
             to.element = nullptr;
         }
         if (to.slice) fix(to.lo);
+        for (auto& select : to.inner) { fix(select.from); fix(select.at); }
     };
     fix_all(fix_all, lv);
     RW alone;
@@ -291,6 +292,7 @@ bool emit_clocking_drive(Node* s, const ClockingOutputInfo& cbo, std::string& o,
             to.element = nullptr;
         }
         if (to.slice) fix(to.lo);
+        for (auto& select : to.inner) { fix(select.from); fix(select.at); }
     };
     fix_all(fix_all, lv);
     std::string hb;
@@ -352,6 +354,8 @@ bool emit_clocking_drive(Node* s, const ClockingOutputInfo& cbo, std::string& o,
         const auto at = std::ranges::find_if(clocking_order_, [&](const auto& key) { return clocking_blocks_.at(key).wake == wake; });
         const std::string hit = top + "_cb_hit_" + std::to_string(at - clocking_order_.begin()); // Set until the block wakes
         hb += "    if (" + hit + " || !" + event + ".triggered(" + top + "_coro_now())) co_await " + event + ".await_trigger(_proc, &" + top + "_coro_sched);\n";
+        // Drives made before the event wait in the same queue, and the last drive wins.
+        hb += "    else co_await " + top + "_coro_sched.delay(" + top + "_coro_now(), 0ULL, _proc.get());\n";
         hb += "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
     }
     if (cbo.output_skew_ticks > 0) {
