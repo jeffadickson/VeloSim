@@ -227,13 +227,14 @@ def moved(value, lo, n, outside):
     return If(z3.And(by > -n, by < w), every(lambda p: z3.Extract(n - 1, 0, z3.LShR(p, by + n)), padded), all_x(n))
 
 
-def position(index):
+def position(index, in_function=False):
+    """The value of an index with a sign, by the same rule as two.position()."""
     x = index.term()
-    return two.extend(x.a, max(index.w, 34) + 4, index.signed), x.known()
+    return two.extend(x.a, max(index.w, 34) + 4, index.signed or not in_function and index.w in (32, 64)), x.known()
 
 
 def place(v, index, n, kind):
-    i, known = position(index)
+    i, known = position(index, getattr(v, "in_function", False))
     low = i if kind != "-:" else i - (n - 1)
     return (low - v.right if v.down() else v.right - (low + (n - 1))), known
 

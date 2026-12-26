@@ -1863,4 +1863,5 @@ adapter through `SYSTEMC_INCLUDE` and `SYSTEMC_LIBDIR` or in `/usr`. Without the
 - Only a structure whose members are all of two-state types starts as 0. In others each bit starts as x, and a two-state
   member gives 0 for x when it is read (7.2.1).
 - An unsigned index that wraps around, such as `32'd0 - 1`, is far outside of the variable in a constant function, as the
-  standard says. In a running two-state model it counts as -1.
+  standard says. In a running model it counts as -1, so `v[i - 6 +: 8]` with an unsigned `i` of 4 gives the bits from 0 on.
+  Icarus Verilog does the same.
