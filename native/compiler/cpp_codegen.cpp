@@ -56,6 +56,7 @@ struct Sig {
     bool nba = false;
     bool nba_initial = false; // scheduled by an initial block that never suspends
     bool blk_initial = false; // assigned without scheduling by such a block
+    bool blk_called = false;  // assigned without scheduling by a task or function, which others may call too
     bool lone_store = false;  // such an assignment leaves the shadow as it was
     bool blk_process = false; // assigned without scheduling anywhere else
     bool mixed = false;       // both kinds can meet in one step; commits merge by mask
@@ -117,6 +118,7 @@ struct Arr {
     bool constant_storage = false; // A selected draw cannot write through a const declaration.
     bool bounded_queue = false; // Legacy marker for unresolved or nested bounds.
     uint32_t queue_limit = 0; // Capacity for flat queues. Zero means unbounded.
+    bool is_row = false;      // The type of an element of another array.
     bool block_array = false; // Automatic storage declared inside the generated C++ block.
     bool sparse_rows = false; // Only explicit unsigned owner/cell projections.
     std::string record_owner; // Projected columns share one sparse outer key set.
@@ -306,6 +308,10 @@ struct LV {
     bool moves = false; // `mixed_lval` is in a sequence that can move or drop it before a later store
     Node* target = nullptr;
     Node* record = nullptr; // `mixed_lval` is a structure stored field by field that is assigned as bits
+    // Selects inside a field or a row whose position isn't known to stay there. What they select outside isn't stored,
+    // and must not reach the neighbours. `at` counts from `from`, the start of a part of `width` bits, and selects `w` bits.
+    struct Inner { std::string from, at; uint32_t width, w; bool whole; };
+    std::vector<Inner> inner;
 };
 
 enum class IK { Cont, Bind, Comb, Seq, Initial, Final, Periodic };
@@ -329,7 +335,9 @@ struct Item {
     bool is_static = false;
     bool is_event_init = false;
     bool from_always = false;
+    bool holds_assertion = false; // a concurrent assertion in a process, which is only known from its code
     bool implicit_list = false; // `always @*`, which waits for a change before it runs
+    bool waits_first = false; // `always @*` or `always @(a)`, also for the parts of such a block
     bool is_inout_bind = false;
     bool is_shared_copy = false; // the target reads its source directly
     int part = 0; // partition index, -1 = epilogue
@@ -340,8 +348,13 @@ struct Item {
     Sig *piece_to = nullptr, *piece_from = nullptr; // a piece of a record that a block only copied, and its source
     std::unordered_set<int> moved;      // such pieces, which this block doesn't store any more
     bool no_checks = false; // another copy reports violations of `unique` and `priority`
+    std::map<int, std::vector<std::pair<int64_t, int64_t>>> owned; // the bits of vectors that this copy assigns, if others assign the rest
+    const Item* origin = nullptr; // the item that this is a copy of
     std::vector<std::pair<int, bool>> edge_use;
     std::vector<int> chg_use;
+    std::string guard4;     // four-state models: the `iff` condition
+    bool acts = false;      // four-state models: it prints, stops or draws random numbers
+    bool runs_once = false; // four-state models: combinational logic that runs only after a change
     // Straight-line initial segments share one process counter per instance.
     int delayed_edge = -1; // index of a suspended edge process, independent per instance
     int wait_process = -1;
@@ -349,7 +362,7 @@ struct Item {
     Node* arm_signal = nullptr; // sample at suspension, after the preceding blocking writes
     uint64_t wait_count = 1;
     std::vector<Node*> segment;
-    struct SeqHist { std::string var; int depth = 1; std::string expr; int past = 0; uint32_t w = 64; std::string gate; bool starts = false; }; // $past reads the first `past` samples
+    struct SeqHist { std::string var; int depth = 1; std::string expr; int past = 0; uint32_t w = 64; std::string gate; bool starts = false; std::string type; }; // $past reads the first `past` samples
     std::vector<SeqHist> seq_hists;
     std::vector<std::pair<Node*, Node*>> extra_drivers;
     std::vector<std::pair<Node*, Node*>> extra_prims;
@@ -471,11 +484,11 @@ public:
     bool general_timing() const { return general_timing_; }
     // Whether delays compiled into the model make it recalculate more logic after each change than a scheduler costs.
     bool settles_too_much() const {
-        if (use_coro_ || skips_settle_ || !has_delay_ || opts_.threads != 1 || parts_.size() != 1) return false;
-        size_t code = 0;
-        for (int i : parts_[0].comb) code += items_[static_cast<size_t>(i)]->code.size();
-        return code > 16384;
+        return settled_code() > 16384;
     }
+    // Set before run(): end it as soon as it is clear that the scheduler has to run the design. A large design takes a minute.
+    bool stops_early_ = false;
+    bool stopped_for_settling() const { return stopped_for_settling_; }
     bool skips_settle() const { return skips_settle_; }
     // Wires without storage that the finished model still refers to, which must then keep it.
     std::unordered_set<std::string> misplaced_wires(const EmitResult& result) const {
@@ -486,7 +499,7 @@ public:
     void keep_wires(const std::unordered_set<std::string>& names) { fold_keep_ = &names; }
     // True when every error came from the compile-time calendar, so the
     // coroutine scheduler may still be able to run the design.
-    ~Gen() { restore_design(); }
+    virtual ~Gen() { restore_design(); }
     // Before another attempt reads the same design.
     void release_design() { restore_design(); }
     // Classes that this attempt draws with the constraint solver.
@@ -497,6 +510,14 @@ public:
     }
 
 protected:
+    bool stopped_for_settling_ = false;
+    size_t settled_code() const {
+        if (use_coro_ || skips_settle_ || !has_delay_ || opts_.threads != 1 || parts_.size() != 1) return 0;
+        size_t code = 0;
+        for (int i : parts_[0].comb) code += items_[static_cast<size_t>(i)]->code.size();
+        return code;
+    }
+
     const UhdmDatabase& db_;
     UhdmDatabase synth_db_;
     EmitOptions opts_;
@@ -513,6 +534,8 @@ protected:
     int next_tmp_ = 0;
     std::vector<std::unique_ptr<Sig>> sigs_;
     std::vector<std::unique_ptr<Arr>> arrs_;
+    std::unordered_set<int> containers_; // arrays and records with arrays, for only_way_to_arguments
+    std::pair<size_t, size_t> containers_seen_;
     std::vector<std::unique_ptr<Fn>> fns_;
     std::unordered_map<Fn*, std::vector<Fn*>> interface_variants_;
     std::vector<std::unique_ptr<Cls>> classes_;
@@ -877,7 +900,14 @@ protected:
     RW* cur_rw_ = nullptr;
     struct ReadPiece { const Sig* sig; int64_t lo; uint32_t w; };
     std::optional<ReadPiece> read_piece_; // the constant bits a select is about to read
+    struct CountedRead { const Sig* sig; std::string lo; uint32_t w; };
+    std::optional<CountedRead> counted_read_; // the same for a select that may depend on the counter of a loop
     struct PartOf { const Node* select; int64_t lo; uint32_t w; };
+    Access argument_uses_;                     // the bits that the current function reads of its arguments and variables
+    Access known_uses_;                        // the same of all functions whose code is complete
+    std::unordered_map<const Sig*, Access> variable_uses_; // the same for assignments to each variable of a function
+    bool noting_variable_ = false;
+    std::unordered_set<int> known_arguments_;  // inputs of functions whose code is complete
     std::optional<PartOf> part_of_; // the bits of an inner select that the select around it wants
     bool track_ = false;
     bool in_force_ = false;
@@ -899,6 +929,7 @@ protected:
 #include "cpp_codegen_fold.inc"
 #include "cpp_codegen_bus.inc"
 #include "cpp_codegen_product.inc"
+#include "cpp_codegen_vectors.inc"
 #include "cpp_codegen_split.inc"
 
     int next_force_expr_id_ = 1000000;
@@ -962,13 +993,36 @@ protected:
         const ClockingInfo* ci = nullptr;
         std::string io_name;
         uint64_t output_skew_ticks = 0;
-        Node* target_expr = nullptr;
+        Node* target_expr = nullptr; // Only where the whole output is driven, not a part of it
+        std::string handle;          // The virtual interface that the path goes through, of this type
+        std::string vif_def;
+        size_t elements = 0;         // How many elements of the path name the output
     };
 
+    // The output that a store goes to, also where it selects an element, bits or a field of the output.
     ClockingOutputInfo resolve_clocking_output(Node* lhs, Node* from_scope) {
-        if (!lhs || lhs->object_type() != OT::HierPath) return {};
-        auto elems = path_elems(lhs);
-        if (elems.size() < 2) return {};
+        if (clocking_blocks_.empty()) return {};
+        const auto is_select = [](const Node* n) {
+            const auto type = n->object_type();
+            return type == OT::BitSelect || type == OT::PartSelect || type == OT::IndexedPartSelect || type == OT::VarSelect;
+        };
+        Node* path = lhs;
+        for (int depth = 0; path && is_select(path) && depth < 16; ++depth) {
+            Node* const actual = ref1(path, "Actual_group");
+            path = actual && (actual->object_type() == OT::HierPath || is_select(actual)) ? actual : ref1(path, "VpiParent");
+        }
+        if (!path || path->object_type() != OT::HierPath) return {};
+        const auto elems = path_elems(path);
+        for (size_t length = 2; length <= elems.size(); ++length)
+            if (auto found = clocking_output(std::span(elems).first(length), from_scope); found.ok) {
+                if (path != lhs || length < elems.size() || elems.back()->object_type() != OT::RefObj) found.target_expr = nullptr;
+                found.elements = length;
+                return found;
+            }
+        return {};
+    }
+
+    ClockingOutputInfo clocking_output(std::span<Node* const> elems, Node* from_scope) {
         auto match_cb = [&](Node* sc, const std::string& cb_name, const std::string& io_name) -> ClockingOutputInfo {
             if (!sc) return {};
             auto sit = scope_clocking_.find(sc);
@@ -1044,8 +1098,11 @@ protected:
             if (vr.ok && vr.next_idx + 2 == elems.size()) {
                 if (auto iit = ifaces_by_def_.find(vr.def); iit != ifaces_by_def_.end()) {
                     for (Node* inst : iit->second) {
-                        if (auto r = match_cb(inst, elems[vr.next_idx]->name(), elems[vr.next_idx + 1]->name()); r.ok)
+                        if (auto r = match_cb(inst, elems[vr.next_idx]->name(), elems[vr.next_idx + 1]->name()); r.ok) {
+                            r.handle = vr.handle_expr;
+                            r.vif_def = vr.def;
                             return r;
+                        }
                     }
                 }
             }
@@ -1097,6 +1154,7 @@ protected:
         std::vector<Arr*> arrs;
         std::unordered_map<const Sig*, std::string> sig_fields;
         std::unordered_map<const Arr*, std::string> arr_fields;
+        std::unordered_set<const Arr*> by_reference; // fields that point to the caller's array
     };
     struct CoroTrig {
         int id = 0;
@@ -1128,6 +1186,7 @@ protected:
     std::vector<std::string> coro_init_launches_;
     std::vector<std::pair<Item*, std::string>> coro_launch_items_; // Each launch with its generated body
     std::string coro_helpers_;
+    std::unordered_map<std::string, std::string> started_code_; // of the coroutines that a process starts, by name
     std::unordered_map<Cls*, std::string> coro_cls_helpers_;
     std::vector<CoroTrig> coro_trigs_;
     std::unordered_map<std::string, int> coro_trig_map_;
@@ -1191,6 +1250,17 @@ protected:
         sigs_.push_back(std::move(s));
         if (n) sig_by_node_[n] = p;
         return p;
+    }
+
+    // The labels of a variable, an argument or a result whose type is an enumeration.
+    void name_values(Sig* s) {
+        Node* const type = unwrap_ts(ref1(s->node, "Typespec"));
+        if (!type || type->object_type() != OT::EnumTypespec) return;
+        for (Node* label : lst(type, "Enum_consts")) {
+            const ConstVal value = parse_const(label);
+            if (value.ok) s->enum_vals.emplace_back(value.v(), label->name());
+            else unsupported(label, "unresolved enumeration member");
+        }
     }
 
     static bool is_signed_var(Node* n) {
@@ -1520,6 +1590,20 @@ protected:
         return "[&](){ auto _copy="+value+"; std::reverse(_copy.begin(),_copy.end()); return _copy; }()";
     }
 
+    // Arrays of arrays have two descriptions, `axes` and `row`. Whether both stand for the same storage here.
+    bool same_rows(const Arr* a, size_t level, const Arr* nested) const {
+        if (a->ew != nested_leaf(nested)->ew || sequence_type(a, level) != local_storage(nested)) return false;
+        for (; nested && level < a->axes.size(); nested = nested->row, ++level)
+            if (!nested->akind && nested->depth > 1 && (nested->left > nested->right || a->axes[level].descending)) return false;
+        return !nested && level == a->axes.size();
+    }
+    static const Arr* nested_leaf(const Arr* a) {
+        while (a->row) a = a->row;
+        return a;
+    }
+    // The start value of an array of arrays.
+    std::string rows_value(Arr* a, Node* n) { return a->row ? array_value(a, n) : sequence_value(a, n, 0); }
+
     std::string sequence_value(Arr* a, Node* n, size_t level) {
         if (level == a->axes.size()) {
             if (a->elem_is_str) return gen_str_expr(n);
@@ -1527,6 +1611,10 @@ protected:
             const auto width = std::max(a->ew, sw.w);
             return "static_cast<" + stype(a->ew) + ">(" +
                    fit(gen(n, width, sw.s), width, false, a->ew) + ")";
+        }
+        if (Arr* src = n ? resolve_arr_expr(n) : nullptr; src && src->row && same_rows(a, level, src)) {
+            if (cur_rw_) cur_rw_->reads.insert(src->id);
+            return arr_expr_cpp(n);
         }
         // A whole sequence and a row are both values. Use the native
         // container copy only for identical element and axis layouts.
@@ -1792,13 +1880,7 @@ protected:
                     s->vkind = 5;
                     has_named_events_ = true;
                 } else if (v->object_type() == OT::EnumVar) {
-                    if (Node* ets = unwrap_ts(ref1(v, "Typespec")); ets && ets->object_type() == OT::EnumTypespec) {
-                        for (Node* ec : lst(ets, "Enum_consts")) {
-                            ConstVal cv = parse_const(ec);
-                            if (!cv.ok) { unsupported(ec, "unresolved enumeration member"); continue; }
-                            s->enum_vals.emplace_back(cv.v(), ec->name());
-                        }
-                    }
+                    name_values(s);
                 } else if (Node* fts = unwrap_ts(ref1(v, "Typespec")); fts && fts->object_type() == OT::InterfaceTypespec) {
                     init_vif_sig(s, fts);
                 } else if (!opts_.four_state && fts && fts->object_type() == OT::StructTypespec &&
@@ -1967,6 +2049,7 @@ protected:
         a->id = next_id_++;
         a->function_local = true;
         a->cpp = "_row";
+        a->is_row = true;
         if (elems.size() != 1 || has_attr(v, "vfe.bounded_queue.1")) {
             unsupported(v, "nested array element or bounded queue row");
             return nullptr;
@@ -2227,20 +2310,19 @@ protected:
                 return expr && ((expr->object_type() == OT::FuncCall && expr->name().rfind("__", 0) != 0) ||
                                 expr->object_type() == OT::MethodFuncCall);
             };
-            const bool call_init = is_user_call(ref1(v, "Expr"));
-            if ((p->akind == 3 || call_init || p->akind == 1 || p->akind == 2 || (p->akind == 0 && ref1(v, "Expr"))) &&
-                v->get_field_bool("VpiAutomatic") && scope &&
+            // An automatic array starts afresh whenever its block is entered, with or without a start value (6.21).
+            if (v->get_field_bool("VpiAutomatic") && scope &&
                 (scope->object_type() == OT::Begin || scope->object_type() == OT::NamedBegin ||
                  scope->object_type() == OT::ForkStmt || scope->object_type() == OT::NamedFork)) {
-                p->block_array = true;
                 p->init = ref1(v, "Expr");
-                if (!p->akind && p->depth > 65536) unsupported(v, "large automatic fixed array");
+                p->block_array = p->akind || p->init || p->depth <= 65536;
+                if (p->init && !p->akind && p->depth > 65536) unsupported(v, "large automatic fixed array");
             } else if (fn && scope == fn->node && v->get_field_bool("VpiAutomatic")) {
                 if (!p->akind && p->depth > 65536) unsupported(v, "large automatic fixed array");
                 p->function_local = true;
                 p->init = ref1(v, "Expr");
                 fn->automatic_containers.push_back(p);
-                if (p->init && p->akind != 3 && p->axes.empty()) {
+                if (p->init && p->akind != 3 && p->axes.empty() && !p->row) {
                     const OT iot = p->init->object_type();
                     if (is_user_call(p->init) ||
                         ((p->akind == 1 || p->akind == 2) && (iot == OT::Operation || iot == OT::MethodFuncCall)) ||
@@ -2329,13 +2411,7 @@ protected:
             s->cls = resolve_class_of_var(v);
             any_oop_ = true;
         } else if (v->object_type() == OT::EnumVar) {
-            if (Node* ets = unwrap_ts(ref1(v, "Typespec")); ets && ets->object_type() == OT::EnumTypespec) {
-                for (Node* ec : lst(ets, "Enum_consts")) {
-                    ConstVal cv = parse_const(ec);
-                    if (!cv.ok) { unsupported(ec, "unresolved enumeration member"); continue; }
-                    s->enum_vals.emplace_back(cv.v(), ec->name());
-                }
-            }
+            name_values(s);
         }
         if (extract_range(v, s->left_range, s->right_range, &s->packed_ranges)) {
             s->has_range = true;
@@ -2380,6 +2456,8 @@ protected:
         cur_scope_idx_ = static_cast<int>(scope_meta_.size()) - 1;
     }
 
+    std::unordered_map<Node*, std::unordered_map<std::string, Node*>> named_blocks_; // The named blocks in each scope
+
     void collect_block_vars(Node* st, Node* scope, bool local, Fn* fn, Node* startup_root=nullptr) {
         if (!st) return;
         struct Restore { int& index; int saved; ~Restore() { index = saved; } } restore{cur_scope_idx_, cur_scope_idx_};
@@ -2389,6 +2467,7 @@ protected:
             case OT::NamedFork:
             case OT::Begin:
             case OT::NamedBegin:
+                if (st->object_type() == OT::NamedBegin || st->object_type() == OT::NamedFork) named_blocks_[scope][tail_name(st->name())] = st;
                 for (Node* v : lst(st, "Variables")) {
                     register_var(v,st,local,fn);
                     // A nested sequential or fork block can be re-entered in a loop
@@ -2441,6 +2520,15 @@ protected:
             case OT::EventControl:
             case OT::DelayControl:
                 collect_block_vars(ref1(st, "Stmt"), scope, local, fn, startup_root);
+                break;
+            case OT::AssertStmt:
+            case OT::Assume:
+            case OT::Cover:
+            case OT::ImmediateAssert:
+            case OT::ImmediateAssume:
+            case OT::ImmediateCover:
+                collect_block_vars(ref1(st, "Stmt"), scope, local, fn, startup_root);
+                collect_block_vars(ref1(st, "Else_stmt"), scope, local, fn, startup_root);
                 break;
             default:
                 break;
@@ -2541,6 +2629,7 @@ protected:
         if (!p->is_task) {
             if (Node* rv = ref1(f, "Return")) {
                 p->ret = new_sig(rv, "_ret", p->rw, p->rsgn, true);
+                name_values(p->ret);
                 note_container_return(p, rv);
                 if (p->ret_akind) {
                     // A string element does not make the function a scalar string.
@@ -2700,6 +2789,7 @@ protected:
                 s->w = 64;
                 ensure_mixed_record_type(its);
             }
+            if (s->vkind == 0) name_values(s);
             if (owner && dcode==1) {
                 auto* type=unwrap_ts(ref1(io,"Typespec"));
                 for (auto* field:owner->arr_fields)
@@ -2787,7 +2877,7 @@ protected:
                 }
                 a->assoc_str_key = (iakey == "assoc_string");
                 a->wildcard_key = (iakey == "assoc_wildcard");
-                if (iat == V::VpiAssocArray && iakey == "assoc_class") bind_map_domain(a.get(), io, its2, "class");
+                if (iat == V::VpiAssocArray) bind_map_domain(a.get(), io, its2, iakey.starts_with("assoc_") ? iakey.substr(6) : iakey);
                 a->sv_name = io->name();
                 any_container_ = true;
                 if (a->ew > 64) any_wide_ = true;
@@ -3141,7 +3231,10 @@ protected:
         }
         for (Node* f : lst(scope, "Task_funcs")) register_fn(f, scope, false);
         for (Node* asr : lst(scope, "Assertions"))
-            if (asr->object_type() != OT::Restrict) sva_items_.push_back({asr, scope, {}});
+            if (asr->object_type() != OT::Restrict) {
+                sva_items_.push_back({asr, scope, {}});
+                collect_block_vars(asr, scope, false, nullptr);
+            }
         for (Node* ca : lst(scope, "Cont_assigns")) {
             if (ca->get_field_string("VpiValue") != "alias") continue;
             // `alias a = b`: both nets share one storage signal (whole-net aliases of equal width).
@@ -3698,7 +3791,7 @@ protected:
             Node* low = ref1(port, "Low_conn");
             if (!high || !low) continue;
             int64_t dir = port->get_field_int("VpiDirection");
-            if (!opts_.four_state && (dir == V::VpiInout || dir == V::VpiOutput)) {
+            if (dir == V::VpiInout || dir == V::VpiOutput) {
                 const bool allow_var = (dir == V::VpiInout);
                 Sig* csig = resolve_whole_sig(low, child, allow_var);
                 Sig* psig = resolve_whole_sig(high, parent, allow_var);
@@ -4476,6 +4569,31 @@ protected:
         return op == V::VpiEventOrOp && std::any_of(operands.begin(), operands.end(), [&](Node* o) { return waits_for_clocking(o, scope); });
     }
 
+    // Whether a path ends at an event of an instance or generate block below. Their names aren't registered yet
+    // while the processes above them are collected.
+    static bool names_event_ahead(const std::vector<Node*>& path, Node* scope) {
+        const auto within = [&](auto&& self, Node* at, size_t next) -> bool {
+            const std::string name = path[next]->name();
+            if (next + 1 == path.size())
+                return std::ranges::any_of(lst(at, "Named_events"), [&](Node* event) { return event->name() == name; });
+            for (const char* relation : {"Modules", "Interfaces", "Programs", "Gen_scope_arrays"})
+                for (Node* child : lst(at, relation)) {
+                    if (tail_name(child->name()) != name) continue;
+                    if (child->object_type() != OT::GenScopeArray) {
+                        if (self(self, child, next + 1)) return true;
+                        continue;
+                    }
+                    for (Node* block : lst(child, "Gen_scopes"))
+                        if (self(self, block, next + 1)) return true;
+                }
+            return false;
+        };
+        if (path.size() < 2) return false;
+        for (Node* at = scope; at; at = at->parent)
+            if (within(within, at, 0)) return true;
+        return false;
+    }
+
     void add_process(Node* p, Node* scope) {
         auto it = std::make_unique<Item>();
         it->lscope = it->rscope = scope;
@@ -4521,7 +4639,7 @@ protected:
                 const bool ev = is_event_expr(e);
                 cur_scope_ = saved_sc;
                 while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
-                return ev;
+                return ev || names_event_ahead(elems, scope);
             }
             if (e->object_type() == OT::Operation) {
                 for (Node* op : lst(e, "Operands"))
@@ -4542,8 +4660,9 @@ protected:
         };
         auto needs_coro_periodic = [&](Node* root) -> bool {
             const bool at_clocking = root && root->object_type() == OT::EventControl && waits_for_clocking(ref1(root, "VpiCondition"), scope);
-            const bool only_drives = at == V::VpiAlwaysFF && !at_clocking;
-            if (!root || (at != V::VpiAlways && !at_clocking && !only_drives) || !opts_.enable_coroutines || opts_.four_state || !compat() ||
+            // A delay in an always_ff keeps its cheaper lowering where an internal clock times the design.
+            const bool only_drives = at == V::VpiAlwaysFF && !at_clocking && !general_timing_;
+            if (!root || (at != V::VpiAlways && at != V::VpiAlwaysFF && !at_clocking) || !opts_.enable_coroutines || opts_.four_state || !compat() ||
                 !opts_.require_executable_timing || !opts_.allow_delays || opts_.threads != 1 ||
                 !opts_.uniform_timescale ||
                 (!general_timing_ && (mixed_clock_scope_ || !net_controls_.empty())))
@@ -4620,9 +4739,8 @@ protected:
             return found;
         };
         it->from_always = true;
-        if ((at == V::VpiAlways || needs_coro_periodic(st)) &&
-            ((opts_.require_executable_timing && compat() && st && st->object_type() == OT::DelayControl) ||
-             needs_coro_periodic(st))) {
+        if ((at == V::VpiAlways && opts_.require_executable_timing && compat() && st && st->object_type() == OT::DelayControl) ||
+            needs_coro_periodic(st)) {
             it->k = IK::Periodic;
             it->body = st;
             collect_block_vars(it->body, scope, false, nullptr);
@@ -4651,7 +4769,7 @@ protected:
                 if (at == V::VpiAlways && writes_constants_only(ref1(st, "Stmt"))) return;
                 it->k = IK::Comb;
                 it->body = ref1(st, "Stmt");
-                it->implicit_list = at == V::VpiAlways;
+                it->implicit_list = it->waits_first = at == V::VpiAlways;
             } else if (!edges.empty() && !level) {
                 it->k = IK::Seq;
                 it->edges = std::move(edges);
@@ -4737,6 +4855,7 @@ protected:
                 it->k = IK::Comb;
                 it->body = ref1(st, "Stmt");
                 it->change_event = cond;
+                it->waits_first = true;
                 it->change_body = it->body;
             } else {
                 it->k = IK::Seq;
@@ -4764,7 +4883,8 @@ protected:
         else res_.stats.comb_procs++;
         // Split a combinational block into per-statement items (sequential order is kept by group edges)
         // so statement-level dataflow, not block-level dataflow, decides evaluation order.
-        if (it->k == IK::Comb && it->body && (it->body->object_type() == OT::Begin || it->body->object_type() == OT::NamedBegin)) {
+        // A four-state model runs the block as a whole, because it repeats all logic until nothing changes.
+        if (!opts_.four_state && it->k == IK::Comb && it->body && (it->body->object_type() == OT::Begin || it->body->object_type() == OT::NamedBegin)) {
             const auto own = lst(it->body, "Stmts");
             std::vector<Node*> stmts(own.begin(), own.end());
             bool has_call = false;
@@ -4797,6 +4917,7 @@ protected:
                     sub->from_always = true;
                     sub->body = st1;
                     sub->change_event = it->change_event;
+                    sub->waits_first = it->waits_first;
                     sub->change_body = it->change_body;
                     sub->lscope = sub->rscope = it->lscope;
                     sub->grp = g;
@@ -5397,7 +5518,9 @@ protected:
 
     Node* resolve_concrete_iface(Node* n, std::string* out_def = nullptr) {
         if (!n) return nullptr;
-        if (n->object_type() == OT::RefObj || n->object_type() == OT::BitSelect) {
+        Node* const array = n->object_type() == OT::BitSelect ? ref1(n, "Actual_group") : nullptr;
+        const bool element = array && array->object_type() == OT::HierPath; // `top.i[1]`
+        if (!element && (n->object_type() == OT::RefObj || n->object_type() == OT::BitSelect)) {
             Node* ag = ref1(n, "Actual_group");
             if (ag && (ag->object_type() == OT::ModuleInst || ag->object_type() == OT::InterfaceInst) && !ag->def_name().empty()) {
                 std::string d = tail_name(ag->def_name());
@@ -5422,12 +5545,23 @@ protected:
             }
             return nullptr;
         }
-        if (n->object_type() == OT::HierPath) {
-            auto elems = path_elems(n);
+        if (n->object_type() == OT::HierPath || element) {
+            auto elems = path_elems(element ? array : n);
             if (elems.empty()) return nullptr;
+            if (element) {
+                Node* const index = ref1(n, "VpiIndex");
+                const ConstVal at = index ? parse_const(index) : ConstVal{};
+                if (!at.ok || at.fill) return nullptr;
+                elems.back() = indexed_elem(elems.back(), const_s64(at));
+            }
             Node* sc = nullptr;
             size_t idx = 1;
             std::string nm0 = scope_elem_name(elems[0]);
+            if (nm0 == "$root") {
+                sc = elems.size() > 1 ? root_scope(elems[1]->name()) : nullptr;
+                if (!sc) return nullptr;
+                idx = 2;
+            }
             for (Node* p = cur_scope_; p && !sc; p = p->parent) {
                 if (tail_name(p->name()) == nm0) { sc = p; idx = 1; break; }
                 auto cit = child_scopes_.find(p);
@@ -5437,7 +5571,7 @@ protected:
                 }
             }
             if (!sc && top_node_) {
-                if (nm0 == "$root" || nm0 == tail_name(top_node_->name())) {
+                if (nm0 == tail_name(top_node_->name())) {
                     sc = top_node_;
                     idx = 1;
                 } else if (auto cit = child_scopes_.find(top_node_); cit != child_scopes_.end()) {
@@ -5454,7 +5588,7 @@ protected:
                     auto jt = cit->second.find(nmi);
                     if (jt != cit->second.end()) { sc = jt->second; ++idx; continue; }
                 }
-                if (idx + 1 == elems.size() && !sc->def_name().empty()) {
+                if (!element && idx + 1 == elems.size() && !sc->def_name().empty()) {
                     std::string d = tail_name(sc->def_name());
                     if (find_iface_inst_idx(sc, d) >= 0) {
                         if (scope_names_[sc].find(nmi) == scope_names_[sc].end() &&
@@ -5513,6 +5647,11 @@ protected:
             Node* sc = nullptr;
             size_t idx = 1;
             const std::string nm0 = scope_elem_name(elems[0]);
+            if (nm0 == "$root") {
+                sc = elems.size() > 1 ? root_scope(elems[1]->name()) : nullptr;
+                if (!sc) return false;
+                idx = 2;
+            }
             for (Node* p = cur_scope_; p && !sc; p = p->parent) {
                 if (tail_name(p->name()) == nm0) { sc = p; break; }
                 if (auto cit = child_scopes_.find(p); cit != child_scopes_.end()) {
@@ -5520,7 +5659,7 @@ protected:
                 }
             }
             if (!sc && top_node_) {
-                if (nm0 == "$root" || nm0 == tail_name(top_node_->name())) sc = top_node_;
+                if (nm0 == tail_name(top_node_->name())) sc = top_node_;
                 else if (auto cit = child_scopes_.find(top_node_); cit != child_scopes_.end()) {
                     if (auto jt = cit->second.find(nm0); jt != cit->second.end()) sc = jt->second;
                 }
@@ -5973,6 +6112,7 @@ protected:
 
     std::string vif_ptr_expr(const VifAccess& va, bool write_nba = false, Node* err_loc = nullptr) {
         const std::string h = err_loc ? checked_instance(err_loc, va.handle_expr) : va.handle_expr;
+        if (write_nba && timed_masks_) return "(" + h + ")._later_" + sanitize(va.member) + "()";
         return "(*(" + h + ")." + (write_nba ? "_n_" : "_m_") + sanitize(va.member) + ")";
     }
     std::string vif_arr_expr(const VifAccess& va, Node* err_loc = nullptr) {
@@ -6555,6 +6695,14 @@ protected:
 
     // Path elements with nested HierPath prefixes spliced in (`(this.foo).x` -> this, foo, x) and a redundant
     // leading `this` before `super` dropped (`this.super.m` -> super, m).  Phase 1e.
+    // A copy of a path element that names one element of an instance array.
+    Node* indexed_elem(Node* elem, int64_t index) {
+        synth_elems_.push_back(std::make_unique<Node>(*elem));
+        Node* const copy = synth_elems_.back().get();
+        copy->set_string("VpiName", elem->name() + "[" + std::to_string(index) + "]");
+        return copy;
+    }
+
     std::vector<Node*> path_elems(Node* hp) {
         std::vector<Node*> out;
         auto raw = lst(hp, "Path_elems");
@@ -6574,10 +6722,7 @@ protected:
                 Node* last = inner.back();
                 ConstVal ix = parse_const(ref1(e, "VpiIndex"));
                 if (!last || !ix.ok) { out.push_back(e); continue; }
-                synth_elems_.push_back(std::make_unique<Node>(*last));
-                Node* se = synth_elems_.back().get();
-                se->set_string("VpiName", last->name() + "[" + std::to_string(static_cast<int64_t>(ix.v())) + "]");
-                out.push_back(se);
+                out.push_back(indexed_elem(last, static_cast<int64_t>(ix.v())));
             } else {
                 out.push_back(e);
             }
@@ -6603,6 +6748,12 @@ protected:
             return bn + "[" + std::to_string(const_s64(ix)) + "]";
         }
         return e->name();
+    }
+
+    // The top that `$root.name` starts at.
+    Node* root_scope(const std::string& name) const {
+        if (const auto top = top_by_name_.find(name); top != top_by_name_.end()) return top->second;
+        return top_node_ && (name == tail_name(top_node_->name()) || name == tail_name(top_node_->def_name())) ? top_node_ : nullptr;
     }
 
     // Bind the static prefix once per lookup. The first unconsumed
@@ -6637,6 +6788,8 @@ protected:
                             auto jt = cit->second.find(nm);
                             if (jt != cit->second.end()) { sc = jt->second; ++idx; continue; }
                         }
+                        if (const auto blocks = named_blocks_.find(sc); blocks != named_blocks_.end())
+                            if (const auto block = blocks->second.find(nm); block != blocks->second.end()) { sc = block->second; ++idx; continue; }
                         break;
                     }
                     if (!sc || idx >= elems.size()) return false;
@@ -6741,14 +6894,8 @@ protected:
             // An explicit root must select the elaborated top. Never
             // retry a miss as a relative path in a same-named child.
             if (absolute) {
-                if (elems.size() >= 3) {
-                    if (auto tit = top_by_name_.find(elems[1]->name()); tit != top_by_name_.end())
-                        return try_walk(tit->second, 2) ? root : Ref{};
-                }
-                if (!top_node_ || elems.size() < 3 ||
-                    (elems[1]->name() != tail_name(top_node_->name()) &&
-                     elems[1]->name() != tail_name(top_node_->def_name()))) return {};
-                return try_walk(top_node_, 2) ? root : Ref{};
+                Node* const top = elems.size() >= 3 ? root_scope(elems[1]->name()) : nullptr;
+                return top && try_walk(top, 2) ? root : Ref{};
             }
             bool ok = false;
             if (elems.size() >= 2) {
@@ -6804,11 +6951,13 @@ protected:
             if (start_i < elems.size()) {
                 Node* pts = unwrap_ts(ref1(root.param, "Typespec"));
                 uint32_t lo = 0, w = 0; bool sg = false;
-                if (!pts || !struct_slice(pts, std::span<Node* const>(elems).subspan(start_i), lo, w, sg)) {
+                Node* leaf = nullptr;
+                if (!pts || !struct_slice(pts, std::span<Node* const>(elems).subspan(start_i), lo, w, sg, &leaf)) {
                     if (!quiet) err("unsupported hierarchical reference '" + hp->name() + "'");
                     return s;
                 }
                 s.lo = lo; s.w = w; s.sgn = sg;
+                if (leaf && leaf->object_type() == OT::EnumTypespec) s.leaf_ts = leaf;
             }
             s.ok = true;
             return s;
@@ -6932,6 +7081,7 @@ protected:
             if (Node* pfx = ref1(call, "Prefix")) {
                 if (Cls* pc = infer_cls(pfx)) return pc->find_method(call->name());
             }
+            return resolve_vif_method(call, nullptr, false);
         }
         return nullptr;
     }
@@ -6956,7 +7106,18 @@ protected:
         Node* cur_ts = nullptr;
         if (elems[0]->object_type() == OT::FuncCall || elems[0]->object_type() == OT::MethodFuncCall) {
             Fn* rf = resolve_any_fn_call(elems[0]);
-            if (!rf || !rf->ret || !rf->ret->mixed_record) return ma;
+            if (!rf || !rf->ret) return ma;
+            if (!rf->ret->mixed_record) {
+                // Any other record is returned as one vector.
+                Node* const type = unwrap_ts(rf->ret->node ? ref1(rf->ret->node, "Typespec") : nullptr);
+                if (rf->ret->vkind != 0 || !type || elems.size() < 2 ||
+                    !struct_slice(type, std::span<Node* const>(elems).subspan(1), ma.slice_lo, ma.slice_w, ma.sgn, &ma.leaf_ts))
+                    return ma;
+                ma.expr = "(" + gen_self(elems[0], self(elems[0])) + ")";
+                ma.w = std::max<uint32_t>(rf->ret->w, 1);
+                ma.is_packed_slice = ma.ok = true;
+                return ma;
+            }
             start_i = 1;
             ma.root_sig = nullptr;
             ma.expr = "(" + gen_self(elems[0], self(elems[0])) + ")";
@@ -7170,7 +7331,7 @@ protected:
             } else if (cur_ts && (cur_ts->object_type() == OT::StructTypespec || cur_ts->object_type() == OT::UnionTypespec)) {
                 uint32_t lo = 0, sw = 1;
                 bool sgn = false;
-                if (!struct_slice(cur_ts, std::span<Node* const>(elems).subspan(i), lo, sw, sgn)) {
+                if (!struct_slice(cur_ts, std::span<Node* const>(elems).subspan(i), lo, sw, sgn, &ma.leaf_ts)) {
                     err("unknown struct member '" + elems[i]->name() + "'");
                     return {};
                 }
@@ -7599,6 +7760,7 @@ protected:
         }
     }
 
+    std::vector<Node*>* self_added_ = nullptr; // Those entered in the memo since the caller asked for a list
     SW self(Node* n) {
         if (!n) return {1, false};
         if (auto it = self_memo_.find(n); it != self_memo_.end()) return it->second;
@@ -7610,6 +7772,7 @@ protected:
         }
         if (r.w > 64) any_wide_ = true;
         self_memo_[n] = r;
+        if (self_added_) self_added_->push_back(n);
         return r;
     }
 
@@ -7724,6 +7887,7 @@ protected:
         bool is_slice = false;
         uint32_t slice_lo = 0, slice_w = 0;
         bool slice_sgn = false;
+        Node* slice_ts = nullptr;
     };
 
     // True if a struct/union typespec contains a string member at any depth (no bit-level layout).
@@ -7738,7 +7902,7 @@ protected:
     }
 
     // Resolve the remaining path elems `rest[0..]` as struct members of typespec `ts`; returns false if not a struct.
-    bool struct_slice(Node* ts, std::span<Node* const> rest, uint32_t& lo, uint32_t& w, bool& sgn) {
+    bool struct_slice(Node* ts, std::span<Node* const> rest, uint32_t& lo, uint32_t& w, bool& sgn, Node** leaf = nullptr) {
         lo = 0; sgn = false;
         ts = unwrap_ts(ts);
         for (Node* el : rest) {
@@ -7767,6 +7931,7 @@ protected:
             }
             if (!found) return false;
         }
+        if (leaf) *leaf = ts;
         return true;
     }
 
@@ -8086,7 +8251,7 @@ protected:
                 if (f->vkind != 3 || !f->cls) {
                     // `c.p.fst`: remaining elems select members of a struct-typed class field
                     uint32_t lo = 0, w = 0; bool sg = false;
-                    if (f->vkind == 0 && !f->mixed_record && struct_slice(ref1(f->node, "Typespec"), std::span<Node* const>(elems).subspan(i + 1), lo, w, sg)) {
+                    if (f->vkind == 0 && !f->mixed_record && struct_slice(ref1(f->node, "Typespec"), std::span<Node* const>(elems).subspan(i + 1), lo, w, sg, &out.slice_ts)) {
                         out.field_sig = f; out.expr = acc; out.ok = true;
                         out.is_slice = true; out.slice_lo = lo; out.slice_w = w; out.slice_sgn = sg;
                     }
@@ -8570,7 +8735,14 @@ protected:
         if (param->vkind == 6) return gen_vif_expr(arg_expr, param->vif_def);
         if (param->vkind == 7) return gen_chandle_expr(arg_expr);
         if (param->vkind == 1) return real_store_expr(param->is_shortreal, gen_real(arg_expr));
-        return gen_integral_arg(arg_expr, param->w);
+        if (!cur_rw_ || !used_ranges(param)) return gen_integral_arg(arg_expr, param->w);
+        RW all;
+        RW* const outer = std::exchange(cur_rw_, &all);
+        std::string value = gen_integral_arg(arg_expr, param->w);
+        cur_rw_ = outer;
+        note_argument(param, arg_expr, all.reads, cur_rw_->reads);
+        cur_rw_->writes.merge(all.writes);
+        return value;
     }
 
     // Value of an actual for an integral formal of width pw. Arguments are passed as if assigned
@@ -8712,14 +8884,13 @@ protected:
         return "[&]{ auto _o = std::make_shared<" + type->cpp + ">(); _o->__sv_new(" + actuals + "); return _o; }()";
     }
 
-    // A constant or a pattern of constants means the same in every scope.
+    // A constant, a pattern of constants and any calculation with constants only mean the same in every scope.
     bool literal_value(Node* n) const {
         if (!n) return false;
         if (n->object_type() == OT::Constant) return true;
-        if (n->object_type() != OT::Operation || (n->get_field_int("VpiOpType") != V::VpiAssignmentPatternOp &&
-                                                  n->get_field_int("VpiOpType") != V::VpiConcatOp)) return false;
+        if (n->object_type() != OT::Operation) return false;
         const auto items = lst(n, "Operands");
-        return std::all_of(items.begin(), items.end(), [&](Node* item) { return literal_value(item); });
+        return !items.empty() && std::all_of(items.begin(), items.end(), [&](Node* item) { return literal_value(item); });
     }
 
     // The default constructor has no formals. Base arguments belong to
@@ -8745,6 +8916,12 @@ protected:
                 return "nullptr";
             }
             if (i) al += ", ";
+            if (is_default_marker(arg)) { // A default that names earlier arguments
+                const std::string receiver = std::exchange(default_receiver_, {});
+                al += default_argument(p, arg);
+                default_receiver_ = receiver;
+                continue;
+            }
             // Materialize a fresh value for an input map. A declaration
             // reference copies its fallback too. A keyed pattern is built in
             // caller scope using exactly the formal's index representation.
@@ -9028,7 +9205,7 @@ protected:
         std::string code="([&]() -> int64_t { uint64_t _off=0; bool _valid=true; ";
         for (size_t i=0;i<indices.size();++i) {
             auto* ix=indices[i];
-            if (!ix || self(ix).w>64 || is_real_expr(ix) || is_str_expr(ix) || resolve_arr_expr(ix)) {
+            if (!ix || is_real_expr(ix) || is_str_expr(ix) || resolve_arr_expr(ix)) {
                 unsupported(use,"expected integral fixed array index");
                 return "int64_t{-1}";
             }
@@ -9329,6 +9506,27 @@ protected:
         }
     }
 
+    // Where a row starts, counted in elements, if its position is constant.
+    std::optional<int64_t> first_element(const FixedSubarray& sub) {
+        const auto& bounds = sub.arr->fixed_bounds;
+        int64_t first = sub.offset, stride = sub.arr->depth;
+        for (size_t d = 0; d < sub.indices.size() && d < bounds.size(); ++d) {
+            const auto [low, high] = std::minmax(bounds[d].first, bounds[d].second);
+            const ConstVal index = parse_const(sub.indices[d]);
+            if (!index.ok || const_s64(index) < low || const_s64(index) > high) return std::nullopt;
+            stride /= high - low + 1;
+            first += (const_s64(index) - low) * stride;
+        }
+        return first;
+    }
+
+    // Rows at constant positions use only their own elements.
+    void note_subarray(Access& access, const FixedSubarray& sub) {
+        const int64_t each = std::max<uint32_t>(sub.arr->ew, 1);
+        if (const auto first = first_element(sub)) access.insert_bits(sub.arr->id, *first * each, sub.sub_depth * each);
+        else access.insert(sub.arr->id);
+    }
+
     struct FixedCallMember {
         Fn* fn = nullptr;
         Arr* array = nullptr;
@@ -9525,7 +9723,7 @@ protected:
         if (!a || (a->akind != 0 && a->akind != 1)) return nullptr;
         if (!a->fixed_axes.empty() && (a->akind != 0 || n->object_type() != OT::PartSelect)) return nullptr;
         if (!a->axes.empty() || !a->record_owner.empty() ||
-            a->elem_cls || a->elem_is_event || (!a->elem_is_str && a->ew > 64))
+            a->elem_cls || a->elem_is_event || (!a->elem_is_str && a->ew > 64 && opts_.four_state))
             return nullptr;
         return a;
     }
@@ -9757,8 +9955,12 @@ protected:
                 return true;
             };
             if (pt == V::VpiMultiConcatOp) return walk(pat, 0);
-            for (Node* op : lst(pat, "Operands"))
-                if (!walk(op, 0)) return false;
+            // In a list for one dimension {n{x}} is one element.
+            const bool rows = (a && a->fixed_axes.size() > 1) || (b && b->fixed_axes.size() > 1);
+            for (Node* op : lst(pat, "Operands")) {
+                if (!rows) out.push_back(op);
+                else if (!walk(op, 0)) return false;
+            }
             return true;
         };
         auto elem_eq_lambda = [](const Arr* x) -> std::string {
@@ -9915,6 +10117,11 @@ protected:
                 return "[&]{ const auto& _seq = "+value+"; return "+type+"(_seq.rbegin(), _seq.rend()); }()";
             if (src->akind==dst->akind && (!src->elem_cls || src->elem_cls==dst->elem_cls)) return value;
             return "[&]{ const auto& _seq = "+value+"; return "+type+"(_seq.begin(), _seq.end()); }()";
+        }
+        if (const auto queue = supplied ? queue_result(arg) : std::nullopt) {
+            if (dst->elem_is_str || dst->elem_is_real || dst->elem_cls || !dst->axes.empty() || queue->width!=dst->ew)
+                return fail("incompatible element type or shape");
+            return "[&]{ "+queue->code+"return "+type+"(_found.begin(), _found.end()); }()";
         }
         if (!supplied) {
             for (auto* item:lst(arg,"Operands"))
@@ -10154,10 +10361,10 @@ protected:
     std::string wide_map_reduction(const Arr* a, const std::string& ac, const std::string& method) {
         const char* op = method=="sum" ? "+" : method=="product" ? "*" : method=="and" ? "&" :
                          method=="or" ? "|" : method=="xor" ? "^" : nullptr;
-        if (!op || a->akind!=3 || a->ew<=64) return {};
-        return "[&]() { const auto& _src="+ac+"; auto _it=_src.begin(); if (_it==_src.end()) return "+
-            ty(a->ew)+"{}; auto _value=_it->second; while (++_it!=_src.end()) _value=_value "+
-            op+" _it->second; return _value; }()";
+        if (!op || a->ew<=64 || a->elem_is_str || a->elem_is_real || a->elem_cls || a->fixed_axes.size()>1) return {};
+        const std::string item = a->akind==3 ? "_it->second" : "*_it";
+        return "[&]() -> "+ty(a->ew)+" { const auto& _src="+ac+"; auto _it=_src.begin(); if (_it==_src.end()) return {}; auto _value="+item+
+            "; while (++_it!=_src.end()) _value=_value "+op+" "+item+"; return _value; }()";
     }
 
     // Sizing and emission may visit the same iterator in either order.
@@ -10178,6 +10385,7 @@ protected:
                     Sig* s = new_sig(ag, is_ix ? "_wp" : "_wi", static_cast<uint32_t>(sz), is_signed_var(ag), true);
                     s->cpp = is_ix ? "_wp" : "_wi";
                     if (ag->object_type() == OT::StringVar) s->vkind = 2;
+                    name_values(s);
                     if (ag->object_type() == OT::ClassVar) {
                         s->vkind = 3;
                         s->cls = resolve_class_of_var(ag);
@@ -10441,6 +10649,17 @@ protected:
 
 #include "cpp_codegen_random.inc"
 
+    // The enumeration of a member that a path ends at, or null.
+    Node* enum_member_type(Node* path) {
+        Node* ts=nullptr;
+        if (const MixedRecAccess ma=resolve_mixed_record_hier(path); ma.ok) {
+            if (!ma.seq_akind && !ma.nested_rec) ts=unwrap_ts(ma.leaf_ts);
+        } else if (const ClsAccess ca=resolve_cls_hier(path); ca.ok) {
+            if (ca.field_sig && ca.field_sig->node) ts=unwrap_ts(ca.is_slice ? ca.slice_ts : ref1(ca.field_sig->node,"Typespec"));
+        } else if (const Slice sl=resolve_hier(path,/*quiet=*/true); sl.ok) ts=unwrap_ts(sl.leaf_ts);
+        return ts && ts->object_type()==OT::EnumTypespec ? ts : nullptr;
+    }
+
     // A selected field or navigation result is a value, not necessarily
     // a signal. Bind the receiver's declaration, never an equal-width enum
     // or an associative container with a similarly named method.
@@ -10454,13 +10673,7 @@ protected:
         } else if (p->object_type()==OT::HierPath) {
             const std::string mn=call->name();
             if (mn!="name" && mn!="num" && mn!="first" && mn!="last" && mn!="next" && mn!="prev") return nullptr;
-            if (ClsAccess ca=resolve_cls_hier(p); ca.ok && ca.field_sig && ca.field_sig->node) {
-                auto* ts=unwrap_ts(ref1(ca.field_sig->node,"Typespec"));
-                return ts && ts->object_type()==OT::EnumTypespec ? ts : nullptr;
-            }
-            if (Slice sl=resolve_hier(p,/*quiet=*/true); sl.ok && sl.leaf_ts && sl.leaf_ts->object_type()==OT::EnumTypespec)
-                return sl.leaf_ts;
-            return nullptr;
+            return enum_member_type(p);
         } else if (p->object_type()!=OT::MethodFuncCall &&
                    !(p->object_type()==OT::PartSelect && p->get_field_bool("VpiStructMember"))) {
             return nullptr;
@@ -10482,8 +10695,9 @@ protected:
             unsupported(n,"enum "+method+": "+reason);
             return label ? std::string("std::string{}") : std::string("0ULL");
         };
-        if (opts_.four_state || width<1 || width>64 || members.empty())
-            return fail("expected a nonempty two-state simulation table of at most 64 bits");
+        if (width<1 || width>64 || members.empty())
+            return fail("expected a nonempty table of at most 64 bits");
+        if (opts_.four_state && move && !packed_2state(type)) return fail("a value that can be unknown");
         if ((!move && !label && method!="num" && method!="first" && method!="last") ||
             args.size()>(move ? 1U : 0U) || ref1(n,"With"))
             return fail("invalid method or arguments");
@@ -10491,6 +10705,7 @@ protected:
         // even on invalid encodings and value-independent endpoint calls.
         auto* receiver=ref1(n,"Prefix");
         std::string out=label ? "[&]() -> std::string { " : "[&]() -> uint64_t { ";
+        if (opts_.four_state && label) out+="if ("+is_unknown(receiver)+") return {}; ";
         out+="[[maybe_unused]] const uint64_t _cur = "+gen(receiver,static_cast<uint32_t>(width),false)+"; ";
         std::string count=std::to_string(members.size())+"ULL";
         if (method=="num") return out+"return "+count+"; }()";
@@ -10525,7 +10740,12 @@ protected:
             call_args += ", ";
             const int dir = i < proto->param_dirs.size() ? proto->param_dirs[i] : 1;
             const std::string pt = sig_cpp_type(proto->params[i], false);
-            if (dir == 1 || i >= args.size()) {
+            Node* const given = i < args.size() ? args[i] : nullptr;
+            if (sequence_input(proto, i)) {
+                call_args += sequence_argument(n, proto->params[i], given);
+            } else if (proto->params[i]->parr) {
+                call_args += gen_arr_arg(n, proto->params[i], dir, given);
+            } else if (dir == 1 || i >= args.size()) {
                 call_args += gen_input_arg(proto->params[i], i < args.size() ? args[i] : nullptr);
             } else if (proto->params[i]->vkind == 3 || proto->params[i]->vkind == 2 || proto->params[i]->vkind == 5 || proto->params[i]->vkind == 6 || proto->params[i]->vkind == 7 || proto->params[i]->mixed_record) {
                 const std::string tv = tmp();
@@ -10986,8 +11206,17 @@ protected:
                 return "(vsim_seq_insert(" + ac + ", " + as_i64(args[0]) + ", static_cast<" + arr_elem_cpp_type(a) + ">(" + fit(gen(args[1], W, av.s), W, false, a->ew) + ")), 0ULL)";
             }
             if (mname == "reverse") return "(std::reverse(" + ac + ".begin(), " + ac + ".end()), 0ULL)";
+            // Signed elements narrower than their storage don't order by their stored bits.
+            if ((mname == "sort" || mname == "rsort") && a->esgn && !a->elem_is_real && !a->elem_is_str && !a->elem_cls) {
+                const std::string first = mname == "sort" ? "_a" : "_b", second = mname == "sort" ? "_b" : "_a";
+                const std::string width = std::to_string(a->ew);
+                return "(std::sort(" + ac + ".begin(), " + ac + ".end(), [](const auto& _a, const auto& _b) { return " +
+                       (a->ew > 64 ? first + ".slt(" + second + ")"
+                                   : "vsim_sext(" + first + ", " + width + ") < vsim_sext(" + second + ", " + width + ")") + "; }), 0ULL)";
+            }
             if (mname == "sort") return "(std::sort(" + ac + ".begin(), " + ac + ".end()), 0ULL)";
-            if (mname == "rsort") return "(std::sort(" + ac + ".begin(), " + ac + ".end(), std::greater<>{}), 0ULL)";
+            if (mname == "rsort") return "(std::sort(" + ac + ".begin(), " + ac + ".end(), " +
+                (a->ew > 64 && !a->elem_is_str && !a->elem_cls ? "[](const auto& _a, const auto& _b) { return _b < _a; }" : "std::greater<>{}") + "), 0ULL)";
             if (mname == "shuffle") return "(std::shuffle(" + ac + ".begin(), " + ac + ".end(), vsim_rt::sv_rng()), 0ULL)";
             if (mname == "unique") return "(vsim_seq_unique(" + ac + "), 0ULL)";
             if (auto reduction=wide_map_reduction(a,ac,mname); !reduction.empty()) return reduction;
@@ -10999,6 +11228,8 @@ protected:
             if (mname == "and") return "vsim_seq_and(" + ac + ")";
             if (mname == "xor") return "vsim_seq_xor(" + ac + ")";
         }
+        if (mname == "size" && args.empty())
+            if (const auto queue = queue_result(pfx)) return "[&]() -> uint64_t { " + queue->code + "return _found.size(); }()";
         // 3. String methods (real std::string + <charconv>/<algorithm>/<format>)
         auto emit_str_method_on = [&](const std::string& sr) -> std::string {
             if (mname == "len") return "static_cast<uint64_t>(" + sr + ".size())";
@@ -11007,23 +11238,11 @@ protected:
                 SW csw = self(args[1]);
                 return "([&]() -> uint64_t { vsim_rt::sv_str_putc_s(" + sr + ", " + as_i64(args[0]) + ", " + to64(gen(args[1], std::max<uint32_t>(csw.w, 1), csw.s), std::max<uint32_t>(csw.w, 1)) + "); return 0ULL; }())";
             }
-            if (mname == "itoa" && !args.empty()) return "([&]() -> uint64_t { vsim_rt::sv_str_itoa_s(" + sr + ", " + as_i64(args[0]) + "); return 0ULL; }())";
-            if (mname == "hextoa" && !args.empty()) {
-                SW vsw = self(args[0]);
-                return "([&]() -> uint64_t { vsim_rt::sv_str_hextoa_s(" + sr + ", " + to64(gen(args[0], std::max<uint32_t>(vsw.w, 1), vsw.s), std::max<uint32_t>(vsw.w, 1)) + "); return 0ULL; }())";
-            }
-            if (mname == "octtoa" && !args.empty()) {
-                SW vsw = self(args[0]);
-                return "([&]() -> uint64_t { vsim_rt::sv_str_octtoa_s(" + sr + ", " + to64(gen(args[0], std::max<uint32_t>(vsw.w, 1), vsw.s), std::max<uint32_t>(vsw.w, 1)) + "); return 0ULL; }())";
-            }
-            if (mname == "bintoa" && !args.empty()) {
-                SW vsw = self(args[0]);
-                return "([&]() -> uint64_t { vsim_rt::sv_str_bintoa_s(" + sr + ", " + to64(gen(args[0], std::max<uint32_t>(vsw.w, 1), vsw.s), std::max<uint32_t>(vsw.w, 1)) + "); return 0ULL; }())";
-            }
-            if (mname == "realtoa" && !args.empty()) {
-                SW vsw = self(args[0]);
-                return "([&]() -> uint64_t { vsim_rt::sv_str_realtoa_s(" + sr + ", " + to64(gen(args[0], std::max<uint32_t>(vsw.w, 1), vsw.s), std::max<uint32_t>(vsw.w, 1)) + "); return 0ULL; }())";
-            }
+            if (mname == "itoa" && !args.empty()) return "([&]() -> uint64_t { vsim_rt::sv_str_itoa_s(" + sr + ", static_cast<int32_t>(" + integer_argument(args[0]) + ")); return 0ULL; }())";
+            if ((mname == "hextoa" || mname == "octtoa" || mname == "bintoa") && !args.empty())
+                return "([&]() -> uint64_t { vsim_rt::sv_str_" + mname + "_s(" + sr + ", " + integer_argument(args[0]) + "); return 0ULL; }())";
+            if (mname == "realtoa" && !args.empty())
+                return "([&]() -> uint64_t { vsim_rt::sv_str_realtoa_s(" + sr + ", std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(args[0]) + "))); return 0ULL; }())";
             if (mname == "atoi") return "static_cast<uint64_t>(vsim_rt::sv_str_atoi(" + sr + "))";
             if (mname == "atohex") return "static_cast<uint64_t>(vsim_rt::sv_str_atohex(" + sr + "))";
             if (mname == "atobin") return "static_cast<uint64_t>(vsim_rt::sv_str_atobin(" + sr + "))";
@@ -11188,6 +11407,7 @@ protected:
                 }
                 Node* pfx = ref1(n, "Prefix");
                 if (Fn* sf = resolve_scope_fn(n)) return {sf->rw, sf->rsgn};
+                if (Fn* vf = resolve_vif_method(n, nullptr, false)) return {vf->rw, vf->rsgn};
                 if (Cls* pc = infer_cls(pfx)) {
                     if (Fn* m = pc->find_method(n->name())) return {m->rw, m->rsgn};
                 }
@@ -11212,7 +11432,7 @@ protected:
                     if (m == "pop_back" || m == "pop_front") return {a->ew, a->esgn};
                     if (m=="sum" || m=="product" || m=="and" || m=="or" || m=="xor") {
                         if (auto* projection=ref1(n,"With")) {
-                            bind_iterators(n,projection,nullptr);
+                            if (!has_projection(n) || !bind_projection(n)) bind_iterators(n,projection,nullptr);
                             return self(projection);
                         }
                         return {a->ew, a->esgn};
@@ -11468,9 +11688,13 @@ protected:
 
     std::string rd_raw(Sig* s) {
         if (!s->local && cur_rw_) {
-            indexed_.insert(s->id);
+            add_indexed(s->id);
             if (read_piece_ && read_piece_->sig == s) cur_rw_->reads.insert_bits(s->id, read_piece_->lo, read_piece_->w);
+            else if (counted_read_ && counted_read_->sig == s && note_positions(cur_rw_->reads, s->id, counted_read_->lo, counted_read_->w, s->w)) {}
             else cur_rw_->reads.insert(s->id);
+        } else if (s->local && cur_fn_) { // which bits of its arguments a function uses
+            if (read_piece_ && read_piece_->sig == s) argument_uses_.insert_bits(s->id, read_piece_->lo, read_piece_->w);
+            else argument_uses_.insert(s->id);
         }
         return (cur_cls_ && !s->local) ? ("_g_top->" + s->cpp) : s->cpp;
     }
@@ -11481,6 +11705,7 @@ protected:
     }
 
     std::string rd(Sig* s) {
+        if (opts_.four_state && !s->vkind) return known_value(s);
         if (Item* driver = folded_driver(s)) return folded_value(s, *driver);
         if (buses_.contains(s->id)) return read_pieces(s, 0, s->w);
         const bool indexed = indexed_.contains(s->id);
@@ -11506,6 +11731,10 @@ protected:
 #include "cpp_codegen_late.inc"
 #include "cpp_codegen_share.inc"
 #include "cpp_codegen_watch.inc"
+#include "cpp_codegen_clocked.inc"
+#include "cpp_codegen_sink.inc"
+#include "cpp_codegen_constant.inc"
+#include "cpp_codegen_edges.inc"
 
     // One element of an array member of a record. This only asks, so it leaves no errors behind.
     MixedRecAccess record_element(Node* n) {
@@ -11722,7 +11951,7 @@ protected:
             return 0;
         }
         if (Arr* a = resolve_arr_expr(o)) {
-            if (a->akind == 0 && a->axes.empty() && !a->elem_is_str && !a->elem_cls && a->depth > 0)
+            if (a->akind == 0 && !a->row && a->axes.empty() && !a->elem_is_str && !a->elem_cls && a->depth > 0)
                 return static_cast<uint64_t>(a->depth) * a->ew;
             return 0;
         }
@@ -12110,9 +12339,14 @@ protected:
                 if (const auto unnamed = attr_val(p, "vfe.unnamed_block.1"); !unnamed.empty()) suffix = "." + unnamed + suffix;
                 continue;
             }
-            else if (type != OT::Function && type != OT::Task && type != OT::ClassDefn && type != OT::GenScope) continue;
+            // The label of a concurrent assertion belongs to the names in its actions (IEEE 1800-2023 16.3).
+            else if (type != OT::Function && type != OT::Task && type != OT::ClassDefn && type != OT::GenScope &&
+                     type != OT::AssertStmt && type != OT::Assume && type != OT::Cover) continue;
             auto name = tail_name(p->name());
             if (const auto sep = name.rfind("::"); sep != std::string::npos) name = name.substr(sep + 2);
+            // In procedural code the label also names a block around the assertion.
+            if ((type == OT::AssertStmt || type == OT::Assume || type == OT::Cover) && p->parent &&
+                p->parent->object_type() == OT::NamedBegin && tail_name(p->parent->name()) == name) continue;
             if (!name.empty()) suffix = "." + name + suffix;
         }
         for (const auto& bname : open_blocks) {
@@ -12708,6 +12942,48 @@ protected:
             ") { _best = _value; _found = true; } } ";
     }
 
+    // Statements that put the queue a method returns into _found, and the width of its elements. No statements if
+    // the call is something else.
+    struct QueueResult { std::string code; uint32_t width = 0; };
+    std::optional<QueueResult> queue_result(Node* call) {
+        static const std::set<std::string> methods{"find", "find_index", "find_first", "find_first_index", "find_last",
+                                                   "find_last_index", "min", "max", "unique", "unique_index"};
+        if (!call) return {};
+        Node* source = nullptr;
+        std::string method;
+        if (call->object_type() == OT::MethodFuncCall) { source = ref1(call, "Prefix"); method = call->name(); }
+        else if (const auto path = lst(call, "Path_elems"); call->object_type() == OT::HierPath && path.size() == 2) {
+            source = path[0];
+            method = path[1]->name();
+        }
+        if (!source || !methods.contains(method)) return {};
+        const Arr* a = resolve_arr_expr(source);
+        if (!a) return {};
+        const bool index = method.ends_with("index");
+        QueueResult result{"", index ? 32 : a->ew};
+        const auto refuse = [&] {
+            unsupported(call, "using the result of array method " + method + " directly");
+            return result;
+        };
+        if (a->elem_cls || a->elem_is_real || a->elem_is_str || !a->axes.empty() || a->row || (index && a->akind == 3)) return refuse();
+        if (cur_rw_) cur_rw_->reads.insert(a->id);
+        if (has_projection(call)) {
+            result.code = "auto _found = " + projection_value(call, nullptr) + "; ";
+            return result;
+        }
+        result.code = "std::deque<" + (index ? std::string("uint32_t") : arr_elem_cpp_type(a)) + "> _found; ";
+        if (emit_projection(call, "_found", result.code, "")) return result;
+        if (ref1(call, "With") || a->akind == 3) return refuse();
+        if (method == "min" || method == "max")
+            result.code += "auto& _result = _found; { " + extremum_scan(source, a, method == "min") + "if (_found) _result.push_back(_best); } ";
+        else if (method == "unique" || method == "unique_index")
+            result.code += "auto _all = " + arr_expr_cpp(source) + "; for (auto _at = _all.begin(); _at != _all.end(); ++_at) "
+                           "if (std::find(_all.begin(), _at, *_at) == _at) _found.push_back(" +
+                           (index ? "static_cast<uint32_t>(_at - _all.begin())" : "*_at") + "); ";
+        else return refuse();
+        return result;
+    }
+
     // Use the actual result typespec. An index type or the width of a
     // scalar expression cannot distinguish byte from bit [7:0].
     std::string type_name_expr(Node* call) {
@@ -12959,15 +13235,35 @@ protected:
         return code+"    }\n";
     }
 
+    // The enumeration of a single element that is selected from an array or from a packed array.
+    Node* element_enum(Node* select) {        const Ref from = base_of(select);
+        if (resolve_arr_expr(select) || (!from.arr && !from.sig)) return nullptr;
+        Node* type = from.arr ? from.arr->ets : from.sig->node ? ref1(from.sig->node, "Typespec") : nullptr;
+        for (type = unwrap_ts(type); type && (type->object_type() == OT::ArrayTypespec || type->object_type() == OT::PackedArrayTypespec);)
+            type = unwrap_ts(ref1(type, "Elem_typespec"));
+        // A narrower select takes bits of an element, a wider one takes several.
+        return type && type->object_type() == OT::EnumTypespec && self(select).w == ts_width(type) ? type : nullptr;
+    }
+
     std::string gen_fmt_list(std::span<Node* const> args, size_t first, std::string* pre_out = nullptr, const std::string& I = "", bool display = false) {
+        if (opts_.four_state) return logic_format_list(args, first);
         std::string list;
         int k = 0;
         const bool in_order = std::any_of(args.begin() + static_cast<std::ptrdiff_t>(std::min(first, args.size())), args.end(), [&](Node* a) { return changes_state(a); });
         for (size_t i = first; i < args.size(); ++i) {
             Node* a = args[i];
             if (!list.empty()) list += ", ";
-            if (a->object_type()==OT::Operation || a->object_type()==OT::BitSelect) {
-                auto* domain=unwrap_ts(ref1(a,"Typespec"));
+            const bool path=a->object_type()==OT::HierPath;
+            const Fn* const called=a->object_type()==OT::FuncCall || a->object_type()==OT::MethodFuncCall ? resolve_any_fn_call(a) : nullptr;
+            const bool returns=called && called->ret && called->ret->node && !called->ret_str;
+            Node* const named=a->object_type()==OT::RefObj && ref1(a,"Actual_group") && ref1(a,"Actual_group")->object_type()==OT::Parameter ? ref1(a,"Actual_group") : nullptr;
+            const Arr* const taken=a->object_type()==OT::MethodFuncCall && (a->name()=="pop_front" || a->name()=="pop_back") && ref1(a,"Prefix") ? resolve_arr_expr(ref1(a,"Prefix")) : nullptr;
+            if (a->object_type()==OT::Operation || a->object_type()==OT::BitSelect || path || returns || taken || named ||
+                a->object_type()==OT::PartSelect || a->object_type()==OT::IndexedPartSelect) {
+                auto* domain=path ? (resolve_vif_member(a).ok || is_str_expr(a) || resolve_arr_expr(a) ? nullptr : enum_member_type(a))
+                                  : unwrap_ts(ref1(returns ? called->ret->node : named ? named : a,"Typespec"));
+                if (taken && taken->axes.empty()) domain=unwrap_ts(taken->ets);
+                if (a->object_type()==OT::BitSelect && !(domain && domain->object_type()==OT::EnumTypespec)) domain=element_enum(a);
                 if (domain && domain->object_type()==OT::EnumTypespec && ts_width(domain)<=64) {
                     auto sw=self(a);
                     if (sw.w!=ts_width(domain)) unsupported(a,"inconsistent enum format width");
@@ -13018,6 +13314,11 @@ protected:
                         value + std::to_string(array->ew) + ", false)) + \"}\"; }())";
                     continue;
                 }
+            }
+            if (const auto queue = queue_result(a)) {
+                list += "vsim_rt::FmtArg::raw_str([&]() { " + queue->code + "return vsim_rt::sequence_pattern(_found, " +
+                        std::to_string(queue->width) + "); }())";
+                continue;
             }
             if (auto* outer = sequence_row(a)) {
                 list += "vsim_rt::FmtArg::raw_str([&]() { auto* _row="+bind_row(outer,a).pointer(false)+
@@ -13074,6 +13375,11 @@ protected:
                     continue;
                 }
                 if (ar.arr && cur_rw_) cur_rw_->reads.insert(ar.arr->id);
+                // An array in an array is written from its left bound to its right bound (IEEE 1800-2023 21.2.1.6).
+                if (ar.arr && (ar.arr->row || (ar.arr->is_row && ar.arr->akind == 0 && !needs_array_text(ar.arr)))) {
+                    list += "vsim_rt::FmtArg::raw_str(" + nested_array_text(ar.arr, array_access) + ")";
+                    continue;
+                }
                 if (ar.arr && ar.arr->akind == 3) {
                     // Keep the two types independent. A string key says nothing
                     // about the value and must not trigger scalar lowering.
@@ -13502,10 +13808,6 @@ protected:
             }
             depth *= len.v();
             SW sw = self(selector);
-            if (!four && sw.w > 64) {
-                unsupported(selector, "wide multidimensional index");
-                return invalid;
-            }
             // A literal coordinate can be checked once at generation time.
             // Apply unary minus in the operand width before sign extension.
             // Leave X/Z to the selected mode and preserve all dynamic effects.
@@ -13572,14 +13874,48 @@ protected:
         ~IndexBinding() { if (key) g.bound_indices_.erase(key); }
     };
 
+    // The width and sign with which to calculate an index. For an element of a packed array the front end writes the
+    // position of its lowest bit, such as (cast(i) - 2) * 32, where a cast without a type stands for the index itself.
+    // That is not an expression of the design, so it gets enough bits to stay exact: with the 32 bits of i, an i of
+    // 0x08000000 would wrap to element 0 instead of missing the array.
+    SW index_type(Node* n) {
+        const SW own = self(n);
+        uint32_t extra = 2; // for the sign, and for one more than the largest value
+        Node* at = n;
+        while (at && at->object_type() == OT::Operation) {
+            const int64_t t = at->get_field_int("VpiOpType");
+            const auto ops = lst(at, "Operands");
+            if (t == V::VpiCastOp && at != n && ops.size() == 1 && at->get_field_int("VpiSize") <= 0 && !ref1(at, "Typespec")) {
+                const SW index = self(ops[0]);
+                if (index.w + extra <= 32) return own;
+                return {std::max(index.w + extra, 64u), index.s};
+            }
+            if ((t != V::VpiMultOp && t != V::VpiAddOp && t != V::VpiSubOp) || ops.size() != 2) break;
+            const size_t constant = ops[0]->object_type() == OT::Constant ? 0 : 1;
+            const ConstVal value = parse_const(ops[constant]);
+            if (ops[constant]->object_type() != OT::Constant || !value.ok || value.w > 64) break;
+            extra += static_cast<uint32_t>(std::bit_width(static_cast<uint64_t>(std::llabs(const_s64(value))))) + 1;
+            at = ops[1 - constant];
+        }
+        return own;
+    }
+
+    // An index of more than 64 bits as an int64_t. One that doesn't fit is outside every variable. Those of index_type()
+    // may have become negative although they are unsigned, and have a bit to spare for it.
+    std::string wide_index(Node* n, SW s) {
+        any_wide_ = true;
+        return "(" + gen(n, s.w, s.s) + ").index(" + (s.s || self(n).w != s.w ? "true" : "false") + ")";
+    }
+
     std::string as_i64(Node* n) {
         if (auto it = bound_indices_.find(n); it != bound_indices_.end()) return it->second;
         if (!loop_indices_.empty())
             if (const auto a = affine(n); a && !a->factors.empty()) return affine_text(*a);
+        if (opts_.four_state) return known_index(n);
         if (checked_index(n)) return flat_index(n, false, [&](Node* axis) { return as_i64(axis); });
-        SW s = self(n);
+        SW s = index_type(n);
+        if (s.w > 64) return wide_index(n, s);
         std::string c = gen(n, s.w, s.s);
-        if (s.w > 64) return "static_cast<int64_t>((" + c + ").low64())";
         if (s.s) return "vsim_sext(" + c + ", " + std::to_string(s.w) + ")";
         return "static_cast<int64_t>(" + c + ")";
     }
@@ -13592,10 +13928,11 @@ protected:
         if (auto it = bound_indices_.find(n); it != bound_indices_.end()) return it->second;
         if (!loop_indices_.empty())
             if (const auto a = affine(n); a && !a->factors.empty()) return affine_text(*a);
+        if (opts_.four_state) return known_index(n);
         if (checked_index(n)) return flat_index(n, false, [&](Node* axis) { return as_i64(axis); });
-        SW s = self(n);
+        SW s = index_type(n);
+        if (s.w > 64) return wide_index(n, s);
         std::string c = gen(n, s.w, s.s);
-        if (s.w > 64) return "static_cast<int64_t>((" + c + ").low64())";
         if (s.s) return "vsim_sext(" + c + ", " + std::to_string(s.w) + ")";
         if (s.w == 32) return "static_cast<int64_t>(static_cast<int32_t>(static_cast<uint32_t>(" + c + ")))";
         return "static_cast<int64_t>(" + c + ")";
@@ -13642,6 +13979,7 @@ protected:
             auto kt = nit->second.find(call->name());
             return kt != nit->second.end() ? kt->second.fn : nullptr;
         };
+        if (names[0] == "$root") return names.size() > 1 ? walk(root_scope(names[1]), 2) : nullptr;
         // Each enclosing scope is searched for a child of that name first. An
         // enclosing instance then also answers to its own instance and module
         // names (IEEE 1800-2023 23.8).
@@ -13911,6 +14249,10 @@ protected:
             }
             parts = std::move(groups);
         }
+        // Every put copies the value. That is free while it fits into a few registers. A long one is built in place
+        // instead: with thousands of bits, the copies slow the model and take the C++ compiler minutes.
+        constexpr uint32_t kInPlace = 1024;
+        if (total > kInPlace && parts.size() > 2) return joined_in_place(parts, total);
         std::string code = total <= 64 ? std::string() : ty(total) + "::zero()";
         uint32_t shift = 0;
         for (size_t i = parts.size(); i-- > 0;) {
@@ -13946,7 +14288,17 @@ protected:
         return items;
     }
 
+    // Four-state models store reals and strings, and evaluate what depends on them, as two-state models do. There
+    // these give the known bits of a packed value, and a call with its four-state arguments.
+    virtual std::string known_bits(Node*, uint32_t, bool) { return {}; }
+    virtual std::string known_value(const Sig*) { return {}; }
+    virtual std::string known_call(Node*) { return {}; }
+    virtual std::string known_index(Node*) { return {}; }
+    virtual std::string is_unknown(Node*) { return {}; }
+    virtual std::string logic_format_list(std::span<Node* const>, size_t) { return {}; }
+
     std::string gen(Node* n, uint32_t W, bool S) {
+        if (opts_.four_state) return known_bits(n, W, S);
         if (const auto found = taken_.empty() ? taken_.end() : taken_.find(n); found != taken_.end() && found->second.kind == Taken::Bits)
             return fit(found->second.variable, found->second.w, found->second.s, std::max<uint32_t>(W, 1));
         return cov_active_ ? cov_expression(n, gen_plain(n, W, S), W) : gen_plain(n, W, S);
@@ -13966,6 +14318,15 @@ protected:
                 if (std::string ro = gen_real_op(n); !ro.empty()) return ro;
                 if (std::string rc = gen_real_cast(n); !rc.empty()) return rc;
             }
+            struct Depth {
+                int& at;
+                explicit Depth(int& depth) : at(depth) { ++at; }
+                ~Depth() { --at; }
+            } depth_guard(expr_depth_);
+            // One pair of parentheses is enough: these operators all bind tighter than &.
+            const auto masked = [&](const std::string& c) {
+                return expr_depth_ > kDeep && W < 64 ? "(" + c + " & " + lit(maskv(W)) + ")" : and_mask("(" + c + ")", W);
+            };
             auto ops = lst(n, "Operands");
             int64_t t = n->get_field_int("VpiOpType");
             auto op = [&](size_t i) { return i < ops.size() ? ops[i] : nullptr; };
@@ -13988,15 +14349,15 @@ protected:
                 case V::VpiPlusOp:
                     return gen(op(0), W, S);
                 case V::VpiMinusOp:
-                    return wide ? "(-" + gen(op(0), W, S) + ")" : and_mask("(0ULL - " + gen(op(0), W, S) + ")", W);
+                    return wide ? "(-" + gen(op(0), W, S) + ")" : masked("0ULL - " + gen(op(0), W, S));
                 case V::VpiBitNegOp:
-                    return wide ? "(~" + gen(op(0), W, S) + ")" : and_mask("(~" + gen(op(0), W, S) + ")", W);
+                    return wide ? "(~" + gen(op(0), W, S) + ")" : masked("~" + gen(op(0), W, S));
                 case V::VpiAddOp:
-                    return wide ? "(" + gen(op(0), W, S) + " + " + gen(op(1), W, S) + ")" : and_mask("(" + gen(op(0), W, S) + " + " + gen(op(1), W, S) + ")", W);
+                    return wide ? "(" + gen(op(0), W, S) + " + " + gen(op(1), W, S) + ")" : masked(gen(op(0), W, S) + " + " + gen(op(1), W, S));
                 case V::VpiSubOp:
-                    return wide ? "(" + gen(op(0), W, S) + " - " + gen(op(1), W, S) + ")" : and_mask("(" + gen(op(0), W, S) + " - " + gen(op(1), W, S) + ")", W);
+                    return wide ? "(" + gen(op(0), W, S) + " - " + gen(op(1), W, S) + ")" : masked(gen(op(0), W, S) + " - " + gen(op(1), W, S));
                 case V::VpiMultOp:
-                    return wide ? "(" + gen(op(0), W, S) + " * " + gen(op(1), W, S) + ")" : and_mask("(" + gen(op(0), W, S) + " * " + gen(op(1), W, S) + ")", W);
+                    return wide ? "(" + gen(op(0), W, S) + " * " + gen(op(1), W, S) + ")" : masked(gen(op(0), W, S) + " * " + gen(op(1), W, S));
                 case V::VpiBitAndOp:
                     return "(" + gen(op(0), W, S) + " & " + gen(op(1), W, S) + ")";
                 case V::VpiBitOrOp:
@@ -14064,6 +14425,7 @@ protected:
                     return "[&]() -> " + rty + " {\n" + body + "}()";
                 }
                 case V::VpiConditionOp: {
+                    if (const auto fixed = decided(op(0)); fixed && !is_real_expr(n)) return gen(op(*fixed ? 1 : 2), W, S);
                     auto is_cond = [](Node* e) {
                         return e && e->object_type() == OT::Operation &&
                                e->get_field_int("VpiOpType") == V::VpiConditionOp;
@@ -14103,6 +14465,51 @@ protected:
         std::string c = gen_self(n, sw);
         if (W > 64) any_wide_ = true;
         return fit(c, sw.w, S && sw.s, W);
+    }
+
+    static bool negative(const ConstVal& c) {
+        const size_t top = c.w ? (c.w - 1) / 64 : 0;
+        return c.sgn && c.w && top < c.words.size() && ((c.words[top] >> ((c.w - 1) % 64)) & 1);
+    }
+
+    // The truth of a condition that constants decide, such as `full || !PASS` where the parameter PASS is 0. Without this
+    // the logic would depend on signals that can't matter.
+    std::optional<bool> decided(Node* n, unsigned depth = 0) {
+        if (!n || depth > 16 || cov_active_) return std::nullopt;
+        const auto constant = [&](Node* e) -> std::optional<ConstVal> {
+            Node* const value = !e ? nullptr : e->object_type() == OT::Constant ? e : e->object_type() == OT::RefObj ? resolve_ref(e).param : nullptr;
+            if (!value) return std::nullopt;
+            ConstVal c = parse_const(value);
+            if (!c.ok || c.fill || is_real_expr(e)) return std::nullopt;
+            while (!c.words.empty() && !c.words.back()) c.words.pop_back();
+            return c;
+        };
+        if (n->object_type() == OT::Constant || n->object_type() == OT::RefObj) {
+            const auto c = constant(n);
+            return c ? std::optional<bool>(!c->words.empty()) : std::nullopt;
+        }
+        if (!is_operation(n)) return std::nullopt;
+        const int64_t t = n->get_field_int("VpiOpType");
+        const auto ops = lst(n, "Operands");
+        if ((t == V::VpiEqOp || t == V::VpiNeqOp) && ops.size() == 2) {
+            const auto a = constant(ops[0]), b = a ? constant(ops[1]) : std::nullopt;
+            if (!b || (a->w != b->w && (a->sgn || b->sgn) && (negative(*a) || negative(*b)))) return std::nullopt;
+            return (a->words == b->words) == (t == V::VpiEqOp);
+        }
+        if (t != V::VpiNotOp && t != V::VpiLogAndOp && t != V::VpiLogOrOp) return std::nullopt;
+        if (t == V::VpiNotOp) {
+            const auto a = ops.size() == 1 ? decided(ops[0], depth + 1) : std::nullopt;
+            return a ? std::optional<bool>(!*a) : a;
+        }
+        if (ops.size() != 2) return std::nullopt;
+        const bool ends = t == V::VpiLogOrOp; // the operand value that decides alone
+        const auto a = decided(ops[0], depth + 1);
+        if (a && *a == ends) return ends;
+        const auto b = decided(ops[1], depth + 1);
+        if (!b || (*b != ends && !a)) return std::nullopt;
+        if (*b != ends) return !ends;
+        Access unused;
+        return find_reads(ops[0], unused) ? std::optional<bool>(ends) : std::nullopt; // Evaluating it must do nothing else.
     }
 
     std::string gen_self(Node* n, SW sw) {
@@ -14262,7 +14669,8 @@ protected:
                         "; const auto _j="+row_offset(a,idx)+"; return _row ? vsim_seq_rd(*_row,_j) : 0; }()";
                 }
                 if (b.arr) {
-                    if (cur_rw_) note_element(cur_rw_->reads, b.arr, b.arr->akind == 0 && b.arr->axes.empty() ? arr_index_i64(b.arr, idx, n) : "");
+                    const auto wanted = part_of_ && part_of_->select == n ? std::exchange(part_of_, std::nullopt) : std::nullopt;
+                    if (cur_rw_) note_element(cur_rw_->reads, b.arr, b.arr->akind == 0 && b.arr->axes.empty() ? arr_index_i64(b.arr, idx, n) : "", wanted ? wanted->lo : 0, wanted ? wanted->w : 0);
                     if (!b.arr->axes.empty()) {
                         unsupported(n, "nested sequence indexed read");
                         return "0ULL";
@@ -14336,6 +14744,7 @@ protected:
             }
             case OT::MethodFuncCall:
             case OT::FuncCall: {
+                if (opts_.four_state && (n->object_type() == OT::FuncCall || resolve_scope_fn(n))) return known_call(n);
                 if (n->object_type() == OT::MethodFuncCall && !resolve_scope_fn(n)) return gen_method_call_expr(n);
                 if (implicit_random(n))
                     return random_call(n, cur_cls_, "this->");
@@ -14343,7 +14752,7 @@ protected:
                 if (!f) return zeroc(sw.w);
                 gen_fn(f);
                 if (cur_rw_) {
-                    cur_rw_->reads.insert(f->rwset.reads.begin(), f->rwset.reads.end());
+                    for (int id : f->rwset.reads) cur_rw_->reads.join(f->rwset.reads, id, id);
                     cur_rw_->writes.insert(f->rwset.writes.begin(), f->rwset.writes.end());
                 }
                 auto args = lst(n, "Tf_call_args");
@@ -14512,7 +14921,10 @@ protected:
                             else unsupported(n, "$past with a number of ticks that is not a constant from 1 to 1048576");
                         }
                         std::string h;
-                        if (sva_ctx_) {
+                        const std::string action = sva_in_action_ ? "_svact" + std::to_string(next_name_++) : "";
+                        if (sva_in_action_) {
+                            h = action + "h";
+                        } else if (sva_ctx_) {
                             const size_t k = sva_ctx_->hist.size();
                             sva_ctx_->hist.push_back({depth, x, fnm == "$past" ? depth : 0, kept, gate, starts_declared(args[0])});
                             h = "_svh" + std::to_string(sva_ctx_->idx) + "_" + std::to_string(k);
@@ -14530,11 +14942,18 @@ protected:
                             err("sampled-value function \x27" + fnm + "\x27 is only supported inside assertions");
                             return zeroc(sw.w);
                         }
-                        if (fnm == "$past") return h + "[" + std::to_string(depth - 1) + "]";
-                        if (fnm == "$rose") return "(((" + x + " & 1ULL) && !(" + h + "[0] & 1ULL)) ? 1ULL : 0ULL)";
-                        if (fnm == "$fell") return "((!(" + x + " & 1ULL) && (" + h + "[0] & 1ULL)) ? 1ULL : 0ULL)";
-                        if (fnm == "$stable") return "((" + x + " == " + h + "[0]) ? 1ULL : 0ULL)";
-                        return "((" + x + " != " + h + "[0]) ? 1ULL : 0ULL)";
+                        const std::string result =
+                            fnm == "$past" ? h + "[" + std::to_string(depth - 1) + "]" :
+                            fnm == "$rose" ? "(((" + x + " & 1ULL) && !(" + h + "[0] & 1ULL)) ? 1ULL : 0ULL)" :
+                            fnm == "$fell" ? "((!(" + x + " & 1ULL) && (" + h + "[0] & 1ULL)) ? 1ULL : 0ULL)" :
+                            "((" + x + (fnm == "$stable" ? " == " : " != ") + h + "[0]) ? 1ULL : 0ULL)";
+                        if (action.empty()) return result;
+                        // An action runs after the updates of the tick, so the tick itself works out the result.
+                        sva_decl_ += "  " + history_type(kept, depth) + " " + h + ";\n  " + (wide && fnm == "$past" ? ty(a.w) : std::string("uint64_t")) + " " + action + "{};\n";
+                        if (starts_declared(args[0])) sva_start_ += "    " + h + ".start(" + x + ");\n";
+                        if (fnm == "$past") sva_past_variables_ += static_cast<size_t>(depth);
+                        sva_action_tick_ += action + " = " + presampled(result) + "; " + (gate.empty() ? "" : "if (" + presampled(gate) + ") ") + h + ".push(" + presampled(x) + "); ";
+                        return action;
                     }
                     if (fnm == "$cast") {
                         if (args.size() == 2) {
@@ -14580,17 +14999,8 @@ protected:
                     }
                     if (fnm == "$sampled" && !args.empty()) {
                         const SW a = self(args[0]);
-                        if (sva_holds_samples_ && a.w <= 64) {
-                            sva_holds_samples_ = false;
-                            const std::string value = gen(args[0], a.w, a.s), name = "_svasample" + std::to_string(next_name_++);
-                            sva_holds_samples_ = true;
-                            // The disable condition is read after the clock tick, so it needs the value kept before this one.
-                            sva_decl_ += "  uint64_t " + name + " = 0, " + name + "_next = 0;\n";
-                            sva_refresh_ += "    " + name + " = " + name + "_next; " + name + "_next = static_cast<uint64_t>(" + value + ");\n";
-                            return name;
-                        }
-                        if (sva_in_disable_ && !opts_.early_disable && (a.w <= 64 || !opts_.four_state)) {
-                            // The condition is read after the updates of the clock tick, but $sampled is the value before them.
+                        if (((sva_in_disable_ && !opts_.early_disable) || sva_in_action_) && (a.w <= 64 || !opts_.four_state)) {
+                            // Both are read after the updates of the clock tick, but $sampled is the value before them.
                             const std::string value = gen(args[0], a.w, a.s), name = "_svasample" + std::to_string(next_name_++);
                             sva_decl_ += "  " + (a.w <= 64 ? std::string("uint64_t") : ty(a.w)) + " " + name + "{};\n";
                             sva_keep_ += "    " + name + " = " + value + ";\n";
@@ -14763,13 +15173,20 @@ protected:
     // is a piece of X. Returns X and the position in it, so that the larger piece is never copied.
     static std::optional<std::pair<std::string, std::string>> wide_piece(std::string_view base, uint32_t base_w, const std::string& lo, uint32_t width) {
         const auto inner = constant_index(lo);
-        if (!inner || *inner < 0 || *inner + width > base_w || !base.starts_with('(') || !base.ends_with(')')) return std::nullopt;
+        if (!inner || *inner < 0 || *inner + width > base_w) return std::nullopt;
+        const auto larger = extracted_from(base, base_w);
+        const auto outer = larger ? constant_index(larger->second) : std::nullopt;
+        if (!outer || *outer < 0) return std::nullopt;
+        return std::pair(larger->first, std::to_string(*outer + *inner));
+    }
+
+    // X and AT if the text is `(X).extract<BASE_W>(AT)`.
+    static std::optional<std::pair<std::string, std::string>> extracted_from(std::string_view base, uint32_t base_w) {
+        if (!base.starts_with('(') || !base.ends_with(')')) return std::nullopt;
         const std::string call = ").extract<" + std::to_string(base_w) + ">(";
         const size_t end = base.rfind(call);
         if (end == std::string_view::npos) return std::nullopt;
         const size_t at = end + call.size();
-        const auto outer = constant_index(std::string(base.substr(at, base.size() - at - 1)));
-        if (!outer || *outer < 0) return std::nullopt;
         // The first bracket must close right before the call.
         int level = 0;
         for (size_t i = 0; i <= end; ++i) {
@@ -14778,7 +15195,11 @@ protected:
             else if (base[i] == ')' && --level == 0 && i != end) return std::nullopt;
         }
         if (level != 0) return std::nullopt;
-        return std::pair(std::string(base.substr(1, end - 1)), std::to_string(*outer + *inner));
+        for (size_t i = at; i + 1 < base.size(); ++i) { // Nothing but AT may follow
+            if (base[i] == '"' || base[i] == '\'' || (base[i] == ')' && level == 0)) return std::nullopt;
+            level += base[i] == '(' ? 1 : base[i] == ')' ? -1 : 0;
+        }
+        return std::pair(std::string(base.substr(1, end - 1)), std::string(base.substr(at, base.size() - at - 1)));
     }
 
     // Reads `width` bits starting at bit `lo` (C++ int64 expression) of a value of `base_w` bits; result type ty(width).
@@ -14797,11 +15218,67 @@ protected:
         parts = std::move(joined);
     }
 
+    // The value of a literal as lit() writes it.
+    static std::optional<uint64_t> literal_word(std::string_view text) {
+        if (!text.ends_with("ULL")) return std::nullopt;
+        text.remove_suffix(3);
+        const int base = text.starts_with("0x") ? 16 : 10;
+        if (base == 16) text.remove_prefix(2);
+        uint64_t value = 0;
+        const auto r = std::from_chars(text.data(), text.data() + text.size(), value, base);
+        if (r.ec != std::errc{} || r.ptr != text.data() + text.size() || text.empty()) return std::nullopt;
+        return value;
+    }
+
+    // The parts of a concatenation, the highest first, as one value that is built in place.
+    static std::string joined_in_place(const std::vector<std::pair<std::string, uint32_t>>& parts, uint32_t total) {
+        std::vector<uint64_t> words((total + 63) / 64, 0);
+        bool constant = true;
+        uint32_t shift = 0;
+        for (size_t i = parts.size(); i-- > 0 && constant; shift += parts[i].second) {
+            const auto value = literal_word(parts[i].first);
+            constant = value && parts[i].second <= 64;
+            if (!constant) break;
+            const uint64_t bits = *value & maskv(parts[i].second);
+            words[shift / 64] |= bits << (shift % 64);
+            if (shift % 64 && shift % 64 + parts[i].second > 64) words[shift / 64 + 1] |= bits >> (64 - shift % 64);
+        }
+        if (constant) return limb_const(std::move(words), total);
+        std::string code = "vsim_rt::WideJoin<" + std::to_string(total) + ">()";
+        shift = 0;
+        for (size_t i = parts.size(); i-- > 0;) {
+            std::string text = parts[i].first;
+            uint32_t width = parts[i].second;
+            if (width > 64) {
+                code += ".wide(" + std::to_string(shift) + ", " + text + ")";
+                shift += width;
+                continue;
+            }
+            // Neighbors that share a word go there together. The order of calls with effects stays.
+            int depth = 0;
+            if (pure_value(text, depth)) {
+                std::string word = text;
+                while (i > 0 && parts[i - 1].second <= 64 && shift % 64 + width + parts[i - 1].second <= 64 && pure_value(parts[i - 1].first, depth)) {
+                    --i;
+                    if (literal_word(parts[i].first) != uint64_t{0}) word += " | " + ("(" + parts[i].first + " << " + std::to_string(width) + ")");
+                    width += parts[i].second;
+                }
+                text = std::move(word);
+            }
+            if (literal_word(text) != uint64_t{0}) code += ".u64(" + std::to_string(shift) + ", " + std::to_string(width) + ", " + text + ")";
+            shift += width;
+        }
+        return code + ".value()";
+    }
+
     static std::string slice_read(const std::string& base, uint32_t base_w, const std::string& lo, uint32_t width) {
         if (const auto piece = read_of_piece(base, lo, width)) return *piece;
         if (base_w > 64) {
             if (width == base_w && lo == "0") return "(" + base + ")";
             if (const auto outer = wide_piece(base, base_w, lo, width)) return slice_read(outer->first, UINT32_MAX, outer->second, width);
+            // Which bits of a larger piece are read may only be known when it runs.
+            if (const auto larger = extracted_from(base, base_w); larger && width <= 64)
+                return "(" + larger->first + ").piece_u64<" + std::to_string(base_w) + ">(" + larger->second + ", " + lo + ", " + std::to_string(width) + ")";
             if (width <= 64) return "(" + base + ").extract_u64(" + lo + ", " + std::to_string(width) + ")";
             return "(" + base + ").extract<" + std::to_string(width) + ">(" + lo + ")";
         }
@@ -14813,14 +15290,29 @@ protected:
     // the other bits of the signal out of the item's reads.
     // SEL is the select itself. If only a part of it is wanted, only that part counts.
     std::string rd_piece(Sig* s, const Node* sel, const std::string& lo, uint32_t w) {
+        const auto wanted = part_of_;
         const auto at = select_piece(sel, lo, w);
-        if (const BusPiece* piece = at ? bus_piece(s, at->first, at->second) : nullptr)
-            return piece_text(rd(piece->sig), piece->lo, piece->sig->w, s->cpp);
+        if (const auto element = at ? std::nullopt : chosen_element(s, sel, w)) {
+            const bool part = wanted && wanted->select == sel && wanted->lo >= 0 && wanted->lo + wanted->w <= w;
+            selects_record_ = true;
+            element_width_[s->id] = w;
+            return gen_element(s, *element, part ? static_cast<uint32_t>(wanted->lo) : 0, part ? wanted->w : w);
+        }
+        if (const BusPiece* piece = at ? bus_piece(s, at->first, at->second) : nullptr) {
+            const auto outer = std::exchange(read_piece_, ReadPiece{piece->sig, static_cast<uint32_t>(at->first - piece->lo), at->second});
+            const std::string value = rd(piece->sig);
+            read_piece_ = outer;
+            return piece_text(value, piece->lo, piece->sig->w, s->cpp);
+        }
         if (!at) note_indexed(s);
         else if (at->first >= 0 && at->first + at->second <= s->w && buses_.contains(s->id))
             return piece_text(read_pieces(s, at->first, at->second), at->first, at->second, s->cpp);
+        if (at && (at->first || at->second != s->w) && plain_bits(*s))
+            if (Item* driver = divisible_driver(s)) return piece_text(folded_bits(s, *driver, at->first, at->second), at->first, at->second, s->cpp);
         const auto outer = std::exchange(read_piece_, at ? std::optional<ReadPiece>({s, at->first, at->second}) : std::nullopt);
+        const auto outer_counted = std::exchange(counted_read_, !at && !loop_indices_.empty() ? std::optional<CountedRead>({s, lo, w}) : std::nullopt);
         std::string value = rd(s);
+        counted_read_ = outer_counted;
         read_piece_ = outer;
         return value;
     }
@@ -14890,6 +15382,40 @@ protected:
             case V::VpiUnaryNandOp: return "static_cast<uint64_t>(" + x + " != " + lit(mask) + ")";
             default: return {};
         }
+    }
+
+    // `inside` compares its left side with each item on its own, so the left side takes the width and sign of that
+    // comparison (IEEE 1800-2023 11.4.13, 11.8.2): (c ? a + b : 0) inside {9'h100} keeps the carry of 8-bit operands.
+    // Returns the forms to calculate. If the left side has effects it runs once, wide enough for every item.
+    std::vector<SW> inside_subjects(std::span<Node* const> ops, SW own) {
+        own.w = std::max(own.w, 1u);
+        if (ops.empty() || !ops[0] || ops[0]->object_type() != OT::Operation) return {own};
+        std::vector<SW> forms;
+        const auto add = [&](SW item) {
+            const SW form{std::max(own.w, item.w), own.s && item.s};
+            if (std::ranges::none_of(forms, [&](SW f) { return f.w == form.w && f.s == form.s; })) forms.push_back(form);
+        };
+        for (Node* item : ops.subspan(1)) {
+            if (!item) continue;
+            if (item->object_type() == OT::Range) {
+                for (const char* bound : {"Left_expr", "Right_expr"})
+                    if (Node* b = ref1(item, bound)) add(self(b));
+            } else if (Arr* seq = resolve_arr_expr(item)) add({seq->ew, seq->esgn});
+            else add(self(item));
+        }
+        if (forms.empty()) return {own};
+        if (forms.size() > 1 && changes_state(ops[0])) {
+            SW all = forms[0];
+            for (const SW f : forms) all = {std::max(all.w, f.w), all.s && f.s};
+            return {all};
+        }
+        return forms;
+    }
+    static std::string subject_name(size_t k) { return k ? "_sub" + std::to_string(k) : "_sub"; }
+    static size_t find_subject(const std::vector<SW>& forms, uint32_t w, bool s) {
+        for (size_t k = 0; k < forms.size(); ++k)
+            if (forms[k].w == w && forms[k].s == s) return k;
+        return 0;
     }
 
     // Which X and Z digits of an item match every value: those of ==?, inside and casex, only Z
@@ -15582,7 +16108,16 @@ protected:
                 SW sa = self(op(0));
                 const uint32_t Wsub = sa.w == 0 ? 1u : sa.w;
                 if (Wsub > 64) any_wide_ = true;
-                std::string code = "[&]() -> uint64_t {\n  const auto _sub = " + gen(op(0), Wsub, sa.s) + ";\n";
+                const std::vector<SW> subjects = inside_subjects(ops, sa);
+                std::string code = "[&]() -> uint64_t {\n";
+                for (size_t k = 0; k < subjects.size(); ++k) {
+                    if (subjects[k].w > 64) any_wide_ = true;
+                    code += "  const auto " + subject_name(k) + " = " + gen(op(0), subjects[k].w, subjects[k].s) + ";\n";
+                }
+                const auto subject = [&](uint32_t w, bool s) {
+                    const size_t k = find_subject(subjects, w, s);
+                    return fit(subject_name(k), subjects[k].w, s, w);
+                };
                 for (size_t i = 1; i < ops.size(); ++i) {
                     Node* it = ops[i];
                     if (!it) continue;
@@ -15594,7 +16129,7 @@ protected:
                             const uint32_t Wb = std::max(Wsub, sb.w);
                             const bool Sb = sa.s && sb.s;
                             if (Wb > 64) any_wide_ = true;
-                            const std::string sx = fit("_sub", Wsub, Sb, Wb);
+                            const std::string sx = subject(Wb, Sb);
                             const std::string bx = gen(bnode, Wb, Sb);
                             if (Wb > 64) {
                                 return std::string("(") + sx + ")." + (Sb ? "s" : "u") + (is_lo ? "ge(" : "le(") + bx + ")";
@@ -15618,7 +16153,7 @@ protected:
                         const uint32_t Wc = std::max(Wsub, seq->ew);
                         const bool Sc = sa.s && seq->esgn;
                         if (Wc > 64) any_wide_ = true;
-                        const std::string sx = fit("_sub", Wsub, Sc, Wc);
+                        const std::string sx = subject(Wc, Sc);
                         const std::string item_bits = fit(and_mask("static_cast<uint64_t>(_item)", seq->ew), seq->ew, Sc, Wc);
                         code += "  for (const auto& _item : " + arr_expr_cpp(it) + ") if (" + sx + " == " + item_bits + ") return 1ULL;\n";
                     } else {
@@ -15626,7 +16161,7 @@ protected:
                         const uint32_t Wc = std::max(Wsub, si.w);
                         const bool Sc = sa.s && si.s;
                         if (Wc > 64) any_wide_ = true;
-                        const std::string sx = fit("_sub", Wsub, Sc, Wc);
+                        const std::string sx = subject(Wc, Sc);
                         const std::string wild = wildcard_test(sx, it, Wc, Sc, Wildcards::All);
                         if (!wild.empty()) code += "  if (" + wild + ") return 1ULL;\n";
                         else code += "  if (" + sx + " == (" + gen(it, Wc, Sc) + ")) return 1ULL;\n";
@@ -15865,6 +16400,12 @@ protected:
             }
             case V::VpiLogAndOp:
             case V::VpiLogOrOp: {
+                if (const auto fixed = decided(n)) return *fixed ? "1ULL" : "0ULL";
+                for (size_t i : {size_t{0}, size_t{1}}) // `x && 1` and `x || 0` depend on x alone
+                    if (const auto fixed = decided(op(i)); fixed && *fixed == (t == V::VpiLogAndOp)) {
+                        const uint32_t w = self(op(1 - i)).w;
+                        return "static_cast<uint64_t>(" + nz(gen(op(1 - i), w, self(op(1 - i)).s), w) + ")";
+                    }
                 if (const auto items = long_chain(n); !items.empty()) {
                     std::string chain;
                     for (Node* item : items) {
@@ -16113,7 +16654,7 @@ protected:
                     return lv;
                 }
                 LV sub = lv_of_base(b, n);
-                return compose(sub, map_idx(b, as_sel_i64(idx)), 1);
+                return compose_inside(sub, map_idx(b, as_sel_i64(idx)), 1, select_range(b, idx, 1), true);
             }
             case OT::PartSelect: {
                 Ref b = base_of(n);
@@ -16122,7 +16663,7 @@ protected:
                 const int64_t lv_b = const_s64(l), rv_b = const_s64(r);
                 int64_t lo = map_part_lo(b, lv_b, rv_b);
                 int64_t wd = std::llabs(lv_b - rv_b) + 1;
-                return compose(lv_of_base(b, n), std::to_string(lo), static_cast<uint32_t>(wd));
+                return compose_inside(lv_of_base(b, n), std::to_string(lo), static_cast<uint32_t>(wd), std::pair(lo, lo), false);
             }
             case OT::IndexedPartSelect: {
                 Ref b = base_of(n);
@@ -16140,7 +16681,8 @@ protected:
                 } else {
                     lo = neg ? "(" + bx + " - " + std::to_string(w.v() - 1) + ")" : bx;
                 }
-                return compose(lv_of_base(b, n), lo, static_cast<uint32_t>(w.v()));
+                const auto bits = static_cast<uint32_t>(w.v());
+                return compose_inside(lv_of_base(b, n), lo, bits, select_range(b, ref1(n, "Base_expr"), neg ? -static_cast<int64_t>(bits) : bits), row_start(ref1(n, "Base_expr"), bits));
             }
             default: {
                 Ref r = resolve_actual(n, std::string(), n);
@@ -16167,8 +16709,84 @@ protected:
         return lv;
     }
 
+    // The values an index can have, if they are known.
+    std::optional<std::pair<int64_t, int64_t>> index_range(Node* n, int depth = 0) {
+        if (!n || depth > 16 || is_real_expr(n)) return std::nullopt;
+        if (const auto a = affine(n)) return std::pair(a->low, a->high);
+        if (const ConstVal value = parse_const(n); value.ok && !value.fill && value.w <= 64) {
+            const int64_t v = const_s64(value);
+            if (std::llabs(v) < int64_t{1} << 31) return std::pair(v, v);
+            return std::nullopt;
+        }
+        const SW type = self(n);
+        const auto unsigned_range = [&]() -> std::optional<std::pair<int64_t, int64_t>> {
+            if (type.s || !type.w || type.w > 31) return std::nullopt;
+            return std::pair(int64_t{0}, (int64_t{1} << type.w) - 1);
+        };
+        if (n->object_type() != OT::Operation) return unsigned_range();
+        const int64_t op = n->get_field_int("VpiOpType");
+        const auto operands = lst(n, "Operands");
+        // The result has to be the exact one, not one that wrapped.
+        const auto exact = [&](int64_t low, int64_t high) -> std::optional<std::pair<int64_t, int64_t>> {
+            const uint32_t bits = std::min(type.w, 40u) - (type.s ? 1 : 0);
+            if (low < (type.s ? -(int64_t{1} << bits) : 0) || high >= int64_t{1} << bits) return unsigned_range();
+            return std::pair(low, high);
+        };
+        if (op == V::VpiCastOp && operands.size() == 1) {
+            if (const auto value = index_range(operands[0], depth + 1)) return exact(value->first, value->second);
+            return unsigned_range();
+        }
+        if (operands.size() == 2 && op == V::VpiModOp) {
+            const auto by = index_range(operands[1], depth + 1);
+            if (by && by->first == by->second && by->first > 0 && !self(operands[0]).s) return std::pair(int64_t{0}, by->first - 1);
+        }
+        if (operands.size() == 2 && (op == V::VpiAddOp || op == V::VpiSubOp || op == V::VpiMultOp)) {
+            const auto a = index_range(operands[0], depth + 1), b = index_range(operands[1], depth + 1);
+            if (!a || !b) return unsigned_range();
+            if (op == V::VpiAddOp) return exact(a->first + b->first, a->second + b->second);
+            if (op == V::VpiSubOp) return exact(a->first - b->second, a->second - b->first);
+            if (std::max({std::llabs(a->first), std::llabs(a->second), std::llabs(b->first), std::llabs(b->second)}) >= int64_t{1} << 31) return std::nullopt;
+            const auto [low, high] = std::minmax({a->first * b->first, a->first * b->second, a->second * b->first, a->second * b->second});
+            return exact(low, high);
+        }
+        return unsigned_range();
+    }
+    // Where a select of `bits` bits can start, counted from the lowest bit of what it selects from. Negative `bits`: with -:.
+    std::optional<std::pair<int64_t, int64_t>> select_range(const Ref& b, Node* index, int64_t bits) {
+        auto range = index_range(index);
+        if (!range) return std::nullopt;
+        const int64_t more = std::llabs(bits) - 1;
+        int64_t left = 0, right = 0;
+        if (get_packed_range(b, left, right) && left < right) {
+            const int64_t up = bits < 0 ? 0 : more;
+            return std::pair(right - range->second - up, right - range->first - up);
+        }
+        const int64_t down = right + (bits < 0 ? more : 0);
+        return std::pair(range->first - down, range->second - down);
+    }
+    // Whether an index is a multiple of the width, so that a select lies inside or outside as a whole.
+    bool row_start(Node* index, uint32_t width) {
+        if (!index || index->object_type() != OT::Operation || index->get_field_int("VpiOpType") != V::VpiMultOp) return false;
+        for (Node* factor : lst(index, "Operands"))
+            if (const ConstVal value = parse_const(factor); value.ok && !value.fill && value.w <= 64 && value.v() == width) return true;
+        return false;
+    }
+
+    static LV compose_inside(LV sub, const std::string& lo, uint32_t w, std::optional<std::pair<int64_t, int64_t>> range, bool whole) {
+        const bool known = range && range->first >= 0 && range->second + w <= sub.w;
+        // What is selected in a part that can lie outside counts from that part.
+        if (sub.slice && (!known || !sub.inner.empty())) sub.inner.push_back({sub.lo, lo, sub.w, w, whole || known});
+        return joined(std::move(sub), lo, w);
+    }
+
     static LV compose(LV sub, const std::string& lo, uint32_t w) {
+        const bool outside = !sub.inner.empty();
+        return outside ? compose_inside(std::move(sub), lo, w, std::pair<int64_t, int64_t>(0, 0), true) : joined(std::move(sub), lo, w);
+    }
+
+    static LV joined(LV sub, const std::string& lo, uint32_t w) {
         sub.lo = sub.slice ? "(" + sub.lo + " + " + lo + ")" : lo;
+        if (const auto at = sub.slice ? constant_index(sub.lo) : std::nullopt) sub.lo = std::to_string(*at);
         sub.slice = true;
         sub.w = w;
         return sub;
@@ -16179,18 +16797,22 @@ protected:
     void note_write(int id) {
         if (cur_rw_) cur_rw_->writes.insert(id);
     }
-    // An element of an unpacked array at a constant index. Positions count elements here, not bits, from the first one
-    // stored: a port may name the elements of the same array with other numbers.
-    static void note_element(Access& access, const Arr* a, const std::string& index) {
+    // W bits from LO of an element of an unpacked array at a constant index, or all its bits if W is 0.
+    // Positions count bits, as if the elements were one long vector, from the first element stored:
+    // a port may name the elements of the same array with other numbers.
+    void note_element(Access& access, const Arr* a, const std::string& index, int64_t lo = 0, uint32_t w = 0) const {
+        const int64_t each = std::max<uint32_t>(a->ew, 1);
         const auto at = a->akind == 0 && !index.empty() ? constant_index(index) : std::nullopt;
-        if (at) access.insert_bits(a->id, *at - a->lo, 1);
-        else access.insert(a->id);
+        if (!w || lo < 0 || lo + w > each) { lo = 0; w = static_cast<uint32_t>(each); }
+        lo -= a->lo * each;
+        if (at) access.insert_bits(a->id, *at * each + lo, w);
+        else if (a->akind != 0 || index.empty() || !note_positions(access, a->id, index, w, a->depth, each, lo)) access.insert(a->id);
     }
     void note_store(const LV& lv) {
         if (!cur_rw_) return;
         const auto at = lv.slice ? constant_index(lv.lo) : std::nullopt;
         if (at) cur_rw_->writes.insert_bits(lv.sig->id, *at, lv.w);
-        else cur_rw_->writes.insert(lv.sig->id);
+        else if (!lv.slice || !note_positions(cur_rw_->writes, lv.sig->id, lv.lo, lv.w, lv.sig->w)) cur_rw_->writes.insert(lv.sig->id);
     }
 
     void note_force_sources(Node* rhs, int depth = 0) {
@@ -16206,14 +16828,81 @@ protected:
         for (const char* child : {"VpiIndex", "Left_range", "Right_range", "Base_expr", "Width_expr", "Prefix"})
             note_force_sources(ref1(rhs, child), depth + 1);
     }
+    // Whether a variable or argument of a subroutine is ever stored to after it was declared.
+    static bool changes_later(const Node* variable) {
+        const Node* subroutine = variable;
+        while (subroutine && subroutine->object_type() != OT::Task && subroutine->object_type() != OT::Function) subroutine = subroutine->parent;
+        if (!subroutine) return true;
+        const auto named_by = [&](Node* n) {
+            for (int depth = 0; n && depth < 64; ++depth) {
+                if (n == variable) return true;
+                n = n->object_type() == OT::HierPath && !lst(n, "Path_elems").empty() ? lst(n, "Path_elems").front() : ref1(n, "Actual_group");
+            }
+            return false;
+        };
+        std::vector<Node*> pending;
+        std::unordered_set<const Node*> seen{subroutine};
+        const auto add_children = [&](const Node* n) {
+            for (const auto& slot : n->slots())
+                for (Node* child : slot.links())
+                    if (child && child->parent == n && seen.insert(child).second) pending.push_back(child);
+        };
+        for (add_children(subroutine); !pending.empty();) {
+            Node* n = pending.back();
+            pending.pop_back();
+            switch (n->object_type()) {
+                case OT::Assignment: {
+                    std::vector<Node*> targets{ref1(n, "Lhs")};
+                    while (!targets.empty()) {
+                        Node* target = targets.back();
+                        targets.pop_back();
+                        if (named_by(target)) return true;
+                        if (target && target->object_type() == OT::Operation) std::ranges::copy(lst(target, "Operands"), std::back_inserter(targets));
+                    }
+                    break;
+                }
+                case OT::Operation: {
+                    const int64_t op = n->get_field_int("VpiOpType");
+                    if (op != V::VpiPostIncOp && op != V::VpiPostDecOp && op != V::VpiPreIncOp && op != V::VpiPreDecOp && op != V::VpiAssignmentOp) break;
+                    if (const auto operands = lst(n, "Operands"); !operands.empty() && named_by(operands[0])) return true;
+                    break;
+                }
+                case OT::MethodFuncCall: case OT::MethodTaskCall: case OT::TaskCall: case OT::FuncCall: case OT::SysFuncCall: case OT::SysTaskCall: {
+                    if (named_by(ref1(n, "Prefix"))) return true;
+                    if (n->object_type() == OT::SysTaskCall && n->name().starts_with("$display")) break;
+                    // The callee may store to an argument that isn't an input.
+                    Node* const callee = ref1(n, n->object_type() == OT::TaskCall || n->object_type() == OT::MethodTaskCall ? "Task" : "Function");
+                    const auto formals = callee ? lst(callee, "Io_decls") : std::span<Node* const>{};
+                    const auto arguments = lst(n, "Tf_call_args");
+                    for (size_t i = 0; i < arguments.size(); ++i)
+                        if (named_by(arguments[i]) && (i >= formals.size() || formals[i]->get_field_int("VpiDirection") != V::VpiInput)) return true;
+                    break;
+                }
+                default: break;
+            }
+            add_children(n);
+        }
+        return false;
+    }
+    // A variable of a running subroutine that keeps its value. Taking the value when the force starts is then the same as
+    // following the variable, which may be gone before the force is. Strictly, 6.21 keeps such variables out of a force.
+    bool ends_unchanged(const Ref& r, const Node* variable) const {
+        const bool passed = r.arr && cur_fn_ && std::ranges::any_of(cur_fn_->params, [&](const Sig* p) { return p->parr == r.arr && !p->is_static_formal; });
+        if (!variable || !(r.sig || r.arr) || (r.sig ? !r.sig->local || r.sig->is_static_formal : !r.arr->function_local && !r.arr->block_array && !passed)) return false;
+        for (const Node* n = variable; n; n = n->parent)
+            if (n->object_type() == OT::Task || n->object_type() == OT::Function) return !changes_later(variable);
+        return false;
+    }
     // Whether an expression reads a variable, so that a force has to follow it.
     bool force_reads_state(Node* rhs, int depth = 0) {
         if (!rhs) return false;
         if (depth > 64) return true;
         const OT kind = rhs->object_type();
         if (kind == OT::RefObj || kind == OT::BitSelect || kind == OT::PartSelect || kind == OT::IndexedPartSelect) {
-            const Ref r = kind == OT::RefObj ? resolve_ref(rhs) : base_of(rhs);
-            if (!r.param || r.sig || r.arr) return true;
+            Node* whole = rhs; // The variable of a select, below those of further dimensions
+            for (Node* below; (below = ref1(whole, "Actual_group")) && (below->object_type() == OT::BitSelect || below->object_type() == OT::PartSelect);) whole = below;
+            const Ref r = kind == OT::RefObj ? resolve_ref(rhs) : base_of(whole);
+            if (!ends_unchanged(r, ref1(whole, "Actual_group")) && (!r.param || r.sig || r.arr)) return true;
         }
         if (kind == OT::HierPath) return !parse_const(rhs).ok;
         for (const char* list : {"Operands", "Tf_call_args"})
@@ -16245,6 +16934,24 @@ protected:
             o += ind_s(in) + (cur_cls_ ? "_g_top->" : "") + "_apply_live_forces();\n";
     }
 
+    // The condition that all selects but the last stay inside, followed by &&.
+    static std::string inside_rows(const LV& lv) {
+        std::string test;
+        for (size_t i = 0; i + 1 < lv.inner.size(); ++i) {
+            const auto& row = lv.inner[i];
+            test += "static_cast<uint64_t>(" + row.at + ") <= " + std::to_string(static_cast<int64_t>(row.width) - row.w) + "ULL && ";
+        }
+        return test;
+    }
+    // For stores that take the position now and happen later: one outside becomes a position where nothing is stored.
+    void fold_inner(LV& lv, Node* where) {
+        if (lv.inner.empty()) return;
+        const auto last = lv.inner.back();
+        if (!last.whole && last.w > 1) unsupported(where, "delayed store to a part that can reach beyond its field or row");
+        lv.lo = "(" + inside_rows(lv) + "static_cast<uint64_t>(" + last.at + ") <= " + std::to_string(static_cast<int64_t>(last.width) - last.w) + "ULL ? " + lv.lo + " : -(int64_t{1} << 40))";
+        lv.inner.clear();
+    }
+
     void emit_raw_store(const LV& lv, const std::string& val, bool nba, bool comb, std::string& o, int in) {
         const std::string I = ind_s(in);
         if (lv.concat) {
@@ -16262,6 +16969,30 @@ protected:
                 if (!forward) off += p.w;
             }
             o += I + "}\n";
+            return;
+        }
+        if (!lv.inner.empty()) {
+            LV inside = lv;
+            inside.inner.clear();
+            const auto& last = lv.inner.back();
+            const std::string at = tmp(), value = tmp(), limit = std::to_string(static_cast<int64_t>(last.width) - last.w), J = I + "  ";
+            const std::string outer = inside_rows(lv);
+            // The index is evaluated once, unless its values are known, which tells what the store can reach.
+            if (index_values(lv.lo).empty()) inside.lo = "(" + last.from + " + " + at + ")";
+            o += I + "{ const auto " + value + " = " + val + "; const int64_t " + at + " = " + last.at + ";\n";
+            o += J + "if (" + outer + at + " >= 0 && " + at + " <= " + limit + ") {\n";
+            emit_raw_store(inside, value, nba, comb, o, in + 2);
+            o += J + "}";
+            if (!last.whole && last.w > 1) {
+                const std::string bit = tmp();
+                o += " else if (" + outer + at + " > -" + std::to_string(last.w) + " && " + at + " < " + std::to_string(last.width) + ")\n" + J + "  for (int64_t " + bit + " = std::max<int64_t>(-" + at + ", 0); " + bit + " < std::min<int64_t>(" +
+                     std::to_string(last.w) + ", " + std::to_string(last.width) + " - " + at + "); ++" + bit + ") {\n";
+                inside.lo = "(" + inside.lo + " + " + bit + ")";
+                inside.w = 1;
+                emit_raw_store(inside, slice_read(value, last.w, bit, 1), nba, comb, o, in + 3);
+                o += J + "  }";
+            }
+            o += "\n" + I + "}\n";
             return;
         }
         if (!lv.mixed_lval.empty()) {
@@ -16395,7 +17126,10 @@ protected:
             if (!s->local && !comb) {
                 const bool initial = cur_item_ && cur_item_->k == IK::Initial;
                 if (nba) s->nba_initial |= initial;
-                else (initial ? s->blk_initial : s->blk_process) = true;
+                else {
+                    (initial ? s->blk_initial : s->blk_process) = true;
+                    s->blk_called |= cur_fn_ != nullptr;
+                }
             }
             if (host_forced(s) && !shadow && !in_force_) {
                 // Complete the unforced value first. What the design sees is that value under the force.
@@ -16480,8 +17214,8 @@ protected:
             std::string fpre, fpost;
             if (fgd && s->vkind != 0) fpre = I + "if (!" + fzn + ") {\n";
             else if (fgd && swide && !shadow) {
-                const size_t nw = (s->w + 63) / 64;
-                fpost = I + "for (size_t _wi = 0; _wi < " + std::to_string(nw) + "; ++_wi) " + tgt + ".w[_wi] = (" + tgt + ".w[_wi] & ~" + fzn + ".w[_wi]) | (" + fvn + ".w[_wi] & " + fzn + ".w[_wi]);\n";
+                // Only what was written can differ from the forced bits.
+                fpost = I + "vsim_rt::hold_forced(" + tgt + ", " + fzn + ", " + fvn + (lv.slice ? ", " + wl + ", " + std::to_string(lv.w) : "") + ");\n";
             } else if (fgd && !swide && !shadow) nv = "static_cast<" + T + ">((static_cast<uint64_t>(" + nv + ") & ~" + fzn + ") | (static_cast<uint64_t>(" + fvn + ") & " + fzn + "))";
             std::string body;
             if (tr) {
@@ -16521,8 +17255,11 @@ protected:
     }
 
     // The same for a field, or bits of one, that is stored through its place.
+    std::string late_put_; // Takes the store instead, for one that waits first
+    std::string object_put() const { return !late_put_.empty() ? late_put_ : std::string(cur_cls_ ? "_g_top->" : "") + "_nba_put("; }
+
     void schedule_field_store(const LV& lv, const std::string& val, bool comb, std::string& o, int in) {
-        const std::string I = ind_s(in), put = std::string(cur_cls_ ? "_g_top->" : "") + "_nba_put(";
+        const std::string I = ind_s(in), put = object_put();
         const std::string owner = lv.owner == "this" ? kSelf : lv.owner;
         LV later = lv;
         later.mixed_lval = "(*_nd)";
@@ -16545,7 +17282,7 @@ protected:
     // the value are taken now, and the store happens with the other nonblocking ones.
     void schedule_member_store(const LV& lv, const std::string& val, bool comb, std::string& o, int in) {
         const std::string I = ind_s(in), place = acc_arr(lv.arr), member = "->" + lv.arr->cpp;
-        const std::string put = std::string(cur_cls_ ? "_g_top->" : "") + "_nba_put(";
+        const std::string put = object_put();
         const std::string owner = array_owner(lv.arr);
         LV later = lv;
         later.element = nullptr;
@@ -16568,11 +17305,26 @@ protected:
         object_nba_ = true;
     }
 
+    // A selected part can start below bit 0 of its element. Then its upper bits are stored and the others fall away.
+    static bool starts_inside(const LV& lv) {
+        return lv.w <= 1 || constant_index(lv.lo).value_or(-1) >= 0;
+    }
+    static std::string overlaps(const std::string& at, const LV& lv, uint32_t width) {
+        return at + (starts_inside(lv) ? " >= 0" : " > -" + std::to_string(lv.w)) + " && " + at + " < " + std::to_string(width);
+    }
+    static std::string placed(const std::string& value, const std::string& at, const LV& lv) {
+        if (starts_inside(lv)) return "(" + value + " << " + at + ")";
+        return "(" + at + " >= 0 ? static_cast<uint64_t>(" + value + ") << " + at + " : static_cast<uint64_t>(" + value + ") >> -" + at + ")";
+    }
+
     void emit_array_store(const LV& lv, const std::string& val, bool nba, bool comb, std::string& o, int in) {
         const std::string I = ind_s(in);
         if (lv.arr) {
             Arr* a = lv.arr;
-            if (cur_rw_) note_element(cur_rw_->writes, a, lv.idx);
+            if (cur_rw_) {
+                const auto part = lv.slice ? constant_index(lv.lo) : std::nullopt;
+                note_element(cur_rw_->writes, a, lv.idx, part.value_or(0), part ? lv.w : 0);
+            }
             const auto locate = [&] {
                 if (!lv.arr_place.empty()) { ov_arr_ = a; ov_expr_ = lv.arr_place; }
             };
@@ -16606,9 +17358,9 @@ protected:
                     if (lv.slice) {
                         const std::string l = tmp();
                         o += I + "  const int64_t " + l + " = " + lv.lo + ";\n";
-                        o += I + "  if (" + l + " >= 0 && " + l + " < " + std::to_string(a->ew) + ") {\n";
-                        mk = "((" + lit(maskv(lv.w)) + " << " + l + ") & " + lit(maskv(a->ew)) + ")";
-                        vv = "((" + staged + " << " + l + ") & " + mk + ")";
+                        o += I + "  if (" + overlaps(l, lv, a->ew) + ") {\n";
+                        mk = "(" + placed(lit(maskv(lv.w)), l, lv) + " & " + lit(maskv(a->ew)) + ")";
+                        vv = "(" + placed(staged, l, lv) + " & " + mk + ")";
                     }
                     const std::string el = tmp(), nt = tmp();
                     o += I + "  auto& " + el + " = " + acc_arr(a) + "[" + ktmp + "];\n";
@@ -16692,9 +17444,9 @@ protected:
             if (lv.slice) {
                 const std::string l = tmp();
                 o += I + "    const int64_t " + l + " = " + lv.lo + ";\n";
-                o += I + "    if (" + l + " >= 0 && " + l + " < " + std::to_string(a->ew) + ") {\n";
-                mk = "((" + lit(maskv(lv.w)) + " << " + l + ") & " + lit(maskv(a->ew)) + ")";
-                vv = "((" + staged + " << " + l + ") & " + mk + ")";
+                o += I + "    if (" + overlaps(l, lv, a->ew) + ") {\n";
+                mk = "(" + placed(lit(maskv(lv.w)), l, lv) + " & " + lit(maskv(a->ew)) + ")";
+                vv = "(" + placed(staged, l, lv) + " & " + mk + ")";
             }
             const std::string mt = tmp(), vt = tmp();
             o += I + "    const uint64_t " + mt + " = " + mk + "; const uint64_t " + vt + " = " + vv + ";\n";
@@ -16893,62 +17645,36 @@ protected:
                 }
                 o += p_ind + "_nv.push_back(" + ev + ");\n";
             };
-            bool ok_seq = true;
+            o += I + "{ " + (la->akind == 1 ? "std::vector<" : "std::deque<") + arr_elem_cpp_type(la) + "> _nv;\n";
             for (Node* op : ops) {
-                if (op && op->object_type() == OT::Operation && op->get_field_int("VpiOpType") == V::VpiMultiConcatOp) {
-                    auto mops = lst(op, "Operands");
-                    ConstVal rep = mops.size() == 2 ? parse_const(mops[0]) : ConstVal{};
-                    if (mops.size() != 2 || !rep.ok || rep.fill || rep.v() > 2147483647ULL ||
-                        (rep.sgn && const_s64(rep) < 0)) { ok_seq = false; break; }
-                }
-            }
-            if (ok_seq) {
-                o += I + "{ " + (la->akind == 1 ? "std::vector<" : "std::deque<") + arr_elem_cpp_type(la) + "> _nv;\n";
-                for (Node* op : ops) {
-                    if (op && op->object_type() == OT::Operation && op->get_field_int("VpiOpType") == V::VpiMultiConcatOp) {
-                        auto mops = lst(op, "Operands");
-                        ConstVal rep = parse_const(mops[0]);
-                        const std::string rv = tmp();
-                        o += I + "  for (uint64_t " + rv + " = 0; " + rv + " < " + std::to_string(rep.v()) + "ULL; ++" + rv + ") {\n";
-                        if (mops[1] && mops[1]->object_type() == OT::Operation &&
-                            (mops[1]->get_field_int("VpiOpType") == V::VpiConcatOp ||
-                             mops[1]->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp) &&
-                            !la->elem_mixed_rec) {
-                            for (Node* sub : lst(mops[1], "Operands")) push_one(sub, I + "    ");
-                        } else {
-                            push_one(mops[1], I + "    ");
-                        }
-                        o += I + "  }\n";
+                // An item {n{x}} is one vector or text, so one element (IEEE 1800-2023 10.10.3).
+                // Unpacked concatenation splices a sequence, even when empty.
+                // Keep the destination intact until all aliased reads finish.
+                if (is_concat) {
+                    if (Arr* src = queue_slice(op)) {
+                        if (!slice_compatible(la, src)) unsupported(op, "incompatible queue slice splice");
+                        else o += I + "  { const auto _part = " + read_slice(op, src) +
+                            "; _nv.insert(_nv.end(), _part.begin(), _part.end()); }\n";
                         continue;
                     }
-                    // Unpacked concatenation splices a sequence, even when empty.
-                    // Keep the destination intact until all aliased reads finish.
-                    if (is_concat) {
-                        if (Arr* src = queue_slice(op)) {
-                            if (!slice_compatible(la, src)) unsupported(op, "incompatible queue slice splice");
-                            else o += I + "  { const auto _part = " + read_slice(op, src) +
-                                "; _nv.insert(_nv.end(), _part.begin(), _part.end()); }\n";
-                            continue;
+                    if (Arr* src = resolve_arr_expr(op)) {
+                        if ((src->akind != 1 && src->akind != 2) ||
+                            src->elem_cls != la->elem_cls || src->elem_is_str != la->elem_is_str ||
+                            src->elem_mixed_rec != la->elem_mixed_rec ||
+                            src->ew != la->ew || src->esgn != la->esgn) {
+                            unsupported(op, "unsupported unpacked concatenation domain");
+                        } else {
+                            if (cur_rw_) cur_rw_->reads.insert(src->id);
+                            o += I + "  { const auto& _src = " + arr_expr_cpp(op) +
+                                 "; _nv.insert(_nv.end(), _src.begin(), _src.end()); }\n";
                         }
-                        if (Arr* src = resolve_arr_expr(op)) {
-                            if ((src->akind != 1 && src->akind != 2) ||
-                                src->elem_cls != la->elem_cls || src->elem_is_str != la->elem_is_str ||
-                                src->elem_mixed_rec != la->elem_mixed_rec ||
-                                src->ew != la->ew || src->esgn != la->esgn) {
-                                unsupported(op, "unsupported unpacked concatenation domain");
-                            } else {
-                                if (cur_rw_) cur_rw_->reads.insert(src->id);
-                                o += I + "  { const auto& _src = " + arr_expr_cpp(op) +
-                                     "; _nv.insert(_nv.end(), _src.begin(), _src.end()); }\n";
-                            }
-                            continue;
-                        }
+                        continue;
                     }
-                    push_one(op, I + "  ");
                 }
-                o += I + "  " + ac + " = std::move(_nv); }\n";
-                return true;
+                push_one(op, I + "  ");
             }
+            o += I + "  " + ac + " = std::move(_nv); }\n";
+            return true;
         }
         return false;
     }
@@ -17198,7 +17924,21 @@ protected:
 
     void emit_stream_push_elem(Arr* a, const std::string& elem_expr, const std::string& bs,
                                std::string& o, const std::string& I) {
-        if (a->elem_mixed_rec) {
+        if (a->row) {
+            // Maps have no place in a stream (IEEE 1800-2023 11.4.14.1).
+            if (a->row->akind == 3 || a->row->elem_cls || a->row->elem_is_event || !a->row->elem_vif_def.empty())
+                unsupported(top_node_, "streaming an array of arrays of this type");
+            const std::string row = tmp(), at = tmp();
+            if (!a->row->akind && a->row->left > a->row->right) {
+                o += I + "{ const auto& " + row + " = " + elem_expr + "; for (size_t " + at + " = " + row + ".size(); " + at + "-- > 0;) {\n";
+                emit_stream_push_elem(a->row, row + "[" + at + "]", bs, o, I + "  ");
+                o += I + "} }\n";
+            } else {
+                o += I + "for (const auto& " + row + " : " + elem_expr + ") {\n";
+                emit_stream_push_elem(a->row, row, bs, o, I + "  ");
+                o += I + "}\n";
+            }
+        } else if (a->elem_mixed_rec) {
             emit_mixed_record_stream_pack(elem_expr, a->elem_mixed_rec, bs, o, I);
         } else if (a->elem_is_str) {
             o += I + bs + ".push_str(" + elem_expr + ");\n";
@@ -17580,7 +18320,7 @@ protected:
         const bool is_arr_cast = (rop == V::VpiCastOp && unwrap_ts(ref1(rhs, "Typespec")) &&
                                   unwrap_ts(ref1(rhs, "Typespec"))->object_type() == OT::ArrayTypespec);
         if (rop != V::VpiStreamLROp && rop != V::VpiStreamRLOp && !is_arr_cast) return false;
-        if (!dst->axes.empty() || dst->elem_cls || dst->elem_is_event || !dst->elem_vif_def.empty() || dst->akind == 3) {
+        if (dst->row || !dst->axes.empty() || dst->elem_cls || dst->elem_is_event || !dst->elem_vif_def.empty() || dst->akind == 3) {
             unsupported(rhs, "streaming into incompatible unpacked array");
             return true;
         }
@@ -17646,7 +18386,7 @@ protected:
         if (!n || n->object_type() == OT::Constant) return {};
         const Arr* array = resolve_arr_expr(n);
         std::vector<Node*> indices;
-        bool unsized = (array && (array->akind == 1 || array->akind == 2 || array->elem_is_str || !array->axes.empty())) || is_unsized_stream(n) || is_str_expr(n) || nested_rows(n, indices);
+        bool unsized = (array && (array->akind == 1 || array->akind == 2 || array->elem_is_str || array->row || !array->axes.empty())) || is_unsized_stream(n) || is_str_expr(n) || nested_rows(n, indices);
         if (!unsized && (n->object_type() == OT::RefObj || n->object_type() == OT::HierPath || n->object_type() == OT::BitSelect)) {
             const MixedRecAccess member = resolve_mixed_rec_access(n);
             const Ref whole = n->object_type() == OT::RefObj ? resolve_ref(n) : Ref{};
@@ -17735,7 +18475,7 @@ protected:
                 la->elem_cls != rsub->arr->elem_cls) {
                 unsupported(rhs, "incompatible fixed sub-array initializer");
             } else {
-                if (cur_rw_) { cur_rw_->reads.insert(rsub->arr->id); cur_rw_->writes.insert(la->id); }
+                if (cur_rw_) { note_subarray(cur_rw_->reads, *rsub); cur_rw_->writes.insert(la->id); }
                 const std::string pfx = "_fs_" + std::to_string(next_name_++);
                 o += I + "{\n";
                 emit_fixed_subarray_base(*rsub, pfx, o, I + "  ");
@@ -17978,6 +18718,9 @@ protected:
 
     // Assigns, and asks for another pass of a settle loop when that changed a whole array.
     void gen_assign(Node* lhs, Node* rhs, bool blocking, bool comb, std::string& o, int in, Node* lscope, Node* rscope) {
+        // Logic settles until nothing changes, so its nonblocking stores happen at once. In the queue of an array they
+        // would wait for the next clock edge.
+        blocking |= comb;
         // The value is computed before the target is determined (IEEE 1800-2023 4.9.3), as in a[i] = f() where f changes i.
         // In a[i] = new[n], n is taken first.
         const bool allocates = rhs && rhs->object_type() == OT::FuncCall && rhs->name().starts_with("__");
@@ -18022,7 +18765,7 @@ protected:
             }
         }
         Arr* whole = nullptr;
-        if (comb && blocking && gen_record_assign(lhs, rhs, o, in, lscope, rscope)) return;
+        if (comb && blocking && (!cur_item_ || cur_item_->owned.empty()) && gen_record_assign(lhs, rhs, o, in, lscope, rscope)) return;
         if (track_ && comb && blocking && lhs && lhs->object_type() != OT::Operation) {
             Node* const outer = std::exchange(cur_scope_, lscope);
             whole = resolve_arr_expr(lhs);
@@ -18043,6 +18786,21 @@ protected:
     void gen_assign_once(Node* lhs, Node* rhs, bool blocking, bool comb, std::string& o, int in, Node* lscope, Node* rscope) {
         Node* save = cur_scope_;
         const std::string I = ind_s(in);
+        if (blocking && gen_owned_elements(lhs, rhs, comb, o, in, lscope, rscope)) return;
+        if (cur_fn_ && blocking && !noting_variable_ && lhs && lhs->object_type() == OT::RefObj) {
+            Node* const scope = std::exchange(cur_scope_, lscope);
+            Sig* const target = resolve_ref(lhs).sig;
+            cur_scope_ = scope;
+            if (target && target->local && target->vkind == 0) { // What it reads only counts if the variable is read.
+                Access outer = std::exchange(argument_uses_, {});
+                noting_variable_ = true;
+                gen_assign_once(lhs, rhs, blocking, comb, o, in, lscope, rscope);
+                noting_variable_ = false;
+                variable_uses_[target].merge(argument_uses_);
+                argument_uses_ = std::move(outer);
+                return;
+            }
+        }
         cur_scope_ = lscope;
         if (!blocking && !clocking_blocks_.empty() && lhs && lhs->object_type() == OT::HierPath) {
             if (auto cbo = resolve_clocking_output(lhs, lscope); cbo.ok && cbo.target_expr && cbo.output_skew_ticks == 0) {
@@ -18360,7 +19118,7 @@ protected:
                 return;
             }
             if (!blocking) schedules_whole(da);
-            if (cur_rw_) cur_rw_->writes.insert(da->id);
+            if (cur_rw_) note_subarray(cur_rw_->writes, *dsub);
             const std::string dpfx = "_fd_" + std::to_string(next_name_++);
             o += I + "{\n";
             emit_fixed_subarray_base(*dsub, dpfx, o, I + "  ");
@@ -18390,7 +19148,7 @@ protected:
                         unsupported(src, "incompatible fixed sub-array store source");
                         return;
                     }
-                    if (cur_rw_) cur_rw_->reads.insert(rsub->arr->id);
+                    if (cur_rw_) note_subarray(cur_rw_->reads, *rsub);
                     const std::string spfx = "_fs_" + std::to_string(next_name_++);
                     emit_fixed_subarray_base(*rsub, spfx, o, ind);
                     o += ind + "const auto& _src = " + acc_arr(rsub->arr) + ";\n";
@@ -18666,7 +19424,7 @@ protected:
         // 3. Whole array assignment (`a = new[N]`, `q = {}`, `a = b`, `a = '{...}`)
         if (Arr* la = resolve_arr_expr(lhs)) {
             note_write(la->id); // for every form below: a default without it looks like the only driver and would run just once
-            if (la->row || has_projection(rhs)) {
+            if (la->row || has_projection(rhs) || takes_row(rhs)) {
                 if (!blocking || la->queue_limit) unsupported(lhs, "nonblocking or bounded assignment of an array value");
                 const std::string target = arr_expr_cpp(lhs);
                 if (cur_rw_) cur_rw_->writes.insert(la->id);
@@ -18840,7 +19598,7 @@ protected:
                                 unsupported(rhs,"incompatible associative distinct result");
                             else o+=I+"vsim_distinct<"+(index?"true":"false")+">("+sc+", "+ac+");\n";
                         } else if (mn == "unique")
-                            o += I + "{ auto _src = " + sc + "; " + ac + ".clear(); for (const auto& _e : _src) { bool _d = false; for (const auto& _x : " + ac + ") if (vsim_seq_val(_x) == vsim_seq_val(_e)) { _d = true; break; } if (!_d) " + ac + ".push_back(static_cast<std::decay_t<decltype(" + ac + "[0])>>(vsim_seq_val(_e))); } }\n";
+                            o += I + "{ auto _src = " + sc + "; " + ac + ".clear(); for (const auto& _e : _src) { bool _d = false; for (const auto& _x : " + ac + ") if (_x == _e) { _d = true; break; } if (!_d) " + ac + ".push_back(static_cast<std::decay_t<decltype(" + ac + "[0])>>(_e)); } }\n";
                         else
                             o += I + "{ auto _src = " + sc + "; " + ac + ".clear(); for (size_t _i = 0; _i < _src.size(); ++_i) { bool _d = false; for (size_t _j = 0; _j < _i; ++_j) if (_src[_j] == _src[_i]) { _d = true; break; } if (!_d) " + ac + ".push_back(static_cast<std::decay_t<decltype(" + ac + "[0])>>(_i)); } }\n";
                         (void)sa;
@@ -18891,7 +19649,7 @@ protected:
                         unsupported(rhs, "incompatible fixed sub-array assignment");
                     } else {
                         if (!blocking) schedules_whole(la);
-                        if (cur_rw_) { cur_rw_->reads.insert(rsub->arr->id); cur_rw_->writes.insert(la->id); }
+                        if (cur_rw_) { note_subarray(cur_rw_->reads, *rsub); cur_rw_->writes.insert(la->id); }
                         const std::string pfx = "_fs_" + std::to_string(next_name_++);
                         o += I + "{\n";
                         emit_fixed_subarray_base(*rsub, pfx, o, I + "  ");
@@ -19543,6 +20301,10 @@ protected:
             cur_scope_ = save;
             return;
         }
+        if (blocking && gen_owned_bits(rhs, lv, comb, o, in, lscope)) {
+            cur_scope_ = save;
+            return;
+        }
         SW rs = self(rhs);
         uint32_t W = std::max(lv.w, rs.w);
         // Concatenations are unsigned and self-determined. Fusing only
@@ -19986,13 +20748,15 @@ protected:
     // combinational process is pending until the process has settled. Evaluating
     // the process again drops the report, so a glitch is never reported.
     std::map<std::tuple<const Node*, std::string, bool>, size_t> qual_sites_;
-    std::vector<std::string> qual_reports_;
+    struct QualReport { std::string text, mask; int sense = -1; }; // sense: of a block divided into pieces, see gen_comb_item
+    std::vector<QualReport> qual_reports_;
 
     // Every settling pass evaluates every combinational process, but a process only
     // runs again when something it reads has changed. Its messages and violation
     // reports follow that rule through _vis, which its item computes first.
     const Item* comb_item_ = nullptr;
     std::vector<size_t> comb_quals_;
+    std::set<std::string> comb_masks_; // the kinds of checks in it
     bool comb_visible_ = false;
     std::map<const Item*, size_t> sense_ids_;
 
@@ -20016,6 +20780,7 @@ protected:
         comb_item_ = &it;
         comb_visible_ = false;
         comb_quals_.clear();
+        comb_masks_.clear();
         std::string body;
         gen_stmt(it.body, body, 3, true);
         comb_item_ = nullptr;
@@ -20025,9 +20790,26 @@ protected:
         const CallEffects calls = effects_of_calls(it.body);
         const bool effects = calls.counts || calls.shows || has_visible_effect(it.body, false);
         if (effects) comb_visible_ = true;
-        if (comb_visible_) {
+        // A piece of a divided block runs when its own inputs change, but the block, and with it the check, runs again when
+        // any input of the block changes. So such a piece only keeps what is violated, and _qual_report() decides once the
+        // logic has settled whether the block ran. A violation that has gone lets the next one count as new.
+        if (!comb_visible_ && !comb_quals_.empty() && it.grp >= 0) {
+            const size_t sense = sense_ids_.try_emplace(&it, sense_ids_.size()).first->second;
+            const std::string id = std::to_string(sense);
+            std::string none;
+            for (size_t q : comb_quals_) {
+                qual_reports_[q].sense = static_cast<int>(sense);
+                it.code += "      _qual" + std::to_string(q) + ".clear();\n";
+                none += (none.empty() ? "" : " && ") + std::string("_qual") + std::to_string(q) + ".empty()";
+            }
+            for (const auto& mask : comb_masks_) it.code += "      constexpr bool _on" + mask + " = true;\n";
+            it.code += body + "      if (" + none + ") _ran" + id + " = false;\n      _again" + id + " = true;\n    }\n";
+            return;
+        }
+        if (comb_visible_ || !comb_quals_.empty()) {
             const size_t id = sense_ids_.try_emplace(&it, sense_ids_.size()).first->second;
             it.code += "      const bool _vis = _sense" + std::to_string(id) + "();\n";
+            for (const auto& mask : comb_masks_) it.code += "      const bool _on" + mask + " = _vis && " + assertions() + ".enabled(" + mask + ");\n";
             if (effects) body = "      if (_vis || !_senses" + std::to_string(id) + ")\n" + "      {\n" + body + "      }\n";
             if (!comb_quals_.empty()) {
                 it.code += "      if (_vis) {";
@@ -20036,8 +20818,31 @@ protected:
             }
         }
         it.code += body;
-        if (comb_visible_) it.code += "      if (_vis) _keep" + std::to_string(sense_ids_.at(&it)) + "();\n";
+        if (sense_ids_.contains(&it)) it.code += "      if (_vis) _keep" + std::to_string(sense_ids_.at(&it)) + "();\n";
         it.code += "    }\n";
+    }
+    // A piece of a divided block that prints does so whenever the block runs. So it reads what the whole block reads, and is
+    // placed after the logic that makes those values and woken by them. (_qual_report() looks after pieces that only check.)
+    void share_block_reads() {
+        std::map<int, std::vector<Item*>> printing;
+        for (const auto& it : items_)
+            if (it->grp >= 0 && sense_ids_.contains(it.get()) &&
+                std::ranges::none_of(qual_reports_, [&](const QualReport& q) { return q.sense == static_cast<int>(sense_ids_.at(it.get())); }))
+                printing[it->grp].push_back(it.get());
+        if (printing.empty()) return;
+        std::map<int, Access> reads;
+        std::map<int, std::set<int>> writes;
+        std::unordered_map<int, std::set<int>> writers; // of a variable: the blocks, and -1 for anything else
+        for (const auto& it : items_) {
+            for (int w : it->rw.writes) writers[w].insert(it->grp);
+            if (!printing.contains(it->grp)) continue;
+            for (int r : it->rw.reads) reads[it->grp].join(it->rw.reads, r, r);
+            writes[it->grp].insert(it->rw.writes.begin(), it->rw.writes.end());
+        }
+        for (const auto& [block, pieces] : printing)
+            for (int r : reads[block])
+                if (!writes[block].contains(r) || writers[r].size() > 1)
+                    for (Item* it : pieces) it->rw.reads.join(reads[block], r, r);
     }
     // Blocks whose effects are seen outside wait for the end of startup, so the logic settles once more then.
     std::string wake_visible() const { return skips_settle_ && !sense_ids_.empty() ? "    _changed = ~0ULL;\n" : ""; }
@@ -20084,6 +20889,8 @@ protected:
                 }
             const std::string id = std::to_string(found->second);
             o += "  bool _ran" + id + " = false;\n";
+            if (std::ranges::any_of(qual_reports_, [&](const QualReport& q) { return q.sense == static_cast<int>(found->second); }))
+                o += "  bool _again" + id + " = false;\n";
             comparable = comparable && known == reads.size() && !values.empty();
             std::string same, keep, after;
             for (size_t i = 0; comparable && i < values.size(); ++i) {
@@ -20103,15 +20910,23 @@ protected:
         return o;
     }
 
+    // Whether the violations of a combinational block wait until it has settled.
+    bool queues_reports(bool comb) const { return compat() && comb && !cur_cls_ && !cur_fn_ && comb_item_ && opts_.threads <= 1; }
+    // The condition under which a violation counts. MASK is the kind of check, as in $assertcontrol.
+    std::string qual_enabled(const std::string& mask, bool comb) {
+        if (queues_reports(comb)) return comb_masks_.insert(mask), "_on" + mask;
+        const std::string on = assertions() + ".enabled(" + mask + ")";
+        return comb ? "(" + std::string(cur_cls_ ? "_g_top->" : "") + visible_now(comb) + " && " + on + ")" : on;
+    }
     // The statements that report a violation, or that queue the report.
-    std::string qual_violation(Node* s, const std::string& call, const std::string& value, bool multi, bool comb) {
+    std::string qual_violation(Node* s, const std::string& call, const std::string& value, bool multi, bool comb, const std::string& mask = {}) {
         const std::string owner = cur_cls_ ? "_g_top->" : "";
         const std::string stop = opts_.stop_fail ? owner + "_record_task(true, true); " : "";
         if (!compat()) return stop;
-        if (!comb || cur_cls_ || cur_fn_ || !comb_item_ || opts_.threads > 1) return "{ const uint64_t _v = " + value + "; (void)_v; " + owner + call + " } " + stop;
+        if (!queues_reports(comb)) return "{ const uint64_t _v = " + value + "; (void)_v; " + owner + call + " } " + stop;
         const auto [site, added] = qual_sites_.try_emplace({s, format_scope(), multi}, qual_reports_.size());
         if (added) qual_reports_.emplace_back();
-        qual_reports_[site->second] = call + " " + stop;
+        qual_reports_[site->second] = {call + " " + stop, mask};
         comb_quals_.push_back(site->second);
         return "_qual" + std::to_string(site->second) + ".push_back(" + value + "); _qual_any = true;";
     }
@@ -20121,7 +20936,19 @@ protected:
         for (size_t i = 0; i < qual_reports_.size(); ++i) {
             const std::string q = "_qual" + std::to_string(i);
             o += "  std::vector<uint64_t> " + q + ";\n";
-            body += "    for (const auto _found = std::exchange(" + q + ", {}); const uint64_t _v : _found) { (void)_v; " + qual_reports_[i] + "}\n";
+            const auto& report = qual_reports_[i];
+            const std::string id = std::to_string(report.sense);
+            if (report.sense < 0) {
+                body += "    for (const auto _found = std::exchange(" + q + ", {}); const uint64_t _v : _found) { (void)_v; " + report.text + "}\n";
+                continue;
+            }
+            if (i == 0 || qual_reports_[i - 1].sense != report.sense) { // the first of its piece
+                std::string held = "!" + q + ".empty()";
+                for (size_t j = i + 1; j < qual_reports_.size() && qual_reports_[j].sense == report.sense; ++j) held += " || !_qual" + std::to_string(j) + ".empty()";
+                body += "    bool _runs" + id + " = false;\n    if (" + held + ") {\n      _qual_any = true;\n      _runs" + id +
+                        " = (_senses" + id + " || std::exchange(_again" + id + ", false)) && _sense" + id + "();\n    }\n";
+            }
+            body += "    if (_runs" + id + " && " + assertions() + ".enabled(" + report.mask + ")) for (const uint64_t _v : " + q + ") { (void)_v; " + report.text + "}\n";
         }
         return o + "  void _qual_report() {\n    if (!_qual_any) return;\n    _qual_any = false;\n" + body + "  }\n";
     }
@@ -20192,12 +21019,12 @@ protected:
         const char* qkind = qual == 2 ? "priority" : "unique";
         auto emit_violation = [&](std::string& dst, int d) {
             const std::string D = ind_s(d);
-            std::string en = assertions() + ".enabled(" + (qual == 2 ? "128" : qual == 3 ? "64" : "32") + ")";
-            if (comb && !coro) en = "(" + (cur_cls_ ? owner : "") + visible_now(comb) + " && " + en + ")";
+            const std::string mask = qual == 2 ? "128" : qual == 3 ? "64" : "32";
+            const std::string en = qual_enabled(mask, comb && !coro);
             const std::string call = "_ctx->qualifierViolation(\"" + std::string(qkind) + "\", \"if\", \"" +
                 cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\", " +
                 (opts_.stop_fail ? "true" : "false") + ");";
-            dst += D + "if (" + en + ") {\n" + D + "  " + qual_violation(s, call, "0", false, comb && !coro) + "\n";
+            dst += D + "if (" + en + ") {\n" + D + "  " + qual_violation(s, call, "0", false, comb && !coro, mask) + "\n";
             if (opts_.stop_fail && coro) dst += D + "  if (_proc->state == vsim_rt::VProc::KILLED || " + owner + "_finished) co_return;\n";
             dst += D + "}\n";
         };
@@ -20391,7 +21218,7 @@ protected:
         cur_rw_ = outer;
         use_sources(own); // Combinational logic may write what a copy shares
         if (intersects(own.reads, settle_outputs_))
-            for (size_t k = 0; k < parts_.size(); ++k) o += ind_s(in) + "eval_comb" + std::to_string(k) + "();\n";
+            o += ind_s(in) + "_settle_reads();\n";
         o += body;
         outer->reads.merge(own.reads);
         outer->writes.merge(own.writes);
@@ -20420,6 +21247,19 @@ protected:
         settle_exports_ = std::any_of(fns_.begin(), fns_.end(), [&](const auto& f) {
             return f->is_dpi_export && intersects(f->rwset.writes, settle_inputs_);
         });
+    }
+
+    // Compilers limit nested brackets, and Clang for Windows can't get a stack for more than 744. Generated code that nests
+    // deeper than this leaves out the brackets that it can do without.
+    static constexpr int kDeep = 64;
+    Node* branch_ = nullptr;  // The statement that fills a pair of braces, in deeply nested code
+    int expr_depth_ = 0;      // Operators around the expression that is being written
+
+    // A statement that `if` or `case` has put in braces of its own
+    void gen_branch(Node* s, std::string& o, int in, bool comb) {
+        Node* outer = std::exchange(branch_, in > kDeep ? s : nullptr);
+        gen_stmt(s, o, in, comb);
+        branch_ = outer;
     }
 
     void gen_plain_stmt(Node* s, std::string& o, int in, bool comb) {
@@ -20516,7 +21356,11 @@ protected:
                 const bool is_fork = s->object_type() == OT::ForkStmt || s->object_type() == OT::NamedFork;
                 const auto outer_arrays = active_block_arrays_;
                 const size_t outer_frames = frame_vars_.size();
-                o += I + "{\n";
+                const bool target = (s->object_type() == OT::NamedBegin || s->object_type() == OT::NamedFork) &&
+                                    ((s->object_type() == OT::NamedBegin && s->name() == "$vfe$randsequence") ||
+                                     contains_disable_of(s, s));
+                const bool braces = s != branch_ || is_fork || target || !lst(s, "Variables").empty() || !lst(s, "Named_events").empty();
+                if (braces) o += I + "{\n";
                 for (Node* bv : lst(s, "Variables")) {
                     if (auto it = arr_by_node_.find(bv); it != arr_by_node_.end() && it->second->block_array) {
                         // C++ scope handles normal exit, continue, break and unwinding.
@@ -20549,12 +21393,16 @@ protected:
                         cur_scope_ = saved;
                         continue;
                     }
+                    // One that is too large for the stack belongs to the model.
+                    if (auto it = arr_by_node_.find(bv); it != arr_by_node_.end() && bv->get_field_bool("VpiAutomatic") && !it->second->akind && it->second->axes.empty())
+                        o += I + "  std::ranges::fill(" + acc_arr(it->second) + ", std::ranges::range_value_t<" + "decltype(" + acc_arr(it->second) + ")>{});\n";
                     auto bit = sig_by_node_.find(bv);
                     if (bit == sig_by_node_.end() || !bit->second->blk_init) continue;
                     Sig* l = bit->second;
                     const std::string lcpp = (cur_cls_ && !l->local) ? ("_g_top->" + l->cpp) : l->cpp;
                     Node* saved_scope = cur_scope_;
                     cur_scope_ = s;
+                    name_initial(l);
                     // A block can be entered many times within one activation.
                     // Uninitialized two-state values and handles start afresh.
                     if (l->mixed_record) emit_mixed_record_assign(lcpp, l->mixed_record, l->init, s, o, I + "  ");
@@ -20587,9 +21435,6 @@ protected:
                     else o += I + "  " + lcpp + " = vsim_rt::VEvent{};\n";
                     cur_scope_ = saved_scope;
                 }
-                const bool target = (s->object_type() == OT::NamedBegin || s->object_type() == OT::NamedFork) &&
-                                    ((s->object_type() == OT::NamedBegin && s->name() == "$vfe$randsequence") ||
-                                     contains_disable_of(s, s));
                 if (target) block_exits_.emplace(s, "_exit_blk_" + std::to_string(next_tmp_++));
                 Node* saved_blk_scope = cur_scope_;
                 cur_scope_ = s;
@@ -20609,7 +21454,7 @@ protected:
                 cur_scope_ = saved_blk_scope;
                 active_block_arrays_ = outer_arrays;
                 close_frame_block(outer_frames, o, I + "  ");
-                o += I + "}\n";
+                if (braces) o += I + "}\n";
                 if (target) {
                     o += I + block_exits_.at(s) + ":;\n";
                     block_exits_.erase(s);
@@ -20632,7 +21477,7 @@ protected:
                 const std::string condition = nz(gen(c, sc.w, sc.s), sc.w);
                 o += I + "if (" + (one_branch ? "VSIM_ONE_BRANCH(" + condition + ")" : condition) + ") {\n";
                 if (has_sva) proc_sva_conds_.push_back(sva_gc);
-                gen_stmt(ref1(s, "VpiStmt"), o, in + 1, comb);
+                gen_branch(ref1(s, "VpiStmt"), o, in + 1, comb);
                 if (const auto exit = loop_exits_.find(s); exit != loop_exits_.end())
                     o += I + "  if (" + nz(gen(exit->second, 1, false), 1) + ") break;\n";
                 if (has_sva) proc_sva_conds_.pop_back();
@@ -20640,7 +21485,7 @@ protected:
                 if (Node* e = ref1(s, "VpiElseStmt")) {
                     o += " else {\n";
                     if (has_sva) proc_sva_conds_.push_back("!" + sva_gc);
-                    gen_stmt(e, o, in + 1, comb);
+                    gen_branch(e, o, in + 1, comb);
                     if (has_sva) proc_sva_conds_.pop_back();
                     o += I + "}";
                 }
@@ -20836,25 +21681,25 @@ protected:
                                       : (qual == 2 ? "priority" : qual == 3 ? "unique0" : "unique");
                     auto emit_case_violation = [&](std::string& dst, int d, bool multi = false) {
                         const std::string D = ind_s(d);
-                        std::string en = assertions() + ".enabled(" + (qual == 2 ? "128" : is_u0 ? "64" : "32") + ")";
-                        if (comb) en = "(" + (cur_cls_ ? owner : "") + visible_now(comb) + " && " + en + ")";
+                        const std::string mask = qual == 2 ? "128" : is_u0 ? "64" : "32";
+                        const std::string en = qual_enabled(mask, comb);
                         const uint32_t width = is_str_case ? 0 : W;
                         const std::string value = is_real_case || width == 0 || width > 64 ? "0" : "static_cast<uint64_t>(" + cv + ")";
                         dst += D + "if (" + en + ") {\n" + D + "  " +
-                               qual_violation(s, case_report(s, qkind, multi, is_real_case, width), value, multi, comb) + "\n" + D + "}\n";
+                               qual_violation(s, case_report(s, qkind, multi, is_real_case, width), value, multi, comb, mask) + "\n" + D + "}\n";
                     };
                     if (qual == 2 && !spar) {
                         for (size_t ai = 0; ai < arms.size(); ++ai) {
                             o += I + "  " + (ai == 0 ? "" : "else ") + "if (" + arms[ai].first + ") {\n";
                             if (has_sva) proc_sva_conds_.push_back(sva_arm_guards[ai]);
-                            gen_stmt(arms[ai].second, o, in + 2, comb);
+                            gen_branch(arms[ai].second, o, in + 2, comb);
                             if (has_sva) proc_sva_conds_.pop_back();
                             o += I + "  }\n";
                         }
                         if (has_def) {
                             o += I + (arms.empty() ? "  {\n" : "  else {\n");
                             if (has_sva && !sva_arm_guards.back().empty()) proc_sva_conds_.push_back(sva_arm_guards.back());
-                            gen_stmt(def, o, in + 2, comb);
+                            gen_branch(def, o, in + 2, comb);
                             if (has_sva && !sva_arm_guards.back().empty()) proc_sva_conds_.pop_back();
                             o += I + "  }\n";
                         } else {
@@ -20881,14 +21726,14 @@ protected:
                         for (size_t ai = 0; ai < arms.size(); ++ai) {
                             o += (ai == 0 ? I + "  if (" : " else if (") + qpick + " == " + std::to_string(ai) + ") {\n";
                             if (has_sva) proc_sva_conds_.push_back(sva_arm_guards[ai]);
-                            gen_stmt(arms[ai].second, o, in + 2, comb);
+                            gen_branch(arms[ai].second, o, in + 2, comb);
                             if (has_sva) proc_sva_conds_.pop_back();
                             o += I + "  }";
                         }
                         if (has_def) {
                             o += arms.empty() ? (I + "  {\n") : " else {\n";
                             if (has_sva && !sva_arm_guards.back().empty()) proc_sva_conds_.push_back(sva_arm_guards.back());
-                            gen_stmt(def, o, in + 2, comb);
+                            gen_branch(def, o, in + 2, comb);
                             if (has_sva && !sva_arm_guards.back().empty()) proc_sva_conds_.pop_back();
                             o += I + "  }";
                         }
@@ -20898,14 +21743,14 @@ protected:
                     for (size_t ai = 0; ai < arms.size(); ++ai) {
                         o += I + "  " + (ai == 0 ? "" : "else ") + "if (" + arms[ai].first + ") {\n";
                         if (has_sva) proc_sva_conds_.push_back(sva_arm_guards[ai]);
-                        gen_stmt(arms[ai].second, o, in + 2, comb);
+                        gen_branch(arms[ai].second, o, in + 2, comb);
                         if (has_sva) proc_sva_conds_.pop_back();
                         o += I + "  }\n";
                     }
                     if (has_def) {
                         o += I + (arms.empty() ? "  {\n" : "  else {\n");
                         if (has_sva && !sva_arm_guards.back().empty()) proc_sva_conds_.push_back(sva_arm_guards.back());
-                        gen_stmt(def, o, in + 2, comb);
+                        gen_branch(def, o, in + 2, comb);
                         if (has_sva && !sva_arm_guards.back().empty()) proc_sva_conds_.pop_back();
                         o += I + "  }\n";
                     }
@@ -21110,6 +21955,11 @@ protected:
                 return;
             }
             case OT::Assignment: {
+                if (comb && !s->get_field_bool("VpiBlocking") && resolve_clocking_output(ref1(s, "Lhs"), cur_scope_).ok) {
+                    unsupported(s, "clocking output driven by combinational logic");
+                    return;
+                }
+                if (emit_clocking_drive(s, o, in, true)) return;
                 if ((ref1(s, "Delay_control") || ref1(s, "Event_control")) && opts_.allow_delays) {
                     if (!comb && emit_late_store(s, o, in)) return;
                     calendar_limit(s, "intra-assignment timing control requires two-state coroutine execution");
@@ -21224,7 +22074,7 @@ protected:
                 }
                 gen_fn(f);
                 if (cur_rw_) {
-                    cur_rw_->reads.insert(f->rwset.reads.begin(), f->rwset.reads.end());
+                    for (int id : f->rwset.reads) cur_rw_->reads.join(f->rwset.reads, id, id);
                     cur_rw_->writes.insert(f->rwset.writes.begin(), f->rwset.writes.end());
                 }
                 auto args = lst(s, "Tf_call_args");
@@ -21484,8 +22334,9 @@ protected:
             case OT::AssertStmt:
             case OT::Assume:
             case OT::Cover: {
-                if (!opts_.assertions) return;
+                if (!opts_.assertions || never_fails(s)) return;
                 // Procedural concurrent assertion: register with procedural SVA list once.
+                if (cur_item_) cur_item_->holds_assertion = true;
                 std::string pg;
                 for (const auto& g : proc_sva_conds_) {
                     if (!g.empty()) pg = pg.empty() ? g : ("(" + pg + ") && (" + g + ")");
@@ -21498,7 +22349,7 @@ protected:
             case OT::ImmediateAssert:
             case OT::ImmediateAssume:
             case OT::ImmediateCover: {
-                if (!opts_.assertions) return;
+                if (!opts_.assertions || never_fails(s)) return;
                 Node* c = ref1(s, "Expr");
                 if (!c) { unsupported(s, "missing immediate assertion expression"); return; }
                 const bool cover = s->object_type() == OT::ImmediateCover;
@@ -21614,12 +22465,12 @@ protected:
                     const OT ot = x->object_type();
                     if (ot == OT::RefObj) {
                         Ref r = resolve_ref(x);
-                        return (r.sig && ((r.sig->local && !r.sig->is_static_formal) || r.sig->is_net || r.sig == lv.sig)) ||
+                        return (r.sig && ((r.sig->local && !r.sig->is_static_formal) || r.sig == lv.sig)) ||
                                (r.arr && (r.arr->function_local || r.arr->block_array));
                     }
                     if (ot == OT::BitSelect || ot == OT::PartSelect || ot == OT::IndexedPartSelect) {
                         Ref b = base_of(x);
-                        if ((b.sig && ((b.sig->local && !b.sig->is_static_formal) || b.sig->is_net || b.sig == lv.sig)) ||
+                        if ((b.sig && ((b.sig->local && !b.sig->is_static_formal) || b.sig == lv.sig)) ||
                             (b.arr && (b.arr->function_local || b.arr->block_array))) return true;
                     }
                     if (ot == OT::Operation) {
@@ -21730,7 +22581,11 @@ protected:
                     in_force_ = false;
                 }
                 bool settle_needed = false;
+                // A release does nothing where no bit is forced. Test benches release signals at every clock.
+                const std::string released = isf ? std::string() : tmp();
+                if (!isf) o += I + "bool " + released + " = false;\n";
                 for (const LV* x : leaves) {
+                    if (!isf && !(x->sig && !input_force(x->sig))) o += I + released + " = true;\n";
                     if (x->sig) {
                         Sig* fs = x->sig;
                         fs->forced = true;
@@ -21744,6 +22599,10 @@ protected:
                         }
                         if (fs->w > 64 && fs->vkind == 0) {
                             const std::string value = P + fs->cpp;
+                            if (!isf && !input_force(fs)) {
+                                const std::string now = x->slice ? slice_read(fz, fs->w, x->lo, x->w) : fz;
+                                o += I + "if (!(" + now + " == " + (x->slice && x->w <= 64 ? "0" : stype(x->slice ? x->w : fs->w) + "{}") + ")) " + released + " = true;\n";
+                            }
                             if (!x->slice) {
                                 o += I + fz + " = " + (isf ? "~" : "") + stype(fs->w) + "{};\n";
                                 if (isf) o += I + fv + " = " + value + ";\n";
@@ -21757,6 +22616,7 @@ protected:
                         } else {
                             std::string m = (fs->vkind != 0) ? std::string("~uint64_t{0}") : lit(maskv(fs->w));
                             if (x->slice) m = "((" + lit(maskv(x->w)) + " << (" + x->lo + ")) & " + lit(maskv(fs->w)) + ")";
+                            if (!isf && !input_force(fs)) o += I + "if (" + fz + " & " + m + ") " + released + " = true;\n";
                             o += I + fz + (isf ? " |= " + m : " &= ~" + m) + ";\n";
                             if (isf && fs->w <= 64 && fs->vkind == 0)
                                 o += I + fv + " = (" + fv + " & ~" + m + ") | (static_cast<uint64_t>(" + P + fs->cpp + ") & " + m + ");\n";
@@ -21820,8 +22680,9 @@ protected:
                         o += I + "}\n";
                     }
                 }
-                o += I + P + "_force_set = true;\n";
-                if (settle_needed) o += I + P + "_force_settle();\n";
+                o += I + (isf ? "" : "if (" + released + ") ") + P + "_force_set = true;\n";
+                // Other forces follow what this release changes once the process waits.
+                if (settle_needed) o += I + "if (" + released + ") { " + P + "_forces_wait = true; " + P + "_force_settle(); " + P + "_forces_wait = false; }\n";
                 return;
             }
             default:
@@ -21842,8 +22703,14 @@ protected:
         }
         return gen_str_expr(n);
     }
-    struct TgtInfo { bool str = false, real = false; Sig* sig = nullptr; LV lv; uint32_t w = 0; };
-    TgtInfo tgt_info(Node* t) {
+    struct TgtInfo {
+        bool str = false, real = false;
+        Sig* sig = nullptr;
+        LV lv;
+        uint32_t w = 0;
+        size_t logic = 0; // The target in a four-state model
+    };
+    virtual TgtInfo tgt_info(Node* t) {
         TgtInfo ti;
         if (Sig* sig = named_sig(t)) {
             if (sig->vkind == 2) { ti.str = true; ti.sig = sig; return ti; }
@@ -21854,13 +22721,13 @@ protected:
         ti.w = ti.real ? 64 : ti.lv.w;
         return ti;
     }
-    void store_str(const TgtInfo& ti, const std::string& se, std::string& o, int in, bool comb) {
+    virtual void store_str(const TgtInfo& ti, const std::string& se, std::string& o, int in, bool comb) {
         if (ti.str && !ti.sig->local) note_write(ti.sig->id);
         if (ti.str) { o += ind_s(in) + rd_raw(ti.sig) + " = " + se + ";\n"; return; }
         const std::string w = std::to_string(ti.w);
         emit_store(ti.lv, ti.w <= 64 ? "vsim_rt::sv_pack64(" + se + ", " + w + ")" : "vsim_rt::sv_str_to_wide<" + ty(ti.w) + ">(" + se + ", " + w + ")", false, comb, o, in);
     }
-    void store_scan(const TgtInfo& ti, const std::string& so, std::string& o, int in, bool comb) {
+    virtual void store_scan(const TgtInfo& ti, const std::string& so, std::string& o, int in, bool comb) {
         if (ti.str && !ti.sig->local) note_write(ti.sig->id);
         if (ti.str) { o += ind_s(in) + rd_raw(ti.sig) + " = vsim_rt::sv_so_str(" + so + ");\n"; return; }
         const std::string w = std::to_string(ti.w);
@@ -21884,7 +22751,7 @@ protected:
         std::string wd;
         for (size_t i = 2; i < args.size(); ++i) { ts.push_back(tgt_info(args[i])); wd += (i > 2 ? ", " : "") + std::to_string(ts.back().str ? 0u : ts.back().w); }
         b += "  std::vector<uint32_t> _wd{" + wd + "};\n  std::vector<vsim_rt::ScanOut> _so(" + std::to_string(ts.size()) + ");\n";
-        b += "  const int _n = vsim_rt::sv_scan(_src, _sf, _wd, _so);\n";
+        b += "  const int _n = vsim_rt::sv_scan(_src, _sf, _wd, _so" + std::string(opts_.four_state ? ", true" : "") + ");\n";
         for (size_t i = 0; i < ts.size(); ++i) {
             b += "  if (_so[" + std::to_string(i) + "].set) {\n";
             store_scan(ts[i], "_so[" + std::to_string(i) + "]", b, 2, false);
@@ -21895,7 +22762,7 @@ protected:
     }
     // Array element access helpers for $fread / $readmem / $writemem.
     std::string arr_size_expr(Arr* a) { return a->akind == 0 ? std::to_string(a->depth) + "LL" : "static_cast<int64_t>(" + acc_arr(a) + ".size())"; }
-    std::string gen_fread(std::span<Node* const> args) {
+    virtual std::string gen_fread(std::span<Node* const> args) {
         if (args.size() < 2) return "0ULL";
         auto have = [&](size_t i) {
             return i < args.size() && args[i] != nullptr &&
@@ -21930,7 +22797,7 @@ protected:
         b += "  }\n  return _r;\n}()";
         return b;
     }
-    std::string gen_readmem(const std::string& fnm, std::span<Node* const> args) {
+    virtual std::string gen_readmem(const std::string& fnm, std::span<Node* const> args) {
         if (args.size() < 2 || args.size() > 4) { err("invalid argument count for " + fnm); return "0ULL"; }
         const std::string read_end = std::string("  }, ") +
             (compat() ? (cur_cls_ ? "_g_top->_ctx" : "_ctx") : "nullptr") + ")) " +
@@ -22274,7 +23141,7 @@ protected:
         }
         if (fnm == "$timeunit") return r32(std::to_string(top_tunit_));
         if (fnm == "$timeprecision") return r32(std::to_string(top_tprec_));
-        if (fnm == "$get_initial_random_seed") return "0ULL";
+        if (fnm == "$get_initial_random_seed") return "vsim_rt::run_seed";
         // Each task stands for a control type (IEEE 1800-2023 Table 20-5). Levels and
         // scopes are not applied: the whole model is controlled.
         static const std::unordered_map<std::string, int> kAssertTasks = {
@@ -22456,7 +23323,7 @@ protected:
         if (stays) o += in + prop + ".open = w;\n";
         return o + "        }\n";
     }
-    struct SvaHist { int depth; std::string expr; int past = 0; uint32_t w = 64; std::string gate; bool starts = false; };
+    struct SvaHist { int depth; std::string expr; int past = 0; uint32_t w = 64; std::string gate; bool starts = false; std::string type; };
     size_t sva_past_variables_ = 0;
     struct SvaCtx {
         int idx = 0;
@@ -22475,19 +23342,107 @@ protected:
     std::vector<SvaItem> sva_items_;
     std::vector<SvaItem> proc_sva_items_;
     std::vector<std::string> proc_sva_conds_;
+    // What assertions take from the generator of expressions and statements. Four-state models have their own.
+    virtual std::string sva_value(Node* e, uint32_t w, bool sgn) { return gen(e, w, sgn); }
+    virtual std::string sva_true(Node* e) {
+        const SW sw = self(e);
+        const uint32_t w = std::max<uint32_t>(sw.w, 1);
+        return nz(gen(e, w, sw.s), w);
+    }
+    virtual std::string sva_same(Node* a, Node* b, uint32_t w, bool sgn) { return "((" + gen(a, w, sgn) + ") == (" + gen(b, w, sgn) + "))"; }
+    virtual std::string sva_clock_level(const std::string& value) { return "(static_cast<uint64_t>(" + value + ") & 1ULL)"; }
+    // Kinds as in SvaClkTerm: 1 rises, 2 falls, 3 either.
+    virtual std::string sva_edge_test(int kind, const std::string& before, const std::string& now) {
+        return kind == 1 ? "(!" + before + " && " + now + ")" : kind == 3 ? "(" + before + " != " + now + ")" : "(" + before + " && !" + now + ")";
+    }
+    virtual std::string sva_kept_type(const Sig* s) { return sig_cpp_type(s, true); }
+    virtual void sva_statement(Node* s, std::string& o, int in) { gen_stmt(s, o, in, false); }
     std::string sva_start_; // Gives the histories of assertions their values from before the first tick.
+    static constexpr char kActionEnd = '\f';  // between two assertions' actions in sva_actions_
     std::string sva_decl_, sva_init_, sva_tick_, sva_tick_ev_, sva_actions_, sva_observe_, sva_disable_, sva_final_;
     bool sva_observes() const { return !sva_observe_.empty() || !sva_disable_.empty(); } // Whether the model has _sva_observe()
     std::string sva_kill_, sva_kill_ev_; // Drop open attempts after $assertkill, for _sva_tick() and _sva_tick_ev().
     // A clock edge that assertions wait for. Assertions with the same clock test it once.
     struct SvaEdge { std::string value, edge; bool event; };
     std::vector<SvaEdge> sva_edges_;
-    // A clocking event on a variable that the design writes is seen at the start of the next evaluation.
-    // The values sampled for it are those of the start of this one, so they are kept until then.
-    std::string sva_refresh_;
-    bool sva_holds_samples_ = false; // $sampled reads a kept value.
-    bool sva_in_disable_ = false;    // The expression is a disable condition.
-    std::string sva_keep_;           // Keeps $sampled values before anything runs in a time step.
+    std::map<std::pair<Node*, Node*>, std::pair<Node*, Node*>> sva_clock_sources_; // Expression and scope of each clock, and those it comes from
+    bool sva_in_disable_ = false; // The expression is a disable condition.
+    bool sva_in_action_ = false;  // The statement belongs to an action block.
+    std::string sva_action_tick_; // What actions need from the clock tick itself, such as $past.
+    std::string sva_keep_;        // Keeps sampled values before anything runs in a time step.
+    // A clock that the design itself writes may tick after other updates of the same time step. Its assertions then
+    // read copies of their signals from the start of the step, and look at the clock again after each round of updates.
+    bool sva_late_clocks_ = false;
+    bool sva_late_ = false; // The present assertion has such a clock.
+    std::set<int> sva_moving_; // Signals that change during a time step
+    std::unordered_map<std::string, const Sig*> sva_members_;
+    std::set<int> sva_presampled_;
+
+    void find_moving_signals() {
+        sva_moving_.clear();
+        for (const auto& it : items_) {
+            if (it->k == IK::Seq || (!use_coro_ && it->k == IK::Initial)) sva_moving_.insert(it->rw.writes.begin(), it->rw.writes.end());
+        }
+        for (const auto& s : sigs_)
+            if (s->nba) sva_moving_.insert(s->id);
+        for (bool more = true; more;) {
+            more = false;
+            for (const auto& it : items_) {
+                if (it->k == IK::Seq || it->k == IK::Initial || it->k == IK::Periodic || it->k == IK::Final) continue;
+                if (std::all_of(it->rw.writes.begin(), it->rw.writes.end(), [&](int id) { return sva_moving_.contains(id); })) continue;
+                if (std::none_of(it->rw.reads.begin(), it->rw.reads.end(), [&](int id) { return sva_moving_.contains(id); })) continue;
+                sva_moving_.insert(it->rw.writes.begin(), it->rw.writes.end());
+                more = true;
+            }
+        }
+        for (const auto& s : sigs_)
+            if (!s->local && !s->cpp.empty()) sva_members_.emplace(s->cpp, s.get());
+    }
+
+    // The text of an expression with the copies in place of the signals. Memories and what functions read stay live.
+    std::string presampled(const std::string& text) {
+        if (!sva_late_) return text;
+        const auto part = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+        std::string out;
+        for (size_t i = 0; i < text.size();) {
+            if (!part(text[i])) { out += text[i++]; continue; }
+            size_t end = i;
+            const bool name = std::isalpha(static_cast<unsigned char>(text[i])) || text[i] == '_';
+            const Sig* found = nullptr;
+            size_t found_end = i;
+            for (;;) {
+                while (end < text.size() && part(text[end])) ++end;
+                if (!name || (i && text[i - 1] == '.')) break;
+                if (const auto at = sva_members_.find(text.substr(i, end - i)); at != sva_members_.end()) { found = at->second; found_end = end; }
+                if (end + 1 >= text.size() || text[end] != '.' || !part(text[end + 1])) break;
+                ++end;
+            }
+            if (!found || found->vkind > 2 || found->string_record || found->mixed_record) { out += text.substr(i, end - i); i = end; continue; }
+            const std::string copy = "_svapre" + std::to_string(found->id);
+            if (sva_presampled_.insert(found->id).second) {
+                sva_decl_ += "  " + sva_kept_type(found) + " " + copy + "{};\n";
+                sva_keep_ += "    " + copy + " = " + found->cpp + ";\n";
+            }
+            out += copy;
+            i = found_end;
+        }
+        return out;
+    }
+
+    // Clocks that moved since the last look. With several partitions the caller of all of them looks.
+    std::string late_tick(const std::string& in) const {
+        return sva_late_clocks_ && parts_.size() == 1 ? in + "_sva_tick();\n" + in + "if (_finished) break;\n" : "";
+    }
+
+    void gen_action(Node* a, const char* which, std::string& o, int in) {
+        Node* stmt = ref1(a, which);
+        if (!stmt) return;
+        Node* const scope = std::exchange(cur_scope_, a->parent ? a : cur_scope_);
+        sva_in_action_ = true;
+        sva_statement(stmt, o, in);
+        sva_in_action_ = false;
+        cur_scope_ = scope;
+    }
 
     // `edge` tests the kept value (written \x01) against the new one (\x02).
     std::string sva_edge(const std::string& value, const std::string& edge, bool event) {
@@ -22500,6 +23455,32 @@ protected:
     static std::string sva_tick_part(const std::string& condition, const std::string& code) {
         return "\x01" + condition + "\x02" + code + "\x03";
     }
+    // The actions of assertions, in functions of a moderate size: compiling one with hundreds of messages takes minutes.
+    // Adds the functions to MEMBERS and returns their calls, or the actions themselves if they are few.
+    std::string divide_actions(std::string& members) const {
+        constexpr size_t kMost = 64 * 1024;
+        const bool divide = sva_actions_.size() > kMost;
+        std::string calls, body;
+        size_t made = 0;
+        const auto finish = [&] {
+            if (!divide) calls += body;
+            else if (!body.empty()) {
+                const std::string name = "_sva_react" + std::to_string(made++);
+                members += "  void " + name + "() {\n" + body + "  }\n";
+                calls += "    " + name + "();\n";
+            }
+            body.clear();
+        };
+        for (size_t at = 0; at < sva_actions_.size();) {
+            const size_t end = std::min(sva_actions_.find(kActionEnd, at), sva_actions_.size());
+            if (body.size() + (end - at) > kMost) finish();
+            body.append(sva_actions_, at, end - at);
+            at = end + 1;
+        }
+        finish();
+        return calls;
+    }
+
     std::string sva_tick_body(const std::string& parts, const std::string& kill, bool event) const {
         std::string o;
         if (!kill.empty()) {
@@ -22609,12 +23590,15 @@ protected:
             for (size_t i = 0; i < list.size(); ++i) {
                 cur_scope_ = list[i].scope;
                 std::string scratch;
-                if (auto* s = ref1(list[i].node, "Stmt")) gen_stmt(s, scratch, 0, false);
-                if (auto* s = ref1(list[i].node, "Else_stmt")) gen_stmt(s, scratch, 0, false);
+                if (auto* s = ref1(list[i].node, "Stmt")) sva_statement(s, scratch, 0);
+                if (auto* s = ref1(list[i].node, "Else_stmt")) sva_statement(s, scratch, 0);
             }
         };
+        sva_in_action_ = true;
         scan(sva_items_);
         scan(proc_sva_items_);
+        sva_in_action_ = false;
+        for (std::string* text : {&sva_start_, &sva_decl_, &sva_keep_, &sva_action_tick_}) text->clear();
         cur_scope_ = saved;
     }
     SvaCtx* sva_ctx_ = nullptr;
@@ -22694,8 +23678,7 @@ protected:
         const int prev_ifa = sva_ctx_->in_future_arg;
         sva_ctx_->leaf_has_future = expr_has_future_gclk(e);
         sva_ctx_->in_future_arg = 0;
-        SW sw = self(e);
-        sva_ctx_->leaves.push_back("[this](const std::vector<uint64_t>& _lv) -> bool { (void)_lv; return " + nz(gen(e, std::max<uint32_t>(sw.w, 1), sw.s), std::max<uint32_t>(sw.w, 1)) + "; }");
+        sva_ctx_->leaves.push_back("[this](const std::vector<uint64_t>& _lv) -> bool { (void)_lv; return " + sva_true(e) + "; }");
         sva_ctx_->leaf_has_future = prev_hf;
         sva_ctx_->in_future_arg = prev_ifa;
         return static_cast<int>(sva_ctx_->leaves.size()) - 1;
@@ -22734,7 +23717,7 @@ protected:
                     }
                     if (!handled) {
                         SW msw = self(item);
-                        mbody += "(void)(" + gen(item, std::max<uint32_t>(msw.w, 1), msw.s) + "); ";
+                        mbody += "(void)(" + sva_value(item, std::max<uint32_t>(msw.w, 1), msw.s) + "); ";
                     }
                 }
                 if (!mbody.empty() && steps.size() > before) {
@@ -22804,7 +23787,7 @@ protected:
         std::string iff;
         std::string prev_ty;
         bool wide = false;
-        bool written = false; // A variable of the design, not an input of the model.
+        bool late = false; // May tick after other updates of a time step.
     };
 
     // Clocks a property that keeps its own counters. `sample` is set in the
@@ -22813,25 +23796,17 @@ protected:
     // the clock can be checked several times before that.
     void sva_clock(const SvaClkTerm& clock, const std::string& p, const std::vector<std::pair<std::string, std::string>>& values) {
         std::string sampled;
-        for (const auto& [target, value] : values) {
-            std::string source = "(" + value + ")";
-            if (!use_coro_ && clock.written) {
-                // The write that moves such a clock can come with other writes.
-                source = target + "_kept";
-                sva_decl_ += "  bool " + source + " = false;\n";
-                sva_refresh_ += "    " + source + " = (" + value + ");\n";
-            }
-            sampled += target + " = " + source + "; ";
-        }
+        for (const auto& [target, value] : values) sampled += target + " = (" + presampled(value) + "); ";
         const auto prev = p + "_prev", sample = p + "_sample";
         const bool event = clock.kind == 5;
-        const std::string type = clock.kind >= 4 ? clock.prev_ty : "bool";
+        const std::string type = clock.kind >= 4 || opts_.four_state ? clock.prev_ty : "bool";
         const std::string value = event ? "(" + clock.expr + ").gen()" : "static_cast<" + type + ">(" + clock.expr + ")";
-        const std::string edge = clock.kind == 1 ? "!" + prev + " && c" : clock.kind == 2 ? prev + " && !c" : "!(" + prev + " == c)";
+        const std::string edge = opts_.four_state && clock.kind < 4 ? sva_edge_test(clock.kind, prev, "c") :
+            opts_.four_state && clock.kind == 4 ? "!" + prev + ".same(c)" : clock.kind == 1 ? "!" + prev + " && c" : clock.kind == 2 ? prev + " && !c" : "!(" + prev + " == c)";
         sva_decl_ += "  " + type + " " + prev + "{}; bool " + sample + " = false;\n";
         sva_init_ += "    " + prev + " = " + value + ";\n";
         (event ? sva_tick_ev_ : sva_tick_) += "    { const " + type + " c = " + value + "; const bool ticked = _ctx->assertOn() && (" + edge + ")" +
-            (clock.iff.empty() ? std::string() : " && (" + clock.iff + ")") + "; " + prev + " = c; if (ticked) { " + sample + " = true; " + sampled + "} }\n";
+            (clock.iff.empty() ? std::string() : " && (" + clock.iff + ")") + "; " + prev + " = c; if (ticked) { " + sample + " = true; " + sampled + std::exchange(sva_action_tick_, {}) + "} }\n";
     }
 
     // For unbounded strong eventually of a single Boolean sample,
@@ -22843,10 +23818,10 @@ protected:
         if (!pe || pe->object_type() != OT::Operation ||
             pe->get_field_int("VpiOpType") != V::VpiSEventuallyOp) return false;
         auto args = lst(pe, "Operands");
-        if (args.size() != 1 || !args[0] || opts_.four_state ||
+        if (args.size() != 1 || !args[0] ||
             a->object_type() == OT::Cover || a->object_type() == OT::Assume ||
             has_attr(a, "vfe.assume.1")) {
-            unsupported(pe, "strong eventually needs an unbounded two-state assertion");
+            unsupported(pe, "strong eventually needs an unbounded assertion");
             return true;
         }
         const auto I = std::to_string(idx);
@@ -22873,15 +23848,14 @@ protected:
             unsupported(pe, "strong eventually of a sequence");
             return true;
         }
-        const auto sw = self(operand);
-        const auto expr = nz(gen(operand, std::max(1u, sw.w), sw.s), std::max(1u, sw.w));
+        const auto expr = sva_true(operand);
         if (!sva_ctx_->hist.empty()) {
             unsupported(pe, "sample history inside strong eventually");
             return true;
         }
         std::string pass, fail;
-        if (auto* stmt = ref1(a, "Stmt")) gen_stmt(stmt, pass, 4, false);
-        if (auto* stmt = ref1(a, "Else_stmt")) gen_stmt(stmt, fail, 4, false);
+        gen_action(a, "Stmt", pass, 4);
+        if (ref1(a, "Else_stmt")) gen_action(a, "Else_stmt", fail, 4);
         else {
             const auto label = a->name().empty() ? "assert" + I : a->name();
             fail = "        std::fputs(\"VSIM_SVA_UNFINISHED " + cstr(label) + "\\n\", stderr); "
@@ -22900,7 +23874,7 @@ protected:
                         "    if (" + disabled + ") { " + clear + " } else if (" + sample + ") {\n"
                         "      " + start + " if (" + hit + ") { " + ready + " = " + p +
                         "; " + p + " = 0; if (" + ready + ") _sva_pending = true; }\n    }\n    " + sample + " = false;\n";
-        sva_actions_ += "    while (" + ready + ") { --" + ready + "; ++_sva_pass_count;\n" + pass + "    }\n";
+        sva_actions_ += "    while (" + ready + ") { --" + ready + "; ++_sva_pass_count;\n" + pass + "    }\n" + kActionEnd;
         // A finish is not another sample. Outstanding strong attempts fail
         // even when the final value would have satisfied the expression.
         if (delay) sva_final_ += "    for (const uint64_t n : " + line + ") " + p + " += n;\n    " + line + ".fill(0);\n";
@@ -22941,6 +23915,7 @@ protected:
         return false;
     }
 #include "cpp_codegen_properties.inc"
+#include "cpp_codegen_checks.inc"
 
     bool gen_until(Node* a, Node* pe, const SvaClkTerm& clock, const std::string& dis, int idx) {
         if (!pe || pe->object_type() != OT::Operation) return false;
@@ -22966,8 +23941,8 @@ protected:
         const bool is_imply_always = (ante_node != nullptr && ct == V::VpiAlwaysOp && cops.size() == 1);
         if (!is_until && !is_imply_always) return false;
 
-        if (opts_.four_state || a->object_type() == OT::Cover) {
-            unsupported(pe, "until property requires two-state assertion or assumption");
+        if (a->object_type() == OT::Cover) {
+            unsupported(pe, "until property requires an assertion or assumption");
             return true;
         }
         Node* lhs_p = cops[0];
@@ -22977,11 +23952,7 @@ protected:
             unsupported(pe, "nested temporal operator inside until property");
             return true;
         }
-        auto bool_expr = [&](Node* e) -> std::string {
-            SW sw = self(e);
-            uint32_t W = std::max(1u, sw.w);
-            return nz(gen(e, W, self(e).s), W);
-        };
+        auto bool_expr = [&](Node* e) { return sva_true(e); };
         const std::string ante_expr = ante_node ? bool_expr(ante_node) : std::string("true");
         const std::string p_expr = bool_expr(lhs_p);
         const std::string q_expr = rhs_q ? bool_expr(rhs_q) : std::string("false");
@@ -23001,8 +23972,8 @@ protected:
         const bool with_op = (ct == V::VpiUntilWithOp || ct == V::VpiSUntilWithOp);
 
         std::string pass, fail;
-        if (auto* stmt = ref1(a, "Stmt")) gen_stmt(stmt, pass, 4, false);
-        if (auto* stmt = ref1(a, "Else_stmt")) gen_stmt(stmt, fail, 4, false);
+        gen_action(a, "Stmt", pass, 4);
+        if (ref1(a, "Else_stmt")) gen_action(a, "Else_stmt", fail, 4);
         else {
             const auto label = a->name().empty() ? "assert" + I : a->name();
             fail = "        std::fputs(\"VSIM_SVA_FAIL " + cstr(label) + "\\n\", stderr); "
@@ -23037,8 +24008,8 @@ protected:
         obs += "    }\n    " + sample + " = false;\n";
         sva_observe_ += obs;
 
-        sva_actions_ += "    while (" + pcnt + ") { --" + pcnt + "; ++_sva_pass_count;\n" + pass + "    }\n";
-        sva_actions_ += "    while (" + fcnt + ") { --" + fcnt + "; ++_sva_fail_count;\n" + fail + "    }\n";
+        sva_actions_ += "    while (" + pcnt + ") { --" + pcnt + "; ++_sva_pass_count;\n" + pass + "    }\n" + kActionEnd;
+        sva_actions_ += "    while (" + fcnt + ") { --" + fcnt + "; ++_sva_fail_count;\n" + fail + "    }\n" + kActionEnd;
         if (strong) {
             sva_final_ += "    { auto _rem = " + act + " + " + nxt + "; " + act + " = 0; " + nxt +
                           " = 0; while (_rem) { --_rem; ++_sva_fail_count;\n" + fail + "    } }\n";
@@ -23047,7 +24018,10 @@ protected:
     }
 
     void gen_sva() {
-        if (!opts_.assertions) return;
+        if (!opts_.assertions) {
+            keep_waited_sequences();
+            if (sva_items_.empty()) return;
+        }
         if (!compat()) {
             if (!sva_items_.empty()) unsupported(sva_items_.front().node, "concurrent assertion requires compatible host");
             else if (!proc_sva_items_.empty()) unsupported(proc_sva_items_.front().node, "concurrent assertion requires compatible host");
@@ -23057,6 +24031,7 @@ protected:
         all_sva.reserve(sva_items_.size() + proc_sva_items_.size());
         all_sva.insert(all_sva.end(), sva_items_.begin(), sva_items_.end());
         all_sva.insert(all_sva.end(), proc_sva_items_.begin(), proc_sva_items_.end());
+        if (!all_sva.empty()) find_moving_signals();
         int idx = 0;
         for (auto& item : all_sva) {
             Node* a = item.node;
@@ -23106,7 +24081,8 @@ protected:
                         continue;
                     }
                     if (p_in->object_type() == OT::ClockedProperty) {
-                        if (!ev) ev = ref1(p_in, "VpiClockingEvent");
+                        // The clock written closest to a term is the one it has.
+                        if (Node* const own = ref1(p_in, "VpiClockingEvent")) ev = own;
                         p_in = ref1(p_in, "VpiPropertyExpr");
                         continue;
                     }
@@ -23147,11 +24123,15 @@ protected:
             }
             std::vector<SvaClkTerm> clk_terms;
             auto resolve_sva_clk_bind = [&](Node* e, Node* sc) -> std::pair<Node*, Node*> {
+                // Found once: a port between a clock and its assertions may have been dropped since, as nothing reads it.
+                const std::pair<Node*, Node*> from{e, sc};
+                if (const auto known = sva_clock_sources_.find(from); known != sva_clock_sources_.end()) return known->second;
                 for (int hop = 0; hop < 16 && e && e->object_type() == OT::RefObj; ++hop) {
                     Node* saved = cur_scope_;
                     cur_scope_ = sc;
                     Ref r = resolve_ref(e);
                     cur_scope_ = saved;
+                    if (opts_.four_state && r.sig && r.sig->is_2state) break; // It has no unknown values, so x to 0 is no edge.
                     if (!r.sig || r.sig->vkind != 0 || r.sig->top_port || r.sig->nba || driven_cont_sigs_.contains(r.sig->id))
                         break;
                     Node* next_e = nullptr;
@@ -23183,12 +24163,21 @@ protected:
                     e = next_e;
                     sc = next_sc;
                 }
+                sva_clock_sources_[from] = {e, sc};
                 return {e, sc};
             };
             auto combine_iff = [](const std::string& a, const std::string& b) -> std::string {
                 if (a.empty()) return b;
                 if (b.empty()) return a;
                 return "(" + a + ") && (" + b + ")";
+            };
+            const auto clock_text = [&](Node* clock, uint32_t w) {
+                RW read;
+                cur_rw_ = &read;
+                std::string text = sva_value(clock, w, self(clock).s);
+                cur_rw_ = nullptr;
+                // Four-state models look at every clock after the logic has settled, so all of them count as late.
+                return std::pair(std::move(text), opts_.four_state || std::any_of(read.reads.begin(), read.reads.end(), [&](int id) { return sva_moving_.contains(id); }));
             };
             std::function<void(Node*, Node*, const std::string&)> collect_sva_clk_terms =
                 [&](Node* cnode, Node* sc, const std::string& inh_iff) {
@@ -23200,8 +24189,7 @@ protected:
                         if (iops.size() >= 2) {
                             Node* sv = cur_scope_;
                             cur_scope_ = sc;
-                            SW isw = self(iops[1]);
-                            std::string loc_iff = nz(gen(iops[1], std::max<uint32_t>(isw.w, 1), isw.s), std::max<uint32_t>(isw.w, 1));
+                            std::string loc_iff = sva_true(iops[1]);
                             cur_scope_ = sv;
                             eff_iff = combine_iff(eff_iff, loc_iff);
                             cnode = iops[0];
@@ -23219,21 +24207,22 @@ protected:
                             Node* sv = cur_scope_;
                             cur_scope_ = csc;
                             SW sw = self(cn);
-                            std::string cexpr = "(static_cast<uint64_t>(" + gen(cn, std::max<uint32_t>(sw.w, 1), sw.s) + ") & 1ULL)";
+                            const auto [ctext, late] = clock_text(cn, std::max<uint32_t>(sw.w, 1));
+                            std::string cexpr = sva_clock_level(ctext);
                             cur_scope_ = sc;
                             if (ops.size() > 1 && ops[1]) {
-                                SW isw = self(ops[1]);
-                                std::string loc_iff = nz(gen(ops[1], std::max<uint32_t>(isw.w, 1), isw.s), std::max<uint32_t>(isw.w, 1));
+                                std::string loc_iff = sva_true(ops[1]);
                                 eff_iff = combine_iff(eff_iff, loc_iff);
                             }
                             cur_scope_ = sv;
-                            clk_terms.push_back({t == V::VpiPosedgeOp ? 1 : 2, std::move(cexpr), std::move(eff_iff), "uint8_t", false});
+                            clk_terms.push_back({t == V::VpiPosedgeOp ? 1 : 2, std::move(cexpr), std::move(eff_iff), "uint8_t", false, late});
                             return;
                         }
                     }
                     Node* sv = cur_scope_;
                     cur_scope_ = sc;
                     if (is_event_expr(cnode)) {
+                        if (opts_.four_state) unsupported(cnode, "four-state assertion with a named event as its clock");
                         std::string ev_e = gen_event_expr(cnode);
                         cur_scope_ = sv;
                         if (!ev_e.empty())
@@ -23244,13 +24233,11 @@ protected:
                     cur_scope_ = csc;
                     SW sw = self(cn);
                     const uint32_t w = std::max<uint32_t>(sw.w, 1);
-                    const bool wide = w > 64;
-                    if (wide) any_wide_ = true;
-                    std::string cexpr = gen(cn, w, self(cn).s);
-                    const Ref written = cn->object_type() == OT::RefObj ? resolve_ref(cn) : Ref{};
+                    const bool wide = w > 64 || opts_.four_state;
+                    if (w > 64) any_wide_ = true;
+                    auto [cexpr, late] = clock_text(cn, w);
                     cur_scope_ = sv;
-                    clk_terms.push_back({4, std::move(cexpr), std::move(eff_iff), wide ? ty(w) : "uint64_t", wide,
-                                         written.sig && !written.sig->top_port});
+                    clk_terms.push_back({4, std::move(cexpr), std::move(eff_iff), opts_.four_state ? "vsim_rt::Lv<" + std::to_string(w) + ">" : wide ? ty(w) : "uint64_t", wide, late});
                 };
             if (ev) {
                 Node* cond = ref1(ev, "VpiCondition");
@@ -23273,24 +24260,20 @@ protected:
             }
             const bool all_ev_clk = std::all_of(clk_terms.begin(), clk_terms.end(),
                                                 [](const SvaClkTerm& t) { return t.kind == 5; });
-            const bool holds_samples = !use_coro_ && clk_terms.size() == 1 && clk_terms[0].written && prop_local_vars.empty();
+            sva_late_ = std::any_of(clk_terms.begin(), clk_terms.end(), [](const SvaClkTerm& t) { return t.late; });
+            sva_late_clocks_ |= sva_late_;
             std::string dis = "nullptr";
             if (!dc_nodes.empty()) {
-                sva_holds_samples_ = holds_samples;
                 sva_in_disable_ = true;
                 std::string dc_all;
                 for (Node* dn : dc_nodes) {
-                    SW sw = self(dn);
-                    std::string part = "(" + nz(gen(dn, std::max<uint32_t>(sw.w, 1), sw.s), std::max<uint32_t>(sw.w, 1)) + ")";
+                    std::string part = "(" + sva_true(dn) + ")";
                     dc_all = dc_all.empty() ? part : (dc_all + " || " + part);
                 }
                 dis = "[this]() -> bool { return " + dc_all + "; }";
-                sva_holds_samples_ = sva_in_disable_ = false;
+                sva_in_disable_ = false;
             }
-            auto bool_raw = [&](Node* cond_expr) -> std::string {
-                SW sw = self(cond_expr);
-                return "(" + nz(gen(cond_expr, std::max<uint32_t>(sw.w, 1), sw.s), std::max<uint32_t>(sw.w, 1)) + ")";
-            };
+            auto bool_raw = [&](Node* cond_expr) -> std::string { return "(" + sva_true(cond_expr) + ")"; };
             struct SvaAbortItem { bool accept = false; bool sync = false; std::string cond; };
             std::vector<SvaAbortItem> abort_list;
             Node* const whole = pe;
@@ -23375,7 +24358,7 @@ protected:
                                 SW esw = self(ex);
                                 uint32_t CW = std::max({SWw, esw.w, 1u});
                                 const bool sgn = ssw.s && esw.s;
-                                const std::string eq = "((" + gen(sel, CW, sgn) + ") == (" + gen(ex, CW, sgn) + "))";
+                                const std::string eq = sva_same(sel, ex, CW, sgn);
                                 match = match.empty() ? eq : (match + " || " + eq);
                             }
                             std::string arm_g = "(" + match + ")";
@@ -23395,7 +24378,9 @@ protected:
             };
             // What this assertion adds, to take it back when only a formula can hold the property.
             std::string* const parts[] = {&sva_start_, &sva_decl_, &sva_init_, &sva_tick_, &sva_tick_ev_, &sva_actions_,
-                                          &sva_observe_, &sva_disable_, &sva_final_, &sva_refresh_, &sva_kill_, &sva_kill_ev_};
+                                          &sva_observe_, &sva_disable_, &sva_final_, &sva_keep_, &sva_kill_, &sva_kill_ev_,
+                                          &sva_action_tick_};
+            const auto presampled_before = sva_presampled_;
             std::array<size_t, std::size(parts)> written{};
             for (size_t i = 0; i < written.size(); ++i) written[i] = parts[i]->size();
             const size_t errors = res_.errors.size(), repeats = repeated_errors_;
@@ -23405,6 +24390,7 @@ protected:
                 res_.errors.resize(errors);
                 repeated_errors_ = repeats;
                 for (size_t i = 0; i < written.size(); ++i) parts[i]->resize(written[i]);
+                sva_presampled_ = presampled_before;
             };
             const auto as_formula = [&] {
                 if (clk_terms.size() != 1 || !abort_list.empty() || !prop_local_vars.empty() || !item.proc_guard.empty()) return false;
@@ -23424,6 +24410,10 @@ protected:
             const int kind = a->object_type() == OT::Cover ? 2 : ((a->object_type() == OT::Assume || has_attr(a, "vfe.assume.1")) ? 1 : 0);
             for (const auto& br : branches) {
                 SvaCtx cx; cx.idx = idx; sva_ctx_ = &cx;
+                if (opts_.four_state && !prop_local_vars.empty()) {
+                    unsupported(prop_local_vars.front(), "four-state assertion with variables of its own");
+                    continue;
+                }
                 for (Node* lv : prop_local_vars) {
                     const size_t slot = cx.local_slots.size();
                     cx.local_slots[lv] = slot;
@@ -23539,23 +24529,17 @@ protected:
                 if (kind == 2) sva_decl_ += "  uint64_t _sva_cov_done" + I + " = 0;\n";
                 for (const auto& hist : cx.hist) sva_past_variables_ += static_cast<size_t>(hist.past);
                 for (size_t k = 0; k < cx.hist.size(); ++k)
-                    sva_decl_ += "  " + history_type(cx.hist[k].w, cx.hist[k].depth) + " _svh" + I + "_" + std::to_string(k) + ";\n";
+                    sva_decl_ += "  " + (cx.hist[k].type.empty() ? history_type(cx.hist[k].w, cx.hist[k].depth) : cx.hist[k].type) + " _svh" + I + "_" + std::to_string(k) + ";\n";
                 for (size_t k = 0; k < cx.hist.size(); ++k)
                     if (cx.hist[k].starts) sva_start_ += "    _svh" + I + "_" + std::to_string(k) + ".start(" + cx.hist[k].expr + ");\n";
                 sva_init_ += "    {\n      auto& P = _sva" + I + ";\n      P.kind = " + std::to_string(kind) + "; P.name = \"" + cstr(name) + "\";\n";
                 for (size_t k = 0; k < cx.leaves.size(); ++k) {
-                    std::string leaf = cx.leaves[k];
-                    if (holds_samples) {
-                        const std::string kept = "_svaleaf" + I + "_" + std::to_string(k);
-                        sva_decl_ += "  bool " + kept + " = false;\n";
-                        sva_refresh_ += "    " + kept + " = (" + leaf + ")({});\n";
-                        leaf = "[this](const std::vector<uint64_t>&) -> bool { return " + kept + "; }";
-                    }
+                    const std::string leaf = presampled(cx.leaves[k]);
                     leaf_code[k] = leaf;
                     if (!in_place) sva_init_ += "      P.leaf.push_back(" + leaf + ");\n";
                 }
-                for (auto& li : cx.local_inits) sva_init_ += "      P.init_locals.push_back(" + li + ");\n";
-                for (auto& mf : cx.match_fns) sva_init_ += "      P.match_fns.push_back(" + mf + ");\n";
+                for (auto& li : cx.local_inits) sva_init_ += "      P.init_locals.push_back(" + presampled(li) + ");\n";
+                for (auto& mf : cx.match_fns) sva_init_ += "      P.match_fns.push_back(" + presampled(mf) + ");\n";
                 auto steps = [&](const char* nm, const std::vector<SvaStep>& v) {
                     for (size_t i = 1; i < v.size(); ++i)
                         if (v[i - 1].terminal)
@@ -23580,12 +24564,7 @@ protected:
                                  (ab.sync ? "true" : "false") + ", [this]() -> bool { return " + ab.cond + "; }});\n";
                 }
                 if (!br.guard.empty()) {
-                    std::string guard = br.guard;
-                    if (holds_samples) {
-                        guard = "_svaguard" + I;
-                        sva_decl_ += "  bool " + guard + " = false;\n";
-                        sva_refresh_ += "    " + guard + " = " + br.guard + ";\n";
-                    }
+                    const std::string guard = presampled(br.guard);
                     guard_code = guard;
                     sva_init_ += "      P.enabled = [this]() -> bool { return " + guard + "; };\n";
                 }
@@ -23616,7 +24595,7 @@ protected:
                 if (!shares_edge) tick_dst += "    {\n";
                 if (shares_edge) {
                     const auto& ct = clk_terms[0];
-                    const std::string raw_e = ct.kind == 1 ? "(!\x01 && \x02)" : ct.kind == 3 ? "(\x01 != \x02)" : "(\x01 && !\x02)";
+                    const std::string raw_e = sva_edge_test(ct.kind, "\x01", "\x02");
                     tick_if = sva_edge(ct.expr, raw_e + (ct.iff.empty() ? std::string() : " && (" + ct.iff + ")"), all_ev_clk);
                 } else if (clk_terms.size() == 1) {
                     const auto& ct = clk_terms[0];
@@ -23624,7 +24603,7 @@ protected:
                         const std::string cond = "(_g != _svaev" + I + ")" + (ct.iff.empty() ? std::string() : " && (" + ct.iff + ")");
                         tick_dst += "      const uint64_t _g = (" + ct.expr + ").gen();\n      const bool edge = " + cond + ";\n      _svaev" + I + " = _g;\n";
                     } else if (ct.kind == 4) {
-                        const std::string cmp = ct.wide ? ("!(c == _svaprev" + I + ")") : ("(c != _svaprev" + I + ")");
+                        const std::string cmp = opts_.four_state ? "!c.same(_svaprev" + I + ")" : ct.wide ? ("!(c == _svaprev" + I + ")") : ("(c != _svaprev" + I + ")");
                         const std::string cond = cmp + (ct.iff.empty() ? std::string() : " && (" + ct.iff + ")");
                         tick_dst += "      const " + ct.prev_ty + " c = static_cast<" + ct.prev_ty + ">(" + ct.expr + ");\n      const bool edge = " + cond + ";\n      _svaprev" + I + " = c;\n";
                     }
@@ -23639,13 +24618,11 @@ protected:
                             const std::string cond = "(_g_" + tis + " != _svaev" + ts + ")" + (ct.iff.empty() ? std::string() : " && (" + ct.iff + ")");
                             tick_dst += "      const uint64_t _g_" + tis + " = (" + ct.expr + ").gen();\n      const bool " + ev_flag + " = " + cond + ";\n      _svaev" + ts + " = _g_" + tis + ";\n";
                         } else if (ct.kind == 4) {
-                            const std::string cmp = ct.wide ? ("!(_c_" + tis + " == _svaprev" + ts + ")") : ("(_c_" + tis + " != _svaprev" + ts + ")");
+                            const std::string cmp = opts_.four_state ? "!_c_" + tis + ".same(_svaprev" + ts + ")" : ct.wide ? ("!(_c_" + tis + " == _svaprev" + ts + ")") : ("(_c_" + tis + " != _svaprev" + ts + ")");
                             const std::string cond = cmp + (ct.iff.empty() ? std::string() : " && (" + ct.iff + ")");
                             tick_dst += "      const " + ct.prev_ty + " _c_" + tis + " = static_cast<" + ct.prev_ty + ">(" + ct.expr + ");\n      const bool " + ev_flag + " = " + cond + ";\n      _svaprev" + ts + " = _c_" + tis + ";\n";
                         } else {
-                            const std::string raw_e = ct.kind == 1 ? ("(!_svaprev" + ts + " && _c_" + tis + ")")
-                                                    : ct.kind == 3 ? ("(_svaprev" + ts + " != _c_" + tis + ")")
-                                                    : ("(_svaprev" + ts + " && !_c_" + tis + ")");
+                            const std::string raw_e = sva_edge_test(ct.kind, "_svaprev" + ts, "_c_" + tis);
                             const std::string cond = raw_e + (ct.iff.empty() ? std::string() : " && (" + ct.iff + ")");
                             tick_dst += "      const uint8_t _c_" + tis + " = static_cast<uint8_t>(" + ct.expr + ");\n      const bool " + ev_flag + " = " + cond + ";\n      _svaprev" + ts + " = _c_" + tis + ";\n";
                         }
@@ -23665,17 +24642,11 @@ protected:
                     tick_dst += "        const bool f = " + tick_call + ";\n";
                 }
                 if (cx.uses_future) tick_dst += "        _svf_valid" + I + " = true;\n";
-                const auto held = [&](const std::string& kept, const std::string& type, const std::string& now) {
-                    if (!holds_samples) return now;
-                    sva_decl_ += "  " + type + " " + kept + "{};\n";
-                    sva_refresh_ += "    " + kept + " = " + now + ";\n";
-                    return kept;
-                };
                 for (size_t k = 0; k < cx.hist.size(); ++k) {
                     const auto& hist = cx.hist[k];
                     const std::string place = I + "_" + std::to_string(k);
-                    const std::string value = held("_svahist" + place, ty(hist.w), hist.expr);
-                    const std::string when = hist.gate.empty() ? "" : "if (" + held("_svagate" + place, "bool", hist.gate) + ") ";
+                    const std::string value = presampled(hist.expr);
+                    const std::string when = hist.gate.empty() ? "" : "if (" + presampled(hist.gate) + ") ";
                     tick_dst += "        " + when + "_svh" + place + ".push(" + value + ");\n";
                 }
                 tick_dst += "        (void)f;\n";
@@ -23683,8 +24654,9 @@ protected:
                 std::string pass_code, fail_code;
                 {
                     // User action blocks: `assert property (...) pass_stmt; else fail_stmt;`
-                    if (Node* ps = ref1(a, "Stmt")) gen_stmt(ps, pass_code, 5, false);
-                    if (Node* es = ref1(a, "Else_stmt")) gen_stmt(es, fail_code, 5, false);
+                    gen_action(a, "Stmt", pass_code, 5);
+                    gen_action(a, "Else_stmt", fail_code, 5);
+                    if (!sva_action_tick_.empty()) tick_dst += "        " + std::exchange(sva_action_tick_, {}) + "\n";
                     // Property matching samples the pre-design state. Consume each completed
                     // attempt once after the design commits, including overlapping attempts.
                     auto defer = [&](const std::string& field, const std::string& code) {
@@ -23692,7 +24664,7 @@ protected:
                         const auto count = "_sva" + I + "." + field;
                         sva_decl_ += "  uint64_t " + done + " = 0;\n";
                         tick_dst += "        if (" + done + " != " + count + ") _sva_pending = true;\n";
-                        sva_actions_ += "    while (" + done + " != " + count + ") {\n      ++" + done + ";\n" + code + "    }\n";
+                        sva_actions_ += "    while (" + done + " != " + count + ") {\n      ++" + done + ";\n" + code + "    }\n" + kActionEnd;
                     };
                     const bool has_disable = dis != "nullptr";
                     if (kind != 2) {
@@ -23765,6 +24737,7 @@ protected:
             }
         }
         sva_ctx_ = nullptr;
+        sva_late_ = false;
     }
 
     std::string integral_from_real_expr(uint32_t w, Node* rhs) {
@@ -23784,6 +24757,8 @@ protected:
         std::string o;
         for (Sig* f : c->fields) {
             if (f->static_prop) continue;
+            cur_scope_ = f->node ? f->node->parent : c->node;
+            name_initial(f);
             if (f->vkind == 5) {
                 cur_scope_ = f->node ? f->node->parent : c->node;
                 if (has_attr(f->node, "vfe.event.init_null.1")) {
@@ -23883,6 +24858,31 @@ protected:
         cur_scope_ = save_scope;
     }
 
+    // Whether F may work on the caller's array itself. An output or inout argument is a variable of its own, so another
+    // way to the same array, such as a second argument or the variable's name, would see the difference.
+    bool only_way_to_arguments(const Fn* f, const std::string& body) {
+        if (f->owner_cls || body.find("->") != std::string::npos) return false;
+        if (std::ranges::count_if(f->params, [](const Sig* p) { return p->parr || p->mixed_record; }) != 1) return false;
+        if (containers_seen_ != std::pair(sigs_.size(), arrs_.size())) {
+            containers_seen_ = {sigs_.size(), arrs_.size()};
+            containers_.clear();
+            for (const auto& a : arrs_) containers_.insert(a->id);
+            for (const auto& s : sigs_) if (s->mixed_record) containers_.insert(s->id);
+        }
+        const auto outside = [&](int id) {
+            return containers_.contains(id) && std::ranges::none_of(f->params, [&](const Sig* p) { return p->parr && p->parr->id == id; }) &&
+                   std::ranges::none_of(f->automatic_containers, [&](const Arr* a) { return a->id == id; });
+        };
+        return std::ranges::none_of(f->rwset.reads, outside) && std::ranges::none_of(f->rwset.writes, outside);
+    }
+
+    // The variable of an array argument that is copied out at the end. A large one doesn't belong on the stack.
+    std::string own_argument(const Arr* a, int dir, const std::string& given) const {
+        const std::string type = array_argument(a), value = dir == 3 ? "(" + given + ")" : "()";
+        if (a->akind == 0) return "    auto _held" + given + " = std::make_unique<" + type + ">" + value + ";\n    auto& " + a->cpp + " = *_held" + given + ";\n";
+        return "    " + type + " " + a->cpp + (dir == 3 ? " = " + given : "{}") + ";\n";
+    }
+
     void gen_fn(Fn* f) {
         if (f->generated || f->in_progress) return;
         if (f->is_dpi_import) {
@@ -23922,6 +24922,9 @@ protected:
         cur_cls_ = f->owner_cls;
         cur_rw_ = f->owner_cls ? nullptr : &f->rwset;
         cur_scope_ = f->node;
+        auto save_uses = std::exchange(variable_uses_, {});
+        auto save_arguments = std::exchange(argument_uses_, {});
+        const bool save_noting = std::exchange(noting_variable_, false);
         Node* save_root = cur_root_stmt_;
         Node* fn_body = ref1(f->node, "Stmt");
         cur_root_stmt_ = fn_body;
@@ -23960,6 +24963,11 @@ protected:
             const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
             return dir == 1 && !p->parr && !p->is_static_formal && (p->vkind == 3 || p->vkind == 2) && writes_name(body, p->cpp);
         };
+        const bool shared = only_way_to_arguments(f, body);
+        const auto own_array = [&](size_t i) {
+            const Sig* p = f->params[i];
+            return p->parr && !p->is_static_formal && !shared && (f->param_dirs[i] == 2 || f->param_dirs[i] == 3);
+        };
         std::string c = static_result ? "  "+rtype+" "+slot+"{};\n" : "";
         c += "  " + vkw + rtype + " " + f->cpp + "(";
         for (size_t i = 0, emitted = 0; i < f->params.size(); ++i) {
@@ -23967,7 +24975,7 @@ protected:
             if (emitted++) c += ", ";
             const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
             const std::string pt = sig_cpp_type(f->params[i], false);
-            const std::string aname = f->params[i]->is_static_formal || copied(i) ? ("_arg_" + std::to_string(i)) : f->params[i]->cpp;
+            const std::string aname = f->params[i]->is_static_formal || copied(i) || (f->params[i]->parr && i < f->param_dirs.size() && own_array(i)) ? ("_arg_" + std::to_string(i)) : f->params[i]->cpp;
             if (Arr* pa = f->params[i]->parr) {
                 c += array_argument(pa) + (dir != 1 ? "& " : " ") + aname;
             } else if (dir != 1) c += pt + "& " + aname;
@@ -23981,6 +24989,17 @@ protected:
         for (size_t i = 0; i < f->params.size(); ++i)
             if (!f->bindings.contains(f->params[i]) && copied(i))
                 c += "    " + sig_cpp_type(f->params[i], false) + " " + f->params[i]->cpp + " = _arg_" + std::to_string(i) + ";\n";
+        std::string copy_out;
+        for (size_t i = 0; i < f->params.size() && i < f->param_dirs.size(); ++i) {
+            const Sig* p = f->params[i];
+            if (f->bindings.contains(f->params[i]) || !p->parr || p->is_static_formal) continue;
+            const std::string given = "_arg_" + std::to_string(i);
+            if (own_array(i)) {
+                c += own_argument(p->parr, f->param_dirs[i], given);
+                copy_out += given + " = std::move(" + p->parr->cpp + "); ";
+            } else if (f->param_dirs[i] == 2) c += "    " + p->parr->cpp + " = std::remove_reference_t<decltype(" + p->parr->cpp + ")>{};\n";
+        }
+        if (!copy_out.empty()) c += "    const vsim_rt::AtExit _copy_out{[&] { " + copy_out + "}};\n";
         if (!f->static_formal_decls.empty()) {
             for (size_t i = 0; i < f->params.size(); ++i) {
                 Sig* p = f->params[i];
@@ -23997,6 +25016,7 @@ protected:
             c += "    " + local_storage(a) + " " + a->cpp + "{};\n";
         }
         for (Sig* l : f->locals) {
+            if (!l->blk_init) name_initial(l);
             if (l->blk_init) {
                 c += "    " + sig_cpp_type(l, false) + " " + l->cpp +
                      ((l->vkind == 3 || l->vkind == 2 || l->vkind == 5 || l->vkind == 6 || l->vkind == 7 || l->mixed_record) ? ";\n" : "{};\n");
@@ -24033,8 +25053,8 @@ protected:
             }
         }
         for (Arr* a : f->automatic_containers) {
-            if (!a->axes.empty() && a->init)
-                c += "    " + a->cpp + " = " + sequence_value(a,a->init,0) + ";\n";
+            if ((a->row || !a->axes.empty()) && a->init)
+                c += "    " + a->cpp + " = " + rows_value(a, a->init) + ";\n";
             else if (a->akind == 3 && a->init && !emit_map_value(a, a->init, a->cpp, c, "    "))
                 unsupported(a->init, "automatic map initializer");
         }
@@ -24067,6 +25087,14 @@ protected:
         if (!pure) f->code = std::move(c);
         f->generated = true;
         f->in_progress = false;
+        drop_unread_variables(*f);
+        known_uses_.merge(argument_uses_);
+        variable_uses_ = std::move(save_uses);
+        argument_uses_ = std::move(save_arguments);
+        noting_variable_ = save_noting;
+        if (!f->owner_cls)
+            for (size_t i = 0; i < f->params.size() && i < f->param_dirs.size(); ++i)
+                if (const Sig* p = f->params[i]; f->param_dirs[i] == 1 && p->vkind == 0 && !p->mixed_record && !p->string_record && !p->parr) known_arguments_.insert(p->id);
         frame_vars_ = std::move(save_frames);
         named_block_stack_ = std::move(save_blocks);
         cur_fn_ = save_fn;
@@ -24074,6 +25102,33 @@ protected:
         cur_rw_ = save_rw;
         cur_scope_ = save_scope;
         loop_labels_ = std::move(save_labels);
+    }
+
+    // Removes assignments to variables of a function that nothing reads, such as `unused = ^bus;`, which would
+    // otherwise make every caller depend on all of the bus. Then notes which arguments the other ones use.
+    void drop_unread_variables(Fn& f) {
+        const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+        for (bool again = true; std::exchange(again, false);)
+            for (auto at = variable_uses_.begin(); at != variable_uses_.end();) {
+                const std::string& name = at->first->cpp;
+                std::vector<std::pair<size_t, size_t>> stores;
+                bool unread = !f.owner_cls && !name.empty();
+                for (size_t p = f.code.find(name); unread && p != std::string::npos; p = f.code.find(name, p + 1)) {
+                    const size_t end = p + name.size();
+                    if ((p && word(f.code[p - 1])) || (end < f.code.size() && word(f.code[end]))) continue;
+                    if (f.code.compare(end, 3, "{};") == 0) continue; // its declaration
+                    const size_t begin = f.code.rfind('\n', p) + 1, stop = f.code.find('\n', p);
+                    const std::string line = f.code.substr(begin, stop - begin);
+                    unread = stop != std::string::npos && f.code.compare(end, 3, " = ") == 0 && f.code.find_first_not_of(' ', begin) == p &&
+                             line.ends_with(";") && line.find(';') + 1 == line.size() && only_computes(line);
+                    stores.emplace_back(begin, stop + 1);
+                }
+                if (!unread) { ++at; continue; }
+                for (size_t i = stores.size(); i-- > 0;) f.code.erase(stores[i].first, stores[i].second - stores[i].first);
+                at = variable_uses_.erase(at);
+                again = true;
+            }
+        for (auto& [variable, uses] : variable_uses_) argument_uses_.merge(uses);
     }
 
     // ---------------- items ----------------
@@ -24841,6 +25896,7 @@ protected:
     }
 
     void gen_item(Item& it) {
+        forget_places();
         settle_item_ = it.k == IK::Initial && !settle_outputs_.empty() &&
                        (settle_exports_ || intersects(it.rw.writes, settle_inputs_));
         it.code.clear();
@@ -24902,7 +25958,9 @@ protected:
                 break;
             case IK::Seq:
                 for (auto& e : it.edges) it.edge_use.emplace_back(edge_id(e.second, it.lscope), e.first);
-                for (Node* cn : it.chg_nodes) it.chg_use.push_back(chg_id(cn, it.lscope));
+                // Two inputs of a module can be the same signal outside.
+                for (Node* cn : it.chg_nodes)
+                    if (const int id = chg_id(cn, it.lscope); std::ranges::find(it.chg_use, id) == it.chg_use.end()) it.chg_use.push_back(id);
                 if (it.is_seq_udp && it.prim) {
                     gen_seq_udp_item(it);
                     break;
@@ -25100,11 +26158,22 @@ protected:
         // Only a settle loop needs to see its writes, and only if it can't compare what a pass left behind.
         const bool all = cov_active_;
         find_value_loops();
+        size_t settled = 0;
         for (size_t i = 0; i < items_.size(); ++i) {
             const auto loop = loop_of_.find(static_cast<int>(i));
             track_ = cyclic_ && (all || (loop != loop_of_.end() && !value_loops_.contains(loop->second)));
             gen_item(*items_[i]);
             use_sources(items_[i]->rw);
+            if (!stops_early_) continue;
+            if (has_delay_ && mixed_clock_scope_ && !general_timing_) calendar_limit(mixed_clock_scope_, "mixed scope timescales");
+            if (calendar_limited(res_)) return;
+            // So much logic is still too much when the parts that nothing reads are gone.
+            const Item& it = *items_[i];
+            if (it.k == IK::Cont || it.k == IK::Bind || it.k == IK::Comb) settled += it.code.size();
+            if (settled > 1'000'000 && has_delay_ && !use_coro_ && opts_.threads == 1 && res_.ok()) {
+                stopped_for_settling_ = true;
+                return;
+            }
         }
         track_ = cyclic_;
         for (const auto& osc : oscillators_) {
@@ -25978,18 +27047,21 @@ protected:
                 "_aborted = _finished = true; _ctx->gotFinish(true); return; }\n";
         code += opts_.four_state ? "    snap();\n" : "    snap0();\n";
         code += "    try { _run_startup_slot();\n";
+        // Latches see what a process stores at once before its nonblocking stores happen.
+        const bool later = std::any_of(sigs_.begin(), sigs_.end(), [](const auto& sig) { return sig->nba; });
+        const std::string active = !later ? "" : opts_.four_state ? " settle();" : " eval_comb0();";
         if (waiting) {
             // Active wakeups precede NBA. A commit may in turn release
             // another blocked process, requiring a fresh NBA snapshot.
             code += "      _wake_conditions();\n"
                     "      commit0(); _settle_conditions();\n";
         } else if (opts_.four_state) {
-            code += "      if (!_finished) { commit(); settle(); }\n";
+            code += "      if (!_finished) {" + active + " commit(); settle(); }\n";
         } else if (startup_edges_) {
             // Blocking clock changes wake readers before the pending NBA
             // writes commit. The first active pass shares this slot's snapshot.
             code += "      eval_comb0(); eval_p0(true);\n";
-        } else code += "      if (!_finished) { commit0(); eval_comb0(); }\n";
+        } else code += "      if (!_finished) {" + active + " commit0(); eval_comb0(); }\n";
         code += "    } catch (const ModelExit&) {}\n  }\n"
                 "  void _run_startup_slot() {\n    switch (_slot++) {\n    case 0: {\n";
         // ModelExit leaves the flag set only when a later peer in the
@@ -26277,9 +27349,12 @@ protected:
     }
 
     void reset_coro_emit() {
+        forget_places();
         coro_helpers_.clear();
+        started_code_.clear();
         coro_cls_helpers_.clear();
         coro_init_launches_.clear();
+        plain_starts_.clear();
         clock_timers_.clear();
         clocks_store_ = false;
         coro_launch_items_.clear();
@@ -26712,9 +27787,12 @@ protected:
             if (coro_fns_.contains(t)) { trigger = true; break; }
             check_trigger(ref1(t->node, "Stmt"), t);
         }
-        auto scan_fn_join_none = [&](Node* root) {
+        auto scan_function = [&](Node* root) {
             walk_coro_ast(root, [&](Node* s) {
                 if (trigger) return;
+                if (s->object_type() == OT::Assignment && !s->get_field_bool("VpiBlocking") && !clocking_blocks_.empty() &&
+                    resolve_clocking_output(ref1(s, "Lhs"), s).ok)
+                    trigger = true;
                 if ((s->object_type() == OT::ForkStmt || s->object_type() == OT::NamedFork) &&
                     s->get_field_int("VpiJoinType") == V::VpiJoinNone)
                     trigger = true;
@@ -26722,12 +27800,12 @@ protected:
         };
         if (!trigger) {
             for (const auto& fp : fns_)
-                if (!fp->is_task) scan_fn_join_none(ref1(fp->node, "Stmt"));
+                if (!fp->is_task) scan_function(ref1(fp->node, "Stmt"));
         }
         if (!trigger) {
             for (const auto& cp : classes_)
                 for (Fn* m : cp->methods)
-                    if (!m->is_task) scan_fn_join_none(ref1(m->node, "Stmt"));
+                    if (!m->is_task) scan_function(ref1(m->node, "Stmt"));
         }
         // Also check non-trivial loops with timing inside Initial (e.g. for/while/repeat/forever/if containing @ or # when non-linear)
         if (!trigger) {
@@ -27034,12 +28112,15 @@ protected:
             return p;
         };
 
-        // An array argument lives with the variables of its task, unless it is passed by reference or static.
-        std::unordered_set<const Arr*> kept_arrays;
+        // An array argument lives with the variables of its task, unless it is static. Of an array that is passed by
+        // reference, only the place is kept: the processes of a fork-join work on the caller's array, which waits for them.
+        std::unordered_set<const Arr*> kept_arrays, referenced_arrays;
         for (const Fn* t : all_tasks)
             for (size_t i = 0; i < t->params.size() && i < t->param_dirs.size(); ++i)
-                if (t->params[i] && t->params[i]->parr && (t->param_dirs[i] == 4 || t->params[i]->is_static_formal))
-                    kept_arrays.insert(t->params[i]->parr);
+                if (t->params[i] && t->params[i]->parr) {
+                    if (t->params[i]->is_static_formal) kept_arrays.insert(t->params[i]->parr);
+                    else if (t->param_dirs[i] == 4) referenced_arrays.insert(t->params[i]->parr);
+                }
         for (auto& [sc, vars] : scope_vars) {
             for (Node* v : vars) {
                 if (auto it = sig_by_node_.find(v); it != sig_by_node_.end()) {
@@ -27067,42 +28148,125 @@ protected:
                         a->function_local = true;
                         a->block_array = false;
                         a->cpp = ds->var_name + "->" + fname;
+                        if (referenced_arrays.contains(a)) {
+                            ds->by_reference.insert(a);
+                            a->cpp = "(*" + a->cpp + ")";
+                        }
                     }
                 }
             }
         }
     }
 
+    // Whether an expression names something that only the running process or subroutine can see.
+    bool reads_local(Node* e, unsigned depth = 0) {
+        if (!e || depth > 64) return false;
+        if (e->object_type() == OT::RefObj) {
+            const Ref r = resolve_ref(e);
+            return (r.sig && (r.sig->local || r.sig->cpp.find("->") != std::string::npos)) || (r.arr && (r.arr->function_local || r.arr->block_array));
+        }
+        for (const char* f : {"Actual_group", "VpiIndex", "Base_expr", "Left_range", "Right_range", "Prefix"})
+            if (Node* part = ref1(e, f); part && part->object_type() != OT::Constant && reads_local(part, depth + 1)) return true;
+        for (const char* f : {"Operands", "Tf_call_args", "VpiIndexes", "Path_elems"})
+            for (Node* part : lst(e, f))
+                if (reads_local(part, depth + 1)) return true;
+        return false;
+    }
+
+    // What an implicit event list waits for: every variable that the statement reads. An element or bits with constant
+    // indices count alone, with other indices all of the variable does (IEEE 1800-2023 9.4.2.2, 11.5.3).
     void collect_auto_sens_nodes(Node* root, Node* scope, std::vector<Node*>& out) {
         if (!root) return;
-        std::unordered_set<const Sig*> seen_sigs;
-        std::unordered_set<const Node*> seen_nodes;
+        std::unordered_set<std::string> seen;
         Node* saved_sc = cur_scope_;
         cur_scope_ = scope;
+        const auto add = [&](Node* e) {
+            if (seen.insert(place_text(e)).second) out.push_back(e);
+        };
+        const auto quietly = [&](auto&& look) {
+            const size_t nerr = res_.errors.size();
+            auto found = look();
+            while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+            return found;
+        };
+        const auto is_select = [](Node* e) {
+            const auto type = e->object_type();
+            return type == OT::BitSelect || type == OT::PartSelect || type == OT::IndexedPartSelect || type == OT::VarSelect;
+        };
         auto rec_expr = [&](auto&& self_e, Node* e) -> void {
             if (!e) return;
             const auto ot = e->object_type();
             if (ot == OT::RefObj) {
                 if (e->name() == "this" || e->name() == "super") return;
-                const size_t nerr = res_.errors.size();
-                Ref r = resolve_ref(e);
-                while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
-                if (r.sig && !r.sig->local && r.sig->vkind != 6 && r.sig->vkind != 3) {
-                    if (seen_sigs.insert(r.sig).second) out.push_back(e);
+                const Ref r = quietly([&] { return resolve_ref(e); });
+                if (r.sig && !r.sig->local && r.sig->vkind != 6 && r.sig->vkind != 3) add(e);
+                else if (r.arr && !r.arr->function_local && !r.arr->block_array && quietly([&] { return waited_array(e); })) add(e);
+                return;
+            }
+            if (is_select(e)) {
+                bool fixed = true;
+                Node* base = e;
+                for (int depth = 0; base && is_select(base) && depth < 32; ++depth) {
+                    for (const char* f : {"VpiIndex", "Base_expr"})
+                        if (Node* index = ref1(base, f)) {
+                            fixed &= parse_const(index).ok;
+                            self_e(self_e, index);
+                        }
+                    for (Node* index : lst(base, "VpiIndexes")) {
+                        fixed &= parse_const(index).ok;
+                        self_e(self_e, index);
+                    }
+                    Node* const next = ref1(base, "Actual_group");
+                    if (!next || (!is_select(next) && next->object_type() != OT::HierPath)) break;
+                    base = next;
                 }
+                if (base->object_type() == OT::HierPath) {
+                    if (fixed) add(e);
+                    else self_e(self_e, base);
+                    return;
+                }
+                const Ref b = quietly([&] { return base_of(base); });
+                if (b.sig ? b.sig->local || b.sig->vkind == 6 || b.sig->vkind == 3 : !b.arr || b.arr->function_local || b.arr->block_array) return;
+                if (fixed) {
+                    add(e);
+                    return;
+                }
+                Node* const whole = synth_db_.create(OT::RefObj);
+                whole->set_string("VpiName", base->name());
+                whole->set_ref("Actual_group", ref1(base, "Actual_group"));
+                whole->parent = base->parent;
+                whole->file = base->file;
+                whole->line_no = base->line_no;
+                whole->column_no = base->column_no;
+                if (b.sig || quietly([&] { return waited_array(whole); })) add(whole);
+                else if (!reads_local(e)) add(e);
+                else unsupported(e, "implicit event list with this kind of array");
                 return;
             }
             if (ot == OT::HierPath) {
-                if (VifAccess va = resolve_vif_member(e); va.ok && !va.all_sigs.empty() && !va.is_slice && va.vkind == 0 && va.w <= 64) {
-                    if (seen_nodes.insert(e).second) out.push_back(e);
+                bool fixed = true;
+                for (Node* element : path_elems(e))
+                    if (is_select(element))
+                        for (const char* f : {"VpiIndex", "Base_expr"})
+                            if (Node* index = ref1(element, f)) {
+                                fixed &= parse_const(index).ok;
+                                self_e(self_e, index);
+                            }
+                if (!fixed && reads_local(e)) {
+                    unsupported(e, "implicit event list with a local index in a hierarchical name");
                     return;
                 }
-                const size_t nerr = res_.errors.size();
-                Slice sl = resolve_hier(e);
-                while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
-                if (sl.ok && sl.sig && !sl.sig->local && sl.sig->vkind == 0) {
-                    if (seen_sigs.insert(sl.sig).second) out.push_back(e);
+                if (VifAccess va = quietly([&] { return resolve_vif_member(e); }); va.ok) {
+                    if (!va.all_sigs.empty() && !va.is_slice && va.vkind == 0 && va.w <= 64) add(e);
+                    return;
                 }
+                const Slice sl = quietly([&] { return resolve_hier(e); });
+                if (sl.ok && sl.sig) {
+                    if (!sl.sig->local && sl.sig->vkind != 6 && sl.sig->vkind != 3) add(e);
+                    return;
+                }
+                if (quietly([&] { return waited_array(e); })) add(e);
+                else if (const Resolved place = quietly([&] { return resolve_path(e); }); place.kind == RK::ArrElemSlice) add(e);
                 return;
             }
             static const char* const sf[] = {"Rhs", "Prefix", "VpiIndex", "VpiCondition", "Left_expr", "Right_expr", "Base_expr"};
@@ -27175,6 +28339,27 @@ protected:
         };
         rec_stmt(rec_stmt, root);
         cur_scope_ = saved_sc;
+    }
+
+    // A wait on a whole fixed array compares all of its elements. Returns its type and its value.
+    std::optional<std::pair<std::string, std::string>> waited_array(Node* n) {
+        if (n->object_type() != OT::RefObj && n->object_type() != OT::HierPath) return std::nullopt;
+        const size_t errors = res_.errors.size();
+        const Arr* const a = resolve_arr_expr(n);
+        while (res_.errors.size() > errors) {
+            errset_.erase(res_.errors.back());
+            res_.errors.pop_back();
+        }
+        if (!a || a->akind != 0 || a->elem_is_event || !a->elem_vif_def.empty()) return std::nullopt;
+        std::string type = local_storage(a);
+        if (n->object_type() == OT::HierPath)
+            if (const VifAccess va = resolve_vif_member(n); va.ok && va.proto_arr) {
+                const std::string place = "(" + va.handle_expr + ")._a_" + sanitize(va.member);
+                return std::pair{type, "(" + place + " ? *" + place + " : " + type + "{})"};
+            }
+        std::string value = arr_expr_cpp(n);
+        if (value.empty()) return std::nullopt;
+        return std::pair{std::move(type), std::move(value)};
     }
 
     int add_coro_trig(Node* cond, Node* scope, Node* auto_stmt = nullptr) {
@@ -27282,6 +28467,12 @@ protected:
                 key += "L:uint64_t:" + expr + ";";
                 lvl_types.push_back("uint64_t");
                 lvl_exprs.push_back(std::move(expr));
+                continue;
+            }
+            if (auto whole = waited_array(ln)) {
+                key += "L:" + whole->first + ":" + whole->second + ";";
+                lvl_types.push_back(std::move(whole->first));
+                lvl_exprs.push_back(std::move(whole->second));
                 continue;
             }
             SW lsw = self(ln);
@@ -27434,6 +28625,11 @@ protected:
                 if (expr.empty()) expr = "(" + gen_event_expr(ln) + ").gen()";
                 lvl_types.push_back("uint64_t");
                 lvl_exprs.push_back(std::move(expr));
+                continue;
+            }
+            if (auto whole = waited_array(ln)) {
+                lvl_types.push_back(std::move(whole->first));
+                lvl_exprs.push_back(std::move(whole->second));
                 continue;
             }
             SW lsw = self(ln);
@@ -27631,6 +28827,7 @@ protected:
         }
         Node* saved_scope = cur_scope_;
         cur_scope_ = scope;
+        name_initial(l);
         if (l->mixed_record) {
             emit_mixed_record_assign(lcpp, l->mixed_record, l->init, scope, o, pad);
         } else if (l->vkind == 7) {
@@ -27678,8 +28875,8 @@ protected:
         if (!map->init) return;
         Node* saved = cur_scope_;
         cur_scope_ = scope;
-        if (!map->axes.empty()) {
-            o += pad + target + " = " + sequence_value(map, map->init, 0) + ";\n";
+        if (map->row || !map->axes.empty()) {
+            o += pad + target + " = " + rows_value(map, map->init) + ";\n";
         } else if (map->akind != 3) {
             bool emitted = false;
             if (map->akind == 0) {
@@ -27725,7 +28922,64 @@ protected:
         return args;
     }
 
-    void append_coro_helper(const std::string& code) {
+    // The argument of itoa and its relatives is an integer (6.16.11).
+    std::string integer_argument(Node* n) {
+        if (is_real_expr(n)) return "static_cast<uint32_t>(std::llround(" + gen_real(n) + "))";
+        const SW own = self(n);
+        const uint32_t w = std::max<uint32_t>(own.w, 32);
+        return "static_cast<uint32_t>(" + to64(opts_.four_state ? known_bits(n, w, own.s) : gen(n, w, own.s), w) + ")";
+    }
+
+    // Large arguments of a coroutine come by reference, and its first statements copy them. It runs those before it can
+    // wait, so the caller's values needn't live on. Clang 18 and 19 keep an argument that was passed by value on the stack
+    // at any multiple of 8 in the frame, but read it as aligned to 32 where the processor has AVX.
+    static std::string copies_arguments(const std::string& code) {
+        const size_t at = code.find("vsim_rt::VCoro ");
+        const size_t open = at == std::string::npos ? at : code.find('(', at);
+        if (open == std::string::npos) return code;
+        std::string formals, copies;
+        size_t p = open + 1;
+        for (size_t begin = p, depth = 0; p < code.size(); ++p) {
+            const char c = code[p];
+            if (c == '<' || c == '(' || c == '[') ++depth;
+            if (depth && (c == '>' || c == ')' || c == ']')) {
+                --depth;
+                continue;
+            }
+            if (depth || (c != ',' && c != ')')) continue;
+            std::string_view formal = std::string_view(code).substr(begin, p - begin);
+            formal.remove_prefix(std::min(formal.find_first_not_of(' '), formal.size()));
+            const size_t space = formal.rfind(' ');
+            if (!formals.empty()) formals += ", ";
+            if (space != std::string_view::npos && passed_on_stack(formal.substr(0, space))) {
+                const std::string type(formal.substr(0, space)), name(formal.substr(space + 1));
+                formals += "const " + type + "& _in_" + name;
+                copies += "    " + type + " " + name + " = _in_" + name + ";\n";
+            } else formals += formal;
+            begin = p + 1;
+            if (c == ')') break;
+        }
+        if (copies.empty() || p >= code.size()) return code;
+        std::string out = code.substr(0, open + 1) + formals;
+        const size_t body = code.find("{\n", p);
+        if (body == std::string::npos) return out + code.substr(p); // Only declared
+        return out + code.substr(p, body + 2 - p) + copies + code.substr(body + 2);
+    }
+
+    // Whether a value of this type is larger than two registers and has no copy constructor of its own.
+    static bool passed_on_stack(std::string_view type) {
+        if (type.ends_with('&') || type.ends_with('*') || type.ends_with("_t") || type == "auto" || type == "bool" || type == "double" || type == "float") return false;
+        for (const std::string_view other : {"std::shared_ptr<", "std::function<", "std::vector<", "std::deque<", "std::map<", "std::unordered_map<", "std::string", "vsim_rt::VEvent", "vsim_rt::VScalarRef"})
+            if (type.starts_with(other)) return false;
+        return true;
+    }
+
+    void append_coro_helper(const std::string& given) {
+        const std::string code = copies_arguments(given);
+        if (const size_t at = code.find("vsim_rt::VCoro "); at != std::string::npos) {
+            const size_t name = at + 15;
+            started_code_[code.substr(name, code.find('(', name) - name)] = code;
+        }
         if (cur_cls_) coro_cls_helpers_[cur_cls_] += code;
         else coro_helpers_ += code;
     }
@@ -28853,135 +30107,7 @@ protected:
                 const bool blocking = s->get_field_bool("VpiBlocking");
                 Node* dc = ref1(s, "Delay_control");
                 Node* ec = ref1(s, "Event_control");
-                if (!blocking && !ec && (!dc || has_attr(dc, "vfe.cycle_delay.1"))) {
-                    Node* lhs = ref1(s, "Lhs");
-                    Node* rhs = ref1(s, "Rhs");
-                    if (auto cbo = resolve_clocking_output(lhs, cur_scope_); cbo.ok && rhs) {
-                        LV lv;
-                        if (cbo.target_expr) {
-                            Node* save_lv_sc = cur_scope_;
-                            cur_scope_ = cbo.ci->scope;
-                            lv = parse_lv(cbo.target_expr);
-                            cur_scope_ = save_lv_sc;
-                        } else {
-                            lv = parse_lv(lhs);
-                        }
-                        if ((!lv.sig && !lv.concat) || (lv.sig && (lv.sig->local || lv.sig->vkind == 2))) {
-                            unsupported(s, "clocking output drive requires a non-local scalar or wide signal target");
-                            return;
-                        }
-                        coro_has_nba_ = true;
-                        std::string cyc_expr = "0ULL";
-                        if (dc) {
-                            cyc_expr = "1ULL";
-                            if (Node* de = ref1(dc, "Delay")) {
-                                SW dsw = self(de);
-                                std::string dv = gen(de, std::max<uint32_t>(dsw.w, 1), dsw.s);
-                                cyc_expr = (dsw.s && dsw.w <= 64)
-                                    ? ("static_cast<uint64_t>(std::max<int64_t>(0, " + as_i64(de) + "))")
-                                    : ("static_cast<uint64_t>(" + dv + ")");
-                            }
-                        }
-                        const uint32_t target_w = std::max<uint32_t>(lv.w, 1);
-                        std::string val_ty, val_init;
-                        if (!lv.slice && lv.sig && lv.sig->vkind == 1) {
-                            val_ty = sig_cpp_type(lv.sig, false);
-                            val_init = real_store_expr(lv.sig->is_shortreal, gen_real(rhs));
-                        } else {
-                            SW rsw = self(rhs);
-                            const uint32_t eval_w = std::max(rsw.w, target_w);
-                            val_ty = ty(target_w);
-                            val_init = fit(gen(rhs, eval_w, rsw.s), eval_w, rsw.s, target_w);
-                        }
-                        const bool cap_lo = lv.slice && !lv.lo.empty();
-                        const std::string lo_init = cap_lo ? lv.lo : "";
-                        const int hid = coro_helper_id_++;
-                        const std::string hname = "_coro_cb_drv_" + std::to_string(hid);
-                        const bool has_self = (cur_cls_ != nullptr && (!cur_fn_ || !cur_fn_->is_static));
-                        const bool is_static_cls = (cur_cls_ != nullptr && cur_fn_ && cur_fn_->is_static);
-                        std::string sig_extra = ", " + val_ty + " _val, uint64_t _cyc";
-                        std::string arg_extra = ", " + val_init + ", " + cyc_expr;
-                        if (cap_lo) { sig_extra += ", int64_t _lhs_lo"; arg_extra += ", static_cast<int64_t>(" + lo_init + ")"; lv.lo = "_lhs_lo"; }
-                        std::string hb;
-                        hb += "  " + std::string(is_static_cls ? "static " : "") + "vsim_rt::VCoro " + hname + "(" +
-                              coro_helper_params_sig(has_self) + sig_extra + ") {\n";
-                        if (has_self) hb += "    (void)_self;\n";
-                        hb += "    vsim_rt::VProcFinishGuard _fg{_proc};\n";
-                        Node* ev_cond = cbo.ci->event_cond;
-                        Node* ev_scope = cbo.ci->scope ? cbo.ci->scope : cur_scope_;
-                        if (ev_cond) {
-                            Node* save_sc = cur_scope_;
-                            cur_scope_ = ev_scope;
-                            if (is_event_expr(ev_cond)) {
-                                const std::string evx = gen_event_expr(ev_cond);
-                                hb += "    if (_cyc == 0ULL) {\n";
-                                hb += "      " + top + "_coro_check_triggers();\n";
-                                hb += "      if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
-                                hb += "      if (!(" + evx + ").triggered(" + top + "_coro_now())) {\n";
-                                hb += "        co_await (" + evx + ").await_trigger(_proc, &" + top + "_coro_sched);\n";
-                                hb += "      }\n";
-                                hb += "    } else {\n";
-                                hb += "      for (uint64_t _ci = 0; _ci < _cyc; ++_ci) {\n";
-                                hb += "        " + top + "_coro_check_triggers();\n";
-                                hb += "        if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
-                                hb += "        co_await (" + evx + ").await_trigger(_proc, &" + top + "_coro_sched);\n";
-                                hb += "        if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
-                                hb += "      }\n";
-                                hb += "    }\n";
-                            } else {
-                                int tid = add_coro_trig(ev_cond, ev_scope);
-                                if (tid < 0) {
-                                    cur_scope_ = save_sc;
-                                    unsupported(s, "clocking output event cannot be lowered");
-                                    return;
-                                }
-                                const std::string trig = top + "_ctrig_" + std::to_string(tid);
-                                hb += "    if (_cyc == 0ULL) {\n";
-                                hb += "      " + top + "_coro_check_triggers();\n";
-                                hb += "      if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
-                                hb += "      if (" + trig + ".last_fire_time != " + top + "_coro_now()) {\n";
-                                hb += "        co_await " + trig + ".await_trigger(_proc.get());\n";
-                                hb += "      }\n";
-                                hb += "    } else {\n";
-                                hb += "      for (uint64_t _ci = 0; _ci < _cyc; ++_ci) {\n";
-                                hb += "        " + top + "_coro_check_triggers();\n";
-                                hb += "        if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
-                                hb += "        co_await " + trig + ".await_trigger(_proc.get());\n";
-                                hb += "        if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
-                                hb += "      }\n";
-                                hb += "    }\n";
-                            }
-                            cur_scope_ = save_sc;
-                            hb += "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
-                        }
-                        if (Sig* wake = cbo.ci->wake) {
-                            // The drive takes effect after the processes that the block wakes have run (14.16).
-                            clocking_waited_.insert(wake);
-                            const std::string event = rd_raw(wake);
-                            const auto at = std::ranges::find_if(clocking_order_, [&](const auto& key) { return clocking_blocks_.at(key).wake == wake; });
-                            const std::string hit = top + "_cb_hit_" + std::to_string(at - clocking_order_.begin()); // Set until the block wakes
-                            hb += "    if (" + hit + " || !" + event + ".triggered(" + top + "_coro_now())) co_await " + event + ".await_trigger(_proc, &" + top + "_coro_sched);\n";
-                            hb += "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
-                        }
-                        if (cbo.output_skew_ticks > 0) {
-                            hb += "    co_await " + top + "_coro_sched.delay(" + top + "_coro_now(), " +
-                                  std::to_string(cbo.output_skew_ticks) + "ULL, _proc.get());\n";
-                            hb += "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
-                        }
-                        emit_store(lv, "_val", true, false, hb, 2);
-                        hb += "    " + top + "_coro_nba_pending = true;\n";
-                        hb += "    co_return;\n  }\n";
-                        append_coro_helper(hb);
-                        const std::string ep = tmp();
-                        o += I + "{\n";
-                        o += I + "  auto " + ep + " = vsim_rt::VProc::spawn(nullptr, &" + top + "_coro_sched);\n";
-                        o += I + "  " + top + "_coro_roots.push_back(" + ep + ");\n";
-                        o += I + "  { vsim_rt::VProcActiveGuard _ag(" + ep + "); (void)" + hname + "(" +
-                             coro_helper_params_args("std::move(" + ep + ")", has_self) + arg_extra + "); }\n";
-                        o += I + "}\n";
-                        return;
-                    }
-                }
+                if (emit_clocking_drive(s, o, in)) return;
                 if (!dc && !ec) {
                     if (!blocking) coro_has_nba_ = true;
                     gen_stmt(s, o, in, false);
@@ -28992,6 +30118,15 @@ protected:
                 if (!lhs || !rhs) {
                     unsupported(s, "malformed intra-assignment timing control");
                     return;
+                }
+                // a <= repeat(n) @(e) b counts n events. The number is taken when the statement runs (IEEE 1800-2023 9.4.5).
+                std::string times;
+                bool times_varies = false;
+                if (ec && dc && has_attr(dc, "vfe.repeat_event.1")) {
+                    Node* const count = ref1(dc, "Delay");
+                    times = "std::max<int64_t>(0, " + as_i64(count) + ")";
+                    times_varies = !parse_const(count).ok;
+                    dc = nullptr;
                 }
                 if (emit_late_store(s, o, in)) return;
                 if (!blocking) coro_has_nba_ = true;
@@ -29015,6 +30150,10 @@ protected:
                         dst += WI + "if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
                         return true;
                     }
+                    if (!times.empty()) {
+                        const std::string left = tmp();
+                        dst += WI + "for (int64_t " + left + " = " + (blocking || !times_varies ? times : "_times") + "; " + left + " > 0; --" + left + ") {\n";
+                    }
                     Node* raw_cond = ref1(ec, "VpiCondition");
                     auto [cond, ev_scope] = raw_cond ? waited_event(raw_cond, cur_scope_) : std::pair<Node*, Node*>{nullptr, cur_scope_};
                     Node* save_sc = cur_scope_;
@@ -29035,6 +30174,7 @@ protected:
                         dst += WI + "co_await " + top + "_ctrig_" + std::to_string(tid) + ".await_trigger(_proc.get());\n";
                     }
                     dst += WI + "if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                    if (!times.empty()) dst += WI + "}\n";
                     cur_scope_ = save_sc;
                     return true;
                 };
@@ -29147,6 +30287,7 @@ protected:
                             }
                         }
                         if (!dly_expr.empty()) { sig_extra += ", uint64_t _dly_ticks"; arg_extra += ", " + dly_expr; }
+                        if (times_varies) { sig_extra += ", int64_t _times"; arg_extra += ", " + times; }
                         if (direct_ev) {
                             Node* save_sc = cur_scope_;
                             cur_scope_ = ec_scope;
@@ -29234,8 +30375,108 @@ protected:
                         }
                     }
                 }
+                // A whole fixed array. The process keeps a copy of the value and stores it element by element after the wait.
+                Arr* array = lhs->object_type() == OT::RefObj ? resolve_ref(lhs).arr : nullptr;
+                if (lhs->object_type() == OT::HierPath) {
+                    size_t used = 0;
+                    const auto elems = path_elems(lhs);
+                    if (const Ref found = elems.empty() ? Ref{} : hierarchy_root(elems, used, true); used == elems.size()) array = found.arr;
+                }
+                if (array && array->akind == 0 && array->axes.empty() && array->elem_vif_def.empty() && !array->elem_is_str &&
+                    !array->elem_cls && !array->elem_is_event && !array->elem_is_real && !array->elem_mixed_rec &&
+                    (blocking || !array->function_local) && !array->block_array) {
+                    Sig formal;
+                    formal.parr = array;
+                    formal.node = lhs;
+                    const std::string value = gen_arr_arg(s, &formal, 1, rhs);
+                    const auto store_all = [&](const std::string& copy, std::string& code, int at) {
+                        const std::string pad = ind_s(at), index = tmp();
+                        LV element;
+                        element.arr = array;
+                        element.w = array->ew;
+                        element.idx = index;
+                        if (cur_rw_) cur_rw_->writes.insert(array->id);
+                        code += pad + "for (int64_t " + index + " = " + std::to_string(array->lo) + "; " + index + " < " +
+                                std::to_string(array->lo + static_cast<int64_t>(array->depth)) + "; ++" + index + ") {\n";
+                        const std::string item = copy + "[static_cast<size_t>(" + index + " - " + std::to_string(array->lo) + ")]";
+                        emit_store(element, array->ew > 64 ? item : "static_cast<uint64_t>(" + item + ")", !blocking, false, code, at + 1);
+                        code += pad + "}\n";
+                    };
+                    const std::string type = local_storage(array);
+                    if (blocking) {
+                        const std::string copy = tmp(), ticks = tmp(), event = tmp();
+                        o += I + "{\n" + I + "  const " + type + " " + copy + " = " + value + ";\n";
+                        if (!dly_expr.empty()) o += I + "  const uint64_t " + ticks + " = " + dly_expr + ";\n";
+                        if (direct_ev) {
+                            Node* const outer = std::exchange(cur_scope_, ec_scope);
+                            o += I + "  vsim_rt::VEvent " + event + " = " + gen_event_expr(ec_cond) + ";\n";
+                            cur_scope_ = outer;
+                        }
+                        if (emit_intra_wait(o, in + 1, dly_expr.empty() ? "" : ticks, direct_ev ? event : "")) store_all(copy, o, in + 1);
+                        o += I + "}\n";
+                        return;
+                    }
+                    const std::string name = "_coro_intra_" + std::to_string(coro_helper_id_++);
+                    const bool in_object = cur_cls_ && (!cur_fn_ || !cur_fn_->is_static);
+                    std::string formals = ", " + type + " _val", actuals = ", " + value;
+                    if (!dly_expr.empty()) { formals += ", uint64_t _dly_ticks"; actuals += ", " + dly_expr; }
+                    if (times_varies) { formals += ", int64_t _times"; actuals += ", " + times; }
+                    if (direct_ev) {
+                        Node* const outer = std::exchange(cur_scope_, ec_scope);
+                        formals += ", vsim_rt::VEvent _cev";
+                        actuals += ", " + gen_event_expr(ec_cond);
+                        cur_scope_ = outer;
+                    }
+                    std::string body = "  " + std::string(cur_cls_ && !in_object ? "static " : "") + "vsim_rt::VCoro " + name + "(" +
+                                       coro_helper_params_sig(in_object) + formals + ") {\n";
+                    if (in_object) body += "    (void)_self;\n";
+                    body += "    vsim_rt::VProcFinishGuard _fg{_proc};\n";
+                    if (!emit_intra_wait(body, 2, dly_expr.empty() ? "" : "_dly_ticks", direct_ev ? "_cev" : "")) return;
+                    store_all("_val", body, 2);
+                    append_coro_helper(body + "    " + top + "_coro_nba_pending = true;\n    co_return;\n  }\n");
+                    const std::string process = tmp();
+                    o += I + "{\n" + I + "  auto " + process + " = vsim_rt::VProc::spawn(nullptr, &" + top + "_coro_sched);\n";
+                    o += I + "  " + top + "_coro_roots.push_back(" + process + ");\n";
+                    o += I + "  { vsim_rt::VProcActiveGuard _ag(" + process + "); (void)" + name + "(" +
+                         coro_helper_params_args("std::move(" + process + ")", in_object) + actuals + "); }\n" + I + "}\n";
+                    return;
+                }
                 LV lv = parse_lv(lhs);
-                if (!lv.sig && !lv.arr && !lv.concat) {
+                // A field, or an element of an array, that belongs to an object. The object is taken when the statement runs.
+                if (!blocking && !lv.concat && (!lv.mixed_lval.empty() || !lv.owner.empty() || !lv.arr_place.empty() ||
+                                                (lv.arr && !lv.idx.empty() && lv.arr->cpp.starts_with("f_")))) {
+                    const uint32_t width = std::max<uint32_t>(lv.w, 1);
+                    const SW size = self(rhs);
+                    const uint32_t W = std::max(size.w, width);
+                    const std::string name = "_coro_intra_" + std::to_string(coro_helper_id_++), store = tmp(), process = tmp();
+                    std::string formals = ", std::function<void()> _late", actuals = ", std::move(" + store + ")";
+                    if (!dly_expr.empty()) { formals += ", uint64_t _dly_ticks"; actuals += ", " + dly_expr; }
+                    if (times_varies) { formals += ", int64_t _times"; actuals += ", " + times; }
+                    if (direct_ev) {
+                        Node* const outer = std::exchange(cur_scope_, ec_scope);
+                        formals += ", vsim_rt::VEvent _cev";
+                        actuals += ", " + gen_event_expr(ec_cond);
+                        cur_scope_ = outer;
+                    }
+                    const bool in_object = cur_cls_ && (!cur_fn_ || !cur_fn_->is_static);
+                    std::string body = "  " + std::string(cur_cls_ && !in_object ? "static " : "") + "vsim_rt::VCoro " + name + "(" +
+                                       coro_helper_params_sig(in_object) + formals + ") {\n";
+                    if (in_object) body += "    (void)_self;\n";
+                    body += "    vsim_rt::VProcFinishGuard _fg{_proc};\n";
+                    if (!emit_intra_wait(body, 2, dly_expr.empty() ? "" : "_dly_ticks", direct_ev ? "_cev" : "")) return;
+                    append_coro_helper(body + "    if (_late) " + object_put() + "std::move(_late));\n    " + top +
+                                       "_coro_nba_pending = true;\n    co_return;\n  }\n");
+                    o += I + "{\n" + I + "  std::function<void()> " + store + ";\n";
+                    late_put_ = store + " = (";
+                    emit_store(lv, fit(gen(rhs, W, size.s), W, size.s, width), true, false, o, in + 1);
+                    late_put_.clear();
+                    o += I + "  auto " + process + " = vsim_rt::VProc::spawn(nullptr, &" + top + "_coro_sched);\n";
+                    o += I + "  " + top + "_coro_roots.push_back(" + process + ");\n";
+                    o += I + "  { vsim_rt::VProcActiveGuard _ag(" + process + "); (void)" + name + "(" +
+                         coro_helper_params_args("std::move(" + process + ")", in_object) + actuals + "); }\n" + I + "}\n";
+                    return;
+                }
+                if (!lv.sig && !lv.arr && !lv.concat && !(blocking && !lv.mixed_lval.empty())) {
                     unsupported(s, "intra-assignment timing control target");
                     return;
                 }
@@ -29244,7 +30485,9 @@ protected:
                         if (ds->sig_fields.contains(sg)) return true;
                     return false;
                 };
-                if (!blocking && lv.sig && lv.sig->local && !lv.sig->is_static_formal && !sig_in_active_ds(lv.sig)) {
+                // A property of the object that runs this. The helper is one of its methods.
+                const bool own_field = lv.sig && cur_cls_ && (!cur_fn_ || !cur_fn_->is_static) && cur_cls_->find_field(lv.sig->sv_name) == lv.sig;
+                if (!blocking && lv.sig && lv.sig->local && !lv.sig->is_static_formal && !own_field && !sig_in_active_ds(lv.sig)) {
                     unsupported(s, "nonblocking intra-assignment timing control to local variable");
                     return;
                 }
@@ -29268,6 +30511,7 @@ protected:
                     val_ty = ty(target_w);
                     val_init = fit(gen(rhs, eval_w, rsw.s), eval_w, rsw.s, target_w);
                 }
+                fold_inner(lv, s);
                 const bool cap_idx = lv.arr && !lv.idx.empty();
                 const bool cap_lo = lv.slice && !lv.lo.empty();
                 const std::string idx_init = cap_idx ? lv.idx : "";
@@ -29318,6 +30562,7 @@ protected:
                 std::string sig_extra = ", " + val_ty + " _val";
                 std::string arg_extra = ", " + val_init;
                 if (!dly_expr.empty()) { sig_extra += ", uint64_t _dly_ticks"; arg_extra += ", " + dly_expr; }
+                if (times_varies) { sig_extra += ", int64_t _times"; arg_extra += ", " + times; }
                 if (direct_ev) {
                     Node* save_sc = cur_scope_;
                     cur_scope_ = ec_scope;
@@ -29334,7 +30579,7 @@ protected:
                 hb += "    vsim_rt::VProcFinishGuard _fg{_proc};\n";
                 if (!emit_intra_wait(hb, 2, dly_expr.empty() ? "" : "_dly_ticks", direct_ev ? "_cev" : ""))
                     return;
-                if (!blocking && lv.sig && lv.sig->local) {
+                if (!blocking && lv.sig && lv.sig->local && !own_field) {
                     std::string cap = has_self ? "this, _self, _val" : "this, _val";
                     if (cap_lo) cap += ", _lhs_lo";
                     for (const CoroDynScope* ds : active_dyn_scopes_) {
@@ -29442,6 +30687,9 @@ protected:
             return fn_ds && (p->parr ? fn_ds->arr_fields.contains(p->parr) : fn_ds->sig_fields.contains(p));
         };
 
+        // An output or inout array is a variable of its own until the task ends.
+        const auto own_array = [&](Sig* p, int dir) { return p->parr && !p->is_static_formal && !in_frame(p) && (dir == 2 || dir == 3); };
+
         // Parameter list: pass all input params BY VALUE (never const&) across co_await boundaries!
         std::vector<std::string> arg_names;
         std::string sig = "  " + vkw + "vsim_rt::VCoro " + f->cpp + "(";
@@ -29454,7 +30702,7 @@ protected:
                 continue;
             }
             const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
-            std::string aname = (p->is_static_formal || in_frame(p)) ? ("_arg_" + std::to_string(i)) : p->cpp;
+            std::string aname = (p->is_static_formal || in_frame(p) || own_array(p, dir)) ? ("_arg_" + std::to_string(i)) : p->cpp;
             arg_names.push_back(aname);
             sig += ", ";
             const std::string pt = sig_cpp_type(p, false);
@@ -29470,7 +30718,7 @@ protected:
         }
         const bool pure = f->pure_method || (f->owner_cls && f->owner_cls->is_interface);
         if (pure) {
-            f->code = sig + ") = 0;\n";
+            f->code = copies_arguments(sig + ") = 0;\n");
             f->generated = true;
             f->in_progress = false;
             cur_fn_ = save_fn; cur_cls_ = save_cls; cur_rw_ = save_rw; cur_scope_ = save_scope; named_block_stack_ = std::move(save_blocks);
@@ -29479,7 +30727,7 @@ protected:
             return;
         }
 
-        std::string c = sig + ") {\n";
+        std::string c = copies_arguments(sig + ") {\n");
         if (f->owner_cls && !f->is_static) {
             c += "    auto _self = " + own_handle(f->owner_cls) + ";\n";
             c += "    (void)_self;\n";
@@ -29500,6 +30748,8 @@ protected:
                 }
             }
         }
+        for (size_t i = 0; i < f->params.size() && i < f->param_dirs.size(); ++i)
+            if (!arg_names[i].empty() && own_array(f->params[i], f->param_dirs[i])) c += own_argument(f->params[i]->parr, f->param_dirs[i], arg_names[i]);
         if (fn_ds) {
             c += "    auto " + fn_ds->var_name + " = std::make_shared<" + fn_ds->struct_name + ">();\n";
             active_dyn_scopes_.push_back(fn_ds);
@@ -29508,7 +30758,10 @@ protected:
                 if (p->is_static_formal || !in_frame(p) || arg_names[i].empty()) continue;
                 const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
                 if (dir == 1 || dir == 3 || dir == 4) {
-                    c += "    " + (p->parr ? p->parr->cpp : p->cpp) + " = " + arg_names[i] + ";\n";
+                    if (p->parr && fn_ds->by_reference.contains(p->parr))
+                        c += "    " + fn_ds->var_name + "->" + fn_ds->arr_fields.at(p->parr) + " = &" + arg_names[i] + ";\n";
+                    else
+                        c += "    " + (p->parr ? p->parr->cpp : p->cpp) + " = " + arg_names[i] + ";\n";
                 }
             }
             for (Sig* l : f->locals) {
@@ -29523,8 +30776,8 @@ protected:
         for (Arr* a : f->automatic_containers) {
             if (a->block_array || (fn_ds && fn_ds->arr_fields.contains(a))) continue;
             c += "    " + local_storage(a) + " " + a->cpp + "{};\n";
-            if (!a->axes.empty() && a->init)
-                c += "    " + a->cpp + " = " + sequence_value(a, a->init, 0) + ";\n";
+            if ((a->row || !a->axes.empty()) && a->init)
+                c += "    " + a->cpp + " = " + rows_value(a, a->init) + ";\n";
             else if (a->akind == 3 && a->init && !emit_map_value(a, a->init, a->cpp, c, "    "))
                 unsupported(a->init, "automatic map initializer");
         }
@@ -29561,9 +30814,9 @@ protected:
         c += "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
         for (size_t i = 0; i < f->params.size(); ++i) {
             Sig* p = f->params[i];
-            if ((!p->is_static_formal && !in_frame(p)) || arg_names[i].empty()) continue;
             const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
-            if (dir != 1 && !p->is_scalar_ref) {
+            if ((!p->is_static_formal && !in_frame(p) && !own_array(p, dir)) || arg_names[i].empty()) continue;
+            if (dir != 1 && !p->is_scalar_ref && !(p->parr && fn_ds && fn_ds->by_reference.contains(p->parr))) {
                 c += "    " + arg_names[i] + " = " + (p->parr ? p->parr->cpp : p->cpp) + ";\n";
             }
         }
@@ -29656,6 +30909,37 @@ protected:
                "  void " + name + "() {\n    if (_finished) return;\n" + body + "    if (!_finished) " + name + "_wait();\n  }\n";
     }
 
+    std::unordered_set<std::string> plain_starts_; // The launches that are plain functions
+    // A process that never waits, such as an initial block that only sets registers, as a plain function. The C++ compiler
+    // takes a tenth of a second for every coroutine, and a large design has thousands of such blocks.
+    static std::optional<std::string> without_waits(const std::string& code, const std::string& name) {
+        const std::string head = "  vsim_rt::VCoro " + name + "(";
+        if (!code.starts_with(head)) return std::nullopt;
+        std::string out = "  void " + name + "(";
+        const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+        for (size_t p = head.size(); p < code.size();) {
+            if (code[p] == '"' || code[p] == '\'') {
+                size_t end = p + 1;
+                while (end < code.size() && code[end] != code[p]) end += code[end] == '\\' ? 2 : 1;
+                if (end >= code.size()) return std::nullopt;
+                out.append(code, p, end + 1 - p);
+                p = end + 1;
+                continue;
+            }
+            if (!word(code[p])) {
+                out += code[p++];
+                continue;
+            }
+            const size_t begin = p;
+            while (p < code.size() && (word(code[p]) || (code[p] == '\'' && std::isdigit(static_cast<unsigned char>(code[begin]))))) ++p;
+            const std::string_view token = std::string_view(code).substr(begin, p - begin);
+            // A raw string would need rules of its own, and a coroutine inside this one keeps its returns.
+            if (token == "co_await" || token == "co_yield" || token == "VCoro" || (token.ends_with('R') && p < code.size() && code[p] == '"')) return std::nullopt;
+            out += token == "co_return" ? std::string_view("return") : token;
+        }
+        return out;
+    }
+
     void emit_coro_item(Item& it) {
         const int hid = coro_helper_id_++;
         const bool is_per = (it.k == IK::Periodic);
@@ -29707,7 +30991,13 @@ protected:
         if (auto timer = is_per ? clock_without_process(hid, h) : std::nullopt) {
             coro_helpers_ += *timer;
             clock_timers_.insert(hid);
-        } else coro_helpers_ += h;
+        } else {
+            if (auto plain = is_per ? std::nullopt : without_waits(h, hname)) {
+                h = std::move(*plain);
+                plain_starts_.insert(hname);
+            }
+            coro_helpers_ += h;
+        }
         coro_init_launches_.push_back(hname);
         coro_launch_items_.emplace_back(&it, std::move(h));
     }
@@ -29726,7 +31016,9 @@ protected:
             }
             for (const Arr* a : ds->arrs) {
                 const auto& fn = ds->arr_fields.at(a);
-                if (a->akind == 0 && a->depth > 65536)
+                if (ds->by_reference.contains(a))
+                    o += "    " + array_argument(a) + "* " + fn + " = nullptr;\n";
+                else if (a->akind == 0 && a->depth > 65536)
                     o += "    std::vector<" + arr_elem_cpp_type(a) + "> " + fn + ";\n";
                 else
                     o += "    " + local_storage(a) + " " + fn + "{};\n";
@@ -29861,9 +31153,10 @@ protected:
         o += "        if (" + woken + "_coro_sched.resume_deferred()) _s = true;\n";
         o += "        _coro_check_triggers();\n";
         o += "        if (" + woken + "_coro_resume_triggers()) _s = true;\n";
-        if (commits_early()) o += "        }\n";
         if (!sva_tick_.empty()) o += "        if (!_finished) _sva_tick();\n";
-        if (commits_early()) o += "        if (!_finished) {\n          const int _left = _ran < 0 ? eval_p0() : std::exchange(_ran, -1);\n          if (_left == 1) return;\n"
+        if (commits_early()) o += "        }\n";
+        if (commits_early()) o += "        if (!_finished) {\n          const int _left = _ran < 0 ? eval_p0() : std::exchange(_ran, -1);\n          if (_left == 1) " +
+                                  (sva_waits().empty() ? "return" : "{ if (" + sva_waits() + ") break; return; }") + std::string(sva_waits().empty() ? ";" : "") + "\n"
                                   "          if (!_left) { if (_s) continue; break; }\n          _settle();\n        }\n";
         else o += "        if (!_finished) { eval_p0(); " + settle_call() + " }\n";
         if (!sva_tick_ev_.empty()) o += "        if (!_finished) _sva_tick_ev();\n";
@@ -29915,12 +31208,40 @@ protected:
         if (any_oop_) start_body += "    _Owner _own(this);\n";
         start_body += "    _coro_sample_init();\n";
         if (coro_has_nba_) start_body += "    snap0();\n";
+        const bool marks = skips_settle_ && std::ranges::any_of(coro_touches_, [](uint8_t t) { return t == kStarted; });
         std::unordered_map<const Node*, uint64_t> started; // Processes of each module instance
-        for (size_t i = 0; i < coro_init_launches_.size(); ++i) {
-            const Node* instance = coro_launch_items_[i].first->lscope;
+        std::vector<uint64_t> places;
+        for (const auto& launch : coro_launch_items_) {
+            const Node* instance = launch.first->lscope;
             while (instance && (instance->object_type() == OT::GenScope || instance->object_type() == OT::GenScopeArray)) instance = instance->parent;
-            const uint64_t place = started[instance]++;
+            places.push_back(started[instance]++);
+        }
+        for (size_t i = 0; i < coro_init_launches_.size(); ++i) {
+            const uint64_t place = places[i];
             const std::string& hn = coro_init_launches_[i];
+            const auto touches = [&](size_t at) { return skips_settle_ ? std::to_string(static_cast<int>(coro_touches_[at])) : std::string("vsim_rt::TOUCH_ANY"); };
+            size_t end = i;
+            while (end < coro_init_launches_.size() && plain_starts_.contains(coro_init_launches_[end])) ++end;
+            // The start of each process is a lot of code for the C++ compiler, so many of them share it.
+            if (end - i >= 4) {
+                const size_t first = i;
+                start_body += "    {\n      using _Self = std::remove_reference_t<decltype(*this)>;\n"
+                              "      struct Start { void (_Self::*run)(std::shared_ptr<vsim_rt::VProc>); uint8_t touches; uint32_t place; };\n"
+                              "      static constexpr Start _starts[] = {\n";
+                for (; i < end; ++i) start_body += "        {&_Self::" + coro_init_launches_[i] + ", " + touches(i) + ", " + std::to_string(places[i]) + "},\n";
+                --i;
+                start_body += "      };\n      for (const Start& _start : _starts) {\n        if (_finished) break;\n"
+                              "        auto _rp = vsim_rt::VProc::spawn(nullptr, &_coro_sched);\n"
+                              "        if (_start.place) _rp->rng.seed(vsim_rt::process_seed(_start.place));\n"
+                              "        _rp->touches = _start.touches;\n"
+                              "        _coro_roots.push_back(_rp);\n" +
+                              (marks ? "        _starting = " + std::to_string(first) + " + static_cast<uint32_t>(&_start - _starts);\n" : std::string()) +
+                              "        try {\n          vsim_rt::VProcActiveGuard _ag(_rp);\n          (this->*_start.run)(std::move(_rp));\n"
+                              "        } catch (const vsim_rt::VModelExit&) {}\n" +
+                              (marks ? "        if (_start.touches == vsim_rt::TOUCH_STARTED) _wake_started();\n" : "") +
+                              "        _coro_check_triggers();\n      }\n    }\n";
+                continue;
+            }
             start_body += "    if (!_finished) {\n";
             if (const std::string name = clock_timer(hn); !name.empty()) {
                 start_body += "      " + name + "_wait();\n      _coro_check_triggers();\n    }\n";
@@ -29931,7 +31252,11 @@ protected:
             if (place) start_body += "      _rp->rng.seed(vsim_rt::process_seed(" + std::to_string(place) + "));\n";
             if (skips_settle_) start_body += "      _rp->touches = " + std::to_string(static_cast<int>(coro_touches_[i])) + ";\n";
             start_body += "      _coro_roots.push_back(_rp);\n";
-            start_body += "      { vsim_rt::VProcActiveGuard _ag(_rp); (void)" + hn + "(std::move(_rp)); }\n";
+            const bool marked = marks && coro_touches_[i] == kStarted;
+            if (marked) start_body += "      _starting = " + std::to_string(i) + ";\n";
+            if (end > i) start_body += "      try { vsim_rt::VProcActiveGuard _ag(_rp); " + hn + "(std::move(_rp)); } catch (const vsim_rt::VModelExit&) {}\n";
+            else start_body += "      { vsim_rt::VProcActiveGuard _ag(_rp); (void)" + hn + "(std::move(_rp)); }\n";
+            if (marked) start_body += "      _wake_started();\n";
             start_body += "      _coro_check_triggers();\n";
             start_body += "    }\n";
         }
@@ -29974,12 +31299,15 @@ protected:
     std::string settle_note_;  // Why not
     mutable std::unordered_multimap<std::string, const Fn*> fns_by_name_; // For reached_code
     mutable size_t fns_listed_ = 0;
-    std::vector<uint8_t> coro_touches_;  // VTouch of each launched process
+    static constexpr uint8_t kStarted = 4;     // TOUCH_STARTED
+    std::vector<uint8_t> coro_touches_;        // VTouch of each launched process
+    std::vector<std::set<int>> coro_stores_;   // What the processes with TOUCH_STARTED store at once
     std::unordered_set<int> quiet_seqs_; // Edge-triggered items without such writes
 
     // What can change the inputs of settled logic, one bit each. Every combinational item
     // knows which of them reach it, so a clock that only one unit uses settles that unit.
-    static constexpr int kClockGroups = 60; // Edge-triggered processes, grouped by their clocks
+    static constexpr int kClockGroups = 59; // Edge-triggered processes, grouped by their clocks
+    static constexpr uint64_t kForced = uint64_t{1} << 59; // A force or release, or a force whose expression has a new value
     static constexpr uint64_t kInputsMoved = uint64_t{1} << 60;
     static constexpr uint64_t kClocksMoved = uint64_t{1} << 61;
     static constexpr uint64_t kProcessRan = uint64_t{1} << 62;
@@ -30052,7 +31380,7 @@ protected:
         for (const auto& [g, pieces] : loop_pieces_) {
             size_t size = 0;
             for (const auto& piece : pieces)
-                for (int i : piece) size += work(items_[static_cast<size_t>(i)]->code);
+                for (int i : piece) size += work(items_[static_cast<size_t>(i)]->code).once;
             if (pieces.size() > 2 && size >= large) chosen.insert(g);
         }
         std::vector<std::vector<int>> units;
@@ -30116,17 +31444,29 @@ protected:
     bool may_wait_ = false;              // Whether direct registers may have to wait for a commit after all
 
     // Whether an evaluation may commit by itself once no process is left to run, instead of
-    // going back to the scheduler first.
+    // going back to the scheduler first. Assertions look at their clocks after each commit, as they do there.
     bool commits_early() const {
-        return skips_settle_ && use_coro_ && coro_has_nba_ && !(has_delay_ && !oscillators_.empty()) && sva_tick_.empty() && sva_tick_ev_.empty() &&
-               !sva_observes() && sva_actions_.empty() && sva_disable_.empty() && clocking_blocks_.empty() && !timed_masks_;
+        return skips_settle_ && use_coro_ && coro_has_nba_ && !(has_delay_ && !oscillators_.empty()) && sva_tick_ev_.empty() &&
+               !(opts_.early_disable && !sva_disable_.empty()) && !(cov_active_ && has_assertions()) && clocking_blocks_.empty() && !timed_masks_;
+    }
+
+    bool has_assertions() const { return !sva_tick_.empty() || sva_observes() || !sva_actions_.empty(); }
+
+    // Whether assertions still have something to do at the end of a step. Empty if they never do.
+    std::string sva_waits() const {
+        if (!sva_observe_.empty()) return "true"; // They look at each step.
+        return std::string(sva_disable_.empty() ? "" : "_sva_ticked") + (sva_disable_.empty() || sva_actions_.empty() ? "" : " || ") + (sva_actions_.empty() ? "" : "_sva_pending");
     }
 
     // Whether outside code may store into a signal at any time, or look at it before a commit.
     bool host_writes(const Sig* s) const { return opts_.emit_vpi || vpi_visible_.contains(s); }
     bool host_writes(const Arr* a) const { return opts_.emit_vpi || vpi_visible_arrs_.contains(a); }
     // A register that only scheduled updates change equals its shadow after each commit. Then one copy at the start is enough.
-    bool keeps_shadows() const { return skips_settle_ && !any_force_ && !timed_masks_ && !opts_.savable && !object_nba_; }
+    // A forced register differs from it, unless the commit knows which bits are scheduled.
+    bool keeps_shadows() const {
+        return skips_settle_ && !timed_masks_ && !opts_.savable && !object_nba_ &&
+               (!any_force_ || std::all_of(sigs_.begin(), sigs_.end(), [&](const auto& s) { return !s->forced || !s->nba || (s->mixed && !host_forced(s.get())); }));
+    }
 
     std::string settle_call() const { return skips_settle_ ? "_settle();" : "eval_comb0();"; }
 
@@ -30141,11 +31481,11 @@ protected:
     // that emit_array_store has entered in the array's direct_span.
     static bool stores_array(const std::string& text, const std::string& name, bool placed = false) {
         const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
-        constexpr std::string_view load = "vsim_ard(";
         for (size_t p = text.find(name); p != std::string::npos; p = text.find(name, p + 1)) {
             size_t end = p + name.size();
             if ((p && word(text[p - 1])) || (end < text.size() && word(text[end]))) continue;
-            if (p >= load.size() && text.compare(p - load.size(), load.size(), load) == 0) continue;
+            const auto loaded_by = [&](std::string_view load) { return p >= load.size() && text.compare(p - load.size(), load.size(), load) == 0; };
+            if (loaded_by("vsim_ard(") || loaded_by("vsim_ard_w(")) continue;
             if (placed && text.compare(end, 3, "[_d") == 0) continue;
             if (p > 1 && end < text.size() && text[end] == ';' && text.compare(p - 2, 2, "= ") == 0) {
                 // `other = array;` reads it, unless that binds a reference that can store.
@@ -30166,10 +31506,12 @@ protected:
         return false;
     }
 
-    // Whether generated code uses a part of the runtime. Names from the design, such as s12_randclk, don't count.
-    static bool uses(const std::string& text, std::string_view part) {
+    // Whether generated code uses a part of the runtime. Names from the design, such as s12_randclk, don't count, nor
+    // does `except`, which starts with that part.
+    static bool uses(const std::string& text, std::string_view part, std::string_view except = {}) {
         const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
         for (size_t p = text.find(part); p != std::string::npos; p = text.find(part, p + 1)) {
+            if (!except.empty() && text.compare(p, except.size(), except) == 0) continue;
             size_t begin = p;
             while (begin && word(text[begin - 1])) --begin;
             size_t end = begin;
@@ -30186,8 +31528,10 @@ protected:
     static bool uses_process(const std::string& text) {
         for (size_t p = text.find("->"); p != std::string::npos; p = text.find("->", p + 2))
             if (p < 4 || text.compare(p - 4, 4, "_ctx") != 0) return true;
-        for (const char* part : {"_process", "vproc", "VProc", "spawn", "rand", "dist_", "_rng", "cls_", "_coro", "_dpi"})
+        for (const char* part : {"_process", "vproc", "VProc", "spawn", "rand", "dist_", "_rng", "cls_", "_dpi"})
             if (uses(text, part)) return true;
+        // This mark is in every scheduled update of a model with coroutines. It has nothing to do with the process.
+        if (uses(text, "_coro", "_coro_nba_pending = true;")) return true;
         return false;
     }
 
@@ -30233,7 +31577,74 @@ protected:
         return false;
     }
 
-    // The code an item runs: its own and that of every function it can call.
+    // An always block that needs its process runs inside three lines of ours, which touch nothing else.
+    static std::string without_own_process(const std::string& code) {
+        if (code.find("_always_vproc_") == std::string::npos) return code;
+        std::string out;
+        for (size_t at = 0; at < code.size();) {
+            const size_t end = std::min(code.find('\n', at), code.size() - 1) + 1;
+            std::string_view line = std::string_view(code).substr(at, end - at);
+            at = end;
+            line.remove_prefix(std::min(line.find_first_not_of(' '), line.size()));
+            if (line.starts_with("if (!_always_vproc_") || line.starts_with("vsim_rt::VProcActiveGuard _ag(_always_vproc_")) continue;
+            if (line.starts_with("if (_always_vproc_")) out += "if (true) {\n"; // Not killed
+            else out += line;
+        }
+        return out;
+    }
+
+    // Counting assertions changes nothing that the design reads.
+    static std::string without_counts(std::string code) {
+        for (const std::string_view counter : {"_sva_pass_count", "_sva_fail_count", "_sva_cover_count"})
+            for (size_t p = 0; (p = code.find(counter, p)) != std::string::npos;) code.erase(p, counter.size());
+        return code;
+    }
+
+    // Whether a process or combinational logic can write to more than the variables that its code names. CODE includes the
+    // coroutines that it starts. Ending a process changes nothing that the design reads. An imported function only changes
+    // what the call passes to it, unless it can call an exported one or write through VPI. An open array hands out the
+    // storage itself.
+    bool process_reaches_objects(std::string code) const {
+        const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+        code = without_own_process(without_counts(std::move(code)));
+        const std::string_view harmless = "_proc->process_owner()->kill_fork_children";
+        for (size_t p = 0; (p = code.find(harmless, p)) != std::string::npos;) code.erase(p, harmless.size());
+        // Removes calls that start with CALL, up to the end of their arguments (a file name and a line), and AFTER behind them.
+        const auto remove = [&](const std::string& call, std::string_view after) {
+            for (size_t p = 0; (p = code.find(call, p)) != std::string::npos;) {
+                size_t end = p + call.size();
+                while (end < code.size() && code[end] != '"') end += code[end] == '\\' ? 2 : 1;
+                end = std::min(code.find(')', end), code.size() - 1) + 1;
+                if (code.compare(end, after.size(), after) == 0) code.erase(p, end + after.size() - p);
+                else p = end;
+            }
+        };
+        if (process_type_) {
+            const std::string_view kill = "->m_kill()";
+            remove("_g_top->_process_self(\"", kill);
+            remove("_g_top->_process_self(\"", "");
+            for (const auto& s : sigs_)
+                if (s->cls == process_type_ && !s->local) remove("_checked_instance(" + s->cpp + ", \"", kill);
+        }
+        if (!has_dpi_export_ && !vpi() && code.find("SvOpenArray") == std::string::npos)
+            for (size_t p = 0; (p = code.find("_dpi", p)) != std::string::npos;) code.erase(p, 4);
+        const auto count = [&](std::string_view part) {
+            size_t n = 0;
+            for (size_t p = code.find(part); p != std::string::npos; p = code.find(part, p + 1)) ++n;
+            return n;
+        };
+        // Every start has to name a coroutine whose code is here.
+        const std::string_view spawn = "VProc::spawn(";
+        size_t known = 0;
+        for (const auto& [name, body] : started_code_)
+            for (size_t p = code.find(name + "("); p != std::string::npos; p = code.find(name + "(", p + 1))
+                if ((!p || !word(code[p - 1])) && (p < 6 || code.compare(p - 6, 6, "VCoro ") != 0)) ++known;
+        if (count(spawn) <= known)
+            for (size_t p = 0; (p = code.find(spawn, p)) != std::string::npos;) code.erase(p, spawn.size());
+        return reaches_objects(code);
+    }
+
+    // The code an item runs: its own and that of every function it can call or coroutine it can start.
     std::string reached_code(const std::string& text) const {
         std::string all = text;
         if (fns_by_name_.empty() || fns_listed_ != fns_.size()) {
@@ -30241,15 +31652,18 @@ protected:
             for (const auto& f : fns_) fns_by_name_.emplace(f->cpp, f.get());
             fns_listed_ = fns_.size();
         }
-        if (fns_by_name_.empty()) return all;
+        if (fns_by_name_.empty() && started_code_.empty()) return all;
         // Each name is looked up once, because large designs have many functions and much code.
         const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
         std::unordered_set<const Fn*> in;
+        std::unordered_set<std::string> started;
         for (size_t p = 0; p < all.size();) {
             if (!word(all[p])) { ++p; continue; }
             const size_t begin = p;
             while (p < all.size() && word(all[p])) ++p;
-            const auto [first, last] = fns_by_name_.equal_range(all.substr(begin, p - begin));
+            const std::string name = all.substr(begin, p - begin);
+            if (const auto s = started_code_.find(name); s != started_code_.end() && started.insert(name).second) all += s->second;
+            const auto [first, last] = fns_by_name_.equal_range(name);
             for (auto f = first; f != last; ++f)
                 if (f->second->generated && in.insert(f->second).second) all += f->second->code;
         }
@@ -30267,9 +31681,21 @@ protected:
         return o;
     }
 
+    // What a force can hold. Its drivers and readers are the only logic that a force or release concerns.
+    std::unordered_set<int> forced_storage() const {
+        std::unordered_set<int> all;
+        for (const auto& s : sigs_)
+            if (s->forced)
+                for (const Sig* at = s.get(); at; at = at->alias_of) all.insert(at->id);
+        for (const auto& a : arrs_)
+            if (a->forced) all.insert(a->id);
+        return all;
+    }
+
     void plan_settle() {
         skips_settle_ = false;
         coro_touches_.clear();
+        coro_stores_.clear();
         quiet_seqs_.clear();
         seq_causes_.clear();
         item_causes_.clear();
@@ -30304,38 +31730,49 @@ protected:
         };
         for (int i : parts_[0].seq) list_all(*items_[static_cast<size_t>(i)], reached_code(items_[static_cast<size_t>(i)]->code));
         for (const auto& [it, text] : coro_launch_items_) list_all(*it, reached_code(text));
+        sink_into_clocked();
         std::set<int> used, made;
         for (int i : parts_[0].comb) {
             const Item& it = *items_[static_cast<size_t>(i)];
             used.insert(it.rw.reads.begin(), it.rw.reads.end());
             made.insert(it.rw.writes.begin(), it.rw.writes.end());
             const std::string code = reached_code(it.code);
-            if (reaches_objects(code)) return keep("combinational logic uses objects");
+            // C code is called again when what the logic reads changes, not when its own data does (9.2.2.2).
+            // What a coroutine started from here writes later isn't followed.
+            if (uses(code, "spawn(") || process_reaches_objects(code)) return keep("combinational logic uses objects");
             for (const char* part : {"rand", "dist_", "_rng", "sv_rng"})
                 if (uses(code, part)) return keep("combinational logic draws random numbers");
             item_causes_[i] = uses(code, "_ctx") ? kTimePassed : 0;
         }
         used.insert(made.begin(), made.end());
         plan_watches(ids, used);
+        if (live) used.insert(force_sources_.begin(), force_sources_.end()); // Settling is when a force follows its expression
+        plan_edges(ids, used);
         std::unordered_map<int, const Sig*> sigs;
         std::unordered_map<int, const Arr*> arrs;
         for (const auto& s : sigs_) sigs[s->id] = s.get();
         for (const auto& a : arrs_) arrs[a->id] = a.get();
         // Signals and arrays of the settled logic that the item writes without scheduling.
+        const auto schedules = [](const Item& it, const Sig& s) { // Only an initial block may store at once
+            return s.nba && !s.blk_process && (!s.blk_initial || (it.k != IK::Initial && !s.blk_called));
+        };
         const auto direct = [&](const Item& it, const std::string& code) {
             std::set<int> out;
             for (int w : it.rw.writes) {
                 if (!used.count(w)) continue;
-                if (const auto s = sigs.find(w); s != sigs.end() && s->second->nba && !s->second->blk_process && !s->second->blk_initial) continue;
+                if (const auto s = sigs.find(w); s != sigs.end() && schedules(it, *s->second)) continue;
                 if (const auto a = arrs.find(w); a != arrs.end() && a->second->nba && !stores_array(code, a->second->cpp)) continue;
                 out.insert(w);
             }
             return out;
         };
+        std::unordered_map<int, std::set<int>> early_writes; // What the others write before the commit, where that is known
         for (int i : parts_[0].seq) {
             const Item& it = *items_[static_cast<size_t>(i)];
             const std::string code = reached_code(it.code);
-            if (!live && !uses(code, "_force_set") && !reaches_objects(code) && direct(it, code).empty()) quiet_seqs_.insert(i);
+            if (uses(code, "_force_set") || process_reaches_objects(code)) continue;
+            if (auto out = direct(it, code); out.empty()) quiet_seqs_.insert(i);
+            else early_writes.emplace(i, std::move(out));
         }
         std::unordered_map<int, uint64_t> causes; // Of each signal and array
         for (const auto& s : sigs_)
@@ -30357,28 +31794,59 @@ protected:
                 if (it->code.find("_inertial") != std::string::npos)
                     for (int w : it->rw.writes) causes[w] |= kClocksMoved;
         auto direct_causes = causes; // Without what waits for a commit
+        const std::set<int> settled_use = used;
+        std::set<int> unseen; // What only clocked processes read and a clock generator writes
+        if (may_skip_clocked()) {
+            for (int i : parts_[0].seq)
+                for (int r : items_[static_cast<size_t>(i)]->rw.reads) used.insert(r);
+            for (const auto& osc : oscillators_)
+                for (int w : osc.item->rw.writes)
+                    if (!settled_use.count(w)) unseen.insert(w);
+        }
+        const std::set<int> clocked_use = used;
+        if (may_skip_clocked()) // A process has to run after an initial block that stores to its registers
+            for (int i : parts_[0].seq)
+                for (int w : items_[static_cast<size_t>(i)]->rw.writes) used.insert(w);
         process_causes_ = kProcessRan;
         for (const auto& [it, text] : coro_launch_items_) {
             const std::string code = reached_code(text);
             uint8_t touch = 2;
-            if (!reaches_objects(code)) {
+            coro_stores_.emplace_back();
+            if (!process_reaches_objects(code)) {
                 const auto out = direct(*it, code);
                 const bool clock = it->k == IK::Periodic && drives_clocks(out);
-                touch = live || uses(code, "_force_set") ? 2 : out.empty() ? 0 : clock ? 1 : 2;
+                touch = uses(code, "_force_set") ? 2 : out.empty() ? 0 : clock ? 1 : 2;
                 for (int w : it->rw.writes) causes[w] |= touch == 1 && out.count(w) ? kClocksMoved : kProcessRan;
                 for (int w : out) direct_causes[w] |= touch == 1 ? kClocksMoved : kProcessRan;
+                // Often there are thousands of such processes. If each of them ran all logic that some process can change,
+                // that would take longer than a short simulation.
+                const size_t launch = coro_touches_.size();
+                if (touch == 2 && !live && !uses(code, "_force_set") && plain_starts_.contains(coro_init_launches_[launch])) {
+                    touch = kStarted;
+                    coro_stores_.back() = out;
+                }
             } else process_causes_ = ~uint64_t{0};
             coro_touches_.push_back(touch);
         }
         for (int w : late_writes_) causes[w] |= kProcessRan;
         skips_settle_ = true;
         open_loops();
-        group_clocks(used);
+        group_clocks(clocked_use);
         std::set<int> timed;
         for (const auto& [i, cause] : item_causes_)
             if (cause) timed.insert(i);
         for (const auto& [i, cause] : seq_causes_)
             for (int w : items_[static_cast<size_t>(i)]->rw.writes) causes[w] |= cause;
+        std::set<int> holding; // Items that drive what a force can hold
+        if (any_force_) {
+            const auto forced = forced_storage();
+            for (int id : forced) causes[id] |= kForced;
+            for (int i : parts_[0].comb) {
+                const auto& writes = items_[static_cast<size_t>(i)]->rw.writes;
+                if (std::any_of(writes.begin(), writes.end(), [&](int w) { return forced.count(w) != 0; })) holding.insert(i);
+            }
+            for (int i : holding) item_causes_[i] |= kForced;
+        }
         find_causes(causes);
         plan_cells();
         // Who wakes whom.
@@ -30387,8 +31855,25 @@ protected:
         scheduled_by_.clear();
         for (int i : parts_[0].comb)
             for (int r : items_[static_cast<size_t>(i)]->rw.reads) readers_[r].insert(cell_of_.at(i));
+        stored_at_once_.clear();
+        for (int i : parts_[0].seq) {
+            const Item& it = *items_[static_cast<size_t>(i)];
+            for (int w : it.rw.writes) {
+                const auto s = sigs.find(w);
+                const auto a = arrs.find(w);
+                if (s != sigs.end() ? !schedules(it, *s->second)
+                                    : a == arrs.end() || !a->second->nba || stores_array(it.code, a->second->cpp)) stored_at_once_.insert(w);
+            }
+        }
+        plan_clocked_cells(sigs, arrs, unseen);
+        proof_sigs_ = sigs;
+        for (const auto& [i, cell] : clocked_cell_)
+            for (int r : clocked_reads(*items_[static_cast<size_t>(i)], sigs))
+                if (!stored_at_once_.count(r)) readers_[r].insert(cell);
         for (size_t n = 0; n < watches_.size(); ++n)
             for (int r : watches_[n].reads) readers_[r].insert(static_cast<int>(cells_.size() + n));
+        for (size_t n = 0; n < edge_reads_.size(); ++n)
+            for (int r : edge_reads_[n]) readers_[r].insert(static_cast<int>(cells_.size() + watches_.size() + n));
         const auto wake = [&](uint64_t cause, int id) {
             if (const auto r = readers_.find(id); r != readers_.end()) woken_[cause].insert(r->second.begin(), r->second.end());
         };
@@ -30396,44 +31881,45 @@ protected:
             for (uint64_t bit : {kInputsMoved, kClocksMoved, kProcessRan})
                 if (cause & bit) wake(bit, id);
         for (int i : timed) woken_[kTimePassed].insert(cell_of_.at(i));
+        for (int cell : preset_cells_) woken_[kProcessRan].insert(cell);
+        if (any_force_)
+            for (int id : forced_storage()) wake(kForced, id);
+        for (int i : holding) woken_[kForced].insert(cell_of_.at(i));
         for (const auto& [i, cause] : seq_causes_)
             for (int w : items_[static_cast<size_t>(i)]->rw.writes) {
                 scheduled_by_[w] |= cause;
-                if (!quiet_seqs_.count(i)) wake(cause, w);
+                const auto early = early_writes.find(i);
+                if (early != early_writes.end() ? early->second.count(w) != 0 : !quiet_seqs_.count(i)) wake(cause, w);
             }
         for (const auto& launch : coro_launch_items_)
             for (int w : launch.first->rw.writes) scheduled_by_[w] |= kProcessRan;
         for (int w : late_writes_) scheduled_by_[w] |= kProcessRan;
-        stored_at_once_.clear();
-        for (int i : parts_[0].seq) {
-            const Item& it = *items_[static_cast<size_t>(i)];
-            for (int w : it.rw.writes) {
-                const auto s = sigs.find(w);
-                const auto a = arrs.find(w);
-                if (s != sigs.end() ? !s->second->nba || s->second->blk_process || s->second->blk_initial
-                                    : a == arrs.end() || !a->second->nba || stores_array(it.code, a->second->cpp)) stored_at_once_.insert(w);
-            }
-        }
+        // A process without a cause of its own may write what another one writes too.
+        for (int i : parts_[0].seq)
+            if (!seq_causes_.count(i))
+                for (int w : items_[static_cast<size_t>(i)]->rw.writes) scheduled_by_[w] = ~uint64_t{0};
         std::map<int, std::set<int>> moved; // What each process changes before a commit
         for (int i : parts_[0].seq) {
             if (quiet_seqs_.count(i)) continue;
             const Item& it = *items_[static_cast<size_t>(i)];
             const std::string code = reached_code(it.code);
-            if (reaches_objects(code)) return;
+            if (process_reaches_objects(code)) return;
             for (int w : it.rw.writes) {
                 const auto s = sigs.find(w);
                 const auto a = arrs.find(w);
-                if (s != sigs.end() ? !s->second->nba || s->second->blk_process || s->second->blk_initial
+                if (s != sigs.end() ? !schedules(it, *s->second)
                                     : a == arrs.end() || !a->second->nba || stores_array(code, a->second->cpp)) moved[i].insert(w);
             }
         }
         plan_direct_registers(moved, sigs);
+        plan_group_commits();
     }
 
     static constexpr size_t kCompareInBlocks = 256; // Registers from which on a commit compares them in blocks
     void plan_direct_registers(const std::map<int, std::set<int>>& moved, const std::unordered_map<int, const Sig*>& sigs) {
         const PartInfo& P = parts_[0];
-        if (!opts_.inline_processes || cov_active_ || !live_force().empty() || has_dpi_export_ || !P.chg_code.empty() || timed_masks_ || (use_coro_ && coro_has_nba_ && !commits_early()) || (has_delay_ && !oscillators_.empty()) || !sva_disable_.empty()) return;
+        if (!opts_.inline_processes || cov_active_ || !live_force().empty() || has_dpi_export_ || !P.chg_code.empty() || timed_masks_ || (use_coro_ && coro_has_nba_ && !commits_early()) || (has_delay_ && !oscillators_.empty()) ||
+            (opts_.early_disable && !sva_disable_.empty())) return;
         // A process that can move an edge may start others before the commit, and those must see the old values.
         std::set<int> clocks; // What the edges hang on
         for (const auto& [id, s] : sigs)
@@ -30454,11 +31940,19 @@ protected:
         std::unordered_map<int, std::set<int>> users; // Processes that read it
         for (size_t i = 0; i < items_.size(); ++i)
             for (int w : items_[i]->rw.writes) ++writers[w];
+        // The action of an assertion may schedule an update, which needs the shadow.
+        if (const std::string actions = sva_actions_ + sva_final_; !actions.empty()) {
+            std::unordered_map<std::string_view, int> ids;
+            for (const auto& [id, s] : sigs) ids.emplace(std::string_view(s->cpp).substr(s->cpp.find('.') + 1), id);
+            std::set<int> named;
+            named_storage(reached_code(actions), ids, named);
+            for (int id : named) writers[id] += 2;
+        }
         for (int i : P.seq)
             for (int r : items_[static_cast<size_t>(i)]->rw.reads) users[r].insert(i);
         for (int i : P.seq) {
             const Item& it = *items_[static_cast<size_t>(i)];
-            if (it.wait_process >= 0 || !quiet_seqs_.count(i) || reached_code(it.code) != it.code || !only_computes(it.code) || names(it.code, "return")) continue;
+            if (clocked_cell_.count(i) || it.wait_process >= 0 || !quiet_seqs_.count(i) || reached_code(it.code) != it.code || !only_computes(it.code) || names(it.code, "return")) continue;
             if (std::any_of(it.rw.writes.begin(), it.rw.writes.end(), [&](int w) { return writers[w] != 1; })) continue;
             std::vector<int> found;
             for (int w : it.rw.writes) {
@@ -30535,6 +32029,8 @@ protected:
             return r == readers_.end() ? none : r->second;
         };
         std::stable_sort(sigs.begin(), sigs.end(), [&](const Sig* a, const Sig* b) {
+            const int m = clocked_owner(a->id), n = clocked_owner(b->id);
+            if (m != n) return m < n;
             const uint64_t x = scheduled_by(a->id), y = scheduled_by(b->id);
             if (x != y) return x < y;
             const auto &p = readers(a), &q = readers(b);
@@ -30543,7 +32039,7 @@ protected:
         // Turning every second group around puts registers of like sizes side by side, with less padding.
         bool turn = false;
         for (auto from = sigs.begin(); from != sigs.end(); turn = !turn) {
-            const auto to = std::find_if(from, sigs.end(), [&](const Sig* s) { return scheduled_by(s->id) != scheduled_by((*from)->id) || readers(s) != readers(*from); });
+            const auto to = std::find_if(from, sigs.end(), [&](const Sig* s) { return clocked_owner(s->id) != clocked_owner((*from)->id) || scheduled_by(s->id) != scheduled_by((*from)->id) || readers(s) != readers(*from); });
             if (turn) std::reverse(from, to);
             from = to;
         }
@@ -30551,6 +32047,7 @@ protected:
     std::string register_storage(size_t k) const {
         const std::string K = std::to_string(k);
         std::string shadowed, direct;
+        bool grouped = false;
         std::vector<const Sig*> sorted(parts_[k].nba_sigs.begin(), parts_[k].nba_sigs.end());
         if (skips_settle_) sort_registers(sorted);
         for (const Sig* s : sorted) {
@@ -30561,25 +32058,92 @@ protected:
             else if (s->vkind == 5) o += "    vsim_rt::VEvent " + base + ";\n";
             else if (s->vkind == 2) o += "    std::string " + base + ";\n";
             else if (s->vkind == 7) o += "    void* " + base + " = nullptr;\n";
-            else o += "    " + stype(s->w) + " " + base + (s->w > 64 ? "{};\n" : " = 0;\n");
+            else {
+                // A commit goes through the groups by blocks of 64 bytes, and copies what comes before them at once.
+                if (&o == &shadowed && commits_groups() && clocked_owner(s->id) >= 0 && !std::exchange(grouped, true)) o += "    alignas(64)\n";
+                o += "    " + stype(s->w) + " " + base + (s->w > 64 ? "{};\n" : " = 0;\n");
+            }
         }
         if (shadowed.empty() && direct.empty()) return {};
         if (direct.empty()) return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  alignas(64) NbaRegs" + K + " R" + K + "{}, N" + K + "{};\n";
-        return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  // Aligned so that none lies in the padding after the others, which a commit copies too. No member needs more than 32.\n  struct alignas(32) DirectRegs" + K + " {\n" + direct +
+        return "  struct NbaRegs" + K + " {\n" + shadowed + "  };\n  // Aligned so that none lies in the padding after the others, which a commit copies too. No member needs more than 32.\n  struct alignas(" + (grouped ? "64" : "32") + ") DirectRegs" + K + " {\n" + direct +
                "  };\n  struct AllRegs" + K + " : NbaRegs" + K + ", DirectRegs" + K + " {};\n  alignas(64) AllRegs" + K + " R" + K +
                "{};\n  alignas(64) NbaRegs" + K + " N" + K + "{};\n" +
-               (may_wait_ ? "  alignas(32) DirectRegs0 _was0{}, _next0{};\n  bool _held = false;\n" : "");
+               (may_wait_ ? "  DirectRegs0 _was0{}, _next0{};\n  bool _held = false;\n" : "");
     }
 
     // With this many, the test of the clocks is divided into functions.
     bool many_edges(size_t k) const { return parts_[k].edge_code.size() > 1024; }
     // Three clocks and resets or more are kept in the bits of words, so all edges of a word take two operations.
-    bool packs_edges(size_t k) const { return parts_[k].edge_code.size() >= 3 && !many_edges(k) && !has_seq_udp_ && !startup_edges_; }
+    bool packs_edges(size_t k) const { return parts_[k].edge_code.size() >= 3 && (!many_edges(k) || looks_at_edges(k)) && !has_seq_udp_ && !startup_edges_; }
     size_t edge_words(size_t k) const { return (parts_[k].edge_code.size() + 63) / 64; }
     static std::string edge_word(const std::string& name, size_t word) { return word ? name + "w" + std::to_string(word) : name; }
     std::string last_level(size_t k, size_t i) const {
         const std::string prev = "prev_e" + std::to_string(k);
         return packs_edges(k) ? "((" + edge_word(prev, i / 64) + " >> " + std::to_string(i % 64) + ") & 1ULL)" : prev + "_" + std::to_string(i);
+    }
+    // Which clocks logic drives, for each part. Registers, constants and pins have their value before the first process
+    // starts, and so has what copies or inverts one of them.
+    std::vector<std::vector<char>> rises_at_start() const {
+        std::unordered_map<int, std::vector<const Item*>> writers;
+        for (const auto& it : items_)
+            for (int w : it->rw.writes) writers[w].push_back(it.get());
+        std::unordered_map<int, const Sig*> sigs;
+        std::unordered_map<std::string_view, int> ids;
+        for (const auto& s : sigs_) {
+            sigs.emplace(s->id, s.get());
+            if (!s->copy_of) ids.emplace(std::string_view(s->cpp).substr(s->cpp.find('.') + 1), s->id);
+        }
+        const auto logic = [](const Item* it) { return it->k == IK::Cont || it->k == IK::Bind || it->k == IK::Comb; };
+        // Signals that follow only from constants, through any number of steps. A loop isn't one.
+        std::unordered_map<int, bool> constants;
+        const auto constant = [&](int first) {
+            for (std::vector<int> open{first}; !open.empty();) {
+                const int id = open.back();
+                const auto [known, added] = constants.emplace(id, false);
+                const auto by = writers.find(id);
+                if (by == writers.end()) {
+                    const auto sig = sigs.find(id);
+                    known->second = sig != sigs.end() && !sig->second->top_port && !host_writes(sig->second);
+                } else if (std::all_of(by->second.begin(), by->second.end(), logic)) {
+                    bool all = true;
+                    for (const Item* it : by->second)
+                        for (int r : it->rw.reads) {
+                            if (const auto from = constants.find(r); from != constants.end()) all = all && from->second;
+                            else if (added) open.push_back(r);
+                        }
+                    if (added && open.back() != id) continue; // First what it reads
+                    known->second = all;
+                }
+                open.pop_back();
+            }
+            return constants.at(first);
+        };
+        const auto by_logic = [&](int id) {
+            for (std::set<int> seen; seen.insert(id).second;) {
+                const auto by = writers.find(id);
+                if (by == writers.end()) return false;
+                std::set<int> from;
+                for (const Item* it : by->second) {
+                    if (!logic(it)) return false;
+                    for (int r : it->rw.reads)
+                        if (r != id && !constant(r)) from.insert(r);
+                }
+                if (from.empty()) return false;
+                const auto only = sigs.find(*from.begin());
+                if (from.size() > 1 || only == sigs.end() || only->second->w != 1) return true;
+                id = *from.begin(); // A copy or the inverse
+            }
+            return true; // It depends on itself
+        };
+        std::vector<std::vector<char>> found(parts_.size());
+        for (size_t k = 0; k < parts_.size(); ++k)
+            for (const auto& code : parts_[k].edge_code) {
+                std::set<int> named;
+                named_storage(code, ids, named);
+                found[k].push_back(std::any_of(named.begin(), named.end(), by_logic));
+            }
+        return found;
     }
     std::string set_last_level(size_t k, size_t i, const std::string& value) const {
         std::string prev = "prev_e" + std::to_string(k);
@@ -30591,10 +32155,11 @@ protected:
     // Whether code only computes: no output, time, random numbers, objects or calls that are not known here.
     bool only_computes(const std::string& code) const {
         static const std::unordered_set<std::string_view> known{
-            "if", "for", "while", "switch", "return", "static_cast", "push_back", "set_wide", "set_u64", "from_sext", "from_u64", "extract", "extract_u64",
+            "if", "for", "while", "switch", "return", "static_cast", "push_back", "set_wide", "set_u64", "from_sext", "from_u64", "extract", "extract_u64", "piece_u64",
             "get64", "resize", "any", "Wide", "vsim_slice_shr", "vsim_sext", "vsim_shl", "vsim_shr", "vsim_sar", "vsim_ard", "vsim_bit", "vsim_rep",
-            "vsim_map_rd", "rep_u64", "rep_wide", "zero", "ones", "fromw", "put_u64", "put_wide", "vsim_smod", "vsim_umod", "vsim_sdiv", "vsim_udiv", "vsim_par",
-            "vsim_ard_w", "vsim_bits_back", "bit_product", "VSIM_ONE_BRANCH", "bit", "shl", "shr", "low64", "parity", "put", "sv_tri_resolve_u64"};
+            "vsim_map_rd", "rep_u64", "rep_wide", "zero", "ones", "fromw", "put_u64", "put_wide", "WideJoin", "u64", "wide", "value", "vsim_smod", "vsim_umod", "vsim_sdiv", "vsim_udiv", "vsim_par",
+            "vsim_ard_w", "vsim_pick", "vsim_pick_from", "pick", "vsim_bits_back", "bit_product", "VSIM_ONE_BRANCH", "bit", "shl", "shr", "low64", "parity", "put", "sv_tri_resolve_u64", "all",
+            "part", "shift_amount", "sar", "top_bit", "popcnt", "ult", "ule", "ugt", "uge", "slt", "sle", "sgt", "sge", "udiv", "umod", "sdiv", "smod"};
         if (reaches_objects(code) || code.find("_ctx") != std::string::npos || code.find("throw") != std::string::npos || code.find("static ") != std::string::npos) return false;
         const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
         for (size_t p = code.find('('); p != std::string::npos; p = code.find('(', p + 1)) {
@@ -30615,6 +32180,7 @@ protected:
             while (begin && word(code[begin - 1])) --begin;
             const std::string_view name(code.data() + begin, end - begin);
             if (name.empty() || known.count(name)) continue;
+            if (clocking_drivers_.contains(name)) return false;
             if (std::none_of(fns_.begin(), fns_.end(), [&](const auto& f) { return f->generated && f->cpp == name; })) return false;
         }
         return true;
@@ -30647,9 +32213,33 @@ protected:
     }
 
     // Groups the units of settled logic into cells and puts the cells in order.
+    // How often a loop runs its body if constants say so: `for (int32_t i = 0; i <= 7; i += 1)` from its bracket on. Otherwise 1.
+    static size_t rounds(std::string_view head) {
+        const auto number = [&](std::string_view before) -> std::optional<int64_t> {
+            const size_t at = head.find(before);
+            if (at == std::string_view::npos) return std::nullopt;
+            int64_t value = 0;
+            const char* const from = head.data() + at + before.size();
+            const auto [end, error] = std::from_chars(from, head.data() + head.size(), value);
+            return error == std::errc{} && end != from && (*end == ';' || *end == ')') ? std::optional<int64_t>(value) : std::nullopt;
+        };
+        const auto first = number(" = "), step = number(" += ");
+        if (!first || !step || !*step) return 1;
+        for (const auto& [test, closed] : {std::pair<std::string_view, int64_t>(" <= ", 1), {" < ", 0}, {" >= ", 1}, {" > ", 0}})
+            if (const auto last = number(test)) {
+                const int64_t way = *step > 0 ? *last - *first : *first - *last, by = std::abs(*step);
+                return static_cast<size_t>(std::clamp<int64_t>((way + closed + by - 1) / by, 1, 4096));
+            }
+        return 1;
+    }
+
     // How much work generated code is, on the scale of its length. Casts and parentheses are most of the text, but do nothing.
-    static size_t work(const std::string& code) {
-        size_t n = 0;
+    // The body of a loop counts for each round in ALL, and one time in ONCE.
+    struct Work { size_t once = 0, all = 0; };
+    static Work work(const std::string& code) {
+        Work n;
+        size_t times = 1, next = 1;
+        std::vector<size_t> outer; // for each open brace
         for (size_t i = 0; i < code.size(); ++i) {
             if (code[i] == 's' && code.compare(i, 12, "static_cast<") == 0) {
                 int depth = 0;
@@ -30659,10 +32249,22 @@ protected:
                 }
                 continue;
             }
-            n += code[i] != ' ' && code[i] != '(' && code[i] != ')' && code[i] != '\n';
+            if (code[i] == 'f' && code.compare(i, 5, "for (") == 0) next = rounds(std::string_view(code).substr(i, 120));
+            else if (code[i] == '{') {
+                outer.push_back(times);
+                times = std::min<size_t>(times * std::exchange(next, 1), 1 << 20);
+            } else if (code[i] == '}' && !outer.empty()) {
+                times = outer.back();
+                outer.pop_back();
+            }
+            const bool counts = code[i] != ' ' && code[i] != '(' && code[i] != ')' && code[i] != '\n';
+            n.once += counts;
+            n.all += counts ? times : 0;
         }
-        return n * 23 / 10;
+        return {n.once * 23 / 10, n.all * 23 / 10};
     }
+
+#include "cpp_codegen_learned.inc"
 
     void plan_cells() {
         const size_t count = settle_units_.size();
@@ -30675,8 +32277,9 @@ protected:
             next[all[u]] = settle_after_[u];
             for (int i : settle_units_[u]) {
                 const Item& it = *items_[static_cast<size_t>(i)];
-                size[u] += it.code.size();
-                work_of[u] += work(it.code);
+                const Work cost = work(it.code);
+                size[u] += it.code.size() + cost.all - cost.once;
+                work_of[u] += cost.all;
                 for (int w : it.rw.writes) if (auto& list = writers[w]; list.empty() || list.back() != all[u]) list.push_back(all[u]);
                 for (int r : it.rw.reads) if (auto& list = readers[r]; list.empty() || list.back() != all[u]) list.push_back(all[u]);
             }
@@ -30702,43 +32305,48 @@ protected:
         for (const auto& s : sigs_) compared.insert(s->id);
         for (const auto& a : arrs_)
             if (cheap_to_compare(*a)) compared.insert(a->id);
-        for (const auto& [id, list] : writers) {
-            struct Part { int64_t lo, hi; int last; }; // Bits, and the last unit that writes some of them
-            std::vector<Part> parts;
-            const bool divided = compared.contains(id) && std::any_of(list.begin(), list.end(), [&](int u) { return unit_loop_[static_cast<size_t>(u)] >= 0; });
-            if (list.size() == 1 || !divided) {
-                parts.push_back({std::numeric_limits<int64_t>::min(), every, list.back()});
-                for (size_t n = 1; n < list.size(); ++n) {
-                    next[list[n - 1]].insert(list[n]);
-                    next[list[n]].insert(list[n - 1]);
-                }
-            } else {
-                std::vector<Part> written;
-                for (int u : list)
-                    for (const auto& [lo, hi] : touched(u, id, true)) written.push_back({lo, hi, u});
-                std::ranges::sort(written, {}, &Part::lo);
-                for (const Part& p : written) {
-                    if (parts.empty() || p.lo >= parts.back().hi) {
-                        parts.push_back(p);
-                        continue;
+        std::unordered_set<int> crowded; // units that this rule would put into a cell with a heavy one
+        const auto link = [&] {
+            for (int u : all) next[u] = settle_after_[static_cast<size_t>(u)];
+            for (const auto& [id, list] : writers) {
+                struct Part { int64_t lo, hi; int last; }; // Bits, and the last unit that writes some of them
+                std::vector<Part> parts;
+                const bool divided = compared.contains(id) && std::any_of(list.begin(), list.end(), [&](int u) { return unit_loop_[static_cast<size_t>(u)] >= 0 || crowded.contains(u); });
+                if (list.size() == 1 || !divided) {
+                    parts.push_back({std::numeric_limits<int64_t>::min(), every, list.back()});
+                    for (size_t n = 1; n < list.size(); ++n) {
+                        next[list[n - 1]].insert(list[n]);
+                        next[list[n]].insert(list[n - 1]);
                     }
-                    Part& known = parts.back();
-                    if (known.last != p.last) {
-                        next[known.last].insert(p.last);
-                        next[p.last].insert(known.last);
+                } else {
+                    std::vector<Part> written;
+                    for (int u : list)
+                        for (const auto& [lo, hi] : touched(u, id, true)) written.push_back({lo, hi, u});
+                    std::ranges::sort(written, {}, &Part::lo);
+                    for (const Part& p : written) {
+                        if (parts.empty() || p.lo >= parts.back().hi) {
+                            parts.push_back(p);
+                            continue;
+                        }
+                        Part& known = parts.back();
+                        if (known.last != p.last) {
+                            next[known.last].insert(p.last);
+                            next[p.last].insert(known.last);
+                        }
+                        known.hi = std::max(known.hi, p.hi);
+                        known.last = std::max(known.last, p.last);
                     }
-                    known.hi = std::max(known.hi, p.hi);
-                    known.last = std::max(known.last, p.last);
                 }
+                const auto r = readers.find(id);
+                if (r == readers.end()) continue;
+                for (int reader : r->second)
+                    for (const auto& [lo, hi] : parts.size() == 1 ? Ranges{{parts.front().lo, parts.front().hi}} : touched(reader, id, false))
+                        for (auto p = std::ranges::upper_bound(parts, lo, {}, &Part::hi); p != parts.end() && p->lo < hi; ++p)
+                            if (const int g = unit_loop_[static_cast<size_t>(reader)];
+                                reader != p->last && (g < 0 || g != unit_loop_[static_cast<size_t>(p->last)] || reader > p->last)) next[p->last].insert(reader);
             }
-            const auto r = readers.find(id);
-            if (r == readers.end()) continue;
-            for (int reader : r->second)
-                for (const auto& [lo, hi] : parts.size() == 1 ? Ranges{{parts.front().lo, parts.front().hi}} : touched(reader, id, false))
-                    for (auto p = std::ranges::upper_bound(parts, lo, {}, &Part::hi); p != parts.end() && p->lo < hi; ++p)
-                        if (const int g = unit_loop_[static_cast<size_t>(reader)];
-                            reader != p->last && (g < 0 || g != unit_loop_[static_cast<size_t>(p->last)] || reader > p->last)) next[p->last].insert(reader);
-        }
+        };
+        link();
         std::unordered_map<int, int> group;
         std::vector<std::vector<int>> members;
         const auto contract = [&](const std::vector<int>& nodes) {
@@ -30747,6 +32355,50 @@ protected:
             find_loops(nodes, next, group, members);
         };
         contract(all);
+        // The writers of a large structure can lie far apart. Then all logic between them would run whenever one of them
+        // does. A heavy unit among them gets a cell of its own, and the others stay together: those that it doesn't wait
+        // for or that it needs in one cell, and what follows it in another.
+        constexpr size_t heavy = 16384;
+        const auto whole = members;
+        for (const auto& units : whole)
+            if (units.size() > 1 && std::ranges::any_of(units, [&](int u) { return work_of[static_cast<size_t>(u)] > heavy; })) crowded.insert(units.begin(), units.end());
+        if (!crowded.empty()) {
+            link();
+            contract(all);
+            std::vector<size_t> weight(members.size(), 0);
+            std::vector<std::set<int>> after(members.size());
+            std::vector<int> waiting(members.size(), 0), stage(members.size(), 0), ready;
+            for (int u : all) {
+                const int g = group.at(u);
+                weight[static_cast<size_t>(g)] += work_of[static_cast<size_t>(u)];
+                for (int v : next[u])
+                    if (crowded.contains(u) && crowded.contains(v) && group.at(v) != g && after[static_cast<size_t>(g)].insert(group.at(v)).second) ++waiting[static_cast<size_t>(group.at(v))];
+            }
+            for (size_t g = 0; g < members.size(); ++g)
+                if (!waiting[g]) ready.push_back(static_cast<int>(g));
+            while (!ready.empty()) {
+                const size_t g = static_cast<size_t>(ready.back());
+                ready.pop_back();
+                for (int v : after[g]) {
+                    stage[static_cast<size_t>(v)] = std::max(stage[static_cast<size_t>(v)], stage[g] + (weight[g] > heavy));
+                    if (--waiting[static_cast<size_t>(v)] == 0) ready.push_back(v);
+                }
+            }
+            for (const auto& units : whole) {
+                if (!crowded.contains(units.front())) continue;
+                std::map<int, int> last; // the unit before, by stage
+                for (int u : units) {
+                    const size_t g = static_cast<size_t>(group.at(u));
+                    if (weight[g] > heavy) continue;
+                    if (const auto [before, fresh] = last.emplace(stage[g], u); !fresh) {
+                        next[before->second].insert(u);
+                        next[u].insert(before->second);
+                        before->second = u;
+                    }
+                }
+            }
+            contract(all);
+        }
         // Works on groups from here: weight, successors and what each one reads.
         struct Cell { std::vector<int> units; size_t size = 0, work = 0; std::set<int> to, from; std::set<int> sources; uint64_t causes = 0; bool gone = false; };
         std::vector<Cell> cells(members.size());
@@ -30809,6 +32461,58 @@ protected:
             a = Cell{};
             a.gone = true;
         };
+        cells_.clear();
+        cell_of_.clear();
+        auto& items = parts_[0].comb;
+        items.clear();
+        const auto take = [&](std::vector<int> units) {
+            std::sort(units.begin(), units.end());
+            for (int u : units)
+                for (int i : settle_units_[static_cast<size_t>(u)]) {
+                    items.push_back(i);
+                    cell_of_[i] = static_cast<int>(cells_.size());
+                }
+            cells_.push_back(std::move(units));
+        };
+        if (opts_.learn_groups) { // The smallest cells there can be
+            for (int c : order()) take(cells[static_cast<size_t>(c)].units);
+            return;
+        }
+        if (!opts_.groups.empty() || opts_.random_groups) {
+            std::vector<Piece> pieces(cells.size());
+            std::vector<std::vector<int>> units(cells.size());
+            for (size_t c = 0; c < cells.size(); ++c) {
+                Piece& p = pieces[c];
+                p.members = {static_cast<int>(c)};
+                p.to = cells[c].to;
+                p.from = cells[c].from;
+                p.size = cells[c].size;
+                p.work = static_cast<double>(cells[c].work);
+                units[c] = cells[c].units;
+                std::set<int> written;
+                for (int u : cells[c].units)
+                    for (int i : settle_units_[static_cast<size_t>(u)]) {
+                        const auto& w = items_[static_cast<size_t>(i)]->rw.writes;
+                        written.insert(w.begin(), w.end());
+                    }
+                for (int w : written) {
+                    const auto r = readers.find(w);
+                    if (r == readers.end()) continue;
+                    std::set<int> others;
+                    for (int u : r->second) others.insert(cell[static_cast<size_t>(u)]);
+                    others.erase(static_cast<int>(c));
+                    if (!others.empty()) p.read_by.emplace_back(others.begin(), others.end());
+                }
+            }
+            if (find_activity(pieces, units)) {
+                for (const auto& members : GroupPlan(std::move(pieces)).cells()) {
+                    std::vector<int> joined;
+                    for (int m : members) joined.insert(joined.end(), units[static_cast<size_t>(m)].begin(), units[static_cast<size_t>(m)].end());
+                    take(std::move(joined));
+                }
+                return;
+            }
+        }
         // In characters of generated code. Smaller cells skip more, but cost more checks and wrong branch guesses.
         constexpr size_t cone = 8000, twin = 16384, tail = 3000;
         for (int round = 0; round < 3; ++round) {
@@ -30888,10 +32592,6 @@ protected:
             }
             if (!changed) break;
         }
-        cells_.clear();
-        cell_of_.clear();
-        auto& items = parts_[0].comb;
-        items.clear();
         // Neighbors in order often run together. A test of its own for a little logic is mostly a wrong branch guess,
         // which costs as much as some fifty instructions.
         constexpr size_t together = 5000;
@@ -30902,15 +32602,7 @@ protected:
             runs.back().first += a.size;
             runs.back().second.insert(runs.back().second.end(), a.units.begin(), a.units.end());
         }
-        for (auto& [size, units] : runs) {
-            std::sort(units.begin(), units.end());
-            for (int u : units)
-                for (int i : settle_units_[static_cast<size_t>(u)]) {
-                    items.push_back(i);
-                    cell_of_[i] = static_cast<int>(cells_.size());
-                }
-            cells_.push_back(units);
-        }
+        for (auto& [size, units] : runs) take(std::move(units));
     }
 
     // Marks cells to run. With a condition, only when it holds.
@@ -30922,7 +32614,7 @@ protected:
         if (marks.empty()) return {};
         if (condition.empty()) return indent.substr(0, indent.size() - 1) + marks + "\n";
         // Whether a value changed is hard to predict, so a few marks are cheaper than a branch.
-        if (words.size() <= 2) {
+        if (words.size() <= 4) {
             marks = indent + "{ const uint64_t _new = -static_cast<uint64_t>((" + condition + ") != 0);";
             for (const auto& [word, bits] : words) marks += " _run[" + std::to_string(word) + "] |= _new & " + lit(bits) + ";";
             return marks + " }\n";
@@ -30980,16 +32672,31 @@ protected:
         return by == scheduled_by_.end() ? ~uint64_t{0} : by->second;
     }
 
-    // Before a commit: wakes the readers of each register that is about to change.
-    std::string wake_registers(const PartInfo& P) const {
-        std::map<uint64_t, std::map<std::set<int>, std::string>> compares; // By cause, then by readers
-        std::map<uint64_t, std::set<int>> always;
-        // Few registers change at a time. Many of them are compared in blocks, and only those that differ are looked up.
+    // Few registers change at a time. Many of them are compared in blocks, and only those that differ are looked up.
+    std::vector<const Sig*> block_registers(const PartInfo& P) const {
         std::vector<const Sig*> tested;
         const bool plain = std::all_of(P.nba_sigs.begin(), P.nba_sigs.end(), [](const Sig* s) { return s->top_port || s->vkind == 0; });
         for (const Sig* s : P.nba_sigs)
             if (plain && readers_.count(s->id) && !direct_regs_.count(s->id) && !s->top_port && !s->mixed && !timed_masks_ && !s->shadow.empty()) tested.push_back(s);
-        if (tested.size() < kCompareInBlocks) tested.clear();
+        if (tested.size() < (opts_.skip_clocked_from ? kCompareInBlocks : 1)) tested.clear();
+        return tested;
+    }
+
+    // Few registers of a big design change at a time, and all of them don't fit into the caches near the processor.
+    // Then a commit copies only the blocks that differ.
+    bool copies_blocks(const PartInfo& P) const {
+        constexpr size_t large = 32 * 1024;
+        if (!skips_settle_ || !keeps_shadows() || block_registers(P).empty()) return false;
+        size_t bytes = 0;
+        for (const Sig* s : P.nba_sigs) bytes += s->w <= 64 ? std::bit_ceil(std::max(s->w, 8u)) / 8 : (s->w + 63) / 64 * 8;
+        return bytes > large;
+    }
+
+    // Before a commit: wakes the readers of each register that is about to change.
+    std::string wake_registers(const PartInfo& P) const {
+        std::map<uint64_t, std::map<std::set<int>, std::string>> compares; // By cause, then by readers
+        std::map<uint64_t, std::set<int>> always;
+        std::vector<const Sig*> tested = block_registers(P);
         const std::unordered_set<const Sig*> blocks(tested.begin(), tested.end());
         for (const Sig* s : P.nba_sigs) {
             const auto r = readers_.find(s->id);
@@ -31016,7 +32723,7 @@ protected:
                 last = &cells;
                 if (!shares) first = count;
                 const std::string base = "NbaRegs0::" + s->cpp.substr(s->cpp.find('.') + 1);
-                list += "      {offsetof(NbaRegs0, " + base.substr(10) + "), sizeof(" + base + "), " + std::to_string(first) + ", " + lit(scheduled_by(s->id)) + "},\n";
+                list += "      {offsetof(NbaRegs0, " + base.substr(10) + "), sizeof(" + base + "), " + std::to_string(first) + ", " + lit(clocked_owner_.count(s->id) ? 0 : scheduled_by(s->id)) + "},\n"; // The groups are not part of mark_changed()
                 if (shares) continue;
                 std::map<int, uint64_t> words;
                 for (int c : cells) words[cell_bit_[static_cast<size_t>(c)].first] |= uint64_t{1} << cell_bit_[static_cast<size_t>(c)].second;
@@ -31026,14 +32733,24 @@ protected:
             // Compilers limit the work for a constant. Clang stops at a million steps, and each byte takes several.
             size_t bytes = 0;
             for (const Sig* s : tested) bytes += s->w / 8 + 1;
+            std::string others; // Registers that no settled logic reads, or that are woken in another way
+            const bool copies = copies_blocks(P);
+            if (copies)
+                for (const Sig* s : P.nba_sigs)
+                    if (!s->top_port && !direct_regs_.count(s->id) && !blocks.count(s) && clocked_owner(s->id) < 0) {
+                        const std::string base = "NbaRegs0::" + s->cpp.substr(s->cpp.find('.') + 1);
+                        others += "      {offsetof(NbaRegs0, " + base.substr(10) + "), sizeof(" + base + "), 0, " + lit(scheduled_by(s->id)) + "},\n";
+                    }
             const std::string when = tested.size() > 8192 || bytes > 48 * 1024 ? "const" : "constexpr";
             o += "    static constexpr vsim_rt::RegisterAt _regs[] = {\n" + list + "      {sizeof(NbaRegs0), 0, " + std::to_string(count) + ", 0}};\n"
                  "    static constexpr vsim_rt::ReaderMark _marks[] = {\n" + marks + "    };\n"
+                 + (copies ? "    // The other registers, which wake nothing here.\n    static constexpr vsim_rt::RegisterAt _others[] = {\n" + others + "      {sizeof(NbaRegs0), 0, 0, 0}};\n" : "") +
                  "    static " + when + " auto _owner = vsim_rt::register_owners<sizeof(NbaRegs0)>(_regs);\n"
-                 "    static " + when + " auto _causes = vsim_rt::register_causes<sizeof(NbaRegs0)>(_regs);\n"
+                 "    static " + when + " auto _causes = vsim_rt::register_causes<sizeof(NbaRegs0)>(_regs" + (copies ? ", _others" : "") + ");\n"
                  "    static " + when + " auto _bytes = vsim_rt::register_bytes(_owner);\n"
                  "    static " + when + " auto _firsts = vsim_rt::first_marks(_regs, _marks);\n"
-                 "    vsim_rt::mark_changed(static_cast<const NbaRegs0&>(R0), N0, _fired, _causes, _owner, _bytes, _firsts, _marks, _run.data());\n";
+                 "    vsim_rt::mark_changed" + (copies ? "<true>" : "") + "(static_cast<NbaRegs0&>(R0), N0, _fired, _causes, _owner, _bytes, _firsts, _marks, _run.data());\n";
+            if (commits_groups()) o += commit_clocked(copies);
         }
         for (const auto& [cause, cells] : always) o += wake_cells(cells, "    ", cause == ~uint64_t{0} ? "" : "_fired & " + lit(cause));
         for (const auto& [cause, list] : compares) {
@@ -31048,18 +32765,20 @@ protected:
     }
 
     // The settled logic, one function for each word of cells.
+    static constexpr size_t kPlainCode = 2048 * 1024; // Most settled logic for a second version
     bool two_versions_ = false; // Whether the model can also settle without checking for changes
 
     std::string settle_members(std::vector<std::string>& bodies, const std::vector<int>& firsts) {
         constexpr size_t target = 64 * 1024;
-        std::string shared = share_items(bodies, firsts);
+        const std::string shared_items = share_items(bodies, firsts);
+        std::string shared = shared_items;
         std::vector<std::string> code(cells_.size());
         for (size_t j = 0; j < bodies.size(); ++j) code[static_cast<size_t>(cell_of_.at(firsts[j]))] += bodies[j];
         std::vector<Block> blocks(code.size());
         for (int i : parts_[0].comb) blocks[static_cast<size_t>(cell_of_.at(i))].items.push_back(i);
         for (size_t c = 0; c < code.size(); ++c) blocks[c].code = code[c];
         const std::vector<Block> cells = blocks; // Without local wires
-        keep_wires_local(blocks);
+        keep_wires_local(blocks, shared_items);
         const size_t total = std::accumulate(blocks.begin(), blocks.end(), size_t{0}, [](size_t n, const auto& block) { return n + block.code.size(); });
         std::vector<std::string*> texts;
         for (auto& block : blocks) texts.push_back(&block.code);
@@ -31078,6 +32797,15 @@ protected:
             cell_bit_.emplace_back(static_cast<int>(used.size()) - 1, bit);
             used.back() |= uint64_t{1} << bit;
         }
+        const size_t settled_words = used.size();
+        watch_word_ = used.size();
+        for (size_t n = 0; n < watches_.size(); ++n) cell_bit_.emplace_back(static_cast<int>(watch_word_ + n / 64), static_cast<int>(n % 64));
+        for (size_t n = 0; n < edge_reads_.size(); ++n) cell_bit_.emplace_back(static_cast<int>(edge_run_word(n / 64)), static_cast<int>(n % 64));
+        used.resize(used.size() + watch_words() + edge_run_words());
+        for (int c = 0; c < clocked_cells_; ++c) {
+            if (c % 64 == 0) used.push_back(0);
+            cell_bit_.emplace_back(static_cast<int>(used.size()) - 1, c % 64);
+        }
         // The words of each opened loop. Its functions repeat together.
         std::map<int, std::pair<int, int>> spans;
         std::vector<bool> loops(code.size(), false);
@@ -31088,15 +32816,13 @@ protected:
                     span->second.second = std::max(span->second.second, cell_bit_[c].first);
                     loops[c] = true;
                 }
-        std::vector<int> repeats(used.size(), -1); // The last word to repeat with each word
+        std::vector<int> repeats(settled_words, -1); // The last word to repeat with each word
         for (const auto& [g, span] : spans) {
             int first = span.first, last = span.second;
             for (int n = first; n <= last; ++n) last = std::max(last, repeats[static_cast<size_t>(n)]);
             while (first > 0 && repeats[static_cast<size_t>(first) - 1] >= first) --first;
             for (int n = first; n <= last; ++n) repeats[static_cast<size_t>(n)] = last;
         }
-        watch_word_ = used.size();
-        for (size_t n = 0; n < watches_.size(); ++n) cell_bit_.emplace_back(static_cast<int>(watch_word_ + n / 64), static_cast<int>(n % 64));
         std::unordered_map<int, const Sig*> sigs;
         for (const auto& s : sigs_) sigs[s->id] = s.get();
         std::unordered_map<int, uint32_t> wide; // Vectors that take several words
@@ -31110,7 +32836,18 @@ protected:
             for (int i : blocks[c].items)
                 for (int w : items_[static_cast<size_t>(i)]->rw.reads)
                     if (wide.contains(w) || arrays.contains(w)) cell_reads[{w, static_cast<int>(c)}].push_back(i);
-        std::vector<std::string> parts(used.size());
+        std::unordered_map<int, std::vector<int>> makers; // Items of the settled logic that write each signal
+        std::set<int> moved_elsewhere(late_writes_.begin(), late_writes_.end());
+        for (int i : parts_[0].comb)
+            for (int w : items_[static_cast<size_t>(i)]->rw.writes) makers[w].push_back(i);
+        const std::set<int> settled(parts_[0].comb.begin(), parts_[0].comb.end());
+        for (size_t i = 0; i < items_.size(); ++i)
+            if (!settled.count(static_cast<int>(i))) moved_elsewhere.insert(items_[i]->rw.writes.begin(), items_[i]->rw.writes.end());
+        for (const Sig* s : top_ports_) moved_elsewhere.insert(s->id);
+        for (const auto& [i, cell] : clocked_cell_)
+            for (int w : items_[static_cast<size_t>(i)]->rw.reads)
+                if (wide.contains(w) || arrays.contains(w)) cell_reads[{w, cell}].push_back(i);
+        std::vector<std::string> parts(settled_words);
         for (size_t c = 0; c < code.size(); ++c) {
             const auto [word, bit] = cell_bit_[c];
             std::set<int> written;
@@ -31120,17 +32857,49 @@ protected:
                     written.insert(w.begin(), w.end());
                 }
             const std::map<int, Ranges> parts_written = parts_of(blocks[c].items, wide);
+            // The cells that have to run once more after a change of W here
+            const auto readers_outside = [&](int w) {
+                const auto r = readers_.find(w);
+                if (r == readers_.end()) return std::set<int>{};
+                std::set<int> others = r->second;
+                const auto back = turns_back_.find(w);
+                if (back == turns_back_.end() || std::none_of(back->second.begin(), back->second.end(), [&](const auto& pair) {
+                        return cell_of_.at(pair.first) == static_cast<int>(c) && cell_of_.at(pair.second) == static_cast<int>(c); }))
+                    others.erase(static_cast<int>(c));
+                return others;
+            };
+            // Whether W changes only together with other values made here, whose tests wake at least the cells in TO.
+            std::unordered_map<int, size_t> places;
+            for (size_t n = 0; n < blocks[c].items.size(); ++n) places[blocks[c].items[n]] = n;
+            const std::function<bool(int, const std::set<int>&, std::map<int, bool>&)> follows =
+                [&](int w, const std::set<int>& to, std::map<int, bool>& known) {
+                    const auto [entry, fresh] = known.emplace(w, false);
+                    if (!fresh) return entry->second;
+                    if (!sigs.contains(w) || moved_elsewhere.count(w)) return false;
+                    for (int i : makers.at(w)) {
+                        const auto place = places.find(i);
+                        if (place == places.end() || (item_causes_.at(i) & kTimePassed)) return false;
+                        const Access& reads = items_[static_cast<size_t>(i)]->rw.reads;
+                        for (int r : reads) {
+                            const auto from = makers.find(r);
+                            if (from == makers.end() || !sigs.contains(r) || moved_elsewhere.count(r)) return false;
+                            for (int maker : from->second)
+                                if (!items_[static_cast<size_t>(maker)]->rw.writes.overlaps(reads, r)) continue;
+                                else if (const auto before = places.find(maker); before == places.end() || before->second >= place->second) return false;
+                            const std::set<int> woken = readers_outside(r);
+                            const bool tested = !parts_written.contains(r) && std::includes(woken.begin(), woken.end(), to.begin(), to.end());
+                            if (!tested && !follows(r, to, known)) return false;
+                        }
+                    }
+                    return known[w] = true;
+                };
             std::string save;
             std::map<std::set<int>, std::string> wakes; // Condition for each set of readers
             std::set<int> always, if_noted;
             for (int w : written) {
                 const auto r = readers_.find(w);
                 if (r == readers_.end()) continue;
-                std::set<int> others = r->second;
-                const auto back = turns_back_.find(w);
-                if (back == turns_back_.end() || std::none_of(back->second.begin(), back->second.end(), [&](const auto& pair) {
-                        return cell_of_.at(pair.first) == static_cast<int>(c) && cell_of_.at(pair.second) == static_cast<int>(c); }))
-                    others.erase(static_cast<int>(c));
+                const std::set<int> others = readers_outside(w);
                 if (others.empty()) continue;
                 const auto compare = [&](const std::set<int>& to, const std::string& old, const std::string& value) {
                     if (to.empty()) return;
@@ -31163,12 +32932,14 @@ protected:
                     }
                     const auto a = arrays.find(w);
                     if (valued && a != arrays.end()) {
+                        const int64_t each = std::max<uint32_t>(a->second->ew, 1);
                         Ranges elements;
                         bool known = true;
                         for (int i : blocks[c].items) {
                             const Access& writes = items_[static_cast<size_t>(i)]->rw.writes;
                             if (!writes.count(w)) continue;
-                            if (const auto* ranges = writes.ranges(w)) elements.insert(elements.end(), ranges->begin(), ranges->end());
+                            if (const auto* ranges = writes.ranges(w)) // Counted in bits
+                                for (const auto& [lo, hi] : *ranges) elements.emplace_back(lo / each, (hi + each - 1) / each);
                             else known = false;
                         }
                         elements = join_ranges(std::move(elements));
@@ -31180,7 +32951,7 @@ protected:
                         if (known && count <= 32) {
                             for (const auto& [lo, hi] : elements)
                                 for (int64_t n = lo; n < hi; ++n)
-                                    compare(readers_of(n, n + 1), old + "_" + std::to_string(n), a->second->cpp + "[" + std::to_string(n) + "]");
+                                    compare(readers_of(n * each, (n + 1) * each), old + "_" + std::to_string(n), a->second->cpp + "[" + std::to_string(n) + "]");
                         } else compare(others, old, a->second->cpp);
                         continue;
                     }
@@ -31189,6 +32960,7 @@ protected:
                 }
                 const auto known = parts_written.find(w);
                 if (known == parts_written.end()) {
+                    if (std::map<int, bool> seen; follows(w, others, seen)) continue;
                     compare(others, old, s->second->cpp);
                     continue;
                 }
@@ -31197,7 +32969,7 @@ protected:
                             slice_read(s->second->cpp, s->second->w, std::to_string(lo), static_cast<uint32_t>(hi - lo)));
             }
             std::string& o = parts[static_cast<size_t>(word)];
-            o += "    if (_run[" + std::to_string(word) + "] & " + lit(uint64_t{1} << bit) + ") {\n" + save;
+            o += "    if (_run[" + std::to_string(word) + "] & " + lit(uint64_t{1} << bit) + ") {\n" + (opts_.learn_groups ? "    _sample.ran(" + std::to_string(c) + ");\n" : "") + save;
             if (repeats[static_cast<size_t>(word)] >= 0) o += "    _run[" + std::to_string(word) + "] &= " + lit(~(uint64_t{1} << bit)) + ";\n";
             if (!if_noted.empty()) o += "    _chg0 = false;\n";
             o += code[c];
@@ -31207,19 +32979,26 @@ protected:
         }
         // Where nearly everything changes, checking for changes only costs time. Such a model has a
         // second version that goes by the causes alone, and times both.
-        two_versions_ = watches_.empty() && spans.empty() && total <= 2048 * 1024 && !opts_.savable && !code.empty() && !cov_active_;
+        two_versions_ = watches_.empty() && spans.empty() && total <= kPlainCode && !opts_.savable && !code.empty() && !cov_active_ && !opts_.learn_groups;
+        res_.stats.two_versions = two_versions_;
         std::string o = two_versions_ ? "  bool _checks = true;\n  vsim_rt::SettleTimer _timer;\n"
                                       : "  static constexpr bool _checks = true;\n";
+        if (opts_.learn_groups) o += learning_members();
         o += shared;
         o += "  uint64_t _changed = ~0ULL;\n  uint64_t _due = 0;\n  bool _woken = false;\n"
                         "  uint64_t _seen_touches = 0;\n" + std::string(vpi() ? "  uint64_t _seen_writes = 0;\n" : "") +
-                        "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size() + watch_words())) + "> _run{}" + (may_wait_ && !direct_regs_.empty() ? ", _later{}" : "") + ";\n";
+                        "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size())) + "> _run{}" + (may_wait_ && !direct_regs_.empty() ? ", _later{}" : "") + ";\n" +
+                        (commits_groups() ? "  std::array<uint64_t, " + std::to_string((clocked_cells_ + 63) / 64) + "> _ran = " + all_groups() + "; // Groups of clocked processes since the last commit\n" : "");
         if (cov_active_) // The cells that ran since the last comparison of the covered signals
             o += "  std::array<uint64_t, " + std::to_string(std::max<size_t>(1, used.size())) + "> _vcov_cells{};\n";
-        for (size_t n = 0; n < parts.size(); ++n)
-            o += "  void _settle_part" + std::to_string(n) + "() {\n" + parts[n] +
-                 (cov_active_ ? "    _vcov_cells[" + std::to_string(n) + "] |= _run[" + std::to_string(n) + "];\n" : std::string()) +
-                 (repeats[n] >= 0 ? "" : "    _run[" + std::to_string(n) + "] = 0;\n") + "  }\n";
+        for (size_t n = 0; n < parts.size(); ++n) {
+            // The marks of its own cells stay in a local variable, because each test waits for the marks before it.
+            const std::string run = "_run[" + std::to_string(n) + "]";
+            for (size_t at = 0; (at = parts[n].find(run, at)) != std::string::npos;) parts[n].replace(at, run.size(), "_own");
+            o += "  void _settle_part" + std::to_string(n) + "() {\n    uint64_t _own = " + run + ";\n" + parts[n] +
+                 (cov_active_ ? "    _vcov_cells[" + std::to_string(n) + "] |= _own;\n" : std::string()) +
+                 "    " + run + " = " + (repeats[n] >= 0 ? "_own" : "0") + ";\n  }\n";
+        }
         const auto cause_mask = [&](size_t c) {
             uint64_t mask = 0;
             for (int u : cells_[c])
@@ -31240,7 +33019,7 @@ protected:
                 plain.push_back(std::move(block));
                 masks.push_back(mask);
             }
-            keep_wires_local(plain);
+            keep_wires_local(plain, shared_items);
             std::vector<std::string*> plain_texts;
             for (auto& block : plain) plain_texts.push_back(&block.code);
             o += share_runs(plain_texts);
@@ -31256,15 +33035,48 @@ protected:
             }
             o += "  void _settle_plain(const uint64_t _moved) {\n" + calls + "  }\n";
             // Between two steps nothing is marked or due, so the version can change there.
+            std::string marks; // The plain version sets no marks
+            for (size_t w = 0; w < edge_run_words(); ++w) marks += "    _run[" + std::to_string(edge_run_word(w)) + "] = ~0ULL;\n";
             // The plain version may leave wires that it keeps in local variables out of date in the model.
-            o += "  void _use_checks(const bool _on) {\n" + std::string(outdated_wires() ? "    if (_on && !_checks) _run.fill(~0ULL);\n" : "") + "    _checks = _on;\n  }\n";
+            o += "  void _use_checks(const bool _on) {\n" + std::string(outdated_wires() || clocked_cells_ ? "    if (_on && !_checks) _run.fill(~0ULL);\n" : "") + marks + (commits_groups() ? "    _ran = " + all_groups() + ";\n" : "") + "    _checks = _on;\n  }\n";
             o += "  void _choose_version() {\n    if (const bool _on = _timer.step(!_due && !_woken, _ctx ? _ctx->time() : 0); _on != _checks) _use_checks(_on);\n  }\n";
+        }
+        const bool started = use_coro_ && std::ranges::any_of(coro_touches_, [](uint8_t t) { return t == kStarted; });
+        if (started) {
+            std::string wakes, ends;
+            size_t end = 0;
+            std::unordered_map<int, std::vector<int>> writers; // Cells that write a variable
+            for (const auto& [i, cell] : cell_of_)
+                for (int w : items_[static_cast<size_t>(i)]->rw.writes) writers[w].push_back(cell);
+            for (const auto& stores : coro_stores_) {
+                std::map<int, uint64_t> words;
+                for (int w : stores)
+                    if (const auto r = readers_.find(w); r != readers_.end())
+                        for (int c : r->second) words[cell_bit_[static_cast<size_t>(c)].first] |= uint64_t{1} << cell_bit_[static_cast<size_t>(c)].second;
+                for (int w : stores) // Logic that writes the same variable, such as a latch with a start value, has to write again
+                    if (const auto r = writers.find(w); r != writers.end())
+                        for (int c : r->second) words[cell_bit_[static_cast<size_t>(c)].first] |= uint64_t{1} << cell_bit_[static_cast<size_t>(c)].second;
+                for (const auto& [i, cell] : clocked_cell_) // A group that stores to the same registers has to store again
+                    if (preset_cells_.contains(cell) && intersects(items_[static_cast<size_t>(i)]->rw.writes, stores))
+                        words[cell_bit_[static_cast<size_t>(cell)].first] |= uint64_t{1} << cell_bit_[static_cast<size_t>(cell)].second;
+                for (const auto& [word, bits] : words) wakes += "      {" + std::to_string(word) + ", " + lit(bits) + "},\n";
+                ends += (ends.empty() ? "" : ", ") + std::to_string(end += words.size());
+            }
+            o += "  uint32_t _starting = 0; // The process that _coro_start() runs\n"
+                 "  // Marks the logic that reads or also writes what this process stores.\n"
+                 "  void _wake_started() {\n" + std::string(two_versions_ ? "    if (!_checks) {\n      _changed |= " + lit(process_causes_) + ";\n      return;\n    }\n" : "") +
+                 "    struct Wake { uint32_t word; uint64_t bits; };\n"
+                 "    static constexpr Wake _wakes[] = {\n" + wakes + "      {0, 0}\n    };\n"
+                 "    static constexpr uint32_t _ends[] = {" + ends + "};\n"
+                 "    for (uint32_t _w = _starting ? _ends[_starting - 1] : 0; _w < _ends[_starting]; ++_w) _run[_wakes[_w].word] |= _wakes[_w].bits;\n"
+                 "    _woken = true;\n  }\n";
         }
         o += "  void _settle_after(const uint64_t _moved) {\n" +
              (cov_active_ ? "    _vcov_ran |= _woken || (_moved & ~" + lit(kClocksMoved | kTimePassed) + ") != 0;\n" : std::string()) + "    _changed = 0;\n    _woken = false;\n"
              "    _seen_touches = vsim_rt::g_touches.count;\n";
         if (two_versions_)
             o += "    if (!_checks) {\n      _settle_plain(_moved);\n      _choose_version();\n      return;\n    }\n";
+        if (opts_.learn_groups) o += "    _sample.step();\n";
         o += "    if (_moved == ~0ULL) {\n      _run.fill(~0ULL);\n    } else if (_moved) {\n";
         for (const auto& [cause, cells] : woken_) o += wake_cells(cells, "      ", "_moved & " + lit(cause));
         o += "    }\n";
@@ -31296,7 +33108,7 @@ protected:
         }
         if (two_versions_) o += "    _choose_version();\n";
         if (cov_active_) o += "    _vcov_cause = 0;\n    _vcov_on = 1;\n    if (!_vcov_hold && !_vcov_quiet) {\n      _vcov_toggles(_vcov_ran);\n      _vcov_ran = false;\n      _vcov_done = true;\n    }\n";
-        o += "  }\n  void _settle() {\n" + cov_probe_code() + "    uint64_t _moved = _changed;\n";
+        o += "  }\n  void _settle() {\n" + cov_probe_code() + (started ? "    if (vsim_rt::g_touches.running == vsim_rt::TOUCH_STARTED) _wake_started();\n" : "") + "    uint64_t _moved = _changed;\n";
         // A write through VPI can change any visible signal, also in the middle of an evaluation.
         if (vpi()) o += "    if (vsim_rt::g_host_writes != _seen_writes) {\n      _seen_writes = vsim_rt::g_host_writes;\n      _moved = ~0ULL;\n    }\n";
         if (use_coro_)
@@ -31304,27 +33116,51 @@ protected:
                  "      if (_t.any(_ran) || _t.running == vsim_rt::TOUCH_ANY) _moved |= " + lit(process_causes_) + ";\n"
                  "      if (_t.clock(_ran) || _t.running == vsim_rt::TOUCH_CLOCK) _moved |= " + lit(kClocksMoved) + ";\n    }\n";
         // A force or release can change any signal, and a force that follows an expression may do so at any time.
-        const std::string cause = cov_active_ ? " || _vcov_cause" : "";
+        const std::string covered = cov_active_ ? " || _vcov_cause" : "";
         if (any_force_) {
             const std::string live = live_force();
             // Whatever it follows, a value that has moved shows here, before or after the logic has settled.
             if (!live.empty()) o += "    const bool _live = " + live + ";\n    if (_live) _apply_live_forces();\n";
-            o += "    if (_force_set" + std::string(live.empty() ? "" : " || _live_moved") + ") {\n      _force_set = false;\n      eval_comb0();\n    } else";
+            // Objects may hold a field by force. Nothing lists who reads it.
+            const std::string cause = lit(any_mixed_force_ ? ~uint64_t{0} : kForced);
+            o += "    if (_force_set" + std::string(live.empty() ? "" : " || _live_moved") + ") {\n      _force_set = false;\n" +
+                 (live.empty() ? "" : "      _live_moved = false;\n") + "      _moved |= " + cause + ";\n    }\n    if (_moved || _woken" + covered + ") _settle_after(_moved);\n";
             if (!live.empty())
-                o += " {\n      if (_moved || _woken" + cause + ") _settle_after(_moved);\n      if (_live) _apply_live_forces();\n      if (_live_moved) eval_comb0();\n    }\n";
-            else o += "    if (_moved || _woken" + cause + ") _settle_after(_moved);\n";
-        } else o += "    if (_moved || _woken" + cause + ") _settle_after(_moved);\n";
+                o += "    for (int _pass = 0; _live && _pass < 32; ++_pass) {\n      _apply_live_forces();\n      if (!_live_moved) break;\n"
+                     "      _live_moved = false;\n      _settle_after(" + cause + ");\n    }\n";
+        } else o += "    if (_moved || _woken" + covered + ") _settle_after(_moved);\n";
         // Build with this defined to prove that skipped logic would have changed nothing.
         o += "#ifdef VELOSIM_CHECK_SETTLE\n    {\n";
         std::set<int> made;
         for (int i : parts_[0].comb) made.insert(items_[static_cast<size_t>(i)]->rw.writes.begin(), items_[static_cast<size_t>(i)]->rw.writes.end());
-        std::string save, compare;
+        // A big design has tens of thousands of values. Compared in a table, they take the C++ compiler no time.
+        std::string save, compare, table;
         for (const auto& s : sigs_)
             if (made.count(s->id) && !local_wires_.contains(s->id)) {
                 const std::string id = std::to_string(s->id);
+                if (s->vkind == 0 && !s->mixed && !s->mixed_record && !s->string_record && !s->top_port && !s->is_scalar_ref &&
+                    std::ranges::all_of(s->cpp, [](char c) { return ident_char(c) || c == '.'; })) {
+                    table += "        {offsetof(_Self, " + s->cpp + "), sizeof(" + s->cpp + "), \"" + cstr(s->cpp) + "\"},\n";
+                    continue;
+                }
                 save += "      const auto _was" + id + " = " + s->cpp + ";\n";
                 compare += "      if (!(_was" + id + " == " + s->cpp + ")) { std::fputs(\"VELOSIM_CHECK_SETTLE " + cstr(s->cpp) + "\\n\", stderr); std::abort(); }\n";
             }
+        if (!table.empty()) {
+            save += "      using _Self = std::remove_reference_t<decltype(*this)>;\n"
+                    "      struct Value { size_t at, size; const char* name; };\n"
+                    "#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored \"-Winvalid-offsetof\"\n"
+                    "      static constexpr Value _values[] = {\n" + table + "      };\n#pragma GCC diagnostic pop\n"
+                    "      const auto* const _bytes = reinterpret_cast<const unsigned char*>(this);\n"
+                    "      std::vector<unsigned char> _was;\n"
+                    "      for (const Value& _v : _values) _was.insert(_was.end(), _bytes + _v.at, _bytes + _v.at + _v.size);\n";
+            compare += "      const unsigned char* _old = _was.data();\n"
+                       "      for (const Value& _v : _values) {\n"
+                       "        if (std::memcmp(_old, _bytes + _v.at, _v.size)) { std::fprintf(stderr, \"VELOSIM_CHECK_SETTLE %s\\n\", _v.name); std::abort(); }\n"
+                       "        _old += _v.size;\n      }\n";
+        }
+        // That marks everything. The groups of clocked processes must stay as they were, to be tested themselves.
+        if (clocked_cells_) save += "      const auto _marked = _run;\n      const bool _checked = _checks;\n", compare += "      if (_checks == _checked) _run = _marked;\n";
         o += save + "      eval_comb0();\n" + compare + "    }\n#endif\n  }\n" + cov_toggle_method();
         count_outdated_wires(o);
         return o;
@@ -31341,11 +33177,6 @@ protected:
                 if (p->id == r && p->dir != 2) return false;
         }
         return true;
-    }
-
-    Node* scalar_node(int id) const {
-        const auto it = std::find_if(sigs_.begin(), sigs_.end(), [id](const auto& sig) { return sig->id == id; });
-        return it == sigs_.end() ? nullptr : (*it)->node;
     }
 
     // Whether an expression or statement may use a variable, directly or through a function it calls.
@@ -31766,11 +33597,19 @@ protected:
 
     // Removes logic whose results nothing reads, such as the text for a waveform viewer that many cores compute.
     // What prints, stops, draws a random number or has another effect stays, with all that it depends on.
-    void drop_unread() {
-        // Waveforms, code that reads by name and coverage can read any signal, and assertions are generated later.
-        if (!compat() || opts_.keep_unread || opts_.four_state || opts_.emit_trace || cov_active_ || opts_.emit_vpi || opts_.root_access ||
+    // Waveforms, code that reads by name and coverage can read any signal.
+    bool may_drop() const {
+        return !(!compat() || opts_.keep_unread || opts_.four_state || opts_.emit_trace || cov_active_ || opts_.emit_vpi || opts_.root_access ||
             has_dpi_export_ || !classes_.empty() || !used_vif_defs_.empty() || !embedded_adapters_.empty() || !opts_.systemc_name.empty() ||
-            !sva_items_.empty() || !proc_sva_items_.empty() || !clocking_blocks_.empty() || any_force_) return;
+            !clocking_blocks_.empty() || any_force_);
+    }
+
+    void drop_unread() {
+        if (!may_drop()) return;
+        // Assertions are generated later, from their final names.
+        const auto* assertions = previewed_assertions();
+        if (!assertions) return;
+        if (!assertions->empty()) assertions_in_processes_ = proc_sva_items_.size();
         std::unordered_map<std::string_view, int> ids;
         std::set<int> outside;
         for (const auto& s : sigs_) {
@@ -31792,7 +33631,7 @@ protected:
             const Item& it = *items_[i];
             for (int w : it.rw.writes) writers[w].push_back(i);
             const bool logic = it.k == IK::Cont || it.k == IK::Bind || it.k == IK::Comb || it.k == IK::Seq;
-            if (!logic || it.rw.writes.empty() || it.prim || it.net >= 0 || it.is_inout_bind || it.is_event_init || it.delayed_edge >= 0 ||
+            if (!logic || it.rw.writes.empty() || it.holds_assertion || it.prim || it.net >= 0 || it.is_inout_bind || it.is_event_init || it.delayed_edge >= 0 ||
                 it.wait_process >= 0 || !it.seq_hists.empty() || !it.extra_drivers.empty() || !it.extra_prims.empty() ||
                 (it.continuous && ref1(it.continuous, "Delay")) || intersects(it.rw.writes, outside) || !only_computes(reached_code(it.code))) keep(i);
         }
@@ -31809,6 +33648,7 @@ protected:
         };
         for (const auto& [it, text] : coro_launch_items_) need_named(reached_code(text));
         for (const auto& tr : coro_trigs_) need_named(tr.check_code + tr.sample_init_code);
+        need_named(reached_code(*assertions));
         while (!open.empty()) {
             const Item& it = *items_[open.back()];
             open.pop_back();
@@ -31830,14 +33670,14 @@ protected:
         dropped_ = items_.size() - kept;
         items_.resize(kept);
     }
+    size_t assertions_in_processes_ = 0; // When unused logic was dropped
     size_t dropped_ = 0; // Items whose results nothing reads
     std::set<int> unread_; // What they would write
 
     void share_copies() {
         // Outside code can write a copy itself, and coverage counts its toggles.
         if (opts_.four_state || opts_.threads != 1 || cov_active_ || opts_.emit_vpi || opts_.root_access ||
-            any_force_ || has_dpi_ || !classes_.empty() || !used_vif_defs_.empty() || !embedded_adapters_.empty() ||
-            !opts_.systemc_name.empty()) return;
+            !used_vif_defs_.empty() || !embedded_adapters_.empty() || !opts_.systemc_name.empty()) return;
         std::unordered_map<int, Sig*> sigs;
         for (const auto& s : sigs_) sigs[s->id] = s.get();
         std::unordered_map<int, int> writers;
@@ -31845,6 +33685,9 @@ protected:
             for (int w : it->rw.writes) ++writers[w];
         for (const auto& f : fns_)
             for (int w : f->rwset.writes) ++writers[w];
+        for (const auto& c : classes_)
+            for (const Fn* m : c->methods)
+                for (int w : m->rwset.writes) ++writers[w];
         const auto whole = [&](Node* n, const std::set<int>& ids) -> Sig* {
             if (!n || n->object_type() != OT::RefObj || ids.size() != 1) return nullptr;
             const auto found = sigs.find(*ids.begin());
@@ -31862,6 +33705,7 @@ protected:
         // Likewise a combinational block that writes the source and reads the copy, whose statements may be items of their own.
         std::unordered_map<int, std::set<int>> group_reads;
         std::unordered_map<int, std::vector<const Item*>> block_writers;
+        std::unordered_map<int, std::vector<const Item*>> process_writers;
         for (const auto& it : items_) {
             if (it->k == IK::Cont || it->k == IK::Bind) continue;
             if (it->k == IK::Comb) {
@@ -31870,10 +33714,21 @@ protected:
                 continue;
             }
             written.insert(it->rw.writes.begin(), it->rw.writes.end());
+            for (int w : it->rw.writes) process_writers[w].push_back(it.get());
             named_storage(reached_code(it->code), ids, read);
             // The reads of a clocked process also name its clocks, which it doesn't read at another time.
             if (it->k != IK::Seq) read.insert(it->rw.reads.begin(), it->rw.reads.end());
         }
+        // C code may call an exported function in the middle of any process, and a process the method of any object.
+        const auto called = [&](const Fn& f) {
+            written.insert(f.rwset.writes.begin(), f.rwset.writes.end());
+            read.insert(f.rwset.reads.begin(), f.rwset.reads.end());
+            named_storage(f.code, ids, read);
+        };
+        if (has_dpi_export_)
+            for (const auto& f : fns_) called(*f);
+        for (const auto& c : classes_)
+            for (const Fn* m : c->methods) called(*m);
         const auto read_by_writer = [&](int source, int copy) {
             const auto writers_of = block_writers.find(source);
             return writers_of != block_writers.end() && std::any_of(writers_of->second.begin(), writers_of->second.end(), [&](const Item* it) {
@@ -31886,9 +33741,9 @@ protected:
             if (a->akind || a->static_prop || a->function_local || a->block_array || a->forced || host_writes(a.get()) || a->cpp.starts_with("f_") ||
                 a->elem_is_str || a->elem_is_event || a->elem_cls) continue;
             arrays[a->id] = a.get();
-            if (written.count(a->id) && std::any_of(items_.begin(), items_.end(), [&](const auto& it) {
-                    return it->k != IK::Cont && it->k != IK::Bind && it->k != IK::Comb && it->rw.writes.count(a->id) && stores_array(reached_code(it->code), a->cpp);
-                })) stored_directly.insert(a->id);
+            const auto by = process_writers.find(a->id);
+            if (by != process_writers.end() && std::any_of(by->second.begin(), by->second.end(), [&](const Item* it) { return stores_array(reached_code(it->code), a->cpp); }))
+                stored_directly.insert(a->id);
         }
         const auto whole_array = [&](Node* n, const std::set<int>& named) -> Arr* {
             if (!n || n->object_type() != OT::RefObj || named.size() != 1) return nullptr;
@@ -31902,7 +33757,7 @@ protected:
             if (Arr *to = whole_array(it->lhs, it->rw.writes), *from = to ? whole_array(it->rhs, it->rw.reads) : nullptr; from) {
                 const bool renames_it = copies_array(it->code, *to, *from);
                 from = storage(from);
-                if (!renames_it || from == to || writers[to->id] != 1 || to->nba || read_by_writer(from->id, to->id) ||
+                if (!renames_it || from == to || writers[to->id] != 1 || to->nba || force_sources_.contains(to->id) || read_by_writer(from->id, to->id) ||
                     (stored_directly.contains(from->id) && read.count(to->id))) continue;
                 to->copy_of = from;
                 array_copies_.emplace(to->id, to);
@@ -31920,7 +33775,8 @@ protected:
                 if (copy && source && !renames(it->code, *copy, *source)) continue;
             }
             if (!copy || !source || !plain(copy) || !plain(source) || copy->w != source->w) continue;
-            if (copy->top_port || copy->nba || copy->init || writers[copy->id] != 1 || vpi_visible_.contains(copy)) continue;
+            if (copy->top_port || copy->nba || copy->init || writers[copy->id] != 1 || vpi_visible_.contains(copy) ||
+                force_sources_.contains(copy->id)) continue; // A force that follows a signal knows it by its number
             source = storage(source);
             if (source == copy || read_by_writer(source->id, copy->id) ||
                 ((source->blk_process || source->blk_initial) && written.count(source->id) && read.count(copy->id))) continue;
@@ -31977,11 +33833,14 @@ protected:
                 if (it.grp >= 0) grp_writers[{it.grp, w}].push_back(&it);
             }
         }
+        std::unordered_map<int, Node*> nodes;
+        for (const auto& sig : sigs_) nodes.emplace(sig->id, sig->node);
         std::unordered_map<int, std::set<int>> succ;
         for (int j : comb) {
             for (int r : items_[static_cast<size_t>(j)]->rw.reads) {
                 auto it = writers.find(r);
                 if (it == writers.end()) continue;
+                std::optional<bool> set_before; // The same for all later statements of its block
                 for (int i : it->second) {
                     if (i == j) continue;
                     if (!items_[static_cast<size_t>(i)]->rw.writes.overlaps(items_[static_cast<size_t>(j)]->rw.reads, r)) continue;
@@ -31993,14 +33852,18 @@ protected:
                         const Item& wi = *items_[static_cast<size_t>(i)];
                         const Item& rj = *items_[static_cast<size_t>(j)];
                         if (wi.grp >= 0 && wi.grp == rj.grp && wi.gidx > rj.gidx) {
-                            const auto& block = grp_writers[{wi.grp, r}];
-                            if (std::any_of(block.begin(), block.end(), [&](const Item* earlier) {
+                            if (!set_before) {
+                                const auto& block = grp_writers[{wi.grp, r}];
+                                set_before = std::any_of(block.begin(), block.end(), [&](const Item* earlier) {
                                     return earlier->gidx < rj.gidx && earlier->rw.writes.overlaps(rj.rw.reads, r);
-                                })) continue;
-                            if (Node* variable = scalar_node(r); variable && rj.rw.writes.count(r)) {
-                                Assigned known = follow_assignments(variable, r);
-                                if (assigns_before_reading(rj.body, known)) continue;
+                                });
+                                const auto named = nodes.find(r);
+                                if (Node* variable = named == nodes.end() ? nullptr : named->second; variable && !*set_before && rj.rw.writes.count(r)) {
+                                    Assigned known = follow_assignments(variable, r);
+                                    set_before = assigns_before_reading(rj.body, known);
+                                }
                             }
+                            if (*set_before) continue;
                         }
                     }
                     succ[i].insert(j);
@@ -32014,18 +33877,24 @@ protected:
                 if (items_[static_cast<size_t>(i)]->grp >= 0) groups[items_[static_cast<size_t>(i)]->grp].push_back(i);
             for (auto& [g, v] : groups) {
                 (void)g;
-                for (size_t a = 0; a < v.size(); ++a)
-                    for (size_t b = a + 1; b < v.size(); ++b) {
-                        const RW& x = items_[static_cast<size_t>(v[a])]->rw;
-                        const RW& y = items_[static_cast<size_t>(v[b])]->rw;
-                        bool conflict = false;
-                        for (int w : x.writes)
-                            if (y.reads.count(w) || y.writes.count(w)) { conflict = true; break; }
-                        if (!conflict)
-                            for (int r : x.reads)
-                                if (y.writes.count(r)) { conflict = true; break; }
-                        if (conflict) succ[v[a]].insert(v[b]);
+                // A block can have thousands of statements, so each one looks only at those that share a signal with it.
+                std::unordered_map<int, std::vector<size_t>> readers_at, writers_at;
+                for (size_t a = v.size(); a-- > 0;) {
+                    const RW& x = items_[static_cast<size_t>(v[a])]->rw;
+                    // MINE and OTHERS tell which bits of the signal the two statements use.
+                    const auto before = [&](const auto& places, int id, const Access& mine, Access RW::* others) {
+                        if (const auto at = places.find(id); at != places.end())
+                            for (size_t b : at->second)
+                                if (mine.overlaps(items_[static_cast<size_t>(v[b])]->rw.*others, id)) succ[v[a]].insert(v[b]);
+                    };
+                    for (int w : x.writes) {
+                        before(readers_at, w, x.writes, &RW::reads);
+                        before(writers_at, w, x.writes, &RW::writes);
                     }
+                    for (int r : x.reads) before(writers_at, r, x.reads, &RW::writes);
+                    for (int w : x.writes) writers_at[w].push_back(a);
+                    for (int r : x.reads) readers_at[r].push_back(a);
+                }
             }
         }
         feeds_ = succ;
@@ -32048,7 +33917,7 @@ protected:
                     if (it.grp < 0) continue;
                     for (int w : it.rw.writes)
                         for (int other : block_writers[{it.grp, w}])
-                            if (group[other] != group[i])
+                            if (group[other] != group[i] && it.rw.writes.overlaps(items_[static_cast<size_t>(other)]->rw.writes, w))
                                 grown |= succ[i].insert(other).second | succ[other].insert(i).second;
                 }
             }
@@ -32390,6 +34259,12 @@ template <unsigned Bits> struct Wide {
   static Wide from_sext(uint64_t v, unsigned sw) { const int64_t s = sext64(v, sw); Wide r; r.w[0] = static_cast<uint64_t>(s); if (s < 0) for (unsigned i = 1; i < Words; ++i) r.w[i] = ~0ULL; r.norm(); return r; }
   template <class... A> static constexpr Wide fromw(A... a) { Wide r; const uint64_t t[] = {static_cast<uint64_t>(a)...}; for (unsigned i = 0; i < sizeof...(A) && i < Words; ++i) r.w[i] = t[i]; r.norm(); return r; }
   uint64_t low64() const { return w[0]; }
+  // The value as an index. One that is too large for int64_t becomes a number outside every variable, with room for sums.
+  int64_t index(bool sign) const {
+    const bool neg = sign && top_bit(); const uint64_t fill = neg ? ~0ULL : 0ULL; uint64_t other = (w[0] ^ fill) >> 63;
+    for (unsigned i = 1; i < Words; ++i) other |= w[i] ^ (i + 1u == Words ? fill & Top : fill);
+    return other ? (neg ? -(1LL << 62) : 1LL << 62) : static_cast<int64_t>(w[0]);
+  }
   // C++ programs around the model read and write such a port in words of 32 bits, as in Verilator.
   struct Word {
     Wide& of; std::size_t i;
@@ -32447,6 +34322,9 @@ template <unsigned Bits> struct Wide {
     if constexpr (Blocks) { Block d{}; for (unsigned i = 0; i < VW; i += 4) d |= block(a.w + i) ^ block(b.w + i); return !any_bit(d); }
     else { uint64_t d = 0; for (unsigned i = 0; i < Words; ++i) d |= a.w[i] ^ b.w[i]; return d == 0; }
   }
+  friend bool operator<(const Wide& a, const Wide& b) { return a.ult(b); }
+  // The value whose unsigned order is the signed order of this one.
+  Wide ordered() const { Wide r = *this; r.w[(Bits - 1u) / 64u] ^= 1ULL << ((Bits - 1u) % 64u); return r; }
   bool any() const {
     if constexpr (Blocks) { Block d{}; for (unsigned i = 0; i < VW; i += 4) d |= block(w + i); return any_bit(d); }
     else { uint64_t d = 0; for (unsigned i = 0; i < Words; ++i) d |= w[i]; return d != 0; }
@@ -32503,8 +34381,9 @@ template <unsigned Bits> struct Wide {
   Wide umod(const Wide& b) const { if (!b.any()) return Wide(); Wide r; for (unsigned i = Bits; i-- > 0;) { r = r.shl(1); r.w[0] |= bit(i); if (!r.ult(b)) r = r - b; } return r; }
   Wide sdiv(const Wide& b) const { if (!b.any()) return Wide(); const bool na = top_bit(), nb = b.top_bit(); const Wide q = (na ? -*this : *this).udiv(nb ? -b : b); return (na != nb) ? -q : q; }
   Wide smod(const Wide& b) const { if (!b.any()) return Wide(); const bool na = top_bit(), nb = b.top_bit(); const Wide r = (na ? -*this : *this).umod(nb ? -b : b); return na ? -r : r; }
-  uint64_t get64(int64_t pos) const { if (pos < 0) return (-pos >= 64) ? 0ULL : (w[0] << static_cast<unsigned>(-pos)); if (pos >= static_cast<int64_t>(Bits)) return 0; const unsigned wi = static_cast<unsigned>(pos >> 6), off = static_cast<unsigned>(pos & 63); uint64_t v = w[wi] >> off; if (off && wi + 1 < Words) v |= w[wi + 1] << (64 - off); return v; }
+  uint64_t get64(int64_t pos) const { if (pos < 0) return pos <= -64 ? 0ULL : (w[0] << static_cast<unsigned>(-pos)); if (pos >= static_cast<int64_t>(Bits)) return 0; const unsigned wi = static_cast<unsigned>(pos >> 6), off = static_cast<unsigned>(pos & 63); uint64_t v = w[wi] >> off; if (off && wi + 1 < Words) v |= w[wi + 1] << (64 - off); return v; }
   uint64_t extract_u64(int64_t lo, unsigned width) const { const uint64_t v = get64(lo); return width >= 64 ? v : (v & ((1ULL << width) - 1ULL)); }
+  template <unsigned OB> uint64_t piece_u64(int64_t at, int64_t lo, unsigned width) const { if (lo >= 0 && lo + static_cast<int64_t>(width) <= static_cast<int64_t>(OB)) return extract_u64(at + lo, width); return extract<OB>(at).extract_u64(lo, width); }
   template <unsigned OB> Wide<OB> extract(int64_t lo) const { Wide<OB> r;
     if (lo >= 0 && lo + static_cast<int64_t>(OB) <= static_cast<int64_t>(Bits)) {
       constexpr unsigned n = Wide<OB>::Words, tail = OB - 64u * (n - 1); const unsigned wi = static_cast<unsigned>(lo >> 6), off = static_cast<unsigned>(lo & 63);
@@ -32517,12 +34396,12 @@ template <unsigned Bits> struct Wide {
       r.norm(); return r;
     }
     for (unsigned k = 0; k < Wide<OB>::Words; ++k) r.w[k] = get64(lo + 64 * static_cast<int64_t>(k)); r.norm(); return r; }
-  Wide put_bits(int64_t lo, unsigned width, uint64_t v) const { Wide r = *this; if (lo < 0) { const int64_t skip = -lo; if (skip >= static_cast<int64_t>(width)) return r; v >>= static_cast<unsigned>(skip); width -= static_cast<unsigned>(skip); lo = 0; } if (lo >= static_cast<int64_t>(Bits)) return r;
+  Wide put_bits(int64_t lo, unsigned width, uint64_t v) const { Wide r = *this; if (lo < 0) { if (lo <= -static_cast<int64_t>(width)) return r; const int64_t skip = -lo; v >>= static_cast<unsigned>(skip); width -= static_cast<unsigned>(skip); lo = 0; } if (lo >= static_cast<int64_t>(Bits)) return r;
     const unsigned wi = static_cast<unsigned>(lo >> 6), off = static_cast<unsigned>(lo & 63); const uint64_t m = width >= 64 ? ~0ULL : ((1ULL << width) - 1ULL); v &= m;
     r.w[wi] = (r.w[wi] & ~(m << off)) | (v << off);
     if (off && wi + 1 < Words) { const uint64_t hm = m >> (64 - off); r.w[wi + 1] = (r.w[wi + 1] & ~hm) | (v >> (64 - off)); }
     r.norm(); return r; }
-  void set_bits(int64_t lo, unsigned width, uint64_t v) { if (lo < 0) { const int64_t skip = -lo; if (skip >= static_cast<int64_t>(width)) return; v >>= static_cast<unsigned>(skip); width -= static_cast<unsigned>(skip); lo = 0; } if (lo >= static_cast<int64_t>(Bits)) return;
+  void set_bits(int64_t lo, unsigned width, uint64_t v) { if (lo < 0) { if (lo <= -static_cast<int64_t>(width)) return; const int64_t skip = -lo; v >>= static_cast<unsigned>(skip); width -= static_cast<unsigned>(skip); lo = 0; } if (lo >= static_cast<int64_t>(Bits)) return;
     const unsigned wi = static_cast<unsigned>(lo >> 6), off = static_cast<unsigned>(lo & 63); const uint64_t m = width >= 64 ? ~0ULL : ((1ULL << width) - 1ULL); v &= m;
     w[wi] = (w[wi] & ~(m << off)) | (v << off);
     if (off + width > 64 && wi + 1 < Words) { const uint64_t hm = m >> (64 - off); w[wi + 1] = (w[wi + 1] & ~hm) | (v >> (64 - off)); }
@@ -32548,10 +34427,19 @@ template <unsigned Bits> struct Wide {
   Wide put_u64(int64_t lo, unsigned width, uint64_t v) const { return put_bits(lo, width, v); }
   template <unsigned B> Wide put_wide(int64_t lo, const Wide<B>& v) const { Wide r = *this; for (unsigned k = 0; k < Wide<B>::Words; ++k) { const unsigned wd = (k + 1 < Wide<B>::Words) ? 64u : (B - 64u * k); r.set_bits(lo + 64 * static_cast<int64_t>(k), wd, v.w[k]); } return r; }
 };
+// Joins the parts of a long value in place.
+template <unsigned Bits> struct WideJoin {
+  Wide<Bits> r;
+  WideJoin& u64(int64_t lo, unsigned width, uint64_t v) { r.set_bits(lo, width, v); return *this; }
+  template <unsigned B> WideJoin& wide(int64_t lo, const Wide<B>& v) { r.set_wide(lo, v); return *this; }
+  Wide<Bits> value() const { return r; }
+};
 template <unsigned Bits, uint64_t... Words> inline constexpr Wide<Bits> wide_const = Wide<Bits>::fromw(Words...);
 template <unsigned T> inline Wide<T> rep_u64(uint64_t v, unsigned w, uint64_t n) { Wide<T> r;
   if (64u % w == 0u) { for (unsigned i = w; i < 64u; i *= 2u) v |= v << i; for (unsigned i = 0; i < Wide<T>::Words; ++i) r.w[i] = v; r.norm(); return r; }
   for (uint64_t i = 0; i < n; ++i) r.set_bits(static_cast<int64_t>(i * w), w, v); return r; }
+// The value with this number, or 0.
+template <unsigned B, class... T> inline Wide<B> pick(uint64_t i, const T&... values) { const Wide<B> none{}; const Wide<B>* r = &none; uint64_t k = 0; ((r = i == k++ ? &values : r), ...); return *r; }
 template <unsigned T, unsigned B> inline Wide<T> rep_wide(const Wide<B>& v, uint64_t n) { Wide<T> r; for (uint64_t i = 0; i < n; ++i) r.set_wide(static_cast<int64_t>(i * B), v); return r; }
 template <unsigned W> inline Wide<W> vsim_stream_rl(const Wide<W>& src, uint32_t slice_w) {
   if (slice_w == 0u || slice_w >= W) return src;
@@ -32641,12 +34529,17 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         std::set<int> plain;
         for (const auto& sig : sigs_) plain.insert(sig->id);
         for (const auto& a : arrs_)
-            if (cheap_to_compare(*a)) plain.insert(a->id);
+            if (lasts_one_call(*a) || cheap_to_compare(*a)) plain.insert(a->id);
         value_loops_.clear();
         for (const auto& [item, loop] : loop_of_) value_loops_.insert(loop);
-        for (const auto& [item, loop] : loop_of_)
-            if (!std::ranges::includes(plain, items_[static_cast<size_t>(item)]->rw.writes)) value_loops_.erase(loop);
+        for (const auto& [item, loop] : loop_of_) {
+            const auto& writes = items_[static_cast<size_t>(item)]->rw.writes;
+            if (!std::all_of(writes.begin(), writes.end(), [&](int id) { return plain.contains(id); })) value_loops_.erase(loop);
+        }
     }
+
+    // An array that a function or a block declares for itself. No pass of a settle loop finds what another left there.
+    static bool lasts_one_call(const Arr& a) { return a.function_local || a.block_array; }
 
     // A small array of plain values that the model stores itself. A settle loop copies it
     // on every pass, which would cost more than it saves for a memory.
@@ -32741,6 +34634,8 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 const std::string sn = sanitize(ms.name);
                 o += "    " + st + "* _m_" + sn + " = nullptr;\n";
                 o += "    " + st + "* _n_" + sn + " = nullptr;\n";
+                // A commit takes over only what is marked as scheduled.
+                if (timed_masks_) o += "    uint64_t* _p_" + sn + " = nullptr;\n    " + st + "& _later_" + sn + "() const { if (_p_" + sn + ") *_p_" + sn + " = ~0ULL; return *_n_" + sn + "; }\n";
             }
             for (const auto& ma : lay.arrs) {
                 const std::string at = vif_arr_cpp_storage(ma.proto);
@@ -32774,7 +34669,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
     void mark_mixed_writes() {
         for (auto& part : parts_)
             for (Sig* s : part.nba_sigs)
-                s->mixed = s->blk_process || (s->blk_initial && s->nba_initial);
+                s->mixed = s->blk_process || s->forced || (s->blk_initial && s->nba_initial);
         // Logic can run between a clocked process and its commit. It must not take back what the process scheduled.
         for (auto& part : parts_) {
             std::unordered_set<int> driven;
@@ -32817,7 +34712,8 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                         Sig* s = jt->second.sig;
                         if (vif_sig_cpp_ty(s->vkind, s->w, s->cls, {}) != vif_sig_cpp_ty(ms.vkind, ms.w, ms.cls, {})) continue;
                         const std::string sn = sanitize(ms.name);
-                        o += "    " + slot + "._m_" + sn + " = &" + s->cpp + "; " + slot + "._n_" + sn + " = &" + ((s->nba && !s->top_port && !s->shadow.empty()) ? s->shadow : s->cpp) + ";\n";
+                        o += "    " + slot + "._m_" + sn + " = &" + s->cpp + "; " + slot + "._n_" + sn + " = &" + ((s->nba && !direct_regs_.count(s->id) && !s->top_port && !s->shadow.empty()) ? s->shadow : s->cpp) + ";\n";
+                        if (timed_masks_ && s->nba && !s->shadow.empty()) o += "    " + slot + "._p_" + sn + " = &_pending" + std::to_string(s->id) + ";\n";
                     }
                     for (const auto& ma : lay.arrs) {
                         auto jt = nit->second.find(ma.name);
@@ -32902,6 +34798,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         o += "\n";
         if (!random_classes_.empty()) o += "#include <sstream>\n#include <locale>\n#include <stdexcept>\n";
         if (compat() || has_dpi_) o += "#include \"velosim_verilated.hpp\"\n\n";
+        if (opts_.learn_groups) o += "#include \"velosim_groups.hpp\"\n\n";
         if (!general_rules_.empty()) o += "#include \"velosim_solver.hpp\"\n\n";
         for (const std::string& block : opts_.header_blocks) o += block + "\n";
         o += "namespace vsim_rt {\n";
@@ -32956,7 +34853,16 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
              "  }\n";
         o += "  static inline uint64_t vsim_shl(uint64_t a, uint64_t s) { return s >= 64u ? 0ULL : (a << s); }\n";
         o += "  static inline uint64_t vsim_shr(uint64_t a, uint64_t s) { return s >= 64u ? 0ULL : (a >> s); }\n";
-        o += "  static inline uint64_t vsim_slice_shr(uint64_t b, int64_t l) { return l < 0 ? ((-l >= 64) ? 0ULL : (b << static_cast<unsigned>(-l))) : vsim_shr(b, static_cast<uint64_t>(l)); }\n";
+        // For many values compilers make a jump of the comparisons, and its target is hard to predict.
+        o += "  static inline uint64_t vsim_pick(uint64_t i, auto... values) {\n    constexpr uint64_t n = sizeof...(values);\n"
+             "    if constexpr (n < 8) {\n      uint64_t r = 0, k = 0;\n      ((r = i == k++ ? static_cast<uint64_t>(values) : r), ...);\n      return r;\n    } else {\n"
+             "      const uint64_t all[n + 1] = {static_cast<uint64_t>(values)..., 0};\n      return all[i < n ? i : n];\n    }\n  }\n";
+        // The same for variables of the model, which stand side by side unless something else needed them elsewhere.
+        o += "  template <class T, class... Rest> static inline uint64_t vsim_pick_from(uint64_t i, const T& first, const Rest&... rest) {\n"
+             "    if constexpr ((std::is_same_v<T, Rest> && ...)) {\n      size_t k = 0;\n"
+             "      if (((&rest == &first + ++k) && ...)) return i <= sizeof...(rest) ? static_cast<uint64_t>((&first)[i]) : 0ULL;\n    }\n"
+             "    return vsim_pick(i, first, rest...);\n  }\n";
+        o += "  static inline uint64_t vsim_slice_shr(uint64_t b, int64_t l) { return l < 0 ? (l <= -64 ? 0ULL : (b << static_cast<unsigned>(-l))) : vsim_shr(b, static_cast<uint64_t>(l)); }\n";
         o += "  static inline int64_t vsim_sar(int64_t a, uint64_t s) { return a >> (s >= 63u ? 63u : s); }\n";
         o += "  static inline uint64_t vsim_udiv(uint64_t a, uint64_t b) { return b == 0 ? 0ULL : a / b; }\n";
         o += "  static inline uint64_t vsim_umod(uint64_t a, uint64_t b) { return b == 0 ? 0ULL : a % b; }\n";
@@ -33255,7 +35161,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         std::vector<Cls*> sorted;
         if (!classes_.empty()) {
             if (!random_classes_.empty())
-                o += "  std::mt19937_64 _object_seeds{0x9e3779b97f4a7c15ULL};\n";
+                o += "  std::mt19937_64 _object_seeds{vsim_rt::process_seed(0)};\n";
             if (!graph_draws_.empty()) o += graph_solver();
             if (emit_pins_) o += pin_solver();
             o += "\n  // ---- SV classes ----\n";
@@ -33341,7 +35247,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                                  "    uint64_t m_try_get(_MbElem& msg) { return _mb.try_get(msg, " + sched_arg + ") ? 1ULL : 0ULL; }\n"
                                  "    uint64_t m_try_peek(_MbElem& msg) const { return _mb.try_peek(msg) ? 1ULL : 0ULL; }\n";
                             if (use_coro_) {
-                                o += "    vsim_rt::VCoro m_put(std::shared_ptr<vsim_rt::VProc> _proc, _MbElem msg) { co_await _mb.put(_proc, std::move(msg), &_g_top->_coro_sched); co_return; }\n"
+                                o += "    vsim_rt::VCoro m_put(std::shared_ptr<vsim_rt::VProc> _proc, const _MbElem& _in_msg) { _MbElem msg = _in_msg; co_await _mb.put(_proc, std::move(msg), &_g_top->_coro_sched); co_return; }\n"
                                      "    vsim_rt::VCoro m_get(std::shared_ptr<vsim_rt::VProc> _proc, _MbElem& msg) { co_await _mb.get(_proc, msg, &_g_top->_coro_sched, false); co_return; }\n"
                                      "    vsim_rt::VCoro m_peek(std::shared_ptr<vsim_rt::VProc> _proc, _MbElem& msg) { co_await _mb.get(_proc, msg, &_g_top->_coro_sched, true); co_return; }\n";
                             }
@@ -33590,6 +35496,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         for (const auto& part : parts_)
             for (Sig* s : part.nba_sigs)
                 if (s->mixed || s->partly_driven) o += "  " + (s->vkind == 0 && s->w > 64 ? stype(s->w) : std::string("uint64_t")) + " _pending" + std::to_string(s->id) + "{};\n";
+        pin_clocked_inputs();
         for (size_t k = 0; k < parts_.size(); ++k) {
             for (size_t w = 0; packs_edges(k) && w < edge_words(k); ++w) o += "  uint64_t " + edge_word("prev_e" + std::to_string(k), w) + " = 0;\n";
             for (size_t i = 0; i < parts_[k].edge_code.size() && !packs_edges(k); ++i) {
@@ -33651,19 +35558,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         if (!sva_kill_.empty()) o += "  uint64_t _sva_kill_seq = 0;\n";
         if (!sva_kill_ev_.empty()) o += "  uint64_t _sva_kill_seq_ev = 0;\n";
         for (size_t i = 0; i < sva_edges_.size(); ++i) o += "  uint8_t _sva_clk" + std::to_string(i) + "{};\n";
-        if (!sva_actions_.empty()) {
-            // One reactive NBA batch after all design workers have finished.
-            // A design edge need not exist for an assertion clock to fire.
-            o += "  bool _sva_pending = false;\n  void _sva_react() {\n    _sva_pending = false;\n";
-            for (size_t k = 0; k < parts_.size(); ++k) o += "    snap" + std::to_string(k) + "();\n";
-            o += sva_actions_;
-            for (size_t k = 0; k < parts_.size(); ++k) o += "    commit" + std::to_string(k) + "();\n";
-            for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
-            // Cross-partition consumers are emitted in the serial epilogue.
-            if (mt) o += "    eval_epi();\n";
-            o += "  }\n";
-        }
-        if (!sva_tick_.empty()) o += "  void _sva_tick() {\n" + sva_tick_body(sva_tick_, sva_kill_, false) + sva_refresh_ + "  }\n";
+        if (!sva_tick_.empty()) o += "  void _sva_tick() {\n" + sva_tick_body(sva_tick_, sva_kill_, false) + "  }\n";
         if (!sva_keep_.empty()) o += "  void _sva_keep() {\n" + sva_keep_ + "  }\n";
         if (!sva_tick_ev_.empty()) o += "  void _sva_tick_ev() {\n" + sva_tick_body(sva_tick_ev_, sva_kill_ev_, true) + "  }\n";
         if (!sva_disable_.empty())
@@ -33672,6 +35567,21 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             o += "  void _sva_observe() {\n" + std::string(sva_disable_.empty() ? "" : "    _sva_disable();\n") + sva_observe_ + "  }\n";
         o += "\n";
         plan_settle();
+        if (!sva_actions_.empty()) {
+            // One reactive NBA batch after all design workers have finished.
+            // A design edge need not exist for an assertion clock to fire.
+            const std::string actions = divide_actions(o);
+            o += "  bool _sva_pending = false;\n  void _sva_react() {\n    _sva_pending = false;\n";
+            for (size_t k = 0; k < parts_.size(); ++k) o += "    snap" + std::to_string(k) + "();\n";
+            o += actions;
+            // No process reports what the actions store.
+            if (skips_settle_) o += "    _due = ~0ULL;\n";
+            for (size_t k = 0; k < parts_.size(); ++k) o += "    commit" + std::to_string(k) + "();\n";
+            for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
+            // Cross-partition consumers are emitted in the serial epilogue.
+            if (mt) o += "    eval_epi();\n";
+            o += "  }\n";
+        }
         for (size_t k = 0; k < parts_.size(); ++k) {
             const auto compared = compared_changes(parts_[k]);
             for (size_t i = 0; i < compared.size(); ++i)
@@ -33711,6 +35621,13 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         for (auto& f : fns_)
             if (f->generated && !f->owner_cls) o += f->code;
         for (const auto& [name, body] : embedded_adapters_) o += body;
+        if (!settle_outputs_.empty()) {
+            // What a process changed is known. Other code that runs at the start of the simulation leaves no trace.
+            o += "  void _settle_reads() {\n";
+            if (skips_settle_) o += "    if (vsim_rt::g_active_vproc) return _settle();\n";
+            for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
+            o += "  }\n";
+        }
         if (use_coro_) o += coro_helpers_ + late_members();
         int sid = 0;
         std::unordered_map<int, int> seq_id;
@@ -33718,7 +35635,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             if (items_[i]->k == IK::Seq) {
                 seq_id[static_cast<int>(i)] = sid;
                 const int id = sid++;
-                if (!direct_seqs_.count(static_cast<int>(i))) o += "  void seq" + std::to_string(id) + "() {\n" + items_[i]->code + "  }\n";
+                if (!direct_seqs_.count(static_cast<int>(i))) o += "  void seq" + std::to_string(id) + "() {\n" + (reports_.count(static_cast<int>(i)) ? marks_reports(static_cast<int>(i)) : items_[i]->code) + "  }\n";
             }
         o += "  void init_static() {\n";
         if (cov_active_) o += "    _vcov_on = _vcov_static;\n    _vcov_static = 0;\n";
@@ -33796,7 +35713,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             const bool follows = k == 0 && !live_force().empty();
             if (follows || (k == 0 && !force_sources_.empty())) {
                 apply_live_forces = "  bool _live_moved = false; // Whether a force has followed its expression\n"
-                                    "  void _apply_live_forces() {\n" + live_forces_code + "  }\n";
+                                    "  void _apply_live_forces() {\n    if (_forces_wait) return;\n" + live_forces_code + "  }\n";
                 live_forces_code = "    _apply_live_forces();\n";
             }
             if (!live_forces_code.empty()) o += live_forces_code;
@@ -33878,6 +35795,8 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 // leaves behind, so that such a write does not count as a change.
                 std::string save, same;
                 size_t compared = 0;
+                for (const auto& a : arrs_)
+                    if (lasts_one_call(*a)) compared += written.count(a->id);
                 auto compare = [&](int id, const std::string& cpp) {
                     ++compared;
                     const std::string old = "_old" + std::to_string(id);
@@ -33940,7 +35859,12 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         }
         o += apply_live_forces + sense_members() + qual_members();
         if (any_force_) {
-            o += "  bool _force_set = false; // A force or release waits for the logic to settle\n  void _force_settle() {\n    init_static();\n";
+            o += "  bool _forces_wait = false;\n  bool _force_set = false; // A force or release waits for the logic to settle\n  void _force_settle() {\n";
+            // Constants that drive what was released.
+            const auto forced = forced_storage();
+            for (const auto& it : items_)
+                if (it->is_static && std::any_of(it->rw.writes.begin(), it->rw.writes.end(), [&](int w) { return forced.count(w) != 0; })) o += it->code;
+            if (skips_settle_) o += "    if (vsim_rt::g_active_vproc) {\n      _force_set = true;\n      return _settle();\n    }\n";
             for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
             o += "  }\n";
         }
@@ -33966,6 +35890,40 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                      (opts_.root_access && !is_multitop_ ? "nm" : "nullptr") + (opts_.root_access && !is_multitop_ ? ", true" : ", false") + ");\n";
             }
             o += "  }\n";
+        }
+        // Code that remembers the levels of clocks and resets: of those that logic makes 1 at the start, of the others, or
+        // the opposite level of all. NVDLA has 7,000, which take Clang minutes in one function, so functions of 256 share them.
+        const auto rising = rises_at_start();
+        enum class Levels { Rising, Others, Opposite };
+        const auto remember_levels = [&](size_t k, Levels which) {
+            constexpr size_t kLevels = 256;
+            const auto& levels = parts_[k].edge_code;
+            std::vector<std::string> lines;
+            for (size_t i = 0; i < levels.size(); ++i)
+                if (which == Levels::Opposite) lines.push_back("    " + set_last_level(k, i, "static_cast<uint8_t>((" + levels[i] + ") ^ 1u)") + "\n");
+                else if (rising[k][i] == (which == Levels::Rising)) lines.push_back("    " + set_last_level(k, i, levels[i]) + "\n");
+            const bool divided = lines.size() > kLevels;
+            const std::string name = which == Levels::Opposite ? "_opposite_levels" : which == Levels::Rising ? "_rising_levels" : "_first_levels";
+            std::string calls;
+            for (size_t i = 0; i < lines.size(); ++i) {
+                if (divided && i % kLevels == 0) {
+                    const std::string call = name + std::to_string(k) + "_" + std::to_string(i / kLevels) + "()";
+                    o += "  VSIM_NOINLINE void " + call + " {\n";
+                    calls += "    " + call + ";\n";
+                }
+                (divided ? o : calls) += lines[i];
+                if (divided && (i + 1 == lines.size() || (i + 1) % kLevels == 0)) o += "  }\n";
+            }
+            return calls;
+        };
+        // Before the processes start, those that logic makes 1 are read before it settles. Without processes that wait, the
+        // first evaluation sees them rise, so they aren't read again after the start.
+        const bool early_levels = startup_edges_ || use_coro_;
+        std::vector<std::string> rising_levels, other_levels, last_levels;
+        for (size_t k = 0; k < parts_.size(); ++k) {
+            rising_levels.push_back(remember_levels(k, Levels::Rising));
+            other_levels.push_back(early_levels || !opts_.x_initial_edge ? remember_levels(k, Levels::Others) : std::string());
+            last_levels.push_back(opts_.x_initial_edge ? remember_levels(k, Levels::Opposite) : (use_coro_ ? rising_levels[k] : std::string()) + other_levels[k]);
         }
         if (compat()) {
             o += "  explicit " + cls + "(const char* nm = \"TOP\") : " + cls + "(nullptr, nm) {}\n";
@@ -33993,22 +35951,16 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         // `initial` reads continuously-assigned nets (`wire [2:0] X = 3'b110; ... if (sub[0].x ...)`) with
         // their driven values (IEEE 1800 leaves the order unspecified; Verilator constant-folds them).
         o += "    init_static();\n";
+        // What logic makes 1 rises at time 0, so the level from before it settles counts. A declaration initializer comes
+        // before every process (6.8): a clock declared as 1 has no edge at time 0.
+        for (const std::string& levels : rising_levels) o += levels;
         for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
-        // Declaration initializers establish the history before time-zero processes (6.8).
-        if (startup_edges_ || use_coro_)
-            for (size_t k = 0; k < parts_.size(); ++k)
-                for (size_t i = 0; i < parts_[k].edge_code.size(); ++i)
-                    o += "    " + set_last_level(k, i, parts_[k].edge_code[i]) + "\n";
+        if (early_levels)
+            for (const std::string& levels : other_levels) o += levels;
         if (startup_edges_) {
             const auto compared = compared_changes(parts_[0]);
             for (size_t i = 0; i < compared.size(); ++i)
                 if (compared[i]) o += "    prev_c0_" + std::to_string(i) + " = " + parts_[0].chg_code[i] + ";\n";
-        }
-        else if (use_coro_ && !opts_.x_initial_edge) {
-            // A declaration initializer comes before every process, so a clock declared as 1 has no edge at time 0.
-            for (size_t k = 0; k < parts_.size(); ++k)
-                for (size_t i = 0; i < parts_[k].edge_code.size(); ++i)
-                    o += "    " + set_last_level(k, i, parts_[k].edge_code[i]) + "\n";
         }
         const bool sync_initial_nba = !use_coro_ && !has_delay_ &&
             std::any_of(items_.begin(), items_.end(), [](const auto& it) { return it->k == IK::Initial; });
@@ -34036,6 +35988,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         align_copies(true);
         o += "    if (!_finished) {\n";
         if (sync_initial_nba) {
+            if (copies_blocks(parts_[0])) o += "    _due = ~0ULL;\n";
             for (size_t k = 0; k < parts_.size(); ++k) o += "    commit" + std::to_string(k) + "();\n";
         }
         o += "    _init_done = true;\n" + wake_visible();
@@ -34045,19 +35998,14 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         if (!sva_kill_ev_.empty()) o += "    _sva_kill_seq_ev = _ctx ? _ctx->assertKillSeq() : 0ULL;\n";
         for (size_t i = 0; i < sva_edges_.size(); ++i)
             o += "    _sva_clk" + std::to_string(i) + " = static_cast<uint8_t>(" + sva_edges_[i].value + ");\n";
-        o += sva_init_ + sva_refresh_;
+        o += sva_init_;
         if (cov_active_) o += "    _vcov_hold = false;\n    _vcov_cause = " + lit(~uint64_t{0}) + ";\n";
         for (size_t k = 0; k < parts_.size(); ++k) o += "    eval_comb" + std::to_string(k) + "();\n";
         // The first evaluation takes in every input, changed or not.
         if (cov_active_) o += "    _vcov_cause = " + lit(cov_input_causes_) + ";\n";
         if (mt) o += "    eval_epi();\n";
         for (size_t k = 0; k < parts_.size(); ++k) {
-            for (size_t i = 0; i < parts_[k].edge_code.size(); ++i) {
-                if (opts_.x_initial_edge)
-                    o += "    " + set_last_level(k, i, "static_cast<uint8_t>((" + parts_[k].edge_code[i] + ") ^ 1u)") + "\n";
-                else
-                    o += "    " + set_last_level(k, i, parts_[k].edge_code[i]) + "\n";
-            }
+            o += last_levels[k];
             const auto compared = compared_changes(parts_[k]);
             for (size_t i = 0; i < compared.size(); ++i)
                 if (compared[i]) o += "    prev_c" + std::to_string(k) + "_" + std::to_string(i) + " = " + parts_[k].chg_code[i] + ";\n";
@@ -34110,6 +36058,16 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             if (!once)
                 for (Arr* a : P.nba_arrs) o += "    q_" + a->cpp + ".clear();\n";
             o += "  }\n  void commit" + K + "() {\n";
+            const bool copies = k == 0 && copies_blocks(P);
+            std::string merged;
+            for (Sig* s : P.nba_sigs) {
+                if (!s->mixed) continue;
+                const auto mask = "_pending" + std::to_string(s->id);
+                if (s->vkind != 0) merged += "    if (!" + mask + ") " + s->shadow + " = " + s->cpp + ";\n";
+                else merged += "    " + s->shadow + " = static_cast<" + stype(s->w) + ">((" + s->shadow +
+                          " & " + mask + ") | (" + (host_forced(s) ? host_unforced(s, "", s->cpp) : s->cpp) + " & ~" + mask + "));\n";
+            }
+            if (copies) o += merged; // Comparing copies too
             if (skips_settle_) o += wake_registers(P);
             if (!direct_regs_.empty() && may_wait_)
                 o += "    if (_held) {\n      static_cast<DirectRegs0&>(R0) = _next0;\n      for (size_t _i = 0; _i < _run.size(); ++_i) {\n        _run[_i] |= _later[_i];\n        _later[_i] = 0;\n      }\n      _held = false;\n    }\n";
@@ -34121,14 +36079,24 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                          " & " + mask + ") | (" + (host_forced(s) ? host_unforced(s, "", s->cpp) : s->cpp) + " & ~" + mask + "));\n";
                 }
             }
-            for (Sig* s : P.nba_sigs) {
-                if (!s->mixed) continue;
-                const auto mask = "_pending" + std::to_string(s->id);
-                if (s->vkind != 0) o += "    if (!" + mask + ") " + s->shadow + " = " + s->cpp + ";\n";
-                else o += "    " + s->shadow + " = static_cast<" + stype(s->w) + ">((" + s->shadow +
-                          " & " + mask + ") | (" + (host_forced(s) ? host_unforced(s, "", s->cpp) : s->cpp) + " & ~" + mask + "));\n";
+            if (!copies) o += merged;
+            if (commits_groups()) o += commit_rest(copies);
+            else if (st && (!copies || two_versions_)) o += std::string(copies ? "    if (!_checks)" : "   ") + " vsim_rt::copy_registers<NbaRegs" + K + ">(R" + K + ", N" + K + ");\n";
+            if (copies || commits_groups()) { // Proves in a test build that nothing was left behind
+                o += "#ifdef VELOSIM_CHECK_SETTLE\n"
+                     "    static constexpr struct { size_t at, size; const char* name; } _all[] = {\n";
+                for (const Sig* s : P.nba_sigs)
+                    if (!s->top_port && !direct_regs_.count(s->id) && s->vkind <= 1 && s->cpp.starts_with("R0.")) {
+                        const std::string field = "NbaRegs0::" + s->cpp.substr(3);
+                        o += "      {offsetof(NbaRegs0, " + s->cpp.substr(3) + "), sizeof(" + field + "), \"" + cstr(s->cpp) + "\"},\n";
+                    }
+                // Register by register, as the bytes between and after them may hold anything
+                o += "    };\n"
+                     "    for (const auto& _r : _all)\n"
+                     "      if (std::memcmp(reinterpret_cast<const char*>(&static_cast<const NbaRegs0&>(R0)) + _r.at, reinterpret_cast<const char*>(&N0) + _r.at, _r.size)) {\n"
+                     "        std::fprintf(stderr, \"VELOSIM_CHECK_SETTLE commit %s\\n\", _r.name);\n        std::abort();\n      }\n"
+                     "#endif\n";
             }
-            if (st) o += "    vsim_rt::copy_registers<NbaRegs" + K + ">(R" + K + ", N" + K + ");\n";
             for (Sig* s : P.nba_sigs)
                 if (s->top_port) o += "    " + s->cpp + " = " + s->shadow + ";\n";
             for (Sig* s : P.nba_sigs) {
@@ -34155,8 +36123,12 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 // One test covers all that a store causes.
                 if (!a->nba_copy) {
                     o += "    if (" + (mark != queue_marks_.end() ? "_stores & " + lit(uint64_t{1} << (mark->second % 64)) : "!q_" + a->cpp + ".empty()") + ") {\n";
-                    if (const auto r = readers_.find(a->id); skips_settle_ && r != readers_.end())
-                        o += two_versions_ ? "    if (_checks) {" + wake_cells(r->second, " ") + "    }\n" : wake_cells(r->second, "    ");
+                    if (const auto r = readers_.find(a->id); skips_settle_ && r != readers_.end()) {
+                        // Many register files store the value that an element already has at every clock.
+                        const bool plain = a->akind == 0 && !a->elem_is_str && !a->elem_is_real && !a->elem_is_event && !a->elem_cls && !a->elem_mixed_rec && a->elem_vif_def.empty();
+                        const std::string wakes = wake_cells(r->second, " ", plain ? "vsim_rt::stores_change(q_" + a->cpp + ", " + a->cpp + ")" : "");
+                        o += two_versions_ ? "    if (_checks) {" + wakes + "    }\n" : "   " + wakes;
+                    }
                 }
                 if (a->nba_copy) o += "    q_" + a->cpp + ".commit(" + a->cpp + ");\n";
                 else if (a->forced && a->akind == 0) {
@@ -34206,13 +36178,19 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 const auto compared = compared_changes(P);
                 // With thousands of clocks one function takes a compiler very long, so their values and what they
                 // start are kept in arrays that several functions share.
-                const bool many = many_edges(k) && std::none_of(compared.begin(), compared.end(), [](bool c) { return c; }) && direct_seqs_.empty() && !wait_processes_ && !delayed_edges_ &&
+                const bool looks = looks_at_edges(k);
+                const bool many = !looks && many_edges(k) && std::none_of(compared.begin(), compared.end(), [](bool c) { return c; }) && direct_seqs_.empty() && !wait_processes_ && !delayed_edges_ &&
                     !startup_edges_ && !(has_delay_ && !oscillators_.empty());
                 const auto clock = [&](size_t i) { return many ? "_clocks" + K + "[" + std::to_string(i) + "]" : "c" + std::to_string(i); };
-                const auto start = [&](int i) { return many ? "_starts" + K + "[" + std::to_string(i) + "]" : "t" + std::to_string(i); };
+                std::unordered_map<int, EdgeMasks> edge_starts; // Triggers that are only edges
+                const auto start = [&](int i) {
+                    if (const auto e = edge_starts.find(i); e != edge_starts.end()) return edges_moved(e->second);
+                    return many ? "_starts" + K + "[" + std::to_string(i) + "]" : "t" + std::to_string(i);
+                };
+                if (looks) o += "        const bool _moved_any = _look_at_edges();\n";
                 const size_t sensed = o.size();
-                for (size_t i = 0; i < P.edge_code.size(); ++i) o += (many ? "        " : "        const uint8_t ") + clock(i) + " = " + P.edge_code[i] + ";\n";
-                const bool packed = packs_edges(k);
+                for (size_t i = 0; i < P.edge_code.size() && !looks; ++i) o += (many ? "        " : "        const uint8_t ") + clock(i) + " = " + P.edge_code[i] + ";\n";
+                const bool packed = !looks && packs_edges(k);
                 // Whether nothing but the edges starts a process
                 const bool edges_only = packed && P.chg_code.empty() && !delayed_edges_ && !(has_delay_ && !oscillators_.empty()) &&
                     std::all_of(P.seq.begin(), P.seq.end(), [&](int i) {
@@ -34258,7 +36236,16 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                         continue;
                     }
                     std::string t;
-                    if (packed && it.wait_process < 0 && !it.edge_use.empty()) {
+                    if (looks && !it.edge_use.empty()) {
+                        EdgeMasks masks = edge_masks(it);
+                        t = edges_moved(masks);
+                        if (it.chg_use.empty()) {
+                            const auto [same, fresh] = known.emplace(t, j);
+                            if (fresh) edge_starts.emplace(j++, std::move(masks));
+                            run.push_back({same->second, seq_id[ii], ii});
+                            continue;
+                        }
+                    } else if (packed && it.wait_process < 0 && !it.edge_use.empty()) {
                         std::map<std::pair<size_t, bool>, uint64_t> edges; // By word, rising ones first
                         for (auto& [id, pos] : it.edge_use) edges[{static_cast<size_t>(id) / 64, !pos}] |= uint64_t{1} << (id % 64);
                         for (const auto& [at, mask] : edges)
@@ -34310,7 +36297,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     ++j;
                 }
                 for (size_t w = 0; packed && w < edge_words(k); ++w) o += "        " + edge_word("prev_e" + K, w) + " = " + edge_word("_levels", w) + ";\n";
-                for (size_t i = 0; i < P.edge_code.size() && !packed; ++i) {
+                for (size_t i = 0; i < P.edge_code.size() && !packed && !looks; ++i) {
                     if (has_seq_udp_)
                         o += "        old_e" + K + "_" + std::to_string(i) + " = prev_e" + K + "_" + std::to_string(i) + ";\n";
                     o += "        prev_e" + K + "_" + std::to_string(i) + " = " + clock(i) + ";\n";
@@ -34343,6 +36330,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     if (!any.empty()) any += " || ";
                     any += "slot_due";
                 }
+                if (looks) any += (any.empty() ? "" : " || ") + std::string("_moved_any");
                 if (!watches_.empty()) any += (any.empty() ? "" : " || ") + std::string("_hit_any");
                 const auto triggered = any.empty() ? std::string("false") : any;
                 const std::string snp = (use_coro_ && coro_has_nba_ && k == 0) ? "if (!_coro_nba_pending) snap0();" : ("snap" + K + "();");
@@ -34368,6 +36356,18 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                             moves[ready.trigger].first |= cause->second;
                             if (!quiet_seqs_.count(ready.item)) moves[ready.trigger].second |= cause->second;
                         }
+                if (looks) {
+                    EdgeMasks waited;
+                    std::map<std::pair<uint64_t, uint64_t>, EdgeMasks> edge_moves;
+                    for (const auto& [t, masks] : edge_starts) {
+                        add_edges(waited, masks);
+                        if (const auto move = moves.find(t); move != moves.end()) {
+                            add_edges(edge_moves[move->second], masks);
+                            moves.erase(move);
+                        }
+                    }
+                    joined_seqs += edge_members(waited, edge_moves);
+                }
                 std::map<std::tuple<size_t, uint64_t, uint64_t>, uint64_t> watch_moves; // Bits of the watches with the same causes
                 for (const auto& [t, watch] : watched)
                     if (const auto move = moves.find(t); move != moves.end()) {
@@ -34436,6 +36436,32 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     return std::none_of(it.rw.writes.begin(), it.rw.writes.end(), [&](int id) { return shared(id) || writers.at(id) > 1; }) &&
                            std::none_of(it.rw.reads.begin(), it.rw.reads.end(), shared);
                 };
+                std::map<int, std::pair<int, std::string>> clocked; // Of each group that can be left out: its clock and its call
+                if (k == 0 && !counts) {
+                    std::map<int, std::vector<Branches>> bodies; // Those with the same condition test it once
+                    for (const auto& ready : run) {
+                        const auto cell = clocked_cell_.find(ready.item);
+                        if (cell == clocked_cell_.end() || reports_.count(ready.item)) continue;
+                        clocked[cell->second].first = ready.trigger;
+                        const std::string& code = items_[static_cast<size_t>(ready.item)]->code;
+                        const auto parts = only_branches(code).value_or(Branches{"", "    {\n" + code + "    }\n", ""});
+                        auto& all = bodies[cell->second];
+                        auto same = std::find_if(all.begin(), all.end(), [&](const Branches& b) { return b.condition == parts.condition; });
+                        if (same == all.end()) same = all.insert(all.end(), Branches{parts.condition, "", ""});
+                        auto& body = *same;
+                        body.yes += parts.yes;
+                        body.no += parts.no;
+                        gone.insert(ready.item);
+                    }
+                    for (const auto& [cell, all] : bodies) {
+                        const std::string name = "_clocked" + std::to_string(cell - first_clocked());
+                        joined_seqs += "  void " + name + "() {\n";
+                        for (const auto& b : all) joined_seqs += b.condition.empty() ? b.yes : "    if (" + b.condition + ") {\n" + b.yes + (b.no.empty() ? "" : "    } else {\n" + b.no) + "    }\n";
+                        joined_seqs += "  }\n";
+                        clocked[cell].second = name + "();";
+                    }
+                    std::erase_if(run, [&](const Run& ready) { return gone.count(ready.item) != 0; });
+                }
                 if (skips_settle_ && !counts) {
                     struct Group { std::vector<int> items; std::string yes, no; std::set<int> writes, words; };
                     using Groups = std::map<std::pair<int, std::string>, Group>;
@@ -34540,13 +36566,43 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 constexpr size_t kManyCalls = 5000, kCallsPerFunction = 64;
                 const bool outline = !counts && !many && pending.empty() && run.size() > kManyCalls;
                 int outlined = 0;
+                // Few clocks move at a time, so neighbors share a function that is only called when one of them has.
+                const bool spread = looks && !counts && pending.empty() && direct_seqs_.empty() && edge_starts.size() > 64;
+                std::string near;     // The calls of this function
+                EdgeMasks near_edges;
+                size_t near_clocks = 0;
+                const auto finish_near = [&] {
+                    if (near.empty()) return;
+                    const std::string name = "_dispatch" + K + "_" + std::to_string(dispatches++) + "()";
+                    o += "        if (" + edges_moved(near_edges) + ") " + name + ";\n";
+                    divided += "  void " + name + " {\n" + near + "  }\n";
+                    near.clear();
+                    near_edges.clear();
+                    near_clocks = 0;
+                };
+                for (const auto& [trigger, text] : clocked_calls(clocked, start)) {
+                    const auto edges = edge_starts.find(trigger);
+                    const bool shares = spread && edges != edge_starts.end();
+                    (many ? dispatch : shares ? near : o) += text;
+                    if (many && dispatch.size() >= 32 * 1024) divide();
+                    if (!shares) continue;
+                    add_edges(near_edges, edges->second);
+                    if (++near_clocks >= 64 || near_edges.size() > 4) finish_near();
+                }
                 std::string calls; // Of the function being filled
                 size_t filled = 0;
                 std::string watch_calls;
                 int watch_word = 0, watch_functions = 0;
                 for (size_t r = 0; r < run.size(); ++r) {
-                    std::string& o_run = many ? dispatch : o;
+                    const auto edges = edge_starts.find(run[r].trigger);
+                    const bool shares = spread && edges != edge_starts.end();
+                    std::string& o_run = many ? dispatch : shares ? near : o;
                     const bool opens = r == 0 || run[r - 1].trigger != run[r].trigger;
+                    if (!shares) finish_near();
+                    else if (opens) {
+                        add_edges(near_edges, edges->second);
+                        ++near_clocks;
+                    }
                     const bool closes = r + 1 == run.size() || run[r + 1].trigger != run[r].trigger;
                     std::string call;
                     if (counts) call += "_startup_peer_pending = --ready != 0; ";
@@ -34554,6 +36610,10 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     if (cov_active_) call += "_vcov_next |= " + lit(cov_triggers_[run[r].item]) + "; ";
                     const auto group = joined.find(run[r].item);
                     call += group != joined.end() ? group->second : run_process("seq" + std::to_string(run[r].seq) + "();");
+                    if (reports_.count(run[r].item)) {
+                        call = report_call(run[r].item, call);
+                        joined_seqs += due_again(run[r].item);
+                    }
                     if (watched.contains(run[r].trigger)) {
                         // Neighbors in one word share a function, which is only called when one of them has changed.
                         const int first = watched.at(run[r].trigger), word = first / 64;
@@ -34587,7 +36647,9 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     }
                     o_run += closes ? " }\n" : outline ? "" : "\n";
                     if (many && closes && dispatch.size() >= 32 * 1024) divide();
+                    if (closes && (near_clocks >= 64 || near_edges.size() > 4)) finish_near();
                 }
+                finish_near();
                 divide();
                 joined_seqs += divided;
                 if (!pending.empty()) o += "        _startup_peer_pending = false;\n";
@@ -34621,12 +36683,13 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 if (commits_early()) {
                     o += std::string("      if (!_did_snap) break;\n      _left = 2;\n      if (") + (stores.empty() ? "" : "_quiet || ") + "_coro_quiet()) {\n        _coro_nba_pending = false;\n"
                          "        if (_launched) _due |= " + lit(process_causes_) + ";\n        _launched = false;\n"
-                         "        commit0();\n" + (keeps_shadows() ? "" : "        snap0();\n") + "        _settle();\n        if (!_coro_quiet()) break;\n        if (_nba < 7) _left = 1;\n        continue;\n      }\n";
+                         "        commit0();\n" + (keeps_shadows() ? "" : "        snap0();\n") + "        _settle();\n" + late_tick("        ") + "        if (!_coro_quiet()) break;\n" +
+                         (sva_tick_.empty() || !late_tick("").empty() ? "" : "        _sva_tick();\n        if (_finished) break;\n") + "        if (_nba < 7) _left = 1;\n        continue;\n      }\n";
                 }
                 const std::string cmt = (use_coro_ && coro_has_nba_ && k == 0) ? "if (!_coro_nba_pending) commit0();"
                     : (k == 0 && opts_.early_disable && !sva_disable_.empty() ? "_sva_disable(); " : "") + ("commit" + K + "();");
                 o += (commits_early() ? "      " : "      if (!_did_snap) break;\n      ") + cmt + "\n" + cov_committed("      ", use_coro_) + "      " +
-                     (skips_settle_ ? settle_call() : "eval_comb" + K + "();") + "\n    }\n";
+                     (skips_settle_ ? settle_call() : "eval_comb" + K + "();") + "\n" + late_tick("      ") + "    }\n";
             }
             o += (!commits_early() ? "  }\n" : P.edge_code.empty() && P.chg_code.empty() ? "    return 0;\n  }\n" : "    return _left;\n  }\n") + joined_seqs;
         }
@@ -34644,7 +36707,9 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             }
         if (!inputs.empty()) o += "  void _input_sync() {" + inputs + " }\n";
         const std::string evtick = sva_tick_ev_.empty() ? std::string() : " if (!_finished) _sva_tick_ev();";
-        const std::string react = std::string(qual_reports_.empty() ? "" : " if (!_finished) _qual_report();") + evtick +
+        // What the last processes of the step wrote without a scheduled update
+        const std::string last = sva_late_clocks_ ? " if (!_finished) _sva_tick();" : "";
+        const std::string react = last + std::string(qual_reports_.empty() ? "" : " if (!_finished) _qual_report();") + evtick +
             (!sva_observes() ? "" : " if (!_finished) _sva_observe();") + (sva_actions_.empty() ? "" :
             " if (!_finished && _sva_pending) _sva_react();");
         const std::string finish_sva = (!qual_reports_.empty() || !sva_tick_ev_.empty() || sva_observes() || !sva_actions_.empty())
@@ -34678,8 +36743,9 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 if (clocks) o += "if (!_moved && _coro_sched.clock_alone(_now)) {\n        snap0();\n        _coro_sched.run_clocks(_now);\n" +
                                 std::string(clocks_store_ || !inertial_.empty() ? "        _coro_check_triggers();\n        if (_coro_sched.busy) _coro_settle();\n" :
                                             "        if (_coro_nba_pending) _coro_settle(0);\n") + "        else if (!_finished) {\n"
-                                "          const int _left = eval_p0();\n          if (_left != 1 && (_left || _coro_nba_pending || _coro_sched.busy" +
-                                std::string(coro_has_wait_ ? " || _coro_wait_sched.any_to_run()" : "") + ")) _coro_settle(_left);\n        }\n      } else {\n      ";
+                                "          " + (sva_tick_.empty() ? "" : "_sva_tick();\n          ") + "const int _left = eval_p0();\n          if (" + (sva_waits().empty() ? "" : "(") +
+                                "_left != 1 && (_left || _coro_nba_pending || _coro_sched.busy" + std::string(coro_has_wait_ ? " || _coro_wait_sched.any_to_run()" : "") + ")" +
+                                (sva_waits().empty() ? "" : ") || " + sva_waits()) + ") _coro_settle(_left);\n        }\n      } else {\n      ";
                 o += std::string(still ? "if (_moved || !_coro_sched.dyn_trigs.empty()) " : "") + "_coro_check_triggers();\n"
                      "      if (!_finished) { " + std::string(coro_has_nba_ ? "snap0(); " : "") + "_coro_sched.resume_timed(_now); _coro_settle(); }\n" + (clocks ? "      }\n" : "")
                      + (commits_early() ? "" : "      if (!_finished) eval_p0();\n") +
@@ -34771,7 +36837,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             o.insert(model_pos, classes + "};\n");
         }
         // Wide constants/temporaries can appear without any wide signal; emit the runtime on demand.
-        if (!any_wide_ && (o.find("vsim_rt::Wide<") != std::string::npos || o.find("vsim_rt::wide_const<") != std::string::npos)) {
+        if (!any_wide_ && (o.find("vsim_rt::Wide<") != std::string::npos || o.find("vsim_rt::wide_const<") != std::string::npos || o.find("vsim_rt::WideJoin<") != std::string::npos)) {
             std::string rt;
             emit_wide_runtime(rt);
             o.insert(wide_insert_pos, rt);
@@ -34889,6 +36955,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         if (it == sig_by_node_.end()) return;
         Sig* s = it->second;
         cur_scope_ = v->parent;
+        name_initial(s);
         if (s->mixed_record) {
             emit_mixed_record_assign(s->cpp, s->mixed_record, s->init, v->parent, o, "    ");
             return;
@@ -35028,10 +37095,10 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 cur_scope_ = saved;
                 continue;
             }
-            if (!la->axes.empty()) {
+            if (la->row || !la->axes.empty()) {
                 Node* saved = cur_scope_;
                 cur_scope_ = scope;
-                o += "    " + acc_arr(la) + " = " + sequence_value(la, rhs, 0) + ";\n";
+                o += "    " + acc_arr(la) + " = " + rows_value(la, rhs) + ";\n";
                 cur_scope_ = saved;
                 continue;
             }
@@ -35440,6 +37507,8 @@ EmitResult Gen::run() {
     if ((has_named_events_ || has_ipc_) && !use_coro_) {
         calendar_limit(top_node_, "named events and IPC primitives require two-state coroutine execution");
     }
+    const auto needs_scheduler = [&] { return stopped_for_settling_ || (stops_early_ && calendar_limited(res_)); };
+    if (needs_scheduler()) return std::move(res_);
     std::stable_partition(items_.begin(), items_.end(), [](const std::unique_ptr<Item>& it) {
         return it->is_event_init;
     });
@@ -35454,6 +37523,7 @@ EmitResult Gen::run() {
     }
     for (size_t i = 0; i < items_.size(); ++i) items_[i]->idx_or_id = static_cast<int>(i);
 
+    drop_checks_that_hold();
     // Pass A: discover NBA targets and read/write sets; derive evaluation order and partitions.
     reset_coro_emit();
     parts_.assign(1, PartInfo{});
@@ -35468,16 +37538,20 @@ EmitResult Gen::run() {
         for (auto& a : arrs_) a->forget_stores();
         gen_all();
     }
+    if (needs_scheduler()) return std::move(res_);
     // A net written by a process or a task is not left floating.
     for (const auto& it : items_) note_net_writes(it->rw, it->k == IK::Cont || it->k == IK::Bind);
     for (const auto& f : fns_) note_net_writes(f->rwset, false);
     for (const auto& c : classes_)
         for (const Fn* m : c->methods) note_net_writes(m->rwset, false);
     discover_sva_writes();
+    find_constants();
     find_products();
     drop_unread();
+    drop_unused_clocks();
     share_copies();
     fold_wires();
+    share_block_reads();
     topo_order();
     split_loops();
     res_.stats.comb_cyclic = cyclic_;
@@ -35491,6 +37565,12 @@ EmitResult Gen::run() {
             for (Sig* sig : part.nba_sigs)
                 if (sig->w > 64 || sig->vkind != 0)
                     calendar_limit(top_node_, "timed NBA to wide or nonintegral variable");
+    if (needs_scheduler()) return std::move(res_);
+    // The final names make the code a little longer, so it can't fall below the limit of settles_too_much().
+    if (stops_early_ && res_.ok() && settled_code() > 20000) {
+        stopped_for_settling_ = true;
+        return std::move(res_);
+    }
     // Final pass: emit code with the final names and partition-local edge tables.
     reset_coro_emit();
     proven_cases_.clear();
@@ -35504,10 +37584,15 @@ EmitResult Gen::run() {
         if (f->is_dpi_export || f->is_dpi_import) gen_fn(f.get());
     for (auto& c : classes_) gen_finit(c.get());
     gen_all();
+    find_clocking_drivers();
+    use_constants();
+    share_block_reads();
+    if (!constants_.empty()) drop_unused_clocks();
     cov_find_causes();
     // The generated comb order may differ per partition; keep the global topological order.
     gen_init_values();
     gen_sva();
+    check_dropped_logic();
     count_statistics();
     if (res_.ok()) res_.header_source = assemble(cls);
     if (res_.ok() && !opts_.systemc_name.empty()) res_.systemc_source = systemc_module(cls);
@@ -35551,6 +37636,9 @@ EmitResult generate_model(const UhdmDatabase& db, const EmitOptions& opts) {
     };
     EmitResult result;
     bool timing = false;
+    // The first attempt may end before it is complete. If the scheduler can't run the design either, it is repeated in
+    // full, for its model or for all of its messages.
+    bool early = true, stopped = false, settling = false;
     // Classes that the constraint solver draws, because no specialized plan fits all their constraints.
     std::unordered_set<const UhdmNode*> solved;
     for (;;) {
@@ -35559,9 +37647,22 @@ EmitResult generate_model(const UhdmDatabase& db, const EmitOptions& opts) {
         {
             Gen g(db, opts, timing);
             g.chosen_ = &solved;
+            g.stops_early_ = early && !timing && opts.enable_coroutines;
             attempt = generate(g);
-            limited = !timing && opts.enable_coroutines && (g.calendar_limited(attempt) || (attempt.ok() && g.settles_too_much()));
+            limited = !timing && opts.enable_coroutines && (g.calendar_limited(attempt) || g.stopped_for_settling() || (attempt.ok() && g.settles_too_much()));
+            if (limited && g.stops_early_) stopped = true;
+            if (g.stopped_for_settling()) settling = true;
             better = result.header_source.empty() || g.skips_settle();
+            if (stopped && !limited && (!attempt.ok() || (settling && !g.skips_settle()))) {
+                early = stopped = settling = timing = false;
+                solved.clear();
+                result = {};
+                continue;
+            }
+            if (g.stopped_for_settling()) {
+                timing = true;
+                continue;
+            }
             more = !limited && g.more_general(solved, attempt.ok());
         }
         if (attempt.ok() && better) result = std::move(attempt);
@@ -35576,6 +37677,17 @@ EmitResult generate_model(const UhdmDatabase& db, const EmitOptions& opts) {
 EmitResult emit_cpp26_model(const UhdmDatabase& db, const EmitOptions& opts) {
     EmitResult result;
     on_deep_stack([&] { result = generate_model(db, opts); });
+    // Learned groups made small models, which may also run everything, slower more often than not.
+    if (!opts.random_groups && result.stats.two_versions && result.stats.groups_pieces && result.stats.groups_unused.empty()) {
+        EmitOptions usual = opts;
+        usual.groups.clear();
+        const size_t pieces = result.stats.groups_pieces, known = result.stats.groups_known;
+        result = EmitResult{};
+        on_deep_stack([&] { result = generate_model(db, usual); });
+        result.stats.groups_pieces = pieces;
+        result.stats.groups_known = known;
+        result.stats.groups_unused = "the model is small enough to run everything";
+    }
     return result;
 }
 

@@ -1,0 +1,56 @@
+00000000 0001xxxx zzzzzzzz xxxxxxxx xxxxxxxx 10101011 zzzz0001 xxxxzzzz 11111111 xxxxxxxx 
+00000001xz 0000000001 xxxxxxxxxx xxxxxxxxxx zzzzzzzzzz 
+4:00X
+4:zXa
+4:xxx
+4:xxx
+4:zzz
+7 0000001x 00000011zzzz0000 -12 xxxx 000000000000000abc 2.500000 ello
+2 zzzzzzzzzzzzzzzzzz 0000000000001zzz
+0000001x--12
+ abc|00616263
+0 1
+2 A000001x 000000000000zzzz
+2 3030
+3 30 30 30 ab
+0000001x0011
+3030 00000005
+011
+0
+strobe zzzz1111
+mon n=0 v=xxxx y=xxxx
+disp 0 xxxx
+strobe 1 0000
+mon n=1 v=0000 y=0001
+disp 1 0000
+strobe 2 0000
+mon n=2 v=0000 y=0010
+disp 2 0000
+strobe 3 0x1z
+mon n=3 v=0x1z y=0x0x
+disp 3 0x1z
+strobe 4 1x1z
+mon n=4 v=1x1z y=1x1x
+disp 4 1x1z
+strobe 5 0001
+mon n=5 v=0001 y=0100
+disp 5 0001
+strobe 6 0001
+mon n=6 v=0001 y=0111
+disp 6 0001
+strobe 7 0x1z
+disp 7 0x1z
+strobe 8 1x1z
+disp 8 1x1z
+strobe 9 0010
+disp 9 0010
+strobe 10 0010
+mon n=10 v=0010 y=1000
+disp 10 0010
+strobe 11 0x1z
+mon n=11 v=0x1z y=1x0x
+disp 11 0x1z
+strobe 12 1x1z
+mon n=12 v=1x1z y=0x1x
+disp 12 1x1z
+strobe 12 1x1z

@@ -49,7 +49,7 @@ int usage() {
     std::cerr << "usage: velosim_csharp_uhdm graph.uhdm fresh-output.h "
                  "[--no-inline prefix existing-class-dir] [--public-flat-rw] [--four-state] "
                  "[--split-initial basename existing-dir] [--trace] [--no-timing] [--timescale spec] "
-                 "[--timescale-override spec] [--no-assert-case] [--no-fold-wires] [--x-assign mode] [--x-initial mode] [--autoflush] [--settle-reads] [--early-disable-iff] [--self-driven] "
+                 "[--timescale-override spec] [--no-assert-case] [--no-fold-wires] [--skip-clocked] [--share-code characters] [--learn-groups] [--groups file] [--random-groups number] [--x-assign mode] [--x-initial mode] [--autoflush] [--settle-reads] [--early-disable-iff] [--self-driven] "
                  "[--systemc class file] [--pins-bv width] [--pins-sc-uint] [--pins-sc-uint-bool] [--pins-sc-biguint] [--pins-uint8] "
                  "[--vpi product] [--metacomments file] [--vpi-rules file] [--public-depth levels] [--public-params] [--public-ignore] "
                  "[--savable] [--save-state] [--root-access] [--model-name name] [--stats file] [--make-json file] "
@@ -297,9 +297,31 @@ int run(int argc, char** argv) {
             opts.timescale_override = true;
             if (!parse_timescale_arg(argv[i + 1], tso_unit, tso_prec)) return usage();
             i += 2;
+        } else if (arg == "--share-code") {
+            const std::string_view value = i + 1 < argc ? argv[i + 1] : "";
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), opts.share_code);
+            if (value.empty() || error != std::errc{} || end != value.data() + value.size()) return usage();
+            i += 2;
         } else if (arg == "--no-fold-wires") {
             opts.fold_wires = false;
             ++i;
+        } else if (arg == "--skip-clocked") { // Also in small models, in small groups: for tests
+            opts.skip_clocked_from = 0;
+            opts.clocked_group = 400;
+            ++i;
+        } else if (arg == "--learn-groups") {
+            opts.learn_groups = true;
+            ++i;
+        } else if (arg == "--groups") { // A file that is missing or unusable only costs speed
+            if (i + 1 >= argc) return usage();
+            std::ifstream in(argv[i + 1], std::ios::binary);
+            opts.groups.assign(std::istreambuf_iterator<char>(in), {});
+            if (opts.groups.empty()) std::cerr << "velosim: usual groups, because " << argv[i + 1] << " can't be read or is empty\n";
+            i += 2;
+        } else if (arg == "--random-groups") { // For tests
+            if (i + 1 >= argc) return usage();
+            opts.random_groups = static_cast<uint32_t>(std::strtoul(argv[i + 1], nullptr, 10));
+            i += 2;
         } else if (arg == "--no-assert-case") {
             if (seen_no_assert_case) return usage();
             seen_no_assert_case = true;
@@ -433,6 +455,11 @@ int run(int argc, char** argv) {
             }
         }
         std::cerr << velosim::compiler::loop_warnings(model);
+        if (const auto& stats = model.stats; stats.groups_pieces || !stats.groups_unused.empty()) {
+            std::cerr << "velosim: " << (stats.groups_unused.empty() ? "learned groups" : "usual groups, because " + stats.groups_unused);
+            if (stats.groups_pieces) std::cerr << ", " << stats.groups_known << " of " << stats.groups_pieces << " pieces known";
+            std::cerr << '\n';
+        }
         if (!write_new(argv[2], model.header_source)) return 5;
         if (!systemc_path.empty() && !write_new(systemc_path, model.systemc_source)) return 5;
         if (!stats_path.empty() && !write_new(stats_path, velosim::compiler::stats_report(model))) return 5;

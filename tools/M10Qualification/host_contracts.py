@@ -8,7 +8,7 @@ import unittest
 # output exposes scheduling independently of generated display functions.
 MODEL = r"""
 #include <cstdio>
-namespace vsim_rt { void sv_srandom(int) {} }
+namespace vsim_rt { unsigned long long run_seed = 0; void sv_srandom(int) {} }
 struct VerilatedContext {
     unsigned long long now = 0;
     bool done = false;

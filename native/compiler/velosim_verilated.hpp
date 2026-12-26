@@ -374,6 +374,16 @@ struct VsimAssertControl {
     }
 };
 
+namespace vsim_rt {
+inline uint64_t run_seed = 0; // From +verilator+seed+ or randSeed(), or 0 if none was given
+// Where the generator of the static process number `place` of a module instance starts
+inline uint64_t process_seed(uint64_t place) { return 0x9e3779b97f4a7c15ULL * (place + 1) + 0xbf58476d1ce4e5b9ULL * run_seed; }
+// Random numbers drawn outside a process that has its own
+inline std::mt19937_64& shared_rng() {
+    static std::mt19937_64 rng(process_seed(0));
+    return rng;
+}
+} // namespace vsim_rt
 class VerilatedContext {
 public:
     VerilatedContext() { newest_here() = this; newest().store(this, std::memory_order_release); }
@@ -503,6 +513,8 @@ public:
         }
         reset_seed_=seed;
         reset_rng_.reset();
+        vsim_rt::run_seed=static_cast<uint64_t>(seed);
+        vsim_rt::shared_rng().seed(vsim_rt::process_seed(0));
     }
     int randSeed() const { return reset_seed_; }
     // Produce low bits in the target storage width, including width 64.
@@ -849,6 +861,34 @@ template <class C> inline auto& record_element(C&& c, int64_t i, [[maybe_unused]
     return static_cast<Element&>(spare_element<std::remove_const_t<Element>>());
 }
 
+// Whether a store to these indexes of a new, empty element would store something.
+template <class T> constexpr bool fits_new() { return true; }
+template <class T, class... Rest> constexpr bool fits_new(int64_t i, Rest... rest) {
+    if constexpr (requires { std::tuple_size<T>::value; })
+        return i >= 0 && static_cast<uint64_t>(i) < std::tuple_size<T>::value && fits_new<typename T::value_type>(rest...);
+    else if constexpr (requires(T& t) { t.emplace_front(); }) return i == 0 && fits_new<typename T::value_type>(rest...);
+    else return false;
+}
+// An element of an array in an array, for a store. The next element of a queue is appended, but only for a store
+// whose other indexes are valid.
+template <class C, class... Rest> inline auto& grown_element(C& c, int64_t i, Rest... rest) {
+    const auto at = static_cast<uint64_t>(i);
+    bool found = at < c.size();
+    if constexpr (requires { c.emplace_front(); }) {
+        if (at == c.size() && fits_new<typename C::value_type>(rest...)) {
+            c.emplace_back();
+            found = true;
+        }
+    }
+    if constexpr (sizeof...(rest) == 0) {
+        using Element = std::remove_reference_t<decltype(c[0])>;
+        return found ? static_cast<Element&>(c[static_cast<size_t>(at)]) : static_cast<Element&>(spare_element<Element>());
+    } else {
+        using Element = std::remove_reference_t<decltype(grown_element(c[0], rest...))>;
+        return found ? static_cast<Element&>(grown_element(c[static_cast<size_t>(at)], rest...)) : static_cast<Element&>(spare_element<Element>());
+    }
+}
+
 template <class C, class K> inline auto& record_entry(C&& c, const K& key) {
     using Element = std::remove_reference_t<decltype((c.find(key)->second))>;
     const auto it = c.find(key);
@@ -996,6 +1036,19 @@ inline std::string sv_fmt_time(std::string ticks, int width) {
     return sv_time_field(std::move(ticks), width);
 }
 inline std::string sv_fmt_time(uint64_t ticks, int width) { return sv_fmt_time(std::to_string(ticks), width); }
+// Adds a digit to the width or precision of a format. A field is at most 16 million columns wide.
+inline int sv_field_digit(int so_far, char digit) { return std::min(so_far * 10 + (digit - '0'), 1 << 24); }
+// printf for a real number, whatever its length: 1e300 with %f has 308 characters.
+inline std::string sv_real_text(const char* spec, double value) {
+    char buf[512];
+    const int n = std::snprintf(buf, sizeof buf, spec, value);
+    if (n < 0) return {};
+    if (static_cast<size_t>(n) < sizeof buf) return std::string(buf, static_cast<size_t>(n));
+    std::string s(static_cast<size_t>(n) + 1, '\0');
+    std::snprintf(s.data(), s.size(), spec, value);
+    s.pop_back();
+    return s;
+}
 // %f / %e / %g with optional field width and precision (`%6.3f`, `%.2e`, `%10g`), C printf semantics.
 inline std::string fmt_real(double dv, char sp, int width, int prec) {
     if (std::isnan(dv) || std::isinf(dv)) {
@@ -1008,9 +1061,7 @@ inline std::string fmt_real(double dv, char sp, int width, int prec) {
     if (width > 0) spec += std::to_string(width);
     if (prec >= 0) spec += "." + std::to_string(prec);
     spec += sp;
-    char buf[512];
-    std::snprintf(buf, sizeof buf, spec.c_str(), dv);
-    return buf;
+    return sv_real_text(spec.c_str(), dv);
 }
 // %t with a real argument, which keeps its fraction when $timeformat shows one. `scale` is the number of ticks per unit.
 inline std::string fmt_real_time(double units, uint64_t scale, bool minw, int width) {
@@ -1020,10 +1071,9 @@ inline std::string fmt_real_time(double units, uint64_t scale, bool minw, int wi
     // Powers of ten are combined first, so that the value is rounded only once.
     const double ticks = static_cast<double>(scale);
     const double shown = !T.set ? std::round(units * ticks) : exponent < 0 ? units * ticks / std::pow(10.0, -exponent) : units * (ticks * std::pow(10.0, exponent));
-    char buf[512];
-    std::snprintf(buf, sizeof buf, "%.*f", T.set ? std::clamp(T.prec, 0, 100) : 0, shown);
-    if (T.set) return sv_time_field(buf, minw ? 0 : (width > 0 ? width : -1));
-    std::string r = buf;
+    const std::string text = sv_real_text(("%." + std::to_string(T.set ? std::clamp(T.prec, 0, 100) : 0) + "f").c_str(), shown);
+    if (T.set) return sv_time_field(text, minw ? 0 : (width > 0 ? width : -1));
+    std::string r = text;
     const size_t columns = minw ? 0 : static_cast<size_t>(width > 0 ? width : 20);
     if (r.size() < columns) r.insert(0, columns - r.size(), ' ');
     return r;
@@ -1035,7 +1085,7 @@ inline bool shows_unknown(char spec) {
     return spec == 'b' || spec == 'o' || spec == 'h' || spec == 'x' || spec == 'd' || spec == 'u' || spec == 'z' || spec == 'v';
 }
 inline void check_logic_spec(const FmtArg& a, char spec) {
-    if (a.k == FmtArg::LogicBits && !shows_unknown(spec)) {
+    if (a.k == FmtArg::LogicBits && !shows_unknown(spec) && spec != 'p' && spec != 't') {
         std::fprintf(stderr, "VSIM_UNSUPPORTED four-state X/Z conversion %%%c\n", spec);
         std::exit(1);
     }
@@ -1298,9 +1348,9 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
             if (left && ++c >= f.size()) break;
             bool minw = false; int width = 0;
             if (f[c] == '0') { minw = true; ++c; }
-            while (c < f.size() && f[c] >= '0' && f[c] <= '9') { width = width * 10 + (f[c] - '0'); ++c; }
+            while (c < f.size() && f[c] >= '0' && f[c] <= '9') { width = sv_field_digit(width, f[c]); ++c; }
             int prec = -1;
-            if (c < f.size() && f[c] == '.') { ++c; prec = 0; while (c < f.size() && f[c] >= '0' && f[c] <= '9') { prec = prec * 10 + (f[c] - '0'); ++c; } }
+            if (c < f.size() && f[c] == '.') { ++c; prec = 0; while (c < f.size() && f[c] >= '0' && f[c] <= '9') { prec = sv_field_digit(prec, f[c]); ++c; } }
             if (c >= f.size()) break;
             char sp = static_cast<char>(std::tolower(static_cast<unsigned char>(f[c])));
             if (sp == 'm') { if (text.scope) out += text.scope; else out += sv_modname(); continue; }
@@ -1309,6 +1359,10 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
             if (args[i].two_state && !shows_unknown(sp)) args[i] = args[i].known();
             const FmtArg& a = args[i++];
             check_logic_spec(a, sp);
+            if (sp == 't' && a.k == FmtArg::LogicBits) {
+                out += fmt_unknown_digits(a, 'd', minw, width > 0 ? width : minw || left ? 0 : 20, left);
+                continue;
+            }
             if (a.enum_name && (sp == 's' || sp == 'p')) {
                 out += enum_text(a, sp, width, left, minw);
                 continue;
@@ -1562,8 +1616,8 @@ struct ScanSrc {
     int get_raw() { if (f) return std::fgetc(f); return pos < s->size() ? static_cast<unsigned char>((*s)[pos++]) : -1; }
     void unget(int c) { if (c < 0) return; if (f) std::ungetc(c, f); else if (pos) --pos; }
 };
-struct ScanOut { bool set = false; char kind = 0; std::vector<uint64_t> w; std::string str; double d = 0; };
-inline int sv_scan(ScanSrc& in, const std::string& fmt, const std::vector<uint32_t>& widths, std::vector<ScanOut>& outs) {
+struct ScanOut { bool set = false; char kind = 0; std::vector<uint64_t> w, unknown; std::string str; double d = 0; };
+inline int sv_scan(ScanSrc& in, const std::string& fmt, const std::vector<uint32_t>& widths, std::vector<ScanOut>& outs, bool four_state = false) {
     int count = 0; size_t argi = 0; bool eof = false;
     auto skipws = [&]() { int c; while ((c = in.get()) >= 0 && std::isspace(c)) {} if (c < 0) eof = true; in.unget(c); return c >= 0; };
     for (size_t i = 0; i < fmt.size(); ++i) {
@@ -1616,24 +1670,45 @@ inline int sv_scan(ScanSrc& in, const std::string& fmt, const std::vector<uint32
             const unsigned base = sp == 'b' ? 2 : sp == 'o' ? 8 : (sp == 'x' || sp == 'h') ? 16 : 10;
             if (!skipws()) goto done;
             bool neg = false; size_t used = 0, nd = 0;
+            const auto digit = [](int c) { return c == '_' ? -2 : c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
             const size_t nw = std::max<size_t>(1, (bits + 63) / 64);
             o.w.assign(nw, 0);
             int c = in.get();
             if (base == 10 && (c == '-' || c == '+') && used < lim) { neg = (c == '-'); ++used; c = in.get(); }
             double dv = 0;
-            while (c >= 0 && used < lim) {
-                int dg;
-                if (c == '_') dg = -2;
-                else if (c >= '0' && c <= '9') dg = c - '0';
-                else if (c >= 'a' && c <= 'f') dg = c - 'a' + 10;
-                else if (c >= 'A' && c <= 'F') dg = c - 'A' + 10;
-                else dg = -1;
+            if (four_state) o.unknown.assign(nw, 0);
+            // An x sets both planes, a z only the second. A decimal number is wholly unknown or not at all.
+            const auto unknown = [&](int d) { return four_state && (d == 'x' || d == 'X' || d == 'z' || d == 'Z' || d == '?'); };
+            const auto shift_in = [&](std::vector<uint64_t>& plane, unsigned low) {
+                unsigned __int128 carry = low;
+                for (uint64_t& word : plane) { const unsigned __int128 p = static_cast<unsigned __int128>(word) * base + carry; word = static_cast<uint64_t>(p); carry = p >> 64; }
+            };
+            if (base == 10 && used < lim && !neg && unknown(c)) {
+                o.w.assign(nw, c == 'x' || c == 'X' ? ~0ULL : 0);
+                o.unknown.assign(nw, ~0ULL);
+                ++nd;
+                c = in.get();
+            } else while (c >= 0 && used < lim) {
+                if (base != 10 && unknown(c)) {
+                    // As in a literal, an x or z in front fills the bits before it (5.7.1).
+                    if (nd == 0) {
+                        o.w.assign(nw, c == 'x' || c == 'X' ? ~0ULL : 0);
+                        o.unknown.assign(nw, ~0ULL);
+                    }
+                    ++used;
+                    ++nd;
+                    shift_in(o.w, c == 'x' || c == 'X' ? base - 1 : 0);
+                    shift_in(o.unknown, base - 1);
+                    c = in.get();
+                    continue;
+                }
+                const int dg = digit(c);
                 if (dg == -1 || (dg >= 0 && static_cast<unsigned>(dg) >= base)) break;
                 ++used;
                 if (dg >= 0) {
                     ++nd;
-                    unsigned __int128 carry = static_cast<unsigned>(dg);
-                    for (size_t k = 0; k < nw; ++k) { unsigned __int128 p = static_cast<unsigned __int128>(o.w[k]) * base + carry; o.w[k] = static_cast<uint64_t>(p); carry = p >> 64; }
+                    shift_in(o.w, static_cast<unsigned>(dg));
+                    if (four_state) shift_in(o.unknown, 0);
                     dv = dv * base + dg;
                 }
                 c = in.get();
@@ -1680,6 +1755,23 @@ template <class T> inline T sv_so_wide(const ScanOut& o, unsigned bits) {
     r.norm();
     return r;
 }
+// The same for a four-state target.
+template <class Logic> inline Logic sv_str_logic(const std::string& s) {
+    Logic r;
+    sv_str_to_words(s, r.a, Logic::N * 64);
+    r.norm();
+    return r;
+}
+template <class Logic> inline Logic sv_so_logic(const ScanOut& o) {
+    if (o.kind == 's') return sv_str_logic<Logic>(o.str);
+    Logic r;
+    for (size_t k = 0; k < Logic::N; ++k) {
+        if (k < o.w.size()) r.a[k] = o.w[k];
+        if (k < o.unknown.size()) r.b[k] = o.unknown[k];
+    }
+    r.norm();
+    return r;
+}
 inline std::string sv_so_str(const ScanOut& o) {
     if (o.kind == 's' || o.kind == 'c') return o.str;
     return std::to_string(o.w.empty() ? 0ULL : o.w[0]);
@@ -1720,6 +1812,7 @@ inline uint64_t sv_fread(unsigned width, int64_t lsb, int64_t size, uint32_t fd,
     return nread;
 }
 // $readmemh/$readmemb. set(storage_index, words) stores one element. lo = lowest array index (storage index 0).
+// With a third parameter, set also gets the words that tell which bits are x or z.
 template <class Set>
 inline bool sv_readmem(const std::string& fn, bool hex, unsigned width, int64_t lo, int64_t depth, bool has_start, int64_t start, bool has_finish, int64_t finish, Set set, VerilatedContext* ctx = nullptr) {
     // Report the zero-based record number used by the compatibility CLI.
@@ -1788,19 +1881,24 @@ inline bool sv_readmem(const std::string& fn, bool hex, unsigned width, int64_t 
         if (overflow || depth <= 0 || addr < lo || offset >= uint64_t(depth))
             return error("$readmem file address beyond bounds of array");
         if (has_finish && (step > 0 ? addr > finish : addr < finish)) break;
-        std::vector<uint64_t> w((size_t(width) + 63) / 64, 0);
+        constexpr bool four_state = std::is_invocable_v<Set, int64_t, const std::vector<uint64_t>&, const std::vector<uint64_t>&>;
+        std::vector<uint64_t> w((size_t(width) + 63) / 64, 0), unknown(four_state ? w.size() : 0, 0);
         const unsigned bpd = hex ? 4 : 1;
         size_t bit = 0;
         for (size_t k = i; k-- > begin && bit < width;) {
             const unsigned char d = txt[k];
             if (d == '_') continue;
             // Validated four-state digits honor +verilator+rand+reset+N via ctx.
-            unsigned v = std::isdigit(d) ? d - '0' : std::isxdigit(d) ? std::tolower(d) - 'a' + 10
-                       : (ctx ? static_cast<unsigned>(ctx->resetBits(bpd)) : 0u);
-            for (unsigned b = 0; b < bpd && bit < width; ++b, ++bit)
+            const bool known = std::isxdigit(d);
+            unsigned v = std::isdigit(d) ? d - '0' : known ? std::tolower(d) - 'a' + 10
+                       : four_state ? (d == 'x' || d == 'X' ? ~0u : 0u) : (ctx ? static_cast<unsigned>(ctx->resetBits(bpd)) : 0u);
+            for (unsigned b = 0; b < bpd && bit < width; ++b, ++bit) {
                 if ((v >> b) & 1u) w[bit / 64] |= 1ULL << (bit % 64);
+                if (four_state && !known) unknown[bit / 64] |= 1ULL << (bit % 64);
+            }
         }
-        set(static_cast<int64_t>(offset), w);
+        if constexpr (four_state) set(static_cast<int64_t>(offset), w, unknown);
+        else set(static_cast<int64_t>(offset), w);
         if (has_finish && addr == finish) { reached = true; break; }
         overflow = step > 0 ? addr == INT64_MAX : addr == INT64_MIN;
         if (!overflow) addr += step;
@@ -1817,13 +1915,25 @@ inline void sv_writemem(const std::string& fn, bool hex, unsigned width, int64_t
     const int64_t a1 = has_finish ? finish : lo + depth - 1;
     for (int64_t a = a0; a <= a1; ++a) {
         if (a < lo || a >= lo + depth) continue;
-        const std::vector<uint64_t> w = get(a - lo);
+        const auto got = get(a - lo); // Words, or two sets of words with x and z
+        std::vector<uint64_t> w, unknown;
+        if constexpr (std::is_same_v<decltype(got), const std::vector<uint64_t>>) w = got;
+        else std::tie(w, unknown) = got;
         std::string line;
         const unsigned nd = hex ? (width + 3) / 4 : width, bpd = hex ? 4 : 1;
         for (unsigned d = nd; d-- > 0;) {
-            unsigned v = 0;
-            for (unsigned b = 0; b < bpd; ++b) { const unsigned bit = d * bpd + b; if (bit < width && ((w[bit / 64] >> (bit % 64)) & 1ULL)) v |= 1u << b; }
-            line += "0123456789abcdef"[v];
+            unsigned v = 0, u = 0, all = 0;
+            for (unsigned b = 0; b < bpd; ++b) {
+                const unsigned bit = d * bpd + b;
+                if (bit >= width) continue;
+                all |= 1u << b;
+                if ((w[bit / 64] >> (bit % 64)) & 1ULL) v |= 1u << b;
+                if (!unknown.empty() && ((unknown[bit / 64] >> (bit % 64)) & 1ULL)) u |= 1u << b;
+            }
+            // Capital letters stand for a digit that is only partly unknown (21.2.1.4).
+            if (!u) line += "0123456789abcdef"[v];
+            else if (u & v) line += (u & v) == all ? 'x' : 'X';
+            else line += u == all ? 'z' : 'Z';
         }
         out << line << '\n';
     }
@@ -2040,11 +2150,8 @@ public:
     ~ProcessRngScope() { active_process_rng = previous_; }
 };
 inline std::mt19937_64& sv_rng() {
-    static std::mt19937_64 rng(0x9e3779b97f4a7c15ULL);
-    return active_process_rng ? *active_process_rng : rng;
+    return active_process_rng ? *active_process_rng : shared_rng();
 }
-// Where the generator of the static process number `place` of a module instance starts
-inline uint64_t process_seed(uint64_t place) { return 0x9e3779b97f4a7c15ULL * (place + 1); }
 inline void sv_srandom(uint64_t seed) { sv_rng().seed(seed); }
 inline uint64_t sv_rand() { return sv_rng()(); }
 inline uint64_t sv_urandom_range(uint64_t hi, uint64_t lo) {
@@ -2146,10 +2253,6 @@ inline int64_t sv_dist_chi_square(double dof) {
 inline int64_t sv_dist_t(double dof) {
     return static_cast<int64_t>(std::llround(std::student_t_distribution<double>(dof > 0.0 ? dof : 1.0)(sv_rng())));
 }
-inline uint64_t sv_rtoi(uint64_t bits) {
-    const double d = std::bit_cast<double>(bits);
-    return static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(d))) & 0xffffffffULL;
-}
 // real -> integral by value, rounding half away from zero; the low 64 bits of the two's-complement result even when
 // the value is outside int64 (IEEE 1800 6.12.2: the vector receives the integer, truncated to its width).
 inline uint64_t sv_real_to_u64(double d) {
@@ -2160,6 +2263,8 @@ inline uint64_t sv_real_to_u64(double d) {
     else m = static_cast<uint64_t>(std::fmod(a, 18446744073709551616.0));
     return d < 0 ? (0ULL - m) : m;
 }
+// $rtoi drops the fraction. A number that doesn't fit an integer keeps its low 32 bits, as other conversions do.
+inline uint64_t sv_rtoi(uint64_t bits) { return sv_real_to_u64(std::trunc(std::bit_cast<double>(bits))) & 0xffffffffULL; }
 inline uint64_t sv_itor(int64_t v) { return std::bit_cast<uint64_t>(static_cast<double>(v)); }
 inline uint32_t sv_shortreal_to_bits(double d) { return std::bit_cast<uint32_t>(static_cast<float>(d)); }
 inline double sv_bits_to_shortreal(uint32_t b) { return static_cast<double>(std::bit_cast<float>(b)); }
@@ -2393,10 +2498,10 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, [[maybe_unu
             bool zpad = false; int minw = -1;
             if (c + 1 < f.size() && f[c + 1] == '0') { zpad = true; ++c; minw = 0; }
             while (c + 1 < f.size() && std::isdigit(static_cast<unsigned char>(f[c + 1]))) {
-                minw = (minw < 0 ? 0 : minw) * 10 + (f[++c] - '0');
+                minw = sv_field_digit(std::max(minw, 0), f[++c]);
             }
             int prec = -1;
-            if (c + 1 < f.size() && f[c + 1] == '.') { ++c; prec = 0; while (c + 1 < f.size() && std::isdigit(static_cast<unsigned char>(f[c + 1]))) prec = prec * 10 + (f[++c] - '0'); }
+            if (c + 1 < f.size() && f[c + 1] == '.') { ++c; prec = 0; while (c + 1 < f.size() && std::isdigit(static_cast<unsigned char>(f[c + 1]))) prec = sv_field_digit(prec, f[++c]); }
             if (c + 1 >= f.size()) break;
             const char sp = static_cast<char>(std::tolower(static_cast<unsigned char>(f[++c])));
             if (sp == 'm') { if (args[0].scope) out += args[0].scope; else out += sv_modname(); continue; }
@@ -2409,37 +2514,25 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, [[maybe_unu
                 out += enum_text(a, sp, minw, left, zpad);
                 continue;
             }
-            if (sp == 't' && left && a.k != FmtArg::S && a.k != FmtArg::R) {
-                const size_t start = out.size();
-                uint64_t ticks = scale ? scale : 1;
-                if (!sv_timefmt().set) ticks = 1;
-                else if (!scale) for (int unit = sv_design_time().prec; unit < sv_design_time().unit; ++unit) ticks *= 10;
-                if (a.real_value) out += fmt_real_time(std::bit_cast<double>(a.u), ticks, true, 0);
-                else out += sv_timefmt().set ? sv_fmt_time(a.low_word() * ticks, 0) : std::to_string(a.low_word());
-                pad_time_right(out, start, zpad, minw);
-                continue;
-            }
             if (sp == 't') {
-                if (minw > 0) zpad = false;  // A time is padded with blanks, also in %03t.
-                // Like a numeric conversion, %t consumes its own argument.
-                // Only an explicit time format needs conversion into ticks.
-                if (a.real_value) {
-                    uint64_t ticks = scale ? scale : 1;
-                    if (!sv_timefmt().set) ticks = 1; // as for an integral argument below
-                    else if (!scale) for (int unit = sv_design_time().prec; unit < sv_design_time().unit; ++unit) ticks *= 10;
-                    out += fmt_real_time(std::bit_cast<double>(a.u), ticks, zpad, minw);
+                if (a.k == FmtArg::LogicBits) {
+                    out += fmt_unknown_digits(a, 'd', zpad && minw == 0, minw > 0 ? minw : zpad || left ? 0 : 20, left);
                     continue;
                 }
-                if (a.k==FmtArg::S || a.k==FmtArg::R) {
+                if (a.k == FmtArg::S || a.k == FmtArg::R) {
                     std::fputs("VSIM_UNSUPPORTED string formatting %t requires an integral value\n", stderr);
                     std::exit(1);
                 }
-                if (sv_timefmt().set) {
-                    uint64_t ticks = a.low_word();
-                    if (scale) ticks *= scale;
-                    else for (int unit=sv_design_time().prec; unit<sv_design_time().unit; ++unit) ticks *= 10;
-                    out += sv_fmt_time(ticks, zpad ? 0 : minw);
-                } else out += fmt_digits(a, 'd', zpad, minw < 0 ? 0 : minw);
+                // The argument is in time units of the scope, and %t shows it in those of $timeformat, at first the smallest precision (20.4.3).
+                uint64_t unit = scale ? scale : 1;
+                if (!scale) for (int at = sv_design_time().prec; at < sv_design_time().unit; ++at) unit *= 10;
+                if (minw > 0) zpad = false;  // A time is padded with blanks, also in %03t.
+                const size_t start = out.size();
+                const int field = zpad || left ? 0 : minw;
+                if (a.real_value) out += fmt_real_time(std::bit_cast<double>(a.u), unit, zpad || left, field);
+                else if (sv_timefmt().set) out += sv_fmt_time(a.low_word() * unit, field);
+                else out += fmt_digits(FmtArg::u64(a.low_word() * unit, 64, false), 'd', zpad || left, std::max(field, 0));
+                if (left) pad_time_right(out, start, zpad, minw);
                 continue;
             }
             if (sp == 'p' && a.quote_pattern) { out += pattern_string(a.r); continue; }
@@ -3556,11 +3649,12 @@ struct VSlotWeakRef {
 // What a process can change that combinational logic reads: nothing, only the clocks a
 // model keeps a short settle path for, or anything. A model compares the counts with the
 // ones it saw when it last settled, so it settles again only after something ran that matters.
-enum VTouch : uint8_t { TOUCH_NONE = 0, TOUCH_CLOCK = 1, TOUCH_ANY = 2 };
+// TOUCH_STARTED: a process that never waits. Only its start runs it, and marks what reads its variables.
+enum VTouch : uint8_t { TOUCH_NONE = 0, TOUCH_CLOCK = 1, TOUCH_ANY = 2, TOUCH_STARTED = 4 };
 struct VTouches {
     uint64_t count = 0; // both counts, the one for TOUCH_ANY in the upper half
     uint8_t running = TOUCH_NONE; // the process that runs now, which may have written already
-    void add(uint8_t touch) { count += static_cast<uint64_t>(touch >> 1) << 32 | (touch & 1u); }
+    void add(uint8_t touch) { count += static_cast<uint64_t>(touch >> 1 & 1) << 32 | (touch & 1u); }
     // What differs between two counts. A carry out of the lower half only settles too much.
     static bool any(uint64_t moved) { return moved >> 32 != 0; }
     static bool clock(uint64_t moved) { return static_cast<uint32_t>(moved) != 0; }
@@ -3670,6 +3764,27 @@ public:
     }
 };
 
+// Puts the forced bits back into the words of a wide variable that a store of `count` bits at `lo` has reached.
+template<class T> inline void hold_forced(T& value, const T& mask, const T& forced, int64_t lo = 0, int64_t count = static_cast<int64_t>(sizeof(T) * 8)) {
+    constexpr int64_t words = static_cast<int64_t>(std::size(T{}.w));
+    if (lo >= words * 64 || lo + count <= 0) return;
+    const int64_t last = std::min(words - 1, (lo + count - 1) / 64);
+    for (int64_t i = std::max<int64_t>(lo, 0) / 64; i <= last; ++i) value.w[i] = (value.w[i] & ~mask.w[i]) | (forced.w[i] & mask.w[i]);
+}
+
+// Whether scheduled stores change any element of an array. Each is compared with the element's present value, so a change
+// that a later store takes back counts too.
+template<class Queue, class Array> inline bool stores_change(const Queue& stores, const Array& array) {
+    for (const auto& s : stores) {
+        if constexpr (requires { s.over(array[s.idx]); }) { // to a part of a wide element
+            if (!(array[s.idx] == s.over(array[s.idx]))) return true;
+        } else if constexpr (requires { s.mask; }) {
+            if ((static_cast<uint64_t>(array[s.idx]) & s.mask) != s.val) return true;
+        } else if (!(array[s.idx] == s.val)) return true;
+    }
+    return false;
+}
+
 // Where a register lies in its struct, the first of its reader marks and what can update it.
 struct RegisterAt { uint32_t at, size, first; uint64_t causes; };
 struct ReaderMark { uint32_t word; uint64_t bits; };
@@ -3692,11 +3807,14 @@ template<size_t Bytes, size_t Count> constexpr std::array<RegisterNumber<Count>,
 
 // Neighboring blocks of 64 bytes whose registers have the same causes.
 struct RegisterBlocks { uint32_t from, to; uint64_t causes; };
-template<size_t Bytes, size_t Count> constexpr std::array<RegisterBlocks, (Bytes + 63) / 64> register_causes(const RegisterAt (&regs)[Count]) {
+template<size_t Bytes, size_t... Counts> constexpr std::array<RegisterBlocks, (Bytes + 63) / 64> register_causes(const RegisterAt (&... lists)[Counts]) {
     constexpr size_t blocks = (Bytes + 63) / 64;
     std::array<uint64_t, blocks> causes{};
-    for (size_t r = 0; r + 1 < Count; ++r)
-        for (size_t block = regs[r].at / 64; block * 64 < regs[r].at + regs[r].size; ++block) causes[block] |= regs[r].causes;
+    const auto add = [&](const RegisterAt* regs, size_t count) {
+        for (size_t r = 0; r + 1 < count; ++r)
+            for (size_t block = regs[r].at / 64; block * 64 < regs[r].at + regs[r].size; ++block) causes[block] |= regs[r].causes;
+    };
+    (add(lists, Counts), ...);
     std::array<RegisterBlocks, blocks> runs{};
     size_t n = 0;
     for (size_t block = 0; block < blocks; ++block) {
@@ -3790,29 +3908,20 @@ template<size_t Count, size_t Marks> constexpr std::array<FirstMarks, Count> fir
     return all;
 }
 
-// Marks the readers of every register that differs between two structs. What changes is hard to predict, so this lists
-// the blocks with changes first and then goes through all their bits in one loop, without branches that depend on them.
-template<typename Regs, size_t Count, size_t Marks>
-inline void mark_changed(const Regs& old_values, const Regs& new_values, uint64_t fired,
-                         const std::array<RegisterBlocks, (sizeof(Regs) + 63) / 64>& runs, const std::array<RegisterNumber<Count>, sizeof(Regs)>& owner,
-                         const std::array<RegisterBytes, (sizeof(Regs) + 63) / 64>& blocks,
-                         const std::array<FirstMarks, Count>& firsts, const ReaderMark (&marks)[Marks], uint64_t* run) {
-    const auto* a = reinterpret_cast<const unsigned char*>(&old_values);
-    const auto* b = reinterpret_cast<const unsigned char*>(&new_values);
-    constexpr size_t total = (sizeof(Regs) + 63) / 64;
-    struct Changed { uint64_t bits; size_t at; } changed[total + 1];
-    size_t count = 0;
-    for (size_t n = 0; n < total && runs[n].to; ++n) {
-        if (!(fired & runs[n].causes)) continue;
-        for (size_t block = runs[n].from; block < runs[n].to; ++block) {
-            const size_t at = block * 64;
-            const auto [used, last, before] = blocks[block];
-            const uint64_t bytes = (block < sizeof(Regs) / 64 ? differing_bytes(a + at, b + at) : differing_last_bytes(a + at, b + at, sizeof(Regs) - at)) & used;
-            // Adding ones before the last byte of a register carries into it if any of them differs.
-            changed[count] = {(((bytes & ~last) + before) | bytes) & last, at};
-            count += changed[count].bits != 0;
-        }
-    }
+// A block with registers that changed, one bit for each of them.
+struct ChangedBlock { uint64_t bits; size_t at; };
+
+// Bits of the registers of a block that `bytes` belong to. Adding ones before the last byte of a register carries into
+// it if any of them differs.
+inline uint64_t changed_registers(uint64_t bytes, const RegisterBytes& block) {
+    bytes &= block.used;
+    return (((bytes & ~block.last) + block.before) | bytes) & block.last;
+}
+
+// Goes through the bits of all changed blocks in one loop, without branches that depend on them.
+template<class Number, size_t Bytes, size_t Count, size_t Marks>
+inline void mark_readers(ChangedBlock* changed, size_t count, const std::array<Number, Bytes>& owner, const std::array<FirstMarks, Count>& firsts,
+                         const ReaderMark (&marks)[Marks], uint64_t* run) {
     for (size_t n = 0; n < count;) {
         uint64_t& bits = changed[n].bits;
         const FirstMarks& f = firsts[owner[changed[n].at + static_cast<size_t>(std::countr_zero(bits))]];
@@ -3822,6 +3931,87 @@ inline void mark_changed(const Regs& old_values, const Regs& new_values, uint64_
         bits &= bits - 1;
         n += bits == 0;
     }
+}
+
+// Lists the blocks from `from` to `to` that differ between two structs. With Copy it also stores the new values of those.
+template<bool Copy, typename Regs>
+inline size_t list_changes(Regs& old_values, const Regs& new_values, size_t from, size_t to,
+                           const std::array<RegisterBytes, (sizeof(Regs) + 63) / 64>& blocks, ChangedBlock* changed, size_t count) {
+    auto* a = reinterpret_cast<unsigned char*>(&old_values);
+    const auto* b = reinterpret_cast<const unsigned char*>(&new_values);
+    for (size_t block = from; block < to; ++block) {
+        const size_t at = block * 64;
+        const uint64_t bytes = block < sizeof(Regs) / 64 ? differing_bytes(a + at, b + at) : differing_last_bytes(a + at, b + at, sizeof(Regs) - at);
+        if constexpr (Copy)
+            if (bytes) std::memcpy(a + at, b + at, std::min<size_t>(64, sizeof(Regs) - at));
+        changed[count] = {changed_registers(bytes, blocks[block]), at};
+        count += changed[count].bits != 0;
+    }
+    return count;
+}
+
+// Marks the readers of every register that differs between two structs. What changes is hard to predict, so this lists
+// the blocks with changes first. It can store the new values too, for structs so large that copying all of them would
+// take longer than everything else. Registers with all causes are those whose writer reports none, such as a latch that
+// only another clocked process reads. They have to go over even if nothing was reported.
+template<bool Copy = false, typename Regs, size_t Count, size_t Marks>
+inline void mark_changed(Regs& old_values, const Regs& new_values, uint64_t fired,
+                         const std::array<RegisterBlocks, (sizeof(Regs) + 63) / 64>& runs, const std::array<RegisterNumber<Count>, sizeof(Regs)>& owner,
+                         const std::array<RegisterBytes, (sizeof(Regs) + 63) / 64>& blocks,
+                         const std::array<FirstMarks, Count>& firsts, const ReaderMark (&marks)[Marks], uint64_t* run) {
+    constexpr size_t total = (sizeof(Regs) + 63) / 64;
+    ChangedBlock changed[total + 1];
+    size_t count = 0;
+    for (size_t n = 0; n < total && runs[n].to; ++n)
+        if (runs[n].causes == ~uint64_t{0} || (fired & runs[n].causes)) count = list_changes<Copy>(old_values, new_values, runs[n].from, runs[n].to, blocks, changed, count);
+    mark_readers(changed, count, owner, firsts, marks, run);
+}
+
+// The blocks with the registers of one group of clocked processes. Neighbors may share a block.
+struct RegisterRange { uint32_t from, to; };
+
+// A bit for each group, for a commit that has to look at all of them.
+template<size_t Groups> constexpr std::array<uint64_t, (Groups + 63) / 64> all_groups() {
+    std::array<uint64_t, (Groups + 63) / 64> bits{};
+    for (size_t g = 0; g < Groups; ++g) bits[g / 64] |= uint64_t{1} << (g % 64);
+    return bits;
+}
+
+// Commits the registers of the groups that ran, and marks the readers of those that change. A block goes over as a
+// whole, so whichever group comes first to a shared one marks everything in it. If many groups ran, one pass through
+// the blocks of all of them, which begin at `begin`, is faster. In a
+// large struct that pass copies only what differs.
+template<bool Large, typename Regs, size_t Groups, size_t Count, size_t Marks>
+inline void commit_groups(Regs& old_values, const Regs& new_values, size_t begin, const RegisterRange (&groups)[Groups],
+                          std::array<uint64_t, (Groups + 63) / 64>& ran, const std::array<RegisterNumber<Count>, sizeof(Regs)>& owner,
+                          const std::array<RegisterBytes, (sizeof(Regs) + 63) / 64>& blocks, const std::array<FirstMarks, Count>& firsts,
+                          const ReaderMark (&marks)[Marks], uint64_t* run) {
+    static_assert(sizeof(Regs) % 64 == 0);
+    auto* a = reinterpret_cast<unsigned char*>(&old_values);
+    const auto* b = reinterpret_cast<const unsigned char*>(&new_values);
+    ChangedBlock changed[sizeof(Regs) / 64 + 1];
+    size_t count = 0, busy = 0;
+    const auto commit = [&](size_t from, size_t to) {
+        for (size_t block = from; block < to; ++block) {
+            const size_t at = block * 64;
+            changed[count] = {changed_registers(differing_bytes(a + at, b + at), blocks[block]), at};
+            count += changed[count].bits != 0;
+            std::memcpy(a + at, b + at, 64);
+        }
+    };
+    for (uint64_t bits : ran) busy += static_cast<size_t>(std::popcount(bits));
+    if (busy * 8 >= Groups) {
+        if constexpr (Large) count = list_changes<true>(old_values, new_values, begin, sizeof(Regs) / 64, blocks, changed, count);
+        else commit(begin, sizeof(Regs) / 64);
+        ran = {};
+    } else {
+        for (size_t word = 0; word < ran.size(); ++word)
+            for (uint64_t bits = std::exchange(ran[word], 0); bits; bits &= bits - 1) {
+                const RegisterRange& group = groups[word * 64 + static_cast<size_t>(std::countr_zero(bits))];
+                commit(group.from, group.to);
+            }
+    }
+    mark_readers(changed, count, owner, firsts, marks, run);
 }
 
 struct VProc : std::enable_shared_from_this<VProc> {
@@ -3841,7 +4031,7 @@ struct VProc : std::enable_shared_from_this<VProc> {
     bool done_notified = false;
     uint8_t touches = TOUCH_ANY;
 
-    explicit VProc(uint64_t seed = 0x9e3779b97f4a7c15ULL) : rng(seed) {}
+    explicit VProc(uint64_t seed = process_seed(0)) : rng(seed) {}
 
     bool is_dead() const { return state == KILLED || state == FINISHED; }
 
@@ -3961,6 +4151,13 @@ struct VProc : std::enable_shared_from_this<VProc> {
         }
     }
 };
+
+// Runs its function when a block is left in any way.
+template <class F> struct AtExit {
+    F run;
+    ~AtExit() { run(); }
+};
+template <class F> AtExit(F) -> AtExit<F>;
 
 struct VProcActiveGuard {
     std::shared_ptr<VProc>& active;
@@ -7416,8 +7613,8 @@ private:
     void scope(int32_t sc) {
         if (!encloses_dumped(sc)) return;
         std::fprintf(f_, "$scope module %s $end\n", rt_->scopes[static_cast<size_t>(sc)].name.c_str());
-        for (const auto& v : vars_) if (v.scope == sc) declare(v);
-        for (size_t k = 0; k < rt_->scopes.size(); ++k) if (rt_->scopes[k].parent == sc) scope(static_cast<int32_t>(k));
+        for (const size_t i : scope_vars_[static_cast<size_t>(sc)]) declare(vars_[i]);
+        for (const int32_t k : scope_children_[static_cast<size_t>(sc)]) scope(k);
         std::fprintf(f_, "$upscope $end\n");
     }
     void collect_array(const vsim_rt::ArrDesc& a) {
@@ -7477,12 +7674,17 @@ private:
             std::fprintf(f_, "$scope module %s $end\n", rt_->model_name.c_str());
             for (const auto& v : vars_) if (v.port) declare(v);
         }
-        for (size_t k = 0; k < rt_->scopes.size(); ++k) {
-            const auto& sc = rt_->scopes[k];
-            if (sc.parent >= 0) continue;
-            const bool used = std::any_of(vars_.begin(), vars_.end(), [&](const Var& v) { return v.scope == static_cast<int32_t>(k); });
-            if (!sc.is_pkg || used) scope(static_cast<int32_t>(k));
-        }
+        // Searching all scopes and variables again for each scope takes minutes on a design with 20,000 scopes.
+        const size_t scopes = rt_->scopes.size();
+        scope_vars_.assign(scopes, {});
+        scope_children_.assign(scopes, {});
+        for (size_t i = 0; i < vars_.size(); ++i)
+            if (const auto sc = vars_[i].scope; sc >= 0 && static_cast<size_t>(sc) < scopes) scope_vars_[static_cast<size_t>(sc)].push_back(i);
+        for (size_t k = 0; k < scopes; ++k)
+            if (const auto parent = rt_->scopes[k].parent; parent >= 0 && static_cast<size_t>(parent) < scopes)
+                scope_children_[static_cast<size_t>(parent)].push_back(static_cast<int32_t>(k));
+        for (size_t k = 0; k < scopes; ++k)
+            if (rt_->scopes[k].parent < 0 && (!rt_->scopes[k].is_pkg || !scope_vars_[k].empty())) scope(static_cast<int32_t>(k));
         if (named) std::fprintf(f_, "$upscope $end\n");
         std::fprintf(f_, "$enddefinitions $end\n");
         header_ = true; first_ = true; last_time_ = 0;
@@ -7494,6 +7696,8 @@ private:
     bool header_ = false, first_ = true;
     uint64_t last_time_ = 0;
     std::vector<Var> vars_;
+    std::vector<std::vector<size_t>> scope_vars_;        // The variables directly in each scope
+    std::vector<std::vector<int32_t>> scope_children_;   // The scopes directly in each scope
     std::vector<Run> runs_;
     std::vector<char> copy_;                       // What the last dump saw
     std::vector<uint32_t> owner_;                  // The variable of each byte of the copy

@@ -5,6 +5,7 @@
 // Also by name: velosim_build precompiles a copy of this file.
 #ifndef VELOSIM_LV_HPP
 #define VELOSIM_LV_HPP
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstdint>
@@ -67,6 +68,23 @@ template <unsigned W> struct Lv {
         pa = av ? (pa | m) : (pa & ~m);
         pb = bv ? (pb | m) : (pb & ~m);
     }
+    // 64 bits of a plane from bit `at` on, which may lie before or behind the value. Bits outside it are 0.
+    static uint64_t word(const uint64_t (&plane)[N], int64_t at) {
+        const int64_t q = at >> 6;
+        const unsigned r = static_cast<unsigned>(at & 63);
+        const uint64_t low = q >= 0 && q < static_cast<int64_t>(N) ? plane[q] : 0;
+        if (r == 0) return low;
+        const uint64_t high = q >= -1 && q + 1 < static_cast<int64_t>(N) ? plane[q + 1] : 0;
+        return low >> r | high << (64 - r);
+    }
+    uint64_t word_a(int64_t at) const { return word(a, at); }
+    uint64_t word_b(int64_t at) const { return word(b, at); }
+    // Which of the 64 bits from `at` on belong to the value.
+    static uint64_t inside(int64_t at) {
+        const int64_t end = static_cast<int64_t>(W) - at;
+        if (at <= -64 || end <= 0) return 0;
+        return (at < 0 ? ~0ULL << -at : ~0ULL) & (end < 64 ? (1ULL << end) - 1 : ~0ULL);
+    }
     Lv to_2state() const { Lv r; for (unsigned i = 0; i < N; ++i) { r.a[i] = a[i] & ~b[i]; r.b[i] = 0; } return r; }
     uint64_t low64() const { return a[0] & ~b[0]; }
     explicit operator uint64_t() const { return a[0] & ~b[0]; }
@@ -77,25 +95,50 @@ template <unsigned W> struct Lv {
         if constexpr (W2 > W) {
             unsigned fa = 0, fb = 0;
             if (sgn) { fa = bit_a(W - 1); fb = bit_b(W - 1); }
-            if (fa || fb) for (unsigned i = W; i < W2; ++i) r.set_bit(i, fa, fb);
+            if (fa || fb) for (unsigned i = N - 1; i < Lv<W2>::N; ++i) {
+                const uint64_t above = i == N - 1 ? ~TOP : ~0ULL;
+                if (fa) r.a[i] |= above;
+                if (fb) r.b[i] |= above;
+            }
         }
         r.norm();
         return r;
     }
     template <unsigned VW> Lv put(int64_t lo, const Lv<VW>& v) const {
         Lv r = *this;
-        if (lo >= static_cast<int64_t>(W)) return r;
-        for (unsigned i = 0; i < VW; ++i) { const int64_t d = lo + static_cast<int64_t>(i); if (d >= 0 && d < static_cast<int64_t>(W)) r.set_bit(d, v.bit_a(i), v.bit_b(i)); }
+        if (lo >= static_cast<int64_t>(W) || lo <= -static_cast<int64_t>(VW)) return r;
+        const int64_t first = lo > 0 ? lo >> 6 : 0, last = std::min<int64_t>(W - 1, lo + VW - 1) >> 6;
+        for (int64_t i = first; i <= last; ++i) {
+            const int64_t from = i * 64 - lo;
+            const uint64_t mask = Lv<VW>::inside(from);
+            r.a[i] = (r.a[i] & ~mask) | (v.word_a(from) & mask);
+            r.b[i] = (r.b[i] & ~mask) | (v.word_b(from) & mask);
+        }
+        r.norm();
         return r;
     }
     template <unsigned VW> Lv put_idx(const Idx& lo, const Lv<VW>& v) const { return lo.x ? *this : put(lo.v, v); }
-    template <unsigned OW> Lv<OW> slice(int64_t lo) const {
-        if (lo >= static_cast<int64_t>(W)) return Lv<OW>::allx();
-        Lv<OW> r;
-        for (unsigned i = 0; i < OW; ++i) {
-            const int64_t s = lo + static_cast<int64_t>(i);
-            if (s < 0 || s >= static_cast<int64_t>(W)) r.set_bit(i, 1, 1); else r.set_bit(i, bit_a(s), bit_b(s));
+    // Stores what lies inside the part of `width` bits that starts at `from`. `at` counts from there.
+    template <unsigned VW> Lv put_inside(const Idx& from, const Idx& at, int64_t width, const Lv<VW>& v) const {
+        if (from.x || at.x || at.v >= width || at.v <= -static_cast<int64_t>(VW)) return *this;
+        if (at.v >= 0 && at.v + static_cast<int64_t>(VW) <= width) return put(from.v + at.v, v);
+        Lv r = *this;
+        for (unsigned i = 0; i < VW; ++i) {
+            const int64_t d = at.v + static_cast<int64_t>(i), to = from.v + d;
+            if (d >= 0 && d < width && to >= 0 && to < static_cast<int64_t>(W)) r.set_bit(to, v.bit_a(i), v.bit_b(i));
         }
+        return r;
+    }
+    template <unsigned OW> Lv<OW> slice(int64_t lo) const {
+        if (lo >= static_cast<int64_t>(W) || lo <= -static_cast<int64_t>(OW)) return Lv<OW>::allx();
+        Lv<OW> r;
+        for (unsigned i = 0; i < Lv<OW>::N; ++i) {
+            const int64_t from = lo + static_cast<int64_t>(i) * 64;
+            const uint64_t outside = ~inside(from);
+            r.a[i] = word_a(from) | outside;
+            r.b[i] = word_b(from) | outside;
+        }
+        r.norm();
         return r;
     }
     template <unsigned OW> Lv<OW> slice_idx(const Idx& lo) const { return lo.x ? Lv<OW>::allx() : slice<OW>(lo.v); }
@@ -103,7 +146,19 @@ template <unsigned W> struct Lv {
 
 // The value a two-state variable takes: X and Z bits become 0 (IEEE 1800-2023 6.3.1).
 template <unsigned W> Lv<W> lv_two_state(Lv<W> x) { for (unsigned i = 0; i < Lv<W>::N; ++i) { x.a[i] &= ~x.b[i]; x.b[i] = 0; } return x; }
+// To and from the wide values of two-state models.
+template <class Wide, unsigned W> Wide lv_wide(const Lv<W>& x) { Wide r{}; for (unsigned i = 0; i < Lv<W>::N; ++i) r.w[i] = x.a[i] & ~x.b[i]; return r; }
+template <unsigned W, class Words> Lv<W> lv_words(const Words& words) { Lv<W> r; for (unsigned i = 0; i < Lv<W>::N; ++i) r.a[i] = words[i]; r.norm(); return r; }
 template <unsigned W> Lv<W> lv_not(const Lv<W>& x) { Lv<W> r; for (unsigned i = 0; i < Lv<W>::N; ++i) { r.a[i] = ~x.a[i] | x.b[i]; r.b[i] = x.b[i]; } r.norm(); return r; }
+// VALUE where BITS is 1, BELOW elsewhere.
+template <unsigned W> Lv<W> lv_under(const Lv<W>& below, const Lv<W>& bits, const Lv<W>& value) {
+    Lv<W> r;
+    for (unsigned i = 0; i < Lv<W>::N; ++i) {
+        r.a[i] = (below.a[i] & ~bits.a[i]) | (value.a[i] & bits.a[i]);
+        r.b[i] = (below.b[i] & ~bits.a[i]) | (value.b[i] & bits.a[i]);
+    }
+    return r;
+}
 template <unsigned W> Lv<W> lv_and(const Lv<W>& x, const Lv<W>& y) {
     Lv<W> r;
     for (unsigned i = 0; i < Lv<W>::N; ++i) {
@@ -189,20 +244,25 @@ template <unsigned SW> bool lv_amount(const Lv<SW>& s, uint64_t& amt) {
 template <unsigned W> Lv<W> lv_shift_plane(const Lv<W>& x, uint64_t amt, bool left) {
     Lv<W> r;
     if (amt >= W) return r;
-    for (unsigned i = 0; i < W; ++i) {
-        const int64_t s = left ? static_cast<int64_t>(i) - static_cast<int64_t>(amt) : static_cast<int64_t>(i) + static_cast<int64_t>(amt);
-        if (s >= 0 && s < static_cast<int64_t>(W)) r.set_bit(i, x.bit_a(s), x.bit_b(s));
-    }
+    const int64_t from = left ? -static_cast<int64_t>(amt) : static_cast<int64_t>(amt);
+    for (unsigned i = 0; i < Lv<W>::N; ++i) { r.a[i] = x.word_a(from + static_cast<int64_t>(i) * 64); r.b[i] = x.word_b(from + static_cast<int64_t>(i) * 64); }
+    r.norm();
     return r;
 }
 template <unsigned W, unsigned SW> Lv<W> lv_shl(const Lv<W>& x, const Lv<SW>& s) { uint64_t n; if (!lv_amount(s, n)) return Lv<W>::allx(); return lv_shift_plane(x, n, true); }
 template <unsigned W, unsigned SW> Lv<W> lv_shr(const Lv<W>& x, const Lv<SW>& s) { uint64_t n; if (!lv_amount(s, n)) return Lv<W>::allx(); return lv_shift_plane(x, n, false); }
 template <unsigned W, unsigned SW> Lv<W> lv_sar(const Lv<W>& x, const Lv<SW>& s) {
     uint64_t n; if (!lv_amount(s, n)) return Lv<W>::allx();
-    Lv<W> r = lv_shift_plane(x, n, false);
-    const unsigned fa = x.bit_a(W - 1), fb = x.bit_b(W - 1);
-    const uint64_t fill = n >= W ? W : n;
-    for (uint64_t i = 0; i < fill; ++i) r.set_bit(W - 1 - i, fa, fb);
+    const uint64_t fa = 0 - static_cast<uint64_t>(x.bit_a(W - 1)), fb = 0 - static_cast<uint64_t>(x.bit_b(W - 1));
+    const int64_t from = static_cast<int64_t>(n < W ? n : W);
+    Lv<W> r;
+    for (unsigned i = 0; i < Lv<W>::N; ++i) {
+        const int64_t at = from + static_cast<int64_t>(i) * 64;
+        const uint64_t above = ~Lv<W>::inside(at);
+        r.a[i] = x.word_a(at) | (above & fa);
+        r.b[i] = x.word_b(at) | (above & fb);
+    }
+    r.norm();
     return r;
 }
 
@@ -227,6 +287,17 @@ Lv<32> lv_countbits(const Lv<W>& data, std::initializer_list<Lv<1>> controls) {
         count += std::popcount(match);
     }
     return Lv<32>(count);
+}
+// The ceiling of the logarithm to base 2, and 0 for 0 (20.8.1). An unknown argument has no logarithm.
+template <unsigned W>
+Lv<32> lv_clog2(const Lv<W>& data) {
+    if (data.has_unknown()) return Lv<32>::allx();
+    unsigned ones = 0, top = 0;
+    for (unsigned i = 0; i < Lv<W>::N; ++i) {
+        ones += std::popcount(data.a[i]);
+        if (data.a[i]) top = i * 64 + 63 - std::countl_zero(data.a[i]);
+    }
+    return Lv<32>(ones > 1 ? top + 1 : top);
 }
 inline Lv<1> lv_true() { return lv_bit1(1, 0); }
 inline Lv<1> lv_false() { return lv_bit1(0, 0); }
@@ -264,14 +335,14 @@ template <unsigned W> Lv<1> lv_rel(const Lv<W>& x, const Lv<W>& y, bool sgn, int
     return r ? lv_true() : lv_false();
 }
 template <unsigned W> Lv<1> lv_red_and(const Lv<W>& x) {
-    bool unk = false;
-    for (unsigned i = 0; i < W; ++i) { if (!x.bit_b(i) && !x.bit_a(i)) return lv_false(); if (x.bit_b(i)) unk = true; }
-    return unk ? lv_x1() : lv_true();
+    uint64_t zero = 0;
+    for (unsigned i = 0; i < Lv<W>::N; ++i) zero |= ~(x.a[i] | x.b[i]) & (i + 1 == Lv<W>::N ? Lv<W>::TOP : ~0ULL);
+    if (zero) return lv_false();
+    return x.has_unknown() ? lv_x1() : lv_true();
 }
 template <unsigned W> Lv<1> lv_red_or(const Lv<W>& x) {
-    bool unk = false;
-    for (unsigned i = 0; i < W; ++i) { if (!x.bit_b(i) && x.bit_a(i)) return lv_true(); if (x.bit_b(i)) unk = true; }
-    return unk ? lv_x1() : lv_false();
+    if (x.any_one()) return lv_true();
+    return x.has_unknown() ? lv_x1() : lv_false();
 }
 template <unsigned W> Lv<1> lv_red_xor(const Lv<W>& x) {
     if (x.has_unknown()) return lv_x1();
@@ -303,13 +374,13 @@ template <unsigned C, unsigned W> Lv<W> lv_cond(const Lv<C>& c, const Lv<W>& t, 
     if (s == 1) return t;
     if (s == 0) return f;
     Lv<W> r;
-    for (unsigned i = 0; i < W; ++i) {
+    for (unsigned i = 0; i < Lv<W>::N; ++i) {
         // Identical arm bits survive an ambiguous condition, including Z.
-        if (t.bit_a(i) == f.bit_a(i) && t.bit_b(i) == f.bit_b(i))
-            r.set_bit(i, t.bit_a(i), t.bit_b(i));
-        else
-            r.set_bit(i, 1, 1);
+        const uint64_t differ = (t.a[i] ^ f.a[i]) | (t.b[i] ^ f.b[i]);
+        r.a[i] = t.a[i] | differ;
+        r.b[i] = t.b[i] | differ;
     }
+    r.norm();
     return r;
 }
 // Snapshot the controlling operand before any deferred function can write
@@ -358,6 +429,16 @@ auto lv_cond_lazy(Lv<C> cond, Yes yes, No no) {
 template <unsigned W> uint8_t lv_edge(const Lv<W>& x) { return x.bit_b(0) ? uint8_t{2} : static_cast<uint8_t>(x.bit_a(0)); }
 inline bool lv_posedge(uint8_t p, uint8_t c) { return (p == 0 && c != 0) || (p == 2 && c == 1); }
 inline bool lv_negedge(uint8_t p, uint8_t c) { return (p == 1 && c != 1) || (p == 2 && c == 0); }
+// The last N samples of a value, the newest first, for $past and its relatives.
+template <class T, size_t N> struct Samples {
+    std::array<T, N> kept{};
+    void start(const T& value) { kept.fill(value); }
+    const T& operator[](size_t age) const { return kept[age]; }
+    void push(const T& value) {
+        for (size_t i = N - 1; i > 0; --i) kept[i] = kept[i - 1];
+        kept[0] = value;
+    }
+};
 
 template <unsigned W> Idx lv_idx(const Lv<W>& x, bool sgn) {
     Idx r;
@@ -376,7 +457,10 @@ template <unsigned W> Idx lv_idx(const Lv<W>& x, bool sgn) {
     r.v = static_cast<int64_t>(v);
     return r;
 }
+inline int64_t lv_index(const Idx& i) { return i.x ? INT64_MIN / 2 : i.v; }
 inline Idx lv_idx_const(int64_t v) { Idx r; r.v = v; return r; }
+// The position `i` in a row, unknown when the row itself is not one of those that exist.
+inline Idx lv_idx_in_row(const Idx& row, int64_t last, const Idx& i) { return row.x || row.v < 0 || row.v > last ? Idx{0, true} : i; }
 template <unsigned W> Lv<1> lv_bitsel(const Lv<W>& x, const Idx& i) {
     if (i.x || i.v < 0 || i.v >= static_cast<int64_t>(W)) return lv_x1();
     return lv_bit1(x.bit_a(i.v), x.bit_b(i.v));
@@ -385,16 +469,12 @@ template <unsigned T, unsigned W> Lv<T> lv_rep(const Lv<W>& x, uint64_t n) { Lv<
 
 // case matching: kind 0 = case (exact 4-state), 1 = casez (Z is wildcard), 2 = casex (X and Z are wildcards)
 template <unsigned W> bool lv_case_match(const Lv<W>& sel, const Lv<W>& item, int kind) {
-    for (unsigned i = 0; i < W; ++i) {
-        const unsigned sa = sel.bit_a(i), sb = sel.bit_b(i), ia = item.bit_a(i), ib = item.bit_b(i);
-        if (kind >= 1) {
-            const bool sz = sb && !sa, iz = ib && !ia;
-            if (sz || iz) continue;
-            if (kind == 2 && (sb || ib)) continue;
-        }
-        if (sa != ia || sb != ib) return false;
+    uint64_t differ = 0;
+    for (unsigned i = 0; i < Lv<W>::N; ++i) {
+        const uint64_t any = kind == 0 ? 0 : kind == 1 ? (sel.b[i] & ~sel.a[i]) | (item.b[i] & ~item.a[i]) : sel.b[i] | item.b[i];
+        differ |= ((sel.a[i] ^ item.a[i]) | (sel.b[i] ^ item.b[i])) & ~any;
     }
-    return true;
+    return differ == 0;
 }
 inline Idx lv_idx_add(Idx i, int64_t k) {
     if (i.x || (k > 0 && i.v > INT64_MAX - k) || (k < 0 && i.v < INT64_MIN - k)) return {0, true};
@@ -467,6 +547,44 @@ template <unsigned W> Lv<W> lv_resolve_wire(std::initializer_list<Lv<W>> ds) {
     }
     acc.norm();
     return acc;
+}
+
+// One driver of a net, and the ranks of its strengths when it drives 0 and 1. Rank 0 doesn't drive.
+template <unsigned W> struct LvDriver { Lv<W> v; uint8_t s0, s1; };
+
+// The value of a net. KIND is 1 for wand and triand, 2 for wor and trior, otherwise 0.
+template <unsigned W> Lv<W> lv_net(std::initializer_list<LvDriver<W>> drivers, int kind) {
+    bool usual = kind == 0;
+    for (const auto& d : drivers) usual = usual && d.s0 == 6 && d.s1 == 6;
+    Lv<W> r = Lv<W>::allz();
+    if (usual) {
+        for (const auto& d : drivers)
+            for (unsigned i = 0; i < Lv<W>::N; ++i) {
+                const uint64_t rz = ~r.a[i] & r.b[i], vz = ~d.v.a[i] & d.v.b[i];
+                const uint64_t differ = ((r.a[i] ^ d.v.a[i]) | (r.b[i] ^ d.v.b[i])) & ~rz & ~vz;
+                const uint64_t a = (rz & d.v.a[i]) | (~rz & r.a[i]), b = (rz & d.v.b[i]) | (~rz & r.b[i]);
+                r.a[i] = a | differ;
+                r.b[i] = b | differ;
+            }
+        r.norm();
+        return r;
+    }
+    for (unsigned i = 0; i < W; ++i) {
+        // The strongest known 0 and 1, and what unknown drivers could add to each.
+        unsigned k0 = 0, k1 = 0, u0 = 0, u1 = 0;
+        for (const auto& d : drivers) {
+            const unsigned a = d.v.bit_a(i), b = d.v.bit_b(i);
+            if (!b) (a ? k1 : k0) = std::max<unsigned>(a ? k1 : k0, a ? d.s1 : d.s0);
+            else if (a) { u0 = std::max<unsigned>(u0, d.s0); u1 = std::max<unsigned>(u1, d.s1); }
+        }
+        const unsigned c0 = std::max(k0, u0), c1 = std::max(k1, u1);
+        if (!c0 && !c1) continue;
+        const bool zero = kind == 1 ? k0 && k0 >= c1 : k0 > c1;
+        const bool one = kind == 2 ? k1 && k1 >= c0 : k1 > c0;
+        r.set_bit(i, zero ? 0u : 1u, zero || one ? 0u : 1u);
+    }
+    r.norm();
+    return r;
 }
 
 template <unsigned W> Lv<W> lv_resolve_wor(std::initializer_list<Lv<W>> ds) {

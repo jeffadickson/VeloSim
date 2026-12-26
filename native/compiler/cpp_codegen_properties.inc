@@ -20,8 +20,7 @@
         return "0";
     }
     std::string formula_leaf(FormulaCode& code, Node* n) {
-        const uint32_t w = std::max<uint32_t>(self(n).w, 1);
-        code.values.push_back(nz(gen(n, w, self(n).s), w));
+        code.values.push_back(sva_true(n));
         return formula_node(code, "leaf(" + std::to_string(code.values.size() - 1) + ")");
     }
 
@@ -222,17 +221,17 @@
         const std::string I = std::to_string(idx);
         FormulaCode code;
         code.id = "_svform" + I;
-        if (opts_.four_state || a->object_type() == OT::Cover || assert_actions()) return false;
+        if (a->object_type() == OT::Cover || assert_actions()) return false;
         const std::string root = formula_property(code, pe);
         if (!code.ok || !sva_ctx_->ok || !sva_ctx_->hist.empty()) return false;
 
         const std::string& f = code.id;
         const std::string kseq = f + "_kseq", values = f + "_values", passed = f + "_passed", failed = f + "_failed";
         std::string pass, fail;
-        if (Node* stmt = ref1(a, "Stmt")) gen_stmt(stmt, pass, 5, false);
-        if (Node* stmt = ref1(a, "Else_stmt")) {
+        gen_action(a, "Stmt", pass, 5);
+        if (ref1(a, "Else_stmt")) {
             fail = "      ++_sva_fail_count;\n";
-            gen_stmt(stmt, fail, 5, false);
+            gen_action(a, "Else_stmt", fail, 5);
         } else fail = sva_default_fail_code(a, a->object_type() == OT::Assume || has_attr(a, "vfe.assume.1") ? 1 : 0, "      ");
         sva_decl_ += "  vsim_rt::sva::Formula " + f + ";\n  uint64_t " + kseq + " = 0, " + passed + " = 0, " + failed + " = 0;\n"
                      "  bool " + values + "[" + std::to_string(std::max<size_t>(code.values.size(), 1)) + "] = {};\n";
@@ -257,7 +256,7 @@
         const auto actions = [&](const std::string& done, const std::string& count, const std::string& body) {
             return "    while (" + done + " != " + f + "." + count + ") {\n      ++" + done + ";\n" + body + "    }\n";
         };
-        sva_actions_ += actions(passed, "passes", "      ++_sva_pass_count;\n" + pass) + actions(failed, "fails", fail);
+        sva_actions_ += actions(passed, "passes", "      ++_sva_pass_count;\n" + pass) + kActionEnd + actions(failed, "fails", fail) + kActionEnd;
         sva_final_ += "    if (" + f + ".finish()) {\n" + actions(failed, "fails", fail) + "    }\n";
         return true;
     }

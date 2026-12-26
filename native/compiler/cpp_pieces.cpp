@@ -347,10 +347,9 @@ private:
         def += line_mark(line_of(tokens[first].begin));
         const size_t after = tokens[f.open].partner + 1;
         if (in_class) {
-            const std::string result = without(start, name, {"static", "inline", "virtual", "explicit"});
+            const std::string result = without(start, name, {"static", "inline", "virtual", "explicit", "VSIM_NOINLINE"});
             const bool typed = std::any_of(result.begin(), result.end(), word_char);
-            const bool constructor = !typed && !is(name, "~");
-            if (constructor && opt.plain_constructor_class && place.size >= opt.plain_constructor_class)
+            if (plain_constructor(f, place, in_class))
                 def += "__attribute__((noinline, optnone)) ";
             def += (typed ? "auto " : "") + place.owner + "::" + std::string(s.substr(tokens[name].begin, tokens[f.open].begin - tokens[name].begin)) +
                    parameters(f.open) + " " + without(after, f.body, {"override", "final"});
@@ -385,9 +384,17 @@ private:
         if (!in_class) moved_names.insert(text(f.name));
     }
 
-    bool movable(size_t first, const Function& f, bool in_class, const std::string& owner) const {
+    // A constructor that sets the members of a large class. That is its cost, however short its own body is.
+    bool plain_constructor(const Function& f, const Place& place, bool in_class) const {
+        if (!in_class || !opt.plain_constructor_class || place.size < opt.plain_constructor_class || (f.name && is(f.name - 1, "~"))) return false;
+        const size_t outer = place.owner.rfind("::");
+        return text(f.name) == std::string_view(place.owner).substr(outer == place.owner.npos ? 0 : outer + 2);
+    }
+
+    bool movable(size_t first, const Function& f, const Place& place, bool in_class, const std::string& owner) const {
         const bool nested = owner.find("::") != owner.npos;
-        if (!f.plain || !f.body || tokens[f.body].partner - f.body < (nested ? opt.min_nested_tokens : opt.min_tokens)) return false;
+        if (!f.plain || !f.body) return false;
+        if (tokens[f.body].partner - f.body < (nested ? opt.min_nested_tokens : opt.min_tokens) && !plain_constructor(f, place, in_class)) return false;
         if (!in_class && !opt.namespace_functions) return false;
         for (size_t i = first; i < f.name; ++i) {
             if (one_of(i, {"template", "constexpr", "consteval", "friend", "typedef", "using", "auto", "decltype"})) return false;
@@ -465,7 +472,7 @@ private:
                 i = past_semicolon(tokens[f.open].partner + 1, end);
                 continue;
             }
-            if (!is_template && movable(first, f, in_class, owner)) move(first, f, place, in_class);
+            if (!is_template && movable(first, f, place, in_class, owner)) move(first, f, place, in_class);
             else kept.emplace(text(f.name), tokens[f.body].partner - f.body);
             i = tokens[f.body].partner + 1;
         }

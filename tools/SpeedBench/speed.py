@@ -30,6 +30,7 @@ from pathlib import Path
 
 import yaml
 
+import attention
 import loops
 
 HERE = Path(__file__).resolve().parent
@@ -44,6 +45,7 @@ SOURCES = {  # name: (address, commit, or None for the newest main)
     "picorv32": ("https://github.com/YosysHQ/picorv32", "ef203c2"),
 }
 OPEN = yaml.safe_load((HERE / "designs/open/designs.yaml").read_text())
+KNOWN_WAVES = yaml.safe_load((HERE / "known_waves.yaml").read_text()) or {}
 CXX = "clang++-19"
 CXX_OPTIONS = ["-O3", "-fvectorize", "-fslp-vectorize"]  # For both simulators.
 # Line numbers for the hot spots. They go into separate sections: the machine code stays the same.
@@ -59,7 +61,7 @@ MOST_OUTPUT = 50_000_000  # Characters read from a wavediff
 MOST_ELEMENTS = 2048  # Verilator writes code for each element of a memory in a waveform, so compare_state.py skips larger ones.
 KEPT_NIGHTS = 5  # Nights whose waveforms stay on disk when the two wavediffs disagree.
 CYCLES_FILE = "_rtlmeter_cycles.txt"
-LIMITS = {"elaborate": 300, "generate": 300, "compile": 1500, "verilate": 900, "check": 150}  # seconds
+LIMITS = {"elaborate": 300, "generate": 600, "compile": 2400, "verilate": 900, "check": 150}  # seconds
 
 
 @dataclasses.dataclass
@@ -79,6 +81,7 @@ class Design:
     options: list = dataclasses.field(default_factory=list)  # Verilator's spelling
     long_args: list = dataclasses.field(default_factory=list)
     long_files: list = dataclasses.field(default_factory=list)
+    long_cycles: int = 0  # Length of a timed run, the same for both simulators. 0: as long as --seconds asks for.
     check_args: list = dataclasses.field(default_factory=list)
     check_files: list = dataclasses.field(default_factory=list)
     check_script: Path | None = None
@@ -158,6 +161,13 @@ RTLMETER = {
     "XuanTie-C910": ("default", "cmark", False),
     "XiangShan": ("mini-chisel6", "cmark", False),
 }
+# Test benches that choose at random what they do. The simulators' random sequences differ, so they get a seed for which
+# all their models choose the same, also those that write waveforms. Caliptra's decides whether to stop at the boot
+# breakpoint, and prints other text if it does.
+SEEDS = {"Caliptra": 50}
+# Giants that are timed every night all the same, and the cycles of a timed run.
+GIANTS = {"XiangShan": 25000}
+WAVES_EVERY = 4  # Nights between two comparisons of a giant's waveforms, which need another long build.
 
 
 def rtlmeter_design(src: Path, name: str) -> Design:
@@ -182,13 +192,17 @@ def rtlmeter_design(src: Path, name: str) -> Design:
     shared = {"VERILATOR": 1, "verilator": 1, "VERILATOR_TIMING": 1}
     long_args, long_files, _ = test(program)
     check_args, check_files, script = test("hello")
+    if name in SEEDS:
+        for args in (long_args, check_args):
+            args.append(f"+verilator+seed+{SEEDS[name]}")
     return Design(name, last(parts, "topModule"), last(parts, "mainClock"),
-                  [folder / f for f in gather(parts, "verilogSourceFiles")], program, core,
+                  [folder / f for f in gather(parts, "verilogSourceFiles")], program, core, name in GIANTS,
                   includes=[folder / f for f in gather(parts, "verilogIncludeFiles")],
                   defines={k: v for part in parts for k, v in (part.get("verilogDefines") or {}).items()},
                   cpp=[folder / f for f in gather(parts, "cppSourceFiles")],
                   cpp_includes=[folder / f for f in gather(parts, "cppIncludeFiles")],
                   velosim_defines=shared, options=[str(o) for o in gather(parts, "verilatorArgs")], long_args=long_args, long_files=long_files,
+                  long_cycles=GIANTS.get(name, 0),
                   check_args=check_args, check_files=check_files, check_script=folder / script if script else None)
 
 
@@ -214,7 +228,8 @@ def command(args, cwd, log: Path, limit: float, env=None, what="command"):
         except subprocess.TimeoutExpired:
             os.killpg(process.pid, signal.SIGKILL)
             process.wait()
-            raise Failure(f"{what}: stopped after {limit:.0f} s") from None
+            late = deadline.left() <= 1
+            raise Failure(f"{what}: " + ("no time left tonight" if late else f"stopped after {limit:.0f} s")) from None
         finally:
             with running_lock:
                 running.discard(process.pid)
@@ -278,7 +293,7 @@ def simulate(exe: Path, folder: Path, files, args, limit: float, env=None) -> Ru
         wall = time.perf_counter() - start
         process.returncode = os.waitstatus_to_exitcode(status)
     if stopped.is_set():
-        raise Failure(f"run: not finished after {limit:.0f} s")
+        raise Failure("run: " + ("no time left tonight" if deadline.left() <= 1 else f"not finished after {limit:.0f} s"))
     output = log.read_text(errors="replace")
     counted = folder / CYCLES_FILE
     if process.returncode or not counted.is_file():
@@ -428,8 +443,18 @@ FILE_NUMBERS = re.compile(r" 10{22}[01]{9} != 10{22}[01]{9}$")  # Each simulator
 DUPLICATES = re.compile(r"^Duplicate values in (.*): (\d+)$", re.MULTILINE)
 
 
-def judge(tool: Path, first: Path, second: Path) -> tuple:
-    """What one wavediff says about two waveforms, and the start of what it printed."""
+def known_differences(design: str) -> list:
+    """The signals in known_waves.yaml that may differ in this design: a pattern for the name, the first and the last time."""
+    return [(re.compile(k["signal"]), k.get("from", 0), k.get("until", float("inf"))) for k in KNOWN_WAVES.get(design, [])]
+
+
+def judge(tool: Path, first: Path, second: Path, known=()) -> tuple:
+    """What one wavediff says about two waveforms, apart from known differences, and the start of what it printed."""
+    def is_known(line):
+        time_, _, rest = line.partition(" ")
+        name = rest.split(" ", 1)[0]
+        return time_.isdigit() and any(
+            first_ <= int(time_) <= last and signal.fullmatch(name) for signal, first_, last in known)
     start = time.perf_counter()
     lines, count, printed, late = [], 0, 0, threading.Event()
     with tempfile.TemporaryFile("w+", errors="replace") as errors:
@@ -442,7 +467,7 @@ def judge(tool: Path, first: Path, second: Path) -> tuple:
         timer = threading.Timer(300, stop)
         timer.start()
         for line in process.stdout:
-            if line.strip() and not FILE_NUMBERS.search(line.rstrip()):
+            if line.strip() and not FILE_NUMBERS.search(line.rstrip()) and not is_known(line):
                 count += 1
                 if count <= 1000:
                     lines.append(line)
@@ -696,8 +721,13 @@ class Bench:
                          self.runtime / "upstream_host.cpp", *extra, "-o", out / "model"])
         return out / "model", times
 
-    def verilator(self, design: Design, trace: bool) -> tuple:
-        """Build a Verilator model, or reuse the one from an earlier night if nothing in it changed."""
+    def verilator(self, design: Design, trace: bool, plain: bool = False) -> tuple:
+        """Build a Verilator model, or reuse the one from an earlier night if nothing in it changed.
+
+        `plain` leaves out Verilator's own optimizations (-O0).
+        """
+        if plain:
+            design = dataclasses.replace(design, options=[*design.options, "-O0"])
         key = hashlib.sha256()
         includes = [f for i in design.includes for f in (sorted(i.rglob("*.*")) if i.is_dir() else [i])]
         for f in [*design.sources, *includes, *design.cpp, *design.cpp_includes, self.utilities()]:
@@ -705,7 +735,7 @@ class Bench:
         threads = str(self.options.threads)
         key.update(json.dumps([VERILATOR_VERSION, CXX, CXX_OPTIONS, design.top, design.clock, design.defines,
                                design.options, trace, threads, *(["state"] if self.state else [])], sort_keys=True, default=str).encode())
-        kind = "state" if self.state else str(trace)
+        kind = "state" if self.state else "plain" if plain else str(trace)
         out = self.root / "verilator-models" / f"{design.name}-{key.hexdigest()[:16]}"
         exe = out / "obj/Vsim"
         if (out / "times.json").is_file() and exe.is_file():
@@ -762,7 +792,8 @@ class Bench:
         a, b = runs["velosim"], runs["verilator"]
 
         def text(run):  # $finish messages and Verilator's own report differ by design.
-            return [l for l in run.output.splitlines() if l.strip() and not re.match(r"- |RTLMeter:", l)]
+            # Initial blocks may start in any order, so the order of lines can differ too. compare_state.py lists that.
+            return sorted(l for l in run.output.splitlines() if l.strip() and not re.match(r"- |RTLMeter:", l))
         if a.cycles != b.cycles:
             raise Failure(f"check: {a.cycles} cycles, Verilator {b.cycles}")
         if text(a) != text(b):
@@ -770,23 +801,42 @@ class Bench:
             raise Failure(f"check: output differs: {pair[0][:100]!r}, Verilator {pair[1][:100]!r}")
         return {"cycles": a.cycles}
 
+    def trace(self, design: Design, name: str, build) -> Path:
+        """Build a model that writes waveforms, run its short program and return the waveform."""
+        exe, _ = build(design, True)
+        folder = self.work / design.name / f"waves-{name}"
+        simulate(exe, folder, design.check_files, [*design.check_args, "+trace", f"+max_cycles={design.wave_cycles}"],
+                 LIMITS["check"])
+        if not (folder / "trace.vcd").is_file():
+            raise Failure(f"waves: {name} wrote no waveform")
+        return folder / "trace.vcd"
+
     def waves(self, design: Design) -> dict:
-        """Compare the waveforms of both simulators, apart from the timed runs."""
-        traces = {}
-        for name, build in (("velosim", self.velosim), ("verilator", self.verilator)):
-            exe, _ = build(design, True)
-            folder = self.work / design.name / f"waves-{name}"
-            simulate(exe, folder, design.check_files,
-                     [*design.check_args, "+trace", f"+max_cycles={design.wave_cycles}"], LIMITS["check"])
-            traces[name] = folder / "trace.vcd"
-            if not traces[name].is_file():
-                raise Failure(f"waves: {name} wrote no waveform")
-        shared, only = share_signals(traces["velosim"], traces["verilator"])
+        """Compare the waveforms of both simulators, apart from the timed runs.
+
+        Where the standard leaves the order open, Verilator's answer can depend on its own optimizations, mostly at time 0.
+        So if the waveforms differ, those of a Verilator model without them count, and only what differs there is reported.
+        """
+        ours = self.trace(design, "velosim", self.velosim)
+        result = self.compare_waves(design, ours, self.trace(design, "verilator", self.verilator))
+        if result["equal"] or not result["agree"]:
+            return result
+        try:
+            plain = self.compare_waves(design, ours, self.trace(
+                design, "verilator-plain", lambda d, trace: self.verilator(d, trace, plain=True)))
+        except (Failure, OSError, subprocess.SubprocessError) as error:
+            result["first"] += f" (not compared with Verilator -O0: {str(error)[:120]})"
+            return result
+        return plain | {"optimized": {key: result[key] for key in ("first", "tools")}}
+
+    def compare_waves(self, design: Design, ours: Path, theirs: Path) -> dict:
+        traces = {"velosim": ours, "verilator": theirs}
+        shared, only = share_signals(ours, theirs)
         if not shared:
             raise Failure("waves: the two waveforms have no signal in common")
         tools, texts = {}, {}
         for name, tool in self.options.wavediffs.items():
-            tools[name], texts[name] = judge(tool, traces["velosim"], traces["verilator"])
+            tools[name], texts[name] = judge(tool, ours, theirs, known_differences(design.name))
             (self.work / design.name / f"wavediff-{name}.txt").write_text(texts[name])
             if name == "WaveForge":  # Values that a file writes twice at the same time. Files without any aren't named.
                 found = {file: int(count) for file, count in DUPLICATES.findall(texts[name])}
@@ -862,11 +912,11 @@ class Bench:
                 return simulate(exe, folder, design.long_files, [*design.long_args, f"+max_cycles={cycles}"], target * 20 + 60)
             start = min(run(1).cpu for _ in range(3))
             # Lengthen the run until it takes the wanted time or the program ends.
-            cycles = 1000
+            cycles = design.long_cycles or 1000
             while True:
                 probe = run(cycles)
                 spent = probe.cpu - start
-                if probe.cycles < cycles or spent >= target * 0.6:
+                if design.long_cycles or probe.cycles < cycles or spent >= target * 0.6:
                     break
                 cycles = int(cycles * min(max(1.1 * target / max(spent, 0.001), 1.5), 50))
             state[name] = {"run": run, "start": start, "cycles": cycles, "rates": [], "spent": [], "walls": [],
@@ -934,14 +984,29 @@ class Results:
                 found.append(night)
         return found
 
+    def merges(self, repository: str, old: str, new: str) -> list:
+        """What was merged between two commits: commit and title."""
+        try:
+            log = self.bench.git("log", "--first-parent", "--merges", "--format=%h %s: %b%x00", f"{old}..{new}",
+                                 cwd=self.bench.src / repository, limit=30)
+        except (Failure, subprocess.TimeoutExpired):
+            return [f"{old}..{new}, which could not be read"]
+        titles = [entry.strip().split("\n")[0] for entry in log.split("\0") if entry.strip()]
+        return [re.sub(r"Merge pull request (#\d+) from [^:]*", r"\1", title)[:150] for title in titles]
+
     def save(self, night: dict, earlier: list):
         (self.nights / f"{night['date']}.json").write_text(json.dumps(night, indent=1) + "\n")
         (self.folder / "latest.md").write_text(report(night, earlier))
+        try:
+            text = attention.write([*reversed(earlier), night], self.merges)
+        except Exception as error:  # The list must never cost the night its results.
+            text = f"# To look at after the speed run {night['date']}\n\nThis list could not be made: {error!r}\n"
+        (self.folder / "attention.md").write_text(text)
         if not self.bench.options.push:
             return
         git = self.bench.git
         try:
-            git("add", "nights", "latest.md", cwd=self.folder)
+            git("add", "nights", "latest.md", "attention.md", cwd=self.folder)
             if git("status", "--porcelain", "--untracked-files=no", cwd=self.folder):
                 git(*self.identity(), "commit", "-q", "-m", f"Speed run {night['date']}", cwd=self.folder)
             self.synchronize()
@@ -981,7 +1046,8 @@ def report(night: dict, earlier: list) -> str:
         waves = d.get("waves")
         skips = d.get("skipping")
         idle = "not known" if not skips else "skipped" if skips["on"] else f"recalculated: {skips['reason']}"
-        look = ("not compared" if waves is None else "same" if waves.get("equal") else
+        look = ("not compared" if waves is None else
+                "same as Verilator -O0" if waves.get("equal") and waves.get("optimized") else "same" if waves.get("equal") else
                 "the tools disagree" if not waves.get("agree", True) else "differ")
         doubts = disturbances(d)
         if doubts:
@@ -1050,6 +1116,11 @@ def order(designs: list, earlier: list) -> list:
         return next((n["date"] for n in earlier if design.name in n["designs"]), "")
     return ([d for d in designs if d.core] + [d for d in designs if d.nightly]
             + sorted((d for d in designs if not d.core and not d.nightly), key=last_run))
+
+
+def waves_can_wait(design: Design, earlier: list) -> bool:
+    """Whether a giant's waveforms were compared so lately that other designs go first."""
+    return design.name in GIANTS and any(n["designs"].get(design.name, {}).get("waves") for n in earlier[:WAVES_EVERY - 1])
 
 
 def skipping(model: str) -> dict:
@@ -1177,7 +1248,8 @@ def main():
             continue
         for design in group:
             entry = night["designs"][design.name]
-            if "check" not in entry or deadline.left() < 600:
+            building = sum(seconds for steps in entry.get("build", {}).values() for seconds in steps.values())
+            if "check" not in entry or deadline.left() < 600 + building or waves_can_wait(design, earlier):
                 continue
             try:
                 entry["waves"] = bench.waves(design)

@@ -367,4 +367,4 @@ reject_four(task_four "std::randomize(x);" "four-state std::randomize")
 # VpiPowerOp (**) is supported in --4state (VSIM-M10-QUAL-389); keep verifying that
 # the four-state operator and system-function dispatchers reject unsupported lowerings.
 reject_four(replication_four "if (({x{1'b1}}) != 1) $stop;" "four-state invalid replication")
-reject_four(sysfunc_four "if ($clog2(x) != 1) $stop;" "four-state system function")
+reject_four(sysfunc_four "if ($cast(x, 1) != 1) $stop;" "four-state system function")

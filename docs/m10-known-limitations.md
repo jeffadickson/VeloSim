@@ -1706,6 +1706,9 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - Property operators may be nested in each other (`implies`, `iff`, `not`, `and`, `or`, `nexttime`, `until`, `eventually`, `always`, `if`, implications, and sequences of constant delays and repetitions) in `assert` and `assume`. Refused inside such a nest: four-state mode, `cover`, assertion control tasks, sampled value functions with a history, a second clock, `disable iff` in the middle, local variables, `case`, `accept_on` and `reject_on`, and the sequence operators `[->`, `[=`, `throughout`, `within` and `intersect`.
 - Properties that are not nested keep the older evaluation: strong operators that are still open when the simulation ends are not always reported (`s_always`, `s_nexttime`, `#=#`, `strong`), and `always p` counts once per clock tick.
 - Assertions are still evaluated in the time step in which `$finish` is called.
+- An assertion on a clock that the design makes (a divided or gated clock, or a variable) looks at the clock after each round of updates of a time step, and takes its values from the start of the step (IEEE 1800-2017 16.5.1, probe `lateclocks`). Its signals are copied at the start of each evaluation. Memories, and signals that a function reads, are not copied: they have their present values. With several worker threads the clock is looked at once, after all updates.
+- In an action block `$sampled(x)` is the value before the clock edge, and `x` alone the value after it. Verilator prints the value before the edge for both.
+- `$past`, `$rose`, `$fell`, `$stable` and `$changed` in an action block sample at the clock of the assertion (16.9.3, probe `actionblocks`). Variables declared there are static unless they are `automatic`, so an initial value applies once.
 
 ### Constructs that used to be ignored silently (C# path)
 - `bind` with a list of instances reaches only those (probe `bindlist`). A name in the list is a path from the top, or from the module that holds the directive. A name without an instance is an error, VFE_BIND.
@@ -1715,6 +1718,17 @@ A driver whose own C++ holds `main()` is linked against the model without the qu
 - Path delays and timing checks in `specify` blocks and `$sdf_annotate` do nothing. The front end warns once for each of the three, `VFE_IGNORED`. Verilator warns for each use (SPECIFYIGN). The delayed signals of `$setuphold` and `$recrem` do work.
 - Before the first clock tick `$past`, `$rose`, `$fell`, `$stable` and `$changed` see the values that variables get in their declarations (IEEE 1800-2023 16.9.3, probe `pastinitial`). Verilator starts from 0. An expression with a net, a call, or a variable that starts as X still starts from 0.
 - The stochastic queue tasks (`$q_initialize`, `$q_add` and so on) are refused. They used to return 0 and do nothing.
+
+### Forms that Verilator's `vlt` drivers use (C# path)
+- Functions, tasks, variables, parameters, named blocks and interfaces through `$root` (probe `rootnames`). Before, calls were refused.
+- An element of a variable with several dimensions in an instance that comes later in the source, or in another top module, is found when all instances are known (probe `lateinstance`). Before, it silently read 0. A `foreach` over several dimensions of a variable in another instance is refused.
+- A macro from the command line (`+define+`, `-D`) wins over a `` `define`` in the source, with a warning (`override-macro`) if the text differs. `` `undef`` removes it, `` `undefineall`` doesn't. Verilator does the same; the standard says nothing about it.
+- `"""` strings are accepted unless `--std` or `--language` names a standard before IEEE 1800-2023. Two adjacent quotes and a third have no other legal reading. A backslash before a line break inside one keeps the line break, as in Verilator.
+- Directives of other tools, such as `` `suppress_faults``, `` `uselib`` and `` `protect``, are skipped. An unknown name is still an error.
+- Specify parameters are local parameters of their module, at its level and in `specify` blocks (probe `specparams`). For a pair of pulse limits, `PATHPULSE$`, the value is the first. SDF annotation can't change them.
+- A force may follow a net, also a forced one (probe `forcechain`). When a release and another release or read follow each other without a wait in between, forces that follow the released signal keep their value until the process waits.
+- A delay in an `always_ff` is accepted, although IEEE 1800-2023 9.2.2.4 forbids it (probe `delayedges`). Verilator accepts it too.
+- `--protect-ids` covers classes, methods, delays and attributes. Built-in method names, keywords, DPI names and text stay readable; member names in `%p` output are the hidden ones, as in Verilator. A design with `%m` in a text, or with `$c` code that names signals, is refused with this option.
 
 ### Covergroups (C# path)
 A covergroup of a module, interface, program, package or class counts its bins (IEEE 1800-2023 clause 19). `get_inst_coverage()`, `get_coverage()`, `start()`, `stop()`, `sample()` with arguments, clocking events, `iff`, crosses, automatic, array, `with`, `wildcard`, `ignore_bins`, `illegal_bins`, `default` and transition bins with repetitions work, also in classes and generate blocks.
@@ -1727,6 +1741,7 @@ A covergroup of a module, interface, program, package or class counts its bins (
 - `$get_coverage()` and the coverage file do not contain covergroups.
 
 ### Procedural checks, `force` and `assign`
+- After `release` of a net or variable the logic that depends on it runs at once, before the next statement of the same block. The order is free (4.7). Verilator runs it when the block waits.
 - A `force` or procedural `assign` follows its expression. A blocking write in the same step reaches the target before the next statement; a source changed by a continuous assignment reaches it when the logic settles.
 - A real forced onto an integer is rounded (6.12.2).
 - Not supported: a force of a concatenation from a variable, and a force whose expression reads a local variable or a net. These are refused.
@@ -1784,14 +1799,24 @@ adapter through `SYSTEMC_INCLUDE` and `SYSTEMC_LIBDIR` or in `/usr`. Without the
 - `%m` starts with `top` whatever the module instance is called, unless the model is generated with `--vpi`.
 - Tested on Linux with SystemC 2.3.4 only.
 
-## Nets that are constantly 1, at time 0
+## Edges at time 0, and random numbers
 
+- When logic makes a signal 1 at time 0, `@(posedge signal)` sees the edge, so an asynchronous reset that is high from the
+  start resets its registers. IEEE 1800-2023 allows both, because the logic races with the processes that start. Verilator
+  counts the edge with `-O0`, and with optimizations unless it folds the logic into the event. A register declared as 1 has
+  no edge (6.8), and neither has what only copies or inverts one of these or a pin.
+  XuanTie-E902 and E906 show it in `tb.x_uart_mnt.sout_flop`: its clock is `div_counter >= N ? 0 : 1`, which is 1 as soon
+  as the logic has run, so the register takes `sout` at time 0. Verilator gives 1 with `-O0` and 0 with `-O3`. The reset
+  clears the register in both. HummingbirdV2-E203 differs from optimized Verilator in 815 values, from
+  `tb_top.u_e203_soc_top.io_pads_qspi0_cs_0_o_oval` at time 0 on, and in none from Verilator with `-O0` (2,000 cycles).
 - A net driven by a constant 1 (`assign tck = 1'b1;`) has its value before the first process runs, so `@(posedge tck)` sees
   no edge. IEEE 1800-2023 would let the change from x to 1 count, in a race with the processes that start. Verilator counts
   it or not depending on what it inlines: with `-fno-inline` it gives VeloSim's result. RTLMeter's XiangShan has one such
   register, `dmiBypass.bar.bypass_reg`. It has no effect there.
 - The initial blocks of one module instance draw different random numbers, and all instances of the module the same ones
   (18.14.1). Verilator draws all of them from one sequence.
+- `+verilator+seed+N` changes all random numbers: those of `$urandom`, `$random`, `randomize()` and unset variables. Without
+  it, each run draws the same ones. `$get_initial_random_seed` returns N, or 0 without the option.
 
 ## Event lists that don't name everything the block reads
 

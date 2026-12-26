@@ -1,0 +1,90 @@
+# Random designs
+
+One C# program, in `generator/`, writes random SystemVerilog designs, runs each one on two simulators or on two of VeloSim's own
+models, reports every difference and shrinks it. The designs are legal, free of races and never read an unset value, so a difference
+is a fault in one of the two. [Hunter](../Hunter/README.md) uses it to test all the time.
+
+```sh
+export VFE=.../vfe-cs READER=.../velosim_csharp_uhdm VERILATOR=.../bin/verilator
+dotnet build -c Release tools/RandomDesigns/generator
+G="dotnet tools/RandomDesigns/generator/bin/Release/net11.0/generator.dll"
+$G 17 --size 0.3 > t.sv                                      # one design
+$G nightly --minutes 6 --out nightly                         # new seeds each day, sorted by whose fault it is
+$G compare 1 500 --out found                                 # against Verilator 5.050
+$G compare 1 500 --against trace,save,check,share,O3         # VeloSim's options against each other
+$G compare 1 500 --against four                              # four-state against two-state models
+$G compare 1 100 --with only,drives,waits                    # only these kinds of code: `Styles` in Expressions.cs lists them
+$G shrink found/s17.sv                                       # a shorter design with the same difference, in found/s17.min.sv
+```
+
+Without arguments it lists all commands and partners. The same seed and options always give the same design (`--plain`: one that
+Icarus 12 can probably read). `compare` exits with 1 if a design differs. `nightly` prints each finding with its seed as VELOSIM
+(certain), VERILATOR (certain) or CHECK, counts refused designs, writes `summary.txt`, and exits with 1 for VELOSIM or CHECK and with 2
+if nothing ran. To repeat one: `--first SEED --count 1`. `shrink` goes on from its last result.
+
+| File | Use |
+|---|---|
+| `Design.cs`, `Modules.cs`, `Pieces.cs`, `Processes.cs`, `Expressions.cs`, `Types.cs` | The generator, from the whole design down to its types |
+| `Objects.cs` | Classes, queues, maps and interfaces |
+| `Rows.cs` | Arrays whose elements are arrays (`--with rows`) |
+| `Scratch.cs` | Local arrays, queues, maps and texts in blocks, loops, functions and tasks (`--with scratch`) |
+| `Timed.cs` | Tasks that wait, clocking blocks, indexes far outside, generate conditions |
+| `Choices.cs` | All random choices |
+| `Simulators.cs` | Builds and runs the models. Its first lines list the environment variables |
+| `Runs.cs` | `compare` and `nightly` |
+| `Shrinker.cs` | `shrink` |
+| `Variation.cs`, `OwnDesigns.cs`, `Blame.cs` | `vary`, `own` and `blame`, for Hunter |
+| `c_functions.cpp` | The C functions that designs import |
+
+It needs Linux, clang 19, the .NET 11 SDK and, except with `--against`, Verilator 5.050. The shrinker always needs Verilator, to leave
+out designs with missing drivers. With four processors, 500 designs of the default size take about 5 minutes against Verilator.
+
+## How races are kept out
+
+- Each signal carries the set of clock edges after which it can change: P (rising), N (falling), D (divided clock).
+  A register on the divided clock reads only N and D. A latch with its own enable takes enable and data from different edges.
+- Combinational logic is a graph without loops between bits, although whole signals and blocks may look like loops.
+- `always @(a) b = x` is only made of plain registers that change together.
+- A second clock (Q) never changes at the time of another edge, of the reset or of a print.
+- A process that waits acts at a clock edge like a register, or 4 time units after one, when nothing else happens (T).
+- How often an assertion fails is counted, because the order of printed messages is free.
+- A reset that is active from the start loads the start values, because simulators may count its edge at time 0 or not.
+- Indexes stay inside their range, divisors are never zero, every variable has a start value.
+
+The random numbers are those of Python's `random.Random(seed)`, because the generator was a Python program first and seeds keep their designs.
+
+## Reading the results
+
+- Verilator 5.050 refuses about 5% of the designs, and about 1% differ because of its own faults. Known ones: a narrow
+  cast of a wide right shift, double shifts that are merged, and a signed right shift by at least the width. Check the standard for each difference.
+- More known faults of Verilator 5.050: actions of assertions run before other processes read what they write at the same edge
+  (the designs copy their counters at the other edge), `cover property` never runs its action, `get` of a mailbox misses
+  logic that reads the variable, arguments of `push_back` are calculated with too few bits, and `'{default: ...}` is refused
+  for some arrays of enumerations.
+- A `force` on a signal of one instance sometimes reaches another instance of the module in Verilator 5.050. The generator forces
+  only signals of the module that has one instance.
+- An element of an unpacked array pattern, `'{signed >>> n, ...}`, is shifted as unsigned by Verilator 5.050 if the elements of the
+  array are unsigned, and `'{signed / n, ...}` is divided as unsigned. A forced signal that is the index of a nonblocking store still has its old value there.
+- Initial blocks may write one signal together, but at time 0 each writes other parts of it.
+- Some registers have no start value. Both simulators start them with 0 here, so they are not a difference in two-state models.
+- An inverted clock behind a gated or another inverted clock may count an edge at time 0. The standard leaves that open, and
+  the generator avoids it.
+- Verilator takes a packed array of a signed named type for signed, although the array as a whole is unsigned (IEEE 1800-2023
+  7.4.1). `{p.a, p.b} = {p.b, p.a}` on interface variables gives both the same value there. The generator leaves both out, unless
+  the generator gets `--known-faults`.
+- Verilator 5.050 stores to another bit or element when an index is outside (`--with far` writes such designs), orders negative
+  keys of maps as if they were unsigned, reads elements that a slice of an empty queue doesn't have, loses drives of a clocking
+  output that has a skew while an earlier one is on its way, refuses casts like `e_t'(8'(8'h80 + e))` in some functions, and
+  refuses two instances of a module with an `interface` port.
+- Verilator 5.050 stores calculated elements of a pattern for a queue or a dynamic array with too many bits (`bit [2:0] q[$] = '{a}`),
+  gives them the sign of the array's elements, and prints `1'(a)` with all bits of a signed `a`.
+- Four-state models refuse many designs with arrays or records. That is a clear error and not a difference.
+- Legal differences at time 0 between two-state and four-state models, which `generator --four` avoids: a falling clock edge from x to 0,
+  and `always @(a)` or `always @*` blocks, which don't run until something changes.
+- Faults of Verilator 5.050 with arrays of arrays, which the generator avoids except with `--known-faults`: it keeps too many bits
+  of what is calculated in a pattern for a row, walks a fixed array of queues as if its first index were 0, pops once per element
+  when a row with a fixed size goes to a variable, takes a negative index for a very large one, and stops with an internal error
+  when both sides of an assignment ask for the size of the queue or a fixed row has elements over 64 bits. `next()` and `prev()` of
+  an associative array find nothing when the key isn't in it.
+- A method of a class inside a module sometimes sees the new value of a signal at the clock edge that stores it in Verilator 5.050.
+  Print the signal before the edge: the method has to use that value.

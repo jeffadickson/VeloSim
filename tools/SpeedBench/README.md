@@ -28,7 +28,8 @@ It needs clang-19, cmake, ninja, make, git, Python 3 with PyYAML, the .NET 11 SD
 - Both get the same C++ compiler, the same options and one thread. VeloSim's models have no threads yet.
 - The time is processor time. The time of a run that stops after one cycle is subtracted, so start-up doesn't count.
 - Each run is made long enough to take several seconds on its simulator. A slower simulator therefore covers fewer
-  cycles of the same program. Programs that end too early are marked in the report.
+  cycles of the same program. Programs that end too early are marked in the report. XiangShan is the exception: both
+  simulators run its first 25,000 cycles.
 - The two simulators take turns, and the report gives the median.
 - The report calls a timing uncertain, and says why, when other programs used the machine meanwhile, when Windows was
   busy before, between or after the runs (under WSL), or when the runs of one simulator differ by more than 15%. Don't tune against
@@ -37,6 +38,9 @@ It needs clang-19, cmake, ninja, make, git, Python 3 with PyYAML, the .NET 11 SD
   cycles. Its speed is not reported.
 - The waveform check uses separate models, after the timed runs. It covers the signals that both simulators record,
   except the numbers of opened files, which each simulator chooses itself.
+- If the waveforms differ, VeloSim's is compared again with that of a Verilator model built with `-O0`, and only what still
+  differs is reported. Where the standard leaves the order open, mostly at time 0, Verilator's optimizations can change
+  its answer. Signals that may differ even then are named one by one in `known_waves.yaml`, with the reason.
 - Both waveform tools check every pair, which is a test of WaveForge's as well. The report has each verdict and time,
   and WaveForge's count of values that a file writes twice at one time. Those are not differences. If
   they disagree, the two waveforms stay in `ROOT/disagreements/DATE/DESIGN` for five nights.
@@ -66,7 +70,9 @@ with `--record`.
 The core set runs every night: `FIR-direct`, `FIR-bank`, `FFT-stream`, `FFT-parallel` (in `designs/`), `RV32I`
 (`examples/rv32i_core.sv`), `PicoRV32` with Dhrystone, and `Servant`, `VeeR-EH1` and `XuanTie-E902` from
 [RTLMeter](https://github.com/verilator/rtlmeter) with CoreMark. After them come the twelve in `designs/open/`, also
-every night. RTLMeter's other designs fill the time that is left, those not run for the longest time first.
+every night, and then `XiangShan` with CoreMark. Its models take the longest to build, so its waveforms are compared only
+every fourth night. Verilator's models are kept between nights. RTLMeter's other designs fill the time that is left, those
+not run for the longest time first.
 
 `designs/open/designs.yaml` lists open source designs that stress other things than processors do: ciphers, floating point,
 a JPEG decoder, a memory controller, a network controller, an AXI crossbar and a network of routers. The script clones their
@@ -94,7 +100,12 @@ which writes those values to a file (`velosim_csharp_uhdm --save-state`).
 
 The results go to `ROOT/state-results/latest.md` and `latest.json`. The exit status is 1 if a design differs. Wires that the
 optimizer removed are not compared, nor are registers that nothing reads. The two simulators may legally differ in the
-order of simultaneous events, so a difference needs a look before it counts as a bug.
+order of simultaneous events, so a difference needs a look before it counts as a bug. The same text in another order, and
+bits that change when VeloSim runs with another random seed, are listed as notes and don't count as differences.
+
+With `--stop-at HH:MM` there may not be time for every design. Each run starts with the designs whose last turn is longest
+ago (`ROOT/state-results/turns.json`), so all of them get their turn over a few nights. The report names the commits that
+were compared and the designs that were left out, each with the date, commit and result of its last comparison.
 
 ## Results
 
@@ -110,3 +121,24 @@ counts for the statement that calls it. The number before a statement is its lin
 `ROOT/results/latest.md` is the report of the last night and `ROOT/results/nights/` has the numbers of every night. The
 column "Since the last night" compares with the last run of that design on the same machine. "Unchanged logic" says
 whether VeloSim's model skips logic whose inputs didn't change, or why it recalculates everything.
+
+`ROOT/results/attention.md` is the short list of what someone should look at, made by `attention.py`. It says "0 open" on
+a good night. It lists wrong results, waveforms that differ, builds and runs that failed, designs that became slower or are
+behind Verilator, and new settle loops, each with the night it began, and the merges since the last good run. A
+slowdown counts when the median and the fastest runs both fell, against the last three good nights, by more than the
+design's normal variation from night to night explains, and by at least 8% (25% until there are three good nights).
+After five slow runs in a row the new speed counts as normal. A design that wasn't run tonight keeps what its last run
+showed.
+
+## Learned groups
+
+VeloSim runs settled logic in groups and skips a group when nothing that it reads has changed. By default the size of the
+logic decides what shares a group. `velosim_csharp_uhdm --learn-groups` makes a model that notes which logic really runs
+together, and writes that at its end to the file in `VELOSIM_GROUPS`. With `--groups FILE` the reader then joins what ran
+together. The file only changes the speed. It is a text file, sorted by module, instance and signal, so it stays useful
+when other parts of the design change: new instances of a known module take over what the module's first instance
+showed, and unknown logic gets small groups of its own. If the file is missing, damaged, of another version or knows less than half
+of the logic, the reader says so and makes the usual model. So it does for small models that can also run everything.
+
+`learn_groups.py` does all of this for one design, times the result against the usual model in turns, and keeps the
+learned groups only if they are faster. Its `--help` has an example.

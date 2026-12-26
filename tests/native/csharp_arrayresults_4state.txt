@@ -1,0 +1,54 @@
+05 xx xx xx
+'' '0' '' x yy 0
+d 0.500000 2.000000
+'' f 3.000000
+0 0 0
+xxxx x1z0 xxxx
+xx xx xx xx
+zAllo
+-1 0 1.5 0
+01 05 xx xx
+'' '1' '' x yy 1
+d 0.500000 2.000000
+'' f 3.000000
+2 3 4
+xxxx x1z0 x1z0
+01 xx xx xx
+hzllo
+-2 64 1.5 1
+01 02 03 02
+'' '2' '' x yy 2
+d 0.500000 2.000000
+'' f 3.000000
+0 6 8
+xxxx x1z0 x1z0
+xx xx xx xx
+hCzlo
+-3 c8 1.5 10
+03 xx xx 05
+'2!' '2' '' x yy 3
+d 0.500000 2.000000
+'' f 3.000000
+6 0 12
+xxxx x1z0 x1z0
+xx 03 xx xx
+hDlzo
+-4 12c 1.5 11
+05 xx xx xx
+'2!' '2' '' x yy 4
+d 0.500000 2.000000
+'' f 3.000000
+8 12 0
+xxxx x1z0 x1z0
+xx xx xx xx
+hEllz
+-5 190 1.5 100
+05 05 xx xx
+'2!' '2' '' x yy 5
+d 0.500000 2.000000
+'' f 3.000000
+10 15 20
+xxxx x1z0 x1z0
+xx xx 05 xx
+hFllo
+-6 1f4 1.5 101

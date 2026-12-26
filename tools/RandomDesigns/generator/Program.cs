@@ -1,0 +1,88 @@
+using System.Globalization;
+using System.Numerics;
+using RandomDesigns;
+
+const string Help = """
+    Random SystemVerilog designs, and what to do with them. See tools/RandomDesigns/README.md.
+
+    generator SEED [--size 1.0] [--four] [--plain] [--known-faults] [--with KINDS] > t.sv     one design
+    generator SEED --count N --to FOLDER                                        N designs from SEED on, as FOLDER/SEED.sv
+    generator compare FROM TO [--against verilator] [--size 0.3] [--jobs 4] [--out random-found] [--seeds 5,17] [--with KINDS]
+    generator nightly [--minutes 6] [--jobs N] [--size 0.3] [--first SEED] [--count N] [--out random-nightly]
+    generator shrink FILE [--against verilator] [--jobs 4] [--limit 100] [--class]     --class only prints what goes wrong
+    generator vary FILE SEED                                                    a variation of a small design
+    generator own REPOSITORY FOLDER [--skip REGEX]                              one file for each testbench of a repository
+    generator blame FOLDER --root ROOT [--against PARTNER] [--back 120] [--jobs 3]     which merge brought Hunter's failure in FOLDER
+
+    --with: kinds of code that each design should have, such as objects,buses. With "only" in front it has no others.
+    --against: verilator, verilator-O0 (without its optimizer), icarus, trace (records waveforms), save (can save its state), nofold (keeps
+    every wire), share (equal instances share their code), check (stops when skipped logic would have changed something), groups and
+    groups2 (the same with made-up groups of logic), O3, vector (O3 with this processor's instructions), gcc, four (four-state, alone).
+    """;
+
+Dictionary<string, string> named = []; List<string> plain = []; string[] flags = ["--four", "--plain", "--known-faults", "--class"];
+for (var i = 0; i < args.Length; i++)
+    if (!args[i].StartsWith("--")) plain.Add(args[i]);
+    else if (flags.Contains(args[i])) named[args[i]] = "";
+    else if (i + 1 < args.Length) named[args[i]] = args[++i];
+    else return Wrong($"{args[i]} needs a value");
+
+string Text(string name, string other) { var v = named.GetValueOrDefault(name, other); named.Remove(name); return v; }
+T Number<T>(string name, T other) where T : IParsable<T> => named.Remove(name, out var v) ? T.TryParse(v, CultureInfo.InvariantCulture, out var n) ? n : throw new Failed($"{name}: {v} is no number") : other;
+bool Flag(string name) => named.Remove(name);
+void Done() { if (named.Count > 0) throw new Failed($"can't use {string.Join(" ", named.Keys)}"); }
+static int Wrong(string text) { Console.Error.WriteLine($"generator: {text}\n\n{Help}"); return 2; }
+static long Seed(string s) => long.TryParse(s, out var n) ? n : throw new Failed($"{s} is no seed");
+
+int Run()
+{
+    var against = Text("--against", "verilator");
+    switch (plain)
+    {
+        case [var s] when BigInteger.TryParse(s, out var seed):
+        {
+            var size = Number("--size", 1.0); bool four = Flag("--four"), known = Flag("--known-faults"), easy = Flag("--plain"); var count = Number("--count", 0); string to = Text("--to", ""), with = Text("--with", ""); Done();
+            if (count == 0) { using var o = Console.OpenStandardOutput(); o.Write(System.Text.Encoding.UTF8.GetBytes(Gen.Make(seed, size, four, known, easy, with))); return 0; }
+            if (to == "") throw new Failed("--count needs --to FOLDER");
+            Directory.CreateDirectory(to);
+            for (var i = 0; i < count; i++) File.WriteAllText(Path.Combine(to, $"{seed + i}.sv"), Gen.Make(seed + i, size, four, known, easy, with));
+            return 0;
+        }
+        case ["compare", .. var range]:
+        {
+            var some = Text("--seeds", ""); var size = Number("--size", 0.3); var jobs = Number("--jobs", 4); string keep = Text("--out", "random-found"), with = Text("--with", ""); Done();
+            var seeds = some != "" ? some.Split(',').Select(Seed) : range is [var a, var b] && Seed(a) is var first && Seed(b) is var last && last >= first ? Enumerable.Range(0, (int)(last - first + 1)).Select(i => first + i) : throw new Failed("compare FROM TO");
+            return Runs.Compare(new(), seeds, against.Split(','), size, jobs, keep, with);
+        }
+        case ["nightly"]:
+        {
+            var minutes = Number("--minutes", 6.0); var jobs = Number("--jobs", Environment.ProcessorCount); var size = Number("--size", 0.3);
+            var first = Number("--first", (DateTime.Now.Date - new DateTime(2025, 1, 1)).Days * 100_000L); var count = Number("--count", 99_999); var keep = Text("--out", "random-nightly"); Done();
+            return Runs.Nightly(new(), minutes, jobs, size, first, count, keep);
+        }
+        case ["shrink", var file]:
+        {
+            var jobs = Number("--jobs", 4); var limit = Number("--limit", 100); var only = Flag("--class"); Done(); var shrinker = new Shrinker(new(), against);
+            if (only) Console.WriteLine(shrinker.ClassOf(File.ReadAllText(file)) ?? "nothing"); else shrinker.Shrink(file, jobs, limit);
+            return 0;
+        }
+        case ["vary", var file, var s]: Done(); Console.Write(Variation.Of(File.ReadAllText(file), Seed(s))); return 0;
+        case ["own", var repository, var to]: { var skip = named.Remove("--skip", out var v) ? v : null; Done(); OwnDesigns.Make(repository, to, skip); return 0; }
+        case ["blame", var folder]:
+        {
+            var root = Text("--root", ""); var back = Number("--back", 120); var jobs = Number("--jobs", 3); Done();
+            if (root == "") throw new Failed("blame needs --root");
+            new Blame(root, jobs).Find(folder, against, back); return 0;
+        }
+        default: return Wrong(args.Length == 0 ? "what to do?" : $"can't use {string.Join(" ", args)}");
+    }
+}
+
+var code = 1;
+Gen.LargeStack(() =>
+{
+    try { code = Run(); }
+    catch (Failed e) { Console.Error.WriteLine($"generator: {e.Message}"); code = 2; }
+    catch (Exception e) { Console.Error.WriteLine($"generator: {e}"); }
+}).Join();
+return code;

@@ -326,7 +326,9 @@ void sva_assertions() {
     CHECK(contains(r.header_source, "if (_sva_edge0_ && _ctx->assertions().enabled(1u))"), "clocked assertions respect the host context");
     auto four = o;
     four.four_state = true;
-    auto missing = emit_text("module a(input clk, input d); assert property (@(posedge clk) d); endmodule", "a", four);
+    auto known = emit_text("module a(input clk, input d); assert property (@(posedge clk) d); endmodule", "a", four);
+    CHECK(known.ok() && contains(known.header_source, "_sva_tick();") && contains(known.header_source, "vsim_rt::lv_posedge"), "four-state models check concurrent assertions");
+    auto missing = emit_text("module a(input clk, input [3:0] d); property p; logic [3:0] v; @(posedge clk) (d[0], v = d) |=> d == v; endproperty assert property (p); endmodule", "a", four);
     CHECK(!missing.ok(), "never silently omit an unsupported four-state property");
     CHECK(contains(r.header_source, "_svh"), "sampled-value history emitted");
     CHECK(contains(r.header_source, "++_sva_fail_count"), "immediate assertion failure counter emitted");
@@ -554,7 +556,7 @@ void name_resolution() {
         auto r = emit_text("module t; int q[$]; int qv[$]; int m[int]; int s;\n"
                            "  initial begin q.sort; qv = q.min; qv = q.max; s = m.sum; end endmodule\n", "t");
         CHECK(r.ok(), "array methods: bare q.sort, queue-valued min/max, assoc sum");
-        CHECK(contains(r.header_source, "std::sort(a0_q.begin(), a0_q.end())"), "parenthesis-free method call statement q.sort;");
+        CHECK(contains(r.header_source, "std::sort(a0_q.begin(), a0_q.end()"), "parenthesis-free method call statement q.sort;");
         CHECK(contains(r.header_source, "if (_found) a1_qv.push_back("), "qv = q.min returns a queue (empty for an empty source)");
     }    {
         auto r = emit_text("module t; int q[$]; int qv[$]; int qi[$]; int s;\n"
@@ -712,7 +714,9 @@ void qualification_boundaries() {
     CHECK(live.ok() && contains(live.header_source, "_force_from"), "timed force keeps a live source");
     auto live_expr = emit_text("module top; logic a; wire b; assign b=0; initial begin force b=~a; #1 release b; end endmodule", "top", opts);
     CHECK(live_expr.ok() && contains(live_expr.header_source, "_force_from"), "timed unary force expression keeps a live source");
-    for (const char* bad : {"force b=b;", "force a=b;", "force b=a+b;"}) {
+    auto live_net = emit_text("module top; logic a; wire b; assign b=0; initial begin force a=b; #1 release a; end endmodule", "top", opts);
+    CHECK(live_net.ok() && contains(live_net.header_source, "_force_from"), "timed force of a variable keeps a net as its live source");
+    for (const char* bad : {"force b=b;", "force b=a+b;"}) {
         auto rejected = emit_text(std::string("module top; logic a; wire b; initial begin ") +
                                   bad + " #1 $finish; end endmodule", "top", opts);
         CHECK(!rejected.ok(), "unsupported force dependency must not become a snapshot");
@@ -722,7 +726,9 @@ void qualification_boundaries() {
           "a slice force with a dynamic source keeps following the source");
     opts.four_state = true;
     auto four_force = emit_text("module top; logic a; initial begin force a = 1; end endmodule", "top", opts);
-    CHECK(!four_force.ok(), "four-state mode must reject unsupported force rather than substituting two-state");
+    CHECK(four_force.ok() && contains(four_force.header_source, "vsim_rt::lv_under("), "a four-state force holds the value above later stores");
+    auto four_element = emit_text("module top; logic a [2]; initial begin force a[1] = 1; end endmodule", "top", opts);
+    CHECK(!four_element.ok(), "four-state mode must reject unsupported force rather than substituting two-state");
     opts.four_state = false;
     auto random = emit_text("class C; rand bit x; endclass module top; C c; int r; "
                             "initial begin c = new; r = c.randomize(); end endmodule", "top", opts);
@@ -1371,7 +1377,7 @@ void wave232_regressions() {
             "always @(posedge clk) begin b <= a[idx+:4]; a[idx+:4] <= 4'hA; end endmodule",
             "top", opts);
         CHECK(r.ok() && contains(r.header_source, "vsim_slice_shr(") &&
-              contains(r.header_source, "l < 0 ? ((-l >= 64) ? 0ULL") &&
+              contains(r.header_source, "l < 0 ? (l <= -64 ? 0ULL") &&
               contains(r.header_source, "static_cast<uint64_t>(-"),
               "B2: negative runtime lo supported in vsim_slice_shr and narrow emit_store");
     });
@@ -2043,7 +2049,7 @@ void wave233_regressions() {
         opts.require_executable_timing = false;
         auto r = velosim::compiler::emit_cpp26_model(db, opts);
         CHECK(r.ok() && !contains(r.header_source, "-2") &&
-              contains(r.header_source, "+ 2"),
+              contains(r.header_source, "& 0xfffff3ULL)"), // stores bits 3:2 and keeps the others
               "W233-7: 2-D LogicTypespec on VpiStructMember PartSelect skips outer range remap");
     });
 
@@ -2441,7 +2447,7 @@ void wave236_regressions() {
         CHECK(r.ok() && contains(r.header_source, "bool _init_done = false;") &&
               contains(r.header_source, "_init_done = true;") &&
               contains(r.header_source, "() {\n    if (!_init_done) return false;") &&
-              contains(r.header_source, "if ((_vis && "),
+              contains(r.header_source, "const bool _on32 = _vis && ") && contains(r.header_source, "if (_on32)"),
               "W236-3: always_comb unique case guards qualifierViolation with _init_done");
     });
 
