@@ -10,10 +10,10 @@
 - **NVDLA** failed since 2026-12-25, last run 2026-12-25: generate: stopped after 300 s
 - **BlackParrot** failed since 2026-12-25, last run 2026-12-25: run: not finished after 150 s
 - **OpenTitan** failed since 2026-12-25, last run 2026-12-25: generate: stopped after 300 s
-- **AXI-Crossbar** behind Verilator since 2026-12-25, last run 2026-12-25: 0.21 of Verilator's speed
-  - Functions: `vsim_rt::Wide<96u> vsim_rt::Wide<768u>::extract<96u>` 5%, `eval_p0` 4%, `void vsim_rt::Wide<1953u>::set_wide<74u>` 4%
-  - 1.3%, line `336: uint64_t rest = to[0] & below(off);`
-  - 0.4%, line `339: if (off + tail <= 64) to[n - 1] = (to[n - 1] & ~below(off + tail)) | rest;`
+- **AXI-Crossbar** behind Verilator since 2026-12-25, last run 2026-12-26: 0.93 of Verilator's speed
+  - Functions: `eval_p0` 8%, `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 6%, `_settle_part27` 4%
+  - 0.7%, line `80442: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x400ULL)) != 0)) { try { seq742(); } catch (const ModelExit&`
+  - 0.5%, line `80448: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x10000ULL)) != 0)) { try { seq751(); } catch (const ModelExi`
 - **HummingbirdV2-E203** behind Verilator since 2026-12-25, last run 2026-12-25: 0.65 of Verilator's speed
   - Functions: `_sva_tick` 16%, `eval_p0` 14%, `void vsim_rt::mark_changed<Vt::NbaRegs0, 1163ul, 780ul>` 9%
   - 2.6%, line `137154: const uint64_t _levels = static_cast<uint64_t>(c0) | static_cast<uint64_t>(c1) << 1 | static_cast<uint`
