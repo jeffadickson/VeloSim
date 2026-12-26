@@ -1346,6 +1346,118 @@
      "3207: const bool t1 = (c0 && !prev_e0_0);": 1.1,
      "72: next[w.idx] = static_cast<T>((static_cast<uint64_t>(next[w.idx]) & ~w.mask) | w.val);": 1.1
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.34,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.05,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 299,
+    "only_velosim": 3,
+    "only_verilator": 0,
+    "bytes": 22000069
+   }
+  },
+  "CVFPU": {
+   "program": "random double and single precision operations",
+   "started": "00:35",
+   "build": {
+    "velosim": {
+     "elaborate": 3.6,
+     "generate": 3.0,
+     "compile": 9.8
+    },
+    "verilator": {
+     "verilate": 1.2,
+     "compile": 10.1
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 20657
+   },
+   "speed": {
+    "velosim": {
+     "rate": 994253.8004742987,
+     "slowest": 845271.6581142765,
+     "fastest": 1006510.7911972876,
+     "cycles": 3415228,
+     "seconds": 3.435,
+     "start": 0.002,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 796177.0761511525,
+     "slowest": 426330.44088024617,
+     "fastest": 811678.0339469727,
+     "cycles": 2500000,
+     "seconds": 3.14,
+     "start": 0.002,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.34,
+    "windows_before": 66.0,
+    "windows_between": [
+     58.0,
+     25.0,
+     25.0,
+     37.0
+    ],
+    "others": 0.27,
+    "windows_after": 100.0
+   },
+   "hot": {
+    "samples": 2035,
+    "functions": {
+     "_settle_plain0": 37.3,
+     "_settle_plain1": 22.5,
+     "_settle_plain2": 5.6,
+     "_settle_plain3": 4.0,
+     "_sva_tick": 3.6,
+     "eval_p0": 3.1,
+     "commit0": 2.6,
+     "_seq_group0_0": 2.5,
+     "_settle_after": 1.9,
+     "_sense2": 1.4
+    },
+    "lines": {
+     "24791: vsim_rt::copy_registers<NbaRegs0>(R0, N0);": 1.5,
+     "23460: if (const bool _on = _timer.step(!_due && !_woken, _ctx ? _ctx->time() : 0); _on != _checks) _use_checks(_on);": 0.9,
+     "25840: _osc_tick(); if (_finished) return; _sva_tick(); if (!_finished) eval_p0(); if (!_finished) _sva_observe(); if (!_finished && _sva_pending) _sva_react();": 0.8,
+     "15806: s695_in_tmp = vsim_bits_back(vsim_rt::Wide<109>((s594_sum_0)));": 0.7,
+     "24792: }": 0.6,
+     "279: Wide r = *this; const uint64_t in = s < Bits ? ~0ULL : 0ULL; const unsigned bs = static_cast<unsigned>(s & 63);": 0.6,
+     "20659: s823_is_up_cast = static_cast<uint8_t>(static_cast<uint64_t>(fn3_fp_width(static_cast<uint64_t>(s87_dst_fmt_i)) > fn3_fp_width(static_cast<uint64_t>(s64_fmt))));": 0.6,
+     "20541: void _settle_plain1(const uint64_t _moved) {": 0.6,
+     "20986: s2799_in_tmp = static_cast<uint64_t>(vsim_bits_back(static_cast<uint64_t>(static_cast<uint64_t>(s2687_encoded_mant)), 64u));": 0.5,
+     "21021: s2798_index_nodes_12 = static_cast<uint8_t>(((static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint64_t>(s2797_sel_nodes_5)) == 0x1ULL) != 0) ? static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>(((s": 0.5
+    }
    }
   }
  },
