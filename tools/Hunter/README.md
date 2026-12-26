@@ -1,0 +1,25 @@
+# Hunter
+
+Tests VeloSim with random designs all the time and writes down only new failures. The designs come from
+[tools/RandomDesigns](../RandomDesigns/README.md).
+
+```sh
+tools/Hunter/hunter.sh            # all the time
+tools/Hunter/hunter.sh --count 100   # this many
+```
+
+`hunter.sh` needs what tools/RandomDesigns needs, Icarus and GitHub access. It fetches and builds the newest main and runs
+`hunter.cpp`, except between 11:50 PM and 7:00 AM. It keeps clones, builds and scratch files in `ROOT` (`~/velosim-random`) and results in
+`OUT` (`/mnt/j/dev/hunter`). `touch ~/velosim-random/stop` stops it, and the next start goes on with the next seed.
+
+- `findings.md` has the new failures with seed and small example, and is the only file to read. `status.txt` has the counts.
+- A failure is tried twice, then shrunk. Where VeloSim and Verilator differ, Verilator without its optimizer and Icarus decide, if they can.
+  Icarus 12 can read hardly any whole design (no unpacked structures, no `inside`), so it mostly helps with the small examples.
+- A difference that these two put on Verilator is only counted. So is a repeat: the same message or the same small example, apart from numbers.
+  `log/` lists every one with its seed and the reason, so a wrong decision can be found.
+- To silence a fault that Verilator is known to have, add a line to `known.txt`: `verilator`, a tab, a regular expression for the small
+  example, a tab, the reason. When a failure is dealt with, move its folder from `new/` to `done/`.
+- Three of ten designs run on a model built with `-O3 -march=native`, one on a four-state model, and the others on quick builds.
+- It uses six processors at most (`--jobs`) at the lowest priority, and waits while a speed run or nightly holds its lock.
+- Logs come from LogForge and stay below 8 MB. Designs that agree are only counted. Results are RailwayForge values: what a design printed,
+  or the class of failure and its text.
