@@ -89,18 +89,21 @@ class Ctx:
 
 
 class Gen:
-    def __init__(g, seed, size, four=False, known_faults=False):
+    def __init__(g, seed, size, four=False, known_faults=False, plain=False):
         g.r = random.Random(seed); g.seed = seed; g.size = size
         g.default_ok = True
         g.structs = []; g.ustructs = []; g.unions = []; g.pkgfuncs = []; g.pkgparams = []; g.modules = []; g.n = 0
         r = g.r
         g.style = {k: r.random() for k in ("wide", "signed", "arrays", "structs", "pieces", "merge", "latch", "neg", "gate", "div", "async", "partial", "inst", "func", "genfor", "params", "loops", "usel", "enum", "mem", "iface", "task", "clk2", "delay", "ranges", "union", "pack", "math", "hoist", "genif", "instarr", "words", "named",
             "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined", "tied", "knots", "writers", "many", "clocks", "reports", "calls")}
-        g.four, g.known_faults = four, known_faults   # a clock from outside and only what four-state models know
+        g.four, g.known_faults, g.plain = four, known_faults, plain   # a clock from outside and only what four-state models know
         if g.four:
             g.style.update({k: 0 for k in ("neg", "task", "clk2", "delay", "hoist", "iface", "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined", "knots", "writers", "many", "clocks", "reports", "calls")})
             # Four-state models refuse many designs with arrays, so half of the designs go without them.
             if seed % 2: g.style.update({k: 0 for k in ("arrays", "structs", "union", "mem", "words", "math", "async", "instarr", "named", "ranges")})
+        if g.plain:   # only what Icarus 12 reads
+            g.style.update({k: 0 for k in ("structs", "union", "arrays", "mem", "words", "enum", "named", "math", "task", "delay", "iface", "hier", "derived", "assert", "import", "text", "containers", "process", "bounds",
+                                           "joined", "knots", "writers", "many", "reports", "calls", "tied", "ranges", "instarr", "merge", "neg", "clk2", "hoist", "rst0", "syncreset", "clocks")})
         # Logic that can never change is removed only in designs without assertions, so half of the designs with much of it have none.
         if g.style["tied"] > 0.5 and seed % 2: g.style["assert"] = 0
         g.enums = []; g.named = []; g.head = []; g.delay = ""; g.use2 = False
@@ -173,7 +176,7 @@ class Gen:
             g.structs.append(half); fs.append(half)
             fs += [x for x in g.structs[:-1] if x.w == w]; r.shuffle(fs)
             g.unions.append(Un(f"n{i}_t", [(f"m{j}", t) for j, t in enumerate(fs)]))
-        if g.p(0.4):
+        if g.p(0.4) and not g.plain:
             g.ustructs.append(Us("u0_t", [(f"f{j}", g.ptype()) for j in range(r.randint(2, 4))]))
 
     def make_enums(g):
@@ -326,6 +329,7 @@ class Gen:
             return f"({a} {r.choice('/%')} ({b} | {o}))", max(wa, wb), sa and sb
         if q < 0.935:
             a, w, s = X()
+            if g.plain: return f"(^{a})", 1, False
             if w > 24: a, w, s = f"8'({a})", 8, s
             items = []
             for _ in range(r.randint(1, 4)):
@@ -348,7 +352,9 @@ class Gen:
         if q < 0.975:
             a, w, s = X(); return (f"(^{a})" if g.four else f"{r.choice(['$onehot', '$onehot0'])}({a})"), 1, False
         if q < 0.977:
-            a, w, s = g.leaf(c, d); return f"({w}'({{<<{r.choice(['', ''] + [x for x in ('2', '4', '8', '3') if int(x) < w])}{{{a}}}}}) | 1'd0)", w, False   # Verilator misplaces a source of less than a slice
+            a, w, s = g.leaf(c, d)
+            if g.plain: return a, w, s
+            return f"({w}'({{<<{r.choice(['', ''] + [x for x in ('2', '4', '8', '3') if int(x) < w])}{{{a}}}}}) | 1'd0)", w, False   # Verilator misplaces a source of less than a slice
         if q < 0.985:
             return f"({g.bit(d-1, c)} {r.choice(['&&', '||'])} {g.bit(d-1, c)})", 1, False
         fs = [f for f in c.funcs if not f.get("out")]
@@ -439,7 +445,7 @@ class Gen:
             e, w, s = g.expr(2, c)
             if w > 6 or s: w = r.randint(1, 5); e = f"{w}'({e})"; e = f"unsigned'({e})" if s else e
             z = g.p(0.35); kw = "casez" if z else r.choice(["case", "case", "unique case", "priority case"])
-            ins = z and g.p(0.4) and not g.four
+            ins = z and g.p(0.4) and not g.four and not g.plain
             if ins: kw = "case"
             out = [f"{kw} ({e}){' inside' if ins else ''}"]; seen = set()
             for _ in range(r.randint(1, 5)):
@@ -463,7 +469,7 @@ class Gen:
             if fe and g.p(0.3):
                 s = r.choice(fe); o = s.t.off
                 return [f"foreach ({s.name}[{v}]) begin"] + ["  " + l for l in g.stmts(tg, op, c.with_(loops=c.loops + [(f"({v} - {o})" if o else v, s.t.n)]), d - 1)] + ["end"]
-            if g.p(0.15):
+            if g.p(0.15) and not g.plain:
                 c2 = c.with_(loops=c.loops + [(v, n)]); q = r.random()
                 body = ["    " + l for l in g.stmts(tg, op, c2, d - 1)] + [f"    {v}++;"]
                 hd, tl = (f"while ({v} < {n}) begin", "end") if q < 0.4 else (f"repeat ({n}) begin", "end") if q < 0.7 else ("do begin", f"end while ({v} < {n});")
@@ -471,8 +477,9 @@ class Gen:
             c2 = c.with_(loops=c.loops + [(v, n)])
             hd = f"for (int {v} = 0; {v} < {n}; {v}++) begin" if g.p(0.75) else f"for (int {v} = {n-1}; {v} >= 0; {v}--) begin"
             body = ["  " + l for l in g.stmts(tg, op, c2, d - 1)]
-            if g.p(0.12): body.append(f"  if ({g.bit(1, c2)}) {r.choice(['break', 'continue'])};")
+            if g.p(0.12) and not g.plain: body.append(f"  if ({g.bit(1, c2)}) {r.choice(['break', 'continue'])};")
             return [hd] + body + ["end"]
+        if g.plain: return g.stmts(tg, op, c, d - 1)
         # A block with a local variable.
         t = g.vec() if g.p(0.6) else g.ptype(); v = g.new("v")
         out = ["begin", f"  automatic {t.decl()} {v} = {g.value(t, 2, c)};"]
@@ -574,7 +581,7 @@ class Gen:
 
     def block(g, kind, body, reads):
         if kind in ("assign", "gen", "raw"): return body
-        if kind == "comb" or g.four: hd = "always_comb"
+        if kind == "comb" or g.four or g.plain: hd = "always_comb"
         elif kind == "star": hd = g.r.choice(["always @*", "always @(*)"])
         else: hd = "always @(" + g.r.choice([" or ", ", "]).join(reads + ["t0"]) + ")"   # t0 runs it once, whatever happens at time 0
         return [hd + " begin"] + ["  " + b for b in body] + ["end"]
@@ -651,21 +658,21 @@ class Gen:
                 continue
             if latch_ok and g.p(0.12):
                 s = Sig(g.new("l"), g.type(), "Nn"); c = Ctx(sigs); q = r.random()
-                if g.four or g.p(0.6): decl.append(f"{s.decl()} = {g.init(s.t)};")
+                if g.four or g.plain or g.p(0.6): decl.append(f"{s.decl()} = {g.init(s.t)};")
                 else: decl.append(f"{s.decl()};"); items.append([f"initial {s.name} = {g.init(s.t)};"])   # the latch stores again after this
                 if not g.four and g.p(0.25):   # open only until the nonblocking stores of the start
                     en = g.new("en"); decl.append(f"logic {en} = 1;"); items.append([f"initial {en} <= 0;"])
                     items.append([f"always_latch if ({en}) {s.name} {r.choice(['=', '<='])} {g.init(s.t)};"]); s.src = frozenset(); sigs.append(s); m["latch"] = True; continue
                 pr = [x for x, d in regs if d == "P" and isinstance(x.t, Vec)]
                 nr = [x for x, d in regs if d == "N" and isinstance(x.t, Vec) and x.name in g.noreset]
-                hd = r.choice(["always_latch", "always @*" if not g.four else "always_latch"])
+                hd = r.choice(["always_latch", "always @*" if not g.four and not g.plain else "always_latch"])
                 if q < 0.4: items.append([f"{hd} if (!clk) {s.name} = {g.value(s.t, 3, c)};"])
                 elif q < 0.7:
                     items.append([f"{hd} if (clk) {s.name} = {g.value(s.t, 3, c)};"]); s.src = frozenset("Pp")
                 else:
                     s.src = frozenset("P"); en = g.new("en")
                     decl.append(f"logic {en} = 0;")
-                    items.append([f"always_ff @({"posedge" if g.four else "negedge"} clk) {en} <= {g.bit(2, c)};"])
+                    items.append([f"always_ff @({"posedge" if g.four or g.plain else "negedge"} clk) {en} <= {g.bit(2, c)};"])
                     c = Ctx([x for x in sigs if x.src <= frozenset("P")] or pr)
                     items.append([f"{hd} if ({en}) {s.name} = {g.value(s.t, 2, c)};"]); s.src = frozenset("PNpn")
                 m["latch"] = True; sigs.append(s); continue
@@ -674,7 +681,7 @@ class Gen:
                 if len(pr) >= 2:
                     a, x = r.sample(pr, 2)
                     s = Sig(g.new("h"), g.vec(), "P"); decl.append(f"{s.decl()} = {g.init(s.t)};")
-                    items.append([f"{'always_comb' if g.four else 'always @(' + a.name + ')'} {s.name} = {g.value(s.t, 2, Ctx([a, x]))};"]); sigs.append(s); continue
+                    items.append([f"{'always_comb' if g.four or g.plain else 'always @(' + a.name + ')'} {s.name} = {g.value(s.t, 2, Ctx([a, x]))};"]); sigs.append(s); continue
             if g.on("knots", 0.35): sigs += g.knot(sigs, decl, items); continue
             if not g.delay and g.on("writers", 0.3): sigs += g.writers(sigs, decl, items, latch_ok); continue
             g.pre = bus + "." if bus and g.p(0.3) else ""
@@ -1360,6 +1367,6 @@ class Gen:
 
 
 if __name__ == "__main__":
-    a = argparse.ArgumentParser(); a.add_argument("seed", type=int); a.add_argument("--size", type=float, default=1.0); a.add_argument("--four", action="store_true", help="only what four-state models accept"); a.add_argument("--known-faults", action="store_true", help="also code that Verilator 5.050 is known to get wrong"); a = a.parse_args()
+    a = argparse.ArgumentParser(); a.add_argument("seed", type=int); a.add_argument("--size", type=float, default=1.0); a.add_argument("--four", action="store_true", help="only what four-state models accept"); a.add_argument("--known-faults", action="store_true", help="also code that Verilator 5.050 is known to get wrong"); a.add_argument("--plain", action="store_true", help="only what Icarus 12 reads"); a = a.parse_args()
     sys.setrecursionlimit(10000)
-    sys.stdout.write(Gen(a.seed, a.size, a.four, a.known_faults).design())
+    sys.stdout.write(Gen(a.seed, a.size, a.four, a.known_faults, a.plain).design())

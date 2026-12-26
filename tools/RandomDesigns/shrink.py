@@ -32,14 +32,17 @@ def sound(src):
     return True
 
 
-def classify(src, partner):
-    """The class of the first thing that goes wrong, "same", or None for a design that proves nothing."""
+def classify(src, partner, front=False):
+    """The class of the first thing that goes wrong, "same", or None for a design that proves nothing. With front, only the front end runs."""
     if not sound(src): return None
     with tempfile.TemporaryDirectory(prefix="shrink_", dir=sim.WORK) as folder:
         (Path(folder) / "t.sv").write_text(src)
         code, out = sim.sh([sim.VERILATOR, "--lint-only", "--timing", "-Wno-fatal", "-Wno-lint", "-Wno-style", *(f"-Wwarn-{w}" for w in WARNINGS),
                             "--top-module", "t", "t.sv"], folder, 20)
         if code or re.search(rf"Warning-({'|'.join(WARNINGS)})", out): return None
+        if front:
+            failed = sim.elaborate(Path(folder))
+            return f"velosim {failed[0]}" if failed else "same"
         for name, kind, detail in run.compare(Path(folder), [partner]):
             if kind == "same": continue
             # An x that appears only in the four-state model is another class than a wrong number.
@@ -136,7 +139,7 @@ def climb(src, candidates, test, jobs, end, save):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("file", type=Path); p.add_argument("--against", default="verilator", choices=["verilator", *run.MODELS])
+    p.add_argument("file", type=Path); p.add_argument("--against", default="verilator", choices=["verilator", "verilator-O0", "icarus", *run.MODELS])
     p.add_argument("--jobs", type=int, default=4); p.add_argument("--limit", type=int, default=100, help="seconds")
     a = p.parse_args()
     sim.WORK.mkdir(parents=True, exist_ok=True)
@@ -151,7 +154,7 @@ def main():
     while time.time() < end and size != len(src):
         size = len(src)
         for candidates in (without_lines, shorter_expressions, smaller_names):
-            src = climb(src, candidates, lambda c: classify(c, a.against) == want, a.jobs, end, out.write_text)
+            src = climb(src, candidates, lambda c: classify(c, a.against, want.startswith("velosim front end")) == want, a.jobs, end, out.write_text)
             print(candidates.__name__, len(src), "bytes", src.count("\n"), "lines", flush=True)
     out.write_text(src)
     print(src)

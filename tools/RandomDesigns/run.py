@@ -5,6 +5,8 @@
 
 --against names one or more partners, separated by commas:
     verilator   Verilator 5.050
+    verilator-O0  Verilator without its optimizer
+    icarus      Icarus 12, on designs that it can read
     trace       a model that records waveforms
     save        a model that can save its state
     nofold      a model with every wire kept
@@ -13,6 +15,7 @@
     groups      a checking model with made-up small groups of logic, as if learned
     groups2     the same with large groups
     O3          the optimized model
+    vector      the optimized model with the vector instructions of this processor
     four        the four-state model, on designs that such models accept
 Every difference is a fault of one of the two. DIR gets the designs that differ.
 """
@@ -27,7 +30,7 @@ MODELS = {"trace": (["--trace"], ["-O0", "-DVS_TRACE=1"], "checked"), "save": ([
           "check": ([], ["-O0", "-DVELOSIM_CHECK_SETTLE"], "plain"),
           "groups": (["--random-groups", "1"], ["-O0", "-DVELOSIM_CHECK_SETTLE"], "checked"),
           "groups2": (["--random-groups", "2"], ["-O0", "-DVELOSIM_CHECK_SETTLE"], "checked"),
-          "O3": ([], ["-O3"], "plain"), "four": (["--four-state"], ["-O0"], "checked")}
+          "O3": ([], ["-O3"], "plain"), "vector": ([], ["-O3", "-march=native"], "plain"), "four": (["--four-state"], ["-O0"], "checked")}
 
 
 def compare(folder, partners):
@@ -42,8 +45,11 @@ def compare(folder, partners):
     kind, plain = sim.sh(["./model"], folder / "model", 30, VELOSIM_SETTLE="plain")
     if kind or sim.first_difference(plain, base): found.append(("plain", "DIFFERENT", sim.first_difference(plain, base)))
     for partner in partners:
-        if partner == "verilator":
-            kind, text = sim.verilator(folder)
+        if partner.startswith("verilator"):
+            kind, text = sim.verilator(folder, *(["-O0"] if partner == "verilator-O0" else []))
+            detail = kind == "ok" and sim.first_difference(base, text)
+        elif partner == "icarus":
+            kind, text = sim.icarus(folder)
             detail = kind == "ok" and sim.first_difference(base, text)
         else:
             options, flags, settle = MODELS[partner]
@@ -59,7 +65,7 @@ def compare(folder, partners):
 def one(seed, a):
     with tempfile.TemporaryDirectory(prefix=f"seed{seed}_", dir=sim.WORK) as folder:
         folder = Path(folder)
-        command = [sys.executable, Path(__file__).parent / "gen.py", seed, "--size", a.size, *(["--four"] if "four" in a.partners else [])]
+        command = [sys.executable, Path(__file__).parent / "gen.py", seed, "--size", a.size, *(["--four"] if "four" in a.partners else ["--plain"] if "icarus" in a.partners else [])]
         code, out = sim.sh(command, folder, 60)
         if code: return seed, [("gen.py", "failed", out)]
         (folder / "t.sv").write_text(out)
@@ -78,7 +84,7 @@ def main():
     p.add_argument("--jobs", type=int, default=4); p.add_argument("--out", default="random-found")
     a = p.parse_args()
     a.partners = a.against.split(",")
-    if unknown := set(a.partners) - set(MODELS) - {"verilator"}: p.error(f"unknown partner {', '.join(sorted(unknown))}")
+    if unknown := set(a.partners) - set(MODELS) - {"verilator", "verilator-O0", "icarus"}: p.error(f"unknown partner {', '.join(sorted(unknown))}")
     if "four" in a.partners and len(a.partners) > 1: p.error("four needs its own designs, so run it alone")
     sim.WORK.mkdir(parents=True, exist_ok=True)
     seeds = [int(x) for x in a.seeds.split(",")] if a.seeds else range(a.first, a.last + 1)

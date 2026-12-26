@@ -1,5 +1,7 @@
 # Random designs
 
+[Hunter](../Hunter/README.md) uses these scripts to test all the time.
+
 Writes random SystemVerilog designs, runs each one on two simulators or on two of VeloSim's own models, and reports every
 difference. The designs are legal, free of races and never read an unset value, so a difference is a fault in one of the two.
 
@@ -14,7 +16,7 @@ python3 -B tools/RandomDesigns/shrink.py found/s17.sv                      # a s
 
 | File | Use |
 |---|---|
-| `gen.py SEED` | Prints one design. The same seed and size always give the same design |
+| `gen.py SEED` | Prints one design (`--plain`: one that Icarus 12 can probably read). The same seed and size always give the same design |
 | `run.py` | Compares many designs. It exits with 1 if one differs. `--help` lists the partners |
 | `nightly.py` | Runs for a limited time, about 80 designs a minute on four processors. It prints each finding with its seed as VELOSIM (certain), VERILATOR (certain) or CHECK, counts refused designs, and writes `summary.txt`. It exits with 1 for VELOSIM or CHECK. To repeat one: `--first SEED --count 1` |
 | `shrink.py` | Removes lines and parts of expressions while the difference stays |
