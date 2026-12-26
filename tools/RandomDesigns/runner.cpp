@@ -494,7 +494,7 @@ static bool shrink_one() {
     fs::copy_file(kept / "t.sv", folder / "big.sv");
     // Against Verilator without its optimizer, because this difference is not from the optimizer and must not turn into one that is.
     const string partner = a->f.partner == "verilator" || a->f.partner == "velosim" ? "verilator-O0" : a->f.partner == "plain" ? "nofold" : a->f.partner;
-    const auto r = sh({python, "-B", tools / "shrink.py", "big.sv", "--against", partner, "--jobs", "2", "--limit", "240"}, folder, 600, false, {}, true);
+    const auto r = sh({python, "-B", tools / "shrink.py", "big.sv", "--against", partner, "--jobs", "3", "--limit", "600"}, folder, 1200, false, {}, true);
     if (r.code == STOPPED) return true;   // it starts again after the pause
     Plan p = plan(a->seed);
     if (a->f.partner != "verilator" && a->f.partner != "velosim" && a->f.partner != "plain") p.partner = a->f.partner;

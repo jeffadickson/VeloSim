@@ -47,6 +47,7 @@ while [ ! -e "$ROOT/stop" ]; do
     fetch || say "could not fetch the newest sources; going on with the ones here"
     if [ "$(heads)" != "$(cat "$ROOT/built" 2> /dev/null)" ]; then
         say "building $(heads | cut -c1-8 | xargs)"
+        [ -e "$OUT/status.txt" ] && sed -i "2s/.*/Building the newest VeloSim. The counts are from before./" "$OUT/status.txt"
         if build; then heads > "$ROOT/built"
         elif [ -s "$ROOT/built" ]; then   # back to the last pair that built: sources and programs must match
             say "the newest sources do not build, see $ROOT/build-*.log; going back"
