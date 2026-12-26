@@ -3295,6 +3295,96 @@
     18
    ],
    "failure": "check: 5420 cycles, Verilator 5481"
+  },
+  "HammerBlade": {
+   "program": "amoadd",
+   "started": "02:43",
+   "build": {
+    "velosim": {
+     "elaborate": 7.0,
+     "generate": 17.4,
+     "compile": 44.5
+    },
+    "verilator": {
+     "verilate": 8.0,
+     "compile": 22.3
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    50,
+    50,
+    50,
+    50,
+    16,
+    16,
+    11
+   ],
+   "check": {
+    "cycles": 1182
+   },
+   "speed": {
+    "velosim": {
+     "rate": 49664.68627549889,
+     "slowest": 49448.96112343116,
+     "fastest": 50201.73026355406,
+     "cycles": 217587,
+     "seconds": 4.381,
+     "start": 0.028,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 128996.83643366548,
+     "slowest": 126728.16260167792,
+     "fastest": 130802.44429855833,
+     "cycles": 555896,
+     "seconds": 4.309,
+     "start": 0.081,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.37,
+    "windows_before": 18.0,
+    "windows_between": [
+     28.0,
+     24.0,
+     26.0,
+     16.0
+    ],
+    "others": 0.05,
+    "windows_after": 15.0
+   },
+   "hot": {
+    "samples": 1100,
+    "functions": {
+     "_settle_after": 7.5,
+     "eval_p0": 4.6,
+     "_settle_part245": 2.4,
+     "_settle_part244": 2.3,
+     "mark_readers<unsigned short, 2816UL, 1287UL, 1792UL>": 1.1,
+     "commit0": 1.1,
+     "_settle_part330": 1.1,
+     "library (library)": 1.1,
+     "_settle_part320": 1.0,
+     "_settle_part33": 0.9
+    },
+    "lines": {
+     "363818: for (int _it = 0; _run[244] | _run[245] | _run[246] | _run[247] | _run[248] | _run[249] | _run[250] | _run[251] | _run[252] | _run[253] | _run[254] | _run[255] | _run[256] | _run[257] | _run[258] | _run[259] | _run[260] | _run[261] | _run[2": 0.5,
+     "55880: }": 0.4,
+     "33639: }": 0.4,
+     "363960: _apply_live_forces();": 0.4,
+     "50862: }": 0.3,
+     "54883: }": 0.3,
+     "14673: vsim_rt::VCoro _coro_per_6(std::shared_ptr<vsim_rt::VProc> _proc) {": 0.3,
+     "49453: }": 0.3,
+     "54610: ++_sva_pass_count;": 0.3,
+     "379978: if (const uint64_t _stores = _queued[3]) {": 0.3
+    }
+   }
   }
  },
  "not_run": [],
