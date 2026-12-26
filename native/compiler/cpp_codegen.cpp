@@ -15374,6 +15374,40 @@ protected:
         }
     }
 
+    // `inside` compares its left side with each item on its own, so the left side takes the width and sign of that
+    // comparison (IEEE 1800-2023 11.4.13, 11.8.2): (c ? a + b : 0) inside {9'h100} keeps the carry of 8-bit operands.
+    // Returns the forms to calculate. If the left side has effects it runs once, wide enough for every item.
+    std::vector<SW> inside_subjects(std::span<Node* const> ops, SW own) {
+        own.w = std::max(own.w, 1u);
+        if (ops.empty() || !ops[0] || ops[0]->object_type() != OT::Operation) return {own};
+        std::vector<SW> forms;
+        const auto add = [&](SW item) {
+            const SW form{std::max(own.w, item.w), own.s && item.s};
+            if (std::ranges::none_of(forms, [&](SW f) { return f.w == form.w && f.s == form.s; })) forms.push_back(form);
+        };
+        for (Node* item : ops.subspan(1)) {
+            if (!item) continue;
+            if (item->object_type() == OT::Range) {
+                for (const char* bound : {"Left_expr", "Right_expr"})
+                    if (Node* b = ref1(item, bound)) add(self(b));
+            } else if (Arr* seq = resolve_arr_expr(item)) add({seq->ew, seq->esgn});
+            else add(self(item));
+        }
+        if (forms.empty()) return {own};
+        if (forms.size() > 1 && changes_state(ops[0])) {
+            SW all = forms[0];
+            for (const SW f : forms) all = {std::max(all.w, f.w), all.s && f.s};
+            return {all};
+        }
+        return forms;
+    }
+    static std::string subject_name(size_t k) { return k ? "_sub" + std::to_string(k) : "_sub"; }
+    static size_t find_subject(const std::vector<SW>& forms, uint32_t w, bool s) {
+        for (size_t k = 0; k < forms.size(); ++k)
+            if (forms[k].w == w && forms[k].s == s) return k;
+        return 0;
+    }
+
     // Which X and Z digits of an item match every value: those of ==?, inside and casex, only Z
     // for casez, or none for case and ===, where such a digit never matches a two-state value.
     enum class Wildcards { None, OnlyZ, All };
@@ -16064,7 +16098,16 @@ protected:
                 SW sa = self(op(0));
                 const uint32_t Wsub = sa.w == 0 ? 1u : sa.w;
                 if (Wsub > 64) any_wide_ = true;
-                std::string code = "[&]() -> uint64_t {\n  const auto _sub = " + gen(op(0), Wsub, sa.s) + ";\n";
+                const std::vector<SW> subjects = inside_subjects(ops, sa);
+                std::string code = "[&]() -> uint64_t {\n";
+                for (size_t k = 0; k < subjects.size(); ++k) {
+                    if (subjects[k].w > 64) any_wide_ = true;
+                    code += "  const auto " + subject_name(k) + " = " + gen(op(0), subjects[k].w, subjects[k].s) + ";\n";
+                }
+                const auto subject = [&](uint32_t w, bool s) {
+                    const size_t k = find_subject(subjects, w, s);
+                    return fit(subject_name(k), subjects[k].w, s, w);
+                };
                 for (size_t i = 1; i < ops.size(); ++i) {
                     Node* it = ops[i];
                     if (!it) continue;
@@ -16076,7 +16119,7 @@ protected:
                             const uint32_t Wb = std::max(Wsub, sb.w);
                             const bool Sb = sa.s && sb.s;
                             if (Wb > 64) any_wide_ = true;
-                            const std::string sx = fit("_sub", Wsub, Sb, Wb);
+                            const std::string sx = subject(Wb, Sb);
                             const std::string bx = gen(bnode, Wb, Sb);
                             if (Wb > 64) {
                                 return std::string("(") + sx + ")." + (Sb ? "s" : "u") + (is_lo ? "ge(" : "le(") + bx + ")";
@@ -16100,7 +16143,7 @@ protected:
                         const uint32_t Wc = std::max(Wsub, seq->ew);
                         const bool Sc = sa.s && seq->esgn;
                         if (Wc > 64) any_wide_ = true;
-                        const std::string sx = fit("_sub", Wsub, Sc, Wc);
+                        const std::string sx = subject(Wc, Sc);
                         const std::string item_bits = fit(and_mask("static_cast<uint64_t>(_item)", seq->ew), seq->ew, Sc, Wc);
                         code += "  for (const auto& _item : " + arr_expr_cpp(it) + ") if (" + sx + " == " + item_bits + ") return 1ULL;\n";
                     } else {
@@ -16108,7 +16151,7 @@ protected:
                         const uint32_t Wc = std::max(Wsub, si.w);
                         const bool Sc = sa.s && si.s;
                         if (Wc > 64) any_wide_ = true;
-                        const std::string sx = fit("_sub", Wsub, Sc, Wc);
+                        const std::string sx = subject(Wc, Sc);
                         const std::string wild = wildcard_test(sx, it, Wc, Sc, Wildcards::All);
                         if (!wild.empty()) code += "  if (" + wild + ") return 1ULL;\n";
                         else code += "  if (" + sx + " == (" + gen(it, Wc, Sc) + ")) return 1ULL;\n";
