@@ -30,7 +30,7 @@ MODELS = {"trace": (["--trace"], ["-O0", "-DVS_TRACE=1"], "checked"), "save": ([
           "check": ([], ["-O0", "-DVELOSIM_CHECK_SETTLE"], "plain"),
           "groups": (["--random-groups", "1"], ["-O0", "-DVELOSIM_CHECK_SETTLE"], "checked"),
           "groups2": (["--random-groups", "2"], ["-O0", "-DVELOSIM_CHECK_SETTLE"], "checked"),
-          "O3": ([], ["-O3"], "plain"), "vector": ([], ["-O3", "-march=native"], "plain"), "four": (["--four-state"], ["-O0"], "checked")}
+          "O3": ([], ["-O3"], "plain"), "vector": ([], ["-O3", "-march=native"], "plain"), "gcc": ([], ["-O3", "-march=native"], "plain"), "four": (["--four-state"], ["-O0"], "checked")}
 
 
 def compare(folder, partners):
@@ -42,7 +42,7 @@ def compare(folder, partners):
     if kind != "ok": return [("velosim", kind, base)]
     found = []
     # A model times two versions of its settled logic while it runs. Both must agree.
-    kind, plain = sim.sh(["./model"], folder / "model", 30, VELOSIM_SETTLE="plain")
+    kind, plain = sim.sh(["./model"], folder / "model", sim.RUN_SECONDS, VELOSIM_SETTLE="plain")
     if kind or sim.first_difference(plain, base): found.append(("plain", "DIFFERENT", sim.first_difference(plain, base)))
     for partner in partners:
         if partner.startswith("verilator"):
@@ -56,7 +56,7 @@ def compare(folder, partners):
             kind, text = sim.velosim(folder, partner, options, flags, settle, outside_clock=four)
             detail = kind == "ok" and sim.first_difference(text, base)
             if partner == "share" and kind == "ok" and not detail:   # its other version reads wires in another way
-                text = sim.sh(["./model"], folder / partner, 30, VELOSIM_SETTLE="plain")[1]
+                text = sim.sh(["./model"], folder / partner, sim.RUN_SECONDS, VELOSIM_SETTLE="plain")[1]
                 detail = sim.first_difference(text, base)
         found.append((partner, "DIFFERENT", detail) if detail else (partner, "same" if kind == "ok" else kind, text))
     return found
@@ -65,9 +65,9 @@ def compare(folder, partners):
 def one(seed, a):
     with tempfile.TemporaryDirectory(prefix=f"seed{seed}_", dir=sim.WORK) as folder:
         folder = Path(folder)
-        command = [sys.executable, Path(__file__).parent / "gen.py", seed, "--size", a.size, *(["--four"] if "four" in a.partners else ["--plain"] if "icarus" in a.partners else [])]
+        command = [*sim.generator(), seed, "--size", a.size, *(["--four"] if "four" in a.partners else ["--plain"] if "icarus" in a.partners else [])]
         code, out = sim.sh(command, folder, 60)
-        if code: return seed, [("gen.py", "failed", out)]
+        if code: return seed, [("generator", "failed", out)]
         (folder / "t.sv").write_text(out)
         found = compare(folder, a.partners)
         if any(kind != "same" for _, kind, _ in found):

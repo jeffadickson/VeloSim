@@ -54,9 +54,9 @@ def one(seed, a, end):
     with tempfile.TemporaryDirectory(prefix=f"seed{seed}_", dir=sim.WORK) as folder:
         folder = Path(folder)
         size = a.size * (3 if seed % 5 == 1 else 1)   # small designs rarely have equal instances
-        command = [sys.executable, Path(__file__).parent / "gen.py", seed, "--size", size, *(["--four"] if seed % 5 == 0 else [])]
+        command = [*sim.generator(), seed, "--size", size, *(["--four"] if seed % 5 == 0 else [])]
         code, text = sim.sh(command, folder, 60)
-        if code: return seed, [("CHECK", f"gen.py failed: {sim.brief(text)}")]
+        if code: return seed, [("CHECK", f"generator failed: {sim.brief(text)}")]
         (folder / "t.sv").write_text(text)
         out = judge(folder, seed)
         if any(group in ("VELOSIM", "CHECK") for group, _ in out): shutil.copy(folder / "t.sv", Path(a.out) / f"s{seed}.sv")

@@ -16,16 +16,30 @@ python3 -B tools/RandomDesigns/shrink.py found/s17.sv                      # a s
 
 | File | Use |
 |---|---|
-| `gen.py SEED` | Prints one design (`--plain`: one that Icarus 12 can probably read). The same seed and size always give the same design |
+| `generator/` | The generator, in C#. `dotnet run -c Release --project tools/RandomDesigns/generator -- SEED` prints one design (`--plain`: one that Icarus 12 can probably read). The same seed and size always give the same design. The scripts build it when it has changed |
 | `run.py` | Compares many designs. It exits with 1 if one differs. `--help` lists the partners |
 | `nightly.py` | Runs for a limited time, about 80 designs a minute on four processors. It prints each finding with its seed as VELOSIM (certain), VERILATOR (certain) or CHECK, counts refused designs, and writes `summary.txt`. It exits with 1 for VELOSIM or CHECK. To repeat one: `--first SEED --count 1` |
 | `shrink.py` | Removes lines and parts of expressions while the difference stays |
 | `c_functions.cpp` | The C functions that designs import |
 | `sim.py` | Builds and runs the models. Its first lines list the environment variables |
 
-It needs Linux, Python 3.9, clang 19, the .NET runtime of the front end and, except with `--against`, Verilator 5.050. The
+It needs Linux, Python 3.9, clang 19, the .NET 11 SDK and, except with `--against`, Verilator 5.050. The
 shrinker always needs Verilator, to leave out designs with missing drivers. With four processors, 500 designs of the
 default size take about 5 minutes against Verilator.
+
+## How races are kept out
+
+- Each signal carries the set of clock edges after which it can change: P (rising), N (falling), D (divided clock).
+  A register on the divided clock reads only N and D. A latch with its own enable takes enable and data from different edges.
+- Combinational logic is a graph without loops between bits, although whole signals and blocks may look like loops.
+- `always @(a) b = x` is only made of plain registers that change together.
+- A second clock (Q) never changes at the time of another edge, of the reset or of a print.
+- A process that waits acts at a clock edge like a register, or 4 time units after one, when nothing else happens (T).
+- How often an assertion fails is counted, because the order of printed messages is free.
+- A reset that is active from the start loads the start values, because simulators may count its edge at time 0 or not.
+- Indexes stay inside their range, divisors are never zero, every variable has a start value.
+
+The random numbers are those of Python's `random.Random(seed)`, because the generator was a Python program first and seeds keep their designs.
 
 ## Reading the results
 
@@ -45,7 +59,7 @@ default size take about 5 minutes against Verilator.
   the generator avoids it.
 - Verilator takes a packed array of a signed named type for signed, although the array as a whole is unsigned (IEEE 1800-2023
   7.4.1). `{p.a, p.b} = {p.b, p.a}` on interface variables gives both the same value there. The generator leaves both out, unless
-  `gen.py` gets `--known-faults`.
+  the generator gets `--known-faults`.
 - Four-state models refuse many designs with arrays or records. That is a clear error and not a difference.
-- Legal differences at time 0 between two-state and four-state models, which `gen.py --four` avoids: a falling clock edge from x to 0,
+- Legal differences at time 0 between two-state and four-state models, which `generator --four` avoids: a falling clock edge from x to 0,
   and `always @(a)` or `always @*` blocks, which don't run until something changes.

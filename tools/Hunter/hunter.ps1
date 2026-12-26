@@ -5,11 +5,12 @@ Starts Hunter if it does not run, and shows its status. Closing the window leave
     powershell -File hunter.ps1 -NoStart     # only show
     powershell -File hunter.ps1 -Install     # start with Windows, by a shortcut in the Startup folder. -Uninstall takes it away
     powershell -File hunter.ps1 -Once        # print the status once
+    powershell -File hunter.ps1 -Watch       # no window: hunter.sh runs this to learn whether somebody uses the PC
 
 hunter.sh copies this file to its folder of results, and this script reads and writes only there: status.json (hunter.cpp, every two
 seconds), phase.txt and alive (hunter.sh), pause and stop (this script). ASCII only, because Windows PowerShell 5.1 reads it.
 #>
-param([switch]$NoStart, [switch]$Install, [switch]$Uninstall, [switch]$Once, [string]$Out = $PSScriptRoot,
+param([switch]$NoStart, [switch]$Install, [switch]$Uninstall, [switch]$Once, [switch]$Watch, [string]$Out = $PSScriptRoot,
       [string]$Distro = 'Ubuntu-24.04', [string]$Command = 'exec ~/velosim-random/src/VeloSim/tools/Hunter/hunter.sh')
 
 $link = Join-Path ([Environment]::GetFolderPath('Startup')) 'Hunter.lnk'
@@ -24,7 +25,20 @@ if ($Install) {
     "Hunter starts with Windows: $link"; exit
 }
 
+function Read-Text($name) { try { [IO.File]::ReadAllText((Join-Path $Out $name)).Trim() } catch { '' } }
 function Test-Alive { if ((Read-Text 'phase.txt') -in 'stopped', 'failed') { return $false }; $f = Get-Item (Join-Path $Out 'alive') -ErrorAction SilentlyContinue; $f -and ((Get-Date) - $f.LastWriteTime).TotalSeconds -lt 20 }
+if ($Watch) {   # writes the seconds since the last key or mouse movement, and nothing else about them, until Hunter ends
+    Add-Type -Namespace Hunter -Name Input -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential)] public struct Last { public uint size, time; }
+[DllImport("user32.dll")] static extern bool GetLastInputInfo(ref Last l);
+public static uint Seconds() { Last l = new Last(); l.size = 8; if (!GetLastInputInfo(ref l)) return 0; unchecked { return ((uint)Environment.TickCount - l.time) / 1000; } }
+'@
+    while (Test-Alive) {
+        try { [IO.File]::WriteAllText((Join-Path $Out 'idle.txt'), [string][Hunter.Input]::Seconds()) } catch { }
+        Start-Sleep 2
+    }
+    exit
+}
 function Test-File($name) { Test-Path (Join-Path $Out $name) }
 function Set-Mark($name, [bool]$on) {
     $f = Join-Path $Out $name
@@ -35,7 +49,6 @@ function Start-Hunter {
     # A hidden window of its own, so that Hunter outlives this one. hunter.sh ends by itself if another one runs.
     Start-Process wsl.exe -WindowStyle Hidden -ArgumentList "-d $Distro -e bash -lc `"$Command`""
 }
-function Read-Text($name) { try { [IO.File]::ReadAllText((Join-Path $Out $name)).Trim() } catch { '' } }
 
 $e = [string][char]27
 $color = @{ green = "$e[92m"; yellow = "$e[93m"; red = "$e[91m"; cyan = "$e[96m"; dim = "$e[90m"; bold = "$e[1m"; off = "$e[0m" }
@@ -65,7 +78,13 @@ function Get-Status {
         elseif ($phase -eq 'fetching') { 'FETCHING', 'The newest VeloSim.', 'cyan' }
         elseif ($state -eq 'waiting') { 'WAITING', 'A timed run has the processor. It goes on by itself.', 'yellow' }
         elseif ($state -in 'starting', 'ended') { 'STARTING', '', 'yellow' }
-        else { 'RUNNING', '', 'green' }
+        elseif ($r.data.short_of -eq 'disk') { 'WAITING', 'The disk is nearly full (less than 10 GB free).', 'red' }
+        else {
+            $n = $r.data.processors
+            $why = if ($r.data.making_room) { "On $n processors, because a pull request is being tested." } elseif ($r.data.idle -ge 180) { "UNLEASHED: all $n processors, nobody is at the PC." } else { "On $n processors, because somebody is at the PC." }
+            if ($r.data.short_of) { $why += " Short of $($r.data.short_of)." }
+            'RUNNING', $why, 'green'
+        }
     $r
 }
 
@@ -83,7 +102,7 @@ function Format-Status($r) {
         & $line 'Designs in total' $d.total
         ''
         & $line 'Agree' $d.agree '' 'green'
-        & $line 'Refused' $d.refused 'Verilator or the four-state model cannot read them'
+        & $line 'Refused' $d.refused "now: Verilator $($d.refused_verilator), four-state $($d.refused_four), both $($d.refused_both)"
         & $line 'Verilator''s faults' $d.verilator 'known, only counted'
         & $line 'Repeats' $d.repeats 'of a failure that is reported'
         & $line 'Compared with Icarus' ($d.icarus_agrees + $d.icarus_differs) "$($d.icarus_differs) differ"
