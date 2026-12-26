@@ -38,6 +38,9 @@ It needs clang-19, cmake, ninja, make, git, Python 3 with PyYAML, the .NET 11 SD
   cycles. Its speed is not reported.
 - The waveform check uses separate models, after the timed runs. It covers the signals that both simulators record,
   except the numbers of opened files, which each simulator chooses itself.
+- If the waveforms differ, VeloSim's is compared again with that of a Verilator model built with `-O0`, and only what still
+  differs is reported. Where the standard leaves the order open, mostly at time 0, Verilator's optimizations can change
+  its answer. Signals that may differ even then are named one by one in `known_waves.yaml`, with the reason.
 - Both waveform tools check every pair, which is a test of WaveForge's as well. The report has each verdict and time,
   and WaveForge's count of values that a file writes twice at one time. Those are not differences. If
   they disagree, the two waveforms stay in `ROOT/disagreements/DATE/DESIGN` for five nights.

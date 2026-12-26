@@ -82,7 +82,7 @@ def wrong(run: dict) -> str | None:
 
 def waveforms(run: dict) -> str | None:
     waves = run.get("waves")
-    if waves is None or NO_TIME in waves.get("first", ""):
+    if waves is None or "signals" not in waves and NO_TIME in waves.get("first", ""):  # Nothing was compared
         return None
     return "" if waves["equal"] else waves.get("first") or "the two wavediffs disagree"
 

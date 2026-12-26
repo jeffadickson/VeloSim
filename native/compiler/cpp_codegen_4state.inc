@@ -771,7 +771,13 @@ private:
                 SW sa = self(op(0));
                 const uint32_t Wsub = sa.w == 0 ? 1u : sa.w;
                 std::string code = "[&]() -> vsim_rt::Lv<1> {\n";
-                code += "  const auto _sub = " + gen4(op(0), Wsub, sa.s) + ";\n";
+                const std::vector<SW> subjects = inside_subjects(ops, sa);
+                for (size_t k = 0; k < subjects.size(); ++k)
+                    code += "  const auto " + subject_name(k) + " = " + gen4(op(0), subjects[k].w, subjects[k].s) + ";\n";
+                const auto subject = [&](uint32_t w, bool s) {
+                    const size_t k = find_subject(subjects, w, s);
+                    return fit4(subject_name(k), subjects[k].w, s, w);
+                };
                 code += "  vsim_rt::Lv<1> _acc = vsim_rt::lv_false();\n";
                 for (size_t i = 1; i < ops.size(); ++i) {
                     Node* it = ops[i];
@@ -785,29 +791,24 @@ private:
                             SW slo = self(lo);
                             const uint32_t Wlo = std::max(Wsub, slo.w);
                             const bool Slo = sa.s && slo.s;
-                            code += "  _acc = vsim_rt::lv_lor(_acc, vsim_rt::lv_rel(" + fit4("_sub", Wsub, Slo, Wlo) +
+                            code += "  _acc = vsim_rt::lv_lor(_acc, vsim_rt::lv_rel(" + subject(Wlo, Slo) +
                                     ", " + gen4(lo, Wlo, Slo) + ", " + BL(Slo) + ", 3));\n";
                         } else if (!lo && hi) {
                             SW shi = self(hi);
                             const uint32_t Whi = std::max(Wsub, shi.w);
                             const bool Shi = sa.s && shi.s;
-                            code += "  _acc = vsim_rt::lv_lor(_acc, vsim_rt::lv_rel(" + fit4("_sub", Wsub, Shi, Whi) +
+                            code += "  _acc = vsim_rt::lv_lor(_acc, vsim_rt::lv_rel(" + subject(Whi, Shi) +
                                     ", " + gen4(hi, Whi, Shi) + ", " + BL(Shi) + ", 1));\n";
                         } else {
                             SW slo = self(lo), shi = self(hi);
                             const uint32_t Wlo = std::max(Wsub, slo.w);
                             const uint32_t Whi = std::max(Wsub, shi.w);
-                            const uint32_t Wlh = std::max(slo.w, shi.w);
                             const bool Slo = sa.s && slo.s;
                             const bool Shi = sa.s && shi.s;
-                            const bool Slh = slo.s && shi.s;
-                            code += "  { const auto _lo = " + gen4(lo, slo.w, slo.s) + "; const auto _hi = " + gen4(hi, shi.w, shi.s) + ";\n";
-                            code += "    const auto _valid = vsim_rt::lv_rel(" + fit4("_lo", slo.w, Slh, Wlh) + ", " +
-                                    fit4("_hi", shi.w, Slh, Wlh) + ", " + BL(Slh) + ", 1);\n";
-                            code += "    const auto _in = vsim_rt::lv_land(vsim_rt::lv_rel(" + fit4("_sub", Wsub, Slo, Wlo) + ", " +
-                                    fit4("_lo", slo.w, Slo, Wlo) + ", " + BL(Slo) + ", 3), vsim_rt::lv_rel(" +
-                                    fit4("_sub", Wsub, Shi, Whi) + ", " + fit4("_hi", shi.w, Shi, Whi) + ", " + BL(Shi) + ", 1));\n";
-                            code += "    _acc = vsim_rt::lv_lor(_acc, vsim_rt::lv_land(_valid, _in)); }\n";
+                            // The front end writes most ranges as these two comparisons too.
+                            code += "  _acc = vsim_rt::lv_lor(_acc, vsim_rt::lv_land(vsim_rt::lv_rel(" + subject(Wlo, Slo) + ", " +
+                                    gen4(lo, Wlo, Slo) + ", " + BL(Slo) + ", 3), vsim_rt::lv_rel(" + subject(Whi, Shi) + ", " +
+                                    gen4(hi, Whi, Shi) + ", " + BL(Shi) + ", 1)));\n";
                         }
                     } else {
                         if (resolve_arr_expr(it) || is_str_expr(it))
@@ -815,7 +816,7 @@ private:
                         SW si = self(it);
                         const uint32_t Wc = std::max(Wsub, si.w);
                         const bool Sc = sa.s && si.s;
-                        code += "  _acc = vsim_rt::lv_lor(_acc, vsim_rt::lv_weq(" + fit4("_sub", Wsub, Sc, Wc) +
+                        code += "  _acc = vsim_rt::lv_lor(_acc, vsim_rt::lv_weq(" + subject(Wc, Sc) +
                                 ", " + gen4(it, Wc, Sc) + "));\n";
                     }
                 }
