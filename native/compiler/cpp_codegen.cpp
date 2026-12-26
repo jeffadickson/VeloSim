@@ -20675,13 +20675,15 @@ protected:
     // combinational process is pending until the process has settled. Evaluating
     // the process again drops the report, so a glitch is never reported.
     std::map<std::tuple<const Node*, std::string, bool>, size_t> qual_sites_;
-    std::vector<std::string> qual_reports_;
+    struct QualReport { std::string text, mask; int sense = -1; }; // sense: of a block divided into pieces, see gen_comb_item
+    std::vector<QualReport> qual_reports_;
 
     // Every settling pass evaluates every combinational process, but a process only
     // runs again when something it reads has changed. Its messages and violation
     // reports follow that rule through _vis, which its item computes first.
     const Item* comb_item_ = nullptr;
     std::vector<size_t> comb_quals_;
+    std::set<std::string> comb_masks_; // the kinds of checks in it
     bool comb_visible_ = false;
     std::map<const Item*, size_t> sense_ids_;
 
@@ -20705,6 +20707,7 @@ protected:
         comb_item_ = &it;
         comb_visible_ = false;
         comb_quals_.clear();
+        comb_masks_.clear();
         std::string body;
         gen_stmt(it.body, body, 3, true);
         comb_item_ = nullptr;
@@ -20714,9 +20717,26 @@ protected:
         const CallEffects calls = effects_of_calls(it.body);
         const bool effects = calls.counts || calls.shows || has_visible_effect(it.body, false);
         if (effects) comb_visible_ = true;
-        if (comb_visible_) {
+        // A piece of a divided block runs when its own inputs change, but the block, and with it the check, runs again when
+        // any input of the block changes. So such a piece only keeps what is violated, and _qual_report() decides once the
+        // logic has settled whether the block ran. A violation that has gone lets the next one count as new.
+        if (!comb_visible_ && !comb_quals_.empty() && it.grp >= 0) {
+            const size_t sense = sense_ids_.try_emplace(&it, sense_ids_.size()).first->second;
+            const std::string id = std::to_string(sense);
+            std::string none;
+            for (size_t q : comb_quals_) {
+                qual_reports_[q].sense = static_cast<int>(sense);
+                it.code += "      _qual" + std::to_string(q) + ".clear();\n";
+                none += (none.empty() ? "" : " && ") + std::string("_qual") + std::to_string(q) + ".empty()";
+            }
+            for (const auto& mask : comb_masks_) it.code += "      constexpr bool _on" + mask + " = true;\n";
+            it.code += body + "      if (" + none + ") _ran" + id + " = false;\n      _again" + id + " = true;\n    }\n";
+            return;
+        }
+        if (comb_visible_ || !comb_quals_.empty()) {
             const size_t id = sense_ids_.try_emplace(&it, sense_ids_.size()).first->second;
             it.code += "      const bool _vis = _sense" + std::to_string(id) + "();\n";
+            for (const auto& mask : comb_masks_) it.code += "      const bool _on" + mask + " = _vis && " + assertions() + ".enabled(" + mask + ");\n";
             if (effects) body = "      if (_vis || !_senses" + std::to_string(id) + ")\n" + "      {\n" + body + "      }\n";
             if (!comb_quals_.empty()) {
                 it.code += "      if (_vis) {";
@@ -20725,8 +20745,31 @@ protected:
             }
         }
         it.code += body;
-        if (comb_visible_) it.code += "      if (_vis) _keep" + std::to_string(sense_ids_.at(&it)) + "();\n";
+        if (sense_ids_.contains(&it)) it.code += "      if (_vis) _keep" + std::to_string(sense_ids_.at(&it)) + "();\n";
         it.code += "    }\n";
+    }
+    // A piece of a divided block that prints does so whenever the block runs. So it reads what the whole block reads, and is
+    // placed after the logic that makes those values and woken by them. (_qual_report() looks after pieces that only check.)
+    void share_block_reads() {
+        std::map<int, std::vector<Item*>> printing;
+        for (const auto& it : items_)
+            if (it->grp >= 0 && sense_ids_.contains(it.get()) &&
+                std::ranges::none_of(qual_reports_, [&](const QualReport& q) { return q.sense == static_cast<int>(sense_ids_.at(it.get())); }))
+                printing[it->grp].push_back(it.get());
+        if (printing.empty()) return;
+        std::map<int, Access> reads;
+        std::map<int, std::set<int>> writes;
+        std::unordered_map<int, std::set<int>> writers; // of a variable: the blocks, and -1 for anything else
+        for (const auto& it : items_) {
+            for (int w : it->rw.writes) writers[w].insert(it->grp);
+            if (!printing.contains(it->grp)) continue;
+            for (int r : it->rw.reads) reads[it->grp].join(it->rw.reads, r, r);
+            writes[it->grp].insert(it->rw.writes.begin(), it->rw.writes.end());
+        }
+        for (const auto& [block, pieces] : printing)
+            for (int r : reads[block])
+                if (!writes[block].contains(r) || writers[r].size() > 1)
+                    for (Item* it : pieces) it->rw.reads.join(reads[block], r, r);
     }
     // Blocks whose effects are seen outside wait for the end of startup, so the logic settles once more then.
     std::string wake_visible() const { return skips_settle_ && !sense_ids_.empty() ? "    _changed = ~0ULL;\n" : ""; }
@@ -20773,6 +20816,8 @@ protected:
                 }
             const std::string id = std::to_string(found->second);
             o += "  bool _ran" + id + " = false;\n";
+            if (std::ranges::any_of(qual_reports_, [&](const QualReport& q) { return q.sense == static_cast<int>(found->second); }))
+                o += "  bool _again" + id + " = false;\n";
             comparable = comparable && known == reads.size() && !values.empty();
             std::string same, keep, after;
             for (size_t i = 0; comparable && i < values.size(); ++i) {
@@ -20792,15 +20837,23 @@ protected:
         return o;
     }
 
+    // Whether the violations of a combinational block wait until it has settled.
+    bool queues_reports(bool comb) const { return compat() && comb && !cur_cls_ && !cur_fn_ && comb_item_ && opts_.threads <= 1; }
+    // The condition under which a violation counts. MASK is the kind of check, as in $assertcontrol.
+    std::string qual_enabled(const std::string& mask, bool comb) {
+        if (queues_reports(comb)) return comb_masks_.insert(mask), "_on" + mask;
+        const std::string on = assertions() + ".enabled(" + mask + ")";
+        return comb ? "(" + std::string(cur_cls_ ? "_g_top->" : "") + visible_now(comb) + " && " + on + ")" : on;
+    }
     // The statements that report a violation, or that queue the report.
-    std::string qual_violation(Node* s, const std::string& call, const std::string& value, bool multi, bool comb) {
+    std::string qual_violation(Node* s, const std::string& call, const std::string& value, bool multi, bool comb, const std::string& mask = {}) {
         const std::string owner = cur_cls_ ? "_g_top->" : "";
         const std::string stop = opts_.stop_fail ? owner + "_record_task(true, true); " : "";
         if (!compat()) return stop;
-        if (!comb || cur_cls_ || cur_fn_ || !comb_item_ || opts_.threads > 1) return "{ const uint64_t _v = " + value + "; (void)_v; " + owner + call + " } " + stop;
+        if (!queues_reports(comb)) return "{ const uint64_t _v = " + value + "; (void)_v; " + owner + call + " } " + stop;
         const auto [site, added] = qual_sites_.try_emplace({s, format_scope(), multi}, qual_reports_.size());
         if (added) qual_reports_.emplace_back();
-        qual_reports_[site->second] = call + " " + stop;
+        qual_reports_[site->second] = {call + " " + stop, mask};
         comb_quals_.push_back(site->second);
         return "_qual" + std::to_string(site->second) + ".push_back(" + value + "); _qual_any = true;";
     }
@@ -20810,7 +20863,19 @@ protected:
         for (size_t i = 0; i < qual_reports_.size(); ++i) {
             const std::string q = "_qual" + std::to_string(i);
             o += "  std::vector<uint64_t> " + q + ";\n";
-            body += "    for (const auto _found = std::exchange(" + q + ", {}); const uint64_t _v : _found) { (void)_v; " + qual_reports_[i] + "}\n";
+            const auto& report = qual_reports_[i];
+            const std::string id = std::to_string(report.sense);
+            if (report.sense < 0) {
+                body += "    for (const auto _found = std::exchange(" + q + ", {}); const uint64_t _v : _found) { (void)_v; " + report.text + "}\n";
+                continue;
+            }
+            if (i == 0 || qual_reports_[i - 1].sense != report.sense) { // the first of its piece
+                std::string held = "!" + q + ".empty()";
+                for (size_t j = i + 1; j < qual_reports_.size() && qual_reports_[j].sense == report.sense; ++j) held += " || !_qual" + std::to_string(j) + ".empty()";
+                body += "    bool _runs" + id + " = false;\n    if (" + held + ") {\n      _qual_any = true;\n      _runs" + id +
+                        " = (_senses" + id + " || std::exchange(_again" + id + ", false)) && _sense" + id + "();\n    }\n";
+            }
+            body += "    if (_runs" + id + " && " + assertions() + ".enabled(" + report.mask + ")) for (const uint64_t _v : " + q + ") { (void)_v; " + report.text + "}\n";
         }
         return o + "  void _qual_report() {\n    if (!_qual_any) return;\n    _qual_any = false;\n" + body + "  }\n";
     }
@@ -20881,12 +20946,12 @@ protected:
         const char* qkind = qual == 2 ? "priority" : "unique";
         auto emit_violation = [&](std::string& dst, int d) {
             const std::string D = ind_s(d);
-            std::string en = assertions() + ".enabled(" + (qual == 2 ? "128" : qual == 3 ? "64" : "32") + ")";
-            if (comb && !coro) en = "(" + (cur_cls_ ? owner : "") + visible_now(comb) + " && " + en + ")";
+            const std::string mask = qual == 2 ? "128" : qual == 3 ? "64" : "32";
+            const std::string en = qual_enabled(mask, comb && !coro);
             const std::string call = "_ctx->qualifierViolation(\"" + std::string(qkind) + "\", \"if\", \"" +
                 cstr(s->file) + "\", " + std::to_string(s->line_no) + ", \"" + cstr(format_scope()) + "\", " +
                 (opts_.stop_fail ? "true" : "false") + ");";
-            dst += D + "if (" + en + ") {\n" + D + "  " + qual_violation(s, call, "0", false, comb && !coro) + "\n";
+            dst += D + "if (" + en + ") {\n" + D + "  " + qual_violation(s, call, "0", false, comb && !coro, mask) + "\n";
             if (opts_.stop_fail && coro) dst += D + "  if (_proc->state == vsim_rt::VProc::KILLED || " + owner + "_finished) co_return;\n";
             dst += D + "}\n";
         };
@@ -21539,12 +21604,12 @@ protected:
                                       : (qual == 2 ? "priority" : qual == 3 ? "unique0" : "unique");
                     auto emit_case_violation = [&](std::string& dst, int d, bool multi = false) {
                         const std::string D = ind_s(d);
-                        std::string en = assertions() + ".enabled(" + (qual == 2 ? "128" : is_u0 ? "64" : "32") + ")";
-                        if (comb) en = "(" + (cur_cls_ ? owner : "") + visible_now(comb) + " && " + en + ")";
+                        const std::string mask = qual == 2 ? "128" : is_u0 ? "64" : "32";
+                        const std::string en = qual_enabled(mask, comb);
                         const uint32_t width = is_str_case ? 0 : W;
                         const std::string value = is_real_case || width == 0 || width > 64 ? "0" : "static_cast<uint64_t>(" + cv + ")";
                         dst += D + "if (" + en + ") {\n" + D + "  " +
-                               qual_violation(s, case_report(s, qkind, multi, is_real_case, width), value, multi, comb) + "\n" + D + "}\n";
+                               qual_violation(s, case_report(s, qkind, multi, is_real_case, width), value, multi, comb, mask) + "\n" + D + "}\n";
                     };
                     if (qual == 2 && !spar) {
                         for (size_t ai = 0; ai < arms.size(); ++ai) {
@@ -37328,6 +37393,7 @@ EmitResult Gen::run() {
     drop_unused_clocks();
     share_copies();
     fold_wires();
+    share_block_reads();
     topo_order();
     split_loops();
     res_.stats.comb_cyclic = cyclic_;
@@ -37362,6 +37428,7 @@ EmitResult Gen::run() {
     gen_all();
     find_clocking_drivers();
     use_constants();
+    share_block_reads();
     if (!constants_.empty()) drop_unused_clocks();
     cov_find_causes();
     // The generated comb order may differ per partition; keep the global topological order.

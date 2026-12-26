@@ -2,7 +2,7 @@
 """Proves that the C++ which VeloSim generates for SystemVerilog expressions gives the value that IEEE 1800-2023 defines, for
 every value of the inputs, or finds inputs for which it doesn't. See README.md.
 """
-import argparse, collections, multiprocessing, os, random, re, subprocess, sys, tempfile, time
+import argparse, collections, contextlib, io, multiprocessing, os, random, re, subprocess, sys, tempfile, time
 from pathlib import Path
 import z3
 import expressions as sv
@@ -98,7 +98,7 @@ def put_input(memory, at, term, n):
     for i in range(0, n, 8): llvm_ir.Function.put(memory, at + i, z3.simplify(z3.Extract(8 * i + 63, 8 * i, whole)), 8)
 
 
-def compare(o, found, seconds):
+def compare(o, found, seconds, patience=0):
     """("proved" | "wrong" | "undecided", inputs)"""
     wanted = sv.extend(o.term, found.size(), False)
     differ = z3.simplify(found != wanted)
@@ -111,13 +111,45 @@ def compare(o, found, seconds):
     if answer == z3.sat:
         model = solver.model()
         return "wrong", {str(d): model[d].as_long() for d in model.decls()}
-    # Too hard, mostly products and quotients. A few hundred values may still show a difference.
+    # Too hard for a quick answer. A few values may still show a difference.
     r = random.Random(1)
     variables = [v for v in z3util_vars(differ)]
     for _ in range(100):
         row = [(v, z3.BitVecVal(r.choice([0, -1, 1, 1 << (v.size() - 1), r.getrandbits(v.size())]), v.size())) for v in variables]
         if z3.is_true(z3.simplify(z3.substitute(differ, row))): return "wrong", {str(v): x.as_long() for v, x in row}
-    return "undecided", None
+    return patient(o, found, wanted, patience) if patience else ("undecided", None)
+
+
+def patient(o, found, wanted, seconds):
+    """Proves one bit after the other, each with what is proved about the lower ones, and shares the time among them. Bitwuzla,
+    if it is installed (pip install bitwuzla), then tries what is left as a whole: it is faster at sums and shifts of wide values."""
+    end, open_bits = time.time() + seconds, []
+    known = z3.SolverFor("QF_BV")
+    for bit in range(found.size()):
+        a, b = (z3.simplify(z3.Extract(bit, bit, x)) for x in (found, wanted))
+        if a.eq(b): continue
+        known.set("timeout", max(1000, int(1000 * (end - time.time()) / (found.size() - bit))))
+        answer = known.check(a != b)
+        if answer == z3.unsat: known.add(a == b)
+        elif answer == z3.sat: return "wrong", {str(d): known.model()[d].as_long() for d in known.model().decls()}
+        else: open_bits.append(bit)
+        if time.time() > end or len(open_bits) > 4: break
+    else:
+        if not open_bits: return "proved", None
+    try: import bitwuzla
+    except ImportError: return "undecided", None
+    text = z3.Solver()
+    text.add(found != wanted)
+    script = re.sub(r"\b(bv[us]?(?:div|rem|mod))_i\b", r"\1", text.to_smt2()).replace("(check-sat)", "")   # Z3's names where the divisor isn't 0
+    options = bitwuzla.Options()
+    options.set(bitwuzla.Option.TIME_LIMIT_PER, int(1000 * seconds))
+    options.set(bitwuzla.Option.PRODUCE_MODELS, True)
+    parser = bitwuzla.Parser(bitwuzla.TermManager(), options)
+    with contextlib.redirect_stdout(io.StringIO()):
+        parser.parse("(set-logic QF_BV)\n" + script, True, False)
+        answer = parser.bitwuzla().check_sat()
+    if answer == bitwuzla.Result.UNSAT: return "proved", None
+    return ("wrong", {"found by": "Bitwuzla, no inputs"}) if answer == bitwuzla.Result.SAT else ("undecided", None)
 
 
 def z3util_vars(term):
@@ -278,7 +310,7 @@ def examine(job):
             attempt(outputs[half:])
             return
         for o in outputs:
-            result, values = compare(o, found[o.name], options.seconds)
+            result, values = compare(o, found[o.name], options.seconds, options.patience)
             rows.append((result, o.code.strip(), module(inputs, [o], wires) if result != "proved" else "", values))
     attempt(outputs)
     return job[:2], rows
@@ -294,6 +326,7 @@ def main():
     p.add_argument("--depth", type=int, default=3)
     p.add_argument("--plain", action="store_true", help="only `assign`, without wires and blocks")
     p.add_argument("--seconds", type=float, default=3, help="for each proof")
+    p.add_argument("--patience", type=float, default=0, help="more seconds for each proof that takes longer than --seconds")
     p.add_argument("--jobs", type=int, default=os.cpu_count())
     p.add_argument("--option", action="append", default=[], help="an option for the generator")
     p.add_argument("--out", default="proofs", help="a folder for the designs that fail")
