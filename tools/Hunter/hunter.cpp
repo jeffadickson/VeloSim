@@ -18,7 +18,7 @@
 //     known.txt        by hand: PARTNER, a tab, a regular expression for the small example, a tab, the reason
 //     seen.txt         signatures of what was reported, so that repeats stay quiet
 //
-// It starts nothing between 11:50 PM and 7:00 AM, when the timed runs have the processor, and waits while one of them holds
+// It starts nothing between 11:40 PM and 7:00 AM, so that all has ended when the timed runs begin at 11:50 PM, and waits while one of them holds
 // its lock at another time. It ends with 75 when that pause begins, so that hunter.sh can fetch new sources after it.
 #include <cmath>
 #include <deque>
@@ -93,6 +93,25 @@ static string slurp(int fd) {
     return text;
 }
 
+// Signals a program and all that it started. Its process group isn't enough: ninja gives each of its compilers a group of its own.
+static void signal_all(pid_t first, int number) {
+    std::unordered_map<pid_t, vector<pid_t>> children;
+    std::error_code e;
+    for (auto& p : fs::directory_iterator("/proc", e)) {
+        const pid_t pid = atoi(p.path().filename().c_str());
+        if (pid <= 0) continue;
+        std::ifstream f(p.path() / "stat");
+        string l;
+        std::getline(f, l);
+        const size_t k = l.rfind(')');   // the name before it may hold anything
+        if (k != string::npos && k + 4 < l.size()) children[pid_t(atoi(l.c_str() + k + 4))].push_back(pid);
+    }
+    vector<pid_t> all{first};
+    for (size_t i = 0; i < all.size(); ++i) if (auto c = children.find(all[i]); c != children.end()) all.insert(all.end(), c->second.begin(), c->second.end());
+    for (pid_t p : all) kill(p, number);
+    kill(-first, number);
+}
+
 static Result sh(const Args& command, const fs::path& folder, int seconds, bool limited = true, const Args& extra = {}, bool may_stop = false, std::atomic<pid_t>* who = nullptr) {
     vector<char*> argv, envp;
     for (auto& a : command) argv.push_back(const_cast<char*>(a.c_str()));
@@ -128,7 +147,7 @@ static Result sh(const Args& command, const fs::path& folder, int seconds, bool 
         if (forced) break;
     }
     if (who) *who = 0;
-    if (forced) kill(-pid, SIGKILL);
+    if (forced) signal_all(pid, SIGKILL);
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
     if (!forced) kill(-pid, SIGKILL);   // what it may have left behind
@@ -662,7 +681,9 @@ static bool shrink_one() {
     fs::copy_file(kept / "t.sv", folder / "big.sv");
     // Against Verilator without its optimizer, because this difference is not from the optimizer and must not turn into one that is.
     const string partner = a->f.partner == "verilator" || a->f.partner == "velosim" ? "verilator-O0" : a->f.partner == "plain" ? "nofold" : a->f.partner;
-    const auto r = sh(csharp() + Args{"shrink", "big.sv", "--against", partner, "--jobs", std::to_string(processors > 6 ? 8 : 4), "--limit", "1200"}, folder, 1800, false, {}, true);
+    // A model whose C++ takes minutes is reported as it is, because every cut would take minutes too.
+    const bool slow = a->f.kind == "C++ takes too long";
+    const auto r = slow ? Result{} : sh(csharp() + Args{"shrink", "big.sv", "--against", partner, "--jobs", std::to_string(processors > 6 ? 8 : 4), "--limit", "1200"}, folder, 1800, false, {}, true);
     if (r.code == STOPPED) return true;   // it starts again after the pause
     Plan p = plan(a->seed);
     if (a->f.partner != "icarus" && a->f.partner != "verilator" && a->f.partner != "velosim" && a->f.partner != "plain") p.partner = a->f.partner;
@@ -905,7 +926,7 @@ static void use_processors(int n) {
 
 // ---------------------------------------------------------------- times
 
-static bool night() { const int t = atoi(now("%H%M").c_str()); return t >= 2350 || t < 700; }
+static bool night() { const int t = atoi(now("%H%M").c_str()); return t >= 2340 || t < 700; }
 
 // Whether one of these files in the home folder is locked. Reads the list of locks, because trying a lock could make its owner fail.
 static bool locked(std::initializer_list<const char*> names) {
@@ -1064,7 +1085,7 @@ int main(int argc, char** argv) {
                 allowed = full ? 0 : int(std::min<long>(n, std::max(1L, active + room)));
                 short_of = full ? "disk" : allowed < n ? "memory" : "";
             }
-            if (const pid_t b = builder) kill(-b, (waiting || making_room) && !stopping ? SIGSTOP : SIGCONT);
+            if (const pid_t b = builder) signal_all(b, (waiting || making_room) && !stopping ? SIGSTOP : SIGCONT);
             recent.push_back(ended);
             if (recent.size() > 151) recent.pop_front();
             live_status(stopping ? "stopping" : held ? "paused" : timed ? "waiting" : "running", ended, recent.size() > 1 ? double(recent.back() - recent.front()) * 30 / double(recent.size() - 1) : 0);

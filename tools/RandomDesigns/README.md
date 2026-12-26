@@ -86,5 +86,7 @@ The random numbers are those of Python's `random.Random(seed)`, because the gene
   when a row with a fixed size goes to a variable, takes a negative index for a very large one, and stops with an internal error
   when both sides of an assignment ask for the size of the queue or a fixed row has elements over 64 bits. `next()` and `prev()` of
   an associative array find nothing when the key isn't in it.
+- An assertion `a ##1 b |-> (c || d)` never fails in Verilator 5.050, nor does one that ends in `inside` with several items, which
+  it turns into `||`. The generator adds `!= 0` there, except with `--known-faults`.
 - A method of a class inside a module sometimes sees the new value of a signal at the clock edge that stores it in Verilator 5.050.
   Print the signal before the edge: the method has to use that value.
