@@ -458,6 +458,15 @@ static vector<Finding> judge(const fs::path& folder, const Plan& p, bool small =
         return found;
     }
     if (!works) return found;
+    // Designs with random constraints check them, and print RULE for one that a draw broke.
+    if (has(base.value(), "RULE")) {
+        found.push_back({"VELOSIM", "verilator", "broke a constraint", first_difference(base.value(), other.value())});
+        return found;
+    }
+    if (has(other.value(), "RULE")) {
+        found.push_back({"VERILATOR", "verilator", "broke a constraint", first_difference(base.value(), other.value())});
+        return found;
+    }
     const string detail = first_difference(base.value(), other.value());
     if (detail.empty()) {
         if (small)

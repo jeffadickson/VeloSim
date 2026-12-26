@@ -42,9 +42,9 @@ set(registered_probes
   widemap entries iterator handles state corrupt sets
   choices joins nulldraw nullmethod callbacks nested
   cyclic badcycle modes badmode sharedmode
-  badshared guardedpin powers mixedgraph chain
+  sharedcycle guardedpin powers mixedgraph chain
   badchain members wholeunique objectarray
-  queuebounds shiftlimit badshiftlimit objectpins previous
+  queuebounds shiftlimit wideshiftlimit objectpins previous
   contractclass badcontractclass widecycle largecycle reductions
   dispatch family childcycle structvalue distguard
   disttables badtable tailseq publicflat vpiobjects rootaccess systemc savedmodel timeprint equalchoice queuegrowth vpilate vpimemory
@@ -68,8 +68,8 @@ set(registered_probes
   paircall handlemap widemapops recordmap enummap wildkeys nestedif
   labels hierarray ifshape generic projection poscopy fixedinit
   tristate
-  mapalias typedmap aliasstate badgrowth grid badgrid
-  packedset badpackedset rowdomain badrowdomain guardtree badguardtree elementorder
+  mapalias typedmap aliasstate opengrowth grid badgrid
+  packedset widepackedset rowdomain badrowdomain guardtree cyclicguard elementorder
   badelementorder tuples shapes words wordbudget wordcast retained
   badretained columns protected stream each rows soft
   graphstate methods bits pure badpure externals resetx
@@ -93,7 +93,7 @@ set(registered_probes
   consttables consttableonly waitskip manyclocks manyedges wholearrays manymemories latestores plaindelays manyparts splitbus sharedreset localwires
   partlydriven processseeds wildconst wildparts wildrepeat
   splitflow wholebits boolasserts trackedasserts vacuouspass vacuousnested checksthathold partlist callorder clockingsteps vifclocking clockingdrives clockingparts implicitlists
-  rowinitials taskstores taskloops rowstarts elementrepeats mapcopies rowparts fieldstreams sequencevalues interfacecounters constructordefaults clockingorder outsideindexes outsideindexes_4state tolerances netdrivers_4state changewaits_4state plaintypes_4state forces_4state files_4state blockarrays argumentcopies arrayarguments_4state arrayresults assertions_4state timeformats timeformats_4state arrayresults_4state mixeddrivers_4state
+  rowinitials taskstores taskloops rowstarts elementrepeats mapcopies rowparts fieldstreams sequencevalues interfacecounters constructordefaults clockingorder outsideindexes outsideindexes_4state tolerances netdrivers_4state changewaits_4state plaintypes_4state forces_4state files_4state blockarrays argumentcopies arrayarguments_4state arrayresults assertions_4state timeformats timeformats_4state arrayresults_4state mixeddrivers_4state scopesolve leftbound memberpatterns objectrows argumentpatterns earlierdefaults impliedsuper offsetnets sharedsample distantbases ascendingfields
   signedparts intresults defaultparts onesigned doublewidth portpatterns partpatterns buspatterns busarrays
   consttypes constranges constpatterns constsizes enumsigns selfsized laterdefault genvarsigns importedtop instanceslices arraywaits calledparts constupdates
   hiersigned
@@ -114,7 +114,7 @@ set(registered_probes
   sharedcopies
   foldedwires
   latetarget
-  quotient badquotient uniqslots memberread statecheck badcheck
+  quotient splitquotient uniqslots memberread statecheck badcheck
   wildstate badwild wildsweep binary64 badrealkey empty forwarded
   typebase functionbounds functioncycle scopeset seeded badseed process
   forkstate detached badfork proctimed procfinal

@@ -3621,6 +3621,13 @@
     // Emit only for referenced class families. One generator belongs to
     // the root subobject, including when accessed through a base handle.
     std::string random_members(Cls* c) {
+        const size_t errors=res_.errors.size(), repeats=repeated_errors_;
+        auto code=draw_members(c);
+        if (res_.errors.size()!=errors || repeats!=repeated_errors_) note_refusal(c);
+        return code;
+    }
+
+    std::string draw_members(Cls* c) {
         auto state=state_checks_.contains(c) ? state_checks_.at(c) : std::string{};
         if (!random_classes_.contains(c)) {
             // A child may only be reached from joint draws. Its per-field

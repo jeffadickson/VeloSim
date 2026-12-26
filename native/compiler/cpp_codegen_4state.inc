@@ -1246,6 +1246,7 @@ private:
         whole.arr = resolve_arr_expr(n);
         whole.base = "vsim_rt::lv_idx_const(0)";
         const auto part = whole.arr ? std::nullopt : resolve_fixed_subarray(n);
+        if (part && part->path) return {};
         if (part) whole.arr = part->arr;
         const Arr* a = whole.arr;
         if (a) note_read4(a->id);

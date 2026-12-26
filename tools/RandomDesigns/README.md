@@ -28,10 +28,13 @@ if nothing ran. To repeat one: `--first SEED --count 1`. `shrink` goes on from i
 | `Objects.cs` | Classes, queues, maps and interfaces |
 | `Rows.cs` | Arrays whose elements are arrays (`--with rows`) |
 | `Scratch.cs` | Local arrays, queues, maps and texts in blocks, loops, functions and tasks (`--with scratch`) |
+| `Constraints.cs` | Classes with random variables and constraints that check their own draws (`--with constraints`) |
+| `Nets.cs` | Nets with several drivers, pulls and strengths that check their own value (`--with nets`), gates and primitives with tables (`--with gates`) |
 | `Timed.cs` | Tasks that wait, clocking blocks, indexes far outside, generate conditions |
 | `Choices.cs` | All random choices |
 | `Simulators.cs` | Builds and runs the models. Its first lines list the environment variables |
 | `Runs.cs` | `compare` and `nightly` |
+| `Reached.cs` | `reached`: which lines of VeloSim's generator designs reach |
 | `Shrinker.cs` | `shrink` |
 | `Variation.cs`, `OwnDesigns.cs`, `Blame.cs` | `vary`, `own` and `blame`, for Hunter |
 | `c_functions.cpp` | The C functions that designs import |
@@ -53,10 +56,33 @@ out designs with missing drivers. With four processors, 500 designs of the defau
 
 The random numbers are those of Python's `random.Random(seed)`, because the generator was a Python program first and seeds keep their designs.
 
+## Which parts of VeloSim they reach
+
+`reached` counts the lines of VeloSim's generator that designs run. It needs a generator that counts, about 45 seconds to build:
+
+```sh
+cmake -G Ninja -S . -B build-count -DCMAKE_BUILD_TYPE=None -DCMAKE_CXX_COMPILER=clang++-19 -DVELOSIM_BUILD_COMPILER=ON \
+  -DVFE_ENABLE_NATIVE_SIMD=OFF -DVELOSIM_VFE_CPP_DIR=../velosim-frontend/cpp \
+  -DCMAKE_CXX_FLAGS="-march=x86-64-v3 -O0 -fprofile-instr-generate -fcoverage-mapping"
+ninja -C build-count velosim_csharp_uhdm
+export READER=build-count/bin/velosim_csharp_uhdm
+$G reached 1 300 --out reached                          # the functions with most lines that nothing reached, and the share
+$G reached tests/native --out reached-tests             # the same for the probes
+$G reached 301 310 --out reached --beside reached-tests # adds ten designs, and lists only what the probes reach and they don't
+$G reached 311 330 --out reached --each                 # how many new lines each design adds
+```
+
+`lines.txt` in the folder has each line and whether it was reached (1 or 0). Lines that only refuse a design don't count. No model is
+built or run. Rebuild the generator after a change to its source, and start with an empty folder then.
+
 ## Reading the results
 
 - Verilator 5.050 refuses about 5% of the designs, and about 1% differ because of its own faults. Known ones: a narrow
   cast of a wide right shift, double shifts that are merged, and a signed right shift by at least the width. Check the standard for each difference.
+- Designs with constraints print a line with RULE when a draw breaks one. Verilator 5.050 does that in about a third of them (fields
+  over 64 bits, arrays, `solve before`, cyclic variables), which counts as its fault. VeloSim must never do it.
+- Nets print RULE too, when their value isn't what their drivers and strengths give. Verilator 5.050 refuses a third of these designs,
+  and in a tenth its value is wrong, for example when a weak driver meets the pull of a `tri1` net.
 - More known faults of Verilator 5.050: actions of assertions run before other processes read what they write at the same edge
   (the designs copy their counters at the other edge), `cover property` never runs its action, `get` of a mailbox misses
   logic that reads the variable, arguments of `push_back` are calculated with too few bits, and `'{default: ...}` is refused
@@ -65,6 +91,9 @@ The random numbers are those of Python's `random.Random(seed)`, because the gene
   only signals of the module that has one instance.
 - An element of an unpacked array pattern, `'{signed >>> n, ...}`, is shifted as unsigned by Verilator 5.050 if the elements of the
   array are unsigned, and `'{signed / n, ...}` is divided as unsigned. A forced signal that is the index of a nonblocking store still has its old value there.
+- A clocked process that reads a variable through a virtual interface in an object, and calls methods of that object, may read the new
+  value of a nonblocking store of the same edge in Verilator 5.050, also with -O0. The generator reads them at the other edge,
+  unless it gets `--known-faults`.
 - Initial blocks may write one signal together, but at time 0 each writes other parts of it.
 - Some registers have no start value. Both simulators start them with 0 here, so they are not a difference in two-state models.
 - An inverted clock behind a gated or another inverted clock may count an edge at time 0. The standard leaves that open, and
@@ -88,5 +117,10 @@ The random numbers are those of Python's `random.Random(seed)`, because the gene
   an associative array find nothing when the key isn't in it.
 - An assertion `a ##1 b |-> (c || d)` never fails in Verilator 5.050, nor does one that ends in `inside` with several items, which
   it turns into `||`. The generator adds `!= 0` there, except with `--known-faults`.
+- A method of a class inside a module reads the signals of the first instance in Verilator 5.050, whichever instance made the object.
+  The generator writes such classes only in the module that has one instance.
+- A default of a constructor argument that reads an earlier argument stops Verilator 5.050 with an internal error.
+  The generator writes one only with `--known-faults`.
+- Verilator 5.050 prints `%p` of a row of texts or reals as its first element.
 - A method of a class inside a module sometimes sees the new value of a signal at the clock edge that stores it in Verilator 5.050.
   Print the signal before the edge: the method has to use that value.

@@ -15,6 +15,8 @@
         std::vector<Slot> slots;
     };
 
+    std::unordered_set<int> shared_wires_; // Variables of shared functions, by signal id
+
     // The only item that uses each signal, or -1.
     std::unordered_map<int, int> only_users() const {
         std::unordered_map<int, int> user;
@@ -146,7 +148,7 @@
     }
 
     // Moves the text of items that occur several times into functions, which it returns.
-    std::string share_items(std::vector<std::string>& bodies, const std::vector<int>& firsts) const {
+    std::string share_items(std::vector<std::string>& bodies, const std::vector<int>& firsts) {
         // In characters. A copy runs a little faster than a shared function, which has to fetch its signals by
         // address, as long as the copies fit in the caches.
         const size_t too_much = opts_.share_code, smallest = std::min<size_t>(8 * 1024, too_much);
@@ -212,6 +214,10 @@
                 std::string call = "    " + name + "(";
                 for (size_t k : passed) call += (k == passed.front() ? "" : ", ") + items[j].slots[k].name;
                 bodies[j] = call + ");\n";
+                // Code elsewhere can still read such a signal, as the sampling of a clocking block does. Without a place in the
+                // model misplaced_wires() finds that, and the model is generated again with the signal kept.
+                for (const auto& slot : items[j].slots)
+                    if (slot.internal) shared_wires_.insert(all.sigs.at(slot.name)->id);
             }
         }
         return functions;
