@@ -95,10 +95,10 @@ class Gen:
         g.structs = []; g.ustructs = []; g.unions = []; g.pkgfuncs = []; g.pkgparams = []; g.modules = []; g.n = 0
         r = g.r
         g.style = {k: r.random() for k in ("wide", "signed", "arrays", "structs", "pieces", "merge", "latch", "neg", "gate", "div", "async", "partial", "inst", "func", "genfor", "params", "loops", "usel", "enum", "mem", "iface", "task", "clk2", "delay", "ranges", "union", "pack", "math", "hoist", "genif", "instarr", "words", "named",
-            "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined", "tied", "knots", "writers", "many", "clocks", "reports", "calls")}
+            "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined", "tied", "knots", "writers", "many", "clocks", "reports", "calls", "forces", "fields", "choices")}
         g.four, g.known_faults, g.plain = four, known_faults, plain   # a clock from outside and only what four-state models know
         if g.four:
-            g.style.update({k: 0 for k in ("neg", "task", "clk2", "delay", "hoist", "iface", "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined", "knots", "writers", "many", "clocks", "reports", "calls")})
+            g.style.update({k: 0 for k in ("neg", "task", "clk2", "delay", "hoist", "iface", "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined", "knots", "writers", "many", "clocks", "reports", "calls", "forces", "fields", "choices")})
             # Four-state models refuse many designs with arrays, so half of the designs go without them.
             if seed % 2: g.style.update({k: 0 for k in ("arrays", "structs", "union", "mem", "words", "math", "async", "instarr", "named", "ranges")})
         if g.plain:   # only what Icarus 12 reads
@@ -689,6 +689,10 @@ class Gen:
             for s in new: declare(s, ";")
             sigs += new; combs += its
         if top and not g.delay and g.on("many", 0.12): sigs.append(g.many(sigs, decl, items, latch_ok))
+        if not g.delay and not g.four and not g.plain:
+            if g.on("fields", 0.5): sigs.append(g.fields(m, sigs, decl, items))
+            if g.on("choices", 0.7): sigs += g.choices(sigs, decl, items)
+            if latch_ok and (top or g.known_faults) and g.on("forces", 0.6): sigs += g.forces(sigs, decl, items); m["latch"] = True   # they change at the edge itself
         if latch_ok and not g.delay and g.style["import"] > 0.5 and g.on("calls", 0.8):
             for i in range(r.randint(1, 3)): sigs += g.calls(sigs, decl, items); m["latch"] = True   # its variables change at the edge itself, like open latches
         if m.get("late"):
@@ -1240,6 +1244,92 @@ class Gen:
             items.append([f"{head} @({edge}) begin"] + ["  " + l for l in body] + ["end"])
         if g.p(0.15): items.append([f"always @(posedge clk) if ({n} == {r.randint(20, 58)} && {g.bit(1, early)}) begin", f'  {r.choice(["$finish;", "$finish;", "$warning(;)".replace(";", chr(34) + "RP" + chr(34)) + ";"])}', "end"])
 
+    def fields(g, m, sigs, decl, items):
+        """A register whose fields have a clocked block each, with their own enables and resets. Some share a clock, some a block."""
+        r = g.r; n = r.randint(3, 7); t = r.choice([Pk(n, g.width()), PkSt(n, r.choice(g.structs)) if g.structs else Pk(n, 90), r.choice(g.structs) if g.structs else Pk(n, 33), Ua(n, Vec(g.width()))])
+        s = Sig(g.new("f"), t); decl.append(f"{s.decl()} = {g.init(t)};"); src = set(); ready = f"{g.bit(1, Ctx([x for x in sigs if not x.src & {'p', 'n'}]))}"
+        ps = g.split(s.name, t); r.shuffle(ps)
+        while ps:
+            some = [ps.pop() for _ in range(min(len(ps), r.choice([1, 1, 1, 2])))]; d = r.choice("PPPPN"); src.add(d)
+            c = Ctx([x for x in sigs if d.lower() not in x.src] + [Sig(s.name, t, d)])   # it may read the other fields
+            body = [f"{q} <= {g.value(pt, 2, c)};" for q, pt in some]; reset = [f"{q} <= {g.init(pt)};" for q, pt in some]; k = r.random()
+            if g.p(0.2):   # the block needs its process
+                z = Sig(g.new("k"), INT, d); decl.append(f"int {z.name} = 0;"); sigs.append(z)
+                body.append(r.choice([f"{z.name} <= {z.name} + (process::self() != null ? 1 : 2);", f"{z.name} <= {z.name} + $urandom_range(3, 3);"])); reset.append(f"{z.name} <= 0;")
+            on = ready if g.p(0.6) else g.bit(1, c); edge = "posedge clk" if d == "P" else "negedge clk"
+            if k < 0.5: how, active = g.reset_of(m, decl, items); edge += f" or {how}"
+            else: active = "!rst_n"
+            head = [f"if ({active}) begin"] + ["  " + l for l in reset] + [f"end else if ({on}) begin"] if k < 0.75 else [f"if ({on}) begin"]
+            items.append([f"always_ff @({edge}) begin"] + ["  " + l for l in head + ["  " + l for l in body] + ["end"]] + ["end"])
+        s.src = frozenset(src)
+        return s if packed(t) else g.folded(s, decl, items)
+
+    def choices(g, sigs, decl, items):
+        """Elements that come from different places, put into one variable, and readers that choose one of them by an index."""
+        r = g.r; n = r.choice([2, 3, 4, 5, 5, 8, 9, 9, 16, 17]); et = r.choice(g.structs) if g.structs and g.p(0.7) else g.vec(); new = []
+        if isinstance(et, En) or getattr(et, "param", False) or getattr(et, "word", None): et = Vec(et.w if not getattr(et, "param", False) else 40)
+        t = PkSt(n, et) if isinstance(et, St) else r.choice([Pk(n, et.w), Vec(n * et.w), Ua(n, Vec(et.w))]); flat = isinstance(t, Vec); each = []; srcs = set()
+        for i in range(n):   # a register, or logic for the whole element or its fields
+            e = Sig(g.new("e"), et); c = Ctx(sigs); k = r.random()
+            if k < 0.4:
+                c = Ctx([x for x in sigs if "p" not in x.src]); decl.append(f"{e.decl()} = {g.init(et)};"); e.src = frozenset("P")
+                items.append([f"always_ff @(posedge clk) if ({g.bit(1, c)}) {e.name} <= {g.value(et, 2, c)};"])
+            else:
+                decl.append(f"{e.decl()};")
+                for q, pt in (g.split(e.name, et) if k < 0.8 else [(e.name, et)]): items.append([f"assign {q} = {g.value(pt, r.choice([1, 1, 2]), c)};"])
+                e.src = frozenset().union(*[x.src for x in c.read.values()])
+            each.append(e); srcs |= e.src
+        new += r.sample(each, min(n, 2))
+        for _ in range(r.randint(1, 3)):   # the same elements, also in another order
+            order = list(each)
+            if g.p(0.4): order.reverse()
+            b = Sig(g.new("b"), t, srcs); decl.append(f"{b.decl()};"); at = lambda i: f"{b.name}[({i}) * {et.w}{f' + {t.off}' if t.off else ''} +: {et.w}]" if flat else f"{b.name}[{t.at(i)}]"
+            if isinstance(t, Ua) or flat and t.asc or g.p(0.4): items += [[f"assign {at(i)} = {e.name};"] for i, e in enumerate(order)]
+            else: items.append([f"assign {b.name} = {{{', '.join(e.name for e in (order if t.asc else order[::-1]))}}};"])
+            if packed(t): new.append(b)
+            for _ in range(r.randint(1, 3)):
+                clocked = g.p(0.3); c = Ctx([x for x in sigs if not clocked or "p" not in x.src]); way = r.random(); i = g.index(n, c)
+                if clocked and "p" in srcs: continue
+                ft, f = et, ""
+                if isinstance(et, St) and way < 0.6: q, ft = r.choice(et.fields); f = "." + q
+                y = Sig(g.new("y"), ft); v = at(i) + f; bits = f"{ft.w}'({v})" if g.p(0.2) and isinstance(ft, Vec) and not isinstance(ft, En) else v
+                if clocked: decl.append(f"{y.decl()} = {g.init(ft)};"); items.append([f"always_ff @(posedge clk) if ({g.bit(1, c)}) {y.name} <= {bits};"]); y.src = frozenset("P")
+                elif g.p(0.3) and isinstance(ft, Vec) and not isinstance(ft, En):   # no element for some numbers
+                    j = g.new("i"); decl.append(f"{y.decl()};"); items.append(["always_comb begin", f"  automatic int {j} = {i};", f"  {y.name} = {j} == {r.randrange(n)} ? {g.init(ft)} : {at(j)}{f};", "end"])
+                else: decl.append(f"{y.decl()};"); items.append([f"assign {y.name} = {bits};"])
+                if not clocked: y.src = frozenset(srcs).union(*[x.src for x in c.read.values()])
+                new.append(y)
+        return new
+
+    def forces(g, sigs, decl, items):
+        """Logic, nets and registers that clocked and waiting processes force to a constant or to another signal, and release."""
+        r = g.r; new = []; k = g.new("fc"); decl.append(f"int {k} = 0;"); items.append([f"always_ff @(posedge clk) {k} <= {k} + 1;"])
+        for _ in range(r.randint(1, 4)):
+            dom = r.choice("PPNT"); t = g.vec() if g.p(0.7) else r.choice(g.structs or [Vec(40)]); kind = r.choice(["wire", "logic", "reg", "clock"])
+            if isinstance(t, En) or getattr(t, "param", False): t = Vec(t.w if not getattr(t, "param", False) else 8)
+            s = Sig(g.new("fo"), t); e = {"P": "p", "N": "n"}.get(dom, "T"); c = Ctx([x for x in sigs if not x.src & {"p", "n", "T"}])
+            if kind == "clock":   # the clock of a register is held
+                dom = "N"; ck, kn = g.new("ck"), g.new("fc"); target, tt = ck, Vec(1); c = Ctx([x for x in sigs if x.src <= frozenset("N")] + [Sig(kn, INT, "N")])
+                decl += [f"int {kn} = 0;", f"wire {ck};", f"{s.decl()} = {g.init(t)};"]; items.append([f"always_ff @(negedge clk) {kn} <= {k};"])
+                items += [[f"assign {ck} = clk & {kn}[{r.randint(0, 2)}];"], [f"always_ff @(posedge {ck}) {s.name} <= {g.value(t, 2, c)};"]]; s.src = frozenset("P")
+            else:
+                target, tt = s.name, t
+                if kind == "reg": decl.append(f"{s.decl()} = {g.init(t)};"); items.append([f"always_ff @(posedge clk) if ({g.bit(1, c)}) {s.name} <= {g.value(t, 2, c)};"]); src = {"P"}
+                else:
+                    decl.append((f"wire {t.decl()} " if kind == "wire" and not getattr(t, "word", None) else f"{t.decl()} ") + f"{s.name};"); items.append([f"assign {s.name} = {g.value(t, 2, c)};"]); src = set().union(*[x.src for x in c.read.values()])
+                s.src = frozenset(src | {dom, e})
+            follow = [x for x in sigs if x.kind == "reg" and x.t is t and x.src <= frozenset("PN")] if kind != "clock" and g.known_faults else []
+            at = sorted(r.sample(range(3, 56), r.choice([1, 2, 2, 4]))); acts = []
+            for j, when in enumerate(at):
+                if j % 2 == 0:
+                    acts.append((when, f"force {target} = {r.choice(follow).name if follow else '0' if kind == 'clock' else g.init(tt)};"))
+                    if follow: s.src |= {"P", "N"}
+                elif g.p(0.85): acts.append((when, f"release {target};"))
+            if dom == "T": items.append(["initial begin"] + [f"  wait ({k} == {w}); #4 {a}" for w, a in acts] + ["end"])
+            else: items.append([f"always @({'posedge' if dom == 'P' else 'negedge'} clk) begin"] + [f"  {'else ' if j else ''}if ({k} == {w}) {a}" for j, (w, a) in enumerate(acts)] + ["end"])
+            new.append(s)
+        return new
+
     def calls(g, sigs, decl, items):
         """A clocked block that writes variables of the module through C functions and in the actions of assertions, and schedules
         stores to wide memories. Other logic reads all of them. Returns the variables."""
@@ -1277,6 +1367,8 @@ class Gen:
         for x in [x for x in new if isinstance(x.t, Ua)]:   # Verilator 5.050 forgets an array between edges if only this block uses it
             i = c.with_(); i.read = {}; at = g.index(x.t.n, i); y = Sig(g.new("k"), x.t.e, x.src.union(*[z.src for z in i.read.values()])); decl.append(f"{y.decl()};"); items.append([f"assign {y.name} = {x.name}[{at}];"]); new.append(y)
         edge = f"{'posedge' if dom == 'P' else 'negedge'} clk"
+        if g.p(0.35):   # the block needs its process
+            s = var(INT, later); out.append(r.choice([f"if (process::self() != null) {s.name} <= {s.name} + 1;", f"{s.name} <= {s.name} + $urandom_range(3, 3);", f"begin process me; me = process::self(); if (me.status() == process::RUNNING) {s.name} <= {s.name} + 5; end"]))
         if g.p(0.25): items.append(["initial begin", "  forever begin", f"    @({edge});"] + ["    " + l for l in out] + ["  end", "end"])
         else: items.append([f"always @({edge}) begin"] + ["  " + l for l in out] + ["end"])
         return new
