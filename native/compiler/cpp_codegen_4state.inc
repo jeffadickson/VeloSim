@@ -472,7 +472,8 @@ private:
         if (cur_rw_) cur_rw_->reads.insert(id);
     }
     std::string read4(const Sig* s) {
-        if (!s->local) note_read4(s->id);
+        if (s->local) reads_local4_ = true;
+        else note_read4(s->id);
         return s->cpp;
     }
 
@@ -930,13 +931,20 @@ private:
         return lv;
     }
 
+    // A variable that some statements store to at once and others schedule. Only the scheduled bits are stored later.
+    bool mixed4(const Sig* s) const { return s->nba && !s->local && (s->forced || stored_at_once4_.contains(s->id)); }
+    static std::string scheduled4(const Sig* s) { return "_nm" + std::to_string(s->id); }
+
     void store_whole4(Sig* s, const std::string& value, bool nba, bool comb, std::string& o, int in) {
         const bool shadow = nba && !s->local;
         if (comb && !s->local) comb_sigs_.insert(s);
         if (cur_rw_ && !s->local) cur_rw_->writes.insert(s->id);
         if (shadow) s->nba = true;
+        if (s->forced) unsupported(s->node, "four-state force of a string or real");
         o += ind_s(in) + (shadow ? s->shadow : s->cpp) + " = " + value + ";";
-        if (!s->local && s->nba && !nba && !comb) o += " " + s->shadow + " = " + s->cpp + ";";
+        if (!nba && !s->local) stored_at_once4_.insert(s->id);
+        if (shadow && mixed4(s)) o += " " + scheduled4(s) + " = " + (plain4(s) ? "true" : LT(s->w) + "::ones()") + ";";
+        if (!nba && !comb && !s->local) o += follow4(s->id);
         o += "\n";
     }
 
@@ -965,10 +973,15 @@ private:
             if (cur_rw_ && !s->local) cur_rw_->writes.insert(s->id);
             if (nba && !s->local) s->nba = true;
             const bool shadow = nba && !s->local;
-            const std::string tgt = shadow ? s->shadow : s->cpp;
+            const bool held = s->forced && !s->local && !shadow; // The value without the force changes, and shows where no bit is forced
+            const std::string own = held ? unforced4(s) : s->cpp, tgt = shadow ? s->shadow : own;
             const std::string v = stored4(s, val);
             std::string body = lv.slice ? tgt + " = " + tgt + put4(lv, v) + ";" : tgt + " = " + v + ";";
-            if (!s->local && s->nba && !nba && !comb) body += " " + s->shadow + " = " + s->cpp + ";";
+            if (held) body += " " + show4(s);
+            if (continuous4_ && !s->local) continuous_sigs4_.insert(s->id);
+            if (!nba && !s->local) stored_at_once4_.insert(s->id);
+            if (shadow && mixed4(s)) body += " " + scheduled4(s) + " = " + (lv.slice ? scheduled4(s) + put4(lv, LT(lv.w) + "::ones()") : LT(s->w) + "::ones()") + ";";
+            if (!nba && !comb && !s->local) body += follow4(s->id);
             o += I + body + "\n";
             return;
         }
@@ -1004,8 +1017,122 @@ private:
             else o += I + "    const " + type4(a) + " " + nv + " = " + v + ";\n";
             if (nba) o += I + "    q_" + a->cpp + ".push_back({static_cast<uint32_t>(" + k + "), " + nv + "});\n";
             else o += I + "    " + elem + " = " + nv + ";\n";
-            o += I + "  }\n" + I + "}\n";
+            o += I + "  }\n" + I + "}" + (nba || comb ? "" : follow4(a->id)) + "\n";
         }
+    }
+
+    // ---------------- force and release (10.6.2) ----------------
+    // A force of some bits of one variable or net that follows its expression until something else takes the bits.
+    struct Force4 {
+        const Sig* sig = nullptr;
+        std::string value; // Of the whole variable, with other bits 0
+    };
+    // After a store to something that a force reads.
+    std::string follow4(int id) const { return force_sources4_.contains(id) ? " _follow_forces();" : ""; }
+    static std::string forced_bits4(const Sig* s) { return "_fz" + std::to_string(s->id); }
+    static std::string forced_value4(const Sig* s) { return "_fv" + std::to_string(s->id); }
+    static std::string unforced4(const Sig* s) { return "_fu" + std::to_string(s->id); }
+    static std::string show4(const Sig* s) { return s->cpp + " = vsim_rt::lv_under(" + unforced4(s) + ", " + forced_bits4(s) + ", " + forced_value4(s) + ");"; }
+
+    void gen_force4(Node* s, std::string& o, int in) {
+        const bool starts = s->object_type() == OT::Force;
+        const std::string I = ind_s(in);
+        Node* const rhs = ref1(s, "Rhs");
+        const LV4 all = parse_lv4(ref1(s, "Lhs"));
+        std::vector<std::pair<LV4, uint32_t>> parts; // With the place of their bits in the value
+        uint32_t at = 0;
+        const std::function<void(const LV4&)> flat = [&](const LV4& lv) {
+            if (lv.concat) for (size_t i = lv.parts.size(); i-- > 0;) flat(lv.parts[i]);
+            else {
+                parts.emplace_back(lv, at);
+                at += lv.w;
+            }
+        };
+        flat(all);
+        for (const auto& [lv, from] : parts)
+            if (!lv.sig || lv.sig->local || plain4(lv.sig) || (lv.sig->top_port && lv.sig->dir != 2) || opts_.emit_vpi) {
+                unsupported(s, !lv.sig ? "four-state force of an array element" : lv.sig->local ? "four-state force of a local variable" :
+                               plain4(lv.sig) ? "four-state force of a string or real" : opts_.emit_vpi ? "four-state force with VPI" : "four-state force of an input of the model");
+                return;
+            }
+        std::string value;
+        bool follows = false;
+        if (starts) {
+            follows = force_reads_state(rhs);
+            reads_local4_ = false;
+            RW reads;
+            auto* const outer = std::exchange(cur_rw_, &reads);
+            const uint32_t w = std::max(all.w, self(rhs).w);
+            value = is_real_expr(rhs) ? rounded4(rhs, all.w) : fit4(gen4(rhs, w, self(rhs).s), w, false, all.w);
+            cur_rw_ = outer;
+            if (outer) outer->reads.insert(reads.reads.begin(), reads.reads.end());
+            if (follows) force_sources4_.insert(reads.reads.begin(), reads.reads.end());
+            if (follows && reads_local4_) {
+                unsupported(s, "four-state force that follows a local variable");
+                return;
+            }
+        }
+        const std::string now = tmp();
+        o += I + "{\n";
+        if (starts) o += I + "  const " + LT(all.w) + " " + now + " = " + value + ";\n";
+        for (const auto& [lv, from] : parts) {
+            Sig* const sig = lv.sig;
+            sig->forced = true;
+            if (cur_rw_) cur_rw_->writes.insert(sig->id);
+            comb_sigs_.insert(sig);
+            const auto placed = [&](const std::string& v) { return lv.slice ? LT(sig->w) + "::zero()" + put4(lv, v) : v; };
+            const auto bits_of = [&, from = from, w = lv.w](const std::string& v) {
+                return stored4(sig, w == all.w ? v : "(" + v + ").template slice<" + std::to_string(w) + ">(" + std::to_string(from) + ")");
+            };
+            const std::string bits = tmp();
+            o += I + "  const " + LT(sig->w) + " " + bits + " = " + placed(LT(lv.w) + "::ones()") + ";\n";
+            o += I + "  _unfollow" + std::to_string(sig->id) + "(" + bits + ");\n";
+            if (starts) {
+                if (follows) {
+                    if (lv.slice && (!lv.inner.empty() || !lv.lo.starts_with("vsim_rt::lv_idx_const("))) {
+                        unsupported(s, "four-state force of bits that a variable selects");
+                        return;
+                    }
+                    o += I + "  _fb" + std::to_string(forces4_.size()) + " = " + bits + ";\n";
+                    forces4_.push_back({sig, placed(bits_of(value))});
+                }
+                o += I + "  " + forced_value4(sig) + " = vsim_rt::lv_under(" + forced_value4(sig) + ", " + bits + ", " + placed(bits_of(now)) + ");\n";
+                o += I + "  " + forced_bits4(sig) + " = vsim_rt::lv_or(" + forced_bits4(sig) + ", " + bits + ");\n";
+            } else {
+                // A variable keeps the value until it is stored to again. A net or variable with drivers shows theirs.
+                if (!sig->is_net && !continuous_sigs4_.contains(sig->id)) {
+                    const std::string kept = "vsim_rt::lv_and(" + forced_bits4(sig) + ", " + bits + ")";
+                    o += I + "  " + unforced4(sig) + " = vsim_rt::lv_under(" + unforced4(sig) + ", " + kept + ", " + forced_value4(sig) + ");\n";
+                }
+                o += I + "  " + forced_bits4(sig) + " = vsim_rt::lv_and(" + forced_bits4(sig) + ", vsim_rt::lv_not(" + bits + "));\n";
+            }
+            o += I + "  " + show4(sig) + "\n";
+        }
+        o += I + "}\n";
+    }
+    // What the forces of the model need: its members, and the start of each round of the logic.
+    std::string force_members4() const {
+        std::string o;
+        for (size_t i = 0; i < forces4_.size(); ++i) o += "  " + LT(forces4_[i].sig->w) + " _fb" + std::to_string(i) + ";\n";
+        for (const auto& s : sigs_) {
+            if (s->local || !s->forced) continue;
+            const std::string type = LT(s->w);
+            o += "  " + type + " " + forced_bits4(s.get()) + ", " + forced_value4(s.get()) + ", " + unforced4(s.get()) + " = " + initv(s.get()) + ";\n";
+            o += "  void _unfollow" + std::to_string(s->id) + "([[maybe_unused]] const " + type + "& bits) {\n";
+            for (size_t i = 0; i < forces4_.size(); ++i)
+                if (forces4_[i].sig == s.get()) o += "    _fb" + std::to_string(i) + " = vsim_rt::lv_and(_fb" + std::to_string(i) + ", vsim_rt::lv_not(bits));\n";
+            o += "  }\n";
+        }
+        return o;
+    }
+    std::string follow_forces4() const {
+        std::string o = "  void _follow_forces() {\n";
+        for (size_t i = 0; i < forces4_.size(); ++i) {
+            const auto& [sig, value] = forces4_[i];
+            const std::string bits = "_fb" + std::to_string(i);
+            o += "    if (" + bits + ".any_one()) { " + forced_value4(sig) + " = vsim_rt::lv_under(" + forced_value4(sig) + ", " + bits + ", " + value + "); " + show4(sig) + " }\n";
+        }
+        return forces4_.empty() ? "" : o + "  }\n";
     }
 
     // ---------------- whole arrays ----------------
@@ -1282,6 +1409,12 @@ private:
     }
 
     bool in_comb4_ = false; // Making a statement or an expression of combinational logic
+    bool continuous4_ = false;        // In a continuous assignment or port connection
+    bool reads_local4_ = false;
+    std::set<int> continuous_sigs4_;  // Stored to by those
+    std::vector<Force4> forces4_;
+    std::set<int> stored_at_once4_;
+    std::set<int> force_sources4_;    // What they read
 
     // Why a subroutine can't be called from here, or null.
     static const char* refused_call4(Node* call, const Fn* f) {
@@ -1697,6 +1830,10 @@ private:
                 } else unsupported(s, "four-state system task " + nm);
                 return;
             }
+            case OT::Force:
+            case OT::Release:
+                gen_force4(s, o, in);
+                return;
             case OT::DelayControl:
                 unsupported(s, "procedural delay");
                 return;
@@ -1841,6 +1978,7 @@ private:
         auto save_labels = std::move(loop_labels_);
         loop_labels_.clear();
         cur_fn_ = f;
+        const bool save_continuous = std::exchange(continuous4_, false);
         cur_scope_ = f->node;
         std::string body;
         // Variables of the subroutine itself start with their values. Those of its blocks start where the block is entered.
@@ -1880,6 +2018,7 @@ private:
         fn_code4_.emplace_back(f, std::move(c));
         if (acts4(body)) acting_fns_.insert(f->cpp);
         cur_fn_ = save_fn;
+        continuous4_ = save_continuous;
         cur_rw_ = save_rw;
         cur_scope_ = save_scope;
         loop_labels_ = std::move(save_labels);
@@ -2140,6 +2279,7 @@ private:
 
     void gen_item4(Item& it) {
         in_comb4_ = it.k == IK::Cont || it.k == IK::Bind || it.k == IK::Comb;
+        continuous4_ = it.k == IK::Cont || it.k == IK::Bind;
         it.code.clear();
         it.edge_use.clear();
         cur_rw_ = nullptr;
@@ -2212,7 +2352,9 @@ private:
                 cur_rw_ = nullptr;
                 const bool feedback = std::ranges::any_of(it.rw.reads, [&](int id) { return it.rw.writes.contains(id); });
                 it.acts = acts4(body);
-                it.runs_once = it.acts || feedback;
+                // After a release, a variable keeps the value until something that the logic reads changes.
+                const bool releases = std::ranges::any_of(sigs_, [&](const auto& s) { return s->forced && it.rw.writes.contains(s->id); });
+                it.runs_once = it.acts || feedback || releases;
                 const char* const begin = it.waits_first || it.acts ? "    if (_started) {\n" : "    {\n";
                 it.code += begin + (it.runs_once ? on_change4(it, body) : body) + "    }\n";
                 break;
@@ -2279,6 +2421,7 @@ private:
         watch4_.clear();
         watch_ids4_.clear();
         kept4_.clear();
+        forces4_.clear();
         for (auto& it : items_) gen_item4(*it);
     }
 
@@ -2336,6 +2479,7 @@ private:
                     o += "    " + sp->cpp + " = " + LT(sp->w) + "::ones();\n";
             }
         }
+        for (const auto& s : sigs_) if (!s->local && s->forced) o += "    " + unforced4(s.get()) + " = " + s->cpp + ";\n";
         init_code4_ = o;
     }
 
@@ -2414,7 +2558,10 @@ private:
             o += "  " + type4(s.get()) + " " + s->cpp + " = " + initv(s.get()) + ";\n";
         }
         for (auto& s : sigs_)
-            if (!s->local && s->nba) o += "  " + type4(s.get()) + " " + s->shadow + " = " + initv(s.get()) + ";\n";
+            if (!s->local && s->nba) {
+                o += "  " + type4(s.get()) + " " + s->shadow + " = " + initv(s.get()) + ";\n";
+                if (mixed4(s.get())) o += "  " + (plain4(s.get()) ? "bool" : LT(s->w)) + " " + scheduled4(s.get()) + "{};\n";
+            }
         for (const Sig* s : comb_sigs_) o += "  " + type4(s) + " p_" + s->cpp + " = " + initv(s) + ";\n";
         for (auto& a : arrs_) {
             o += "  std::vector<" + type4(a.get()) + "> " + a->cpp + ";\n";
@@ -2424,12 +2571,13 @@ private:
         for (const Arr* a : comb_arrs_) o += "  std::vector<" + type4(a) + "> p_" + a->cpp + ";\n";
         for (size_t i = 0; i < edge_code4_.size(); ++i) o += "  uint8_t prev_e" + std::to_string(i) + " = 2;\n";
         for (size_t i = 0; i < watch4_.size(); ++i) o += "  " + watch4_[i].first + " prev_w" + std::to_string(i) + "{};\n";
-        o += kept4_;
+        o += kept4_ + force_members4();
         // `always @(a)` runs when a changes. Before the host sets the inputs it would only spread their x,
         // and a clock made there would then rise at time 0.
         if (std::ranges::any_of(items_, [](const auto& it) { return it->waits_first || it->runs_once; })) o += "  bool _started = false;\n";
         o += "  bool _pending = false; // Scheduled updates that aren't stored yet\n  bool _finished = false;\n  bool _aborted = false;\n  uint64_t _sva_fail_count = 0;\n\n";
         if (compat4()) o += compat_members4();
+        o += follow_forces4();
         for (auto& [f, code] : fn_code4_) o += code;
         int sid = 0;
         std::unordered_map<size_t, int> seq_id;
@@ -2452,6 +2600,7 @@ private:
                 o += "      else for (size_t _k = 0; _k < " + a->cpp + ".size(); ++_k) if (" + (plain4(a) ? a->cpp + "[_k] != p_" + a->cpp + "[_k]" : "!" + a->cpp + "[_k].same(p_" + a->cpp + "[_k])") + ") { p_" + a->cpp + " = " + a->cpp + "; _c = true; break; }\n";
             }
         };
+        if (!forces4_.empty()) o += "      _follow_forces();\n";
         run_logic(false);
         o += "      bool _c = false;\n";
         note_changes();
@@ -2463,10 +2612,17 @@ private:
         }
         o += "      if (!_c) break;\n    }\n  }\n";
         o += "  void snap() {\n";
-        for (auto& s : sigs_) if (!s->local && s->nba) o += "    " + s->shadow + " = " + s->cpp + ";\n";
+        for (auto& s : sigs_) if (!s->local && s->nba && !mixed4(s.get())) o += "    " + s->shadow + " = " + s->cpp + ";\n";
         for (auto& a : arrs_) if (a->nba) o += "    q_" + a->cpp + ".clear();\n";
         o += "  }\n  void commit() {\n";
-        for (auto& s : sigs_) if (!s->local && s->nba) o += "    " + s->cpp + " = " + s->shadow + ";\n";
+        for (const auto& owned : sigs_) {
+            const Sig* const s = owned.get();
+            if (s->local || !s->nba) continue;
+            const std::string own = s->forced ? unforced4(s) : s->cpp, bits = scheduled4(s);
+            if (!mixed4(s)) o += "    " + own + " = " + s->shadow + ";\n";
+            else if (plain4(s)) o += "    if (" + bits + ") " + own + " = " + s->shadow + ";\n    " + bits + " = false;\n";
+            else o += "    " + own + " = vsim_rt::lv_under(" + own + ", " + bits + ", " + s->shadow + "); " + bits + " = " + LT(s->w) + "::zero();" + (s->forced ? " " + show4(s) : "") + "\n";
+        }
         for (auto& a : arrs_) if (a->nba) o += "    for (const auto& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = " + (a->nba_parts ? "w.over(" + a->cpp + "[w.idx])" : std::string("w.v")) + ";\n";
         o += "  }\n";
         if (compat4()) {

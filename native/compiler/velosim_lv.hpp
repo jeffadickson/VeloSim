@@ -150,6 +150,15 @@ template <unsigned W> Lv<W> lv_two_state(Lv<W> x) { for (unsigned i = 0; i < Lv<
 template <class Wide, unsigned W> Wide lv_wide(const Lv<W>& x) { Wide r{}; for (unsigned i = 0; i < Lv<W>::N; ++i) r.w[i] = x.a[i] & ~x.b[i]; return r; }
 template <unsigned W, class Words> Lv<W> lv_words(const Words& words) { Lv<W> r; for (unsigned i = 0; i < Lv<W>::N; ++i) r.a[i] = words[i]; r.norm(); return r; }
 template <unsigned W> Lv<W> lv_not(const Lv<W>& x) { Lv<W> r; for (unsigned i = 0; i < Lv<W>::N; ++i) { r.a[i] = ~x.a[i] | x.b[i]; r.b[i] = x.b[i]; } r.norm(); return r; }
+// VALUE where BITS is 1, BELOW elsewhere.
+template <unsigned W> Lv<W> lv_under(const Lv<W>& below, const Lv<W>& bits, const Lv<W>& value) {
+    Lv<W> r;
+    for (unsigned i = 0; i < Lv<W>::N; ++i) {
+        r.a[i] = (below.a[i] & ~bits.a[i]) | (value.a[i] & bits.a[i]);
+        r.b[i] = (below.b[i] & ~bits.a[i]) | (value.b[i] & bits.a[i]);
+    }
+    return r;
+}
 template <unsigned W> Lv<W> lv_and(const Lv<W>& x, const Lv<W>& y) {
     Lv<W> r;
     for (unsigned i = 0; i < Lv<W>::N; ++i) {
