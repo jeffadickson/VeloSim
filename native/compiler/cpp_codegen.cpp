@@ -1215,6 +1215,17 @@ protected:
         return p;
     }
 
+    // The labels of a variable, an argument or a result whose type is an enumeration.
+    void name_values(Sig* s) {
+        Node* const type = unwrap_ts(ref1(s->node, "Typespec"));
+        if (!type || type->object_type() != OT::EnumTypespec) return;
+        for (Node* label : lst(type, "Enum_consts")) {
+            const ConstVal value = parse_const(label);
+            if (value.ok) s->enum_vals.emplace_back(value.v(), label->name());
+            else unsupported(label, "unresolved enumeration member");
+        }
+    }
+
     static bool is_signed_var(Node* n) {
         if (n->get_field_bool("VpiSigned")) return true;
         // C# records an explicit unsigned atom in its matching typespec.
@@ -1814,13 +1825,7 @@ protected:
                     s->vkind = 5;
                     has_named_events_ = true;
                 } else if (v->object_type() == OT::EnumVar) {
-                    if (Node* ets = unwrap_ts(ref1(v, "Typespec")); ets && ets->object_type() == OT::EnumTypespec) {
-                        for (Node* ec : lst(ets, "Enum_consts")) {
-                            ConstVal cv = parse_const(ec);
-                            if (!cv.ok) { unsupported(ec, "unresolved enumeration member"); continue; }
-                            s->enum_vals.emplace_back(cv.v(), ec->name());
-                        }
-                    }
+                    name_values(s);
                 } else if (Node* fts = unwrap_ts(ref1(v, "Typespec")); fts && fts->object_type() == OT::InterfaceTypespec) {
                     init_vif_sig(s, fts);
                 } else if (!opts_.four_state && fts && fts->object_type() == OT::StructTypespec &&
@@ -2351,13 +2356,7 @@ protected:
             s->cls = resolve_class_of_var(v);
             any_oop_ = true;
         } else if (v->object_type() == OT::EnumVar) {
-            if (Node* ets = unwrap_ts(ref1(v, "Typespec")); ets && ets->object_type() == OT::EnumTypespec) {
-                for (Node* ec : lst(ets, "Enum_consts")) {
-                    ConstVal cv = parse_const(ec);
-                    if (!cv.ok) { unsupported(ec, "unresolved enumeration member"); continue; }
-                    s->enum_vals.emplace_back(cv.v(), ec->name());
-                }
-            }
+            name_values(s);
         }
         if (extract_range(v, s->left_range, s->right_range, &s->packed_ranges)) {
             s->has_range = true;
@@ -2575,6 +2574,7 @@ protected:
         if (!p->is_task) {
             if (Node* rv = ref1(f, "Return")) {
                 p->ret = new_sig(rv, "_ret", p->rw, p->rsgn, true);
+                name_values(p->ret);
                 note_container_return(p, rv);
                 if (p->ret_akind) {
                     // A string element does not make the function a scalar string.
@@ -2734,6 +2734,7 @@ protected:
                 s->w = 64;
                 ensure_mixed_record_type(its);
             }
+            if (s->vkind == 0) name_values(s);
             if (owner && dcode==1) {
                 auto* type=unwrap_ts(ref1(io,"Typespec"));
                 for (auto* field:owner->arr_fields)
@@ -10310,6 +10311,7 @@ protected:
                     Sig* s = new_sig(ag, is_ix ? "_wp" : "_wi", static_cast<uint32_t>(sz), is_signed_var(ag), true);
                     s->cpp = is_ix ? "_wp" : "_wi";
                     if (ag->object_type() == OT::StringVar) s->vkind = 2;
+                    name_values(s);
                     if (ag->object_type() == OT::ClassVar) {
                         s->vkind = 3;
                         s->cls = resolve_class_of_var(ag);
@@ -13114,6 +13116,16 @@ protected:
         return code+"    }\n";
     }
 
+    // The enumeration of a single element that is selected from an array or from a packed array.
+    Node* element_enum(Node* select) {        const Ref from = base_of(select);
+        if (resolve_arr_expr(select) || (!from.arr && !from.sig)) return nullptr;
+        Node* type = from.arr ? from.arr->ets : from.sig->node ? ref1(from.sig->node, "Typespec") : nullptr;
+        for (type = unwrap_ts(type); type && (type->object_type() == OT::ArrayTypespec || type->object_type() == OT::PackedArrayTypespec);)
+            type = unwrap_ts(ref1(type, "Elem_typespec"));
+        // A narrower select takes bits of an element, a wider one takes several.
+        return type && type->object_type() == OT::EnumTypespec && self(select).w == ts_width(type) ? type : nullptr;
+    }
+
     std::string gen_fmt_list(std::span<Node* const> args, size_t first, std::string* pre_out = nullptr, const std::string& I = "", bool display = false) {
         std::string list;
         int k = 0;
@@ -13124,10 +13136,14 @@ protected:
             const bool path=a->object_type()==OT::HierPath;
             const Fn* const called=a->object_type()==OT::FuncCall || a->object_type()==OT::MethodFuncCall ? resolve_any_fn_call(a) : nullptr;
             const bool returns=called && called->ret && called->ret->node && !called->ret_str;
-            if (a->object_type()==OT::Operation || a->object_type()==OT::BitSelect || path || returns ||
+            Node* const named=a->object_type()==OT::RefObj && ref1(a,"Actual_group") && ref1(a,"Actual_group")->object_type()==OT::Parameter ? ref1(a,"Actual_group") : nullptr;
+            const Arr* const taken=a->object_type()==OT::MethodFuncCall && (a->name()=="pop_front" || a->name()=="pop_back") && ref1(a,"Prefix") ? resolve_arr_expr(ref1(a,"Prefix")) : nullptr;
+            if (a->object_type()==OT::Operation || a->object_type()==OT::BitSelect || path || returns || taken || named ||
                 (a->object_type()==OT::PartSelect && a->get_field_bool("VpiStructMember"))) {
                 auto* domain=path ? (resolve_vif_member(a).ok || is_str_expr(a) || resolve_arr_expr(a) ? nullptr : enum_member_type(a))
-                                  : unwrap_ts(ref1(returns ? called->ret->node : a,"Typespec"));
+                                  : unwrap_ts(ref1(returns ? called->ret->node : named ? named : a,"Typespec"));
+                if (taken && taken->axes.empty()) domain=unwrap_ts(taken->ets);
+                if (a->object_type()==OT::BitSelect && !(domain && domain->object_type()==OT::EnumTypespec)) domain=element_enum(a);
                 if (domain && domain->object_type()==OT::EnumTypespec && ts_width(domain)<=64) {
                     auto sw=self(a);
                     if (sw.w!=ts_width(domain)) unsupported(a,"inconsistent enum format width");
@@ -28319,7 +28335,52 @@ protected:
         return args;
     }
 
-    void append_coro_helper(const std::string& code) {
+    // Large arguments of a coroutine come by reference, and its first statements copy them. It runs those before it can
+    // wait, so the caller's values needn't live on. Clang 18 and 19 keep an argument that was passed by value on the stack
+    // at any multiple of 8 in the frame, but read it as aligned to 32 where the processor has AVX.
+    static std::string copies_arguments(const std::string& code) {
+        const size_t at = code.find("vsim_rt::VCoro ");
+        const size_t open = at == std::string::npos ? at : code.find('(', at);
+        if (open == std::string::npos) return code;
+        std::string formals, copies;
+        size_t p = open + 1;
+        for (size_t begin = p, depth = 0; p < code.size(); ++p) {
+            const char c = code[p];
+            if (c == '<' || c == '(' || c == '[') ++depth;
+            if (depth && (c == '>' || c == ')' || c == ']')) {
+                --depth;
+                continue;
+            }
+            if (depth || (c != ',' && c != ')')) continue;
+            std::string_view formal = std::string_view(code).substr(begin, p - begin);
+            formal.remove_prefix(std::min(formal.find_first_not_of(' '), formal.size()));
+            const size_t space = formal.rfind(' ');
+            if (!formals.empty()) formals += ", ";
+            if (space != std::string_view::npos && passed_on_stack(formal.substr(0, space))) {
+                const std::string type(formal.substr(0, space)), name(formal.substr(space + 1));
+                formals += "const " + type + "& _in_" + name;
+                copies += "    " + type + " " + name + " = _in_" + name + ";\n";
+            } else formals += formal;
+            begin = p + 1;
+            if (c == ')') break;
+        }
+        if (copies.empty() || p >= code.size()) return code;
+        std::string out = code.substr(0, open + 1) + formals;
+        const size_t body = code.find("{\n", p);
+        if (body == std::string::npos) return out + code.substr(p); // Only declared
+        return out + code.substr(p, body + 2 - p) + copies + code.substr(body + 2);
+    }
+
+    // Whether a value of this type is larger than two registers and has no copy constructor of its own.
+    static bool passed_on_stack(std::string_view type) {
+        if (type.ends_with('&') || type.ends_with('*') || type.ends_with("_t") || type == "auto" || type == "bool" || type == "double" || type == "float") return false;
+        for (const std::string_view other : {"std::shared_ptr<", "std::function<", "std::vector<", "std::deque<", "std::map<", "std::unordered_map<", "std::string", "vsim_rt::VEvent", "vsim_rt::VScalarRef"})
+            if (type.starts_with(other)) return false;
+        return true;
+    }
+
+    void append_coro_helper(const std::string& given) {
+        const std::string code = copies_arguments(given);
         if (const size_t at = code.find("vsim_rt::VCoro "); at != std::string::npos) {
             const size_t name = at + 15;
             started_code_[code.substr(name, code.find('(', name) - name)] = code;
@@ -30186,7 +30247,7 @@ protected:
         }
         const bool pure = f->pure_method || (f->owner_cls && f->owner_cls->is_interface);
         if (pure) {
-            f->code = sig + ") = 0;\n";
+            f->code = copies_arguments(sig + ") = 0;\n");
             f->generated = true;
             f->in_progress = false;
             cur_fn_ = save_fn; cur_cls_ = save_cls; cur_rw_ = save_rw; cur_scope_ = save_scope; named_block_stack_ = std::move(save_blocks);
@@ -30195,7 +30256,7 @@ protected:
             return;
         }
 
-        std::string c = sig + ") {\n";
+        std::string c = copies_arguments(sig + ") {\n");
         if (f->owner_cls && !f->is_static) {
             c += "    auto _self = " + own_handle(f->owner_cls) + ";\n";
             c += "    (void)_self;\n";
@@ -34699,7 +34760,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                                  "    uint64_t m_try_get(_MbElem& msg) { return _mb.try_get(msg, " + sched_arg + ") ? 1ULL : 0ULL; }\n"
                                  "    uint64_t m_try_peek(_MbElem& msg) const { return _mb.try_peek(msg) ? 1ULL : 0ULL; }\n";
                             if (use_coro_) {
-                                o += "    vsim_rt::VCoro m_put(std::shared_ptr<vsim_rt::VProc> _proc, _MbElem msg) { co_await _mb.put(_proc, std::move(msg), &_g_top->_coro_sched); co_return; }\n"
+                                o += "    vsim_rt::VCoro m_put(std::shared_ptr<vsim_rt::VProc> _proc, const _MbElem& _in_msg) { _MbElem msg = _in_msg; co_await _mb.put(_proc, std::move(msg), &_g_top->_coro_sched); co_return; }\n"
                                      "    vsim_rt::VCoro m_get(std::shared_ptr<vsim_rt::VProc> _proc, _MbElem& msg) { co_await _mb.get(_proc, msg, &_g_top->_coro_sched, false); co_return; }\n"
                                      "    vsim_rt::VCoro m_peek(std::shared_ptr<vsim_rt::VProc> _proc, _MbElem& msg) { co_await _mb.get(_proc, msg, &_g_top->_coro_sched, true); co_return; }\n";
                             }

@@ -861,6 +861,174 @@ private:
         }
     }
 
+    // ---------------- whole arrays ----------------
+    // A fixed array of packed elements, a row of one, or a slice of its leftmost dimension.
+    struct Array4 {
+        Arr* arr = nullptr;
+        std::vector<std::pair<int64_t, int64_t>> bounds; // Declared, of the dimensions that are left
+        std::string base;                                // Idx expression of the first element's slot
+        int64_t depth() const { return bounds_depth(bounds); }
+        std::string slot(int64_t ordinal) const { return std::to_string(map_fixed_ordinal_to_slot(bounds, ordinal)); }
+    };
+
+    std::optional<Array4> array4(Node* n) {
+        if (!n) return {};
+        Array4 whole;
+        whole.arr = resolve_arr_expr(n);
+        whole.base = "vsim_rt::lv_idx_const(0)";
+        const auto part = whole.arr ? std::nullopt : resolve_fixed_subarray(n);
+        if (part) whole.arr = part->arr;
+        const Arr* a = whole.arr;
+        if (!a || a->akind || a->elem_is_str || a->elem_is_real || a->elem_is_event || a->elem_cls || a->elem_mixed_rec || !a->elem_vif_def.empty()) return {};
+        whole.bounds = array_bounds(a);
+        if (!part) return whole;
+        std::string code = "[&]() -> vsim_rt::Idx { int64_t _off = 0; ";
+        for (size_t i = 0; i < part->indices.size(); ++i) {
+            const auto [left, right] = whole.bounds[i];
+            const int64_t count = std::llabs(left - right) + 1;
+            code += "_off *= " + std::to_string(count) + "; { const vsim_rt::Idx _ix = " + idx4(part->indices[i]) + "; const uint64_t _axis = static_cast<uint64_t>(_ix.v) - " +
+                    lit(static_cast<uint64_t>(std::min(left, right))) + "; if (_ix.x || _axis >= " + lit(static_cast<uint64_t>(count)) +
+                    ") return {0, true}; _off += static_cast<int64_t>(_axis); } ";
+        }
+        whole.bounds.assign(part->rem_bounds.begin(), part->rem_bounds.end());
+        whole.base = code + "return {_off * " + std::to_string(whole.depth()) + " + " + std::to_string(part->offset) + ", false}; }()";
+        return whole;
+    }
+
+    // The slots of an array's elements from the left, as an expression in _i.
+    std::string slots4(const Array4& a) {
+        const int64_t depth = a.depth();
+        bool rising = true, falling = true;
+        for (int64_t i = 0; i < depth && (rising || falling); ++i) {
+            const int64_t slot = map_fixed_ordinal_to_slot(a.bounds, i);
+            rising = rising && slot == i;
+            falling = falling && slot == depth - 1 - i;
+        }
+        if (rising) return "_i";
+        if (falling) return "(" + std::to_string(depth - 1) + "u - _i)";
+        std::string table = "[](size_t _k) { static constexpr uint32_t _slots[] = {";
+        for (int64_t i = 0; i < depth; ++i) table += (i ? ", " : "") + a.slot(i);
+        return table + "}; return _slots[_k]; }(_i)";
+    }
+
+    // Statements that put the value of N into the elements of `_v` from FROM on, leftmost first. False if N is no value
+    // of an array with these bounds.
+    bool array_value4(Node* n, std::span<const std::pair<int64_t, int64_t>> bounds, uint32_t w, const std::string& from, const Arr* target, std::string& o, int depth = 0) {
+        if (!n || depth > 32) return false;
+        const int64_t count = bounds_depth(bounds);
+        const auto each = [&](const std::string& what) {
+            return "for (size_t _i = 0; _i < " + std::to_string(count) + "u; ++_i) _v[" + from + " + _i] = " + what + ";";
+        };
+        const auto element = [&](Node* item) {
+            const SW sw = self(item);
+            const uint32_t W = std::max(w, sw.w);
+            return fit4(gen4(item, W, sw.s), W, false, w);
+        };
+        if (bounds.empty()) {
+            o += "_v[" + from + "] = " + element(n) + ";\n";
+            return true;
+        }
+        if (const auto source = array4(n)) {
+            if (source->arr->ew != w || source->depth() != count || source->bounds.size() != bounds.size()) return false;
+            o += "{ const vsim_rt::Idx _from = " + source->base + "; " +
+                 each("_from.x ? " + LT(w) + (two_state4(source->arr) ? "::zero()" : "::allx()") + " : " + source->arr->cpp + "[static_cast<size_t>(_from.v) + " + slots4(*source) + "]") + " }\n";
+            return true;
+        }
+        // The front end writes '{default: value} as the value alone, or repeats it where the value is an operation.
+        const auto kind = n->object_type();
+        const bool alone = kind != OT::Operation && kind != OT::FuncCall && kind != OT::MethodFuncCall && kind != OT::HierPath &&
+                           !resolve_arr_expr(n) && word_part(n).bounds.empty();
+        Node* fill = alone ? n : default_fill(n);
+        if (fill) {
+            // The value is for each element, or for each row if it is one itself.
+            if (bounds.size() > 1 && fill->object_type() == OT::Operation && fill->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp) {
+                const int64_t rows = std::llabs(bounds[0].first - bounds[0].second) + 1;
+                for (int64_t i = 0; i < rows; ++i)
+                    if (!array_value4(fill, bounds.subspan(1), w, from + " + " + std::to_string(i * (count / rows)), target, o, depth + 1)) return false;
+                return true;
+            }
+            o += "{ const " + LT(w) + " _fill = " + element(fill) + "; " + each("_fill") + " }\n";
+            return true;
+        }
+        if (n->object_type() != OT::Operation) return false;
+        const int64_t op = n->get_field_int("VpiOpType");
+        const auto parts = lst(n, "Operands");
+        if (op == V::VpiConditionOp && parts.size() == 3) {
+            const SW sc = self(parts[0]);
+            const std::string test = tmp();
+            std::string yes, no;
+            if (!array_value4(parts[1], bounds, w, from, target, yes, depth + 1) || !array_value4(parts[2], bounds, w, from, target, no, depth + 1)) return false;
+            // With an unknown condition an element keeps its value where both arrays have the same (11.4.11).
+            o += "{ const auto " + test + " = vsim_rt::lv_lnot(" + gen4(parts[0], sc.w, sc.s) + ");\n";
+            o += "if (!" + test + ".has_unknown()) { if (!" + test + ".any_one()) {\n" + yes + "} else {\n" + no + "} } else {\n" + yes + "const auto _yes = _v;\n" + no;
+            o += each("_v[" + from + " + _i].same(_yes[" + from + " + _i]) ? _v[" + from + " + _i] : " + LT(w) + (two_state4(target) ? "::zero()" : "::allx()")) + " } }\n";
+            return true;
+        }
+        if (op != V::VpiAssignmentPatternOp && op != V::VpiConcatOp && op != V::VpiMultiConcatOp) return false;
+        std::vector<Node*> items;
+        if (op == V::VpiMultiConcatOp) {
+            if (parts.size() != 2) return false;
+            const ConstVal repeats = parse_const(parts[0]);
+            if (!repeats.ok || repeats.fill || const_s64(repeats) < 1 || const_s64(repeats) > count) return false;
+            std::vector<Node*> inner{parts[1]};
+            if (const int64_t in = parts[1]->object_type() == OT::Operation ? parts[1]->get_field_int("VpiOpType") : 0; in == V::VpiConcatOp || in == V::VpiAssignmentPatternOp) {
+                const auto list = lst(parts[1], "Operands");
+                inner.assign(list.begin(), list.end());
+            }
+            for (int64_t i = 0; i < const_s64(repeats); ++i) items.insert(items.end(), inner.begin(), inner.end());
+        } else items.assign(parts.begin(), parts.end());
+        const int64_t rows = std::llabs(bounds[0].first - bounds[0].second) + 1;
+        if (std::ranges::any_of(items, [](Node* item) { return !item || item->object_type() == OT::TaggedPattern; })) return false;
+        if (bounds.size() == 1) {
+            // Arrays and slices among the items stand for all of their elements (10.10).
+            std::vector<int64_t> sizes;
+            int64_t total = 0;
+            for (Node* item : items) {
+                const auto part = array4(item);
+                sizes.push_back(part && part->bounds.size() == 1 ? part->depth() : 1);
+                total += sizes.back();
+            }
+            if (total == count && std::cmp_not_equal(items.size(), count)) {
+                int64_t at = 0;
+                for (size_t i = 0; i < items.size(); at += sizes[i++]) {
+                    const std::pair<int64_t, int64_t> part[] = {{0, sizes[i] - 1}};
+                    if (!array_value4(items[i], array4(items[i]) ? std::span(part) : std::span(part, 0), w, from + " + " + std::to_string(at), target, o, depth + 1)) return false;
+                }
+                return true;
+            }
+        }
+        if (static_cast<int64_t>(items.size()) == rows) {
+            for (int64_t i = 0; i < rows; ++i)
+                if (!array_value4(items[static_cast<size_t>(i)], bounds.subspan(1), w, from + " + " + std::to_string(i * (count / rows)), target, o, depth + 1)) return false;
+            return true;
+        }
+        if (static_cast<int64_t>(items.size()) != count) return false;
+        for (int64_t i = 0; i < count; ++i) o += "_v[" + from + " + " + std::to_string(i) + "] = " + element(items[static_cast<size_t>(i)]) + ";\n";
+        return true;
+    }
+
+    void assign_array4(const Array4& to, Node* rhs, bool nba, bool comb, std::string& o, int in, Node* rscope) {
+        const std::string I = ind_s(in);
+        Arr* a = to.arr;
+        std::string value;
+        Node* save = std::exchange(cur_scope_, rscope);
+        const bool known = array_value4(rhs, to.bounds, a->ew, "0", a, value);
+        cur_scope_ = save;
+        if (!known) {
+            unsupported(rhs, "four-state value of a whole array");
+            return;
+        }
+        if (comb) comb_arrs_.insert(a);
+        if (nba) a->nba = true;
+        const std::string depth = std::to_string(to.depth()) + "u";
+        o += I + "{ std::vector<" + LT(a->ew) + "> _v(" + depth + ");\n" + value;
+        o += I + "  const vsim_rt::Idx _to = " + to.base + ";\n" + I + "  if (!_to.x) for (size_t _i = 0; _i < " + depth + "; ++_i) ";
+        const std::string slot = "static_cast<size_t>(_to.v) + " + slots4(to), item = stored4(a, "_v[_i]");
+        if (nba) o += "q_" + a->cpp + ".push_back({static_cast<uint32_t>(" + slot + "), " + item + "});\n";
+        else o += a->cpp + "[" + slot + "] = " + item + ";\n";
+        o += I + "}\n";
+    }
+
     void gen_assign4(Node* lhs, Node* rhs, bool blocking, bool comb, std::string& o, int in, Node* lscope, Node* rscope) {
         Node* save = cur_scope_;
         cur_scope_ = lscope;
@@ -901,6 +1069,11 @@ private:
             }
             cur_scope_ = lscope;
             emit_store4(lv, v, !blocking, comb, o, in);
+            cur_scope_ = save;
+            return;
+        }
+        if (const auto to = array4(lhs)) {
+            assign_array4(*to, rhs, !blocking, comb, o, in, rscope);
             cur_scope_ = save;
             return;
         }
@@ -1582,7 +1755,7 @@ private:
                     emit_prim_item4(it);
                     break;
                 }
-                if (it.lhs && it.lhs->object_type() == OT::RefObj) {
+                if (it.lhs && it.lhs->object_type() == OT::RefObj && !resolve_arr_expr(it.lhs)) {
                     LV4 lv = parse_lv4(it.lhs);
                     if (!lv.concat && lv.sig && lv.sig->is_net && !lv.sig->local && lv.sig->vkind == 0) {
                         const int nt = lv.sig->net_type;

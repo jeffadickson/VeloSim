@@ -30,6 +30,7 @@ from pathlib import Path
 
 import yaml
 
+import attention
 import loops
 
 HERE = Path(__file__).resolve().parent
@@ -219,7 +220,8 @@ def command(args, cwd, log: Path, limit: float, env=None, what="command"):
         except subprocess.TimeoutExpired:
             os.killpg(process.pid, signal.SIGKILL)
             process.wait()
-            raise Failure(f"{what}: stopped after {limit:.0f} s") from None
+            late = deadline.left() <= 1
+            raise Failure(f"{what}: " + ("no time left tonight" if late else f"stopped after {limit:.0f} s")) from None
         finally:
             with running_lock:
                 running.discard(process.pid)
@@ -283,7 +285,7 @@ def simulate(exe: Path, folder: Path, files, args, limit: float, env=None) -> Ru
         wall = time.perf_counter() - start
         process.returncode = os.waitstatus_to_exitcode(status)
     if stopped.is_set():
-        raise Failure(f"run: not finished after {limit:.0f} s")
+        raise Failure("run: " + ("no time left tonight" if deadline.left() <= 1 else f"not finished after {limit:.0f} s"))
     output = log.read_text(errors="replace")
     counted = folder / CYCLES_FILE
     if process.returncode or not counted.is_file():
@@ -940,14 +942,29 @@ class Results:
                 found.append(night)
         return found
 
+    def merges(self, repository: str, old: str, new: str) -> list:
+        """What was merged between two commits: commit and title."""
+        try:
+            log = self.bench.git("log", "--first-parent", "--merges", "--format=%h %s: %b%x00", f"{old}..{new}",
+                                 cwd=self.bench.src / repository, limit=30)
+        except (Failure, subprocess.TimeoutExpired):
+            return [f"{old}..{new}, which could not be read"]
+        titles = [entry.strip().split("\n")[0] for entry in log.split("\0") if entry.strip()]
+        return [re.sub(r"Merge pull request (#\d+) from [^:]*", r"\1", title)[:150] for title in titles]
+
     def save(self, night: dict, earlier: list):
         (self.nights / f"{night['date']}.json").write_text(json.dumps(night, indent=1) + "\n")
         (self.folder / "latest.md").write_text(report(night, earlier))
+        try:
+            text = attention.write([*reversed(earlier), night], self.merges)
+        except Exception as error:  # The list must never cost the night its results.
+            text = f"# To look at after the speed run {night['date']}\n\nThis list could not be made: {error!r}\n"
+        (self.folder / "attention.md").write_text(text)
         if not self.bench.options.push:
             return
         git = self.bench.git
         try:
-            git("add", "nights", "latest.md", cwd=self.folder)
+            git("add", "nights", "latest.md", "attention.md", cwd=self.folder)
             if git("status", "--porcelain", "--untracked-files=no", cwd=self.folder):
                 git(*self.identity(), "commit", "-q", "-m", f"Speed run {night['date']}", cwd=self.folder)
             self.synchronize()
