@@ -352,6 +352,7 @@ std::string clocked_proof(int group, const std::string& call) const {
             compare += " if (!(" + old + " == " + s->second->shadow + ")) { std::fputs(\"VELOSIM_CHECK_SETTLE " + cstr(s->second->cpp) + "\\n\", stderr); std::abort(); }";
         }
     if (compare.empty()) return {}; // It stores to memories only
-    return "\n#ifdef VELOSIM_CHECK_SETTLE\n            else { " + save + call + compare + " }\n#endif";
+    // In a function of its own, because the time to compile the copies of all groups in one grows with their square.
+    return "\n#ifdef VELOSIM_CHECK_SETTLE\n            else [&]() __attribute__((noinline)) { " + save + call + compare + " }();\n#endif";
 }
 std::unordered_map<int, const Sig*> proof_sigs_;
