@@ -3538,6 +3538,123 @@
      "134785: s20398_rdata_d = static_cast<uint64_t>((static_cast<uint64_t>(s20398_rdata_d) & ~_t103288) | (((static_cast<uint64_t>(((static_cast<uint64_t>(static_cast<bool>((vsim_bit(static_cast<uint64_t>(s20365_req_i), static_cast<int64_t>(static_cast<": 0.3,
      "159308: const auto _was512 = s201_chip_rst_n;": 0.3
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 1.03,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.45,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 40665,
+    "only_velosim": 6660,
+    "only_verilator": 261,
+    "bytes": 24467961
+   }
+  },
+  "OpenTitan": {
+   "program": "cmark",
+   "started": "02:57",
+   "build": {
+    "velosim": {
+     "elaborate": 29.4,
+     "generate": 142.6,
+     "compile": 281.2
+    },
+    "verilator": {
+     "verilate": 69.7,
+     "compile": 126.0
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    163,
+    74,
+    74,
+    74
+   ],
+   "check": {
+    "cycles": 102709
+   },
+   "speed": {
+    "velosim": {
+     "rate": 22900.576392404033,
+     "slowest": 22488.82158613998,
+     "fastest": 22984.428227248154,
+     "cycles": 115005,
+     "seconds": 5.022,
+     "start": 0.892,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 9773.65199348293,
+     "slowest": 9552.122013457412,
+     "fastest": 9957.70564106016,
+     "cycles": 50000,
+     "seconds": 5.116,
+     "start": 0.036,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.6,
+    "windows_before": 25.0,
+    "windows_between": [
+     24.0,
+     29.0,
+     26.0,
+     39.0
+    ],
+    "others": 0.05,
+    "windows_after": 25.0
+   },
+   "hot": {
+    "samples": 1465,
+    "functions": {
+     "_settle_part566": 10.8,
+     "_settle_after": 8.7,
+     "library (library)": 8.1,
+     "_settle_part565": 7.2,
+     "_settle_part569": 3.9,
+     "_settle_part568": 3.0,
+     "std::_Hashtable<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const, vsim_rt::DpiScope*>, std::allocator<std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const, vsim_rt::DpiScope*> >, std::__detail::_Select1st, std::equal_to<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >, std::hash<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >, std::__detail::_Mod_range_hashing, std::__detail::_Default_ranged_hash, std::__detail::_Prime_rehash_policy, std::__detail::_Hashtable_traits<true, false, true> >::find": 2.3,
+     "_settle_part580": 2.0,
+     "_settle_part579": 1.8,
+     "_settle_part571": 1.5
+    },
+    "lines": {
+     "1698222: { const auto _t944689 = fn306_prim_secded_inv_72_64_enc(((s271266_key_state_d).extract<512>(vsim_sext((static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(s271323_i), 32)) * static_cast<uint64_t>(vsim_sext(0x200ULL, 32))), 64))).piece_u64": 0.5,
+     "1231684: { const uint64_t _new = -static_cast<uint64_t>((!(_was380967 == s316680_tl_d_i_1) | !(_was380968 == s316680_tl_d_i_2) | !(_was380969 == s316680_tl_d_i_16) | !(_was380970 == s316680_tl_d_i_48) | !(_was380971 == s316680_tl_d_i_49) | !(_was380": 0.4,
+     "346: if (off + tail <= 64) to[n - 1] = (to[n - 1] & ~below(off + tail)) | rest;": 0.3,
+     "1240171: { const uint64_t _new = -static_cast<uint64_t>((!(_was374786 == s312987_tl_d_o_1) | !(_was374787 == s312987_tl_d_o_24) | !(_was374788 == s312987_tl_d_o_56) | !(_was374789 == s312987_tl_d_o_60) | !(_was374790 == s312987_tl_d_o_92) | !(_was37": 0.3,
+     "464248: s240693_state_update = fn548_bivium_update_state(s240693_state_update);": 0.3,
+     "1229806: { const uint64_t _new = -static_cast<uint64_t>((!(_was369938 == s310190_tl_d_i_1) | !(_was369939 == s310190_tl_d_i_2) | !(_was369940 == s310190_tl_d_i_16) | !(_was369941 == s310190_tl_d_i_48) | !(_was369942 == s310190_tl_d_i_49) | !(_was369": 0.3,
+     "1244468: void _settle_part585() {": 0.3,
+     "464247: s240689_key_o.set_u64(_t800487, 1, fn554_bivium_generate_key_stream(s240693_state_update));": 0.3,
+     "344: for (unsigned k = 0; k + 1 < n; ++k) { to[k] = rest | (v.w[k] << off); rest = v.w[k] >> (64 - off); }": 0.3,
+     "1229808: { const uint64_t _new = -static_cast<uint64_t>((!(_was380283 == s316356_tl_d_i_1) | !(_was380284 == s316356_tl_d_i_2) | !(_was380285 == s316356_tl_d_i_16) | !(_was380286 == s316356_tl_d_i_48) | !(_was380287 == s316356_tl_d_i_49) | !(_was380": 0.3
+    }
    }
   }
  },

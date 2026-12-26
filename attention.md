@@ -1,6 +1,6 @@
 # To look at after the speed run 2026-12-26
 
-12 open. The run is still going.
+11 open. The run is still going.
 
 - **Caliptra** wrong result since 2026-12-26, last run 2026-12-26: check: output differs: ' >>> SoC: Ready for Fuses deasserted after polling 1 times', Verilator '* TESTCASE PASSED'
 - **BlackParrot** wrong result since 2026-12-26, last run 2026-12-26: check: 5420 cycles, Verilator 5481
@@ -10,7 +10,6 @@
 - **Vortex** waveforms differ since 2026-12-25, last run 2026-12-26: 7010 tb.mem_rsp[0].data_d [511:0] 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 - **NVDLA** waveforms differ since 2026-12-26, last run 2026-12-26: verilate: stopped after 900 s
 - **XiangShan** waveforms differ since 2026-12-25, last run 2026-12-25: 0 tb.top.l_soc.misc.debugModule.debug.dmOuter.dmiBypass.bar.bypass_reg 0 != 1
-- **OpenTitan** failed since 2026-12-25, last run 2026-12-25: generate: stopped after 300 s
 - **AXI-Crossbar** behind Verilator since 2026-12-25, last run 2026-12-26: 0.93 of Verilator's speed
   - Functions: `eval_p0` 8%, `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 6%, `_settle_part27` 4%
   - 0.7%, line `80442: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x400ULL)) != 0)) { try { seq742(); } catch (const ModelExit&`
