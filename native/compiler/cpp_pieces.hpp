@@ -26,6 +26,7 @@ struct PieceOptions {
 struct MovedFunction {
     std::string text;   // A complete definition with its namespaces and preprocessor conditions.
     size_t tokens = 0;  // Its size with small functions that it calls, as a guide to the compile time.
+    bool plain = false; // A constructor that moved because of `plain_constructor_class`
 };
 
 struct Pieces {

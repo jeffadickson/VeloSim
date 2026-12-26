@@ -53,6 +53,9 @@ constexpr const char* kTuning = "-dag-maps-huge-region=50";
 // of them is half of its compile time. Smaller models keep that optimization.
 constexpr const char* kHugeTuning = "-jump-threading-threshold=1";
 constexpr size_t kHugeFunction = 1'000'000;
+// The constructor of a large model clears every wide register in a loop of its own. LLVM's strength reduction looks at all
+// loops of a function together, even where it changes nothing, which takes four minutes for 16,000 of them.
+constexpr const char* kStartTuning = "-disable-lsr";
 constexpr const char* kRuntime = "velosim_verilated.hpp";
 // Raise this when the layout of the cache changes.
 constexpr const char* kCacheVersion = "3";
@@ -275,7 +278,7 @@ private:
     std::string header, prefix;  // The divided model header, and its includes of the runtime
     std::vector<MovedFunction> moved;
     bool class_library = false;
-    Args tuning, huge_tuning;    // kTuning and kHugeTuning, if this compiler knows them
+    Args tuning, huge_tuning, start_tuning;  // kTuning, kHugeTuning and kStartTuning, if this compiler knows them
     std::vector<Job> work;
     std::vector<fs::path> objects;
     std::string runtime_key;
@@ -378,6 +381,7 @@ private:
         hash.add(kCacheVersion);
         hash.add(kTuning);
         hash.add(kHugeTuning);
+        hash.add(kStartTuning);
         hash.add(prefix);
         for (const auto& [name, text] : headers) { hash.add(name); hash.add(text); }
         for (const std::string& f : flags) hash.add(f);
@@ -412,6 +416,7 @@ private:
         base.push_back("-I" + cache.string());
         tuning = known_tuning(base, "tuning", {kTuning});
         huge_tuning = known_tuning(base, "huge", {kHugeTuning});
+        start_tuning = known_tuning(base, "start", {kStartTuning});
         if (!fs::exists(pch)) {
             forget_old(root);
             const fs::path part = temporary(pch);
@@ -522,9 +527,19 @@ private:
         for (const MovedFunction& f : moved) tokens += f.tokens;
         // Several files per processor, so that one long file at the end doesn't leave the others idle. Huge models get
         // more, because the memory of a compiler grows with its file.
-        const auto groups = class_library ? in_order(moved, std::min<size_t>(tokens / kTokensPerFile + 1, jobs))
-                                          : balance(moved, std::max(std::min<size_t>(tokens / kTokensPerFile + 1, size_t{jobs} * 3),
-                                                                    tokens / kLargestFile));
+        auto groups = class_library ? in_order(moved, std::min<size_t>(tokens / kTokensPerFile + 1, jobs))
+                                    : balance(moved, std::max(std::min<size_t>(tokens / kTokensPerFile + 1, size_t{jobs} * 3),
+                                                              tokens / kLargestFile));
+        // Constructors that aren't optimized get a file of their own, because its settings would slow other code down.
+        std::vector<size_t> plain;
+        for (size_t i = 0; i < moved.size(); ++i)
+            if (moved[i].plain) plain.push_back(i);
+        if (!plain.empty()) {
+            for (auto& g : groups) std::erase_if(g, [&](size_t i) { return moved[i].plain; });
+            std::erase_if(groups, [](const auto& g) { return g.empty(); });
+            groups.push_back(plain);
+        }
+        fs::path last;
         Args base{command.compiler};
         base.push_back("-I" + folder.string());
         base.push_back("-I" + cache.string());
@@ -533,7 +548,7 @@ private:
         const Args ahead{"-include-pch", pch.string()};
         Hash common;
         for (const std::string& a : base) common.add(a);
-        for (const Args* list : {&tuning, &huge_tuning})
+        for (const Args* list : {&tuning, &huge_tuning, &start_tuning})
             for (const std::string& a : *list) common.add(a);
         common.add(runtime_key);
         common.add(header);
@@ -555,7 +570,11 @@ private:
                 job.object = folder / (file + ".o");
                 job.size = size;
                 job.key = key.hex();
-                objects.push_back(job.object);
+                const bool start = moved[groups[g].front()].plain;
+                // This one takes long for its size, so it starts first. Its copies of inline functions are slower than
+                // those of other files, and the linker takes the first copy.
+                if (start) job.size += kLargestFile, last = job.object;
+                else objects.push_back(job.object);
                 std::error_code ec;
                 const fs::path mark = folder / (file + ".key");
                 if (fs::exists(job.object, ec) && fs::exists(mark, ec) && read(mark) == job.key) continue;
@@ -565,6 +584,7 @@ private:
                 job.args.insert(job.args.end(), ahead.begin(), ahead.end());
                 job.args.insert(job.args.end(), tuning.begin(), tuning.end());
                 if (huge) job.args.insert(job.args.end(), huge_tuning.begin(), huge_tuning.end());
+                if (start) job.args.insert(job.args.end(), start_tuning.begin(), start_tuning.end());
                 job.args.insert(job.args.end(), {"-c", (folder / (file + ".cpp")).string()});
                 work.push_back(std::move(job));
             }
@@ -588,6 +608,7 @@ private:
             objects.push_back(job.object);
             work.push_back(std::move(job));
         }
+        if (!last.empty()) objects.push_back(last);
     }
 
     // With many files it pays to read the class only once.
