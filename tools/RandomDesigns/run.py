@@ -5,12 +5,14 @@
 
 --against names one or more partners, separated by commas:
     verilator   Verilator 5.050
+    verilator-O0  Verilator without its optimizer
     trace       a model that records waveforms
     save        a model that can save its state
     nofold      a model with every wire kept
     share       a model whose equal instances share their code however small it is
     check       a model that stops when skipped logic would have changed something
     O3          the optimized model
+    vector      the optimized model with the vector instructions of this processor
     four        the four-state model, on designs that such models accept
 Every difference is a fault of one of the two. DIR gets the designs that differ.
 """
@@ -23,7 +25,7 @@ import sim
 MODELS = {"trace": (["--trace"], ["-O0", "-DVS_TRACE=1"], "checked"), "save": (["--save-state"], ["-O0"], "plain"),
           "nofold": (["--no-fold-wires"], ["-O0"], "checked"), "share": (["--share-code", "0"], ["-O0"], "checked"),
           "check": ([], ["-O0", "-DVELOSIM_CHECK_SETTLE"], "plain"),
-          "O3": ([], ["-O3"], "plain"), "four": (["--four-state"], ["-O0"], "checked")}
+          "O3": ([], ["-O3"], "plain"), "vector": ([], ["-O3", "-march=native"], "plain"), "four": (["--four-state"], ["-O0"], "checked")}
 
 
 def compare(folder, partners):
@@ -38,8 +40,8 @@ def compare(folder, partners):
     kind, plain = sim.sh(["./model"], folder / "model", 30, VELOSIM_SETTLE="plain")
     if kind or sim.first_difference(plain, base): found.append(("plain", "DIFFERENT", sim.first_difference(plain, base)))
     for partner in partners:
-        if partner == "verilator":
-            kind, text = sim.verilator(folder)
+        if partner.startswith("verilator"):
+            kind, text = sim.verilator(folder, *(["-O0"] if partner == "verilator-O0" else []))
             detail = kind == "ok" and sim.first_difference(base, text)
         else:
             options, flags, settle = MODELS[partner]
@@ -74,7 +76,7 @@ def main():
     p.add_argument("--jobs", type=int, default=4); p.add_argument("--out", default="random-found")
     a = p.parse_args()
     a.partners = a.against.split(",")
-    if unknown := set(a.partners) - set(MODELS) - {"verilator"}: p.error(f"unknown partner {', '.join(sorted(unknown))}")
+    if unknown := set(a.partners) - set(MODELS) - {"verilator", "verilator-O0"}: p.error(f"unknown partner {', '.join(sorted(unknown))}")
     if "four" in a.partners and len(a.partners) > 1: p.error("four needs its own designs, so run it alone")
     sim.WORK.mkdir(parents=True, exist_ok=True)
     seeds = [int(x) for x in a.seeds.split(",")] if a.seeds else range(a.first, a.last + 1)

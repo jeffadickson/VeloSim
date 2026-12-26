@@ -1,0 +1,700 @@
+// Tests VeloSim with random designs all the time, several at once, and writes down only new failures.
+//
+//     runner --source VeloSim --out DIR --work DIR [--tools DIR] [--jobs 6] [--count N] [--first SEED] [--no-pause]
+//
+// Each design runs on VeloSim and Verilator and on one more kind of VeloSim model (see plan()). A difference is judged by
+// Verilator without its optimizer and by Icarus, then shrunk by shrink.py and judged again. Known faults and repeats are
+// only counted. watch.sh builds this program and sets VFE, READER and VERILATOR as sim.py does.
+//
+// DIR gets:
+//     findings.md      the new failures, each with its seed and small example. Nothing else needs reading
+//     status.txt       the counts, twice a minute
+//     new/SEED/        t.sv, small.sv and about.txt of each new failure. Move a folder to done/ when it is dealt with
+//     pending/SEED/    failures that wait for the shrinker
+//     dropped.txt      every difference that was not reported, with its seed and the reason
+//     known.txt        by hand: PARTNER, a tab, a regular expression for the small example, a tab, the reason
+//     seen.txt         signatures of what was reported, so that repeats stay quiet
+//
+// It starts nothing between 11:50 PM and 7:00 AM, when the timed runs have the processor, and waits while one of them holds
+// its lock at another time. It ends with 75 when that pause begins, so that watch.sh can fetch new sources after it.
+#include <fcntl.h>
+#include <poll.h>
+#include <sched.h>
+#include <signal.h>
+#include <sys/mman.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/sysmacros.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <regex>
+#include <set>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+namespace fs = std::filesystem;
+using std::string, std::vector;
+using Clock = std::chrono::steady_clock;
+using Args = vector<string>;
+
+static std::atomic<bool> stopping{false};   // start nothing new. Designs that run are finished
+static fs::path source, tools, out, work;
+static string vfe, reader, verilator_program, cxx = "clang++-19", dotnet = "dotnet", python = "python3";
+
+static string env_or(const char* name, string other) { const char* v = getenv(name); return v && *v ? v : other; }
+static string read(const fs::path& p) { std::ifstream f(p, std::ios::binary); return {std::istreambuf_iterator<char>(f), {}}; }
+static void write(const fs::path& p, std::string_view text) {   // whole or not at all, for readers on the Windows side
+    const fs::path part = p.string() + ".part";
+    { std::ofstream f(part, std::ios::binary); f << text; }
+    std::error_code e;
+    fs::rename(part, p, e);
+    if (e) { std::ofstream f(p, std::ios::binary); f << text; fs::remove(part, e); }
+}
+static bool has(std::string_view text, std::string_view part) { return text.find(part) != text.npos; }
+
+// ---------------------------------------------------------------- programs
+
+struct Result { int code; string out, err; string text() const { return out + err; } };   // code: -signal, or -99 after a timeout
+constexpr int TIMEOUT = -99, STOPPED = -98;
+
+static string slurp(int fd) {
+    struct stat s{};
+    fstat(fd, &s);
+    string text(size_t(s.st_size), '\0');
+    size_t n = 0;
+    while (n < text.size()) { const ssize_t k = pread(fd, text.data() + n, text.size() - n, off_t(n)); if (k <= 0) break; n += size_t(k); }
+    text.resize(n);
+    close(fd);
+    return text;
+}
+
+static Result sh(const Args& command, const fs::path& folder, int seconds, bool limited = true, const Args& extra = {}, bool may_stop = false) {
+    vector<char*> argv, envp;
+    for (auto& a : command) argv.push_back(const_cast<char*>(a.c_str()));
+    argv.push_back(nullptr);
+    for (char** e = environ; *e; ++e) envp.push_back(*e);
+    for (auto& a : extra) envp.push_back(const_cast<char*>(a.c_str()));
+    envp.push_back(nullptr);
+    const string where = folder.string();
+    const int o = memfd_create("out", MFD_CLOEXEC), e = memfd_create("err", MFD_CLOEXEC);
+    const pid_t pid = fork();
+    if (pid < 0) { close(o); close(e); return {-1, "", "error: fork failed"}; }
+    if (!pid) {   // only calls that are safe after a fork of a program with threads
+        setpgid(0, 0);
+        const int nothing = open("/dev/null", O_RDONLY);
+        dup2(nothing, 0); dup2(o, 1); dup2(e, 2);
+        const rlimit memory{4ull << 30, 4ull << 30}, file{256ull << 20, 256ull << 20}, core{0, 0};
+        if (limited) { setrlimit(RLIMIT_AS, &memory); setrlimit(RLIMIT_FSIZE, &file); }
+        setrlimit(RLIMIT_CORE, &core);
+        if (chdir(where.c_str())) _exit(126);
+        execvpe(argv[0], argv.data(), envp.data());
+        _exit(127);
+    }
+    setpgid(pid, pid);
+    const int fd = int(syscall(SYS_pidfd_open, pid, 0));
+    const auto end = Clock::now() + std::chrono::seconds(seconds);
+    int forced = 0;
+    for (;;) {
+        pollfd p{fd, POLLIN, 0};
+        if (poll(&p, 1, 500) > 0) break;
+        if (Clock::now() > end) forced = TIMEOUT;
+        else if (may_stop && stopping) forced = STOPPED;
+        if (forced) break;
+    }
+    if (forced) kill(-pid, SIGKILL);
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    if (!forced) kill(-pid, SIGKILL);   // what it may have left behind
+    close(fd);
+    Result r{forced ? forced : WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status), slurp(o), slurp(e)};
+    if (forced == TIMEOUT) r.out = "TIMEOUT", r.err.clear();
+    return r;
+}
+
+// ---------------------------------------------------------------- comparing
+
+// The lines to compare. Those with RP come from blocks that may run in any order at the same time.
+static vector<std::string_view> lines(std::string_view text) {
+    vector<std::string_view> all, any_order;
+    const auto blank = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+    while (!text.empty() && blank(text.front())) text.remove_prefix(1);
+    while (!text.empty() && blank(text.back())) text.remove_suffix(1);
+    while (!text.empty()) {
+        const size_t n = std::min(text.find('\n'), text.size());
+        auto l = text.substr(0, n);
+        while (!l.empty() && blank(l.back())) l.remove_suffix(1);
+        (has(l, "RP") ? any_order : all).push_back(l);
+        text.remove_prefix(std::min(n + 1, text.size()));
+    }
+    std::sort(any_order.begin(), any_order.end());
+    all.insert(all.end(), any_order.begin(), any_order.end());
+    return all;
+}
+
+static vector<string> words(std::string_view l) { std::istringstream s{string(l)}; vector<string> w; for (string x; s >> x;) w.push_back(x); return w; }
+
+// Where text x differs from text y first, or "" if it doesn't. Nearly all are the same byte for byte.
+static string first_difference(const string& x, const string& y) {
+    if (x.size() == y.size() && !memcmp(x.data(), y.data(), x.size())) return "";
+    const auto p = lines(x), q = lines(y);
+    for (size_t i = 0; i < std::min(p.size(), q.size()); ++i) {
+        if (p[i] == q[i]) continue;
+        const auto a = words(p[i]), b = words(q[i]);
+        for (size_t k = 0; k < std::min(a.size(), b.size()); ++k)
+            if (a[k] != b[k]) return ("line " + std::to_string(i) + " field " + std::to_string(k) + ": " + a[k] + " for " + b[k]).substr(0, 200);
+        return "line " + std::to_string(i) + " has another length";
+    }
+    return p.size() != q.size() ? std::to_string(p.size()) + " lines for " + std::to_string(q.size()) : "";
+}
+
+static string brief(const string& text) {
+    vector<string> found, all;
+    std::istringstream s(text);
+    for (string l; std::getline(s, l);) {
+        all.push_back(l);
+        if (!has(l, "classes=") && (has(l, "rror") || has(l, "UNSUPP") || has(l, "unres") || has(l, "line") || has(l, "signal"))) found.push_back(l);
+    }
+    if (found.empty()) found.assign(all.end() - ptrdiff_t(std::min<size_t>(2, all.size())), all.end());
+    string r;
+    for (size_t i = 0; i < std::min<size_t>(2, found.size()); ++i) r += (i ? " / " : "") + found[i];
+    for (char& c : r) if (c == '\t' || c == '\r') c = ' ';
+    return r.substr(0, 230);
+}
+
+// Text without its numbers, so that repeats look the same.
+static string signature(std::string_view text) {
+    string r;
+    for (const char c : text) {
+        if (isdigit(static_cast<unsigned char>(c))) { if (r.empty() || r.back() != '#') r += '#'; }
+        else if (isspace(static_cast<unsigned char>(c))) { if (r.empty() || r.back() != ' ') r += ' '; }
+        else r += c;
+    }
+    return r;
+}
+
+// ---------------------------------------------------------------- simulators
+
+struct Model { string name; Args options, flags; const char* settle; };
+// As MODELS in run.py: options of the generator and the C++ compiler, and the version of the settled logic to run.
+static const vector<Model> MODELS = {
+    {"trace", {"--trace"}, {"-O0", "-DVS_TRACE=1"}, "checked"}, {"save", {"--save-state"}, {"-O0"}, "plain"},
+    {"nofold", {"--no-fold-wires"}, {"-O0"}, "checked"},        {"share", {"--share-code", "0"}, {"-O0"}, "checked"},
+    {"check", {}, {"-O0", "-DVELOSIM_CHECK_SETTLE"}, "plain"},  {"vector", {}, {"-O3", "-march=native"}, "plain"},
+    {"four", {"--four-state"}, {"-O0"}, "checked"}};
+static const Model BASE{"model", {}, {"-O0"}, "checked"};
+static const Model& model(const string& name) { return *std::find_if(MODELS.begin(), MODELS.end(), [&](auto& m) { return m.name == name; }); }
+
+static Args velosim_headers, vector_headers, verilator_parts;
+static string velosim_functions, verilator_functions;   // the C functions that designs import   // compiled once, at the start
+static fs::path runtime() { return source / "native/compiler"; }
+static Args operator+(Args a, const Args& b) { a.insert(a.end(), b.begin(), b.end()); return a; }
+
+static void must(const Args& command, const fs::path& folder) {
+    if (const auto r = sh(command, folder, 600); r.code) { fprintf(stderr, "%s failed:\n%s\n", command[0].c_str(), r.text().substr(0, 3000).c_str()); exit(1); }
+}
+
+static void prepare() {
+    const fs::path f = work / "headers";
+    fs::remove_all(f);
+    fs::create_directories(f);
+    const string include = "-I" + runtime().string();
+    const auto headers = [&](const string& name, const string& text, const Args& flags) -> Args {
+        write(f / (name + ".h"), text);
+        const string pch = f / (name + ".pch"), object = f / (name + ".o");
+        must(Args{cxx, "-std=c++20", "-pthread", "-w"} + flags + Args{"-x", "c++-header", "-Xclang", "-fmodules-codegen", f / (name + ".h"), "-o", pch}, f);
+        must(Args{cxx, "-pthread", "-w", flags[0], "-c", pch, "-o", object}, f);
+        return {"-include-pch", pch, object};
+    };
+    std::thread base([&] { velosim_headers = headers("velosim", "#include \"velosim_verilated.hpp\"\n", {"-O0", include}); });
+    // Without a separate object, because the optimizer needs to see the bodies.
+    write(f / "vector.h", "#include \"velosim_verilated.hpp\"\n");
+    std::thread vector([&] { must({cxx, "-std=c++20", "-O3", "-march=native", "-pthread", "-w", include, "-x", "c++-header", f / "vector.h", "-o", f / "vector.pch"}, f); });
+    vector_headers = {"-include-pch", f / "vector.pch"};
+
+    string root = sh({verilator_program, "--getenv", "VERILATOR_ROOT"}, work, 30).out;
+    while (!root.empty() && isspace(static_cast<unsigned char>(root.back()))) root.pop_back();
+    root += "/include";
+    Args flags{"-O0"};
+    for (const char* x : {"COVERAGE", "SC", "TRACE", "TRACE_FST", "TRACE_VCD", "TRACE_SAIF"}) flags.push_back(string("-DVM_") + x + "=0");
+    flags = flags + Args{"-DVM_TIMING=1", "-I" + root, "-I" + root + "/vltstd"};
+    verilator_parts = flags + headers("verilator", "#include \"verilated.h\"\n#include \"verilated_timing.h\"\n", flags);
+    std::vector<std::thread> parts;
+    for (const char* x : {"verilated", "verilated_timing", "verilated_random", "verilated_threads", "verilated_dpi"}) {
+        const string object = f / (string(x) + ".o");
+        verilator_parts.push_back(object);
+        parts.emplace_back([&, x, object] { must(Args{cxx, "-std=c++20", "-pthread", "-w"} + flags + Args{"-c", root + "/" + x + ".cpp", "-o", object}, f); });
+    }
+    // Each simulator has its own svdpi.h. Compiling this with every design would take longer than the design.
+    velosim_functions = f / "velosim_functions.o", verilator_functions = f / "verilator_functions.o";
+    must({cxx, "-std=c++20", "-O3", "-w", include, "-c", tools / "c_functions.cpp", "-o", velosim_functions}, f);
+    must(Args{cxx, "-std=c++20", "-w"} + flags + Args{"-c", tools / "c_functions.cpp", "-o", verilator_functions}, f);
+    base.join(), vector.join();
+    for (auto& t : parts) t.join();
+}
+
+struct Outcome { string kind, text; };   // kind: "ok" or a class of failure
+
+static bool imports(const fs::path& folder) { return has(read(folder / "t.sv"), "\"DPI-C\""); }
+
+static Outcome run_model(const fs::path& sub, const string& settle) {
+    const Args env{"VELOSIM_SETTLE=" + settle};
+    auto r = sh({"./model"}, sub, 30, true, env);
+    if (r.code == TIMEOUT) r = sh({"./model"}, sub, 120, true, env);   // the PC may just be busy
+    if (r.code == TIMEOUT) return {"model hangs", ""};
+    if (r.code) return {r.code < 0 ? "model crashed" : "model failed", r.text().size() > 3000 ? r.text().substr(r.text().size() - 3000) : r.text()};
+    return {"ok", r.text()};
+}
+
+static Outcome elaborate(const fs::path& folder) {
+    const Args front = vfe.ends_with(".dll") ? Args{dotnet, vfe} : Args{vfe};
+    const auto r = sh(front + Args{"--no-skip-identical", "--single-unit", "--uhdm", "s.uhdm", "--top-module", "t", "t.sv"}, folder, 120, false);
+    if (!r.code) return {"ok", ""};
+    return {r.code == TIMEOUT ? "front end hangs" : r.code < 0 || r.code > 100 || has(r.text(), "Unhandled") ? "front end crashed" : "front end refused", r.text()};
+}
+
+static Outcome velosim(const fs::path& folder, const Model& m, bool outside_clock) {
+    const fs::path sub = folder / m.name;
+    fs::create_directories(sub);
+    Args command{reader, "../s.uhdm", "Vt.h", "--settle-reads", "--no-assert-case"};
+    if (!outside_clock) command.push_back("--self-driven");
+    auto r = sh(command + m.options, sub, 120);
+    if (r.code) return {r.code == TIMEOUT ? "generator hangs" : r.code < 0 || r.code > 100 ? "generator crashed" : "generator refused", r.text()};
+    Args defines{"-DVS_TIMING_LOOP=1", "-DVS_SIM_TIME=1100ULL", "-DVS_MULT=1ULL"};
+    if (!outside_clock) defines.push_back("-DVS_SELF_DRIVEN=1");
+    r = sh(Args{cxx, "-std=c++20"} + m.flags + Args{"-pthread", "-w", "-I.", "-I" + runtime().string()} + (m.flags[0] == "-O0" ? velosim_headers : vector_headers) + defines +
+           Args{source / "tools/M10Qualification/upstream_host.cpp"} + (imports(folder) ? Args{velosim_functions} : Args{}) + Args{"-fuse-ld=gold", "-o", "model"}, sub, 600);
+    if (r.code) return {r.code == TIMEOUT ? "C++ takes too long" : "bad C++", r.text()};
+    return run_model(sub, m.settle);
+}
+
+// The output of another simulator, without its own messages and without the lines about constant functions, which Verilator gets wrong.
+static string plain_output(const string& text) {
+    string r;
+    std::istringstream s(text);
+    for (string l; std::getline(s, l);) if (!l.starts_with("- ") && !l.starts_with("CONST") && !has(l, "$finish called at")) r += l + "\n";
+    return r;
+}
+
+static Outcome verilator(const fs::path& folder, const Args& options = {}) {
+    const fs::path sub = folder / "verilator";
+    fs::remove_all(sub);
+    auto r = sh(Args{verilator_program, "--cc", "--main", "--exe", "--timing", "-Wno-fatal", "-Wno-lint", "-Wno-style", "--no-assert-case", "--prefix", "Vt",
+                     "--top-module", "t", "--Mdir", "verilator", "--x-assign", "0", "--x-initial", "0"} + options + Args{"t.sv"}, folder, 120);
+    if (r.code) return {"Verilator refused", r.text()};
+    vector<string> parts;
+    for (auto& p : fs::directory_iterator(sub)) if (p.path().extension() == ".cpp" && p.path().filename() != "Vt__ALL.cpp") parts.push_back(p.path().filename());
+    std::sort(parts.begin(), parts.end());
+    string all;
+    for (auto& p : parts) all += "#include \"" + p + "\"\n";
+    write(sub / "all.cpp", all);
+    r = sh(Args{cxx, "-std=c++20", "-pthread", "-w"} + verilator_parts + Args{"-I.", "all.cpp"} + (imports(folder) ? Args{verilator_functions} : Args{}) + Args{"-fuse-ld=gold", "-o", "model"}, sub, 300);
+    if (r.code) return {"Verilator's C++ is bad", r.text()};
+    r = sh({"verilator/model"}, folder, 60);
+    return {r.code ? "Verilator's model failed" : "ok", plain_output(r.text())};
+}
+
+static Outcome icarus(const fs::path& folder) {
+    if (imports(folder)) return {"Icarus has no C functions", ""};
+    auto r = sh({"iverilog", "-g2012", "-s", "t", "-o", "icarus.vvp", "t.sv"}, folder, 60);
+    if (r.code) return {"Icarus can't read it", r.text()};
+    r = sh({"vvp", "-n", "icarus.vvp"}, folder, 60);
+    return {r.code ? "Icarus failed" : "ok", plain_output(r.text())};
+}
+
+// ---------------------------------------------------------------- judging
+
+struct Plan { bool four; string partner; double size; };
+static Plan plan(long seed) {
+    static const char* const own[] = {"trace", "save", "check", "nofold"};
+    const long r = seed % 10;
+    if (r == 0) return {true, "four", 0.3};
+    if (r == 1) return {false, "share", 0.9};   // small designs rarely have equal instances
+    if (r == 2 || r == 5 || r == 8) return {false, "vector", 0.3};
+    return {false, own[(seed / 10 + r) % 4], 0.3};
+}
+static Args generator(long seed) {
+    const Plan p = plan(seed);
+    return Args{python, "-B", tools / "gen.py", std::to_string(seed), "--size", p.size == 0.9 ? "0.9" : "0.3"} + (p.four ? Args{"--four"} : Args{});
+}
+
+struct Finding { string group, partner, kind, detail; };   // group: VELOSIM, CHECK, VERILATOR or REFUSED, as in nightly.py
+
+static vector<Finding> judge(const fs::path& folder, const Plan& p) {
+    static const std::set<string> certain{"front end crashed", "generator crashed", "bad C++", "model crashed", "model failed", "DIFFERENT"};
+    vector<Finding> found;
+    const auto add = [&](const string& partner, const string& kind, const string& text) {
+        const bool refused = p.four && partner == "four" && !certain.contains(kind);
+        found.push_back({certain.contains(kind) ? "VELOSIM" : refused ? "REFUSED" : "CHECK", partner, kind, brief(text)});
+    };
+    Outcome base = elaborate(folder);
+    if (base.kind == "ok") base = velosim(folder, BASE, p.four);
+    const bool works = base.kind == "ok";
+    if (!works) add("velosim", base.kind, base.text);
+    else {
+        // A model times two versions of its settled logic while it runs. Both must agree.
+        const auto same = [&](const string& name, const Outcome& o) {
+            if (o.kind != "ok") add(name, o.kind, o.text);
+            else if (const auto d = first_difference(o.text, base.text); !d.empty()) add(name, "DIFFERENT", d);
+            else return true;
+            return false;
+        };
+        same("plain", run_model(folder / BASE.name, "plain"));
+        const Model& m = model(p.partner);
+        if (same(m.name, velosim(folder, m, p.four)) && m.name == "share") same(m.name, run_model(folder / m.name, "plain"));
+    }
+    if (p.four) return found;
+    const Outcome other = verilator(folder);
+    if (other.kind != "ok") {
+        if (!found.empty() && found[0].group == "CHECK") found.clear();   // neither accepts it
+        found.push_back({"REFUSED", "verilator", other.kind, brief(other.text)});
+        return found;
+    }
+    if (!works) return found;
+    const string detail = first_difference(base.text, other.text);
+    if (detail.empty()) return found;
+    const Outcome slow = verilator(folder, {"-O0"});
+    if (slow.kind == "ok" && first_difference(base.text, slow.text).empty()) {
+        found.push_back({"VERILATOR", "verilator", "DIFFERENT", detail + " (Verilator without its optimizer agrees with VeloSim)"});
+        return found;
+    }
+    const Outcome third = icarus(folder);
+    if (third.kind == "ok" && first_difference(base.text, third.text).empty())
+        found.push_back({"VERILATOR", "verilator", "DIFFERENT", detail + " (Icarus agrees with VeloSim)"});
+    else if (third.kind == "ok" && first_difference(other.text, third.text).empty())
+        found.push_back({"VELOSIM", "verilator", "DIFFERENT", detail + " (Icarus agrees with Verilator)"});
+    else found.push_back({"CHECK", "verilator", "DIFFERENT", detail + " (" + (third.kind == "ok" ? "Icarus gives a third result" : third.kind) + ")"});
+    return found;
+}
+
+// ---------------------------------------------------------------- books
+
+static std::mutex books;
+static std::map<string, long> counts;
+static std::set<string> seen;
+static std::set<long> running;
+static long next_seed = 1'000'000'000;   // the nightly has the seeds below
+static const auto begun = Clock::now();
+static string commit;
+
+static string now(const char* format = "%Y-%m-%d %H:%M") { const time_t t = time(nullptr); tm l{}; localtime_r(&t, &l); char b[64]; strftime(b, sizeof b, format, &l); return b; }
+static void append(const fs::path& p, const string& line) { std::ofstream(p, std::ios::app) << line << "\n"; }
+static void drop(long seed, const Finding& f, const string& why) {
+    append(out / "dropped.txt", now() + "\t" + std::to_string(seed) + "\t" + f.group + "\t" + f.partner + "\t" + f.kind + "\t" + why + "\t" + f.detail);
+}
+static bool repeats(const string& s) {   // and remembers it
+    std::lock_guard l(books);
+    if (!seen.insert(s).second) return true;
+    append(out / "seen.txt", s);
+    return false;
+}
+static size_t folders(const char* name) { size_t n = 0; std::error_code e; for (auto& p : fs::directory_iterator(out / name, e)) n += p.is_directory(); return n; }
+
+static void save_state() {
+    std::lock_guard l(books);
+    const long from = running.empty() ? next_seed : std::min(next_seed, *running.begin());
+    string text = std::to_string(from) + "\n";
+    for (auto& [k, n] : counts) text += k + "\t" + std::to_string(n) + "\n";
+    write(work / "state.txt", text);
+}
+static void load_state() {
+    std::ifstream f(work / "state.txt");
+    string l;
+    if (std::getline(f, l) && !l.empty()) next_seed = atol(l.c_str());
+    while (std::getline(f, l)) if (const size_t t = l.find('\t'); t != l.npos) counts[l.substr(0, t)] = atol(l.c_str() + t + 1);
+    std::ifstream s(out / "seen.txt");
+    while (std::getline(s, l)) seen.insert(l);
+}
+
+static void status(const string& doing, long this_run) {
+    const double minutes = std::chrono::duration<double>(Clock::now() - begun).count() / 60;
+    std::ostringstream s;
+    s << "VeloSim random designs, " << now() << "\n" << doing << "\nVeloSim " << commit << "\n\n";
+    std::lock_guard l(books);
+    char rate[32]; snprintf(rate, sizeof rate, "%.1f", minutes > 0 ? double(this_run) / minutes : 0);
+    s << counts["designs"] << " designs so far, " << this_run << " since this start (" << rate << " a minute)\n"
+      << counts["agree"] << " agree\n" << counts["REFUSED"] << " not accepted by Verilator or by the four-state model\n"
+      << counts["VERILATOR"] << " differ because of a fault in Verilator\n" << counts["repeat"] << " repeats of a reported failure\n"
+      << counts["unsteady"] << " failed once but not when tried again\n"
+      << folders("pending") << " waiting for the shrinker\n" << folders("new") << " new failures, in findings.md\n";
+    write(out / "status.txt", s.str());
+}
+
+// ---------------------------------------------------------------- failures
+
+struct About { long seed; Finding f; };
+static string about_text(const About& a) {
+    string c;
+    for (auto& x : generator(a.seed)) c += (c.empty() ? "" : " ") + (has(x, "/gen.py") ? "tools/RandomDesigns/gen.py" : x);
+    return std::to_string(a.seed) + "\n" + a.f.group + "\n" + a.f.partner + "\n" + a.f.kind + "\n" + a.f.detail + "\n" + c + "\n" + commit + "\n" + now() + "\n";
+}
+static std::optional<About> read_about(const fs::path& folder) {
+    std::ifstream f(folder / "about.txt");
+    About a{};
+    string seed;
+    if (!std::getline(f, seed) || !std::getline(f, a.f.group) || !std::getline(f, a.f.partner) || !std::getline(f, a.f.kind) || !std::getline(f, a.f.detail)) return {};
+    a.seed = atol(seed.c_str());
+    return a;
+}
+
+static void write_findings() {
+    constexpr int SHOWN = 5, LINES = 60;   // of one kind, and of one example
+    vector<fs::path> all;
+    for (auto& p : fs::directory_iterator(out / "new")) if (p.is_directory()) all.push_back(p.path());
+    std::sort(all.begin(), all.end());
+    std::map<string, int> kinds;
+    string text;
+    int shown = 0;
+    for (auto& p : all) {
+        const auto a = read_about(p);
+        if (!a) continue;
+        const int n = ++kinds[a->f.partner + ": " + a->f.kind];
+        if (n == SHOWN + 1) text += "There are more of the kind \"" + a->f.partner + ": " + a->f.kind + "\" in new/.\n\n";
+        if (n > SHOWN) continue;
+        ++shown;
+        text += "## Seed " + std::to_string(a->seed) + ": " + a->f.group + ", " + a->f.partner + ", " + a->f.kind + "\n\n" + a->f.detail + "\n\n";
+        std::ifstream f(p / "small.sv");
+        if (!f) { text += "Not shrunk. The design is new/" + p.filename().string() + "/t.sv.\n\n"; continue; }
+        text += "```systemverilog\n";
+        int k = 0;
+        for (string l; std::getline(f, l);) if (!l.empty() && ++k <= LINES) text += l + "\n";
+        text += "```\n\n";
+        if (k > LINES) text += std::to_string(k) + " lines in all, in new/" + p.filename().string() + "/small.sv.\n\n";
+    }
+    text = "# New failures of VeloSim with random designs\n\n" + (shown ? "VELOSIM: VeloSim's fault. CHECK: not clear whose fault. When one is dealt with, move its folder from new/ to done/.\n\n" + text : "None.\n");
+    if (text != read(out / "findings.md")) write(out / "findings.md", text);   // its time says when something was new
+}
+
+// Shrinks one waiting failure, judges the small design again, and reports it unless it is known. False if none waits.
+static bool shrink_one() {
+    vector<fs::path> all;
+    for (auto& p : fs::directory_iterator(out / "pending")) if (p.is_directory()) all.push_back(p.path());
+    if (all.empty()) return false;
+    std::sort(all.begin(), all.end());
+    const fs::path kept = *std::min_element(all.begin(), all.end()), folder = work / "shrink";
+    auto a = read_about(kept);
+    if (!a) { fs::rename(kept, out / "done" / kept.filename()); return true; }
+    fs::remove_all(folder);
+    fs::create_directories(folder);
+    fs::copy_file(kept / "t.sv", folder / "big.sv");
+    // Against Verilator without its optimizer, because this difference is not from the optimizer and must not turn into one that is.
+    const string partner = a->f.partner == "verilator" || a->f.partner == "velosim" ? "verilator-O0" : a->f.partner == "plain" ? "nofold" : a->f.partner;
+    const auto r = sh({python, "-B", tools / "shrink.py", "big.sv", "--against", partner, "--jobs", "2", "--limit", "240"}, folder, 600, false, {}, true);
+    if (r.code == STOPPED) return true;   // it starts again after the pause
+    Plan p = plan(a->seed);
+    if (a->f.partner != "verilator" && a->f.partner != "velosim" && a->f.partner != "plain") p.partner = a->f.partner;
+    bool small = !r.code && fs::exists(folder / "big.min.sv");
+    if (small) {
+        const fs::path again = work / "small";
+        fs::remove_all(again);
+        fs::create_directories(again);
+        fs::copy_file(folder / "big.min.sv", again / "t.sv");
+        const auto found = judge(again, p);
+        const auto match = std::find_if(found.begin(), found.end(), [&](auto& f) { return f.partner == a->f.partner && f.kind == a->f.kind; });
+        if (match == found.end()) small = false;   // the small one shows something else, so it is no example
+        else if (match->group == "VERILATOR") {
+            { std::lock_guard l(books); ++counts["VERILATOR"]; }
+            drop(a->seed, *match, "shrunk example");
+            fs::create_directories(out / "dropped");
+            fs::copy_file(again / "t.sv", out / "dropped" / (std::to_string(a->seed) + ".sv"), fs::copy_options::overwrite_existing);
+            fs::remove_all(kept);
+            return true;
+        }
+        else a->f = *match;
+    }
+    if (small) {
+        const string text = read(folder / "big.min.sv");
+        string why;
+        std::ifstream known(out / "known.txt");
+        for (string l; std::getline(known, l) && why.empty();) {
+            const size_t t = l.find('\t'), u = t == l.npos ? t : l.find('\t', t + 1);
+            if (l.empty() || l[0] == '#' || u == l.npos || l.substr(0, t) != a->f.partner) continue;
+            try { if (std::regex_search(text, std::regex(l.substr(t + 1, u - t - 1)))) why = "known: " + l.substr(u + 1); }
+            catch (const std::regex_error&) { fprintf(stderr, "known.txt: bad expression: %s\n", l.c_str()); }
+        }
+        if (why.empty() && a->f.kind == "DIFFERENT" && repeats(a->f.partner + "|" + std::to_string(std::hash<string>{}(signature(text))))) why = "the same small example";
+        if (!why.empty()) {
+            { std::lock_guard l(books); ++counts["repeat"]; }
+            drop(a->seed, a->f, why);
+            fs::remove_all(kept);
+            return true;
+        }
+        write(kept / "small.sv", text);
+    }
+    write(kept / "about.txt", about_text(*a));
+    fs::rename(kept, out / "new" / kept.filename());
+    printf("%s new failure: seed %ld %s %s %s: %s\n", now().c_str(), a->seed, a->f.group.c_str(), a->f.partner.c_str(), a->f.kind.c_str(), a->f.detail.c_str());
+    fflush(stdout);
+    write_findings();
+    return true;
+}
+
+static void one(long seed) {
+    const fs::path folder = work / "designs" / std::to_string(seed);
+    fs::remove_all(folder);
+    fs::create_directories(folder);
+    const Plan p = plan(seed);
+    const auto made = sh(generator(seed), folder, 120);
+    vector<Finding> found;
+    if (made.code) found.push_back({"CHECK", "gen.py", "failed", brief(made.text())});
+    else {
+        write(folder / "t.sv", made.out);
+        found = judge(folder, p);
+        const auto bad = [](auto& f) { return f.group == "VELOSIM" || f.group == "CHECK"; };
+        if (std::any_of(found.begin(), found.end(), bad)) {   // once more, so that a full disk or a busy PC is no finding
+            for (auto& s : fs::directory_iterator(folder)) if (s.path().filename() != "t.sv") fs::remove_all(s.path());
+            const auto again = judge(folder, p);
+            for (auto& f : found) if (bad(f) && std::none_of(again.begin(), again.end(), [&](auto& g) { return g.partner == f.partner && g.kind == f.kind; })) {
+                drop(seed, f, "not when tried again");
+                f.group = "unsteady";
+            }
+        }
+    }
+    {
+        std::lock_guard l(books);
+        ++counts["designs"];
+        counts["agree"] += found.empty();
+        std::set<string> groups;
+        for (auto& f : found) if (f.group == "VERILATOR" || f.group == "REFUSED" || f.group == "unsteady") groups.insert(f.group);
+        for (auto& g : groups) ++counts[g];
+    }
+    for (auto& f : found) {
+        if (f.group == "VERILATOR") drop(seed, f, "judged");
+        if (f.group != "VELOSIM" && f.group != "CHECK") continue;
+        if (f.kind != "DIFFERENT" && repeats(f.partner + "|" + f.kind + "|" + signature(f.detail))) {
+            { std::lock_guard l(books); ++counts["repeat"]; }
+            drop(seed, f, "the same message");
+            continue;
+        }
+        const fs::path kept = out / "pending" / (std::to_string(seed) + "-" + f.partner);
+        fs::create_directories(kept.string() + ".part");
+        write(kept.string() + ".part/t.sv", made.out);
+        write(kept.string() + ".part/about.txt", about_text({seed, f}));
+        std::error_code e;
+        fs::remove_all(kept, e);
+        fs::rename(kept.string() + ".part", kept);
+    }
+    std::error_code e;
+    fs::remove_all(folder, e);
+}
+
+// ---------------------------------------------------------------- times
+
+static bool night() { const int t = atoi(now("%H%M").c_str()); return t >= 2350 || t < 700; }
+
+// Whether a timed run holds its lock. Reads the list of locks, because trying the lock could make that run fail.
+static bool timed_run() {
+    const string home = env_or("HOME", "/"), all = read("/proc/locks");
+    for (const char* name : {"velosim-speed/lock", "velosim-nightly/lock"}) {
+        struct stat s{};
+        if (stat((home + "/" + name).c_str(), &s)) continue;
+        char id[64];
+        snprintf(id, sizeof id, "%02x:%02x:%lu ", major(s.st_dev), minor(s.st_dev), static_cast<unsigned long>(s.st_ino));
+        if (has(all, id)) return true;
+    }
+    return false;
+}
+
+int main(int argc, char** argv) {
+    int jobs = 6;
+    long count = 0, first = 0;
+    bool pause = true;
+    for (int i = 1; i < argc; ++i) {
+        const string a = argv[i];
+        const auto value = [&] { if (++i >= argc) { fprintf(stderr, "%s needs a value\n", a.c_str()); exit(2); } return string(argv[i]); };
+        if (a == "--source") source = fs::absolute(value());
+        else if (a == "--tools") tools = fs::absolute(value());
+        else if (a == "--out") out = fs::absolute(value());
+        else if (a == "--work") work = fs::absolute(value());
+        else if (a == "--jobs") jobs = std::max(1, atoi(value().c_str()));
+        else if (a == "--count") count = atol(value().c_str());
+        else if (a == "--first") first = atol(value().c_str());
+        else if (a == "--no-pause") pause = false;
+        else { fprintf(stderr, "unknown option %s\n", a.c_str()); return 2; }
+    }
+    vfe = env_or("VFE", ""), reader = env_or("READER", ""), verilator_program = env_or("VERILATOR", "verilator");
+    cxx = env_or("CXX", cxx), dotnet = env_or("DOTNET", dotnet);
+    if (source.empty() || out.empty() || work.empty() || !fs::exists(vfe) || !fs::exists(reader)) {
+        fprintf(stderr, "set --source, --out and --work, and VFE, READER and VERILATOR in the environment\n");
+        return 2;
+    }
+    if (tools.empty()) tools = source / "tools/RandomDesigns";
+    if (pause && night()) return 75;
+    for (const char* d : {"new", "pending", "done"}) fs::create_directories(out / d);
+    fs::remove_all(work / "designs");
+    fs::create_directories(work / "designs");
+    setenv("WORK", work.c_str(), 1);
+    // Low priority, and only as many processors as jobs, whatever the compilers and .NET start. The rest stay free for the PC's user.
+    setpriority(PRIO_PROCESS, 0, 19);
+    cpu_set_t cpus;
+    CPU_ZERO(&cpus);
+    for (int i = 0; i < jobs; ++i) CPU_SET(i, &cpus);
+    sched_setaffinity(0, sizeof cpus, &cpus);
+    signal(SIGTERM, [](int) { stopping = true; });
+    signal(SIGINT, [](int) { stopping = true; });
+    commit = sh({"git", "log", "-1", "--format=%h of %cd", "--date=format:%Y-%m-%d %H:%M"}, source, 20).out;
+    if (!commit.empty()) commit.pop_back();
+    load_state();
+    if (first) next_seed = first;
+    prepare();
+    write_findings();
+
+    std::atomic<long> started{0}, ended{0};
+    std::atomic<bool> waiting{false}, last{false};
+    vector<std::thread> pool;
+    for (int i = 0; i < jobs; ++i) pool.emplace_back([&] {
+        while (!stopping) {
+            if (waiting) { std::this_thread::sleep_for(std::chrono::seconds(1)); continue; }
+            if (count && started++ >= count) break;
+            long seed;
+            { std::lock_guard l(books); seed = next_seed++; running.insert(seed); }
+            try { one(seed); }
+            catch (const std::exception& e) { fprintf(stderr, "seed %ld: %s\n", seed, e.what()); }
+            { std::lock_guard l(books); running.erase(seed); }
+            ++ended;
+        }
+    });
+    std::thread shrinker([&] {
+        while (!stopping) {
+            bool did = false;
+            try { did = !waiting && shrink_one(); }
+            catch (const std::exception& e) { fprintf(stderr, "shrinker: %s\n", e.what()); std::this_thread::sleep_for(std::chrono::seconds(20)); }
+            if (!did && last) break;
+            if (!did) std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
+    });
+    std::atomic<bool> finished{false};
+    bool paused = false;
+    std::thread clock([&] {
+        for (int tick = 0; !finished; ++tick) {
+            if (pause && night()) paused = true, stopping = true;
+            waiting = pause && !stopping && timed_run();
+            if (tick % 15 == 0) { status(waiting ? "Waiting: a timed run has the processor." : "Running.", ended); save_state(); }
+            std::this_thread::sleep_for(std::chrono::seconds(2));
+        }
+    });
+    for (auto& t : pool) t.join();
+    last = true;
+    shrinker.join();
+    finished = true;
+    clock.join();
+    save_state();
+    status(paused ? "Paused until 7:00 AM for the timed runs." : "Stopped.", ended);
+    printf("%s %s", now().c_str(), read(out / "status.txt").c_str());
+    return paused ? 75 : 0;
+}

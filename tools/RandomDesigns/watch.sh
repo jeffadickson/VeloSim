@@ -1,0 +1,72 @@
+#!/bin/bash
+# Keeps runner.cpp going: fetches and builds the newest main of VeloSim and its front end, runs random designs until
+# the timed runs of the night begin, and starts again at 7:00 AM with what was merged since.
+#
+#     watch.sh [options for the runner, such as --jobs 4]
+#
+# ROOT (~/velosim-random) gets its own clones, builds and scratch files, and OUT (/mnt/j/dev/velosim-random) the results:
+# status.txt with the counts and findings.md with new failures. Stop it with: touch $ROOT/stop
+set -u
+export PYTHONDONTWRITEBYTECODE=1 DOTNET_ROOT=$HOME/.dotnet DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+export PATH=$HOME/.dotnet:/usr/local/bin:/usr/bin:/bin CXX=clang++-19 DOTNET=$HOME/.dotnet/dotnet
+export VERILATOR=${VERILATOR:-$HOME/velosim-speed/verilator-5.050/bin/verilator}
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=${ROOT:-$HOME/velosim-random}; OUT=${OUT:-/mnt/j/dev/velosim-random}
+SRC=$ROOT/src; RAILWAY=13cd00e3342683d21f19229c272b2dfc9bebfd7d   # as in the nightly
+mkdir -p "$SRC" "$ROOT/work" "$OUT"
+exec 9> "$ROOT/lock"; flock -n 9 || { echo "it runs already"; exit 1; }
+renice -n 19 $$ > /dev/null
+rm -f "$ROOT/stop"
+say() { echo "$(date '+%F %T') $*" | tee -a "$ROOT/watch.log"; }
+heads() { git -C "$SRC/VeloSim" rev-parse HEAD; git -C "$SRC/velosim-frontend" rev-parse HEAD; }
+
+fetch() {   # the network has a time limit, because the router sometimes gives a wrong address
+    local r
+    for r in VeloSim velosim-frontend RailwayForge; do
+        [ -d "$SRC/$r/.git" ] || timeout 900 git clone -q "https://github.com/jeffadickson/$r.git" "$SRC/$r" || return 1
+    done
+    git -C "$SRC/RailwayForge" checkout -q --detach $RAILWAY || return 1
+    for r in VeloSim velosim-frontend; do
+        timeout 120 git -C "$SRC/$r" fetch -q origin main || return 1
+    done
+    for r in VeloSim velosim-frontend; do git -C "$SRC/$r" checkout -q --detach FETCH_HEAD || return 1; done
+}
+
+build() {
+    (cd "$SRC/velosim-frontend/csharp" && dotnet build src/Vfe.Cli/Vfe.Cli.csproj -c Release --disable-build-servers) > "$ROOT/build-front.log" 2>&1 || return 1
+    { cmake -S "$SRC/VeloSim" -B "$ROOT/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 \
+        -DCMAKE_CXX_FLAGS=-march=x86-64-v3 -DVFE_ENABLE_NATIVE_SIMD=OFF -DVELOSIM_BUILD_COMPILER=ON -DVELOSIM_BUILD_UHDM=OFF -DBUILD_TESTING=ON \
+        -DVELOSIM_VFE_CPP_DIR="$SRC/velosim-frontend/cpp" && cmake --build "$ROOT/build" --target velosim_csharp_uhdm -j "$(nproc --ignore=6)"; } \
+        > "$ROOT/build-native.log" 2>&1
+}
+
+failures=0
+while [ ! -e "$ROOT/stop" ]; do
+    hour=$(date +%H%M)
+    if [ $((10#$hour)) -lt 700 ] || [ $((10#$hour)) -ge 2350 ]; then sleep 60; continue; fi
+    fetch || say "could not fetch the newest sources; going on with the ones here"
+    if [ "$(heads)" != "$(cat "$ROOT/built" 2> /dev/null)" ]; then
+        say "building $(heads | cut -c1-8 | xargs)"
+        if build; then heads > "$ROOT/built"
+        elif [ -s "$ROOT/built" ]; then   # back to the last pair that built: sources and programs must match
+            say "the newest sources do not build, see $ROOT/build-*.log; going back"
+            { read -r v; read -r f; } < "$ROOT/built"
+            git -C "$SRC/VeloSim" checkout -q --detach "$v"; git -C "$SRC/velosim-frontend" checkout -q --detach "$f"
+            build || { say "the earlier sources do not build either"; exit 1; }
+        else say "the build failed, see $ROOT/build-*.log"; exit 1; fi
+    fi
+    TOOLS=$SRC/VeloSim/tools/RandomDesigns; [ -e "$TOOLS/runner.cpp" ] || TOOLS=$HERE
+    clang++-19 -std=c++20 -O3 -march=native -Wall -Wextra -pthread "$TOOLS/runner.cpp" -o "$ROOT/runner" || exit 1
+    export VFE=$SRC/velosim-frontend/csharp/src/Vfe.Cli/bin/Release/net11.0/vfe-cs.dll READER VELOSIM_SOURCE=$SRC/VeloSim
+    READER=$(find "$ROOT/build" -name velosim_csharp_uhdm -type f | head -1)
+    say "running"
+    "$ROOT/runner" --source "$SRC/VeloSim" --tools "$TOOLS" --out "$OUT" --work "$ROOT/work" "$@" 9>&- &
+    runner=$!
+    while kill -0 $runner 2> /dev/null; do [ -e "$ROOT/stop" ] && kill -TERM $runner; sleep 5; done
+    wait $runner; code=$?
+    say "the runner ended with $code"
+    [ $code = 75 ] && { failures=0; continue; }
+    [ $code = 0 ] && break
+    failures=$((failures + 1)); [ $failures -ge 3 ] && { say "it failed three times"; exit 1; }
+    sleep 60
+done

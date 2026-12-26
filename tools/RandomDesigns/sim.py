@@ -5,12 +5,13 @@ Set in the environment:
     READER     the generator, .../velosim_csharp_uhdm
     VERILATOR  Verilator 5.050, .../bin/verilator (only for comparisons with Verilator)
     CXX        clang++ with C++20, by default clang++-19
+    VELOSIM_SOURCE  the VeloSim checkout with the headers, by default the one that holds this file
     WORK       a folder for scratch files and compiled headers, by default a folder in the system's temporary folder
 """
 import fcntl, hashlib, os, re, resource, shutil, subprocess, sys, tempfile, threading
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(os.environ.get("VELOSIM_SOURCE") or Path(__file__).resolve().parents[2])
 RUNTIME = ROOT / "native/compiler"
 HOST = ROOT / "tools/M10Qualification/upstream_host.cpp"
 VFE, READER = os.environ.get("VFE", ""), os.environ.get("READER", "")
