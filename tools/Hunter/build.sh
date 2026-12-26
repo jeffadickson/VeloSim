@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds one program of VeloSim, for hunter.sh and blame.py.
+# Builds one program of VeloSim, for hunter.sh and Blame.cs.
 #     build.sh front|reader|generator SOURCES BUILD JOBS     SOURCES has VeloSim and velosim-frontend
 export MSBUILDDISABLENODEREUSE=1   # nothing stays behind that keeps the output open
 case $1 in
