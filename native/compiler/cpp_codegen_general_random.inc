@@ -108,6 +108,14 @@
         return nullptr;
     }
 
+    // The part select that a selection such as lanes[2][0] takes its bits from.
+    static Node* part_of(Node* n) {
+        const auto part=[](const Node* x) { return x->object_type()==OT::PartSelect || x->object_type()==OT::IndexedPartSelect; };
+        if (n->object_type()!=OT::BitSelect && !part(n)) return nullptr;
+        auto* inner=ref1(n,"Actual_group");
+        return inner && part(inner) ? inner : nullptr;
+    }
+
     static Node* selected_path(Node* n) {
         const auto kind=n->object_type();
         if (kind!=OT::BitSelect && kind!=OT::PartSelect && kind!=OT::IndexedPartSelect) return nullptr;
@@ -129,8 +137,7 @@
         }
         if (at+1==steps.size()) {
             // Bits are numbered from the right bound of one descending range.
-            if (final->object_type()!=OT::RefObj &&
-                (f->packed_ranges.size()>1 || (f->has_range && f->left_range<f->right_range))) return;
+            if (final->object_type()!=OT::RefObj && f->has_range && f->left_range<f->right_range) return;
             out.low=f->has_range ? f->right_range : 0;
         } else {
             const std::span<Node* const> rest(steps.data()+at+1,steps.size()-at-1);
@@ -170,6 +177,10 @@
         const auto kind=n->object_type();
         const auto part=[](const Node* step) { return step->object_type()==OT::PartSelect || step->object_type()==OT::IndexedPartSelect; };
         if (kind!=OT::RefObj && kind!=OT::BitSelect && kind!=OT::HierPath && !part(n)) return out;
+        if (auto* lane=part_of(n)) {
+            out.random=random_place(lane).random;
+            return out;
+        }
         // `object.member[i]` can arrive as a selection whose operand is the whole path.
         Node* outer=selected_path(n) ? n : nullptr;
         auto steps=kind==OT::HierPath || outer ? path_elems(outer ? selected_path(n) : n) : std::vector<Node*>{n};
@@ -245,7 +256,7 @@
     std::optional<SW> solved_place(Node* n) {
         if (!solving_) return {};
         const auto p=random_place(n);
-        if (!p.ok && n->object_type()==OT::BitSelect && element_of(n)) return SW{1,false};
+        if (!p.ok && n->object_type()==OT::BitSelect && (part_of(n) || element_of(n))) return SW{1,false};
         if (!p.ok || p.range) return {};
         if (p.index && p.sig) return SW{1,false};
         if (p.arr && !p.index) return {};
@@ -461,6 +472,11 @@
                     if (!first) return general_reject(n,"unsupported select of an array element");
                     const bool bit=n->object_type()==OT::BitSelect;
                     return extended(selected_bits(read_place(p,element),bit ? nullptr : n,bit ? ref1(n,"VpiIndex") : nullptr,*first,n),
+                                    bit ? 1 : self(n).w,w,s);
+                }
+                if (auto* lane=part_of(n)) { // Its lowest bit is bit 0.
+                    const bool bit=n->object_type()==OT::BitSelect;
+                    return extended(selected_bits(solve_value(lane,self(lane).w,false),bit ? nullptr : n,bit ? ref1(n,"VpiIndex") : nullptr,0,n),
                                     bit ? 1 : self(n).w,w,s);
                 }
                 const auto p=random_place(n);

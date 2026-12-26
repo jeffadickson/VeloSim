@@ -43,7 +43,7 @@ public sealed partial class Gen
             o.Add($"class {name}{head}{(b is null ? "" : $" extends {b.Name}")};");
             o.AddRange(own.Select(f => $"  {new Sig(f.Name, f.Type).Decl()} = {Init(f.Type)};"));
             if (counts) o.Add("  static int made = 0; int number = 0;");
-            o.Add($"  function new({Join(named.Select((x, i) => $"input {x.Type.Decl()} {x.Name} = {(P(0.3) ? Value(x.Type, 1, new Ctx([], locals: [.. known.Where(k => k.Item1 == "N"), .. named.Take(i)])) : Init(x.Type))}"))});");
+            o.Add($"  function new({Join(named.Select((x, i) => $"input {x.Type.Decl()} {x.Name} = {(P(0.3) ? Value(x.Type, 1, new Ctx([], locals: [.. known.Where(k => k.Item1 == "N"), .. named.Take(knownFaults ? i : 0)])) : Init(x.Type))}"))});");
             if (b is not null && (b.New.Count > 0 || P(0.5))) o.Add($"    super.new({Join(b.New.Take(Between(0, b.New.Count)).Select(t => Value(t, 1, new Ctx([], locals: [.. named]))))});");
             if (counts) o.Add("    made++; number = made;");
             // Verilator 5.050 stores the elements of a pattern before it has read the others.
@@ -256,7 +256,14 @@ public sealed partial class Gen
             {
                 decl.AddRange([$"class {h};", $"  {type} v;", $"  function new({type} v); this.v = v; endfunction", $"  function void mark(input {vt.Decl()} a); v.mark <= a; endfunction", $"  function {ft.Decl()} mix(input {at.Decl()} a); return v.mix(a); endfunction", "endclass", $"{h} {vi} = new({pick});"]);
                 var w = new Sig(New("r"), ft, Edges.P); decl.Add($"{w.Decl()} = {Init(ft)};"); made.Add(w);
-                items.Add(["always @(posedge clk) begin", $"  if ({Bit(2, early)}) {vi}.mark({Value(vt, 2, early)});", $"  {s.Name} <= {vi}.v.d;", $"  {w.Name} <= {vi}.mix({Value(at, 2, early)});", "end"]);
+                string mark = $"  if ({Bit(2, early)}) {vi}.mark({Value(vt, 2, early)});", get = $"  {s.Name} <= {vi}.v.d;";
+                if (knownFaults) items.Add(["always @(posedge clk) begin", mark, get, $"  {w.Name} <= {vi}.mix({Value(at, 2, early)});", "end"]);
+                else
+                {
+                    // Verilator 5.050 sometimes reads the value here that a nonblocking store of the same edge gives.
+                    s.Src = w.Src = Edges.N;
+                    items.Add(["always @(posedge clk) begin", mark, "end", "always @(negedge clk) begin", get, $"  {w.Name} <= {vi}.mix({Value(at, 2, new Ctx(Settled(sigs, Edges.n)))});", "end"]);
+                }
             }
             else { decl.Add($"{type} {vi} = {pick};"); items.Add(["always @(posedge clk) begin", $"  if ({Bit(2, early)}) {vi}.mark <= {Value(vt, 2, early)};", $"  if ({vi}.go) {s.Name} <= {vi}.d;", "end"]); }
         }

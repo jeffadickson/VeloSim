@@ -69,7 +69,8 @@ The random numbers are those of Python's `random.Random(seed)`, because the gene
 - An element of an unpacked array pattern, `'{signed >>> n, ...}`, is shifted as unsigned by Verilator 5.050 if the elements of the
   array are unsigned, and `'{signed / n, ...}` is divided as unsigned. A forced signal that is the index of a nonblocking store still has its old value there.
 - A clocked process that reads a variable through a virtual interface in an object, and calls methods of that object, may read the new
-  value of a nonblocking store of the same edge in Verilator 5.050, also with -O0 (seed 7361).
+  value of a nonblocking store of the same edge in Verilator 5.050, also with -O0. The generator reads them at the other edge,
+  unless it gets `--known-faults`.
 - Initial blocks may write one signal together, but at time 0 each writes other parts of it.
 - Some registers have no start value. Both simulators start them with 0 here, so they are not a difference in two-state models.
 - An inverted clock behind a gated or another inverted clock may count an edge at time 0. The standard leaves that open, and
@@ -93,5 +94,10 @@ The random numbers are those of Python's `random.Random(seed)`, because the gene
   an associative array find nothing when the key isn't in it.
 - An assertion `a ##1 b |-> (c || d)` never fails in Verilator 5.050, nor does one that ends in `inside` with several items, which
   it turns into `||`. The generator adds `!= 0` there, except with `--known-faults`.
+- A method of a class inside a module reads the signals of the first instance in Verilator 5.050, whichever instance made the object.
+  The generator writes such classes only in the module that has one instance.
+- A default of a constructor argument that reads an earlier argument stops Verilator 5.050 with an internal error.
+  The generator writes one only with `--known-faults`.
+- Verilator 5.050 prints `%p` of a row of texts or reals as its first element.
 - A method of a class inside a module sometimes sees the new value of a signal at the clock edge that stores it in Verilator 5.050.
   Print the signal before the edge: the method has to use that value.

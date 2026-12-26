@@ -188,7 +188,7 @@ public sealed partial class Gen
                     items.Add([$"{(four || plain ? "always_comb" : $"always @({two[0].Name})")} {s.Name} = {Value(s.T, 2, new Ctx(two))};"]); sigs.Add(s); continue;
                 }
             }
-            if (delay == "" && On("objects", 0.25)) { sigs.AddRange(Objects(sigs, decl, items)); continue; }
+            if (delay == "" && (top || knownFaults) && On("objects", 0.25)) { sigs.AddRange(Objects(sigs, decl, items)); continue; }
             if (delay == "" && On("stores", 0.35)) { sigs.AddRange(P(0.5) ? Queue(sigs, decl, items) : Map(sigs, decl, items)); continue; }
             if (delay == "" && On("rows", 0.3)) { sigs.AddRange(Rows(sigs, decl, items)); continue; }
             if (delay == "" && On("scratch", 0.3)) { sigs.AddRange(Scratch(sigs, decl, items)); continue; }
