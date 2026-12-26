@@ -151,6 +151,10 @@ class Function:
             if text in ("poison", "undef"): return [self.value(item, text)] * n
             if m := re.fullmatch(r"splat \((.*)\)", text): return [self.value(*take_type(m[1]))] * n
             return [self.value(*take_type(part)) for part in split_top(text[1:-1])]
+        if t.startswith("{") or t in STRUCTS:   # a small object in registers, as a list of its fields
+            if text in ("zeroinitializer", "poison", "undef"):
+                return [self.value(f, text if text != "zeroinitializer" or lanes_of(f) or f.startswith("{") else "null" if f == "ptr" else "0") for f in fields_of(t)]
+            return [self.value(*take_type(part)) for part in split_top(text[1:-1])]
         if t == "ptr":
             if text.startswith("@"): return Address(text)
             if text == "null": return Address(None)
@@ -582,6 +586,11 @@ class Function:
         if word == "extractvalue":
             text, index = split_top(rest)
             return self.value("struct", take_type(text)[1])[int(index)]
+        if word == "insertvalue":
+            whole, part, index = split_top(rest)
+            fields = list(self.typed(whole))
+            fields[int(index)] = self.typed(part)
+            return fields
         if word == "extractelement":
             v, i = (self.typed(x) for x in split_top(rest))
             i = z3.simplify(i)
