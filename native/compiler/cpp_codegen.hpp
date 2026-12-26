@@ -87,6 +87,12 @@ struct EmitOptions {
     /// has changed. The code of a smaller model stays in the processor's cache, where the tests cost more than they save.
     size_t skip_clocked_from = 128 * 1024;
     size_t clocked_group = 20000; // Code of such a group
+    /// Make a model with the smallest groups of logic, which writes at its end what it saw run together (velosim_groups.hpp).
+    bool learn_groups = false;
+    /// The text of such a file. Logic that ran together then shares a test. Only speed depends on it.
+    std::string groups;
+    /// Groups of made-up activity, also in small models: for tests. Odd numbers give small groups, even ones large groups.
+    uint32_t random_groups = 0;
     bool keep_unread = false; // Generate logic whose result nothing reads, too
     /// Explicit compile-time assertion selection. Enabled by default.
     bool assertions = true;
@@ -167,6 +173,9 @@ struct EmitStats {
     size_t const_delays = 0;    // delays known to be a nonzero constant
     size_t variable_delays = 0; // delays computed at run time
     std::vector<SettleLoop> loops; // the largest first
+    bool two_versions = false; // The model can also run all settled logic, and does so where that is faster
+    size_t groups_pieces = 0, groups_known = 0; // With learned groups: pieces of logic, and those that the file knows
+    std::string groups_unused;                  // Why the groups are the usual ones although there was a file
 };
 
 struct EmitResult {
