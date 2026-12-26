@@ -98,6 +98,8 @@ public:
             }
         res_.stats.arrays = arrs_.size();
 
+        resolve_nets();
+        // What is left are nets that resolve_nets() doesn't know, such as those of user-defined primitives.
         {
             auto is_resolvable_net = [](int nt) {
                 return nt == 0 || nt == V::VpiWire || nt == V::VpiTri || nt == V::VpiWor ||
@@ -145,6 +147,8 @@ public:
                             if (is_resolvable_net(lr.sig->net_type)) {
                                 auto mit = merged_cont.find(lr.sig);
                                 if (mit != merged_cont.end()) {
+                                    refuse_strength4(*it);
+                                    refuse_strength4(*mit->second);
                                     mit->second->extra_drivers.emplace_back(drv_node, it->rscope);
                                     drop = true;
                                 } else {
@@ -188,6 +192,14 @@ public:
     }
 
 private:
+    // Drivers of one net are resolved as if all had the usual strength.
+    void refuse_strength4(const Item& it) {
+        Node* const source = it.prim ? it.prim : it.continuous;
+        if (!source) return;
+        const auto usual = [&](const char* field) { const auto s = source->get_field_int(field); return s == 0 || s == 64; };
+        if (!usual("VpiStrength0") || !usual("VpiStrength1")) unsupported(source, "four-state drive strength");
+    }
+
     struct LV4 {
         Sig* sig = nullptr;
         Arr* arr = nullptr;
@@ -198,6 +210,7 @@ private:
         bool concat = false;
         std::vector<LV4> parts;
         std::vector<LV::Inner> inner; // As in two-state models
+        bool plain = false;           // The value is that of a real or a string
     };
 
     std::vector<std::string> edge_code4_;
@@ -207,6 +220,11 @@ private:
     std::set<const Fn*> fn_started4_;
     std::vector<std::pair<const Fn*, std::string>> fn_code4_;
     std::string init_code4_;
+    std::set<std::string> acting_fns_;                       // Subroutines that print, stop or draw random numbers
+    std::vector<std::pair<std::string, std::string>> watch4_; // Type and value of what `always @(a)` waits for
+    std::map<std::string, int> watch_ids4_;
+    std::map<const Item*, size_t> item_ids4_;
+    std::string kept4_;                                      // Members of on_change4
 
     // ---------------- helpers ----------------
     static std::string LT(uint32_t w) { return "vsim_rt::Lv<" + std::to_string(w == 0 ? 1 : w) + ">"; }
@@ -224,7 +242,87 @@ private:
     template <class T> static std::string stored4(const T* target, const std::string& val) {
         return two_state4(target) ? "vsim_rt::lv_two_state(" + val + ")" : val;
     }
-    static std::string initv(const Sig* s) { return LT(s->w) + (two_state4(s) ? "::zero()" : "::allx()"); }
+    // A real is its bits, a string the C++ one, as in two-state models.
+    static bool plain4(const Sig* s) { return s->vkind == 1 || s->vkind == 2; }
+    static bool plain4(const Arr* a) { return a->elem_is_real || a->elem_is_str; }
+    static std::string type4(const Arr* a) { return a->elem_is_str ? "std::string" : a->elem_is_real ? "uint64_t" : LT(a->ew); }
+    static std::string type4(const Sig* s) { return s->vkind == 1 ? "uint64_t" : s->vkind == 2 ? "std::string" : LT(s->w); }
+    static std::string result4(const Fn* f) { return f->ret_str ? "std::string" : f->ret && f->ret->vkind == 1 ? "uint64_t" : LT(f->rw); }
+    static std::string initv(const Arr* a) { return type4(a) + (plain4(a) ? "{}" : two_state4(a) ? "::zero()" : "::allx()"); }
+    std::string initv(const Sig* s) const { return plain4(s) ? type4(s) + "{}" : LT(s->w) + (two_state4(s) ? "::zero()" : (s->is_net || implicit_net_ports_.contains(s->id)) && !s->local && !s->top_port ? "::allz()" : "::allx()"); }
+
+    // ---------------- reals and strings ----------------
+    // What the two-state generator evaluates: reals, strings, and the packed results that come from them.
+    bool plain_value4(Node* n) {
+        if (is_real_expr(n)) return true;
+        if (n->object_type() == OT::Constant) return false;
+        if (is_str_expr(n)) return true;
+        switch (n->object_type()) {
+            case OT::BitSelect: {
+                const Ref b = base_of(n);
+                return b.sig && b.sig->vkind == 2;
+            }
+            case OT::MethodFuncCall:
+                if (enum_receiver(n)) return true;
+                return is_str_expr(ref1(n, "Prefix")) && !resolve_scope_fn(n);
+            case OT::SysFuncCall: {
+                const std::string_view f = n->name();
+                const auto args = lst(n, "Tf_call_args");
+                if (f == "$random" || f == "$urandom") return args.empty() || f == "$urandom";
+                return f == "$urandom_range" || f == "$rtoi" || f == "$realtobits" || f == "$shortrealtobits";
+            }
+            case OT::Operation: {
+                const auto ops = lst(n, "Operands");
+                switch (n->get_field_int("VpiOpType")) {
+                    case V::VpiEqOp: case V::VpiNeqOp: case V::VpiCaseEqOp: case V::VpiCaseNeqOp: case V::VpiWildEqOp: case V::VpiWildNeqOp:
+                    case V::VpiGtOp: case V::VpiGeOp:
+                    case V::VpiLtOp: case V::VpiLeOp: case V::VpiNotOp: case V::VpiLogAndOp: case V::VpiLogOrOp: case V::VpiImplyOp:
+                    case V::VpiIffOp: case V::VpiCastOp:
+                        return std::ranges::any_of(ops, [&](Node* o) { return is_real_expr(o) || is_str_expr(o); });
+                    case V::VpiInsideOp:
+                        return !ops.empty() && (is_real_expr(ops[0]) || is_str_expr(ops[0]));
+                    default: return false;
+                }
+            }
+            default: return false;
+        }
+    }
+
+    std::string known_words(const std::string& value, uint32_t w) {
+        if (w <= 64) return "vsim_rt::lv_two_state(" + value + ").a[0]";
+        any_wide_ = true;
+        return "vsim_rt::lv_wide<" + ty(w) + ">(" + value + ")";
+    }
+    std::string known_bits(Node* n, uint32_t W, bool S) override {
+        W = std::clamp<uint32_t>(W, 1, kMaxWidth);
+        if (!n || plain_value4(n)) return gen_plain(n, W, S);
+        if (n->object_type() == OT::Constant && !const_has_unknown(n)) return gen_plain(n, W, S);
+        return known_words(gen4(n, W, S), W);
+    }
+    std::string known_value(const Sig* s) override { return known_words(read4(s), s->w); }
+    std::string known_call(Node* n) override {
+        Fn* const f = resolve_fn(n);
+        const SW sw = self(n);
+        if (!f || !(f->ret_str || (f->ret && f->ret->vkind == 1))) return known_words(gen_self4(n, sw), std::max<uint32_t>(sw.w, 1));
+        const std::string call = made_call4(n, f);
+        return f->ret_str && !str_ret_raw_ ? "vsim_rt::sv_str_to_u64(" + call + ")" : call;
+    }
+
+    // An index with unknown bits is outside every array.
+    std::string known_index(Node* n) override { return "vsim_rt::lv_index(" + idx4(n) + ")"; }
+
+    // A real becomes an integer by rounding (6.12.1).
+    std::string rounded4(Node* n, uint32_t W) {
+        if (W > 64) {
+            any_wide_ = true;
+            return "vsim_rt::lv_words<" + std::to_string(W) + ">(" + ty(W) + "::from_double(" + gen_real(n) + ").w)";
+        }
+        return LT(W) + "(vsim_rt::sv_real_to_u64(" + gen_real(n) + "))";
+    }
+    // The value that a real or string variable stores.
+    std::string plain_store4(const Sig* s, Node* rhs) {
+        return s->vkind == 2 ? gen_str_expr(rhs) : real_store_expr(s->is_shortreal, gen_real(rhs));
+    }
 
     std::string const_expr4(const ConstVal& cv, uint32_t W, bool S) {
         if (cv.fill) {
@@ -278,6 +376,17 @@ private:
         if (n->object_type() == OT::Constant) {
             ConstVal cv = parse_const(n);
             if (cv.ok && cv.fill) return const_expr4(cv, W, false);
+        }
+        if (plain_value4(n)) {
+            if (!compat4()) return reject_value4(n, {W, S}, "real or string without the runtime library");
+            if (is_real_expr(n)) return rounded4(n, W);
+            const SW own = self(n);
+            const uint32_t w = std::max<uint32_t>(own.w, 1);
+            if (w > 64) {
+                any_wide_ = true;
+                return fit4("vsim_rt::lv_words<" + std::to_string(w) + ">((" + gen_plain(n, w, own.s) + ").w)", w, S && own.s, W);
+            }
+            return fit4(LT(w) + "(static_cast<uint64_t>(" + gen_plain(n, w, own.s) + "))", w, S && own.s, W);
         }
         if (n->object_type() == OT::Operation) {
             auto ops = lst(n, "Operands");
@@ -358,12 +467,21 @@ private:
         return (neg && wm1 != 0) ? ("vsim_rt::lv_idx_add(" + bx + ", " + std::to_string(-wm1) + "LL)") : bx;
     }
 
+    // Collects what a process or a subroutine reads.
+    void note_read4(int id) {
+        if (cur_rw_) cur_rw_->reads.insert(id);
+    }
+    std::string read4(const Sig* s) {
+        if (!s->local) note_read4(s->id);
+        return s->cpp;
+    }
+
     std::string slice_read4(const std::string& base, uint32_t w, const std::string& idx) {
         return "(" + base + ").template slice_idx<" + std::to_string(w) + ">(" + idx + ")";
     }
 
     std::string base_value4(const Ref& b, Node* sel, SW& bw) {
-        if (b.sig) { bw = {b.sig->w, b.sig->sgn}; return b.sig->cpp; }
+        if (b.sig) { bw = {b.sig->w, b.sig->sgn}; return read4(b.sig); }
         if (b.expr) { bw = self(b.expr); return gen4(b.expr, bw.w, bw.s); }
         if (b.param) {
             ConstVal cv = parse_const(b.param);
@@ -391,7 +509,7 @@ private:
             }
             case OT::RefObj: {
                 Ref r = resolve_ref(n);
-                if (r.sig) return r.sig->cpp;
+                if (r.sig) return read4(r.sig);
                 if (r.param) {
                     ConstVal cv = parse_const(r.param);
                     if (cv.ok) return const_expr4(cv, sw.w, false);
@@ -401,12 +519,19 @@ private:
             case OT::HierPath: {
                 Slice s = resolve_hier(n);
                 if (!s.ok) return reject_value4(n,sw,"unresolved hierarchy "+n->name());
-                return slice_read4(s.sig->cpp, s.w, "vsim_rt::lv_idx_const(" + std::to_string(s.lo) + ")");
+                if (!s.sig) { // A parameter of another scope, or a field of one
+                    const ConstVal cv = s.param ? parse_const(s.param) : ConstVal{};
+                    if (!cv.ok || is_real_expr(n)) return reject_value4(n, sw, "parameter " + n->name());
+                    const uint32_t whole = std::max(cv.w, s.lo + s.w);
+                    return slice_read4(const_expr4(cv, whole, cv.sgn), s.w, "vsim_rt::lv_idx_const(" + std::to_string(s.lo) + ")");
+                }
+                return slice_read4(read4(s.sig), s.w, "vsim_rt::lv_idx_const(" + std::to_string(s.lo) + ")");
             }
             case OT::BitSelect: {
                 Ref b = base_of(n);
                 Node* idx = ref1(n, "VpiIndex");
                 if (b.arr) {
+                    note_read4(b.arr->id);
                     if (!b.arr->fixed_axes.empty() && idx && idx->object_type() == OT::Operation &&
                         idx->get_field_string("VpiDecompile") == "vfe.md_index") {
                         auto iops = lst(idx, "Operands");
@@ -449,12 +574,7 @@ private:
             case OT::FuncCall: {
                 Fn* f = resolve_fn(n);
                 if (!f) return reject_value4(n,sw,"unresolved function "+n->name());
-                if (const char* reason = refused_call4(n, f)) return reject_value4(n, sw, reason);
-                std::string before, after;
-                const std::string call = call4(n, f, before, after, in_comb4_, 2);
-                if (after.empty()) return call;
-                const std::string result = tmp();
-                return "[&]() -> " + LT(f->rw) + " {\n" + before + "    const auto " + result + " = " + call + ";\n" + after + "    return " + result + "; }()";
+                return made_call4(n, f);
             }
             case OT::SysFuncCall: {
                 auto args = lst(n, "Tf_call_args");
@@ -506,6 +626,7 @@ private:
             case OT::Operation:
                 return gen_op_self4(n, sw);
             case OT::MethodFuncCall:
+                if (Fn* const f = resolve_scope_fn(n)) return made_call4(n, f);
                 return reject_value4(n,sw,is_scope_draw(n)
                     ? "std::randomize" : "method "+n->name());
             default:
@@ -536,11 +657,6 @@ private:
                         t == V::VpiNeqOp || t == V::VpiCaseNeqOp,
                         t == V::VpiCaseEqOp || t == V::VpiCaseNeqOp); !comparison.empty())
                     return comparison;
-                if (is_real_expr(op(0)) || is_real_expr(op(1))) {
-                    const char* f = t == V::VpiNeqOp || t == V::VpiCaseNeqOp || t == V::VpiWildNeqOp ? "!="
-                                  : t == V::VpiGtOp ? ">" : t == V::VpiGeOp ? ">=" : t == V::VpiLtOp ? "<" : t == V::VpiLeOp ? "<=" : "==";
-                    return gen_real_compare4(n, sw, op(0), op(1), f);
-                }
                 SW a = self(op(0)), b = self(op(1));
                 const uint32_t Wc = std::max(a.w, b.w);
                 const bool Sc = a.s && b.s;
@@ -626,8 +742,6 @@ private:
             }
             case V::VpiInsideOp: {
                 if (ops.empty()) return "vsim_rt::lv_false()";
-                if (is_str_expr(op(0))) return reject_value4(n, sw, "string inside unsupported in 4-state");
-                if (is_real_expr(op(0))) return gen_real_inside4(n, sw, ops);
                 SW sa = self(op(0));
                 const uint32_t Wsub = sa.w == 0 ? 1u : sa.w;
                 std::string code = "[&]() -> vsim_rt::Lv<1> {\n";
@@ -697,28 +811,6 @@ private:
         }
     }
 
-    // Constant operands of a comparison that involves a real. The others become
-    // real too (11.8.1). A four-state variable has no real conversion here.
-    bool real_comparable4(Node* e) {
-        return e && e->object_type() == OT::Constant && (is_real_expr(e) || !const_has_unknown(e));
-    }
-    std::string gen_real_compare4(Node* n, SW sw, Node* x, Node* y, const char* op) {
-        if (!real_comparable4(x) || !real_comparable4(y)) return reject_value4(n, sw, "real comparison with an operand that is not constant");
-        return "vsim_rt::lv_bit1(" + gen_real(x) + " " + op + " " + gen_real(y) + ", 0)";
-    }
-    std::string gen_real_inside4(Node* n, SW sw, std::span<Node* const> ops) {
-        std::string test = "false";
-        for (size_t i = 0; i < ops.size(); ++i) {
-            const bool range = i && ops[i]->object_type() == OT::Range;
-            Node* lo = range ? ref1(ops[i], "Left_expr") : ops[i];
-            Node* hi = range ? ref1(ops[i], "Right_expr") : lo;
-            if (!real_comparable4(lo) || !real_comparable4(hi)) return reject_value4(n, sw, "real inside with an operand that is not constant");
-            if (!i) continue;
-            const std::string v = gen_real(ops[0]);
-            test += range ? " || (" + v + " >= " + gen_real(lo) + " && " + v + " <= " + gen_real(hi) + ")" : " || " + v + " == " + gen_real(lo);
-        }
-        return "vsim_rt::lv_bit1(" + test + ", 0)";
-    }
     bool const_has_unknown(Node* e) {
         const ConstVal value = parse_const(e);
         return !value.ok || value.fill || std::ranges::any_of(value.b4, [](uint64_t word) { return word != 0; });
@@ -776,6 +868,8 @@ private:
             case OT::HierPath: {
                 Slice s = resolve_hier(n);
                 if (!s.ok) return lv;
+                if (!s.sig) { err("unresolved assignment target '" + n->name() + "'"); return lv; }
+                if (plain4(s.sig)) { lv.sig = s.sig; lv.w = s.sig->w; return lv; }
                 lv.sig = s.sig; lv.slice = true; lv.lo = "vsim_rt::lv_idx_const(" + std::to_string(s.lo) + ")"; lv.w = s.w;
                 return lv;
             }
@@ -836,6 +930,16 @@ private:
         return lv;
     }
 
+    void store_whole4(Sig* s, const std::string& value, bool nba, bool comb, std::string& o, int in) {
+        const bool shadow = nba && !s->local;
+        if (comb && !s->local) comb_sigs_.insert(s);
+        if (cur_rw_ && !s->local) cur_rw_->writes.insert(s->id);
+        if (shadow) s->nba = true;
+        o += ind_s(in) + (shadow ? s->shadow : s->cpp) + " = " + value + ";";
+        if (!s->local && s->nba && !nba && !comb) o += " " + s->shadow + " = " + s->cpp + ";";
+        o += "\n";
+    }
+
     // Stores `val` (type Lv<lv.w>) into the target.
     void emit_store4(const LV4& lv, const std::string& val, bool nba, bool comb, std::string& o, int in) {
         const std::string I = ind_s(in);
@@ -853,7 +957,12 @@ private:
         }
         if (lv.sig) {
             Sig* s = lv.sig;
+            if (plain4(s)) {
+                unsupported(s->node, "four-state assignment to a part of a string or from packed bits");
+                return;
+            }
             if (comb && !s->local) comb_sigs_.insert(s);
+            if (cur_rw_ && !s->local) cur_rw_->writes.insert(s->id);
             if (nba && !s->local) s->nba = true;
             const bool shadow = nba && !s->local;
             const std::string tgt = shadow ? s->shadow : s->cpp;
@@ -865,13 +974,18 @@ private:
         }
         if (lv.arr) {
             Arr* a = lv.arr;
+            if (plain4(a) && (lv.slice || !lv.plain)) {
+                err(std::string("four-state assignment to a part of a string or from packed bits") + ": " + a->sv_name);
+                return;
+            }
             if (comb) comb_arrs_.insert(a);
+            if (cur_rw_) cur_rw_->writes.insert(a->id);
             if (nba) a->nba = true;
             const std::string i = tmp(), k = tmp(), nv = tmp();
             const auto base = "(" + std::to_string(a->lo) + "LL)";
             o += I + "{ const vsim_rt::Idx " + i + " = " + lv.idx + "; const uint64_t " + k + " = static_cast<uint64_t>(" + i + ".v) - static_cast<uint64_t>(" + base + ");\n";
             o += I + "  if (!" + i + ".x && " + i + ".v >= " + base + " && " + k + " < " + std::to_string(a->depth) + ") {\n";
-            const std::string v = stored4(a, val);
+            const std::string v = plain4(a) ? val : stored4(a, val);
             const std::string elem = a->cpp + "[static_cast<size_t>(" + k + ")]";
             if (lv.slice && nba) {
                 // Several of these can meet in one element, so each queues only its own bits.
@@ -887,7 +1001,7 @@ private:
                 return;
             }
             if (lv.slice) o += I + "    const " + LT(a->ew) + " " + nv + " = " + elem + put4(lv, v) + ";\n";
-            else o += I + "    const " + LT(a->ew) + " " + nv + " = " + v + ";\n";
+            else o += I + "    const " + type4(a) + " " + nv + " = " + v + ";\n";
             if (nba) o += I + "    q_" + a->cpp + ".push_back({static_cast<uint32_t>(" + k + "), " + nv + "});\n";
             else o += I + "    " + elem + " = " + nv + ";\n";
             o += I + "  }\n" + I + "}\n";
@@ -912,6 +1026,7 @@ private:
         const auto part = whole.arr ? std::nullopt : resolve_fixed_subarray(n);
         if (part) whole.arr = part->arr;
         const Arr* a = whole.arr;
+        if (a) note_read4(a->id);
         if (!a || a->akind || a->elem_is_str || a->elem_is_real || a->elem_is_event || a->elem_cls || a->elem_mixed_rec || !a->elem_vif_def.empty()) return {};
         whole.bounds = array_bounds(a);
         if (!part) return whole;
@@ -1063,6 +1178,8 @@ private:
     }
 
     void gen_assign4(Node* lhs, Node* rhs, bool blocking, bool comb, std::string& o, int in, Node* lscope, Node* rscope) {
+        // Combinational logic settles to the same values, whether it schedules them or not.
+        blocking = blocking || comb;
         Node* save = cur_scope_;
         cur_scope_ = lscope;
         const int64_t lhs_op = (lhs && lhs->object_type() == OT::Operation) ? lhs->get_field_int("VpiOpType") : 0;
@@ -1112,6 +1229,28 @@ private:
         }
         LV4 lv = parse_lv4(lhs);
         cur_scope_ = rscope;
+        if (lv.sig && plain4(lv.sig) && !lv.slice) {
+            const std::string value = plain_store4(lv.sig, rhs);
+            cur_scope_ = lscope;
+            store_whole4(lv.sig, value, !blocking, comb, o, in);
+            cur_scope_ = save;
+            return;
+        }
+        if (lv.arr && plain4(lv.arr) && !lv.slice) {
+            const std::string value = lv.arr->elem_is_str ? gen_str_expr(rhs) : real_store_expr(lv.arr->elem_is_shortreal, gen_real(rhs));
+            cur_scope_ = lscope;
+            lv.plain = true;
+            emit_store4(lv, value, !blocking, comb, o, in);
+            cur_scope_ = save;
+            return;
+        }
+        if (lv.slice && is_real_expr(lhs)) { // A real member of an unpacked structure
+            const std::string value = LT(lv.w) + "(" + real_store_expr(is_shortreal_expr(lhs), gen_real(rhs)) + ")";
+            cur_scope_ = lscope;
+            emit_store4(lv, value, !blocking, comb, o, in);
+            cur_scope_ = save;
+            return;
+        }
         const int64_t rhs_op = (rhs && rhs->object_type() == OT::Operation) ? rhs->get_field_int("VpiOpType") : 0;
         if (rhs_op == V::VpiStreamLROp || rhs_op == V::VpiStreamRLOp) {
             SW rs = self(rhs);
@@ -1147,11 +1286,25 @@ private:
     // Why a subroutine can't be called from here, or null.
     static const char* refused_call4(Node* call, const Fn* f) {
         const auto args = lst(call, "Tf_call_args");
+        if (f->is_dpi_import) return "call of an imported C function";
         if (f->owner_cls || f->interface_inputs) return "call of a method or with an interface argument";
         if (args.size() != f->params.size() || std::ranges::any_of(args, [](const Node* a) { return !a; })) return "call with missing arguments";
-        if (std::ranges::any_of(f->params, [](const Sig* p) { return p->vkind || p->parr; })) return "call with arguments that aren't packed";
-        if (std::ranges::any_of(f->locals, [](const Sig* l) { return l->vkind; })) return "subroutine with variables that aren't packed";
+        if (std::ranges::any_of(f->params, [](const Sig* p) { return (p->vkind && !plain4(p)) || p->parr; })) return "call with arguments that aren't packed";
+        if (std::ranges::any_of(f->locals, [](const Sig* l) { return l->vkind && !plain4(l); })) return "subroutine with variables that aren't packed";
         return nullptr;
+    }
+
+    // The call of a function as an expression.
+    std::string made_call4(Node* n, Fn* f) {
+        if (const char* reason = refused_call4(n, f)) {
+            unsupported(n, std::string("four-state ") + reason);
+            return result4(f) + "{}";
+        }
+        std::string before, after;
+        const std::string call = call4(n, f, before, after, in_comb4_, 2);
+        if (after.empty()) return call;
+        const std::string result = tmp();
+        return "[&]() -> " + result4(f) + " {\n" + before + "    const auto " + result + " = " + call + ";\n" + after + "    return " + result + "; }()";
     }
 
     // The call of a subroutine, with the statements that must run before and after it.
@@ -1159,12 +1312,22 @@ private:
         const auto args = lst(n, "Tf_call_args");
         const std::string I = ind_s(in);
         gen_fn4(f);
+        if (cur_rw_ && cur_rw_ != &f->rwset) {
+            cur_rw_->reads.insert(f->rwset.reads.begin(), f->rwset.reads.end());
+            cur_rw_->writes.insert(f->rwset.writes.begin(), f->rwset.writes.end());
+        }
         std::string call = f->cpp + "(";
         for (size_t i = 0; i < args.size(); ++i) {
             const Sig* const p = f->params[i];
             const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
             std::string value = initv(p);
-            if (dir != 2) {
+            if (plain4(p)) {
+                if (dir != 1) {
+                    unsupported(args[i], "four-state output argument that is a real or a string");
+                    continue;
+                }
+                value = plain_store4(p, args[i]);
+            } else if (dir != 2) {
                 const SW a = self(args[i]);
                 const uint32_t width = std::max(a.w, p->w);
                 value = stored4(p, fit4(gen4(args[i], width, a.s), width, false, p->w));
@@ -1190,6 +1353,11 @@ private:
         branch_ = outer;
     }
 
+    void start_plain4(Sig* s, Node* variable, std::string& o, int in, bool comb) {
+        Node* const value = ref1(variable, "Expr");
+        store_whole4(s, value ? plain_store4(s, value) : type4(s) + "{}", false, comb, o, in);
+    }
+
     void gen_stmt4(Node* s, std::string& o, int in, bool comb) {
         if (!s) return;
         struct Restore {
@@ -1207,7 +1375,8 @@ private:
                 for (Node* v : lst(s, "Variables")) {
                     const auto own = sig_by_node_.find(v);
                     if (own == sig_by_node_.end() || !own->second->blk_init) continue;
-                    if (Node* start = start_value(s, v)) gen_stmt4(start, o, in + 1, comb);
+                    if (plain4(own->second)) start_plain4(own->second, v, o, in + 1, comb);
+                    else if (Node* start = start_value(s, v)) gen_stmt4(start, o, in + 1, comb);
                     else unsupported(v, "four-state start value");
                 }
                 for (Node* c : lst(s, "Stmts")) gen_stmt4(c, o, in + 1, comb);
@@ -1409,10 +1578,14 @@ private:
                     else o += I + "return;\n";
                     return;
                 }
-                if (Node* v = ref1(s, "VpiCondition")) {
+                if (Node* v = ref1(s, "VpiCondition"); v && cur_fn_->ret_str) {
+                    o += I + "return " + gen_str_expr(v) + ";\n";
+                } else if (v && cur_fn_->ret && cur_fn_->ret->vkind == 1) {
+                    o += I + "return " + plain_store4(cur_fn_->ret, v) + ";\n";
+                } else if (v) {
                     SW sv = self(v);
                     uint32_t W = std::max(sv.w, cur_fn_->rw);
-                    o += I + "return " + fit4(gen4(v, W, sv.s), W, false, cur_fn_->rw) + ";\n";
+                    o += I + "return " + stored4(cur_fn_, fit4(gen4(v, W, sv.s), W, false, cur_fn_->rw)) + ";\n";
                 } else {
                     o += I + "return _ret;\n";
                 }
@@ -1494,22 +1667,7 @@ private:
                     // The finish number is not a format argument. $stop has
                     // no message, while $error starts with the format itself.
                     const size_t first = nm == "$stop" ? args.size() : nm == "$fatal" ? 1 : 0;
-                    for (size_t i = first; i < args.size(); ++i) {
-                        Node* arg = args[i];
-                        if (!list.empty()) list += ", ";
-                        if (arg->object_type() == OT::Constant) {
-                            const auto value = arg->get_field_string("VpiValue");
-                            if (value.starts_with("STRING:")) {
-                                list += "vsim_rt::FmtArg::str(\"" + clit(value.substr(7)) + "\"";
-                                if (i == first && value.find('%') != std::string::npos && value.find_first_of("mM") != std::string::npos)
-                                    list += ", \"" + cstr(format_scope()) + "\"";
-                                list += ")";
-                                continue;
-                            }
-                        }
-                        const SW type = self(arg);
-                        list += "vsim_rt::fmt_logic(" + gen4(arg, type.w, type.s) + ", " + BL(type.s) + ")";
-                    }
+                    list = logic_format_list(args, first);
                     if (!diagnostic || !list.empty())
                         o += I + "vsim_rt::sv_print(" + BL(nm != "$write") + ", 'd', {" + list + "}, _ctx ? _ctx->time() : 0ULL);\n";
                     if (!diagnostic) return;
@@ -1546,6 +1704,56 @@ private:
                 err(std::string("unsupported statement ") + std::string(s->class_name()));
                 return;
         }
+    }
+
+    Node* printed_enum4(Node* n) {
+        const Ref named = n->object_type() == OT::RefObj ? resolve_ref(n) : Ref{};
+        Node* type = n->object_type() == OT::HierPath ? enum_member_type(n) : unwrap_ts(ref1(named.sig ? named.sig->node : n, "Typespec"));
+        if (n->object_type() == OT::BitSelect && !(type && type->object_type() == OT::EnumTypespec)) type = element_enum(n);
+        return type && type->object_type() == OT::EnumTypespec && ts_width(type) <= 64 ? type : nullptr;
+    }
+    std::string is_unknown(Node* n) override {
+        const SW sw = self(n);
+        return "(" + gen4(n, sw.w, sw.s) + ").has_unknown()";
+    }
+    std::string logic_format_list(std::span<Node* const> args, size_t first) override {
+        std::string list;
+        const std::string format = first < args.size() && args[first]->object_type() == OT::Constant ? args[first]->get_field_string("VpiValue") : "";
+        const bool pattern = format.find("%p") != std::string::npos || format.find("%0p") != std::string::npos ||
+                             (first < args.size() && !format.starts_with("STRING:"));
+        for (size_t i = first; i < args.size(); ++i) {
+            Node* arg = args[i];
+            if (!list.empty()) list += ", ";
+            if (arg->object_type() == OT::Constant) {
+                const auto value = arg->get_field_string("VpiValue");
+                if (value.starts_with("STRING:")) {
+                    list += "vsim_rt::FmtArg::str(\"" + clit(value.substr(7)) + "\"";
+                    if (i == first && value.find('%') != std::string::npos && value.find_first_of("mM") != std::string::npos)
+                        list += ", \"" + cstr(format_scope()) + "\"";
+                    list += ")";
+                    continue;
+                }
+            }
+            if (is_real_expr(arg)) {
+                list += "vsim_rt::FmtArg::real_bits(std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(arg) + ")))";
+                continue;
+            }
+            if (is_str_expr(arg)) {
+                list += "vsim_rt::FmtArg::string_value(" + gen_str_expr(arg) + ")";
+                continue;
+            }
+            if (pattern && !flat_record_format(arg).empty()) unsupported(arg, "four-state %p of a structure");
+            const SW type = self(arg);
+            if (Node* const domain = pattern ? printed_enum4(arg) : nullptr) {
+                list += "[&]() { auto _enum = vsim_rt::fmt_logic(" + gen4(arg, type.w, type.s) + ", " + BL(type.s) + "); if (_enum.k != vsim_rt::FmtArg::LogicBits) switch (_enum.u) { ";
+                for (Node* member : lst(domain, "Enum_consts"))
+                    list += "case " + lit(parse_const(member).v()) + ": _enum.enum_name = \"" + cstr(member->name()) + "\"; break; ";
+                list += "default: _enum.enum_name = \"\"; } return _enum; }()";
+                continue;
+            }
+            list += "vsim_rt::fmt_logic(" + gen4(arg, type.w, type.s) + ", " + BL(type.s) + ")";
+        }
+        return list;
     }
 
     std::string str_arg4(Node* a) {
@@ -1616,11 +1824,20 @@ private:
         return b;
     }
 
+    // Whether running code twice shows, apart from what it stores.
+    bool acts4(const std::string& code) const {
+        for (const char* mark : {"sv_print", "_ctx->recordError", "sv_rand", "sv_srandom", "sv_urandom", "ModelExit"})
+            if (code.find(mark) != std::string::npos) return true;
+        return std::ranges::any_of(acting_fns_, [&](const std::string& name) { return code.find(name + "(") != std::string::npos; });
+    }
+
     void gen_fn4(Fn* f) {
         if (fn_started4_.count(f)) return;
         fn_started4_.insert(f);
         Fn* save_fn = cur_fn_;
         Node* save_scope = cur_scope_;
+        f->rwset = {};
+        RW* const save_rw = std::exchange(cur_rw_, &f->rwset);
         auto save_labels = std::move(loop_labels_);
         loop_labels_.clear();
         cur_fn_ = f;
@@ -1630,14 +1847,15 @@ private:
         for (Node* v : lst(f->node, "Variables")) {
             const auto own = sig_by_node_.find(v);
             if (own == sig_by_node_.end() || !own->second->local || !own->second->init || own->second->blk_init) continue;
-            if (Node* start = start_value(f->node, v)) gen_stmt4(start, body, 2, false);
+            if (plain4(own->second)) start_plain4(own->second, v, body, 2, false);
+            else if (Node* start = start_value(f->node, v)) gen_stmt4(start, body, 2, false);
             else unsupported(v, "four-state start value");
         }
         gen_stmt4(ref1(f->node, "Stmt"), body, 2, false);
-        std::string c = "  " + (f->is_task ? "void" : LT(f->rw)) + " " + f->cpp + "(";
+        std::string c = "  " + (f->is_task ? "void" : result4(f)) + " " + f->cpp + "(";
         for (size_t i = 0; i < f->params.size(); ++i) {
             if (i) c += ", ";
-            const auto type = LT(f->params[i]->w);
+            const auto type = type4(f->params[i]);
             // A body that assigns its input works on a copy.
             const Sig* const p = f->params[i];
             const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
@@ -1653,18 +1871,92 @@ private:
             c = "  " + LT(p->w) + " " + p->cpp + " = " + initv(p) + ";\n" + c;
             if (i >= f->param_dirs.size() || f->param_dirs[i] != 2) c += "    " + p->cpp + " = _in" + std::to_string(i) + ";\n";
         }
-        if (!f->is_task) c += "    " + LT(f->rw) + " _ret = " + LT(f->rw) + (two_state4(f) ? "::zero();\n" : "::allx();\n");
-        for (Sig* l : f->locals) c += "    " + LT(l->w) + " " + l->cpp + " = " + initv(l) + ";\n";
+        if (!f->is_task && result4(f) != LT(f->rw)) c += "    " + result4(f) + " _ret{};\n";
+        else if (!f->is_task) c += "    " + LT(f->rw) + " _ret = " + LT(f->rw) + (two_state4(f) ? "::zero();\n" : "::allx();\n");
+        for (Sig* l : f->locals) c += "    " + type4(l) + " " + l->cpp + " = " + initv(l) + ";\n";
         c += body;
         if (!f->is_task) c += "    return _ret;\n";
         c += "  }\n";
         fn_code4_.emplace_back(f, std::move(c));
+        if (acts4(body)) acting_fns_.insert(f->cpp);
         cur_fn_ = save_fn;
+        cur_rw_ = save_rw;
         cur_scope_ = save_scope;
         loop_labels_ = std::move(save_labels);
     }
 
     // ---------------- items ----------------
+    // The value of a net from all its drivers and their strengths (28.12).
+    void gen_net4(const ResolvedNet& net, std::string& o) {
+        Sig* const s = net.sig;
+        Node* const saved = cur_scope_;
+        // Bits with a driver of their own are resolved and stored by themselves.
+        const uint32_t base = net.part ? net.drivers.front().lo : 0, W = net.part ? net.drivers.front().w : s->w;
+        std::string list;
+        for (const NetDriver& d : net.drivers) {
+            cur_scope_ = d.scope;
+            std::string value;
+            if (d.pull) value = LT(d.w) + (d.pull > 0 ? "::ones()" : "::zero()");
+            else if (d.prim) value = gen_prim_rhs4(d.prim, d.scope);
+            else {
+                const SW own = self(d.rhs);
+                const uint32_t w = std::max(d.ctx_w, own.w);
+                value = is_real_expr(d.rhs) ? rounded4(d.rhs, w) : gen4(d.rhs, w, own.s);
+                if (d.src_lo || d.w != w) value = "(" + value + ").template slice<" + std::to_string(d.w) + ">(" + std::to_string(d.src_lo) + ")";
+            }
+            if (d.lo != base || d.w != W) value = LT(W) + "::allz().put(" + std::to_string(d.lo - base) + ", " + value + ")";
+            const auto rank = [&](uint8_t code) { return std::to_string(d.pull && (code == 0 || code == 64) ? 5 : strength_rank(code)); };
+            list += (list.empty() ? "" : ", ") + ("{" + value + ", " + rank(d.s0) + ", " + rank(d.s1) + "}");
+        }
+        cur_scope_ = saved;
+        const int kind = s->net_type == V::VpiWand || s->net_type == V::VpiTriAnd ? 1 : s->net_type == V::VpiWor || s->net_type == V::VpiTriOr ? 2 : 0;
+        LV4 to;
+        to.sig = s;
+        to.w = W;
+        to.slice = net.part;
+        to.lo = "vsim_rt::lv_idx_const(" + std::to_string(base) + ")";
+        emit_store4(to, "vsim_rt::lv_net<" + std::to_string(W) + ">({" + list + "}, " + std::to_string(kind) + ")", false, true, o, 2);
+    }
+
+    int watch_id4(Node* expr, Node* scope) {
+        Node* const save = std::exchange(cur_scope_, scope);
+        std::pair<std::string, std::string> watch;
+        if (is_str_expr(expr)) watch = {"std::string", gen_str_expr(expr)};
+        else if (is_real_expr(expr)) watch = {"uint64_t", real_store_expr(false, gen_real(expr))};
+        else if (const auto array = array4(expr); array && !resolve_fixed_subarray(expr)) watch = {"std::vector<" + type4(array->arr) + ">", array->arr->cpp};
+        else {
+            const SW s = self(expr);
+            watch = {LT(s.w), gen4(expr, s.w, s.s)};
+        }
+        cur_scope_ = save;
+        const auto [at, added] = watch_ids4_.try_emplace(watch.second, static_cast<int>(watch4_.size()));
+        if (added) watch4_.push_back(std::move(watch));
+        return at->second;
+    }
+    static std::string differs4(const std::string& type, const std::string& now, const std::string& before) {
+        if (type.starts_with("vsim_rt::Lv<")) return "!" + now + ".same(" + before + ")";
+        if (type.starts_with("std::vector<vsim_rt::Lv<"))
+            return "!std::ranges::equal(" + now + ", " + before + ", [](const auto& x, const auto& y) { return x.same(y); })";
+        return now + " != " + before;
+    }
+
+    // Combinational logic that must not run again without a change: it prints, or uses its own last result. What it
+    // stores itself doesn't wake it.
+    std::string on_change4(Item& it, const std::string& body) {
+        const std::string id = std::to_string(item_ids4_.try_emplace(&it, item_ids4_.size()).first->second);
+        std::string test = "!_ran" + id, keep;
+        kept4_ += "  bool _ran" + id + " = false;\n";
+        const auto watch = [&](int key, const std::string& type, const std::string& name) {
+            const std::string last = "_was" + id + "_" + std::to_string(key);
+            kept4_ += "  " + type + " " + last + "{};\n";
+            test += " || " + differs4(type, name, last);
+            keep += "        " + last + " = " + name + ";\n";
+        };
+        for (const auto& s : sigs_) if (!s->local && it.rw.reads.contains(s->id)) watch(s->id, type4(s.get()), s->cpp);
+        for (const auto& a : arrs_) if (it.rw.reads.contains(a->id)) watch(a->id, "std::vector<" + type4(a.get()) + ">", a->cpp);
+        return "      if (" + test + ") {\n        _ran" + id + " = true;\n" + body + keep + "      }\n";
+    }
+
     int edge_id4(Node* expr, Node* scope) {
         Node* save = cur_scope_;
         cur_scope_ = scope;
@@ -1853,6 +2145,10 @@ private:
         cur_rw_ = nullptr;
         cur_scope_ = it.lscope;
         cur_fn_ = nullptr;
+        if (it.net >= 0) {
+            gen_net4(nets_[static_cast<size_t>(it.net)], it.code);
+            return;
+        }
         loop_labels_.clear();
         switch (it.k) {
             case IK::Cont:
@@ -1908,13 +2204,29 @@ private:
             case IK::Bind:
                 gen_assign4(it.lhs, it.rhs, true, true, it.code, 2, it.lscope, it.rscope);
                 break;
-            case IK::Comb:
-                it.code += it.waits_first ? "    if (_started) {\n" : "    {\n";
-                gen_stmt4(it.body, it.code, 3, true);
-                it.code += "    }\n";
+            case IK::Comb: {
+                it.rw = {};
+                cur_rw_ = &it.rw;
+                std::string body;
+                gen_stmt4(it.body, body, 3, true);
+                cur_rw_ = nullptr;
+                const bool feedback = std::ranges::any_of(it.rw.reads, [&](int id) { return it.rw.writes.contains(id); });
+                it.acts = acts4(body);
+                it.runs_once = it.acts || feedback;
+                const char* const begin = it.waits_first || it.acts ? "    if (_started) {\n" : "    {\n";
+                it.code += begin + (it.runs_once ? on_change4(it, body) : body) + "    }\n";
                 break;
+            }
             case IK::Seq:
                 for (auto& e : it.edges) it.edge_use.emplace_back(edge_id4(e.second, it.lscope), e.first);
+                it.chg_use.clear();
+                for (Node* n : it.chg_nodes) it.chg_use.push_back(watch_id4(n, it.lscope));
+                it.guard4.clear();
+                if (it.iff) {
+                    cur_scope_ = it.lscope;
+                    it.guard4 = truth4(it.iff);
+                    cur_scope_ = it.rscope;
+                }
                 gen_stmt4(it.body, it.code, 2, false);
                 break;
             case IK::Periodic:
@@ -1963,18 +2275,23 @@ private:
         edge_ids4_.clear();
         fn_started4_.clear();
         fn_code4_.clear();
+        acting_fns_.clear();
+        watch4_.clear();
+        watch_ids4_.clear();
+        kept4_.clear();
         for (auto& it : items_) gen_item4(*it);
     }
 
     // The start value of a fixed array of packed elements: a pattern with an item per element, or one value for all.
     bool fixed_array_start4(Arr* a, Node* scope, std::string& o) {
         Node* value = a->init;
-        if (!value || a->akind || a->elem_is_str || a->elem_is_real || a->elem_is_event || a->elem_cls || a->elem_mixed_rec) return false;
+        if (!value || a->akind || a->elem_is_event || a->elem_cls || a->elem_mixed_rec) return false;
         Node* const saved = std::exchange(cur_scope_, scope);
         const auto element = [&](Node* item) {
+            if (plain4(a)) return a->elem_is_str ? gen_str_expr(item) : real_store_expr(a->elem_is_shortreal, gen_real(item));
             const SW sw = self(item);
             const uint32_t W = std::max(a->ew, sw.w);
-            return fit4(gen4(item, W, sw.s), W, false, a->ew);
+            return stored4(a, fit4(gen4(item, W, sw.s), W, false, a->ew));
         };
         const std::pair<int64_t, int64_t> single{a->left, a->right};
         const auto bounds = a->fixed_bounds.empty() ? std::span(&single, 1) : std::span<const std::pair<int64_t, int64_t>>(a->fixed_bounds);
@@ -1999,6 +2316,10 @@ private:
             if (it == sig_by_node_.end()) continue;
             Sig* s = it->second;
             cur_scope_ = v->parent;
+            if (plain4(s)) {
+                o += "    " + s->cpp + " = " + plain_store4(s, s->init) + ";\n";
+                continue;
+            }
             SW sw = self(s->init);
             uint32_t W = std::max(s->w, sw.w);
             std::string val = gen4(s->init, W, sw.s);
@@ -2019,6 +2340,14 @@ private:
     }
 
     // ---------------- assembly ----------------
+    // What the two-state generator's expressions use.
+    static std::string plain_helpers() {
+        return "  static int64_t vsim_sext(uint64_t v, unsigned w) { return w == 0u || w >= 64u ? static_cast<int64_t>(v) : static_cast<int64_t>(v << (64u - w)) >> (64u - w); }\n"
+               "  static uint64_t vsim_shl(uint64_t a, uint64_t s) { return s >= 64u ? 0ULL : a << s; }\n"
+               "  static uint64_t vsim_shr(uint64_t a, uint64_t s) { return s >= 64u ? 0ULL : a >> s; }\n"
+               "  template <class T> static uint64_t vsim_ard(const std::vector<T>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i) - static_cast<uint64_t>(lo); return k < a.size() ? a[k] : 0ULL; }\n"
+               "  template <class T> static T vsim_ard_w(const std::vector<T>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i) - static_cast<uint64_t>(lo); return k < a.size() ? a[k] : T{}; }\n";
+    }
     bool vpi4() const { return opts_.emit_vpi || opts_.emit_trace; }
     bool compat4() const { return opts_.verilator_compat || vpi4(); }
 
@@ -2045,13 +2374,16 @@ private:
             names.next() += "    rt.add_scope(\"" + cstr(sm.name) + "\", \"" + cstr(sm.def) + "\", " + std::to_string(sm.parent) + (sm.pkg ? ", true, " : ", false, ") + std::to_string(sm.timeunit) + ", " + std::to_string(sm.timeprec) + ");\n";
         for (auto& s : sigs_) {
             if (s->local || s->sv_name.empty()) continue;
-            names.next() += "    rt.add_sig(" + std::to_string(s->scope_idx) + ", \"" + cstr(s->sv_name) + "\", static_cast<void*>(&" + s->cpp + ".a[0]), " +
+            const std::string value = s->vkind == 2 ? "nullptr" : "static_cast<void*>(&" + s->cpp + (s->vkind == 1 ? ")" : ".a[0])");
+            names.next() += "    rt.add_sig(" + std::to_string(s->scope_idx) + ", \"" + cstr(s->sv_name) + "\", " + value + ", " +
                  std::to_string(s->w) + ", " + std::to_string(s->dir) + ", " + BL(s->sgn) + ", " + std::to_string(s->left_range) + ", " +
-                 std::to_string(s->right_range) + ", " + BL(s->has_range) + ", static_cast<void*>(&" + s->cpp + ".b[0]));\n";
+                 std::to_string(s->right_range) + ", " + BL(s->has_range) + (plain4(s.get()) ? ", nullptr);\n" : ", static_cast<void*>(&" + s->cpp + ".b[0]));\n");
+            if (plain4(s.get())) names.group += "    rt.sigs.back().kind = " + std::to_string(s->vkind) + ";\n";
+            if (s->vkind == 2) names.group += "    rt.sigs.back().str_ptr = &" + s->cpp + ";\n";
             if (s->trace_off) names.group += "    rt.sigs.back().traceable = false;\n";
         }
         for (auto& a : arrs_) {
-            if (a->sv_name.empty()) continue;
+            if (a->sv_name.empty() || plain4(a.get())) continue;
             names.next() += "    rt.add_arr(" + std::to_string(a->scope_idx) + ", \"" + cstr(a->sv_name) + "\", static_cast<void*>(&" + a->cpp + "[0].a[0]), " +
                  std::to_string(a->ew) + ", sizeof(" + LT(a->ew) + "), " + std::to_string(a->lo) + ", " + std::to_string(a->depth) + ", " + BL(a->esgn) +
                  ", sizeof(uint64_t) * " + LT(a->ew) + "::N);\n" +
@@ -2071,28 +2403,32 @@ private:
         o += "// Generated by velosim_cc --4state (IEEE 1800 four-state model). Do not edit.\n#pragma once\n";
         o += "#include <array>\n#include <cstddef>\n#include <cstdint>\n#include <vector>\n#include \"velosim_lv.hpp\"\n";
         if (compat4()) o += "#include \"velosim_verilated.hpp\"\n";
+        if (any_wide_ && compat4()) emit_wide_runtime(o);
         o += "\nstruct " + cls + " {\n";
+        if (compat4()) o += plain_helpers();
         o += "  // ---- ports ----\n";
-        for (Sig* p : top_ports_) o += "  " + LT(p->w) + " " + p->cpp + " = " + initv(p) + ";\n";
+        for (Sig* p : top_ports_) o += "  " + type4(p) + " " + p->cpp + " = " + initv(p) + ";\n";
         o += "  // ---- internal state ----\n";
         for (auto& s : sigs_) {
             if (s->local || s->top_port) continue;
-            o += "  " + LT(s->w) + " " + s->cpp + " = " + initv(s.get()) + ";\n";
+            o += "  " + type4(s.get()) + " " + s->cpp + " = " + initv(s.get()) + ";\n";
         }
         for (auto& s : sigs_)
-            if (!s->local && s->nba) o += "  " + LT(s->w) + " " + s->shadow + " = " + initv(s.get()) + ";\n";
-        for (const Sig* s : comb_sigs_) o += "  " + LT(s->w) + " p_" + s->cpp + " = " + initv(s) + ";\n";
+            if (!s->local && s->nba) o += "  " + type4(s.get()) + " " + s->shadow + " = " + initv(s.get()) + ";\n";
+        for (const Sig* s : comb_sigs_) o += "  " + type4(s) + " p_" + s->cpp + " = " + initv(s) + ";\n";
         for (auto& a : arrs_) {
-            o += "  std::vector<" + LT(a->ew) + "> " + a->cpp + ";\n";
+            o += "  std::vector<" + type4(a.get()) + "> " + a->cpp + ";\n";
             if (a->nba && a->nba_parts) o += wide_parts_queue(*a, LT(a->ew), "ab");
-            else if (a->nba) o += "  struct NbaW_" + a->cpp + " { uint32_t idx; " + LT(a->ew) + " v; };\n  std::vector<NbaW_" + a->cpp + "> q_" + a->cpp + ";\n";
+            else if (a->nba) o += "  struct NbaW_" + a->cpp + " { uint32_t idx; " + type4(a.get()) + " v; };\n  std::vector<NbaW_" + a->cpp + "> q_" + a->cpp + ";\n";
         }
-        for (const Arr* a : comb_arrs_) o += "  std::vector<" + LT(a->ew) + "> p_" + a->cpp + ";\n";
+        for (const Arr* a : comb_arrs_) o += "  std::vector<" + type4(a) + "> p_" + a->cpp + ";\n";
         for (size_t i = 0; i < edge_code4_.size(); ++i) o += "  uint8_t prev_e" + std::to_string(i) + " = 2;\n";
+        for (size_t i = 0; i < watch4_.size(); ++i) o += "  " + watch4_[i].first + " prev_w" + std::to_string(i) + "{};\n";
+        o += kept4_;
         // `always @(a)` runs when a changes. Before the host sets the inputs it would only spread their x,
         // and a clock made there would then rise at time 0.
-        if (std::ranges::any_of(items_, [](const auto& it) { return it->waits_first; })) o += "  bool _started = false;\n";
-        o += "  bool _finished = false;\n  bool _aborted = false;\n  uint64_t _sva_fail_count = 0;\n\n";
+        if (std::ranges::any_of(items_, [](const auto& it) { return it->waits_first || it->runs_once; })) o += "  bool _started = false;\n";
+        o += "  bool _pending = false; // Scheduled updates that aren't stored yet\n  bool _finished = false;\n  bool _aborted = false;\n  uint64_t _sva_fail_count = 0;\n\n";
         if (compat4()) o += compat_members4();
         for (auto& [f, code] : fn_code4_) o += code;
         int sid = 0;
@@ -2102,14 +2438,28 @@ private:
                 seq_id[i] = sid;
                 o += "  void seq" + std::to_string(sid++) + "() {\n" + items_[i]->code + "  }\n";
             }
-        o += "  void settle() {\n    for (int _it = 0; _it < 100; ++_it) {\n";
-        for (auto& it : items_)
-            if (it->k == IK::Cont || it->k == IK::Bind || it->k == IK::Comb) o += it->code;
+        o += "  void unsettled() {\n    std::fprintf(stderr, \"%%Error: " + cstr(top_def_name_) + ": logic doesn't settle\\n\");\n    _finished = _aborted = true;\n" +
+             (compat4() ? "    _ctx->recordError();\n    _ctx->gotFinish(true);\n" : "") + "    throw ModelExit{};\n  }\n";
+        o += "  void settle() {\n    for (int _it = 0;; ++_it) {\n      if (_it > 10000) unsettled();\n";
+        const auto run_logic = [&](bool acting) {
+            for (auto& it : items_)
+                if ((it->k == IK::Cont || it->k == IK::Bind || it->k == IK::Comb) && it->acts == acting) o += it->code;
+        };
+        const auto note_changes = [&] {
+            for (const Sig* s : comb_sigs_) o += "      if (" + (plain4(s) ? s->cpp + " != p_" + s->cpp : "!" + s->cpp + ".same(p_" + s->cpp + ")") + ") { p_" + s->cpp + " = " + s->cpp + "; _c = true; }\n";
+            for (const Arr* a : comb_arrs_) {
+                o += "      if (p_" + a->cpp + ".size() != " + a->cpp + ".size()) { p_" + a->cpp + " = " + a->cpp + "; _c = true; }\n";
+                o += "      else for (size_t _k = 0; _k < " + a->cpp + ".size(); ++_k) if (" + (plain4(a) ? a->cpp + "[_k] != p_" + a->cpp + "[_k]" : "!" + a->cpp + "[_k].same(p_" + a->cpp + "[_k])") + ") { p_" + a->cpp + " = " + a->cpp + "; _c = true; break; }\n";
+            }
+        };
+        run_logic(false);
         o += "      bool _c = false;\n";
-        for (const Sig* s : comb_sigs_) o += "      if (!" + s->cpp + ".same(p_" + s->cpp + ")) { p_" + s->cpp + " = " + s->cpp + "; _c = true; }\n";
-        for (const Arr* a : comb_arrs_) {
-            o += "      if (p_" + a->cpp + ".size() != " + a->cpp + ".size()) { p_" + a->cpp + " = " + a->cpp + "; _c = true; }\n";
-            o += "      else for (size_t _k = 0; _k < " + a->cpp + ".size(); ++_k) if (!" + a->cpp + "[_k].same(p_" + a->cpp + "[_k])) { p_" + a->cpp + " = " + a->cpp + "; _c = true; break; }\n";
+        note_changes();
+        // Logic that prints or stops sees only settled values.
+        if (std::ranges::any_of(items_, [](const auto& it) { return it->acts; })) {
+            o += "      if (_c) continue;\n";
+            run_logic(true);
+            note_changes();
         }
         o += "      if (!_c) break;\n    }\n  }\n";
         o += "  void snap() {\n";
@@ -2128,14 +2478,18 @@ private:
         }
         if (opts_.autoflush) o += "    vsim_rt::sv_autoflush_flag() = true;\n";
         for (auto& a : arrs_) {
-            o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", " + LT(a->ew) + (two_state4(a.get()) ? "::zero());\n" : "::allx());\n");
+            o += "    " + a->cpp + ".assign(" + std::to_string(a->depth) + ", " + initv(a.get()) + ");\n";
         }
         // Nets carry their drivers' values before the first initial block runs.
-        o += "    try {\n    init_var_values();\n    settle();\n";
+        o += "    try {\n    settle();\n    init_var_values();\n";
+        for (size_t i = 0; i < watch4_.size(); ++i) o += "    prev_w" + std::to_string(i) + " = " + watch4_[i].second + ";\n";
+        o += "    settle();\n    snap();\n";
         o += has_delay_ ? "    resume_initial();\n" : initial_code();
         o += "    if (!_finished) settle();\n    } catch (const ModelExit&) {}\n";
         for (const Arr* a : comb_arrs_) o += "    p_" + a->cpp + " = " + a->cpp + ";\n";
         for (size_t i = 0; i < edge_code4_.size(); ++i) o += "    prev_e" + std::to_string(i) + " = " + edge_code4_[i] + ";\n";
+        // What the initial blocks scheduled is stored in the first eval, when all processes wait.
+        o += "    _pending = true;\n";
         if (vpi4()) o += "    _register_vpi(nm);\n";
         o += "  }\n";
         if (vpi4()) o += "  ~" + cls + "() { vsim_rt::Runtime::instance().detach(this); }\n";
@@ -2143,10 +2497,11 @@ private:
         // A host may call eval again after termination. Never restart a
         // stopped process or commit the interrupted edge's pending writes.
         o += "  void eval() {\n    if (_finished) return;\n    try {\n";
-        if (std::ranges::any_of(items_, [](const auto& it) { return it->waits_first; })) o += "    _started = true;\n";
+        if (std::ranges::any_of(items_, [](const auto& it) { return it->waits_first || it->runs_once; })) o += "    _started = true;\n";
         if (has_delay_) o += "    resume_initial(); if (_finished) return;\n";
-        o += "    settle();\n    for (int _i = 0; _i < 8; ++_i) {\n";
+        o += "    if (!_pending) snap();\n    settle();\n    for (int _i = 0;; ++_i) {\n      if (_i > 10000) unsettled();\n";
         for (size_t i = 0; i < edge_code4_.size(); ++i) o += "      const uint8_t c" + std::to_string(i) + " = " + edge_code4_[i] + ";\n";
+        for (size_t i = 0; i < watch4_.size(); ++i) o += "      const auto w" + std::to_string(i) + " = " + watch4_[i].second + ";\n";
         int j = 0;
         std::string any;
         std::vector<std::pair<int, int>> run;
@@ -2158,15 +2513,19 @@ private:
                 if (!t.empty()) t += " || ";
                 t += std::string(pos ? "vsim_rt::lv_posedge" : "vsim_rt::lv_negedge") + "(prev_e" + std::to_string(id) + ", c" + std::to_string(id) + ")";
             }
+            for (const int id : it.chg_use) t += (t.empty() ? "" : " || ") + differs4(watch4_[id].first, "w" + std::to_string(id), "prev_w" + std::to_string(id));
+            if (!it.guard4.empty() && !t.empty()) t = "(" + t + ") && " + it.guard4;
             o += "      const bool t" + std::to_string(j) + " = " + (t.empty() ? "false" : t) + ";\n";
             any += (any.empty() ? "" : " || ") + std::string("t") + std::to_string(j);
             run.emplace_back(j, seq_id[ii]);
             ++j;
         }
         for (size_t i = 0; i < edge_code4_.size(); ++i) o += "      prev_e" + std::to_string(i) + " = c" + std::to_string(i) + ";\n";
-        o += "      if (!(" + (any.empty() ? std::string("false") : any) + ")) break;\n      snap();\n";
+        for (size_t i = 0; i < watch4_.size(); ++i) o += "      prev_w" + std::to_string(i) + " = w" + std::to_string(i) + ";\n";
+        // Scheduled updates wait until no process has anything left to do (4.4.2).
+        o += "      if (!(" + (any.empty() ? std::string("false") : any) + ")) {\n        if (!_pending) break;\n        _pending = false;\n        commit();\n        snap();\n        settle();\n        continue;\n      }\n      _pending = true;\n";
         for (auto& [lj, sq] : run) o += "      if (t" + std::to_string(lj) + ") seq" + std::to_string(sq) + "();\n";
-        o += "      commit();\n      settle();\n    }\n    } catch (const ModelExit&) {}\n  }\n";
+        o += "      settle();\n    }\n    } catch (const ModelExit&) {}\n  }\n";
         o += final_code() + "};\n";
         return o;
     }

@@ -352,6 +352,9 @@ struct Item {
     const Item* origin = nullptr; // the item that this is a copy of
     std::vector<std::pair<int, bool>> edge_use;
     std::vector<int> chg_use;
+    std::string guard4;     // four-state models: the `iff` condition
+    bool acts = false;      // four-state models: it prints, stops or draws random numbers
+    bool runs_once = false; // four-state models: combinational logic that runs only after a change
     // Straight-line initial segments share one process counter per instance.
     int delayed_edge = -1; // index of a suspended edge process, independent per instance
     int wait_process = -1;
@@ -3787,7 +3790,7 @@ protected:
             Node* low = ref1(port, "Low_conn");
             if (!high || !low) continue;
             int64_t dir = port->get_field_int("VpiDirection");
-            if (!opts_.four_state && (dir == V::VpiInout || dir == V::VpiOutput)) {
+            if (dir == V::VpiInout || dir == V::VpiOutput) {
                 const bool allow_var = (dir == V::VpiInout);
                 Sig* csig = resolve_whole_sig(low, child, allow_var);
                 Sig* psig = resolve_whole_sig(high, parent, allow_var);
@@ -4879,7 +4882,8 @@ protected:
         else res_.stats.comb_procs++;
         // Split a combinational block into per-statement items (sequential order is kept by group edges)
         // so statement-level dataflow, not block-level dataflow, decides evaluation order.
-        if (it->k == IK::Comb && it->body && (it->body->object_type() == OT::Begin || it->body->object_type() == OT::NamedBegin)) {
+        // A four-state model runs the block as a whole, because it repeats all logic until nothing changes.
+        if (!opts_.four_state && it->k == IK::Comb && it->body && (it->body->object_type() == OT::Begin || it->body->object_type() == OT::NamedBegin)) {
             const auto own = lst(it->body, "Stmts");
             std::vector<Node*> stmts(own.begin(), own.end());
             bool has_call = false;
@@ -10690,8 +10694,9 @@ protected:
             unsupported(n,"enum "+method+": "+reason);
             return label ? std::string("std::string{}") : std::string("0ULL");
         };
-        if (opts_.four_state || width<1 || width>64 || members.empty())
-            return fail("expected a nonempty two-state simulation table of at most 64 bits");
+        if (width<1 || width>64 || members.empty())
+            return fail("expected a nonempty table of at most 64 bits");
+        if (opts_.four_state && move && !packed_2state(type)) return fail("a value that can be unknown");
         if ((!move && !label && method!="num" && method!="first" && method!="last") ||
             args.size()>(move ? 1U : 0U) || ref1(n,"With"))
             return fail("invalid method or arguments");
@@ -10699,6 +10704,7 @@ protected:
         // even on invalid encodings and value-independent endpoint calls.
         auto* receiver=ref1(n,"Prefix");
         std::string out=label ? "[&]() -> std::string { " : "[&]() -> uint64_t { ";
+        if (opts_.four_state && label) out+="if ("+is_unknown(receiver)+") return {}; ";
         out+="[[maybe_unused]] const uint64_t _cur = "+gen(receiver,static_cast<uint32_t>(width),false)+"; ";
         std::string count=std::to_string(members.size())+"ULL";
         if (method=="num") return out+"return "+count+"; }()";
@@ -11710,6 +11716,7 @@ protected:
     }
 
     std::string rd(Sig* s) {
+        if (opts_.four_state && !s->vkind) return known_value(s);
         if (Item* driver = folded_driver(s)) return folded_value(s, *driver);
         if (buses_.contains(s->id)) return read_pieces(s, 0, s->w);
         const bool indexed = indexed_.contains(s->id);
@@ -13250,6 +13257,7 @@ protected:
     }
 
     std::string gen_fmt_list(std::span<Node* const> args, size_t first, std::string* pre_out = nullptr, const std::string& I = "", bool display = false) {
+        if (opts_.four_state) return logic_format_list(args, first);
         std::string list;
         int k = 0;
         const bool in_order = std::any_of(args.begin() + static_cast<std::ptrdiff_t>(std::min(first, args.size())), args.end(), [&](Node* a) { return changes_state(a); });
@@ -13914,6 +13922,7 @@ protected:
         if (auto it = bound_indices_.find(n); it != bound_indices_.end()) return it->second;
         if (!loop_indices_.empty())
             if (const auto a = affine(n); a && !a->factors.empty()) return affine_text(*a);
+        if (opts_.four_state) return known_index(n);
         if (checked_index(n)) return flat_index(n, false, [&](Node* axis) { return as_i64(axis); });
         SW s = index_type(n);
         if (s.w > 64) return wide_index(n, s);
@@ -13930,6 +13939,7 @@ protected:
         if (auto it = bound_indices_.find(n); it != bound_indices_.end()) return it->second;
         if (!loop_indices_.empty())
             if (const auto a = affine(n); a && !a->factors.empty()) return affine_text(*a);
+        if (opts_.four_state) return known_index(n);
         if (checked_index(n)) return flat_index(n, false, [&](Node* axis) { return as_i64(axis); });
         SW s = index_type(n);
         if (s.w > 64) return wide_index(n, s);
@@ -14289,7 +14299,17 @@ protected:
         return items;
     }
 
+    // Four-state models store reals and strings, and evaluate what depends on them, as two-state models do. There
+    // these give the known bits of a packed value, and a call with its four-state arguments.
+    virtual std::string known_bits(Node*, uint32_t, bool) { return {}; }
+    virtual std::string known_value(const Sig*) { return {}; }
+    virtual std::string known_call(Node*) { return {}; }
+    virtual std::string known_index(Node*) { return {}; }
+    virtual std::string is_unknown(Node*) { return {}; }
+    virtual std::string logic_format_list(std::span<Node* const>, size_t) { return {}; }
+
     std::string gen(Node* n, uint32_t W, bool S) {
+        if (opts_.four_state) return known_bits(n, W, S);
         if (const auto found = taken_.empty() ? taken_.end() : taken_.find(n); found != taken_.end() && found->second.kind == Taken::Bits)
             return fit(found->second.variable, found->second.w, found->second.s, std::max<uint32_t>(W, 1));
         return cov_active_ ? cov_expression(n, gen_plain(n, W, S), W) : gen_plain(n, W, S);
@@ -14735,6 +14755,7 @@ protected:
             }
             case OT::MethodFuncCall:
             case OT::FuncCall: {
+                if (opts_.four_state && (n->object_type() == OT::FuncCall || resolve_scope_fn(n))) return known_call(n);
                 if (n->object_type() == OT::MethodFuncCall && !resolve_scope_fn(n)) return gen_method_call_expr(n);
                 if (implicit_random(n))
                     return random_call(n, cur_cls_, "this->");

@@ -146,6 +146,9 @@ template <unsigned W> struct Lv {
 
 // The value a two-state variable takes: X and Z bits become 0 (IEEE 1800-2023 6.3.1).
 template <unsigned W> Lv<W> lv_two_state(Lv<W> x) { for (unsigned i = 0; i < Lv<W>::N; ++i) { x.a[i] &= ~x.b[i]; x.b[i] = 0; } return x; }
+// To and from the wide values of two-state models.
+template <class Wide, unsigned W> Wide lv_wide(const Lv<W>& x) { Wide r{}; for (unsigned i = 0; i < Lv<W>::N; ++i) r.w[i] = x.a[i] & ~x.b[i]; return r; }
+template <unsigned W, class Words> Lv<W> lv_words(const Words& words) { Lv<W> r; for (unsigned i = 0; i < Lv<W>::N; ++i) r.a[i] = words[i]; r.norm(); return r; }
 template <unsigned W> Lv<W> lv_not(const Lv<W>& x) { Lv<W> r; for (unsigned i = 0; i < Lv<W>::N; ++i) { r.a[i] = ~x.a[i] | x.b[i]; r.b[i] = x.b[i]; } r.norm(); return r; }
 template <unsigned W> Lv<W> lv_and(const Lv<W>& x, const Lv<W>& y) {
     Lv<W> r;
@@ -435,6 +438,7 @@ template <unsigned W> Idx lv_idx(const Lv<W>& x, bool sgn) {
     r.v = static_cast<int64_t>(v);
     return r;
 }
+inline int64_t lv_index(const Idx& i) { return i.x ? INT64_MIN / 2 : i.v; }
 inline Idx lv_idx_const(int64_t v) { Idx r; r.v = v; return r; }
 // The position `i` in a row, unknown when the row itself is not one of those that exist.
 inline Idx lv_idx_in_row(const Idx& row, int64_t last, const Idx& i) { return row.x || row.v < 0 || row.v > last ? Idx{0, true} : i; }
@@ -524,6 +528,44 @@ template <unsigned W> Lv<W> lv_resolve_wire(std::initializer_list<Lv<W>> ds) {
     }
     acc.norm();
     return acc;
+}
+
+// One driver of a net, and the ranks of its strengths when it drives 0 and 1. Rank 0 doesn't drive.
+template <unsigned W> struct LvDriver { Lv<W> v; uint8_t s0, s1; };
+
+// The value of a net. KIND is 1 for wand and triand, 2 for wor and trior, otherwise 0.
+template <unsigned W> Lv<W> lv_net(std::initializer_list<LvDriver<W>> drivers, int kind) {
+    bool usual = kind == 0;
+    for (const auto& d : drivers) usual = usual && d.s0 == 6 && d.s1 == 6;
+    Lv<W> r = Lv<W>::allz();
+    if (usual) {
+        for (const auto& d : drivers)
+            for (unsigned i = 0; i < Lv<W>::N; ++i) {
+                const uint64_t rz = ~r.a[i] & r.b[i], vz = ~d.v.a[i] & d.v.b[i];
+                const uint64_t differ = ((r.a[i] ^ d.v.a[i]) | (r.b[i] ^ d.v.b[i])) & ~rz & ~vz;
+                const uint64_t a = (rz & d.v.a[i]) | (~rz & r.a[i]), b = (rz & d.v.b[i]) | (~rz & r.b[i]);
+                r.a[i] = a | differ;
+                r.b[i] = b | differ;
+            }
+        r.norm();
+        return r;
+    }
+    for (unsigned i = 0; i < W; ++i) {
+        // The strongest known 0 and 1, and what unknown drivers could add to each.
+        unsigned k0 = 0, k1 = 0, u0 = 0, u1 = 0;
+        for (const auto& d : drivers) {
+            const unsigned a = d.v.bit_a(i), b = d.v.bit_b(i);
+            if (!b) (a ? k1 : k0) = std::max<unsigned>(a ? k1 : k0, a ? d.s1 : d.s0);
+            else if (a) { u0 = std::max<unsigned>(u0, d.s0); u1 = std::max<unsigned>(u1, d.s1); }
+        }
+        const unsigned c0 = std::max(k0, u0), c1 = std::max(k1, u1);
+        if (!c0 && !c1) continue;
+        const bool zero = kind == 1 ? k0 && k0 >= c1 : k0 > c1;
+        const bool one = kind == 2 ? k1 && k1 >= c0 : k1 > c0;
+        r.set_bit(i, zero ? 0u : 1u, zero || one ? 0u : 1u);
+    }
+    r.norm();
+    return r;
 }
 
 template <unsigned W> Lv<W> lv_resolve_wor(std::initializer_list<Lv<W>> ds) {

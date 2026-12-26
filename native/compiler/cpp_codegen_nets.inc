@@ -693,7 +693,8 @@ void resolve_nets() {
         cur_scope_ = d.scope;
         return may_float(d.rhs);
     };
-    for (bool again = true; again;) {
+    // A four-state value has its floating bits in itself, so it needs no plane.
+    for (bool again = !opts_.four_state; again;) {
         again = false;
         for (Sig* s : order) {
             if (floating_.contains(s)) continue;
@@ -712,8 +713,11 @@ void resolve_nets() {
                 if (maybe[b] && !sure[b]) { floating_.insert(s); again = true; break; }
         }
     }
+    if (opts_.four_state)
+        for (Sig* s : order)
+            if (drivers[s].size() > 1 || !default_strength(drivers[s].front())) resolved.insert(s);
     drop_planes(order, drivers, joined_nets, resolved);
-    for (bool again = true; again;) {
+    for (bool again = !opts_.four_state; again;) {
         again = false;
         for (Sig* s : order)
             if (floating_.contains(s) && s->is_net && std::all_of(drivers[s].begin(), drivers[s].end(), [&](const NetDriver& d) { return never_drives(d); }))
