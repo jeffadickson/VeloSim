@@ -11,9 +11,13 @@ dotnet publish -c Release src/Vfe.Cli -o ~/vfe
 
 | Command, in velosim-frontend/csharp | Makes | Needs |
 |---|---|---|
-| `dotnet publish -c Release src/Vfe.Cli -o DIR` | `vfe-cs`, native | a linker: clang or gcc and zlib's headers, Xcode's tools, or Visual C++ |
+| `dotnet publish -c Release src/Vfe.Cli -o DIR` | `vfe-cs`, native | a linker: clang or gcc, Xcode's tools, or Visual C++ |
 | `dotnet publish -c Release -p:EnableAot=false src/Vfe.Cli -o DIR` | `vfe-cs.dll` | nothing more, but .NET to run it |
 | `dotnet build -c Release src/Vfe.Cli` | `vfe-cs.dll` in `src/Vfe.Cli/bin/Release/net11.0` | nothing more, but .NET to run it |
+
+Where the first command finds no native compiler, it warns (VFE0001) and makes `vfe-cs.dll` with a starter, `vfe-cs`, that works the
+same but needs .NET. `-p:EnableAot=true` insists on the native program and fails without a compiler. Neither kind depends on
+the locale or needs the ICU library.
 
 The native program is built for the system that builds it. Use `dotnet build` while changing the front end: it takes seconds, and
 debuggers and .NET's profilers work with it.
@@ -40,3 +44,6 @@ processors:
 
 The first three ran four at a time, the others alone and in turns. The machine's speed varies: one run of NVDLA took 88 s native,
 and one took 115 s with .NET.
+
+On an emulated ARM processor (Linux, QEMU), the native program wrote the same files and messages as on x86-64 for all 736 sources
+of `tests/native`. A Mac and Windows on ARM have not been tried; the ARM workflow checks them.
