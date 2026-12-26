@@ -27,7 +27,8 @@ done
 | `formal/dafny/SvaDelayPipeline.dfy` | `src/VeloSim.Core/RtlVerification.cs`, `RtlCSharpEmitter.cs`, `RtlRustEmitter.cs` | 12 | State-invariant preservation (`StepPreservesValid`, including `Cover ==> vacuous == 0`), `disable_iff` pipeline flush & non-failure (`DisableIffClearsAllPending`), exact temporal shift-register equivalence across arbitrary disables and overlapping antecedents for delays `0..64` (`ShiftRegisterExactTemporalSemantics`), and 0-delay counter conservation (`ZeroDelayAccountingConservation`). |
 | `formal/dafny/CoverageMergeInvariants.dfy` | `src/VeloSim.Core/RtlCoverageMerge.cs`, `native/rtl/vpi.cpp` | 14 | Fail-closed schema/model/width/property rejection (`MergeIsFailClosed`), merge commutativity (`MergeIsCommutative`), merge associativity (`MergeIsAssociative`), counter and toggle-mask monotonicity (`MergeIsMonotonic`), and IEEE 1800 §19.5.4/19.5.5 `illegal_bins` > `ignore_bins` > normal > `default` sampling priority (`CoverpointSamplingPriority`). |
 | `formal/dafny/ExpressionWidths.dfy` | velosim-frontend `csharp/src/Vfe/Uhdm` (`GatherOperands`, `ApplyContext`, `TakesContextWidth`, `LowerConcatList`) | 26 | The width and sign that the front end joins pair by pair are the standard's (`TypeIsTheStandards`), working out a constant expression in two passes gives the standard's value for any operators (`Apply`, `Evaluate`), and `{x}` may be written as `x` if `x` is unsigned and doesn't take the width around it (`BracesMayGo`, `SignedNeedsBraces`). |
-| **Total** | | **122** | **122 verified, 0 errors, 0 warnings** |
+| `formal/dafny/SkippedLogic.dfy` | `native/compiler/cpp_codegen.cpp` (`plan_cells`, `settle_members`, commits) | 26 | A model that runs only the logic whose inputs changed ends in the same state as one that runs all of it (`Settle`, `Step`), also when it goes by causes instead of comparisons (`SettlePlain`), and an example of what goes wrong when two groups of logic write one variable (`TwoWritersMissAnUpdate`). |
+| **Total** | | **148** | **148 verified, 0 errors, 0 warnings** |
 
 ## Scope & Proof Boundary
 
@@ -47,5 +48,7 @@ or OS thread scheduling:
   coverpoint sampling priority, and report merge algebra; JSON serialization, atomic C++/C#/Rust
   rollback on assertion failure, and CLI/file-I/O error handling are verified by the unit and
   integration test suites.
+- `SkippedLogic.dfy` needs a few facts about each model, such as complete lists of what each group of logic reads.
+  [tools/SkippedLogic](../tools/SkippedLogic/README.md) checks them on the generated code.
 - `ExpressionWidths.dfy` proves the rules, not the C# code, which is written by hand. The operators themselves are left open.
   Their results are proved bit by bit by [tools/RewriteProofs](../tools/RewriteProofs/README.md), on the generated code.

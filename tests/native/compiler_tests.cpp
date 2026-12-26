@@ -2443,7 +2443,7 @@ void wave236_regressions() {
         CHECK(r.ok() && contains(r.header_source, "bool _init_done = false;") &&
               contains(r.header_source, "_init_done = true;") &&
               contains(r.header_source, "() {\n    if (!_init_done) return false;") &&
-              contains(r.header_source, "if ((_vis && "),
+              contains(r.header_source, "const bool _on32 = _vis && ") && contains(r.header_source, "if (_on32)"),
               "W236-3: always_comb unique case guards qualifierViolation with _init_done");
     });
 
