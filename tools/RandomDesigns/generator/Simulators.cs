@@ -181,7 +181,8 @@ public sealed partial class Simulators
             if (x[i] == y[i]) continue;
             string[] p = x[i].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries), q = y[i].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
             var fields = Enumerable.Range(0, Math.Min(p.Length, q.Length)).Where(k => p[k] != q[k]).ToList(); var shown = string.Join("; ", fields.Take(2).Select(k => $"{p[k]} for {q[k]}"));
-            return $"line {i} fields [{string.Join(", ", fields.Take(8))}]: {shown[..Math.Min(200, shown.Length)]}";
+            var atOnce = p is ["RP", "SIG", _, var t, ..] && x.First(l => l.StartsWith("RP SIG")).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)[3] == t ? " at the first clock" : "";   // see Shrinker.Classify
+            return $"line {i}{atOnce} fields [{string.Join(", ", fields.Take(8))}]: {shown[..Math.Min(200, shown.Length)]}";
         }
         return x.Length != y.Length ? $"{x.Length} lines for {y.Length}" : "";
     }

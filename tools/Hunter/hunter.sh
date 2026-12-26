@@ -72,7 +72,7 @@ main() {   # a function, so that bash has read all of it if this file changes du
 failures=0
 while ! stopped; do
     hour=$(date +%H%M)
-    if [ $((10#$hour)) -lt 700 ] || [ $((10#$hour)) -ge 2350 ]; then phase night; sleep 5; continue; fi
+    if [ $((10#$hour)) -lt 700 ] || [ $((10#$hour)) -ge 2340 ]; then phase night; sleep 5; continue; fi
     if [ -e "$OUT/pause" ]; then phase paused; sleep 2; continue; fi
     phase fetching
     fetch || say "could not fetch the newest sources; going on with the ones here"
