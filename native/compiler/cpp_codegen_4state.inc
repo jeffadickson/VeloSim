@@ -685,12 +685,12 @@ private:
             case V::VpiCastOp: {
                 SW a = self(op(0));
                 int64_t sz = n->get_field_int("VpiSize");
-                if (sz > 0) {
-                    // As in two-state models, the operand has the width that an assignment to the cast's size gives it.
-                    const uint32_t cw = std::max<uint32_t>(a.w, static_cast<uint32_t>(sz));
-                    return fit4(gen4(op(0), cw, a.s), cw, a.s, static_cast<uint32_t>(sz));
-                }
-                return gen4(op(0), a.w, a.s);
+                // As in two-state models, the operand has the width that an assignment to the cast's size gives it.
+                const uint32_t to = sz > 0 ? static_cast<uint32_t>(sz) : a.w;
+                const uint32_t cw = std::max<uint32_t>(a.w, to);
+                std::string code = fit4(gen4(op(0), cw, a.s), cw, a.s, to);
+                // A cast to a two-state type turns x and z into 0 (6.3.1).
+                return packed_2state(ref1(n, "Typespec")) ? "vsim_rt::lv_two_state(" + code + ")" : code;
             }
             default:
                 return reject_value4(n,sw,"operator "+std::to_string(t));
