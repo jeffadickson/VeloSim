@@ -119,6 +119,14 @@ counts for the statement that calls it. The number before a statement is its lin
 column "Since the last night" compares with the last run of that design on the same machine. "Unchanged logic" says
 whether VeloSim's model skips logic whose inputs didn't change, or why it recalculates everything.
 
+`ROOT/results/attention.md` is the short list of what someone should look at, made by `attention.py`. It says "0 open" on
+a good night. It lists wrong results, waveforms that differ, builds and runs that failed, designs that became slower or are
+behind Verilator, and new settle loops, each with the night it began, and the merges since the last good run. A
+slowdown counts when the median and the fastest runs both fell, against the last three good nights, by more than the
+design's normal variation from night to night explains, and by at least 8% (25% until there are three good nights).
+After five slow runs in a row the new speed counts as normal. A design that wasn't run tonight keeps what its last run
+showed.
+
 ## Learned groups
 
 VeloSim runs settled logic in groups and skips a group when nothing that it reads has changed. By default the size of the

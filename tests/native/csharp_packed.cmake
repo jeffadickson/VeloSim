@@ -634,7 +634,7 @@ foreach(probe IN LISTS selected_probes)
   execute_process(COMMAND ${probe_command} WORKING_DIRECTORY "${probe_work}"
     RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
   string(STRIP "${out}" out)
-  if(probe MATCHES "^(startvalues|searchloops|sharedcode|sharedwire|startlatch|portarrays|bitproduct|partloops|directregs|clockedges|earlywrites|idleclocks|idleorder|idlestart|idledelay|idlereports|forcegroups|sinkchain|checkedlogic)$")
+  if(probe MATCHES "^(startvalues|searchloops|sharedcode|sharedwire|startlatch|portarrays|bitproduct|partloops|directregs|clockedges|earlywrites|idleclocks|idleorder|idlestart|idledelay|idlereports|forcegroups|sinkchain|checkedlogic|farindex)$")
     # A model may have two versions of its settled logic. Kept on either one, it has to do the same.
     foreach(version IN ITEMS checked plain)
       execute_process(COMMAND "${CMAKE_COMMAND}" -E env "VELOSIM_SETTLE=${version}" ${probe_command} WORKING_DIRECTORY "${probe_work}"
@@ -3682,6 +3682,15 @@ START_VALUES 4f9e9929718bbf3a" OR NOT err STREQUAL "")
     file(READ "${dir}/Vt.h" model)
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "4 5 2 2" OR NOT err STREQUAL "" OR NOT model MATCHES "_seen0_0")
       message(FATAL_ERROR "A process whose inputs are the same signal mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "farindex")
+    # An index far outside a variable, however wide it is, must not wrap round to one of its elements.
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "00000000 00000000 00000000 00000000 00000000 00000000\n00000000 0000000000 0000000000 00 00\n00 00 00 00\n0 0 00 00\n00 01 01 00000000\n00000000 00 0 00000002\n00000004000000030000000200000001\n00000004000000030000000200000001 07 06 fffffffffffffffffffffffff 00000004000000030000000200000001 01\n00000004 00000003 00000003 0000000002 09 06\n00000004000000050000000200000001 05" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Indices far outside a variable mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "farindex_4state")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "xxxxxxxx xxxxxxxx xxxxxxxx xx xxxxxxxx\n00000004000000030000000200000001 00000004 00000003" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Indices far outside a four-state variable mismatch ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "looplocals")
     # The loop compares what a pass leaves. Writes of a default, or to arrays of the function, don't count as changes.
