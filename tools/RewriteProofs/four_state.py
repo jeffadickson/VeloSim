@@ -41,6 +41,7 @@ def fixed(text, w, signed, value, parts=(), leaf=False):
 
 
 class Variable(two.Variable):
+    two_state = False
     def __init__(self, name, w, signed=False, left=None, right=0, term=None):
         super().__init__(name, w, signed, left, right, term or variable(name, w))
     def read(self): return fixed(self.name, self.w, self.signed, lambda: self.term, leaf=True)
@@ -252,7 +253,8 @@ def store(old, at, bits):
 
 def select(v, index, n=1, kind="bit"):
     text = f"{v.name}[{index.text}]" if kind == "bit" else f"{v.name}[{index.text} {kind} {n}]"
-    return fixed(text, n, False, lambda: at_place(v.term, place(v, index, n, kind), n), (index,))
+    kept = two_state if v.two_state else lambda x: x   # such a type reads 0 outside
+    return fixed(text, n, False, lambda: kept(at_place(v.term, place(v, index, n, kind), n)), (index,))
 
 
 def part(v, lo, n):
@@ -305,6 +307,7 @@ class Memory(two.Memory):
 
 class Writer(two.Writer):
     def fill(self, ones): return fill(ones, self.r)
+    def divisor(self, d): return self.small(d)   # 0 makes the result x
     def node(self, d):
         r = self.r
         if r.random() < .06: return compare(r.choice(["==?", "!=?"]), self.make(d), self.make(d))
