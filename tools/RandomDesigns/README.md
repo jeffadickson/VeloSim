@@ -30,6 +30,7 @@ if nothing ran. To repeat one: `--first SEED --count 1`. `shrink` goes on from i
 | `Scratch.cs` | Local arrays, queues, maps and texts in blocks, loops, functions and tasks (`--with scratch`) |
 | `Constraints.cs` | Classes with random variables and constraints that check their own draws (`--with constraints`) |
 | `Nets.cs` | Nets with several drivers, pulls and strengths that check their own value (`--with nets`), gates and primitives with tables (`--with gates`) |
+| `Patterns.cs` | Assignment patterns for structures, arrays, queues and maps in assignments, arguments, results, defaults, casts and ports (`--with patterns`) |
 | `Streams.cs` | Streaming operators that pack and take apart vectors, arrays, queues, structures and texts, and check their own result (`--with streams`) |
 | `Events.cs` | Named events, edges of parts of a variable, assignments with a wait inside, stopped blocks and processes (`--with events`) |
 | `Timed.cs` | Tasks that wait, clocking blocks, indexes far outside, generate conditions |
@@ -82,7 +83,8 @@ built or run. Rebuild the generator after a change to its source, and start with
 - Verilator 5.050 refuses about 5% of the designs, and about 1% differ because of its own faults. Known ones: a narrow
   cast of a wide right shift, double shifts that are merged, and a signed right shift by at least the width. Check the standard for each difference.
 - Designs with constraints print a line with RULE when a draw breaks one. Verilator 5.050 does that in about a third of them (fields
-  over 64 bits, arrays, `solve before`, cyclic variables), which counts as its fault. VeloSim must never do it.
+  over 64 bits, arrays, `solve before`, cyclic variables), which counts as its fault. VeloSim must never do it. Verilator
+  needs a constraint solver such as z3 on the PATH for them. Without one every constraint looks broken, so the comparison names the missing solver instead.
 - Nets print RULE too, when their value isn't what their drivers and strengths give. Verilator 5.050 refuses a third of these designs,
   and in a tenth its value is wrong, for example when a weak driver meets the pull of a `tri1` net.
 - Streams print RULE as well. Verilator 5.050 refuses a quarter of these designs or writes C++ that doesn't compile, and puts bits in the
@@ -93,6 +95,11 @@ built or run. Rebuild the generator after a change to its source, and start with
   of forks, ignores the delay of `text = #4 value`, mixes up bits of `{a, b} = #4 value`, takes `item.index` as 0 in reductions of fixed
   arrays, stores outside a vector when a calculated index is negative, and refuses names for events, `= repeat (n) @(edge)` and
   `process.suspend()`. The generator writes these only with `--known-faults`.
+- Verilator 5.050 stops with an internal error on maps of fixed arrays over 64 bits and on map patterns whose values are fixed arrays,
+  joins `{queue, '{...}}` without the type of the pattern (only with `--known-faults`), reads `a = '{a[0], a[1]}` after the first
+  element has changed, gives a plain `default: 1` in an array of packed structures to the whole structure instead of each member, prints
+  descending arrays with %p from the lowest index, stores wrong bits for `[5 -: 10]`, and gets `5'(rows >>> 3)` and `-(r >>> 1)` in
+  a wide packed structure wrong. A read of `i.x` right after `v.x = ...` through a virtual interface may give the old value.
 - More known faults of Verilator 5.050: actions of assertions run before other processes read what they write at the same edge
   (the designs copy their counters at the other edge), `cover property` never runs its action, `get` of a mailbox misses
   logic that reads the variable, arguments of `push_back` are calculated with too few bits, and `'{default: ...}` is refused

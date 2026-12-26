@@ -148,9 +148,11 @@ public sealed partial class Simulators
         if (r.Code != 0) return ("Verilator refused", r.Text);
         var parts = Directory.GetFiles(sub, "*.cpp").Select(Path.GetFileName).Where(n => n != "Vt__ALL.cpp").Order(StringComparer.Ordinal);
         File.WriteAllText(Path.Combine(sub, "all.cpp"), string.Concat(parts.Select(n => $"#include \"{n}\"\n")));
-        r = Sh([Cxx, "-std=c++20", "-O0", "-pthread", "-w", .. VerilatorRuntime(), "-I.", "all.cpp", .. Imported(folder), "-fuse-ld=gold", "-o", "model"], sub, 300);
+        r = Sh([Cxx, "-std=c++20", "-O0", "-pthread", "-w", "-Wno-c++11-narrowing", .. VerilatorRuntime(), "-I.", "all.cpp", .. Imported(folder), "-fuse-ld=gold", "-o", "model"], sub, 300);
         if (r.Code != 0) return ("Verilator's C++ is bad", r.Text);
         r = Sh(["verilator/model"], folder, RunSeconds);
+        // Without its solver, such as z3, randomize() fails and the variables keep values that break every constraint.
+        if (r.Text.Contains("Unable to communicate with SAT solver")) return ("Verilator has no constraint solver (install z3)", r.Text);
         if (r.Text.Contains("RULE")) return ("Verilator broke a constraint", r.Text);
         // Verilator 5.050 gets some constant functions wrong, so the lines about them count only for VeloSim. A failed randomize() gives warnings.
         return (r.Code == 0 ? "ok" : "Verilator's model failed", string.Join("\n", r.Text.Split('\n').Where(l => !l.StartsWith("- ") && !l.StartsWith("CONST") && !l.StartsWith("%Warning") && !l.StartsWith("         "))));
