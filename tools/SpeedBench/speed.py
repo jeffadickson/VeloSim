@@ -588,8 +588,9 @@ class Bench:
 
         def frontend():
             shutil.rmtree(cli, ignore_errors=True)
+            # A native program. Compiling it takes a minute, but took 15 on a PC that was busy with other work.
             command([self.options.dotnet, "publish", "src/Vfe.Cli", "-c", "Release", "-o", cli],
-                    self.src / "velosim-frontend/csharp", logs / "frontend.log", 900, self.env, "front end build")
+                    self.src / "velosim-frontend/csharp", logs / "frontend.log", 2400, self.env, "front end build")
 
         def reader():
             # -O1 builds the code generator several times faster than -O3 and doesn't change the models it writes.
