@@ -9140,7 +9140,7 @@ protected:
         std::string code="([&]() -> int64_t { uint64_t _off=0; bool _valid=true; ";
         for (size_t i=0;i<indices.size();++i) {
             auto* ix=indices[i];
-            if (!ix || self(ix).w>64 || is_real_expr(ix) || is_str_expr(ix) || resolve_arr_expr(ix)) {
+            if (!ix || is_real_expr(ix) || is_str_expr(ix) || resolve_arr_expr(ix)) {
                 unsupported(use,"expected integral fixed array index");
                 return "int64_t{-1}";
             }
@@ -13678,10 +13678,6 @@ protected:
             }
             depth *= len.v();
             SW sw = self(selector);
-            if (!four && sw.w > 64) {
-                unsupported(selector, "wide multidimensional index");
-                return invalid;
-            }
             // A literal coordinate can be checked once at generation time.
             // Apply unary minus in the operand width before sign extension.
             // Leave X/Z to the selected mode and preserve all dynamic effects.
@@ -13748,14 +13744,47 @@ protected:
         ~IndexBinding() { if (key) g.bound_indices_.erase(key); }
     };
 
+    // The width and sign with which to calculate an index. For an element of a packed array the front end writes the
+    // position of its lowest bit, such as (cast(i) - 2) * 32, where a cast without a type stands for the index itself.
+    // That is not an expression of the design, so it gets enough bits to stay exact: with the 32 bits of i, an i of
+    // 0x08000000 would wrap to element 0 instead of missing the array.
+    SW index_type(Node* n) {
+        const SW own = self(n);
+        uint32_t extra = 2; // for the sign, and for one more than the largest value
+        Node* at = n;
+        while (at && at->object_type() == OT::Operation) {
+            const int64_t t = at->get_field_int("VpiOpType");
+            const auto ops = lst(at, "Operands");
+            if (t == V::VpiCastOp && at != n && ops.size() == 1 && at->get_field_int("VpiSize") <= 0 && !ref1(at, "Typespec")) {
+                const SW index = self(ops[0]);
+                if (index.w + extra <= 32) return own;
+                return {std::max(index.w + extra, 64u), index.s};
+            }
+            if ((t != V::VpiMultOp && t != V::VpiAddOp && t != V::VpiSubOp) || ops.size() != 2) break;
+            const size_t constant = ops[0]->object_type() == OT::Constant ? 0 : 1;
+            const ConstVal value = parse_const(ops[constant]);
+            if (ops[constant]->object_type() != OT::Constant || !value.ok || value.w > 64) break;
+            extra += static_cast<uint32_t>(std::bit_width(static_cast<uint64_t>(std::llabs(const_s64(value))))) + 1;
+            at = ops[1 - constant];
+        }
+        return own;
+    }
+
+    // An index of more than 64 bits as an int64_t. One that doesn't fit is outside every variable. Those of index_type()
+    // may have become negative although they are unsigned, and have a bit to spare for it.
+    std::string wide_index(Node* n, SW s) {
+        any_wide_ = true;
+        return "(" + gen(n, s.w, s.s) + ").index(" + (s.s || self(n).w != s.w ? "true" : "false") + ")";
+    }
+
     std::string as_i64(Node* n) {
         if (auto it = bound_indices_.find(n); it != bound_indices_.end()) return it->second;
         if (!loop_indices_.empty())
             if (const auto a = affine(n); a && !a->factors.empty()) return affine_text(*a);
         if (checked_index(n)) return flat_index(n, false, [&](Node* axis) { return as_i64(axis); });
-        SW s = self(n);
+        SW s = index_type(n);
+        if (s.w > 64) return wide_index(n, s);
         std::string c = gen(n, s.w, s.s);
-        if (s.w > 64) return "static_cast<int64_t>((" + c + ").low64())";
         if (s.s) return "vsim_sext(" + c + ", " + std::to_string(s.w) + ")";
         return "static_cast<int64_t>(" + c + ")";
     }
@@ -13769,9 +13798,9 @@ protected:
         if (!loop_indices_.empty())
             if (const auto a = affine(n); a && !a->factors.empty()) return affine_text(*a);
         if (checked_index(n)) return flat_index(n, false, [&](Node* axis) { return as_i64(axis); });
-        SW s = self(n);
+        SW s = index_type(n);
+        if (s.w > 64) return wide_index(n, s);
         std::string c = gen(n, s.w, s.s);
-        if (s.w > 64) return "static_cast<int64_t>((" + c + ").low64())";
         if (s.s) return "vsim_sext(" + c + ", " + std::to_string(s.w) + ")";
         if (s.w == 32) return "static_cast<int64_t>(static_cast<int32_t>(static_cast<uint32_t>(" + c + ")))";
         return "static_cast<int64_t>(" + c + ")";
@@ -33749,6 +33778,12 @@ template <unsigned Bits> struct Wide {
   static Wide from_sext(uint64_t v, unsigned sw) { const int64_t s = sext64(v, sw); Wide r; r.w[0] = static_cast<uint64_t>(s); if (s < 0) for (unsigned i = 1; i < Words; ++i) r.w[i] = ~0ULL; r.norm(); return r; }
   template <class... A> static constexpr Wide fromw(A... a) { Wide r; const uint64_t t[] = {static_cast<uint64_t>(a)...}; for (unsigned i = 0; i < sizeof...(A) && i < Words; ++i) r.w[i] = t[i]; r.norm(); return r; }
   uint64_t low64() const { return w[0]; }
+  // The value as an index. One that is too large for int64_t becomes a number outside every variable, with room for sums.
+  int64_t index(bool sign) const {
+    const bool neg = sign && top_bit(); const uint64_t fill = neg ? ~0ULL : 0ULL; uint64_t other = (w[0] ^ fill) >> 63;
+    for (unsigned i = 1; i < Words; ++i) other |= w[i] ^ (i + 1u == Words ? fill & Top : fill);
+    return other ? (neg ? -(1LL << 62) : 1LL << 62) : static_cast<int64_t>(w[0]);
+  }
   // C++ programs around the model read and write such a port in words of 32 bits, as in Verilator.
   struct Word {
     Wide& of; std::size_t i;
