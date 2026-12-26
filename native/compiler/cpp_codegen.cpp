@@ -30943,10 +30943,12 @@ protected:
         return false;
     }
 
-    // Whether generated code uses a part of the runtime. Names from the design, such as s12_randclk, don't count.
-    static bool uses(const std::string& text, std::string_view part) {
+    // Whether generated code uses a part of the runtime. Names from the design, such as s12_randclk, don't count, nor
+    // does `except`, which starts with that part.
+    static bool uses(const std::string& text, std::string_view part, std::string_view except = {}) {
         const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
         for (size_t p = text.find(part); p != std::string::npos; p = text.find(part, p + 1)) {
+            if (!except.empty() && text.compare(p, except.size(), except) == 0) continue;
             size_t begin = p;
             while (begin && word(text[begin - 1])) --begin;
             size_t end = begin;
@@ -30963,8 +30965,10 @@ protected:
     static bool uses_process(const std::string& text) {
         for (size_t p = text.find("->"); p != std::string::npos; p = text.find("->", p + 2))
             if (p < 4 || text.compare(p - 4, 4, "_ctx") != 0) return true;
-        for (const char* part : {"_process", "vproc", "VProc", "spawn", "rand", "dist_", "_rng", "cls_", "_coro", "_dpi"})
+        for (const char* part : {"_process", "vproc", "VProc", "spawn", "rand", "dist_", "_rng", "cls_", "_dpi"})
             if (uses(text, part)) return true;
+        // This mark is in every scheduled update of a model with coroutines. It has nothing to do with the process.
+        if (uses(text, "_coro", "_coro_nba_pending = true;")) return true;
         return false;
     }
 
@@ -31010,6 +31014,22 @@ protected:
         return false;
     }
 
+    // An always block that needs its process runs inside three lines of ours, which touch nothing else.
+    static std::string without_own_process(const std::string& code) {
+        if (code.find("_always_vproc_") == std::string::npos) return code;
+        std::string out;
+        for (size_t at = 0; at < code.size();) {
+            const size_t end = std::min(code.find('\n', at), code.size() - 1) + 1;
+            std::string_view line = std::string_view(code).substr(at, end - at);
+            at = end;
+            line.remove_prefix(std::min(line.find_first_not_of(' '), line.size()));
+            if (line.starts_with("if (!_always_vproc_") || line.starts_with("vsim_rt::VProcActiveGuard _ag(_always_vproc_")) continue;
+            if (line.starts_with("if (_always_vproc_")) out += "if (true) {\n"; // Not killed
+            else out += line;
+        }
+        return out;
+    }
+
     // Counting assertions changes nothing that the design reads.
     static std::string without_counts(std::string code) {
         for (const std::string_view counter : {"_sva_pass_count", "_sva_fail_count", "_sva_cover_count"})
@@ -31023,7 +31043,7 @@ protected:
     // storage itself.
     bool process_reaches_objects(std::string code) const {
         const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
-        code = without_counts(std::move(code));
+        code = without_own_process(without_counts(std::move(code)));
         const std::string_view harmless = "_proc->process_owner()->kill_fork_children";
         for (size_t p = 0; (p = code.find(harmless, p)) != std::string::npos;) code.erase(p, harmless.size());
         // Removes calls that start with CALL, up to the end of their arguments (a file name and a line), and AFTER behind them.
