@@ -504,6 +504,12 @@ class Function:
         for base in {b for _, memory, _ in came for b in memory}:
             sides = [memory.get(base, {}) for _, memory, _ in came]
             cells = out[base] = {}
+            if base != "model":   # a local variable that only some of the paths have written is unknown on the others, not on all
+                sides = [dict(side) for side in sides]
+                for side in sides:
+                    for other in sides:
+                        for at, (term, n, part) in list(other.items()):
+                            if part == 0 and not isinstance(term, Address) and not any(at + i in side for i in range(n)): self.put(side, at, self.unknown(8 * n), n)
             for at in {at for side in sides for at in side}:
                 found = [side.get(at) for side in sides]
                 if any(f is None for f in found) or (isinstance(found[0][0], Address) and any(f != found[0] for f in found)): continue
