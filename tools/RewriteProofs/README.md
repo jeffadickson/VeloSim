@@ -5,7 +5,7 @@ scripts prove with [Z3](https://github.com/Z3Prover/z3) that the result is right
 the values that a test happens to try.
 
 ```sh
-pip install z3-solver
+pip install z3-solver bitwuzla    # Bitwuzla is needed only with --patience
 export VFE=.../vfe-cs.dll READER=.../velosim_csharp_uhdm
 python3 -B tools/RewriteProofs/prove.py --table                          # every operator at chosen pairs of widths and signs
 python3 -B tools/RewriteProofs/prove.py --constants --designs 100        # constant expressions, which the front end works out
@@ -21,7 +21,7 @@ also have to stay inside their variable.
 |---|---|
 | proved | Right for all inputs |
 | wrong | The report shows inputs, VeloSim's value and the standard's. The design is kept in the `--out` folder |
-| undecided | Z3 needed more than `--seconds`. Mostly products and quotients of wide values. This isn't a fault |
+| undecided | Z3 needed more than `--seconds`. Mostly products and quotients of wide values. This isn't a fault. `--patience 40` gives each of them 40 more seconds: it proves one bit after the other, then asks Bitwuzla |
 | refused, not read | VeloSim refused the design, or the scripts can't follow its code |
 
 It exits with 1 if anything is wrong. The same seed and options always give the same design, so `--first SEED --designs 1` repeats
