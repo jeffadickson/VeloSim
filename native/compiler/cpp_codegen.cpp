@@ -7779,6 +7779,8 @@ protected:
                 if (rhs->get_field_int("VpiOpType") == V::VpiStreamRLOp)
                     o += I + "  _bs.reverse_slices(" + std::to_string(sliceW) + "u);\n";
                 o += I + "  size_t _pos = 0;\n";
+                stream_dynamic_seen_ = false;
+                stream_tail_ = 0;
                 emit_mixed_record_stream_unpack(lhs_cpp, ts, "_bs", "_pos", o, I + "  ");
             }
             o += I + "}\n";
@@ -17976,26 +17978,70 @@ protected:
         return true;
     }
 
+    // IEEE 1800-2023 11.4.14.4: the first dynamically sized target of a stream takes what the targets of
+    // a fixed size after it leave, and later ones become empty. This is how many bits those need.
+    uint64_t stream_tail_ = 0;
+    bool stream_dynamic_seen_ = false;
+
+    uint64_t record_fixed_bits(Node* ts, int depth = 0) {
+        const auto it = mixed_rec_defs_.find(unwrap_ts(ts));
+        uint64_t bits = 0;
+        if (depth <= 32 && it != mixed_rec_defs_.end())
+            for (const auto& mf : it->second.members) bits += member_fixed_bits(mf, depth);
+        return bits;
+    }
+    uint64_t member_fixed_bits(const MixedRecMember& mf, int depth) {
+        if (mf.seq_akind != 0 || mf.is_str || mf.cls || mf.is_unsupported_arr) return 0;
+        uint64_t count = 1;
+        for (const auto& [l, r] : mf.arr_dims) count *= static_cast<uint64_t>(std::max(l, r) - std::min(l, r)) + 1u;
+        return count * (mf.nested_rec ? record_fixed_bits(mf.nested_rec, depth + 1) : mf.is_real ? (mf.is_shortreal ? 32u : 64u) : mf.w);
+    }
+    uint64_t target_fixed_bits(Node* item) {
+        if (item->object_type() == OT::RefObj) {
+            const Ref r = resolve_ref(item);
+            if (r.sig && r.sig->mixed_record) return record_fixed_bits(r.sig->mixed_record);
+        }
+        if (item->object_type() == OT::HierPath)
+            if (const MixedRecAccess ma = resolve_mixed_rec_access(item); ma.ok && ma.nested_rec) return record_fixed_bits(ma.nested_rec);
+        return stream_item_w(item);
+    }
+    // Where the bits of a dynamically sized target end. A stream too short for the fixed ones goes into it as a whole.
+    std::string stream_end(const std::string& bs, const std::string& pos) {
+        const bool later = std::exchange(stream_dynamic_seen_, true);
+        if (stream_tail_ == 0) return bs + ".size()";
+        if (later) return pos;
+        const std::string tail = std::to_string(stream_tail_) + "u";
+        return "(" + bs + ".size() >= " + pos + " + " + tail + " ? " + bs + ".size() - " + tail + " : " + bs + ".size())";
+    }
+
     bool emit_mixed_record_stream_unpack(const std::string& expr, Node* ts, const std::string& bs,
                                          const std::string& pos, std::string& o, const std::string& I, int depth = 0) {
         if (depth > 32) return false;
         ts = unwrap_ts(ts);
         auto dit = mixed_rec_defs_.find(ts);
         if (dit == mixed_rec_defs_.end()) return false;
+        const uint64_t outer_tail = stream_tail_;
+        struct Restore { uint64_t& at; uint64_t value; ~Restore() { at = value; } } restore{stream_tail_, outer_tail};
+        uint64_t left = record_fixed_bits(ts);
         for (const auto& mf : dit->second.members) {
+            left -= member_fixed_bits(mf, 0);
+            stream_tail_ = outer_tail + left;
             if (mf.is_unsupported_arr || mf.cls || (mf.seq_akind != 0 && mf.seq_akind != 1 && mf.seq_akind != 2)) return false;
             if (mf.seq_akind != 0) {
-                // IEEE 1800-2023 11.4.14.4: the first dynamically sized
-                // target takes all remaining data; later ones become empty.
                 if (!mf.arr_dims.empty()) return false;
                 const std::string seq = tmp(), ev = tmp();
                 o += I + "{ auto& " + seq + " = " + expr + "." + mf.cpp_field + "; " + seq + ".clear();\n";
                 const std::string before = tmp();
-                o += I + "  while (" + pos + " < " + bs + ".size()) {\n";
+                const std::string end = tmp();
+                o += I + "  const size_t " + end + " = " + stream_end(bs, pos) + ";\n";
+                const uint64_t step = mf.nested_rec ? record_fixed_bits(mf.nested_rec) : mf.w;
+                o += I + "  while (" + pos + (stream_tail_ > 0 ? " + " + std::to_string(step) + "u <= " : " < ") + end + ") {\n";
                 o += I + "    const size_t " + before + " = " + pos + ";\n";
                 o += I + "    typename std::remove_reference_t<decltype(" + seq + ")>::value_type " + ev + "{};\n";
                 if (mf.nested_rec) {
+                    const uint64_t after = std::exchange(stream_tail_, 0);
                     if (!emit_mixed_record_stream_unpack(ev, mf.nested_rec, bs, pos, o, I + "    ", depth + 1)) return false;
+                    stream_tail_ = after;
                 } else if (mf.is_str) {
                     return false; // No element boundary exists in the stream.
                 } else if (mf.is_real) {
@@ -18031,7 +18077,7 @@ protected:
                     return emit_mixed_record_stream_unpack(cur_expr, mf.nested_rec, bs, pos, o, ind, depth + 1);
                 if (mf.is_str) {
                     const std::string st = tmp(), ch = tmp();
-                    o += ind + "{ std::string " + st + "; while (" + pos + " + 8u <= " + bs + ".size()) { "
+                    o += ind + "{ std::string " + st + "; const size_t _end = " + stream_end(bs, pos) + "; while (" + pos + " + 8u <= _end) { "
                          "const char " + ch + " = static_cast<char>(" + bs + ".pop_u64(8u, " + pos + ")); "
                          "if (" + ch + " == '\\0') break; " + st + ".push_back(" + ch + "); } " + cur_expr + " = std::move(" + st + "); }\n";
                     return true;
@@ -18333,7 +18379,7 @@ protected:
     }
 
     bool emit_stream_unpack(Node* item, const std::string& bs, const std::string& pos,
-                            std::string& o, const std::string& I, bool greedy_dyn) {
+                            std::string& o, const std::string& I) {
         if (!item) return false;
         if (item->object_type() == OT::SysFuncCall && item->name() == "vfe.stream.with_range") {
             auto args = lst(item, "Tf_call_args");
@@ -18389,15 +18435,10 @@ protected:
             o += I + "{\n";
             o += I + "  auto& _da = " + arr_expr_cpp(item) + ";\n";
             if (a->akind == 1 || a->akind == 2) {
-                if (greedy_dyn) {
-                    o += I + "  const size_t _rem = (" + bs + ".size() > " + pos + ") ? (" + bs + ".size() - " + pos + ") : 0u;\n";
-                    o += I + "  _da.resize((_rem + " + std::to_string(ew - 1u) + "u) / " + std::to_string(ew) + "u);\n";
-                } else {
-                    o += I + "  if (_da.empty()) {\n";
-                    o += I + "    const size_t _rem = (" + bs + ".size() > " + pos + ") ? (" + bs + ".size() - " + pos + ") : 0u;\n";
-                    o += I + "    _da.resize((_rem + " + std::to_string(ew - 1u) + "u) / " + std::to_string(ew) + "u);\n";
-                    o += I + "  }\n";
-                }
+                // An element more for the bits that are left, unless they belong to a later target.
+                const std::string round = stream_tail_ > 0 ? "" : " + " + std::to_string(ew - 1u) + "u";
+                o += I + "  const size_t _end = " + stream_end(bs, pos) + ";\n";
+                o += I + "  _da.resize(_end > " + pos + " ? (_end - " + pos + round + ") / " + std::to_string(ew) + "u : 0u);\n";
             }
             if (a->akind == 0 && a->fixed_bounds.size() >= 2 && any_desc) {
                 for (int64_t ord = 0; ord < a->depth; ++ord) {
@@ -18429,7 +18470,7 @@ protected:
                 if (ca.ok && ca.field_sig && ca.field_sig->vkind == 2) dst = ca.expr;
             }
             if (dst.empty()) return false;
-            o += I + "{ std::string _ds; while (" + pos + " + 8u <= " + bs + ".size()) "
+            o += I + "{ std::string _ds; const size_t _end = " + stream_end(bs, pos) + "; while (" + pos + " + 8u <= _end) "
                  "_ds.push_back(static_cast<char>(" + bs + ".pop_u64(8u, " + pos + "))); " +
                  dst + " = std::move(_ds); }\n";
             return true;
@@ -20315,9 +20356,13 @@ protected:
                 }
                 o += I + "  size_t _pos = 0;\n";
                 cur_scope_ = lscope;
-                for (size_t li = 0; li < lops.size(); ++li) {
-                    if (!emit_stream_unpack(lops[li], "_bs", "_pos", o, I + "  ", li + 1 == lops.size()))
-                        unsupported(lops[li], "unsupported streaming unpack target");
+                stream_dynamic_seen_ = false;
+                stream_tail_ = 0;
+                for (Node* lop : lops) stream_tail_ += target_fixed_bits(lop);
+                for (Node* lop : lops) {
+                    stream_tail_ -= target_fixed_bits(lop);
+                    if (!emit_stream_unpack(lop, "_bs", "_pos", o, I + "  "))
+                        unsupported(lop, "unsupported streaming unpack target");
                 }
                 o += I + "}\n";
                 cur_scope_ = save;
