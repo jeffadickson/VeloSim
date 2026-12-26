@@ -4027,6 +4027,9 @@ struct VProc : std::enable_shared_from_this<VProc> {
     std::mt19937_64 rng;
     bool done_notified = false;
     uint8_t touches = TOUCH_ANY;
+    // How the function of a block that can be disabled ended, when it jumped out of the block.
+    enum Jump : uint8_t { NONE = 0, BREAK, CONTINUE, RETURN };
+    uint8_t jump = NONE;
 
     explicit VProc(uint64_t seed = process_seed(0)) : rng(seed) {}
 
