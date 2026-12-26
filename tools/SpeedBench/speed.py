@@ -161,6 +161,10 @@ RTLMETER = {
     "XuanTie-C910": ("default", "cmark", False),
     "XiangShan": ("mini-chisel6", "cmark", False),
 }
+# Test benches that choose at random what they do. The simulators' random sequences differ, so they get a seed for which
+# all their models choose the same, also those that write waveforms. Caliptra's decides whether to stop at the boot
+# breakpoint, and prints other text if it does.
+SEEDS = {"Caliptra": 50}
 # Giants that are timed every night all the same, and the cycles of a timed run.
 GIANTS = {"XiangShan": 25000}
 WAVES_EVERY = 4  # Nights between two comparisons of a giant's waveforms, which need another long build.
@@ -188,6 +192,9 @@ def rtlmeter_design(src: Path, name: str) -> Design:
     shared = {"VERILATOR": 1, "verilator": 1, "VERILATOR_TIMING": 1}
     long_args, long_files, _ = test(program)
     check_args, check_files, script = test("hello")
+    if name in SEEDS:
+        for args in (long_args, check_args):
+            args.append(f"+verilator+seed+{SEEDS[name]}")
     return Design(name, last(parts, "topModule"), last(parts, "mainClock"),
                   [folder / f for f in gather(parts, "verilogSourceFiles")], program, core, name in GIANTS,
                   includes=[folder / f for f in gather(parts, "verilogIncludeFiles")],
@@ -437,8 +444,8 @@ DUPLICATES = re.compile(r"^Duplicate values in (.*): (\d+)$", re.MULTILINE)
 
 
 def known_differences(design: str) -> list:
-    """The signals in known_waves.yaml that may differ in this design: a pattern for the name and the last time."""
-    return [(re.compile(k["signal"]), k.get("until", float("inf"))) for k in KNOWN_WAVES.get(design, [])]
+    """The signals in known_waves.yaml that may differ in this design: a pattern for the name, the first and the last time."""
+    return [(re.compile(k["signal"]), k.get("from", 0), k.get("until", float("inf"))) for k in KNOWN_WAVES.get(design, [])]
 
 
 def judge(tool: Path, first: Path, second: Path, known=()) -> tuple:
@@ -446,7 +453,8 @@ def judge(tool: Path, first: Path, second: Path, known=()) -> tuple:
     def is_known(line):
         time_, _, rest = line.partition(" ")
         name = rest.split(" ", 1)[0]
-        return time_.isdigit() and any(int(time_) <= until and signal.fullmatch(name) for signal, until in known)
+        return time_.isdigit() and any(
+            first_ <= int(time_) <= last and signal.fullmatch(name) for signal, first_, last in known)
     start = time.perf_counter()
     lines, count, printed, late = [], 0, 0, threading.Event()
     with tempfile.TemporaryFile("w+", errors="replace") as errors:

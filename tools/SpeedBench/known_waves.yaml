@@ -1,7 +1,6 @@
 # Signals whose waveforms may differ from Verilator's, also from a model built with -O0, and why that is legal.
-# speed.py leaves out exactly these. Name single signals and, where the difference ends, the last time ("until").
-# DESIGN:
-#   - {signal: 'regular expression for the whole name', until: 0, why: ...}
+# speed.py leaves out exactly these. Name single signals and, where possible, the first and
+# last time of the difference ("from", "until"). A signal is a regular expression for the whole name.
 
 Vortex:
   # The test bench's mem_access() leaves its output unset when it writes, so Verilator shows whatever its memory held.
@@ -16,3 +15,14 @@ Vortex:
 XiangShan:
   # The register's clock is constantly 1. Verilator counts that as a rising edge at time 0, VeloSim doesn't.
   - {signal: 'tb\.top\.l_soc\.misc\.debugModule\.debug\.dmOuter\.dmiBypass\.bar\.bypass_reg', until: 0}
+
+Caliptra:
+  # Random numbers of the test bench. The simulators' random sequences differ.
+  - {signal: 'caliptra_top_tb\.tb_services_i\.(normcheck_mode_random|random_mldsa_failure_injection)'}
+  - {signal: 'caliptra_top_tb\.tb_axi_complex_i\.(i_axi_(fifo|sram)_\w+_dly_cnt|i_axi_fifo\.stall_down_count)', until: 0}
+  # The test bench writes a random stepping ID to a fuse register. This is that write's data on its way.
+  - {signal: 'caliptra_top_tb\.m_axi_bfm_if\.wdata', from: 13152, until: 13152}
+  - {signal: 'caliptra_top_tb\.caliptra_top_dut\.soc_ifc_top1\.i_axi_sub_sif_soc_ifc\.(\w+\.)*\w*data', from: 13152, until: 13250}
+  - {signal: 'caliptra_top_tb\.caliptra_top_dut\.soc_ifc_top1\.(i_soc_ifc_arb\.)?(soc_req|soc_req_data|soc_ifc_reg_req_data)', from: 13152, until: 13250}
+  - {signal: 'caliptra_top_tb\.caliptra_top_dut\.soc_ifc_top1\.i_soc_ifc_reg\.\w+_wr_data', from: 13152, until: 13152}
+  - {signal: 'caliptra_top_tb\.caliptra_top_dut\.soc_ifc_top1\.(soc_ifc_reg_hwif_in|i_soc_ifc_reg\.hwif_in)', from: 13250, until: 13650}
