@@ -3,8 +3,8 @@
 //     hunter --source VeloSim --out DIR --work DIR [--tools DIR] [--jobs 6] [--most N] [--count N] [--first SEED] [--no-pause]
 //
 // Each design runs on VeloSim and Verilator and on one more kind of VeloSim model (see plan()). A difference is judged by
-// Verilator without its optimizer and by Icarus, then shrunk by shrink.py and judged again. Known faults and repeats are
-// only counted. hunter.sh builds this program and sets VFE, READER and VERILATOR as sim.py does.
+// Verilator without its optimizer and by Icarus, then shrunk by the generator program and judged again. Known faults and repeats are
+// only counted. hunter.sh builds this program and sets VFE, READER and VERILATOR as Simulators.cs does.
 //
 // DIR gets:
 //     findings.md      the new failures, each with its seed and small example. Nothing else needs reading
@@ -64,7 +64,7 @@ using Args = vector<string>;
 
 static std::atomic<bool> stopping{false};   // start nothing new. Designs that run are finished
 static fs::path source, tools, out, work;
-static string vfe, reader, verilator_program, cxx = "clang++-19", dotnet = "dotnet", python = "python3", slang;   // slang: may be missing
+static string vfe, reader, verilator_program, cxx = "clang++-19", dotnet = "dotnet", slang;   // slang: may be missing
 
 static string env_or(const char* name, string other) { const char* v = getenv(name); return v && *v ? v : other; }
 static string read(const fs::path& p) { std::ifstream f(p, std::ios::binary); return {std::istreambuf_iterator<char>(f), {}}; }
@@ -202,7 +202,7 @@ static string signature(std::string_view text) {
 // ---------------------------------------------------------------- simulators
 
 struct Model { string name; Args options, flags; const char* settle; };
-// As MODELS in run.py: options of the generator and the C++ compiler, and the version of the settled logic to run.
+// As Models in Simulators.cs: options of the generator and the C++ compiler, and the version of the settled logic to run.
 static const vector<Model> MODELS = {
     {"trace", {"--trace"}, {"-O0", "-DVS_TRACE=1"}, "checked"}, {"save", {"--save-state"}, {"-O0"}, "plain"},
     {"nofold", {"--no-fold-wires"}, {"-O0"}, "checked"},        {"share", {"--share-code", "0"}, {"-O0"}, "checked"},
@@ -262,7 +262,7 @@ static void prepare() {
     for (auto& t : parts) t.join();
 }
 
-struct Failure { string kind, text; };   // kind: the class of failure, as in sim.py
+struct Failure { string kind, text; };   // kind: the class of failure, as in Simulators.cs
 using Outcome = railwayforge::Result<string, Failure>;   // what a design printed, or why it did not get there
 static Outcome ok(string text) { return Outcome::ok(std::move(text)); }
 static Outcome fail(string kind, string text) { return Outcome::err(Failure{std::move(kind), std::move(text)}); }
@@ -368,7 +368,7 @@ static Plan plan(long seed) {
 }
 // Small examples of earlier failures: tools/Hunter/cases, and new/ and done/ of the output folder. Each is run once on every new
 // VeloSim, and one design of ten is a variation of one, to find related faults.
-static vector<fs::path> cases, projects;   // projects: testbenches of Jeff's other repositories, made by own.py. Too large to vary
+static vector<fs::path> cases, projects;   // projects: testbenches of Jeff's other repositories, made by `generator own`. Too large to vary
 static bool is_project(const fs::path& f) { return std::find(projects.begin(), projects.end(), f) != projects.end(); }
 static void find_cases() {
     std::error_code e;
@@ -384,13 +384,16 @@ static fs::path right_output(fs::path f) { return f.replace_extension(".out"); }
 static bool is_open(const fs::path& f) { return f.filename() == "small.sv" && f.parent_path().parent_path().filename() == "new"; }
 static const fs::path* varied(long seed) { return seed % 10 == 9 && !cases.empty() ? &cases[size_t(seed / 10) % cases.size()] : nullptr; }
 
+// The C# program in tools/RandomDesigns/generator: the generator, the shrinker and the search for the guilty merge.
+static Args csharp() { return {dotnet, tools / "generator/bin/Release/net11.0/generator.dll"}; }
+
 static Args generator(long seed) {
-    if (const auto* f = varied(seed)) return {python, "-B", tools / "../Hunter/vary.py", *f, std::to_string(seed)};
+    if (const auto* f = varied(seed)) return csharp() + Args{"vary", *f, std::to_string(seed)};
     const Plan p = plan(seed);
-    return Args{dotnet, tools / "generator/bin/Release/net11.0/generator.dll", std::to_string(seed), "--size", p.size == 0.9 ? "0.9" : "0.3"} + (p.four ? Args{"--four"} : p.plain ? Args{"--plain"} : Args{});
+    return csharp() + Args{std::to_string(seed), "--size", p.size == 0.9 ? "0.9" : "0.3"} + (p.four ? Args{"--four"} : p.plain ? Args{"--plain"} : Args{});
 }
 
-struct Finding { string group, partner, kind, detail; };   // group: VELOSIM, CHECK, VERILATOR or REFUSED, as in nightly.py
+struct Finding { string group, partner, kind, detail; };   // group: VELOSIM, CHECK, VERILATOR or REFUSED, as in Runs.cs
 
 // small: a shrunk example, which was made with Verilator without its optimizer.
 static vector<Finding> judge(const fs::path& folder, const Plan& p, bool small = false) {
@@ -601,7 +604,7 @@ static void live_status(const string& state, long this_run, double rate) {
 struct About { long seed; Finding f; };
 static string about_text(const About& a) {
     string c;
-    for (auto& x : generator(a.seed)) c += (c.empty() ? "" : " ") + (has(x, "/generator.dll") ? "tools/RandomDesigns/generator/bin/Release/net11.0/generator.dll" : has(x, "/vary.py") ? "tools/Hunter/vary.py" : x);
+    for (auto& x : generator(a.seed)) c += (c.empty() ? "" : " ") + (has(x, "/generator.dll") ? "tools/RandomDesigns/generator/bin/Release/net11.0/generator.dll" : x);
     return std::to_string(a.seed) + "\n" + a.f.group + "\n" + a.f.partner + "\n" + a.f.kind + "\n" + a.f.detail + "\n" + c + "\n" + commit + "\n" + now() + "\n";
 }
 static std::optional<About> read_about(const fs::path& folder) {
@@ -659,7 +662,7 @@ static bool shrink_one() {
     fs::copy_file(kept / "t.sv", folder / "big.sv");
     // Against Verilator without its optimizer, because this difference is not from the optimizer and must not turn into one that is.
     const string partner = a->f.partner == "verilator" || a->f.partner == "velosim" ? "verilator-O0" : a->f.partner == "plain" ? "nofold" : a->f.partner;
-    const auto r = sh({python, "-B", tools / "shrink.py", "big.sv", "--against", partner, "--jobs", std::to_string(processors > 6 ? 8 : 4), "--limit", "1200"}, folder, 1800, false, {}, true);
+    const auto r = sh(csharp() + Args{"shrink", "big.sv", "--against", partner, "--jobs", std::to_string(processors > 6 ? 8 : 4), "--limit", "1200"}, folder, 1800, false, {}, true);
     if (r.code == STOPPED) return true;   // it starts again after the pause
     Plan p = plan(a->seed);
     if (a->f.partner != "icarus" && a->f.partner != "verilator" && a->f.partner != "velosim" && a->f.partner != "plain") p.partner = a->f.partner;
@@ -1024,7 +1027,7 @@ int main(int argc, char** argv) {
                 const auto a = read_about(p.path());
                 if (stopping || !a || fs::exists(p.path() / "since.txt")) continue;
                 const string partner = a->f.partner == "verilator" || a->f.partner == "velosim" || a->f.partner == "right output" ? "verilator-O0" : a->f.partner == "plain" ? "nofold" : a->f.partner;
-                const auto r = sh({python, "-B", tools / "../Hunter/blame.py", p.path(), "--root", root, "--partner", partner}, work, 12 * 3600, false, {}, true, &builder);
+                const auto r = sh(csharp() + Args{"blame", p.path(), "--root", root, "--against", partner}, work, 12 * 3600, false, {}, true, &builder);
                 if (r.code == STOPPED) break;   // it goes on with what it has built after the next start
                 if (r.code) write(p.path() / "since.txt", "The search for the merge failed: " + brief(r.text()) + "\n");
                 Log::info("since", {{"failure", p.path().filename().string()}, {"answer", read(p.path() / "since.txt")}});
