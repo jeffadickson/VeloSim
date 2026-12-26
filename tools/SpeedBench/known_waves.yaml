@@ -1,0 +1,18 @@
+# Signals whose waveforms may differ from Verilator's, also from a model built with -O0, and why that is legal.
+# speed.py leaves out exactly these. Name single signals and, where the difference ends, the last time ("until").
+# DESIGN:
+#   - {signal: 'regular expression for the whole name', until: 0, why: ...}
+
+Vortex:
+  # The test bench's mem_access() leaves its output unset when it writes, so Verilator shows whatever its memory held.
+  # The value passes the response's stages to the last cache bypass and is never marked valid.
+  - {signal: 'tb\.mem_rsp\[\d+\]\.data_[dq]'}
+  - {signal: 'tb\.(dut\.)?mem_rsp_data'}
+  - {signal: 'tb\.dut\.(mem_bus_if|per_cluster_mem_bus_if\[0\])\.rsp_data'}
+  - {signal: 'tb\.dut\.clusters\[0\]\.cluster\.(per_socket_mem_bus_if\[0\]|sockets\[0\]\.socket\.l1_mem_arb_bus_if\[0\])\.rsp_data'}
+  - {signal: 'tb\.dut\.clusters\[0\]\.cluster\.sockets\[0\]\.socket\.mem_arb\.rsp_data_in'}
+  - {signal: 'tb\.dut\.(clusters\[0\]\.cluster\.l2cache|l3cache)\.genblk2\.cache_bypass\.core_rsp_in_data'}
+
+XiangShan:
+  # The register's clock is constantly 1. Verilator counts that as a rising edge at time 0, VeloSim doesn't.
+  - {signal: 'tb\.top\.l_soc\.misc\.debugModule\.debug\.dmOuter\.dmiBypass\.bar\.bypass_reg', until: 0}
