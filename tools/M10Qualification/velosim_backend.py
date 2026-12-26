@@ -519,10 +519,10 @@ def install(namespace):
             super().error_keep_going(message)
 
         @staticmethod
-        def managed(dotnet, path):
-            """The path as the .NET host sees it."""
+        def managed(host, path):
+            """The path as the front end sees it, which may be a Windows program under WSL."""
             path = str(Path(path).resolve())
-            if dotnet.endswith(".exe"):
+            if host.endswith(".exe"):
                 return subprocess.check_output(["wslpath", "-w", path], text=True, timeout=30).strip()
             return path
 
@@ -1217,10 +1217,10 @@ def install(namespace):
                 # Forward pinned driver flags (-y, +libext+, +incdir+, -I,
                 # +define+, -D, -U, -v, --top-module, language exts, and extra source files)
                 # to vfe-cs while keeping honest unsupported rejection for unknown flags.
-                dotnet = os.environ.get("VELOSIM_CSHARP_DOTNET", "dotnet")
+                host, program = velosim_builds.front_end()
                 def managed(path):
                     path = str(Path(path).resolve())
-                    if dotnet.endswith(".exe"):
+                    if host.endswith(".exe"):
                         return subprocess.check_output(["wslpath", "-w", path], text=True,
                                                        timeout=30).strip()
                     return path
@@ -1240,7 +1240,7 @@ def install(namespace):
                     self.unsupported("C# standalone driver contract")
                     return
                 graph = out / "source.uhdm"
-                args = [dotnet, managed(os.environ["VELOSIM_CSHARP_CLI"]),
+                args = [host, *map(managed, program),
                         "--no-skip-identical", "--uhdm", managed(graph), "-I", managed("t"),
                         "-y", managed("t"), "+libext+.v",
                         # Verilator documents shortreal as an alias of real, and its tests rely on it.
@@ -1444,7 +1444,7 @@ def install(namespace):
                     previous = {name: os.environ.get(name) for name in names}
                     try:
                         os.environ[names[0]] = projection
-                        if dotnet.endswith(".exe"):
+                        if host.endswith(".exe"):
                             inherited = [part for part in (previous["WSLENV"] or "").split(":")
                                          if part and part.split("/")[0] != names[0]]
                             os.environ["WSLENV"] = ":".join([names[0], *inherited])

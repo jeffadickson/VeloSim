@@ -6,7 +6,7 @@ prints its own "UVM TEST PASSED" line and the report server counts no error and 
 
 These checks aren't part of the 2,238-driver inventory: their drivers select only Verilator's own scenario.
 
-    python3 velosim_uvm.py --verilator DIR --cli vfe-cs.dll --reader velosim_csharp_uhdm --out DIR [-j N]
+    python3 velosim_uvm.py --verilator DIR --cli vfe-cs --reader velosim_csharp_uhdm --out DIR [-j N]
 
 The exit status is 0 when everything passed, 1 when a check failed and 2 when a tool or an input is missing.
 """
@@ -82,7 +82,8 @@ def run(row, args):
     tests, library = args.verilator / "test_regress", LIBRARIES[year]
     result = dict(id=name, status="pass", kind="", detail="")
     try:
-        elaborate = [args.dotnet, args.cli, "--single-unit", "--shortreal-as-real", "--no-skip-identical", "-It", "-It/uvm",
+        front_end = [args.dotnet, args.cli] if args.cli.suffix == ".dll" else [args.cli]
+        elaborate = [*front_end, "--single-unit", "--shortreal-as-real", "--no-skip-identical", "-It", "-It/uvm",
                      *(["-D", "VERILATOR", "-D", "verilator"] if dpi else []), "--uhdm", out / "source.uhdm",
                      f"t/uvm/uvm_pkg_all_{library}_{'dpi' if dpi else 'nodpi'}.svh", bench or "t/t_uvm_hello.v"]
         step("elaborate", elaborate, out / "elaborate.log", 300, tests)
@@ -126,7 +127,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     env = os.environ.get
     parser.add_argument("--verilator", type=Path, required=True, help="Verilator v5.050 source checkout")
-    parser.add_argument("--cli", type=Path, default=env("VELOSIM_CSHARP_CLI"), help="vfe-cs.dll (Release)")
+    parser.add_argument("--cli", type=Path, default=env("VELOSIM_CSHARP_CLI"), help="vfe-cs, or vfe-cs.dll (Release)")
     parser.add_argument("--reader", type=Path, default=env("VELOSIM_CSHARP_READER"), help="velosim_csharp_uhdm")
     parser.add_argument("--runtime", type=Path, default=HERE.parents[1] / "native/compiler", help="runtime headers")
     parser.add_argument("--dotnet", default=env("VELOSIM_CSHARP_DOTNET", "dotnet"))
@@ -138,7 +139,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     missing = [str(path) for path in (args.cli, args.reader, args.runtime / "velosim_verilated.hpp",
                                       args.verilator / "test_regress/t/uvm") if not path or not Path(path).exists()]
-    missing += [tool for tool in (args.dotnet, args.cxx) if not shutil.which(tool)]
+    tools = [args.dotnet, args.cxx] if str(args.cli).endswith(".dll") else [args.cxx]
+    missing += [tool for tool in tools if not shutil.which(tool)]
     rows = [row for row in checks() if re.search(args.only, row[0])]
     if missing or not rows:
         print("UVM: not run, missing " + (", ".join(missing) or "a check that matches --only"))

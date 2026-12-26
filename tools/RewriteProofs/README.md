@@ -6,7 +6,7 @@ the values that a test happens to try.
 
 ```sh
 pip install z3-solver bitwuzla    # Bitwuzla is needed only with --patience
-export VFE=.../vfe-cs.dll READER=.../velosim_csharp_uhdm
+export VFE=.../vfe-cs READER=.../velosim_csharp_uhdm
 python3 -B tools/RewriteProofs/prove.py --table                          # every operator at chosen pairs of widths and signs
 python3 -B tools/RewriteProofs/prove.py --constants --designs 100        # constant expressions, which the front end works out
 python3 -B tools/RewriteProofs/prove.py --first 1 --designs 40 --out bad # random expressions, wires, if, case and stores to parts

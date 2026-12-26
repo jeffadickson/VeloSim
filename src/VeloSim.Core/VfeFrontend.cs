@@ -17,7 +17,7 @@ public sealed class VfeFrontend(IProcessRunner? runner = null)
         foreach (var d in includeDirectories ?? []) args.AddRange(["-I", Path.GetFullPath(d)]);
         foreach (var d in defines ?? []) args.AddRange(["-D", d]);
         args.AddRange(sources.Select(Path.GetFullPath));
-        var result = await runner.RunAsync(executable ?? Environment.GetEnvironmentVariable("VELOSIM_VFE") ?? "vfe-cs-aot", args, output, timeout ?? TimeSpan.FromMinutes(3), cancellationToken).ConfigureAwait(false);
+        var result = await runner.RunAsync(executable ?? Environment.GetEnvironmentVariable("VELOSIM_VFE") ?? "vfe-cs", args, output, timeout ?? TimeSpan.FromMinutes(3), cancellationToken).ConfigureAwait(false);
         if (result.ExitCode != 0) throw new InvalidOperationException($"VFE failed ({result.ExitCode}): {result.StandardError}\n{result.StandardOutput}");
         if (!File.Exists(uhdm)) throw new IOException("VFE did not produce a UHDM artifact.");
         return new(uhdm, args.AsReadOnly(), result);

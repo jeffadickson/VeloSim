@@ -276,8 +276,8 @@ if(VELOSIM_BUILD_COMPILER)
     add_executable(velosim_csharp_uhdm tests/native/csharp_uhdm.cpp)
     target_link_libraries(velosim_csharp_uhdm PRIVATE velosim_compiler)
     add_dependencies(velosim_csharp_uhdm velosim_coverage velosim_build)
-    set(VELOSIM_CSHARP_CLI "" CACHE FILEPATH "Optional C# vfe-cs.dll for packed graph qualification")
-    set(VELOSIM_CSHARP_DOTNET "dotnet" CACHE STRING "Host for vfe-cs.dll")
+    set(VELOSIM_CSHARP_CLI "" CACHE FILEPATH "Optional C# front end, vfe-cs or vfe-cs.dll, for packed graph qualification")
+    set(VELOSIM_CSHARP_DOTNET "dotnet" CACHE STRING "Host for vfe-cs.dll, unused with vfe-cs")
     if(VELOSIM_CSHARP_CLI AND UNIX)
       add_test(NAME compiler_csharp_packed COMMAND "${CMAKE_COMMAND}"
         "-DCLI=${VELOSIM_CSHARP_CLI}" "-DDOTNET=${VELOSIM_CSHARP_DOTNET}"

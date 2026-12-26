@@ -136,16 +136,16 @@ def compile(test, p):  # pylint: disable=redefined-builtin
 
     def managed(path):
         path = str(Path(path).resolve())
-        if dotnet.endswith(".exe"):
+        if host.endswith(".exe"):
             return subprocess.check_output(["wslpath", "-w", path], text=True, timeout=30).strip()
         return path
 
-    dotnet = os.environ.get("VELOSIM_CSHARP_DOTNET", "dotnet")
+    host, program = velosim_builds.front_end()
     prefix = test.vm_prefix
     out = Path(test.obj_dir, f"build{len(test.events)}")
     out.mkdir()  # Refuse stale artifacts, including after a failed compile.
     graph, comments = out / "source.uhdm", out / "source.meta"
-    elaborate = [dotnet, managed(os.environ["VELOSIM_CSHARP_CLI"]), "--no-skip-identical", "--uhdm", managed(graph),
+    elaborate = [host, *map(managed, program), "--no-skip-identical", "--uhdm", managed(graph),
                  "--metacomments", managed(comments), "-I", managed("t"), "-y", managed("t"), "+libext+.v"]
     if request.sources:
         # Both halves of the design see VERILATOR, as in every driver that compiles C++ of its own (QUAL-459).

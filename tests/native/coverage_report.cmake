@@ -26,7 +26,12 @@ function(expect_same actual golden)
   endif()
 endfunction()
 
-run("${DOTNET}" "${CLI}" --no-skip-identical --uhdm design.uhdm coverage_report.sv)
+# The front end is a program of its own, or vfe-cs.dll, which .NET starts.
+set(front_end "${CLI}")
+if(CLI MATCHES "[.]dll$")
+  set(front_end "${DOTNET}" "${CLI}")
+endif()
+run(${front_end} --no-skip-identical --uhdm design.uhdm coverage_report.sv)
 run("${READER}" design.uhdm Vt.h --coverage-line --coverage-toggle --coverage-user --coverage-expr --coverage-fsm
   --coverage-rules "${CMAKE_CURRENT_LIST_DIR}/coverage_report.vlt")
 run("${CXX}" -std=c++20 -O1 -pthread "-I${work}" "-I${RUNTIME}" "${CMAKE_CURRENT_LIST_DIR}/coverage_report.cpp" -o model)
