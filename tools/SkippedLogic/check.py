@@ -2,7 +2,7 @@
 """Checks in a generated model (Vt.h) what formal/dafny/SkippedLogic.dfy assumes about it: that no logic is skipped although
 something it reads has changed. See README.md. It reads the C++ as text, so it also covers paths that no test program takes.
 """
-import argparse, collections, functools, re, sys
+import argparse, collections, functools, itertools, re, sys
 from pathlib import Path
 
 NAME = r"(?:R0\.|this->)?\b([A-Za-z_]\w*)\b"
@@ -18,11 +18,20 @@ class Cell:
     def __init__(self, bit, place):
         self.bit, self.place, self.body, self.wakes = bit, place, [], []   # wakes: (condition or None, bits)
         self.saved = {}   # the name of an old value: the text of the value
+        self.parts = None   # see Model.parts_stored
 
     @functools.cached_property
     def own(self):
         """Wires that only this cell uses. They aren't part of the model."""
         return set(re.findall(r"^    (?:u?int\d+_t|bool|vsim_rt::Wide<\d+>) (\w+)(?: = |\{)", "\n".join(self.body), re.M))
+
+    @functools.cached_property
+    def lines_with(self):
+        """For each name the lines that use it."""
+        found = collections.defaultdict(list)
+        for line in self.body:
+            for name in set(re.findall(r"\w+", line)): found[name].append(line)
+        return found
 
     @functools.cache
     def statements(self):
@@ -83,13 +92,14 @@ def closing(text, at):
 
 
 def sets_first(v, text):
-    """Whether a block of the text sets v before it reads it, and nothing outside that block names v, as with the counter of a loop."""
-    first = re.search(rf"\b{v}\b", text)
-    if not first or not re.match(rf" = (?![^;]*\b{v}\b)", text[first.end():]): return False
-    level = 0
-    for m in re.finditer(rf"[{{}}]|\b{v}\b", text[first.start():]):
-        level += (m[0] == "{") - (m[0] == "}")
-        if level < 0: return not re.search(rf"\b{v}\b", text[first.start() + m.start():])
+    """Whether each use of v follows a store to v in the same block or one around it, as with the counter of a loop."""
+    while first := re.search(rf"\b{v}\b", text):
+        if not re.match(rf" = (?![^;]*\b{v}\b)", text[first.end():]): return False
+        level, end = 0, len(text)
+        for m in re.finditer(r"[{}]", text[first.start():]):
+            level += 1 if m[0] == "{" else -1
+            if level < 0: end = first.start() + m.start(); break
+        text = text[end:]
     return True
 
 
@@ -102,26 +112,78 @@ def split(text):
     return [*parts, text[start:]]
 
 
-def constants(lines):
-    """{name: value} of the _t123 of a cell that are constants, such as the position of the part that an instance drives."""
-    known = {}
-    for m in re.finditer(r"const (?:u?int\d+_t|auto) (_t\d+|_vw__t\d+) = (.*?);", "\n".join(lines)):
-        text = re.sub(r"(static_cast<[^<>]*>|int64_t\{(\d+)\})", lambda c: c[2] or "", m[2])
+def wrap(bits, signed): return lambda x: ((x & (1 << bits) - 1) ^ (1 << bits - 1)) - (1 << bits - 1) if signed else x & (1 << bits) - 1
+
+
+CASTS = {f"{'' if signed else 'u'}int{bits}_t": wrap(bits, signed) for bits in (8, 16, 32, 64) for signed in (False, True)}
+CASTS["vsim_sext"] = lambda x, bits: wrap(bits, True)(x)
+LOOP = re.compile(r"\s*(?:VSIM_UNROLL )?for \(int32_t (_i\d+) = (-?\d+); \1 (<=|<|>=|>) (-?\d+); \1 ([-+])= (\d+)\)")
+
+
+class Places:
+    """The positions that a cell calculates from constants and from loops with fixed bounds, such as the part of a bus that an instance
+    drives: const int64_t _t7 = (int64_t{_i3} * 4);"""
+    def __init__(self): self.known, self.loops = {}, {}
+
+    def read(self, line):
+        """Takes in the constant or the loop that a line of the cell starts."""
+        if m := LOOP.match(line):
+            first, last, step = int(m[2]), int(m[4]), int(m[6]) * (1 if m[5] == "+" else -1)
+            if m[3] in ("<=", ">="): last += 1 if step > 0 else -1
+            self.loops[m[1]] = range(first, last, step)
+        for m in re.finditer(r"const (u?int\d+_t|auto) (_[td]\d+|_vw__\w+) = (.*?);", line):
+            text = self.python(m[3])
+            self.known[m[2]] = text and (f"{m[1]}({text})" if m[1] != "auto" else text)
+
+    def python(self, text):
+        """A C++ expression as a Python one, or None if it needs more than constants."""
+        text = re.sub(r"static_cast<(u?int\d+_t)>", r"\1", text)
+        text = re.sub(r"int64_t\{([^{}]*)\}", r"int64_t(\1)", text)
         text = re.sub(r"\b(0x[0-9a-f]+|\d+)(?:ULL|LL|u)\b", r"\1", text)
-        text = re.sub(r"_\w+", lambda n: str(known.get(n[0], n[0])), text)
-        if c := re.fullmatch(r"(.*?) \? (.*) : (.*)", text): text = f"({c[2]}) if {c[1]} else ({c[3]})"
-        if re.fullmatch(r"(?:0x[0-9a-f]+|\d+|if|else|[-+*&|^~<>=() ])+", text): known[m[1]] = eval(text) & (1 << 64) - 1
-    return known
+        if c := re.fullmatch(r"([^?]*) \? ([^?]*) : ([^?]*)", text): text = f"({c[2]}) if {c[1]} else ({c[3]})"
+        names = set(re.findall(r"(?<![\w.])[A-Za-z_]\w*", text)) - CASTS.keys() - {"if", "else"}
+        return text if re.fullmatch(r"[\w\-+*&|^~<>=!() ,]+", text) and all(n in self.loops or self.known.get(n) for n in names) else None
+
+    def names(self, text, found=()):
+        """The loops that an expression follows from."""
+        return {x for n in re.findall(r"_\w+", text) for x in ([n] if n in self.loops else self.names(self.known[n]) if self.known.get(n) else [])}
+
+    def values(self, *texts):
+        """The values that the expressions have together, once for each pass of the loops, or None."""
+        texts = [self.python(t) for t in texts]
+        if None in texts: return None
+        loops = sorted({x for t in texts for x in self.names(t)})
+        if (count := functools.reduce(int.__mul__, (len(self.loops[x]) for x in loops), 1)) > 1 << 14: return None
+        out = []
+        for passes in itertools.product(*(self.loops[x] for x in loops)):
+            values = Values(self.known, CASTS | dict(zip(loops, passes)))
+            out.append([eval(t, {"__builtins__": {}}, values) for t in texts])
+        return out
+
+
+class Values(dict):
+    """Names with their values, worked out when they are needed."""
+    def __init__(self, known, values): super().__init__(values); self.known = known
+    def __missing__(self, name):
+        if name not in self.known: raise KeyError(name)
+        self[name] = eval(self.known[name], {"__builtins__": {}}, self)
+        return self[name]
 
 
 NUMBER = r"(?:static_cast<int64_t>\()?(?:int64_t\{)?(0x[0-9a-f]+|\d+)(?:ULL)?[)}]*"
 
 
-def bits_read(text, start, end):
-    """The bits of a variable that this use of it reads: (low, high), or WHOLE."""
+def bits_read(text, start, end, element=None):
+    """The bits of a variable that this use of it reads: (low, high), or WHOLE. The bits of an array follow each other, `element` each."""
+    if element and (m := re.match(r"\[" + NUMBER + r"\]", text[end:end + 60])):
+        at, inner = int(m[1], 0) * element, bits_read(text, start, end + m.end())
+        return (at, at + element) if inner is WHOLE else (at + inner[0], at + inner[1])
     before, after = text[max(0, start - 60):start], text[end:end + 120]
+    if after.startswith("["): return WHOLE
     cast = r"(?:static_cast<uint(?:8|16|32|64)_t>\()*(?:R0\.)?$"
     if m := re.match(r"\)?\.(?:extract_u64)\(" + NUMBER + r", (\d+)\)", after): return int(m[1], 0), int(m[1], 0) + int(m[2])
+    if m := re.match(r"\)?\.extract<(\d+)>\(" + NUMBER, after): return int(m[2], 0), int(m[2], 0) + int(m[1])
+    if m := re.match(r"\)?\.piece_u64<(\d+)>\(" + NUMBER + ", ", after): return int(m[2], 0), int(m[2], 0) + int(m[1])   # somewhere in there
     if m := re.match(r"\)?\.bit\(" + NUMBER, after): return int(m[1], 0), int(m[1], 0) + 1
     if re.search(r"vsim_bit\(" + cast, before) and (m := re.match(r"\)*, " + NUMBER + r"\)", after)): return int(m[1], 0), int(m[1], 0) + 1
     if (re.search(r"vsim_slice_shr\(" + cast, before) and (m := re.match(r"\)*, " + NUMBER + r" ?& 0x([0-9a-f]+)ULL", after))) or \
@@ -135,21 +197,34 @@ def bits_read(text, start, end):
 STORE = re.compile(r"\s*(?:\[[^=;]*\])?\s*(?:[-+|&^*]|<<|>>)?=(?!=)|(?:\[[^;]*?\])?\.(?:set_\w+|assign|fill|push\w*|insert|erase|clear|resize)\(|\+\+|--")
 
 
+# The next value of a register follows a store into the present one.
+KEEPS_UP = re.compile(r"\s*N0\.(\w+) = static_cast<[^;=]*>\(\(N0\.\1 & _pending\d+\) \| \(R0\.\1 & ~_pending\d+\)\);$")
+
+
 class Model:
     def __init__(self, path):
         text = Path(path).read_text(errors="replace")
-        text = text[text.index("\nstruct Vt {"):].splitlines()   # after the runtime's own functions
+        text = text[text.index("\nstruct Vt {"):]   # after the runtime's own functions
+        # Functions that C code can call. Everything runs after such a call.
+        self.exported = {m[2] for m in re.finditer(r"_m->_changed = ~0ULL;\n(.*(?:\n  .*)*?)_m->(\w+)\((?=[^}]*\n  _m->_changed = ~0ULL;)", text)}
+        named = collections.Counter(re.findall(r"\w+", text))
+        text = text.splitlines()
         self.touches = dict(re.findall(r"(_clock_\d+)_touches = (\d+)", "\n".join(text)))   # VTouch: 1 is a clock, 2 anything
         self.functions, self.variables = functions(text), variables(text)
+        self.dead = {name for name in self.functions if named[name] == 1}   # its text was copied to where it runs
         self.uses = {}
+        kinds = r"(?:uint(8|16|32|64)_t|vsim_rt::Wide<(\d+)>)"
+        self.elements = {m[3]: int(m[1] or m[2]) for line in text for m in re.finditer(rf"^ +std::array<{kinds}, \d+> ([as]\d+_\w+)(?=\{{|;)", line)}
+        self.widths = {m[2]: int(m[1]) for line in text for m in re.finditer(r"^ +vsim_rt::Wide<(\d+)> ([as]\d+_\w+)(?=\{|;)", line)}
         self.cells, self.order, self.repeats, self.causes = [], {}, [], collections.defaultdict(set)
         self.read_settle()
-        self.read_marks()
+        if self.skips: self.read_marks()
 
     # ---- what a piece of code reads and writes
     def access(self, code, path=()):
         """({variable: set of bit ranges}, {variables written}) of some lines, with the functions they call."""
         reads, writes, text = collections.defaultdict(set), set(), "\n".join(code)
+        places, taken = Places(), 0
         hidden = set(re.findall(r"^\s+(?:const )?(?:u?int\d+_t|auto|bool|vsim_rt::Wide<\d+>|std::array<.*?>)&? (\w+)(?: =|\{|;)", text, re.M))
         for m in re.finditer(r"(?<![\w.])(R0\.|N0\.|_next0\.|_was\.)?([A-Za-z_]\w*)\b", text):
             name, end = m[2], m.end()
@@ -160,13 +235,23 @@ class Model:
                 writes |= self.changed_arguments(name, text[end + 1:closing(text, end) - 1])
             elif name in self.variables and (name not in hidden or m[1]):
                 store = STORE.match(text, end)
+                if store and m[1] == "N0." and re.match(rf" = R0\.{name};", text[end:]): continue   # the next value starts out as the present one
                 if m[1] in ("N0.", "_next0.") and not store: continue   # the next value, which counts once it is committed
                 if store:
                     writes.add(name)
                     if text[store.start():store.end()].strip() not in ("=",) and "=" in store[0] and not store[0].strip().startswith(("=", "[")): reads[name].add(WHOLE)
                     continue
-                if name in self.partial(text[text.rfind("\n", 0, end) + 1:text.find("\n", end) if "\n" in text[end:] else len(text)]): continue   # the bits that it keeps
-                reads[name].add(bits_read(text, m.start(2), end))
+                if re.search(r" = static_cast<\w+>\(\(static_cast<uint64_t>\($", text[max(0, m.start() - 60):m.start()]):
+                    line = text[text.rfind("\n", 0, end) + 1:text.find("\n", end) if "\n" in text[end:] else len(text)]
+                    if name in self.partial(line): continue   # the bits that it keeps
+                part = bits_read(text, m.start(2), end, self.elements.get(name))
+                if part is WHOLE and (at := re.compile(r"\)?\.(?:extract_u64|extract<(\d+)>|bit)\(").match(text, end)):   # a place that moves with a loop
+                    new = text.rfind("\n", 0, end) + 1
+                    for line in text[taken:new].splitlines(): places.read(line)
+                    taken, given = new, split(text[at.end():closing(text, at.end() - 1) - 1])
+                    found = places.values(given[0], at[1] or (given[1] if len(given) > 1 else "1"))
+                    if found and all(low >= 0 for low, _ in found): reads[name] |= {(low, low + n) for low, n in found}; continue
+                reads[name].add(part)
         return reads, writes
 
     def changed_arguments(self, name, arguments):
@@ -181,30 +266,55 @@ class Model:
         return self.uses[name]
 
     def parts_stored(self, cell, v):
-        """The bits of v that a cell stores into, as a mask, or None if it may store into any of them. A store into some bits
-        copies the others: v = (v & ~mask) | (value & mask)."""
-        known, bits = constants(cell.body), 0
-        for line in cell.body:
-            for m in re.finditer(rf"\b{v}\b", line):
-                if not STORE.match(line, m.end()): continue
-                if w := re.match(r"\.set_u64\((\w+), (\d+),", line[m.end():]):
-                    if (low := int(w[1]) if w[1].isdigit() else known.get(w[1])) is None: return None
-                    bits |= (1 << int(w[2])) - 1 << low
-                    continue
-                mask = self.partial(line).get(v)
-                if mask is None: return None
-                if mask.startswith("~"): mask = known.get(mask[1:])
-                elif w := re.search(r"& 0x([0-9a-f]+)ULL\)(?: << (\d+)\)*)?\)*;$", line): mask = int(w[1], 16) << int(w[2] or 0)
-                else: mask = ~int(mask, 16)
-                if mask is None: return None
-                bits |= mask & (1 << 64) - 1
-        return bits
+        """The bits of v, or the elements of an array, that a cell stores into, as a mask, or None if it may store into any of them.
+        A store into some bits copies the others: v = (v & ~mask) | (value & mask)."""
+        if cell.parts is None:
+            cell.parts, places, widths = {}, Places(), dict(self.widths)
+            for line in cell.body:
+                places.read(line)
+                for m in re.finditer(r"vsim_rt::Wide<(\d+)> (\w+)(?=\{| =|;)", line): widths[m[2]] = int(m[1])
+                for m in re.finditer(r"\b[as]\d+_\w+", line):
+                    if STORE.match(line, m.end()):
+                        new, old = self.part_stored(line, m[0], m.end(), places, widths), cell.parts.get(m[0], 0)
+                        cell.parts[m[0]] = None if new is None or old is None else new | old
+        return cell.parts.get(v)
+
+    def part_stored(self, line, v, end, places, widths):
+        """The same for one store."""
+        after, first, element = line[end:], "0", self.elements.get(v)
+        if after.startswith("["):
+            if not element: return None
+            at = closing(after, 0)
+            first, after = f"({after[1:at - 1]})", after[at:]
+        elif element: return None
+        if m := re.match(r"\.set_(?:u64|wide)\(", after):
+            given = split(after[m.end():closing(after, m.end() - 1) - 1])
+            if m[0].startswith(".set_u64"): width = given[1].strip()
+            elif given[1].strip() in widths: width = str(widths[given[1].strip()])
+            elif w := re.fullmatch(r"\s*\(\(*(?:R0\.)?\w+\)*\.(?:extract|resize)<(\d+)>\([^()]*\)|\s*vsim_rt::Wide<(\d+)>::.*|\s*\(*vsim_rt::rep_wide<(\d+)>\([^()]*\)\)*", given[1]): width = w[1] or w[2] or w[3]
+            else: return None
+            at = places.values(first, given[0], width)
+            return at and self.joined(element, ((k, (1 << n) - 1 << low if low >= 0 else (1 << n) - 1 >> -low) for k, low, n in at))
+        mask = self.partial(line).get(v)
+        if mask is None and not element: return None
+        if element or mask.startswith("~"):
+            at = places.values(first, (mask or "~-1")[1:] if (mask or "~").startswith("~") else str(~int(mask, 16)))
+            return at and self.joined(element, at)
+        if w := re.search(r"& 0x([0-9a-f]+)ULL\)(?: << (\d+)\)*)?\)*;$", line): return int(w[1], 16) << int(w[2] or 0)
+        return ~int(mask, 16) & (1 << 64) - 1
+
+    @staticmethod
+    def joined(element, parts):
+        """The parts (element, bits) of an array as one number, or None if it gets too long."""
+        if not element: return functools.reduce(int.__or__, (bits for _, bits in parts), 0)
+        parts = [(k, bits & (1 << element) - 1) for k, bits in parts if k >= 0]
+        return None if any(k * element > 1 << 20 for k, _ in parts) else functools.reduce(int.__or__, (bits << k * element for k, bits in parts), 0)
 
     @staticmethod
     def partial(line):
-        """{v: what it keeps} of a line that stores into some bits of v."""
-        m = re.match(r"\s*(\w+) = static_cast<\w+>\(\(static_cast<uint64_t>\((\w+)\) & (~_t\d+|0x[0-9a-f]+)(?:ULL)?\) \| (.*)$", line)
-        return {m[1]: m[3]} if m and m[1] == m[2] and not re.search(rf"\b{m[1]}\b", m[4]) else {}
+        """{v: what it keeps} of a line that stores into some bits of v, or of an element of v."""
+        m = re.match(r"\s*((\w+)(?:\[_\w+\])?) = static_cast<\w+>\(\(static_cast<uint64_t>\((\w+(?:\[_\w+\])?)\) & (~_t\d+|0x[0-9a-f]+)(?:ULL)?\) \| (.*)$", line)
+        return {m[2]: m[4]} if m and m[1] == m[3] else {}
 
     # ---- the settled logic
     def read_settle(self):
@@ -223,7 +333,9 @@ class Model:
                     elif re.match(r"    (?:\{ const uint64_t _new|if \(.*\) \{ (?:_own|_run)| ?(?:_own|_run\[\d+\]) \|=)", line):
                         m = re.search(r"_new = -static_cast<uint64_t>\(\((.*)\) != 0\)|if \((.*)\) \{ (?:_own|_run)", line)
                         cell.wakes.append(((m[1] or m[2]) if m else None, marks_of(line, word)))
-                    elif not re.match(r"    _own &= ~?0x", line): cell.body.append(line)
+                    elif not re.match(r"    _own &= ~?0x", line) and not KEEPS_UP.match(line): cell.body.append(line)
+        self.skips = "_settle_after" in self.functions   # a small model runs all its logic every time
+        if not self.skips: return
         body = "\n".join(self.functions["_settle_after"].lines)
         calls = [int(x) for x in re.findall(r"_settle_part(\d+)\(\)", body)]
         place = {w: i for i, w in enumerate(calls)}
@@ -262,33 +374,88 @@ class Model:
                     last = firsts[firsts.index(first) + 1]
                     self.compared[v] |= {(w, b) for w, bits in marks[first:last] for b in range(64) if bits >> b & 1}
 
+        self.read_clocked_causes()
+
         # What a process of its own changes counts when _settle() asks whether one ran.
-        ran = [int(x, 16) for x in re.findall(r"_t\.\w+\(_ran\).*?_moved \|= 0x([0-9a-f]+)ULL", "\n".join(self.functions["_settle"].lines))]
+        settle = "\n".join(self.functions["_settle"].lines)
+        ran = [int(x, 16) for x in re.findall(r"_t\.\w+\(_ran\).*?_moved \|= 0x([0-9a-f]+)ULL", settle)]
+        # A force that follows its expression says so in _live_moved, which _settle() reads before and after the logic.
+        if (m := re.search(r"if \(_force_set \|\| _live_moved\) \{[^}]*_moved \|= 0x([0-9a-f]+)ULL", settle)) and f"_settle_after(0x{m[1]}ULL)" in settle:
+            self.sets["_apply_live_forces"] |= int(m[1], 16)
         everything = "\n".join(line for f in self.functions.values() for line in f.lines)
         for m in re.finditer(r"_rp->touches = (\d+);\n(?:.*\n){1,3}?.*\b(_coro_\w+)\(std::move", everything): self.touches[m[2]] = m[1]
+        for m in re.finditer(r"\{&_Self::(\w+), (\d+), \d+\}", everything): self.touches[m[1]] = m[2]   # many processes start from a table
         for name in self.functions:
-            kind = self.touches.get(name, "2" if name.startswith(("_coro_init_", "_coro_per_")) else "0")
+            kind = self.touches.get(name, "2" if name.startswith(("_coro_init_", "_coro_per_", "_coro_fork_")) else "0")
             if ran and kind != "0": self.sets[name] |= ran[kind == "1"]
-        # The mark can also come from a function that calls the one with the store.
-        calls = {name: {x for x in re.findall(r"\b(\w+)(?:<\w+>)?\(", "\n".join(f.lines)) if x in self.functions} for name, f in self.functions.items()}
-        self.callers = {}
-        for name in self.functions:
-            found, todo = {name}, [name]
-            while todo:
-                x = todo.pop()
-                for g, called in calls.items():
-                    if x in called and g not in found: found.add(g); todo.append(g)
-            self.callers[name] = found
+        # The mark can also come from the functions that call the one with the store.
+        self.callers, pointers, callbacks = collections.defaultdict(set), collections.defaultdict(set), set()
+        LATER = r"(?<![\w)\]])\[(?!&)[^\[\]]*\]\("   # a lambda that something else calls: [](void* m) { ... }
+        for f in self.functions.values():
+            for line in f.lines:
+                if m := re.search(r"\.(_fn_\w+) = \+\[\].*?_t->(\w+)\(", line): pointers[m[1]].add(m[2])   # a method of an interface
+                elif re.search(LATER, line): callbacks |= set(re.findall(r"\w+", line)) & self.functions.keys()
+        for name, f in self.functions.items():
+            text = "\n".join(line for line in f.lines if not re.search(LATER, line))
+            for x in re.findall(r"\b(\w+)(?:<\w+>)?\(", text):
+                if x in self.functions: self.callers[x].add(name)
+            for x in re.findall(r"\.(_fn_\w+)\)\(", text):
+                for g in pointers[x]: self.callers[g].add(name)
+        # What only the constructor calls. It runs everything at its end.
+        self.startup, new = set(), {name for name in self.functions if name == "Vt" or name.startswith("init_")}
+        while new:
+            self.startup |= new
+            new = {name for name, f in self.functions.items() if name not in self.startup | callbacks | self.exported and "VCoro" not in f.head
+                   and self.callers[name] and self.callers[name] <= self.startup}
+
+    def read_clocked_causes(self):
+        """A clock edge that runs a process also notes a cause, under the same condition, and the commit marks cells by that:
+        if ((_rose0[0] & 0x2ULL)) { _due |= 0x1ULL; } and, elsewhere, if ((((_rose0[0] & 0x2ULL)) != 0)) { try { seq1(); } ..."""
+        plain = lambda condition: re.sub(r"!= 0|[() ]", "", condition)
+        lines, causes, sites = [line for f in self.functions.values() for line in f.lines], collections.defaultdict(int), collections.defaultdict(list)
+        for line in lines:
+            if m := re.match(r"\s*if \((.*)\) \{ ((?:_(?:due|changed) \|= 0x[0-9a-f]+ULL; )+)\}$", line):
+                for x in re.findall(r"0x([0-9a-f]+)", m[2]): causes[plain(m[1])] |= int(x, 16)
+            elif m := re.match(r"\s*_due \|= (\w+) \? 0x([0-9a-f]+)ULL : 0;$", line): causes[m[1]] |= int(m[2], 16)
+            elif m := re.match(r"\s*\{ const uint64_t _new = -static_cast<uint64_t>\(\(_fired & 0x([0-9a-f]+)ULL\) != 0\);", line): self.causes[int(m[1], 16)] |= marks_of(line)
+        level, inside = 0, []   # the blocks that a line is in: (level, causes)
+        for line in lines:
+            if m := re.match(r"\s*if \((.*?)\) \{(?: |$)", line): inside.append((level, causes.get(plain(m[1]), 0)))
+            known = functools.reduce(int.__or__, (c for _, c in inside), 0)
+            for g in re.findall(r"\b(\w+)\(\)", line):
+                if g in self.functions: sites[g].append(known)
+            level += line.count("{") - line.count("}")
+            while inside and inside[-1][0] >= level: inside.pop()
+        for g, found in sites.items(): self.sets[g] |= functools.reduce(int.__and__, found)
+
+    def told(self, f, d, path=()):
+        """Whether cell d is marked, or everything runs, once function f has run: f does it, or each function that calls f."""
+        if f in self.startup or d in self.by_function[f] or self.sets[f] == (1 << 64) - 1 or any(self.sets[f] & cause and d in woken for cause, woken in self.causes.items()): return True
+        callers = self.callers[f] - {f}
+        # A coroutine goes on after a wait, when only another coroutine that waits for it is still there.
+        if "VCoro" in self.functions[f].head: callers = {g for g in callers if "VCoro" in self.functions[g].head}
+        return bool(callers or f in self.exported) and all(self.told(g, d, (*path, f)) for g in callers if g not in path)
+
+    def runs_all_after(self, f, v):
+        """Whether f runs all logic after its last store to v."""
+        text = "\n".join(self.functions[f].lines)
+        stores = [m.end() for m in re.finditer(rf"\b{v}\b", text) if STORE.match(text, m.end())]
+        return bool(stores) and (at := text.find("eval_comb0();", stores[-1])) >= 0 and "return" not in text[stores[-1]:at]
 
     # ---- the conditions of the proof
     def check(self):
         faults, facts = [], collections.Counter()
-        access = {c.bit: self.access(c.body) for c in self.cells}
+        # Forces that move because a cell stored what they follow count as a change from outside: _settle() runs the logic again.
+        forces = ("_apply_live_forces",) if self.sets["_apply_live_forces"] else ()
+        access = {c.bit: self.access(c.body, forces) for c in self.cells}
         readers, writers = collections.defaultdict(dict), collections.defaultdict(list)
+        later = collections.defaultdict(list)   # cells that store into the next value of a register: a <= b in an always_comb
         for c in self.cells:
             r, w = access[c.bit]
             for v, ranges in r.items(): readers[v][c.bit] = ranges
-            for v in w: writers[v].append(c)
+            for v in w:
+                stores = {m[1] for line in c.lines_with[v] for m in re.finditer(rf"(R0\.|N0\.)?\b{v}\b", line) if STORE.match(line, m.end())}
+                (later if stores == {"N0."} else writers)[v].append(c)
         clocked = self.clocked_groups()
         for d, name in clocked.items():
             text = "\n".join(self.functions[name].lines)
@@ -312,7 +479,7 @@ class Model:
                     if not self.wakes(c, v, d, ranges, access, set()): faults.append(("reader not marked", v, c.bit, d))
         outside = collections.defaultdict(set)   # variable: functions that write it
         for name in self.functions:
-            if not name.startswith(("_settle", "init_")) and name != "Vt":   # everything runs after init_...()
+            if name not in self.dead and not name.startswith(("_settle", "init_")) and name != "Vt":   # everything runs after init_...()
                 text = "\n".join(self.functions[name].lines)
                 stores = set(re.findall(r"\bq_[as]\d+_\w+\.commit\w*\(([as]\d+_\w+)", text)) & self.variables   # q_a7_ram.commit(a7_ram)
                 for v in self.access(self.functions[name].lines, tuple(self.functions))[1] | stores: outside[v].add(name)
@@ -321,15 +488,17 @@ class Model:
             for d in cells:
                 facts["register or input and reader"] += 1
                 if d in self.compared[v]: continue
-                bad = [f for f in outside[v] if not any(d in self.by_function[g] or any(self.sets[g] & cause and d in woken for cause, woken in self.causes.items())
-                                                        for g in self.callers[f])]
+                bad = [f for f in outside[v] if not self.told(f, d) and not self.runs_all_after(f, v)]
+                if later[v]: bad += [f"cell {c.bit}" for c in later[v]]   # only the commit, which compares, can wake d
                 if bad: faults.append(("change from outside not marked", v, d, sorted(bad)))
                 elif not outside[v] and not any(d in woken for woken in self.causes.values()): facts["never written"] += 1
         return faults, facts
 
     def wakes(self, c, v, d, ranges, access, seen):
         """Whether cell c marks d when these bits of v change: always, by comparing v, or by comparing all that v follows from."""
+        # One value that isn't compared makes the whole answer no, so each has to be looked at only once.
         if v in seen: return True   # v follows from itself and from values that are compared
+        seen.add(v)
         covered = []
         for condition, marks in c.wakes:
             if d not in marks: continue
@@ -338,15 +507,13 @@ class Model:
                 if re.fullmatch(rf"(?:R0\.)?{v}", value): return True
                 if re.search(rf"\b{v}\b", value):
                     m = re.search(rf"\b{v}\b", value)
-                    part = bits_read(value, m.start(), m.end())
-                    if re.match(rf"(?:R0\.)?{v}\[", value): part = "element"
+                    part = bits_read(value, m.start(), m.end(), self.elements.get(v))
                     covered.append(part)
+        if WHOLE in covered: return True
         if covered:
-            if "element" in covered: return True   # elements are not told apart here
-            for r in ranges:
-                if r is WHOLE or not all(any(lo <= b < hi for lo, hi in (x for x in covered if x)) for b in range(*r)): break
-            else: return True
-            if WHOLE in covered: return True
+            mask = lambda parts: functools.reduce(int.__or__, ((1 << high) - (1 << low) for low, high in parts), 0)
+            stored, read = self.parts_stored(c, v), -1 if WHOLE in ranges else mask(ranges)
+            if not (read if stored is None else read & stored) & ~mask(covered): return True   # all that c can change and d reads
         # v may change only together with values that are compared. The statements that store it, whole ones at the top of the
         # cell, give the same v again if nothing else that they read has changed.
         makes = [lines for lines in c.statements() if any(STORE.match(line, m.end()) for line in lines for m in re.finditer(rf"\b{v}\b", line)) or
@@ -354,7 +521,7 @@ class Model:
         if not makes: return False
         needs = set(self.access([line for lines in makes for line in lines])[0]) | {x for lines in makes for line in lines for x in re.findall(r"\bs\d+_\w+", line) if x in c.own}
         made = access[c.bit][1] | c.own
-        return all(self.wakes(c, r, d, {WHOLE}, access, seen | {v}) if r in made else self.changes_wake(r, d, access, seen | {v}) for r in needs - {v})
+        return all(self.wakes(c, r, d, {WHOLE}, access, seen) if r in made else self.changes_wake(r, d, access, seen) for r in needs - {v})
 
     def changes_wake(self, r, d, access, seen):
         """Whether every change of r, wherever it is made, marks d."""
@@ -370,6 +537,9 @@ def main():
     bad = 0
     for path in o.models:
         m = Model(path)
+        if not m.skips:
+            print(f"{path}: runs all its logic every time, nothing to check")
+            continue
         faults, facts = m.check()
         kinds = collections.Counter(f[0] for f in faults)
         print(f"{path}: {len(m.cells)} cells and {len(m.clocked_groups())} clocked groups, " + ", ".join(f"{n} pairs of {k}" for k, n in facts.items()) + (": " + ", ".join(f"{n} {k}" for k, n in kinds.items()) if faults else ": all hold"))

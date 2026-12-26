@@ -2,6 +2,7 @@
 // elements (IEEE 1800-2023 11.4.11), and a row with an unknown index reads as x and stores nothing (7.4.5).
 module fourarrays_pass(input logic [3:0] a [3], output logic [3:0] y [2:0]); assign y = a; endmodule
 module fourarrays(input logic clk);
+  logic [5:0] low = 4;
   int bad = 0, cycle = 0;
   logic [3:0] up [3] = '{4'd1, 4'bx01z, 4'd3}, down [2:0], late [3], piped [2:0], chosen [3], table_ [2][3], copy [2][3], back [1:0][2:0];
   bit [3:0] known [3]; logic [69:0] wide [2], wide2 [2], cube [2][2:0][2], cube2 [2][2:0][2]; logic pick = 1'bx, start; int row = 1; logic [1:0] at;
@@ -45,6 +46,9 @@ module fourarrays(input logic clk);
     cube = '{'{'{1, 2}, '{3, 4}, '{5, 70'hx}}, '{default: 70'hz}}; cube2 = cube; row = 1; cube2[1][row] = '{8, 9}; cube2[0][0] = cube2[1][row]; cube2[1][2][1] = 7;
     want(32, 48'({cube2[0][2][0][3:0], cube2[0][2][1][3:0], cube2[0][0][0][3:0], cube2[0][0][1][3:0], cube2[1][2][0][3:0], cube2[1][2][1][3:0], cube2[1][1][0][3:0], cube2[1][1][1][3:0]}), 48'b00001001010001001zzzz011110001001);
     want(33, 48'({cube[0][0][1][3:0], cube[1][1][1][3:0], cube[0][1][1][3:0]}), 48'b0xxxxzzzz0100);
+    // `low - 6` is unsigned because low is, and still counts as -2.
+    want(34, 48'(wide2[0][low - 6 +: 4]), 48'b010xx); wide2[0][low - 6 +: 4] = 4'b0111; want(35, 48'(wide2[0][3:0]), 48'b00001);
+    want(36, 48'(wide2[0][32'hffffffff -: 2]), 48'b0xx);
     if (bad == 0) $display("FOURARRAYS_OK");
     $finish;
   end
