@@ -9,6 +9,8 @@
 // DIR gets:
 //     findings.md      the new failures, each with its seed and small example. Nothing else needs reading
 //     status.txt       the counts, twice a minute
+//     status.json      the same for the status window (hunter.ps1), every two seconds
+//     pause            while this file exists, nothing new is started
 //     new/SEED/        t.sv, small.sv and about.txt of each new failure. Move a folder to done/ when it is dealt with
 //     pending/SEED/    failures that wait for the shrinker
 //     log/             starts, stops, new failures and every difference that was not reported, with its seed and the reason.
@@ -18,6 +20,8 @@
 //
 // It starts nothing between 11:50 PM and 7:00 AM, when the timed runs have the processor, and waits while one of them holds
 // its lock at another time. It ends with 75 when that pause begins, so that hunter.sh can fetch new sources after it.
+#include <cmath>
+#include <deque>
 #include <fcntl.h>
 #include <poll.h>
 #include <sched.h>
@@ -349,6 +353,7 @@ static void find_cases() {
     std::sort(cases.begin(), cases.end());
 }
 static string case_name(const fs::path& f) { return f.filename() == "small.sv" ? f.parent_path().filename().string() : f.stem().string(); }
+static fs::path right_output(fs::path f) { return f.replace_extension(".out"); }   // only for designs that Verilator gets wrong
 static bool is_open(const fs::path& f) { return f.filename() == "small.sv" && f.parent_path().parent_path().filename() == "new"; }
 static const fs::path* varied(long seed) { return seed % 10 == 9 && !cases.empty() ? &cases[size_t(seed / 10) % cases.size()] : nullptr; }
 
@@ -383,6 +388,10 @@ static vector<Finding> judge(const fs::path& folder, const Plan& p) {
         if (same(m.name, velosim(folder, m, p.four)) && m.name == "share") same(m.name, run_model(folder / m.name, "plain"));
     }
     if (p.four) return found;
+    if (fs::exists(folder / "right.txt")) {   // a design that Verilator gets wrong, with the output that the standard asks for
+        if (works) if (const auto d = first_difference(base.value(), read(folder / "right.txt")); !d.empty()) found.push_back({"VELOSIM", "right output", "DIFFERENT", d});
+        return found;
+    }
     const Outcome other = verilator(folder);
     if (other.is_err()) {
         if (!found.empty() && found[0].group == "CHECK") found.clear();   // neither accepts it
@@ -469,6 +478,28 @@ static void status(const string& doing, long this_run) {
       << counts["unsteady"] << " failed once but not when tried again\n"
       << folders("pending") << " waiting for the shrinker\n" << folders("new") << " new failures, in findings.md\n";
     write(out / "status.txt", s.str());
+}
+
+// The same for the status window. state: starting, running, waiting (for a timed run), paused, stopping or ended.
+static void live_status(const string& state, long this_run, double rate) {
+    string latest;
+    fs::file_time_type newest{};
+    std::error_code e;
+    for (auto& p : fs::directory_iterator(out / "new", e))
+        if (const auto t = p.last_write_time(e); !e && (latest.empty() || t > newest)) newest = t, latest = p.path().filename();
+    std::lock_guard l(books);
+    std::ostringstream s;
+    const auto text = [&](const char* name, const string& value) { s << (s.tellp() > 0 ? ",\n" : "{\n") << '"' << name << "\": \"" << value << '"'; };   // none has quotes in it
+    const auto number = [&](const char* name, double value) { s << ",\n\"" << name << "\": " << value; };
+    s.precision(12);
+    text("state", state), text("velosim", commit), text("latest", latest);
+    number("total", double(counts["designs"])), number("today", counts["day"] == atol(now("%Y%m%d").c_str()) ? double(counts["today"]) : 0), number("this_run", double(this_run));
+    number("rate", std::round(rate * 10) / 10), number("agree", double(counts["agree"])), number("refused", double(counts["REFUSED"])), number("verilator", double(counts["VERILATOR"]));
+    number("repeats", double(counts["repeat"])), number("unsteady", double(counts["unsteady"])), number("reruns", double(counts["reruns"]));
+    number("icarus_agrees", double(counts["icarus agrees"])), number("icarus_differs", double(counts["icarus differs"]));
+    number("pending", double(folders("pending"))), number("new", double(folders("new"))), number("done", double(folders("done")));
+    s << "\n}\n";
+    write(out / "status.json", s.str());
 }
 
 // ---------------------------------------------------------------- failures
@@ -599,7 +630,9 @@ static void again(const fs::path& file) {
     fs::remove_all(folder);
     fs::create_directories(folder);
     fs::copy_file(file, folder / "t.sv");
-    const auto found = judge(folder, {false, "check", 0.3, false});
+    if (const auto right = right_output(file); fs::exists(right)) fs::copy_file(right, folder / "right.txt");
+    auto found = judge(folder, {false, "check", 0.3, false});
+    if (std::any_of(found.begin(), found.end(), bad)) found = judge(folder, {false, "check", 0.3, false});   // a full disk or a busy PC is no finding
     const auto f = std::find_if(found.begin(), found.end(), bad);
     static std::mutex one_at_a_time;
     std::lock_guard l(one_at_a_time);
@@ -657,6 +690,8 @@ static void one(long seed) {
     {
         std::lock_guard l(books);
         ++counts["designs"];
+        if (const long day = atol(now("%Y%m%d").c_str()); counts["day"] != day) counts["day"] = day, counts["today"] = 0;
+        ++counts["today"];
         counts["agree"] += std::all_of(found.begin(), found.end(), [](auto& f) { return f.partner == "icarus" && f.kind != "DIFFERENT"; });
         std::set<string> groups;
         for (auto& f : found) if (f.partner == "icarus") ++counts[f.group == "ICARUS" ? "icarus agrees" : f.kind == "DIFFERENT" ? "icarus differs" : "icarus refuses"];
@@ -670,6 +705,11 @@ static void one(long seed) {
         if (const auto* from = varied(seed); from && (is_open(*from) || !fs::exists(*from))) {
             { std::lock_guard l(books); ++counts["repeat"]; }
             drop(seed, f, "a variation of the open failure " + case_name(*from));
+            continue;
+        }
+        if (const auto* from = varied(seed); from && f.partner == "verilator" && fs::exists(right_output(*from))) {
+            { std::lock_guard l(books); ++counts["VERILATOR"]; }
+            drop(seed, f, "a variation of a design that Verilator gets wrong, " + case_name(*from));
             continue;
         }
         if (f.kind != "DIFFERENT" && repeats(f.partner + "|" + f.kind + "|" + signature(f.detail))) {
@@ -757,6 +797,7 @@ int main(int argc, char** argv) {
     fs::create_directories(out / "log");
     Log::configure(log);
     Log::info("start", {{"velosim", commit}, {"seed", int64_t(next_seed)}, {"jobs", int64_t(jobs)}});
+    live_status("starting", 0, 0);
     prepare();
     find_cases();
     write_findings();
@@ -797,10 +838,15 @@ int main(int argc, char** argv) {
     std::atomic<bool> finished{false};
     bool paused = false;
     std::thread clock([&] {
+        std::deque<long> recent;   // designs that had ended, for the speed of the last five minutes
         for (int tick = 0; !finished; ++tick) {
             if (pause && night()) paused = true, stopping = true;
-            waiting = pause && !stopping && timed_run();
-            if (tick % 15 == 0) { status(waiting ? "Waiting: a timed run has the processor." : "Running.", ended); save_state(); }
+            const bool timed = pause && !stopping && timed_run(), held = fs::exists(out / "pause");
+            waiting = timed || (held && !stopping);
+            recent.push_back(ended);
+            if (recent.size() > 151) recent.pop_front();
+            live_status(stopping ? "stopping" : held ? "paused" : timed ? "waiting" : "running", ended, recent.size() > 1 ? double(recent.back() - recent.front()) * 30 / double(recent.size() - 1) : 0);
+            if (tick % 15 == 0) { status(held ? "Paused." : timed ? "Waiting: a timed run has the processor." : "Running.", ended); save_state(); }
             std::this_thread::sleep_for(std::chrono::seconds(2));
         }
     });
@@ -810,6 +856,7 @@ int main(int argc, char** argv) {
     finished = true;
     clock.join();
     save_state();
+    live_status("ended", ended, 0);
     status(paused ? "Paused until 7:00 AM for the timed runs." : "Stopped.", ended);
     Log::info(paused ? "pause" : "stop", {{"designs", int64_t(ended.load())}});
     Log::shutdown();

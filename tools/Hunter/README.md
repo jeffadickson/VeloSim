@@ -10,7 +10,11 @@ tools/Hunter/hunter.sh --count 100   # this many
 
 `hunter.sh` needs what tools/RandomDesigns needs, Icarus and GitHub access. It fetches and builds the newest main and runs
 `hunter.cpp`, except between 11:50 PM and 7:00 AM. It keeps clones, builds and scratch files in `ROOT` (`~/velosim-random`) and results in
-`OUT` (`/mnt/j/dev/hunter`). `touch ~/velosim-random/stop` stops it, and the next start goes on with the next seed.
+`OUT` (`/mnt/j/dev/hunter`). A stop loses nothing: the next start goes on with the next seed.
+
+`hunter.ps1` is a window for Windows that starts Hunter if it does not run and shows what it does, with keys to pause, resume and stop.
+Closing it leaves Hunter running. `hunter.sh` copies it to `OUT`, and `powershell -File J:\dev\hunter\hunter.ps1 -Install` makes both start at
+sign-in (`-Uninstall` undoes that). Without the window, `touch OUT/stop` stops Hunter, and it starts nothing new while `OUT/pause` exists.
 
 - `findings.md` has the new failures with seed and small example, and is the only file to read. `status.txt` has the counts.
 - A failure is tried twice, then shrunk. Where VeloSim and Verilator differ, Verilator without its optimizer and Icarus decide, if they can.
@@ -22,7 +26,8 @@ tools/Hunter/hunter.sh --count 100   # this many
 - Two of ten designs are plain (`gen.py --plain`), so that Icarus can run about two thirds of them. It is compared even where VeloSim and Verilator
   agree, because both can be wrong. Icarus 12 is wrong by itself in about 1 of 20, so for now these are only counted and logged ("Icarus is alone").
 - Every fault goes back in. `cases/` and the small examples in `new/` and `done/` run once on every new VeloSim. An open failure that is gone moves
-  to `done/` by itself, and one that comes back is reported. One design of ten is a variation of such an example (`vary.py`): another width, sign,
+  to `done/` by itself, and one that comes back is reported. Where Verilator gets a case wrong, `cases/NAME.out` has the right
+  output, checked by hand against the standard, and Verilator is not asked. One design of ten is a variation of such an example (`vary.py`): another width, sign,
   operator, constant or clock edge. Faults in variations of an open failure count as repeats.
 - Three of ten designs run on a model built with `-O3 -march=native`, one on a four-state model, and the others on quick builds.
 - It uses six processors at most (`--jobs`) at the lowest priority, and waits while a speed run or nightly holds its lock.

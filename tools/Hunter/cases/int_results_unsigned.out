@@ -1,0 +1,8 @@
+dy 1 q 1 as.num 1 as.size 1 exists 1
+s.len 1 getc 1 cmp 1 atoi 1 e.num 1
+size 1 bits 1 countones 1 clog2 1 countbits 1 dims 1
+mb 1 c 1 tpa 1 vpa 1
+sub 1 1 1
+sum 1 min 1
+time 0 urandom 0 rtb 1
+cast 1 rand 1

@@ -1,0 +1,145 @@
+<#
+Starts Hunter if it does not run, and shows its status. Closing the window leaves Hunter running.
+
+    powershell -File hunter.ps1              # start and show
+    powershell -File hunter.ps1 -NoStart     # only show
+    powershell -File hunter.ps1 -Install     # start with Windows, by a shortcut in the Startup folder. -Uninstall takes it away
+    powershell -File hunter.ps1 -Once        # print the status once
+
+hunter.sh copies this file to its folder of results, and this script reads and writes only there: status.json (hunter.cpp, every two
+seconds), phase.txt and alive (hunter.sh), pause and stop (this script). ASCII only, because Windows PowerShell 5.1 reads it.
+#>
+param([switch]$NoStart, [switch]$Install, [switch]$Uninstall, [switch]$Once, [string]$Out = $PSScriptRoot,
+      [string]$Distro = 'Ubuntu-24.04', [string]$Command = 'exec ~/velosim-random/src/VeloSim/tools/Hunter/hunter.sh')
+
+$link = Join-Path ([Environment]::GetFolderPath('Startup')) 'Hunter.lnk'
+if ($Uninstall) { if (Test-Path $link) { Remove-Item $link }; "Hunter no longer starts with Windows."; exit }
+if ($Install) {
+    $s = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+    $s.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    $s.Arguments = "-NoProfile -File `"$(Join-Path $Out 'hunter.ps1')`""
+    $s.WorkingDirectory = $Out
+    $s.Description = 'Hunter: random designs for VeloSim'
+    $s.Save()
+    "Hunter starts with Windows: $link"; exit
+}
+
+function Test-Alive { if ((Read-Text 'phase.txt') -in 'stopped', 'failed') { return $false }; $f = Get-Item (Join-Path $Out 'alive') -ErrorAction SilentlyContinue; $f -and ((Get-Date) - $f.LastWriteTime).TotalSeconds -lt 20 }
+function Test-File($name) { Test-Path (Join-Path $Out $name) }
+function Set-Mark($name, [bool]$on) {
+    $f = Join-Path $Out $name
+    if ($on) { [IO.File]::WriteAllText($f, '') } elseif (Test-Path $f) { Remove-Item $f }
+}
+function Start-Hunter {
+    $script:started = Get-Date
+    # A hidden window of its own, so that Hunter outlives this one. hunter.sh ends by itself if another one runs.
+    Start-Process wsl.exe -WindowStyle Hidden -ArgumentList "-d $Distro -e bash -lc `"$Command`""
+}
+function Read-Text($name) { try { [IO.File]::ReadAllText((Join-Path $Out $name)).Trim() } catch { '' } }
+
+$e = [string][char]27
+$color = @{ green = "$e[92m"; yellow = "$e[93m"; red = "$e[91m"; cyan = "$e[96m"; dim = "$e[90m"; bold = "$e[1m"; off = "$e[0m" }
+$bar = [string][char]0x2500
+$script:started = [datetime]::MinValue
+$script:last = $null
+$script:message = ''
+$script:asked = $null   # when S was pressed, which asks for a Y
+
+function Get-Status {
+    $s = $null
+    try { $s = Read-Text 'status.json' | ConvertFrom-Json } catch { }
+    if ($s) { $script:last = $s }
+    $phase, $detail = (Read-Text 'phase.txt') -split ' ', 2
+    $r = @{ data = $script:last; alive = [bool](Test-Alive) }
+    if (-not $r.alive) {
+        $r.word, $r.why, $r.color = if (((Get-Date) - $script:started).TotalSeconds -lt 30) { 'STARTING', '', 'yellow' }
+            elseif ($phase -eq 'failed') { 'FAILED', 'It could not be built. See ~/velosim-random/hunter.log in WSL. Press N to try again.', 'red' }
+            else { 'NOT RUNNING', 'Press N to start it.', 'red' }
+        return $r
+    }
+    $state = if ($phase -eq 'running' -and $r.data) { $r.data.state } else { $phase }
+    $r.word, $r.why, $r.color = if (Test-File 'stop') { 'STOPPING', 'It finishes the designs that are running.', 'yellow' }
+        elseif ($phase -eq 'night' -or $state -eq 'stopping') { 'PAUSED', 'Until 7:00 AM, for the timed runs of the night.', 'yellow' }
+        elseif (Test-File 'pause') { 'PAUSED', 'Until you press R.', 'yellow' }
+        elseif ($phase -eq 'building') { 'BUILDING', "The newest VeloSim, $detail. This takes about 15 minutes.", 'cyan' }
+        elseif ($phase -eq 'fetching') { 'FETCHING', 'The newest VeloSim.', 'cyan' }
+        elseif ($state -eq 'waiting') { 'WAITING', 'A timed run has the processor. It goes on by itself.', 'yellow' }
+        elseif ($state -in 'starting', 'ended') { 'STARTING', '', 'yellow' }
+        else { 'RUNNING', '', 'green' }
+    $r
+}
+
+function Format-Status($r) {
+    $d = $r.data
+    $c = $color
+    $line = { param($name, $value, $note = '', $tint = '') '  {0,-22}{1}{2,9:N0}{3}  {4}{5}{3}' -f $name, $c[$tint], $value, $c.off, $c.dim, $note }
+    "  $($c.bold)HUNTER$($c.off)   random designs for VeloSim"
+    '  ' + $c.dim + ($bar * 66) + $c.off
+    "  $($c[$r.color])$($c.bold)$($r.word)$($c.off)  $($r.why)"
+    ''
+    if ($d) {
+        $rate = if ($r.word -eq 'RUNNING') { '{0:N1} a minute' -f $d.rate } else { '' }
+        & $line 'Designs today' $d.today $rate 'bold'
+        & $line 'Designs in total' $d.total
+        ''
+        & $line 'Agree' $d.agree '' 'green'
+        & $line 'Refused' $d.refused 'Verilator or the four-state model cannot read them'
+        & $line 'Verilator''s faults' $d.verilator 'known, only counted'
+        & $line 'Repeats' $d.repeats 'of a failure that is reported'
+        & $line 'Compared with Icarus' ($d.icarus_agrees + $d.icarus_differs) "$($d.icarus_differs) differ"
+        & $line 'Being shrunk' $d.pending
+        ''
+        $tint = if ($d.new) { 'red' } else { 'green' }
+        & $line 'NEW FAILURES' $d.new $(if ($d.new) { "latest: $($d.latest)" } else { 'none' }) $tint
+        ''
+        "  VeloSim $($d.velosim)"
+    } else { '  No counts yet.' }
+    '  ' + $c.dim + ($bar * 66) + $c.off
+    if ($script:asked) { "  $($c.yellow)Stop Hunter until the next sign-in? Press Y to stop, any other key to go on.$($c.off)" }
+    elseif ($r.alive) { "  P pause   R resume   S stop   F failures   Q close this window" }
+    else { "  N start   F failures   Q close this window" }
+    "  $($c.dim)$(if ($script:message) { $script:message } else { 'Hunter goes on when you close this window.' })$($c.off)"
+}
+
+if (-not $NoStart -and -not $Once -and -not (Test-Alive)) { Start-Hunter }
+[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
+if ($Once) { Format-Status (Get-Status); exit }
+
+$Host.UI.RawUI.WindowTitle = 'Hunter'
+$shown = ''
+$next = [datetime]::MinValue
+[Console]::CursorVisible = $false
+Clear-Host
+try {
+    while ($true) {
+        while ([Console]::KeyAvailable) {
+            $key = [string][char]::ToUpperInvariant([Console]::ReadKey($true).KeyChar)
+            $next = [datetime]::MinValue
+            if ($script:asked) {
+                $script:asked = $null
+                if ($key -eq 'Y') { Set-Mark 'stop' $true; $script:message = 'Told Hunter to stop.' }
+                continue
+            }
+            $alive = Test-Alive
+            switch ($key) {
+                'P' { if ($alive) { Set-Mark 'pause' $true; $script:message = 'Paused. Designs that are running finish first.' } }
+                'R' { if ($alive) { Set-Mark 'pause' $false; $script:message = 'Resumed.' } }
+                'S' { if ($alive) { $script:asked = Get-Date } }
+                'N' { if (-not $alive) { Start-Hunter; $script:message = 'Starting Hunter.' } }
+                'F' { Start-Process notepad.exe (Join-Path $Out 'findings.md') }
+                'Q' { exit }
+            }
+        }
+        if ((Get-Date) -ge $next) {
+            $next = (Get-Date).AddSeconds(1)
+            $r = Get-Status
+            $lines = @(Format-Status $r)
+            $size = "$([Console]::WindowWidth)x$([Console]::WindowHeight)"
+            $text = ($lines | Select-Object -First ([Math]::Max(1, [Console]::WindowHeight - 1)) | ForEach-Object { "$_$e[K" }) -join "`r`n"
+            if ("$size$text" -ne $shown) { $shown = "$size$text"; [Console]::Write("$e[H$text$e[0J") }
+            $title = "Hunter: $($r.word.ToLower())" + $(if ($r.data.new) { ", $($r.data.new) new failures" })
+            if ($Host.UI.RawUI.WindowTitle -ne $title) { $Host.UI.RawUI.WindowTitle = $title }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+} finally { [Console]::CursorVisible = $true }

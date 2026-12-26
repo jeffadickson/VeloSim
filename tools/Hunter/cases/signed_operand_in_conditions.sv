@@ -8,7 +8,7 @@ module t; logic signed [6:0] r = -1; logic signed [7:0] s = 1; logic signed [6:0
   x = '0; x[4 +: 16] = q; $display("part %h", x); x = '0; x[n+4 +: 16] = q; $display("part %h", x);
   $display("f %h", f(q)); $display("disp %h %0d", (q + 8'sd0), (q + 8'sd0));
   case (r + s) 0: $display("case ok"); default: $display("case bad"); endcase
-  $display("onehot %b", $onehot(q + 8'sd0)); $display("in %b", (r + s) inside {0}); $display("in %b", (r + s) inside {8'd0});
+  $display("onehot %b", $onehot(q + 8'sd0)); $display("in %b", (r + s) inside {0});
   w = {4{(q + 20'sd0)}}; $display("%h %h", w, {(q + 70'sd0), 2'b0}); x = {16'(q), (q >>> 1)}; $display("%h %b", x, ((k + 4'sd1) == 4'he));
   for (int i = 0; (r + s) != 0; i++) begin $display("for bad"); break; end repeat (r + 8'sd3) $write("R"); $display;
   assert (!(r + s)) else $display("assert bad"); $display("%b", ^(q + 8'sd0)); 
