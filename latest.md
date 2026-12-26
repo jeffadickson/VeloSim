@@ -11,11 +11,12 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | CVFPU | random double and single precision operations | 796.2K | 994.3K | 1.25x faster (uncertain) | +6% | skipped | same |
 | PicoRV32 | Dhrystone | 1.31M | 1.79M | 1.36x faster (uncertain) | -67% | skipped | same |
 | XuanTie-E902 | cmark | 200.1K | 292.9K | 1.46x faster (uncertain) | -31% | skipped | differ |
-| JPEG | decodes a 256 x 192 picture | 845.7K | 1.41M | 1.67x faster (uncertain) | -51% | skipped | not compared |
+| JPEG | decodes a 256 x 192 picture | 845.7K | 1.41M | 1.67x faster (uncertain) | -51% | skipped | same |
 | FFT-parallel | 64 points, 1 block per clock | 352.4K | 616.6K | 1.75x faster (uncertain) | -12% | skipped | same |
 | FIR-bank | 32 taps, 16 channels | 1.19M | 2.13M | 1.79x faster (uncertain) | -53% | skipped | same |
 | RV32I | Fibonacci loop | 3.23M | 5.98M | 1.85x faster (uncertain) | -22% | skipped | same |
 | ChaCha20 | key stream blocks | 2.01M | 4.56M | 2.27x faster (uncertain) | -59% | skipped | same |
+| SDRAM | random bursts | 1.51M | 3.57M | 2.37x faster (uncertain) | -62% | skipped | not compared |
 | AES | encrypts and decrypts blocks | 1.37M | 3.38M | 2.47x faster (uncertain) | -49% | skipped | same |
 | SHA256 | hashes blocks | 2.15M | 5.80M | 2.70x faster (uncertain) | -56% | skipped | same |
 | FIR-direct | 64 taps, 1 channel | 1.54M | 7.40M | 4.81x faster (uncertain) | -56% | skipped | same |
@@ -44,6 +45,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - SHA256 (7.7 MB): wavetools same in 0.38 s, WaveForge same in 0.06 s. Values written twice at one time: VeloSim 0, Verilator 0
 - ChaCha20 (22.0 MB): wavetools same in 0.34 s, WaveForge same in 0.05 s. Values written twice at one time: VeloSim 0, Verilator 0
 - CVFPU (78.8 MB): wavetools same in 2.08 s, WaveForge same in 0.53 s. Values written twice at one time: VeloSim 0, Verilator 0
+- JPEG (3.2 MB): wavetools same in 0.14 s, WaveForge same in 0.05 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -103,6 +105,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 5.2%, line `11864: vsim_rt::copy_registers<NbaRegs0>(R0, N0);`
   - 2.5%, line `89: if constexpr (Whole && sizeof(next) <= 256) now = next;`
   - 2.3%, line `80: bool empty() const { return first >= end; }`
+- **SDRAM**: `_settle_plain0` 24% (was 22%), `eval_p0` 15% (was 18%), `commit0` 10% (was 9%), `void Vt::_seq_group0_75<false>` 9% (was 8%), `void Vt::_seq_group0_1<false>` 8% (was 8%)
+  - 5.7%, line `1416: for (const Nba& w : q_a252_mem) a252_mem[w.idx] = static_cast<uint16_t>((static_cast<uint64_t>(a252_mem[`
+  - 4.6%, line `2017: R0.s258_stage = static_cast<uint16_t>(((static_cast<uint64_t>(s260_read) != 0) ? vsim_ard(a252_mem, stat`
+  - 3.1%, line `1206: _choose_version();`
 
 ## Uncertain timings
 
@@ -120,5 +126,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - ChaCha20: Windows was 91% busy before the runs, Windows was 88% busy after the runs, Windows was up to 100% busy between the runs, VeloSim's runs went from 2.67M to 5.63M, Verilator's runs went from 1.26M to 2.58M
 - CVFPU: Windows was 66% busy before the runs, Windows was 100% busy after the runs, Windows was up to 58% busy between the runs, VeloSim's runs went from 845.3K to 1.01M, Verilator's runs went from 426.3K to 811.7K
 - JPEG: Windows was 93% busy before the runs, Windows was 82% busy after the runs, Windows was up to 94% busy between the runs, VeloSim's runs went from 1.24M to 1.75M, Verilator's runs went from 762.5K to 970.7K
+- SDRAM: Windows was 64% busy before the runs, Windows was 99% busy after the runs, Windows was up to 100% busy between the runs, VeloSim's runs went from 3.23M to 7.32M, Verilator's runs went from 1.38M to 2.08M
 
 The run was still going when this was written.
