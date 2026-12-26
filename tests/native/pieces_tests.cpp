@@ -56,6 +56,11 @@ int main(int argc, char** argv) {
         auto p = divide_header(source + "};\n", options);
         check(p.error.empty() && p.moved.size() == 1 && has(all(p), "__attribute__((noinline, optnone)) M::M() { go(); }"),
               "a short constructor of a large class moves");
+        std::string marked = source;
+        marked.replace(marked.find("M() {"), 0, "VSIM_START_VALUES ");
+        p = divide_header(marked + "};\n", options);
+        check(p.error.empty() && p.moved.size() == 1 && has(all(p), "__attribute__((noinline, optnone)) M::M() { go(); }"),
+              "a constructor for start values moves without its mark");
         options.plain_constructor_class = 50'000;
         p = divide_header(source + "};\n", options);
         check(p.error.empty() && p.moved.empty(), "a short constructor of a small class stays");

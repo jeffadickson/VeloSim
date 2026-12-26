@@ -36817,11 +36817,12 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             // with Clang 19). A model with very many signals inherits them from classes below that limit.
             constexpr size_t kMembersPerClass = 50000;
             o.insert(signals_at, others);
-            std::string classes, list;
+            // Clang needs minutes to optimize the constructors of such classes, which only store start values once.
+            std::string classes = "#if defined(__clang__)\n#define VSIM_START_VALUES [[clang::optnone, clang::noinline]]\n#else\n#define VSIM_START_VALUES\n#endif\n", list;
             for (size_t i = 0; i < plain.size(); ++i) {
                 if (i % kMembersPerClass == 0) {
                     const std::string name = cls + "_members" + std::to_string(i / kMembersPerClass);
-                    classes += (i ? "};\n" : "") + ("struct " + name + " {\n");
+                    classes += (i ? "};\n" : "") + ("struct " + name + " {\n  VSIM_START_VALUES " + name + "() {}\n");
                     list += (i ? ", " : " : ") + name;
                 }
                 classes += plain[i];
