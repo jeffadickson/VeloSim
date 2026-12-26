@@ -59,7 +59,7 @@ int main(int argc, char** argv) {
         std::string marked = source;
         marked.replace(marked.find("M() {"), 0, "VSIM_START_VALUES ");
         p = divide_header(marked + "};\n", options);
-        check(p.error.empty() && p.moved.size() == 1 && has(all(p), "__attribute__((noinline, optnone)) M::M() { go(); }"),
+        check(p.error.empty() && p.moved.size() == 1 && p.moved[0].plain && has(all(p), "__attribute__((noinline, optnone)) M::M() { go(); }"),
               "a constructor for start values moves without its mark");
         options.plain_constructor_class = 50'000;
         p = divide_header(source + "};\n", options);
