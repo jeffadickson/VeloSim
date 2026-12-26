@@ -1215,6 +1215,17 @@ protected:
         return p;
     }
 
+    // The labels of a variable, an argument or a result whose type is an enumeration.
+    void name_values(Sig* s) {
+        Node* const type = unwrap_ts(ref1(s->node, "Typespec"));
+        if (!type || type->object_type() != OT::EnumTypespec) return;
+        for (Node* label : lst(type, "Enum_consts")) {
+            const ConstVal value = parse_const(label);
+            if (value.ok) s->enum_vals.emplace_back(value.v(), label->name());
+            else unsupported(label, "unresolved enumeration member");
+        }
+    }
+
     static bool is_signed_var(Node* n) {
         if (n->get_field_bool("VpiSigned")) return true;
         // C# records an explicit unsigned atom in its matching typespec.
@@ -1814,13 +1825,7 @@ protected:
                     s->vkind = 5;
                     has_named_events_ = true;
                 } else if (v->object_type() == OT::EnumVar) {
-                    if (Node* ets = unwrap_ts(ref1(v, "Typespec")); ets && ets->object_type() == OT::EnumTypespec) {
-                        for (Node* ec : lst(ets, "Enum_consts")) {
-                            ConstVal cv = parse_const(ec);
-                            if (!cv.ok) { unsupported(ec, "unresolved enumeration member"); continue; }
-                            s->enum_vals.emplace_back(cv.v(), ec->name());
-                        }
-                    }
+                    name_values(s);
                 } else if (Node* fts = unwrap_ts(ref1(v, "Typespec")); fts && fts->object_type() == OT::InterfaceTypespec) {
                     init_vif_sig(s, fts);
                 } else if (!opts_.four_state && fts && fts->object_type() == OT::StructTypespec &&
@@ -2351,13 +2356,7 @@ protected:
             s->cls = resolve_class_of_var(v);
             any_oop_ = true;
         } else if (v->object_type() == OT::EnumVar) {
-            if (Node* ets = unwrap_ts(ref1(v, "Typespec")); ets && ets->object_type() == OT::EnumTypespec) {
-                for (Node* ec : lst(ets, "Enum_consts")) {
-                    ConstVal cv = parse_const(ec);
-                    if (!cv.ok) { unsupported(ec, "unresolved enumeration member"); continue; }
-                    s->enum_vals.emplace_back(cv.v(), ec->name());
-                }
-            }
+            name_values(s);
         }
         if (extract_range(v, s->left_range, s->right_range, &s->packed_ranges)) {
             s->has_range = true;
@@ -2575,6 +2574,7 @@ protected:
         if (!p->is_task) {
             if (Node* rv = ref1(f, "Return")) {
                 p->ret = new_sig(rv, "_ret", p->rw, p->rsgn, true);
+                name_values(p->ret);
                 note_container_return(p, rv);
                 if (p->ret_akind) {
                     // A string element does not make the function a scalar string.
@@ -2734,6 +2734,7 @@ protected:
                 s->w = 64;
                 ensure_mixed_record_type(its);
             }
+            if (s->vkind == 0) name_values(s);
             if (owner && dcode==1) {
                 auto* type=unwrap_ts(ref1(io,"Typespec"));
                 for (auto* field:owner->arr_fields)
@@ -10310,6 +10311,7 @@ protected:
                     Sig* s = new_sig(ag, is_ix ? "_wp" : "_wi", static_cast<uint32_t>(sz), is_signed_var(ag), true);
                     s->cpp = is_ix ? "_wp" : "_wi";
                     if (ag->object_type() == OT::StringVar) s->vkind = 2;
+                    name_values(s);
                     if (ag->object_type() == OT::ClassVar) {
                         s->vkind = 3;
                         s->cls = resolve_class_of_var(ag);
@@ -13114,6 +13116,16 @@ protected:
         return code+"    }\n";
     }
 
+    // The enumeration of a single element that is selected from an array or from a packed array.
+    Node* element_enum(Node* select) {        const Ref from = base_of(select);
+        if (resolve_arr_expr(select) || (!from.arr && !from.sig)) return nullptr;
+        Node* type = from.arr ? from.arr->ets : from.sig->node ? ref1(from.sig->node, "Typespec") : nullptr;
+        for (type = unwrap_ts(type); type && (type->object_type() == OT::ArrayTypespec || type->object_type() == OT::PackedArrayTypespec);)
+            type = unwrap_ts(ref1(type, "Elem_typespec"));
+        // A narrower select takes bits of an element, a wider one takes several.
+        return type && type->object_type() == OT::EnumTypespec && self(select).w == ts_width(type) ? type : nullptr;
+    }
+
     std::string gen_fmt_list(std::span<Node* const> args, size_t first, std::string* pre_out = nullptr, const std::string& I = "", bool display = false) {
         std::string list;
         int k = 0;
@@ -13124,10 +13136,14 @@ protected:
             const bool path=a->object_type()==OT::HierPath;
             const Fn* const called=a->object_type()==OT::FuncCall || a->object_type()==OT::MethodFuncCall ? resolve_any_fn_call(a) : nullptr;
             const bool returns=called && called->ret && called->ret->node && !called->ret_str;
-            if (a->object_type()==OT::Operation || a->object_type()==OT::BitSelect || path || returns ||
+            Node* const named=a->object_type()==OT::RefObj && ref1(a,"Actual_group") && ref1(a,"Actual_group")->object_type()==OT::Parameter ? ref1(a,"Actual_group") : nullptr;
+            const Arr* const taken=a->object_type()==OT::MethodFuncCall && (a->name()=="pop_front" || a->name()=="pop_back") && ref1(a,"Prefix") ? resolve_arr_expr(ref1(a,"Prefix")) : nullptr;
+            if (a->object_type()==OT::Operation || a->object_type()==OT::BitSelect || path || returns || taken || named ||
                 (a->object_type()==OT::PartSelect && a->get_field_bool("VpiStructMember"))) {
                 auto* domain=path ? (resolve_vif_member(a).ok || is_str_expr(a) || resolve_arr_expr(a) ? nullptr : enum_member_type(a))
-                                  : unwrap_ts(ref1(returns ? called->ret->node : a,"Typespec"));
+                                  : unwrap_ts(ref1(returns ? called->ret->node : named ? named : a,"Typespec"));
+                if (taken && taken->axes.empty()) domain=unwrap_ts(taken->ets);
+                if (a->object_type()==OT::BitSelect && !(domain && domain->object_type()==OT::EnumTypespec)) domain=element_enum(a);
                 if (domain && domain->object_type()==OT::EnumTypespec && ts_width(domain)<=64) {
                     auto sw=self(a);
                     if (sw.w!=ts_width(domain)) unsupported(a,"inconsistent enum format width");
