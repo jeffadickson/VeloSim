@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Finds the merge that brought a failure of Hunter's, by building older versions of VeloSim and the front end.
 
-    blame.py FOLDER --root ~/velosim-random --partner PARTNER [--back 30] [--jobs 3]
+    blame.py FOLDER --root ~/velosim-random --partner PARTNER [--back 120] [--jobs 3]
 
 FOLDER has small.sv or t.sv, and gets since.txt with the answer. A version is what the main branches of both repositories were at one
 time, because some changes only work as a pair. The oldest version is tried first: most failures of random designs were always there.
@@ -101,7 +101,7 @@ def search(pairs, state):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("folder", type=Path); p.add_argument("--root", type=Path, required=True); p.add_argument("--partner", default="verilator-O0")
-    p.add_argument("--back", type=int, default=30); p.add_argument("--jobs", type=int, default=3)
+    p.add_argument("--back", type=int, default=120); p.add_argument("--jobs", type=int, default=3)
     a = p.parse_args()
     design = next(f for f in (a.folder / "small.sv", a.folder / "t.sv") if f.exists()); shrink = Path(__file__).parents[1] / "RandomDesigns/shrink.py"
     v = Versions(a.root.expanduser(), a.jobs); pairs = v.list(a.back); known = {}

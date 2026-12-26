@@ -42,6 +42,9 @@ def lint(folder):
     return code, set(re.findall(r"Warning-(\w+)", out)) & set(WARNINGS)
 
 
+SIGNAL = '"RP SIG %m %0t %h"'   # printed by a design that is cut down to one wrong signal
+
+
 def classify(src, partner, front=False, strict=True, usual=()):
     """The class of the first thing that goes wrong, "same", or None for a design that proves nothing. With front, only the front end runs.
     usual: warnings that the first design has too, which then say nothing.
@@ -56,8 +59,11 @@ def classify(src, partner, front=False, strict=True, usual=()):
             return f"velosim {failed[0]}" if failed else "same"
         for name, kind, detail in run.compare(Path(folder), [partner]):
             if kind == "same": continue
+            # A process that never ran leaves a 0, which is another fault than a wrong number. Small designs slip from one to the other easily.
+            values = re.search(r"(\w+) for (\w+)", detail) if strict and SIGNAL in src else None
+            zeros = "".join(" 0" if not v.strip("0") else " 1" for v in values.groups()) if values else ""
             # An x that appears only in the four-state model is another class than a wrong number.
-            return f"{name} {kind}" + (" x" if partner == "four" and kind == "DIFFERENT" and "x" in detail.split(" for ")[0].lower().split(": ")[-1] else "")
+            return f"{name} {kind}" + (" x" if partner == "four" and kind == "DIFFERENT" and "x" in detail.split(" for ")[0].lower().split(": ")[-1] else "") + zeros
         return "same"
 
 
@@ -387,11 +393,14 @@ def main():
     sim.RUN_SECONDS = 5   # these designs take far less than a second, and a cut can make one that never ends
     begun, size, tried = time.time(), 0, set(); end = begun + a.limit
     front = want.startswith("velosim front end"); strict = "DIFFERENT" in want
+    def same(new):   # the print of the wrong signal has to stay as it is
+        return (SIGNAL not in src or SIGNAL in new) and (classify(new, a.against, front, strict, usual) or "").startswith(want)
     while time.time() < end and size != len(src):
         size = len(src)
         look = lambda s: first_wrong(s, a.against) if strict and '"RP SIG' not in s else ()
         for candidates in (look, cones, without_lines, without_ports, shorter_expressions, smaller_names):
-            src = climb(src, candidates, lambda c: classify(c, a.against, front, strict, usual) == want, a.jobs, end, out.write_text, tried)
+            src = climb(src, candidates, same, a.jobs, end, out.write_text, tried)
+            if strict and SIGNAL in src and candidates in (look, all_cones, cones): want = classify(src, a.against, front, strict, usual) or want
             print(f"{time.time() - begun:.0f} s", candidates.__name__.replace("<lambda>", "first_wrong"), len(src), "bytes", src.count("\n"), "lines", len(tried), "useless cuts", flush=True)
     out.write_text(src)
     if strict: list(first_wrong(src, a.against))   # prints its signals

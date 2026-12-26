@@ -37,7 +37,7 @@ sign-in (`-Uninstall` undoes that). Without the window, `touch OUT/stop` stops H
   designs into legal and illegal ones, because VeloSim's front end follows it. `status.txt` has the counts by who refuses, and the
   most common messages with a seed. Without slang (`SLANG` or `SLANG_HOME`) they say "not judged".
 - `since.txt` in a failure's folder, and `findings.md`, say which merge brought it. `blame.py` builds older pairs of VeloSim and the front end for
-  that, back to 30 merges, and keeps the builds in `ROOT/versions`.
+  that, back to 120 merges, and keeps the builds in `ROOT/versions`.
 - It runs at the lowest priority with six designs at once (`--jobs`), and with as many as there are processors (`--most`) when nobody has touched
   the keyboard or mouse for three minutes. Less when memory is short, and nothing below 10 GB of free disk. It waits while a speed run or nightly
   holds its lock, and goes down to two while something holds an `flock` on `~/velosim-pr/lock`, which is for tests of pull requests.
