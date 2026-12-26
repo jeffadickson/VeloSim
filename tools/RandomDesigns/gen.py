@@ -796,7 +796,8 @@ class Gen:
         g.modules.append(L + ["endmodule"]); return m
 
     def instance(g, ch, sigs, decl, items, m, doms):
-        r = g.r; u = g.new("u"); c = Ctx([s for s in sigs if not s.src & {"p", "n"}]); ps = []; src = ("PNpn" if ch.get("latch") else "PN") + ("T" if ch.get("late") else "")
+        # A module with processes that wait gets nothing that such a process writes, because it may read that at the same time.
+        r = g.r; u = g.new("u"); c = Ctx([s for s in sigs if not s.src & ({"p", "n", "T"} if ch.get("late") else {"p", "n"})]); ps = []; src = ("PNpn" if ch.get("latch") else "PN") + ("T" if ch.get("late") else "")
         m["latch"] = m.get("latch") or ch.get("latch"); m["late"] = m.get("late") or ch.get("late"); ps = []; new = []
         saved = g.modparams, g.maskparams
         if g.p(0.4) and not ch["port"]: ps.append(f".W({ch['W'] + r.randint(0, 9)})")

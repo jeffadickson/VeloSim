@@ -25,6 +25,9 @@ stopped() { [ -e "$ROOT/stop" ] || [ -e "$OUT/stop" ]; }
 phase() { echo "$*" > "$OUT/phase.txt"; }   # for the status window: a word, then what it means
 phase starting
 (while kill -0 $$ 2> /dev/null; do touch "$OUT/alive"; sleep 5; done) 9>&- &   # tells the window that this script runs
+# Whether somebody uses the PC. Windows knows, and without an answer Hunter behaves as if somebody did.
+P=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
+[ -x $P ] && (cd "$OUT" && exec $P -NoProfile -File "$(wslpath -w "$OUT/hunter.ps1")" -Watch) > /dev/null 2>&1 < /dev/null 9>&- &
 say() { echo "$(date '+%F %T') $*" | tee -a "$ROOT/hunter.log"; }
 heads() { git -C "$SRC/VeloSim" rev-parse HEAD; git -C "$SRC/velosim-frontend" rev-parse HEAD; }
 
@@ -52,12 +55,8 @@ projects() {   # the testbenches of Jeff's other repositories, one file each. Th
     for r in "$ROOT"/projects/*/; do python3 "$TOOLS/../Hunter/own.py" "${r%/}" "$ROOT/work/projects" --skip "$skip"; done > "$ROOT/projects.log" 2>&1
 }
 
-build() {   # the reader at -O1, because one of its files takes a quarter of an hour at -O3
-    (cd "$SRC/velosim-frontend/csharp" && dotnet build src/Vfe.Cli/Vfe.Cli.csproj -c Release --disable-build-servers) > "$ROOT/build-front.log" 2>&1 || return 1
-    { cmake -S "$SRC/VeloSim" -B "$ROOT/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG" -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 \
-        -DCMAKE_CXX_FLAGS=-march=x86-64-v3 -DVFE_ENABLE_NATIVE_SIMD=OFF -DVELOSIM_BUILD_COMPILER=ON -DVELOSIM_BUILD_UHDM=OFF -DBUILD_TESTING=ON \
-        -DVELOSIM_VFE_CPP_DIR="$SRC/velosim-frontend/cpp" && cmake --build "$ROOT/build" --target velosim_csharp_uhdm -j "$(nproc --ignore=6)"; } \
-        > "$ROOT/build-native.log" 2>&1
+build() {
+    bash "$BUILD" front "$SRC" "$ROOT/build" > "$ROOT/build-front.log" 2>&1 && bash "$BUILD" reader "$SRC" "$ROOT/build" "$(nproc --ignore=6)" > "$ROOT/build-native.log" 2>&1
 }
 
 build_unless_stopped() {   # build, or 1 if it fails or is stopped
@@ -66,6 +65,8 @@ build_unless_stopped() {   # build, or 1 if it fails or is stopped
     while kill -0 $b 2> /dev/null; do stopped && kill -TERM -- -$b 2> /dev/null; sleep 2; done
     wait $b
 }
+
+BUILD=$HERE/build.sh
 
 main() {   # a function, so that bash has read all of it if this file changes during a run
 failures=0
@@ -94,7 +95,7 @@ while ! stopped; do
     clang++-19 -std=c++2c -O3 -march=native -Wall -Wextra -pthread -isystem "$SRC/RailwayForge/ports/cpp26/include" \
         -isystem "$SRC/LogForge/sdks/cpp/include" "$TOOLS/../Hunter/hunter.cpp" -o "$ROOT/hunter" || { phase failed; exit 1; }
     projects
-    export VFE=$SRC/velosim-frontend/csharp/src/Vfe.Cli/bin/Release/net11.0/vfe-cs.dll READER VELOSIM_SOURCE=$SRC/VeloSim
+    export VFE=$SRC/velosim-frontend/csharp/src/Vfe.Cli/bin/Release/net11.0/vfe-cs.dll READER VELOSIM_SOURCE=$SRC/VeloSim BLAME_ROOT=$ROOT
     READER=$(find "$ROOT/build" -name velosim_csharp_uhdm -type f | head -1)
     # slang sorts refused designs into legal and illegal ones. A Windows program will do, and none too.
     if [ -z "${SLANG:-}" ] && [ -x "$SLANG_HOME/bin/slang.exe" ]; then

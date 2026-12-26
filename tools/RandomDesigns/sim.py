@@ -18,6 +18,7 @@ VFE, READER = os.environ.get("VFE", ""), os.environ.get("READER", "")
 VERILATOR, CXX = os.environ.get("VERILATOR", "verilator"), os.environ.get("CXX", "clang++-19")
 WORK = Path(os.environ.get("WORK", Path(tempfile.gettempdir()) / "velosim-random"))
 FRONT_END = [os.environ.get("DOTNET", "dotnet"), VFE] if VFE.endswith(".dll") else [VFE]
+RUN_SECONDS = 30   # for one run of a model
 MEMORY = 4 << 30   # bytes for one compiler or model
 CLOCKED = ["-DVS_TIMING_LOOP=1", "-DVS_SIM_TIME=1100ULL", "-DVS_MULT=1ULL"]
 SELF_DRIVEN = [*CLOCKED, "-DVS_SELF_DRIVEN=1"]
@@ -43,7 +44,7 @@ def sh(command, folder, seconds, memory=True, **env):
 
 def compiled_header(name, text, flags):
     """Compiles headers once for all models, which saves most of a small model's build time. Returns compiler arguments."""
-    state = [text, CXX, *flags, *(f"{f.name} {f.stat().st_mtime_ns} {f.stat().st_size}" for f in sorted(RUNTIME.glob("*.h*")))]
+    state = [text, CXX, "instantiated", *flags, *(f"{f.name} {f.stat().st_mtime_ns} {f.stat().st_size}" for f in sorted(RUNTIME.glob("*.h*")))]
     folder = WORK / f"{name}-{hashlib.sha256(repr(state).encode()).hexdigest()[:12]}"
     pch, ready = folder / "all.pch", folder / "ready"
     if not ready.exists():
@@ -52,7 +53,7 @@ def compiled_header(name, text, flags):
             fcntl.flock(file, fcntl.LOCK_EX)
             if not ready.exists():
                 (folder / "all.h").write_text(text)
-                for command in ([CXX, "-std=c++20", "-O0", "-pthread", "-w", *flags, "-x", "c++-header", "-Xclang", "-fmodules-codegen", folder / "all.h", "-o", pch],
+                for command in ([CXX, "-std=c++20", "-O0", "-pthread", "-w", *flags, "-x", "c++-header", "-Xclang", "-fmodules-codegen", "-fpch-instantiate-templates", folder / "all.h", "-o", pch],
                                 [CXX, "-O0", "-pthread", "-w", "-c", pch, "-o", folder / "all.o"]):
                     code, out = sh(command, folder, 300)
                     if code: sys.exit(f"compiling {name} headers failed:\n{out[-2000:]}")
@@ -75,9 +76,9 @@ def velosim(folder, name="model", options=(), flags=("-O0",), settle="checked", 
     if code: return ("generator crashed" if code < 0 or code > 100 else "generator refused"), out
     defines = CLOCKED if outside_clock else SELF_DRIVEN
     headers = [] if flags[0] != "-O0" else compiled_header("velosim", '#include "velosim_verilated.hpp"\n', [f"-I{RUNTIME}"])
-    code, out = sh(["g++" if name == "gcc" else CXX, "-std=c++20", *flags, "-pthread", "-w", "-I.", f"-I{RUNTIME}", *headers, *defines, HOST, *imported(folder), "-o", "model"], sub, 300)
+    code, out = sh(["g++" if name == "gcc" else CXX, "-std=c++20", *flags, "-pthread", "-w", "-I.", f"-I{RUNTIME}", *headers, *defines, HOST, *imported(folder), "-fuse-ld=gold", "-o", "model"], sub, 300)
     if code: return "bad C++", out
-    code, out = sh(["./model"], sub, 30, VELOSIM_SETTLE=settle)
+    code, out = sh(["./model"], sub, RUN_SECONDS, VELOSIM_SETTLE=settle)
     if code: return ("model hangs" if code == -99 else "model crashed" if code < 0 else "model failed"), out[-3000:]
     return "ok", out
 
@@ -108,9 +109,9 @@ def verilator(folder, *options):
     if code: return "Verilator refused", out
     parts = sorted(p.name for p in (folder / "verilator").glob("*.cpp") if p.name != "Vt__ALL.cpp")
     (folder / "verilator/all.cpp").write_text("".join(f'#include "{p}"\n' for p in parts))
-    code, out = sh([CXX, "-std=c++20", "-O0", "-pthread", "-w", *verilator_runtime(), "-I.", "all.cpp", *imported(folder), "-o", "model"], folder / "verilator", 300)
+    code, out = sh([CXX, "-std=c++20", "-O0", "-pthread", "-w", *verilator_runtime(), "-I.", "all.cpp", *imported(folder), "-fuse-ld=gold", "-o", "model"], folder / "verilator", 300)
     if code: return "Verilator's C++ is bad", out
-    code, out = sh(["verilator/model"], folder, 30)
+    code, out = sh(["verilator/model"], folder, RUN_SECONDS)
     # Verilator 5.050 gets some constant functions wrong, so the lines about them count only for VeloSim.
     return ("ok" if code == 0 else "Verilator's model failed"), "\n".join(l for l in out.splitlines() if not l.startswith(("- ", "CONST")))
 

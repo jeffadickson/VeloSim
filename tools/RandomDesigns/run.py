@@ -42,7 +42,7 @@ def compare(folder, partners):
     if kind != "ok": return [("velosim", kind, base)]
     found = []
     # A model times two versions of its settled logic while it runs. Both must agree.
-    kind, plain = sim.sh(["./model"], folder / "model", 30, VELOSIM_SETTLE="plain")
+    kind, plain = sim.sh(["./model"], folder / "model", sim.RUN_SECONDS, VELOSIM_SETTLE="plain")
     if kind or sim.first_difference(plain, base): found.append(("plain", "DIFFERENT", sim.first_difference(plain, base)))
     for partner in partners:
         if partner.startswith("verilator"):
@@ -56,7 +56,7 @@ def compare(folder, partners):
             kind, text = sim.velosim(folder, partner, options, flags, settle, outside_clock=four)
             detail = kind == "ok" and sim.first_difference(text, base)
             if partner == "share" and kind == "ok" and not detail:   # its other version reads wires in another way
-                text = sim.sh(["./model"], folder / partner, 30, VELOSIM_SETTLE="plain")[1]
+                text = sim.sh(["./model"], folder / partner, sim.RUN_SECONDS, VELOSIM_SETTLE="plain")[1]
                 detail = sim.first_difference(text, base)
         found.append((partner, "DIFFERENT", detail) if detail else (partner, "same" if kind == "ok" else kind, text))
     return found

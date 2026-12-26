@@ -1,6 +1,6 @@
 // Hunter tests VeloSim with random designs all the time, several at once, and writes down only new failures.
 //
-//     hunter --source VeloSim --out DIR --work DIR [--tools DIR] [--jobs 6] [--count N] [--first SEED] [--no-pause]
+//     hunter --source VeloSim --out DIR --work DIR [--tools DIR] [--jobs 6] [--most N] [--count N] [--first SEED] [--no-pause]
 //
 // Each design runs on VeloSim and Verilator and on one more kind of VeloSim model (see plan()). A difference is judged by
 // Verilator without its optimizer and by Icarus, then shrunk by shrink.py and judged again. Known faults and repeats are
@@ -93,7 +93,7 @@ static string slurp(int fd) {
     return text;
 }
 
-static Result sh(const Args& command, const fs::path& folder, int seconds, bool limited = true, const Args& extra = {}, bool may_stop = false) {
+static Result sh(const Args& command, const fs::path& folder, int seconds, bool limited = true, const Args& extra = {}, bool may_stop = false, std::atomic<pid_t>* who = nullptr) {
     vector<char*> argv, envp;
     for (auto& a : command) argv.push_back(const_cast<char*>(a.c_str()));
     argv.push_back(nullptr);
@@ -116,6 +116,7 @@ static Result sh(const Args& command, const fs::path& folder, int seconds, bool 
         _exit(127);
     }
     setpgid(pid, pid);
+    if (who) *who = pid;
     const int fd = int(syscall(SYS_pidfd_open, pid, 0));
     const auto end = Clock::now() + std::chrono::seconds(seconds);
     int forced = 0;
@@ -126,6 +127,7 @@ static Result sh(const Args& command, const fs::path& folder, int seconds, bool 
         else if (may_stop && stopping) forced = STOPPED;
         if (forced) break;
     }
+    if (who) *who = 0;
     if (forced) kill(-pid, SIGKILL);
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
@@ -225,17 +227,18 @@ static void prepare() {
     fs::remove_all(f);
     fs::create_directories(f);
     const string include = "-I" + runtime().string();
+    // Without -fpch-instantiate-templates clang makes the templates of the header anew for every model, which takes three seconds.
     const auto headers = [&](const string& name, const string& text, const Args& flags) -> Args {
         write(f / (name + ".h"), text);
         const string pch = f / (name + ".pch"), object = f / (name + ".o");
-        must(Args{cxx, "-std=c++20", "-pthread", "-w"} + flags + Args{"-x", "c++-header", "-Xclang", "-fmodules-codegen", f / (name + ".h"), "-o", pch}, f);
+        must(Args{cxx, "-std=c++20", "-pthread", "-w"} + flags + Args{"-x", "c++-header", "-Xclang", "-fmodules-codegen", "-fpch-instantiate-templates", f / (name + ".h"), "-o", pch}, f);
         must(Args{cxx, "-pthread", "-w", flags[0], "-c", pch, "-o", object}, f);
         return {"-include-pch", pch, object};
     };
     std::thread base([&] { velosim_headers = headers("velosim", "#include \"velosim_verilated.hpp\"\n", {"-O0", include}); });
     // Without a separate object, because the optimizer needs to see the bodies.
     write(f / "vector.h", "#include \"velosim_verilated.hpp\"\n");
-    std::thread vector([&] { must({cxx, "-std=c++20", "-O3", "-march=native", "-pthread", "-w", include, "-x", "c++-header", f / "vector.h", "-o", f / "vector.pch"}, f); });
+    std::thread vector([&] { must({cxx, "-std=c++20", "-O3", "-march=native", "-pthread", "-w", include, "-x", "c++-header", "-fpch-instantiate-templates", f / "vector.h", "-o", f / "vector.pch"}, f); });
     vector_headers = {"-include-pch", f / "vector.pch"};
 
     string root = sh({verilator_program, "--getenv", "VERILATOR_ROOT"}, work, 30).out;
@@ -337,7 +340,7 @@ static Outcome icarus(const fs::path& folder) {
 // Whether slang takes a design as legal: "legal", "illegal", or "not judged" if slang can't be run. Only a help to sort refusals.
 static string by_slang(const fs::path& folder) {
     if (slang.empty()) return "not judged";
-    const auto r = sh({slang, "--single-unit", "--top", "t", "-Wnone", "--error-limit=0", "t.sv"}, folder, 60, false);
+    const auto r = sh({"sh", "-c", "exec \"$0\" --single-unit --top t -Wnone --error-limit=0 - < t.sv", slang}, folder, 60, false);   // slang.exe can't open files of WSL
     if (!r.code) return "legal";
     bool any = false;
     std::istringstream s(r.text());
@@ -461,6 +464,10 @@ static vector<Finding> judge(const fs::path& folder, const Plan& p) {
 // ---------------------------------------------------------------- books
 
 static std::mutex books;
+static std::atomic<int> processors{0};   // in use now, for the status
+static std::atomic<long> unused{-1};   // seconds since the last key or mouse movement, or -1 if not known
+static std::atomic<bool> making_room{false};   // for the test of a pull request
+static std::atomic<const char*> short_of{""};   // memory or disk, when that holds designs back
 static std::map<string, long> counts;
 static std::set<string> seen;
 static std::set<long> running;
@@ -484,6 +491,8 @@ static size_t folders(const char* name) { size_t n = 0; std::error_code e; for (
 // Who refuses a design and why, for this VeloSim. The keys in counts: "who: ...", "why: ...", and "eg: ..." with the last seed of a reason.
 static string reason(const string& text) {   // without place, names and numbers
     string r, line = text.substr(0, text.find(" / "));
+    if (const size_t at = text.find("VSIM_UNSUPPORTED t.sv:"); at != text.npos)   // says more than the line before it
+        if (const size_t end = text.find(' ', at + 22); end != text.npos) line = text.substr(end + 1);
     if (const size_t at = line.find("t.sv:"); at != line.npos) {
         const size_t end = line.find(": ", at);
         if (end != line.npos) line = line.substr(end + 2);
@@ -567,7 +576,8 @@ static void live_status(const string& state, long this_run, double rate) {
     const auto text = [&](const char* name, const string& value) { s << (s.tellp() > 0 ? ",\n" : "{\n") << '"' << name << "\": \"" << value << '"'; };   // none has quotes in it
     const auto number = [&](const char* name, double value) { s << ",\n\"" << name << "\": " << value; };
     s.precision(12);
-    text("state", state), text("velosim", commit), text("latest", latest);
+    text("state", state), text("velosim", commit), text("latest", latest), text("short_of", short_of.load());
+    number("processors", processors.load()), number("making_room", making_room), number("idle", double(unused));
     number("total", double(counts["designs"])), number("today", counts["day"] == atol(now("%Y%m%d").c_str()) ? double(counts["today"]) : 0), number("this_run", double(this_run));
     number("rate", std::round(rate * 10) / 10), number("agree", double(counts["agree"])), number("refused", double(counts["REFUSED"])), number("verilator", double(counts["VERILATOR"]));
     number("repeats", double(counts["repeat"])), number("unsteady", double(counts["unsteady"])), number("reruns", double(counts["reruns"]));
@@ -597,6 +607,8 @@ static std::optional<About> read_about(const fs::path& folder) {
 }
 
 static void write_findings() {
+    static std::mutex alone;
+    std::lock_guard l(alone);
     constexpr int SHOWN = 5, LINES = 60;   // of one kind, and of one example
     vector<fs::path> all;
     for (auto& p : fs::directory_iterator(out / "new")) if (p.is_directory()) all.push_back(p.path());
@@ -612,6 +624,8 @@ static void write_findings() {
         if (n > SHOWN) continue;
         ++shown;
         text += "## " + (a->seed ? "Seed " + std::to_string(a->seed) : p.filename().string()) + ": " + a->f.group + ", " + a->f.partner + ", " + a->f.kind + "\n\n" + a->f.detail + "\n\n";
+        if (const string first = read(p / "first.txt"); !first.empty()) text += first + "\n";
+        if (const string since = read(p / "since.txt"); !since.empty()) text += since + "\n";
         std::ifstream f(p / "small.sv");
         if (!f) { text += "Not shrunk. The design is new/" + p.filename().string() + "/t.sv.\n\n"; continue; }
         text += "```systemverilog\n";
@@ -638,7 +652,7 @@ static bool shrink_one() {
     fs::copy_file(kept / "t.sv", folder / "big.sv");
     // Against Verilator without its optimizer, because this difference is not from the optimizer and must not turn into one that is.
     const string partner = a->f.partner == "verilator" || a->f.partner == "velosim" ? "verilator-O0" : a->f.partner == "plain" ? "nofold" : a->f.partner;
-    const auto r = sh({python, "-B", tools / "shrink.py", "big.sv", "--against", partner, "--jobs", "3", "--limit", "600"}, folder, 1200, false, {}, true);
+    const auto r = sh({python, "-B", tools / "shrink.py", "big.sv", "--against", partner, "--jobs", std::to_string(processors > 6 ? 8 : 4), "--limit", "1200"}, folder, 1800, false, {}, true);
     if (r.code == STOPPED) return true;   // it starts again after the pause
     Plan p = plan(a->seed);
     if (a->f.partner != "icarus" && a->f.partner != "verilator" && a->f.partner != "velosim" && a->f.partner != "plain") p.partner = a->f.partner;
@@ -683,6 +697,7 @@ static bool shrink_one() {
             return true;
         }
         write(kept / "small.sv", text);
+        if (const size_t at = r.out.rfind("first wrong: "); at != r.out.npos) write(kept / "first.txt", "First wrong, in modules by name: " + r.out.substr(at + 13, r.out.find('\n', at) - at - 13) + "\n");
     }
     write(kept / "about.txt", about_text(*a));
     fs::rename(kept, out / "new" / kept.filename());
@@ -835,14 +850,57 @@ static void one(long seed) {
     fs::remove_all(folder, e);
 }
 
+// ---------------------------------------------------------------- how much of the PC to use
+
+// hunter.ps1 -Watch writes the seconds to idle.txt. An old file says nothing.
+static long idle_seconds() {
+    std::error_code e;
+    const auto t = fs::last_write_time(out / "idle.txt", e);
+    if (e || fs::file_time_type::clock::now() - t > std::chrono::seconds(30)) return -1;
+    const string s = read(out / "idle.txt");
+    return s.empty() || !isdigit(static_cast<unsigned char>(s[0])) ? -1 : atol(s.c_str());
+}
+static long free_megabytes() {   // of memory
+    std::ifstream f("/proc/meminfo");
+    for (string l; std::getline(f, l);) if (l.starts_with("MemAvailable:")) return atol(l.c_str() + 13) / 1024;
+    return 0;
+}
+static bool disk_is_full() {   // the disk of WSL is a file on C:, which can be full before it is
+    for (const fs::path& p : {work, fs::path("/mnt/c")}) {
+        std::error_code e;
+        if (const auto s = fs::space(p, e); !e && s.available < (10ull << 30)) return true;
+    }
+    return false;
+}
+// Moves this program and all that it started to the first n processors.
+static void use_processors(int n) {
+    cpu_set_t cpus;
+    CPU_ZERO(&cpus);
+    for (int i = 0; i < n; ++i) CPU_SET(i, &cpus);
+    std::multimap<long, long> children;
+    std::error_code e;
+    for (auto& p : fs::directory_iterator("/proc", e)) {
+        const string name = p.path().filename();
+        if (!isdigit(static_cast<unsigned char>(name[0]))) continue;
+        const string s = read(p.path() / "stat");
+        if (const size_t end = s.rfind(')'); end != s.npos && end + 4 < s.size()) children.insert({atol(s.c_str() + end + 4), atol(name.c_str())});
+    }
+    vector<long> all{long(getpid())};
+    for (size_t i = 0; i < all.size(); ++i) {
+        std::error_code gone;
+        for (auto& t : fs::directory_iterator("/proc/" + std::to_string(all[i]) + "/task", gone)) sched_setaffinity(pid_t(atol(t.path().filename().c_str())), sizeof cpus, &cpus);
+        for (auto [a, b] = children.equal_range(all[i]); a != b; ++a) all.push_back(a->second);
+    }
+}
+
 // ---------------------------------------------------------------- times
 
 static bool night() { const int t = atoi(now("%H%M").c_str()); return t >= 2350 || t < 700; }
 
-// Whether a timed run holds its lock. Reads the list of locks, because trying the lock could make that run fail.
-static bool timed_run() {
+// Whether one of these files in the home folder is locked. Reads the list of locks, because trying a lock could make its owner fail.
+static bool locked(std::initializer_list<const char*> names) {
     const string home = env_or("HOME", "/"), all = read("/proc/locks");
-    for (const char* name : {"velosim-speed/lock", "velosim-nightly/lock"}) {
+    for (const char* name : names) {
         struct stat s{};
         if (stat((home + "/" + name).c_str(), &s)) continue;
         char id[64];
@@ -851,9 +909,11 @@ static bool timed_run() {
     }
     return false;
 }
+static bool timed_run() { return locked({"velosim-speed/lock", "velosim-nightly/lock"}); }   // Hunter waits
+static bool pull_request_test() { return locked({"velosim-pr/lock"}); }   // Hunter goes on with two processors
 
 int main(int argc, char** argv) {
-    int jobs = 6;
+    int jobs = 6, most = int(std::thread::hardware_concurrency());   // while somebody uses the PC, and while nobody does
     long count = 0, first = 0;
     bool pause = true;
     for (int i = 1; i < argc; ++i) {
@@ -864,6 +924,7 @@ int main(int argc, char** argv) {
         else if (a == "--out") out = fs::absolute(value());
         else if (a == "--work") work = fs::absolute(value());
         else if (a == "--jobs") jobs = std::max(1, atoi(value().c_str()));
+        else if (a == "--most") most = atoi(value().c_str());
         else if (a == "--count") count = atol(value().c_str());
         else if (a == "--first") first = atol(value().c_str());
         else if (a == "--no-pause") pause = false;
@@ -875,6 +936,7 @@ int main(int argc, char** argv) {
         fprintf(stderr, "set --source, --out and --work, and VFE, READER and VERILATOR in the environment\n");
         return 2;
     }
+    most = std::max(most, jobs);
     if (tools.empty()) tools = source / "tools/RandomDesigns";
     if (pause && night()) return 75;
     for (const char* d : {"new", "pending", "done"}) fs::create_directories(out / d);
@@ -883,10 +945,8 @@ int main(int argc, char** argv) {
     setenv("WORK", work.c_str(), 1);
     // Low priority, and only as many processors as jobs, whatever the compilers and .NET start. The rest stay free for the PC's user.
     setpriority(PRIO_PROCESS, 0, 19);
-    cpu_set_t cpus;
-    CPU_ZERO(&cpus);
-    for (int i = 0; i < jobs; ++i) CPU_SET(i, &cpus);
-    sched_setaffinity(0, sizeof cpus, &cpus);
+    use_processors(jobs);
+    processors = jobs;
     signal(SIGTERM, [](int) { stopping = true; });
     signal(SIGINT, [](int) { stopping = true; });
     commit = sh({"git", "log", "-1", "--format=%h of %cd", "--date=format:%Y-%m-%d %H:%M"}, source, 20).out;
@@ -914,9 +974,15 @@ int main(int argc, char** argv) {
     std::atomic<long> started{0}, ended{0};
     std::atomic<bool> waiting{false}, last{false};
     vector<std::thread> pool;
-    for (int i = 0; i < jobs; ++i) pool.emplace_back([&] {
+    std::mutex door;
+    int active = 0, allowed = jobs;   // designs that run, and that may run
+    const auto enter = [&] { std::lock_guard l(door); return !waiting && active < allowed && ++active; };
+    struct Leave { std::mutex& door; int& active; ~Leave() { std::lock_guard l(door); --active; } };
+    for (int i = 0; i < most; ++i) pool.emplace_back([&] {
         while (!stopping) {
-            if (waiting) { std::this_thread::sleep_for(std::chrono::seconds(1)); continue; }
+            if (count && started >= count && next_case >= reruns.size()) break;
+            if (!enter()) { std::this_thread::sleep_for(std::chrono::seconds(1)); continue; }
+            const Leave leave{door, active};
             if (const size_t i = next_case++; i < reruns.size()) {
                 try { again(reruns[i]); }
                 catch (const std::exception& e) { Log::error("a rerun failed", e.what(), {{"case", case_name(reruns[i])}}); }
@@ -941,14 +1007,54 @@ int main(int argc, char** argv) {
             if (!did) std::this_thread::sleep_for(std::chrono::seconds(1));
         }
     });
+    // Which merge brought a failure. Builds for it wait whenever the designs do, and while a pull request is tested.
+    std::atomic<pid_t> builder{0};
+    std::thread blamer([&] {
+        const fs::path root = env_or("BLAME_ROOT", "");
+        while (!stopping && !root.empty() && !count) {
+            std::error_code e;
+            for (auto& p : fs::directory_iterator(out / "new", e)) {
+                const auto a = read_about(p.path());
+                if (stopping || !a || fs::exists(p.path() / "since.txt")) continue;
+                const string partner = a->f.partner == "verilator" || a->f.partner == "velosim" || a->f.partner == "right output" ? "verilator-O0" : a->f.partner == "plain" ? "nofold" : a->f.partner;
+                const auto r = sh({python, "-B", tools / "../Hunter/blame.py", p.path(), "--root", root, "--partner", partner}, work, 12 * 3600, false, {}, true, &builder);
+                if (r.code == STOPPED) break;   // it goes on with what it has built after the next start
+                if (r.code) write(p.path() / "since.txt", "The search for the merge failed: " + brief(r.text()) + "\n");
+                Log::info("since", {{"failure", p.path().filename().string()}, {"answer", read(p.path() / "since.txt")}});
+                write_findings();
+                break;   // the folder may have changed
+            }
+            for (int i = 0; i < 30 && !stopping; ++i) std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
+    });
     std::atomic<bool> finished{false};
     bool paused = false;
     std::thread clock([&] {
+        int moved = 0;
         std::deque<long> recent;   // designs that had ended, for the speed of the last five minutes
         for (int tick = 0; !finished; ++tick) {
             if (pause && night()) paused = true, stopping = true;
             const bool timed = pause && !stopping && timed_run(), held = fs::exists(out / "pause");
             waiting = timed || (held && !stopping);
+            {   // All processors after three minutes without a key or the mouse, and back at once.
+                const long idle = pause ? idle_seconds() : -1;
+                const bool guest = pause && pull_request_test();
+                const int n = guest ? std::min(2, jobs) : idle >= 180 ? most : jobs;
+                making_room = guest;
+                unused = idle;
+                if (n != processors) {
+                    Log::info("processors", {{"now", int64_t(n)}, {"idle_seconds", int64_t(idle)}});
+                    processors = n, moved = 2;
+                }
+                if (moved) --moved, use_processors(n);   // twice, for what started in between
+                // A large model at -O3 can take more than 1 GB. The designs that run may still grow into the 3 GB that stay.
+                const long room = std::max(0L, (free_megabytes() - 3000) / 1000);
+                const bool full = disk_is_full();
+                std::lock_guard l(door);
+                allowed = full ? 0 : int(std::min<long>(n, std::max(1L, active + room)));
+                short_of = full ? "disk" : allowed < n ? "memory" : "";
+            }
+            if (const pid_t b = builder) kill(-b, (waiting || making_room) && !stopping ? SIGSTOP : SIGCONT);
             recent.push_back(ended);
             if (recent.size() > 151) recent.pop_front();
             live_status(stopping ? "stopping" : held ? "paused" : timed ? "waiting" : "running", ended, recent.size() > 1 ? double(recent.back() - recent.front()) * 30 / double(recent.size() - 1) : 0);
@@ -959,6 +1065,7 @@ int main(int argc, char** argv) {
     for (auto& t : pool) t.join();
     last = true;
     shrinker.join();
+    blamer.join();
     finished = true;
     clock.join();
     save_state();
