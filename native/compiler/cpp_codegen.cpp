@@ -28290,7 +28290,52 @@ protected:
         return args;
     }
 
-    void append_coro_helper(const std::string& code) {
+    // Large arguments of a coroutine come by reference, and its first statements copy them. It runs those before it can
+    // wait, so the caller's values needn't live on. Clang 18 and 19 keep an argument that was passed by value on the stack
+    // at any multiple of 8 in the frame, but read it as aligned to 32 where the processor has AVX.
+    static std::string copies_arguments(const std::string& code) {
+        const size_t at = code.find("vsim_rt::VCoro ");
+        const size_t open = at == std::string::npos ? at : code.find('(', at);
+        if (open == std::string::npos) return code;
+        std::string formals, copies;
+        size_t p = open + 1;
+        for (size_t begin = p, depth = 0; p < code.size(); ++p) {
+            const char c = code[p];
+            if (c == '<' || c == '(' || c == '[') ++depth;
+            if (depth && (c == '>' || c == ')' || c == ']')) {
+                --depth;
+                continue;
+            }
+            if (depth || (c != ',' && c != ')')) continue;
+            std::string_view formal = std::string_view(code).substr(begin, p - begin);
+            formal.remove_prefix(std::min(formal.find_first_not_of(' '), formal.size()));
+            const size_t space = formal.rfind(' ');
+            if (!formals.empty()) formals += ", ";
+            if (space != std::string_view::npos && passed_on_stack(formal.substr(0, space))) {
+                const std::string type(formal.substr(0, space)), name(formal.substr(space + 1));
+                formals += "const " + type + "& _in_" + name;
+                copies += "    " + type + " " + name + " = _in_" + name + ";\n";
+            } else formals += formal;
+            begin = p + 1;
+            if (c == ')') break;
+        }
+        if (copies.empty() || p >= code.size()) return code;
+        std::string out = code.substr(0, open + 1) + formals;
+        const size_t body = code.find("{\n", p);
+        if (body == std::string::npos) return out + code.substr(p); // Only declared
+        return out + code.substr(p, body + 2 - p) + copies + code.substr(body + 2);
+    }
+
+    // Whether a value of this type is larger than two registers and has no copy constructor of its own.
+    static bool passed_on_stack(std::string_view type) {
+        if (type.ends_with('&') || type.ends_with('*') || type.ends_with("_t") || type == "auto" || type == "bool" || type == "double" || type == "float") return false;
+        for (const std::string_view other : {"std::shared_ptr<", "std::function<", "std::vector<", "std::deque<", "std::map<", "std::unordered_map<", "std::string", "vsim_rt::VEvent", "vsim_rt::VScalarRef"})
+            if (type.starts_with(other)) return false;
+        return true;
+    }
+
+    void append_coro_helper(const std::string& given) {
+        const std::string code = copies_arguments(given);
         if (const size_t at = code.find("vsim_rt::VCoro "); at != std::string::npos) {
             const size_t name = at + 15;
             started_code_[code.substr(name, code.find('(', name) - name)] = code;
@@ -30157,7 +30202,7 @@ protected:
         }
         const bool pure = f->pure_method || (f->owner_cls && f->owner_cls->is_interface);
         if (pure) {
-            f->code = sig + ") = 0;\n";
+            f->code = copies_arguments(sig + ") = 0;\n");
             f->generated = true;
             f->in_progress = false;
             cur_fn_ = save_fn; cur_cls_ = save_cls; cur_rw_ = save_rw; cur_scope_ = save_scope; named_block_stack_ = std::move(save_blocks);
@@ -30166,7 +30211,7 @@ protected:
             return;
         }
 
-        std::string c = sig + ") {\n";
+        std::string c = copies_arguments(sig + ") {\n");
         if (f->owner_cls && !f->is_static) {
             c += "    auto _self = " + own_handle(f->owner_cls) + ";\n";
             c += "    (void)_self;\n";
@@ -34664,7 +34709,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                                  "    uint64_t m_try_get(_MbElem& msg) { return _mb.try_get(msg, " + sched_arg + ") ? 1ULL : 0ULL; }\n"
                                  "    uint64_t m_try_peek(_MbElem& msg) const { return _mb.try_peek(msg) ? 1ULL : 0ULL; }\n";
                             if (use_coro_) {
-                                o += "    vsim_rt::VCoro m_put(std::shared_ptr<vsim_rt::VProc> _proc, _MbElem msg) { co_await _mb.put(_proc, std::move(msg), &_g_top->_coro_sched); co_return; }\n"
+                                o += "    vsim_rt::VCoro m_put(std::shared_ptr<vsim_rt::VProc> _proc, const _MbElem& _in_msg) { _MbElem msg = _in_msg; co_await _mb.put(_proc, std::move(msg), &_g_top->_coro_sched); co_return; }\n"
                                      "    vsim_rt::VCoro m_get(std::shared_ptr<vsim_rt::VProc> _proc, _MbElem& msg) { co_await _mb.get(_proc, msg, &_g_top->_coro_sched, false); co_return; }\n"
                                      "    vsim_rt::VCoro m_peek(std::shared_ptr<vsim_rt::VProc> _proc, _MbElem& msg) { co_await _mb.get(_proc, msg, &_g_top->_coro_sched, true); co_return; }\n";
                             }
