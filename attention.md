@@ -1,6 +1,6 @@
 # To look at after the speed run 2026-12-26
 
-12 open. The run is still going.
+12 open. The run is finished.
 
 - **Caliptra** wrong result since 2026-12-26, last run 2026-12-26: check: output differs: ' >>> SoC: Ready for Fuses deasserted after polling 1 times', Verilator '* TESTCASE PASSED'
 - **BlackParrot** wrong result since 2026-12-26, last run 2026-12-26: check: 5420 cycles, Verilator 5481
