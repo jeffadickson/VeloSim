@@ -5,7 +5,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 
 | Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Unchanged logic | Waveforms |
 |---|---|---|---|---|---|---|---|
-| HammerBlade | amoadd | 129.0K | 49.7K | 2.6x slower (uncertain) | first time | skipped | not compared |
+| HammerBlade | amoadd | 129.0K | 49.7K | 2.6x slower (uncertain) | first time | skipped | same |
 | XiangShan | cmark | 4.4K | 3.2K | 1.4x slower (uncertain) | +591% | skipped | not compared |
 | AXI-Crossbar | random bursts, 8 masters, 8 memories | 285.4K | 265.4K | 1.1x slower (uncertain) | +327% | skipped | same |
 | FFT-stream | 1024 points, 1 sample per clock | 2.23M | 2.31M | 1.04x faster (uncertain) | -62% | skipped | same |
@@ -13,6 +13,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | XuanTie-E906 | cmark | 129.2K | 134.5K | 1.04x faster (uncertain) | +86% | skipped | differ |
 | VeeR-EH1 | cmark | 71.8K | 86.4K | 1.20x faster (uncertain) | -61% | skipped | same |
 | XuanTie-C906 | cmark | 56.7K | 68.6K | 1.21x faster (uncertain) | +307% | skipped | same |
+| OpenPiton | dhry | 79.9K | 97.3K | 1.22x faster (uncertain) | +4822% | skipped | not compared |
 | CVFPU | random double and single precision operations | 796.2K | 994.3K | 1.25x faster (uncertain) | +6% | skipped | same |
 | Ibex | sorting, CRC, matrices, primes | 2.19M | 2.84M | 1.30x faster (uncertain) | +27% | skipped | same |
 | Vortex | sgemm | 84.3K | 109.9K | 1.30x faster (uncertain) | +1468% | skipped | differ |
@@ -107,6 +108,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - XuanTie-E906 (29.1 MB): wavetools differ in 1.61 s, WaveForge differ in 0.50 s. Values written twice at one time: VeloSim 0, Verilator 0
 - XuanTie-C906 (17.5 MB): wavetools same in 1.65 s, WaveForge same in 0.58 s. Values written twice at one time: VeloSim 0, Verilator 0
 - Vortex (26.1 MB): wavetools differ in 0.52 s, WaveForge differ in 0.20 s. Values written twice at one time: VeloSim 0, Verilator 0
+- HammerBlade (82.6 MB): wavetools same in 1.39 s, WaveForge same in 0.63 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -230,6 +232,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.5%, line `363818: for (int _it = 0; _run[244] | _run[245] | _run[246] | _run[247] | _run[248] | _run[249] | _run[250] | `
   - 0.4%, line `55880: }`
   - 0.4%, line `33639: }`
+- **OpenPiton**: `commit0` 6% (was 0%), `_settle_part87` 5% (was 0%), `_settle_after` 5% (was 0%), `_settle_part86` 4% (was 0%), `mark_readers<unsigned short, 8896UL, 2038UL, 2177UL>` 4% (was 0%)
+  - 1.5%, line `202955: q_a12073_btb_q.push_back({static_cast<uint32_t>(_k), _src[_sk]});`
+  - 0.8%, line `24659: _settle();`
+  - 0.7%, line `330: w[wi] = (w[wi] & ~(m << off)) | (v << off);`
 
 ## Uncertain timings
 
@@ -263,5 +269,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - Vortex: Windows was 19% busy before the runs, Windows was 26% busy after the runs, Windows was up to 27% busy between the runs
 - NVDLA: Windows was 31% busy before the runs, Windows was 26% busy after the runs, Windows was up to 44% busy between the runs
 - HammerBlade: Windows was 18% busy before the runs, Windows was up to 28% busy between the runs
+- OpenPiton: Windows was 17% busy before the runs, Windows was 35% busy after the runs, Windows was up to 35% busy between the runs
 
 The run was still going when this was written.
