@@ -177,6 +177,9 @@
     // A host may write `x__VforceEn` and `x__VforceVal` between evaluations. Those are an overlay: when the enable
     // bits fall, the declaration shows what the design stored last, so that value is kept beside the visible one.
     std::unordered_set<const Arr*> host_forced_arrs_;
+    // A force or release in the design marks what it holds as changed, so logic and processes can still be skipped. The
+    // host forces through plain C++ members.
+    bool host_forces() const { return !vpi_forceable_.empty() || !host_forced_arrs_.empty(); }
     bool host_forced(const Sig* s) const { return opts_.root_access && !s->vkind && !s->local && vpi_forceable_.contains(s); }
     bool host_forced(const Arr* a) const { return host_forced_arrs_.contains(a); }
     template <class T> static std::string host_base(const T* x) { return "_hb" + std::to_string(x->id); }

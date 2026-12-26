@@ -10,6 +10,8 @@
     nofold      a model with every wire kept
     share       a model whose equal instances share their code however small it is
     check       a model that stops when skipped logic would have changed something
+    groups      a checking model with made-up small groups of logic, as if learned
+    groups2     the same with large groups
     O3          the optimized model
     four        the four-state model, on designs that such models accept
 Every difference is a fault of one of the two. DIR gets the designs that differ.
@@ -23,6 +25,8 @@ import sim
 MODELS = {"trace": (["--trace"], ["-O0", "-DVS_TRACE=1"], "checked"), "save": (["--save-state"], ["-O0"], "plain"),
           "nofold": (["--no-fold-wires"], ["-O0"], "checked"), "share": (["--share-code", "0"], ["-O0"], "checked"),
           "check": ([], ["-O0", "-DVELOSIM_CHECK_SETTLE"], "plain"),
+          "groups": (["--random-groups", "1"], ["-O0", "-DVELOSIM_CHECK_SETTLE"], "checked"),
+          "groups2": (["--random-groups", "2"], ["-O0", "-DVELOSIM_CHECK_SETTLE"], "checked"),
           "O3": ([], ["-O3"], "plain"), "four": (["--four-state"], ["-O0"], "checked")}
 
 

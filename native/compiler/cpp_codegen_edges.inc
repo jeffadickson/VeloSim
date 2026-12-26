@@ -12,7 +12,7 @@
     using EdgeMasks = std::map<size_t, std::pair<uint64_t, uint64_t>>;
 
     bool looks_at_edges(size_t k) const {
-        return k == 0 && parts_.size() == 1 && opts_.threads == 1 && compat() && parts_[k].edge_code.size() >= kLookFrom && !any_force_ && !timed_masks_ && !cov_active_ && !wait_processes_ &&
+        return k == 0 && parts_.size() == 1 && opts_.threads == 1 && compat() && parts_[k].edge_code.size() >= kLookFrom && !host_forces() && !timed_masks_ && !cov_active_ && !wait_processes_ &&
                !has_seq_udp_ && !startup_edges_ && !delayed_edges_ && !(has_delay_ && !oscillators_.empty()) && !opts_.savable && !opts_.root_access;
     }
 
