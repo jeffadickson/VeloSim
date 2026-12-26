@@ -506,7 +506,7 @@ foreach(probe IN LISTS selected_probes)
     get_filename_component(src "${HOST}" DIRECTORY)
     set(probe_host "${src}/csharp_changewatch_host.cpp")
     set(emission --settle-reads)
-  elseif(probe MATCHES "^(sampledclock|fourarrays|elementparts_4state|ownvalues_4state|tied_4state)$")
+  elseif(probe MATCHES "^(sampledclock|fourarrays|fourcalls|elementparts_4state|ownvalues_4state|tied_4state|startclock_4state)$")
     get_filename_component(src "${HOST}" DIRECTORY)
     set(probe_host "${src}/csharp_clock_host.cpp")
     if(NOT probe STREQUAL "sampledclock")
@@ -634,7 +634,7 @@ foreach(probe IN LISTS selected_probes)
   execute_process(COMMAND ${probe_command} WORKING_DIRECTORY "${probe_work}"
     RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
   string(STRIP "${out}" out)
-  if(probe MATCHES "^(startvalues|searchloops|sharedcode|sharedwire|startlatch|portarrays|bitproduct|partloops|directregs|clockedges|earlywrites|idleclocks|idleorder|idlestart|idledelay|idlereports|forcegroups|sinkchain|checkedlogic)$")
+  if(probe MATCHES "^(startvalues|searchloops|sharedcode|sharedwire|startlatch|portarrays|bitproduct|partloops|directregs|clockedges|earlywrites|idleclocks|idleorder|idlestart|idledelay|idlereports|forcegroups|sinkchain|checkedlogic|farindex)$")
     # A model may have two versions of its settled logic. Kept on either one, it has to do the same.
     foreach(version IN ITEMS checked plain)
       execute_process(COMMAND "${CMAKE_COMMAND}" -E env "VELOSIM_SETTLE=${version}" ${probe_command} WORKING_DIRECTORY "${probe_work}"
@@ -1122,6 +1122,24 @@ foreach(probe IN LISTS selected_probes)
   elseif(probe STREQUAL "fourarrays")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "FOURARRAYS_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "A whole array lost x or z ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "fourcalls")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "FOURCALLS_OK" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong four-state subroutine, system function or assertion ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "forceargs")
+    string(CONCAT expected
+      "56 000abcdef0123456789abcdef 56 1 39\n"
+      "56\n"
+      "07 000abcdef0123456789abcdef 08\n"
+      "cc 1 1c\n"
+      "04\n"
+      "07\n"
+      "0a\n"
+      "0d\n"
+      "0d")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A force lost the value of an argument ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "checkedlogic")
     file(READ "${dir}/Vt.h" model)
@@ -1996,6 +2014,16 @@ foreach(probe IN LISTS selected_probes)
     if(NOT model MATCHES "_sva16.open" OR model MATCHES "_sva17.open")
       message(FATAL_ERROR "Attempts must be bits of a word if, and only if, one is long enough")
     endif()
+  elseif(probe MATCHES "^clocking(drives|parts)$")
+    file(READ "${CMAKE_CURRENT_LIST_DIR}/csharp_${probe}.txt" expected)
+    string(STRIP "${expected}" expected)
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL expected)
+      message(FATAL_ERROR "Clocking outputs or their parts ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "implicitlists")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "IMPLICITLISTS_OK")
+      message(FATAL_ERROR "An implicit event list misses changes ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "clockingsteps")
     if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "7 posedge
 7 sync.a=1 sync.b=1 c=1
@@ -2678,7 +2706,7 @@ in time: 6
         message(FATAL_ERROR "Assertions kept logic that can never run: ${enables} processes")
       endif()
     endif()
-  elseif(probe MATCHES "^(tiedvpi|tiedroot|tiedsaved|tied_4state)$")
+  elseif(probe MATCHES "^(tiedvpi|tiedroot|tiedsaved|tied_4state|startclock_4state)$")
     string(TOUPPER "${probe}_OK" expected)
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
       message(FATAL_ERROR "A program found a constant where a signal can change or is unknown ${rc} ${out} ${err}")
@@ -3654,6 +3682,15 @@ START_VALUES 4f9e9929718bbf3a" OR NOT err STREQUAL "")
     file(READ "${dir}/Vt.h" model)
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "4 5 2 2" OR NOT err STREQUAL "" OR NOT model MATCHES "_seen0_0")
       message(FATAL_ERROR "A process whose inputs are the same signal mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "farindex")
+    # An index far outside a variable, however wide it is, must not wrap round to one of its elements.
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "00000000 00000000 00000000 00000000 00000000 00000000\n00000000 0000000000 0000000000 00 00\n00 00 00 00\n0 0 00 00\n00 01 01 00000000\n00000000 00 0 00000002\n00000004000000030000000200000001\n00000004000000030000000200000001 07 06 fffffffffffffffffffffffff 00000004000000030000000200000001 01\n00000004 00000003 00000003 0000000002 09 06\n00000004000000050000000200000001 05" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Indices far outside a variable mismatch ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "farindex_4state")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "xxxxxxxx xxxxxxxx xxxxxxxx xx xxxxxxxx\n00000004000000030000000200000001 00000004 00000003" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Indices far outside a four-state variable mismatch ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "looplocals")
     # The loop compares what a pass leaves. Writes of a default, or to arrays of the function, don't count as changes.

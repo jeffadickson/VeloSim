@@ -3,7 +3,7 @@
 cmake_minimum_required(VERSION 3.22)
 set(registered_probes
   defaultformals
-  startupedge startuplogic runseed checkedlogic widewaits enumargs fourarrays
+  startupedge startuplogic runseed checkedlogic widewaits enumargs fourarrays fourcalls forceargs
   vectorbounds
   typedkeys
   staticlocals calleffects classconstants localqueries discardedrecursion recordarrays objectarrays packedproperties instancefields selffeeding
@@ -92,14 +92,14 @@ set(registered_probes
   splitkeeps
   consttables consttableonly waitskip manyclocks manyedges wholearrays manymemories latestores plaindelays manyparts splitbus sharedreset localwires
   partlydriven processseeds wildconst wildparts wildrepeat
-  splitflow wholebits boolasserts trackedasserts vacuouspass vacuousnested checksthathold partlist callorder clockingsteps vifclocking
+  splitflow wholebits boolasserts trackedasserts vacuouspass vacuousnested checksthathold partlist callorder clockingsteps vifclocking clockingdrives clockingparts implicitlists
   signedparts intresults defaultparts onesigned doublewidth portpatterns partpatterns buspatterns busarrays
   consttypes constranges constpatterns constsizes enumsigns selfsized laterdefault genvarsigns importedtop instanceslices arraywaits calledparts constupdates
   hiersigned
   idleclocks idlepins sinkchain idleorder idlestart idledelay idleactions idlereports forcegroups learnedgroups
   directregs outlinedregs paddedregs viflogic manyregs latchcommit twowriters actioncommit startmarks startmany
   partloops dividedloop partlyloop foldedreads recordfields chosenfields errorport followtests smallfields wholedefault
-  startvalues startvalues_4state ownvalues_4state
+  startvalues startvalues_4state startclock_4state ownvalues_4state
   sharedcode sharedwire startlatch startlatchslot portarrays portnumbers bitproduct searchloops
   forceskip forcewake forcecopies forcefields wakeups
   loopvec loopblock looparr loopcall unreadvars decided pieceofpiece dividedbits manyactions
@@ -118,7 +118,7 @@ set(registered_probes
   typebase functionbounds functioncycle scopeset seeded badseed process
   forkstate detached badfork proctimed procfinal
   sequence ordered unsigned frontfix backfix impure stop quiescent
-  forcerelease forcechain lateclocks actionblocks rootnames lateinstance lateparts forcepattern autoarrays realtext latcharrays sameinputs timedstores callmembers forkrefs wholewaits sequenceevents ifacearguments instancearrays constantrecords wideslices looplocals delayedges specparams nestedparams sliceforce settlereads covergroups covergroupforms crossbins covergroupcounts pastenable sampledclocks pastinitial globalclock bindlist nettypes letscopes textcharacters timeliterals classcovergroups moduleclasses nestedprops disablecurrent disableearly
+  forcerelease forcechain lateclocks actionblocks rootnames lateinstance lateparts forcepattern autoarrays realtext latcharrays sameinputs farindex farindex_4state timedstores callmembers forkrefs wholewaits sequenceevents ifacearguments instancearrays constantrecords wideslices looplocals delayedges specparams nestedparams sliceforce settlereads covergroups covergroupforms crossbins covergroupcounts pastenable sampledclocks pastinitial globalclock bindlist nettypes letscopes textcharacters timeliterals classcovergroups moduleclasses nestedprops disablecurrent disableearly
   changeblocks badforce procassign badprocstmt namedfork_sync baddisable
   alias_live priorityb badargs coro_fork_disable coro_4state_reject
   realargs killedwait
