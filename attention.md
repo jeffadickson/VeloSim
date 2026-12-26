@@ -34,10 +34,10 @@
   - Functions: `_comb_part0_141` 4%, `vsim_rt::Wide<364u> vsim_rt::Wide<2912u>::extract<364u>` 3%, `library (library)` 2%
   - 1.2%, line `99338: s18462_in_tmp.set_u64(_t91004, 1, ((0x1ULL != 0) ? (s18456_in_i).bit((int64_t{_i91003} * -1 + 108)) : (`
   - 1.0%, line `302: uint64_t get64(int64_t pos) const { if (pos < 0) return (-pos >= 64) ? 0ULL : (w[0] << static_cast<unsign`
-- **XiangShan** behind Verilator since 2026-12-25, last run 2026-12-25: 0.29 of Verilator's speed
-  - Functions: `library (library)` 2%, `void vsim_rt::mark_changed<Vt::NbaRegs0, 55986ul, 18317ul>` 2%, `vsim_rt::differing_bytes` 1%
-  - 0.7%, line `219: uint64_t bit(int64_t i) const { return (i >= 0 && i < static_cast<int64_t>(Bits)) ? ((w[i >> 6] >> (i & 6`
-  - 0.5%, line `318: r.w[wi] = (r.w[wi] & ~(m << off)) | (v << off);`
+- **XiangShan** behind Verilator since 2026-12-25, last run 2026-12-26: 0.72 of Verilator's speed
+  - Functions: `mark_readers<unsigned int, 195392UL, 67258UL, 23144UL>` 9%, `void vsim_rt::commit_groups<true, Vt::NbaRegs0, 1128ul, 67258ul, 23144ul>` 4%, `vsim_rt::differing_bytes` 4%
+  - 0.2%, line `1288543: if (((static_cast<uint64_t>(_now32840_) & static_cast<uint64_t>(static_cast<uint64_t>(_now32839_) == `
+  - 0.2%, line `1538563: _now255319_ = static_cast<uint8_t>((static_cast<uint64_t>((static_cast<uint64_t>(_now255466_) != 0)) `
 
 ## Merges between the good run of 2026-12-25 and that of 2026-12-26: XuanTie-E902
 

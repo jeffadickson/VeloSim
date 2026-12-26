@@ -2356,6 +2356,118 @@
      "18039: try { seq10(); } catch (const ModelExit&) { if (_finished) throw; }": 0.6,
      "17556: }": 0.5
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.2,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.05,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 2621,
+    "only_velosim": 133,
+    "only_verilator": 171,
+    "bytes": 13091034
+   }
+  },
+  "XiangShan": {
+   "program": "cmark",
+   "started": "00:59",
+   "build": {
+    "velosim": {
+     "elaborate": 21.6,
+     "generate": 84.3,
+     "compile": 404.6
+    },
+    "verilator": {
+     "verilate": 82.8,
+     "compile": 609.8
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 4804
+   },
+   "speed": {
+    "velosim": {
+     "rate": 3164.4836581633613,
+     "slowest": 2882.8998374505754,
+     "fastest": 3871.852822511014,
+     "cycles": 25000,
+     "seconds": 7.9,
+     "start": 0.072,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 4373.91898592263,
+     "slowest": 3005.5399314231963,
+     "fastest": 4666.562011235962,
+     "cycles": 25000,
+     "seconds": 5.716,
+     "start": 0.007,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 3.0,
+    "windows_before": 27.0,
+    "windows_between": [
+     23.0,
+     24.0,
+     32.0,
+     52.0
+    ],
+    "others": 0.04,
+    "windows_after": 13.0
+   },
+   "hot": {
+    "samples": 1811,
+    "functions": {
+     "mark_readers<unsigned int, 195392UL, 67258UL, 23144UL>": 8.6,
+     "void vsim_rt::commit_groups<true, Vt::NbaRegs0, 1128ul, 67258ul, 23144ul>": 4.0,
+     "vsim_rt::differing_bytes": 3.9,
+     "_clocked821": 2.5,
+     "_clocked130": 2.3,
+     "list_changes<true, Vt::NbaRegs0>": 2.2,
+     "_clocked380": 1.9,
+     "eval_p0": 1.4,
+     "_clocked930": 1.3,
+     "_settle_after": 1.0
+    },
+    "lines": {
+     "1288543: if (((static_cast<uint64_t>(_now32840_) & static_cast<uint64_t>(static_cast<uint64_t>(_now32839_) == 0x0ULL)) != 0)) {": 0.2,
+     "1538563: _now255319_ = static_cast<uint8_t>((static_cast<uint64_t>((static_cast<uint64_t>(_now255466_) != 0)) | (static_cast<uint64_t>((static_cast<uint64_t>(_now255467_) != 0)) << 1) | (static_cast<uint64_t>((static_cast<uint64_t>(_now255468_) != 0": 0.2,
+     "919969: s278983_io_rdata_0_strict = static_cast<uint8_t>(((static_cast<uint64_t>((static_cast<uint64_t>(s279124__GEN) != 0)) != 0) ? (static_cast<uint64_t>(s279122_read_by_0) & static_cast<uint64_t>(R0.s274805_r_20_strict)) : ((static_cast<uint64_t": 0.2,
+     "920104: { const uint64_t _new = -static_cast<uint64_t>((!(_was279237 == s279191__io_rdata_1_T_6) | !(_was279238 == s279192__io_rdata_1_T_7) | !(_was279239 == s279193__io_rdata_1_T_8) | !(_was279240 == s279194__io_rdata_1_T_9) | !(_was279241 == s279": 0.2,
+     "1730625: _now349987_ = static_cast<uint8_t>(((((((((((((((static_cast<uint64_t>(R0.s338110_req_valid) & ((static_cast<uint64_t>(R0.s338094_req_channel) >> 0) & 1ULL)) & static_cast<uint64_t>(s337940_io_status_bits_is_miss)) | (0x0ULL << 1)) + (((sta": 0.2,
+     "752687: if (((((~static_cast<uint64_t>(s350090_o_reset)) & 0x1ULL) & static_cast<uint64_t>(static_cast<uint64_t>(R0.s330648_timers_11) > 0x270fULL)) != 0)) {": 0.1,
+     "1300148: if ((((static_cast<uint64_t>(s38628_updateValids_1) & static_cast<uint64_t>(_now38978_)) & static_cast<uint64_t>((vsim_slice_shr(static_cast<uint64_t>(R0.s28321_predictors_io_update_REG_bits_pc), static_cast<int64_t>(1)) & 0x7fULL) == 0x12U": 0.1,
+     "1495382: _now168398_ = static_cast<uint8_t>((((static_cast<uint64_t>(R0.s167735_valid) | (0x0ULL << 1)) + (static_cast<uint64_t>(R0.s167743_valid_1) | (0x0ULL << 1))) & 0x3ULL));": 0.1,
+     "95068: static inline uint64_t vsim_shr(uint64_t a, uint64_t s) { return s >= 64u ? 0ULL : (a >> s); }": 0.1,
+     "965379: if (vsim_rt::g_touches.running == vsim_rt::TOUCH_STARTED) _wake_started();": 0.1
+    }
    }
   }
  },
