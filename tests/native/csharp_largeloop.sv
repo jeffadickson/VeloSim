@@ -14,10 +14,10 @@ module t;
   for (genvar g = 0; g < N; g++) begin : ring
     link #(.I(g)) l(.sel, .in, .prev(w[(g + N - 1) % N]), .after(w[g]));
   end
-  // Logic that calls C code makes the model recalculate everything at once.
-  import "DPI-C" function int abs(input int x);
-  int distance, from = 0;
-  always_comb distance = abs(from);
+  // Logic that hands an open array to C code makes the model recalculate everything at once.
+  import "DPI-C" function int largeloop_sum(input int x[]);
+  int total, from[2] = '{0, 0};
+  always_comb total = largeloop_sum(from);
   int same;
   initial begin
     foreach (w[i]) begin
@@ -25,7 +25,7 @@ module t;
       sel = 10'(i); in = in + 32'h11111111;
       #1 same = 0;
       for (int k = 0; k < N; k++) if (w[k] == w[i]) same++;
-      $display("%0d %h %0d", i, w[(i + 200) % N], same);
+      $display("%0d %h %0d", i, w[(i + 200) % N], same + total);
     end
     $display("LARGELOOP_OK");
     $finish;

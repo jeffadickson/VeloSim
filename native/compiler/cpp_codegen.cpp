@@ -30792,9 +30792,10 @@ protected:
         return code;
     }
 
-    // Whether a process can write to more than the variables that its code names. CODE includes the coroutines that it
-    // starts. Ending a process changes nothing that the design reads. An imported function only changes what the call
-    // passes to it, unless it can call an exported one or write through VPI. An open array hands out the storage itself.
+    // Whether a process or combinational logic can write to more than the variables that its code names. CODE includes the
+    // coroutines that it starts. Ending a process changes nothing that the design reads. An imported function only changes
+    // what the call passes to it, unless it can call an exported one or write through VPI. An open array hands out the
+    // storage itself.
     bool process_reaches_objects(std::string code) const {
         const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
         code = without_counts(std::move(code));
@@ -30928,7 +30929,9 @@ protected:
             used.insert(it.rw.reads.begin(), it.rw.reads.end());
             made.insert(it.rw.writes.begin(), it.rw.writes.end());
             const std::string code = reached_code(it.code);
-            if (reaches_objects(code)) return keep("combinational logic uses objects");
+            // C code is called again when what the logic reads changes, not when its own data does (9.2.2.2).
+            // What a coroutine started from here writes later isn't followed.
+            if (uses(code, "spawn(") || process_reaches_objects(code)) return keep("combinational logic uses objects");
             for (const char* part : {"rand", "dist_", "_rng", "sv_rng"})
                 if (uses(code, part)) return keep("combinational logic draws random numbers");
             item_causes_[i] = uses(code, "_ctx") ? kTimePassed : 0;
