@@ -41,6 +41,7 @@ def fixed(text, w, signed, value, parts=(), leaf=False):
 
 class Variable:
     """A variable or an input. `left` and `right` are the bounds of its range."""
+    in_function = False   # a variable of a constant function
     def __init__(self, name, w, signed=False, left=None, right=0, term=None):
         self.name, self.w, self.signed = name, w, signed
         self.left, self.right = w - 1 if left is None else left, right
@@ -222,15 +223,16 @@ def at_place(value, lo, n):
     return z3.If(z3.And(lo > -n, lo < w), z3.Extract(n - 1, 0, moved), z3.BitVecVal(0, n))
 
 
-def position(index):
+def position(index, in_function=False):
     """The value of an index with a sign. VeloSim, like other simulators, takes a sum such as `i - 6` for negative although
-    the number 6 makes it an unsigned one of 32 or 64 bits. By the standard such an index is far outside."""
-    return extend(index.term(), max(index.w, 34) + 4, index.signed or index.w in (32, 64))
+    the number 6 makes it an unsigned one of 32 or 64 bits. By the standard such an index is far outside, and the
+    front end takes it that way in constant functions."""
+    return extend(index.term(), max(index.w, 34) + 4, index.signed or not in_function and index.w in (32, 64))
 
 
 def place(v, index, n, kind):
     """The lowest bit of a select from variable v: v[i], v[i +: n] or v[i -: n] (11.5.1)."""
-    i = position(index)
+    i = position(index, v.in_function)
     low = i if kind != "-:" else i - (n - 1)
     high = low + (n - 1)
     return low - v.right if v.down() else v.right - high

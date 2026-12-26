@@ -1851,3 +1851,16 @@ adapter through `SYSTEMC_INCLUDE` and `SYSTEMC_LIBDIR` or in `/usr`. Without the
   one time step prints twice in VeloSim (21.2.2), once in Verilator. From the first event after time 0 on, a copy without
   the events at time 0 and without `$strobe` prints the same lines in both, apart from the order in which the processes of
   one region run.
+
+## Constants with x and z digits
+
+- Parameters, generate conditions, overrides and constant functions follow the rules of IEEE 1800-2023 11.4 for x and z.
+  The variables of a constant function start as x, or as 0 if their type has two states. `tools/RewriteProofs/prove.py
+  --four-state --constants` checks this with random expressions and functions.
+- Two cases are refused with an error, not given a wrong value: a parameter that is an unpacked array and has elements with
+  x or z digits (`localparam logic [7:0] P [2] = '{8'h1x, 8'h22}`), and a comparison of a real number with a value that has
+  such digits (`2.5 < 4'b1x0x`).
+- Only a structure whose members are all of two-state types starts as 0. In others each bit starts as x, and a two-state
+  member gives 0 for x when it is read (7.2.1).
+- An unsigned index that wraps around, such as `32'd0 - 1`, is far outside of the variable in a constant function, as the
+  standard says. In a running two-state model it counts as -1.
