@@ -144,9 +144,9 @@ public sealed partial class Gen
     /// <summary>How a process waits, and the time at which it writes.</summary>
     (string, char, string?) ProcessKind()
     {
-        var k = Pick("edges", "late", "argument", "fork", "any", "none", "event", "while", "mailbox", "wait");
+        var k = Pick("edges", "late", "argument", "fork", "any", "none", "event", "while", "mailbox", "wait", "clocked", "caller");
         if (k == "any") return P(0.5) ? (k, 'T', "disable fork;") : (k, 'N', "wait fork;");
-        return (k, k is "edges" or "while" ? 'P' : k is "late" or "event" or "argument" ? 'T' : 'N', null);
+        return (k, k is "edges" or "while" ? 'P' : k is "late" or "event" or "argument" or "clocked" ? 'T' : 'N', null);
     }
 
     /// <summary>Code that waits for edges, delays or other code and writes the packed signal s. All reads are of settled values.</summary>
@@ -164,6 +164,12 @@ public sealed partial class Gen
             case "argument":   // a task that waits after it was called and stores its argument then
                 var f = New("tw");
                 return [[$"task automatic {f}(input {t} a);", "  @(posedge clk);", "  #4;", $"  {s.Name} = a;", "endtask"], [head, .. loc, $"  {loop} begin", "    @(negedge clk);", $"    {f}({At(Edges.n)});", "  end", "end"]];
+            case "clocked" or "caller":   // a clocked block that calls a task which waits longer than a cycle, so it misses the edges in between
+                string g = New("tw"), kept = k == "clocked" ? s.Name : New("tv"); var held = P(0.5) ? $"repeat ({Between(1, 3)}) @(posedge clk);" : $"#{Between(1, 3)}4;"; var call = $"{g}({At(Edges.p)});";
+                List<string> own = [.. k == "clocked" ? new string[0] : [$"{t} {kept} = {Init(s.T)};"], $"task automatic {g}(input {t} a);", $"  {held}", .. held[0] == '#' ? new string[0] : ["  #4;"], $"  {kept} = a;", "endtask"];
+                if (k == "clocked") return [own, [$"always @(posedge clk) {call}"]];
+                own.AddRange(["always @(posedge clk) begin", $"  {call}", "  @(negedge clk);", $"  {s.Name} <= {(P(0.5) ? kept : Value(s.T, 2, new Ctx(sigs.Where(x => (x.Src & Edges.n) == 0), locals: [(kept, s.T)])))};", "end"]);
+                return [own];
             case "wait":
                 var q = sigs.Where(x => x.Kind == "reg" && x.Src == Edges.P && x.T is Vec).ToList(); List<string> hold = [];
                 if (q.Count > 0) { var x = r.One(q); var xt = (Vec)x.T; hold = [$"    wait ({x.Name}{(xt.W > 1 && xt.Word is null ? $"[{xt.At(0)}]" : "")} {Pick("==", "!=")} 0);"]; }
@@ -365,7 +371,7 @@ public sealed partial class Gen
         var c = new Ctx(sigs.Where(x => (x.Src & now & Edges.AtOnce) == 0)); List<Sig> made = []; List<string> o = [];
         Sig Var(Ty t, Edges src) { var s = new Sig(New("k"), t, src); decl.Add($"{s.Decl()} = {Init(t)};"); made.Add(s); return s; }
         // A variable of type t that changes at once, or an element of one.
-        string Place(Ty t) { if (P(0.6)) return Var(t, now).Name; var n = Between(2, 9); var s = Var(new Ua(n, t), now); return $"{s.Name}[{Index(n, c)}]"; }
+        string Place(Ty t) { if (Held(t) != t || P(0.6)) return Var(t, now).Name; var n = Between(2, 9); var s = Var(new Ua(n, t), now); return $"{s.Name}[{Index(n, c)}]"; }
         for (var left = Between(1, 4); left > 0; left--)
         {
             var k = Pick("next", "not", "long", "mix", "turn", "swap", "reverse", "assert", "assert", "memory", "memory", "copy"); var own = c.With(sigs: [.. c.Sigs, .. made]); List<string> l;
