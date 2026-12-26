@@ -16,7 +16,7 @@ python3 -B tools/RandomDesigns/shrink.py found/s17.sv                      # a s
 
 | File | Use |
 |---|---|
-| `gen.py SEED` | Prints one design. The same seed and size always give the same design |
+| `gen.py SEED` | Prints one design (`--plain`: one that Icarus 12 can probably read). The same seed and size always give the same design |
 | `run.py` | Compares many designs. It exits with 1 if one differs. `--help` lists the partners |
 | `nightly.py` | Runs for a limited time, about 80 designs a minute on four processors. It prints each finding with its seed as VELOSIM (certain), VERILATOR (certain) or CHECK, counts refused designs, and writes `summary.txt`. It exits with 1 for VELOSIM or CHECK. To repeat one: `--first SEED --count 1` |
 | `shrink.py` | Removes lines and parts of expressions while the difference stays |

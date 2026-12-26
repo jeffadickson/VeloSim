@@ -296,7 +296,7 @@ static Outcome velosim(const fs::path& folder, const Model& m, bool outside_cloc
 static string plain_output(const string& text) {
     string r;
     std::istringstream s(text);
-    for (string l; std::getline(s, l);) if (!l.starts_with("- ") && !l.starts_with("CONST") && !has(l, "$finish called at")) r += l + "\n";
+    for (string l; std::getline(s, l);) if (!l.starts_with("- ") && !l.starts_with("CONST") && !l.starts_with("WARNING:") && !l.starts_with("         ") && !has(l, "$finish called at")) r += l + "\n";
     return r;
 }
 
@@ -328,18 +328,19 @@ static Outcome icarus(const fs::path& folder) {
 
 // ---------------------------------------------------------------- judging
 
-struct Plan { bool four; string partner; double size; };
+struct Plan { bool four; string partner; double size; bool plain = false; };   // plain: a design that Icarus can read
 static Plan plan(long seed) {
     static const char* const own[] = {"trace", "save", "check", "nofold", "groups", "groups2"};
     const long r = seed % 10;
     if (r == 0) return {true, "four", 0.3};
     if (r == 1) return {false, "share", 0.9};   // small designs rarely have equal instances
     if (r == 2 || r == 5 || r == 8) return {false, "vector", 0.3};
+    if (r == 3 || r == 7) return {false, "check", 0.3, true};
     return {false, own[(seed / 10 + r) % 6], 0.3};
 }
 static Args generator(long seed) {
     const Plan p = plan(seed);
-    return Args{python, "-B", tools / "gen.py", std::to_string(seed), "--size", p.size == 0.9 ? "0.9" : "0.3"} + (p.four ? Args{"--four"} : Args{});
+    return Args{python, "-B", tools / "gen.py", std::to_string(seed), "--size", p.size == 0.9 ? "0.9" : "0.3"} + (p.four ? Args{"--four"} : p.plain ? Args{"--plain"} : Args{});
 }
 
 struct Finding { string group, partner, kind, detail; };   // group: VELOSIM, CHECK, VERILATOR or REFUSED, as in nightly.py
@@ -375,7 +376,17 @@ static vector<Finding> judge(const fs::path& folder, const Plan& p) {
     }
     if (!works) return found;
     const string detail = first_difference(base.value(), other.value());
-    if (detail.empty()) return found;
+    if (detail.empty()) {
+        // Both may be wrong. An x is no difference, because the others have two states only.
+        if (!p.plain) return found;
+        const Outcome third = icarus(folder);
+        if (third.is_err()) found.push_back({"REFUSED", "icarus", third.error().kind, brief(third.error().text)});
+        else if (const auto d = first_difference(base.value(), third.value()); d.empty()) found.push_back({"ICARUS", "icarus", "agrees", ""});
+        else if (has(third.value(), "x") || has(third.value(), "X")) found.push_back({"REFUSED", "icarus", "Icarus gives an x", d});
+        else found.push_back({"LOOK", "icarus", "DIFFERENT", d + " (Verilator agrees with VeloSim)"});
+        // LOOK is logged and counted, not reported: Icarus 12 still gets about 1 of 20 plain designs wrong by itself.
+        return found;
+    }
     const Outcome slow = verilator(folder, {"-O0"});
     if (slow.is_ok() && first_difference(base.value(), slow.value()).empty()) {
         found.push_back({"VERILATOR", "verilator", "DIFFERENT", detail + " (Verilator without its optimizer agrees with VeloSim)"});
@@ -437,7 +448,8 @@ static void status(const string& doing, long this_run) {
     char rate[32]; snprintf(rate, sizeof rate, "%.1f", minutes > 0 ? double(this_run) / minutes : 0);
     s << counts["designs"] << " designs so far, " << this_run << " since this start (" << rate << " a minute)\n"
       << counts["agree"] << " agree\n" << counts["REFUSED"] << " not accepted by Verilator or by the four-state model\n"
-      << counts["VERILATOR"] << " differ because of a fault in Verilator\n" << counts["repeat"] << " repeats of a reported failure\n"
+      << counts["VERILATOR"] << " differ because of a fault in Verilator\n" << counts["icarus agrees"] + counts["icarus differs"] << " compared with Icarus too: " << counts["icarus agrees"] << " agree, " << counts["icarus differs"] << " differ. It can't read "
+      << counts["icarus refuses"] << " more\n" << counts["repeat"] << " repeats of a reported failure\n"
       << counts["unsteady"] << " failed once but not when tried again\n"
       << folders("pending") << " waiting for the shrinker\n" << folders("new") << " new failures, in findings.md\n";
     write(out / "status.txt", s.str());
@@ -505,7 +517,7 @@ static bool shrink_one() {
     const auto r = sh({python, "-B", tools / "shrink.py", "big.sv", "--against", partner, "--jobs", "3", "--limit", "600"}, folder, 1200, false, {}, true);
     if (r.code == STOPPED) return true;   // it starts again after the pause
     Plan p = plan(a->seed);
-    if (a->f.partner != "verilator" && a->f.partner != "velosim" && a->f.partner != "plain") p.partner = a->f.partner;
+    if (a->f.partner != "icarus" && a->f.partner != "verilator" && a->f.partner != "velosim" && a->f.partner != "plain") p.partner = a->f.partner;
     bool small = !r.code && fs::exists(folder / "big.min.sv");
     if (small) {
         const fs::path again = work / "small";
@@ -579,13 +591,15 @@ static void one(long seed) {
     {
         std::lock_guard l(books);
         ++counts["designs"];
-        counts["agree"] += found.empty();
+        counts["agree"] += std::all_of(found.begin(), found.end(), [](auto& f) { return f.partner == "icarus" && f.kind != "DIFFERENT"; });
         std::set<string> groups;
-        for (auto& f : found) if (f.group == "VERILATOR" || f.group == "REFUSED" || f.group == "unsteady") groups.insert(f.group);
+        for (auto& f : found) if (f.partner == "icarus") ++counts[f.group == "ICARUS" ? "icarus agrees" : f.kind == "DIFFERENT" ? "icarus differs" : "icarus refuses"];
+        for (auto& f : found) if (f.partner != "icarus" && (f.group == "VERILATOR" || f.group == "REFUSED" || f.group == "unsteady")) groups.insert(f.group);
         for (auto& g : groups) ++counts[g];
     }
     for (auto& f : found) {
         if (f.group == "VERILATOR") drop(seed, f, "judged");
+        if (f.group == "LOOK") drop(seed, f, "Icarus is alone");
         if (f.group != "VELOSIM" && f.group != "CHECK") continue;
         if (f.kind != "DIFFERENT" && repeats(f.partner + "|" + f.kind + "|" + signature(f.detail))) {
             { std::lock_guard l(books); ++counts["repeat"]; }

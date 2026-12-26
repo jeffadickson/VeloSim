@@ -42,6 +42,7 @@ build() {   # the reader at -O1, because one of its files takes a quarter of an 
         > "$ROOT/build-native.log" 2>&1
 }
 
+main() {   # a function, so that bash has read all of it if this file changes during a run
 failures=0
 while [ ! -e "$ROOT/stop" ]; do
     hour=$(date +%H%M)
@@ -76,3 +77,5 @@ while [ ! -e "$ROOT/stop" ]; do
     failures=$((failures + 1)); [ $failures -ge 3 ] && { say "it failed three times"; exit 1; }
     sleep 60
 done
+}
+main "$@"; exit

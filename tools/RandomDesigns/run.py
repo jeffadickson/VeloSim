@@ -6,6 +6,7 @@
 --against names one or more partners, separated by commas:
     verilator   Verilator 5.050
     verilator-O0  Verilator without its optimizer
+    icarus      Icarus 12, on designs that it can read
     trace       a model that records waveforms
     save        a model that can save its state
     nofold      a model with every wire kept
@@ -47,6 +48,9 @@ def compare(folder, partners):
         if partner.startswith("verilator"):
             kind, text = sim.verilator(folder, *(["-O0"] if partner == "verilator-O0" else []))
             detail = kind == "ok" and sim.first_difference(base, text)
+        elif partner == "icarus":
+            kind, text = sim.icarus(folder)
+            detail = kind == "ok" and sim.first_difference(base, text)
         else:
             options, flags, settle = MODELS[partner]
             kind, text = sim.velosim(folder, partner, options, flags, settle, outside_clock=four)
@@ -61,7 +65,7 @@ def compare(folder, partners):
 def one(seed, a):
     with tempfile.TemporaryDirectory(prefix=f"seed{seed}_", dir=sim.WORK) as folder:
         folder = Path(folder)
-        command = [sys.executable, Path(__file__).parent / "gen.py", seed, "--size", a.size, *(["--four"] if "four" in a.partners else [])]
+        command = [sys.executable, Path(__file__).parent / "gen.py", seed, "--size", a.size, *(["--four"] if "four" in a.partners else ["--plain"] if "icarus" in a.partners else [])]
         code, out = sim.sh(command, folder, 60)
         if code: return seed, [("gen.py", "failed", out)]
         (folder / "t.sv").write_text(out)
@@ -80,7 +84,7 @@ def main():
     p.add_argument("--jobs", type=int, default=4); p.add_argument("--out", default="random-found")
     a = p.parse_args()
     a.partners = a.against.split(",")
-    if unknown := set(a.partners) - set(MODELS) - {"verilator", "verilator-O0"}: p.error(f"unknown partner {', '.join(sorted(unknown))}")
+    if unknown := set(a.partners) - set(MODELS) - {"verilator", "verilator-O0", "icarus"}: p.error(f"unknown partner {', '.join(sorted(unknown))}")
     if "four" in a.partners and len(a.partners) > 1: p.error("four needs its own designs, so run it alone")
     sim.WORK.mkdir(parents=True, exist_ok=True)
     seeds = [int(x) for x in a.seeds.split(",")] if a.seeds else range(a.first, a.last + 1)

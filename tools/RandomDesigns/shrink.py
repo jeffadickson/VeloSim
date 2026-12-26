@@ -139,7 +139,7 @@ def climb(src, candidates, test, jobs, end, save):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("file", type=Path); p.add_argument("--against", default="verilator", choices=["verilator", "verilator-O0", *run.MODELS])
+    p.add_argument("file", type=Path); p.add_argument("--against", default="verilator", choices=["verilator", "verilator-O0", "icarus", *run.MODELS])
     p.add_argument("--jobs", type=int, default=4); p.add_argument("--limit", type=int, default=100, help="seconds")
     a = p.parse_args()
     sim.WORK.mkdir(parents=True, exist_ok=True)

@@ -14,11 +14,13 @@ tools/Hunter/hunter.sh --count 100   # this many
 
 - `findings.md` has the new failures with seed and small example, and is the only file to read. `status.txt` has the counts.
 - A failure is tried twice, then shrunk. Where VeloSim and Verilator differ, Verilator without its optimizer and Icarus decide, if they can.
-  Icarus 12 can read hardly any whole design (no unpacked structures, no `inside`), so it mostly helps with the small examples.
+  Icarus 12 can read hardly any other design (no unpacked structures, no `inside`), so there it mostly helps with the small examples.
 - A difference that these two put on Verilator is only counted. So is a repeat: the same message or the same small example, apart from numbers.
   `log/` lists every one with its seed and the reason, so a wrong decision can be found.
 - To silence a fault that Verilator is known to have, add a line to `known.txt`: `verilator`, a tab, a regular expression for the small
   example, a tab, the reason. When a failure is dealt with, move its folder from `new/` to `done/`.
+- Two of ten designs are plain (`gen.py --plain`), so that Icarus can run about two thirds of them. It is compared even where VeloSim and Verilator
+  agree, because both can be wrong. Icarus 12 is wrong by itself in about 1 of 20, so for now these are only counted and logged ("Icarus is alone").
 - Three of ten designs run on a model built with `-O3 -march=native`, one on a four-state model, and the others on quick builds.
 - It uses six processors at most (`--jobs`) at the lowest priority, and waits while a speed run or nightly holds its lock.
 - Logs come from LogForge and stay below 8 MB. Designs that agree are only counted. Results are RailwayForge values: what a design printed,

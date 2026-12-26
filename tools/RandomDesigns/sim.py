@@ -115,6 +115,15 @@ def verilator(folder, *options):
     return ("ok" if code == 0 else "Verilator's model failed"), "\n".join(l for l in out.splitlines() if not l.startswith(("- ", "CONST")))
 
 
+def icarus(folder):
+    """Builds and runs t.sv with Icarus, which reads only designs of gen.py --plain and small examples."""
+    if imported(folder): return "Icarus has no C functions", ""
+    code, out = sh(["iverilog", "-g2012", "-s", "t", "-o", "icarus.vvp", "t.sv"], folder, 60)
+    if code: return "Icarus can't read it", out
+    code, out = sh(["vvp", "-n", "icarus.vvp"], folder, 60)
+    return "Icarus failed" if code else "ok", "\n".join(l for l in out.splitlines() if not l.startswith(("CONST", "WARNING:", "         ")) and "$finish called at" not in l)
+
+
 def lines(text):
     """The lines to compare. Those with RP come from blocks that may run in any order at the same time."""
     all = [l.rstrip() for l in text.strip().splitlines()]
