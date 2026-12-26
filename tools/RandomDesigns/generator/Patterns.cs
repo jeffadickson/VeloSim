@@ -72,6 +72,12 @@ public sealed partial class Gen
             [$"if ({string.Join(" || ", f.Leaves().Select(l => $"{has}{l} !== {wants}{l}"))}) $display(\"RULE pattern {New("rl")} %m %0t\", $time);",
              .. f.Leaves().Take(6).Select(l => $"{n} = {{{n}[30:0], {n}[31]}} ^ 32'({has}{l});")];
 
+        List<string> Loop(Form f, string of)
+        {
+            if (f.Of is null) return [];
+            var i = New("i"); return [$"foreach ({of}[{i}]) {n} = {{{n}[30:0], {n}[31]}} ^ 32'({of}[{i}]{f.Of.Leaves().First()}) ^ {i};"];
+        }
+
         List<string> Step()
         {
             List<string> head = [], body = []; var f = NewForm(Between(1, 3), P(0.5)); if (f.Kind == "bits") f = NewForm(1, true) is { Kind: not "bits" } g ? g : Named("struct packed {logic [4:0] f0; logic [11:0] f1;} @", new("", "packed", 17, [("f0", new("logic [4:0]", "bits", 5)), ("f1", new("logic [11:0]", "bits", 12))]));
@@ -158,7 +164,7 @@ public sealed partial class Gen
                     if (way is "vid" or "uid") { body.Add($"{x}r = {x}{(way == "vid" ? "v" : "")}.id({Say(c)});"); body.AddRange(Check(f, $"{x}r", e)); break; }
                     body.AddRange(Fill(e, plain)); body.AddRange(way == "put" ? [$"{x}c.put();", .. Check(f, $"{x}.x", e)] : [$"{x}r = {x}c.id();", .. Check(f, $"{x}r", e)]); break;
                 }
-                case "constant": { var (text, plain) = Pattern(f, none); decl.Add($"{(P(0.5) ? "localparam" : "const")} {t} {x} = {text};"); body.AddRange([.. Fill(e, plain), .. Check(f, x, e)]); break; }
+                case "constant": { var (text, plain) = Pattern(f, none); decl.Add($"{(P(0.5) ? "localparam" : "const")} {t} {x} = {text};"); body.AddRange([.. Fill(e, plain), .. Check(f, x, e), .. Loop(f, x)]); break; }
                 case "typed": head.Add($"{t} {x};"); body.Add($"{x} = {t}{Say(c)};"); body.AddRange(Check(f, x, e)); break;
                 case "cast": head.Add($"{t} {x};"); body.Add($"{x} = {t}'({Say(c)});"); body.AddRange(Check(f, x, e)); break;
             }

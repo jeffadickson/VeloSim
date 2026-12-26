@@ -101,7 +101,7 @@
         const size_t fixed = member.arr_dims.size();
         const size_t resizable = member.row_kinds.empty() ? (member.seq_akind ? 1 : 0) : member.row_kinds.size();
         if (dimension >= fixed + resizable) return nullptr;
-        auto a = std::make_unique<Arr>();
+        auto a = member.map ? std::make_unique<Arr>(*member.map) : std::make_unique<Arr>();
         a->id = next_id_++;
         a->function_local = true;
         if (dimension < fixed) {
@@ -175,6 +175,45 @@
         return {};
     }
 
+    // The variable that a path reaches through a virtual interface. `at` becomes the number of elements up to it.
+    Place interface_place(Node* n, const std::vector<Node*>& elems, ElementUse use, size_t& at) {
+        const VifRoot root = resolve_vif_root(elems);
+        if (!root.ok || root.next_idx >= elems.size()) return {};
+        for (size_t end = root.next_idx + 1; end <= elems.size(); ++end) {
+            Node* path = n;
+            if (end < elems.size()) {
+                path = synth_db_.create(OT::HierPath);
+                path->parent = n->parent;
+                path->file = n->file;
+                path->line_no = n->line_no;
+                path->column_no = n->column_no;
+                for (size_t i = 0; i < end; ++i) path->add_list_ref("Path_elems", elems[i]);
+            }
+            const VifAccess member = resolve_vif_member(path, use != ElementUse::read);
+            if (!member.ok || member.is_slice || member.param_node || member.vkind == 5 || (member.all_sigs.empty() && !member.proto_arr)) continue;
+            at = end;
+            std::vector<Node*> selects;
+            Node* name = elems[end - 1];
+            for (; name && name->object_type() == OT::BitSelect && ref1(name, "Actual_group"); name = ref1(name, "Actual_group")) selects.push_back(name);
+            // A clocking block drives its outputs later.
+            if (use != ElementUse::read && (!name || name->name() != member.member || !vif_member_writable(member, n))) return {};
+            if (cur_rw_) {
+                for (const Sig* s : member.all_sigs) cur_rw_->reads.insert(s->id);
+                for (const Arr* a : member.all_arrs) cur_rw_->reads.insert(a->id);
+                if (use != ElementUse::read) {
+                    for (const Sig* s : member.all_sigs) cur_rw_->writes.insert(s->id);
+                    for (const Arr* a : member.all_arrs) cur_rw_->writes.insert(a->id);
+                }
+            }
+            Place place = member.proto_arr ? Place{nullptr, member.proto_arr, vif_arr_expr(member, n)}
+                                           : Place{member.all_sigs[0], nullptr, vif_ptr_expr(member, false, n)};
+            for (auto select = selects.rbegin(); place.ok() && select != selects.rend(); ++select)
+                place = element_place(place, ref1(*select, "VpiIndex"), *select, use);
+            return place;
+        }
+        return {};
+    }
+
     // Resolves a selection. For a path, `consumed` is the number of leading elements that were
     // resolved: the rest are packed fields or methods, which work on any variable.
     Place find_place(Node* n, ElementUse use, size_t* consumed = nullptr) {
@@ -213,7 +252,9 @@
                 if (elems.empty() || !elems[0]) return {};
                 size_t at = 1;
                 const OT head = elems[0]->object_type();
-                Place place = head == OT::RefObj && elems[0]->name() != "this" && elems[0]->name() != "super"
+                Place place = interface_place(n, elems, use, at);
+                if (at > 1 && !place.ok()) return {};
+                if (!place.ok()) place = head == OT::RefObj && elems[0]->name() != "this" && elems[0]->name() != "super"
                     ? named_place(hierarchy_root(elems, at, true)) : find_place(elems[0], use);
                 bool super = elems[0]->name() == "super";
                 for (; place.ok() && at < elems.size(); ++at, super = false) {
@@ -865,7 +906,7 @@
             }
             const std::string type = real ? "double" : sw.w > 64 ? ty(sw.w) : "uint64_t";
             const std::string value = type + "(" + (real ? gen_real(with) : gen(with, sw.w, sw.s)) + ")";
-            const std::string total = "[&]() -> " + type + " { auto& _array = " + arr_expr_cpp(prefix) + "; " + type + " _total{}; bool _any = false; " +
+            const std::string total = "[&]() -> " + type + " { auto&& _array = " + arr_expr_cpp(prefix) + "; " + type + " _total{}; bool _any = false; " +
                 each + "const " + type + " _now = " + value + "; _total = _any ? " + type + "(_total " + fold->second + " _now) : _now; _any = true; } return " +
                 (real || sw.w >= 64 ? "_total" : "_total & " + lit(maskv(sw.w))) + "; }()";
             return real ? "std::bit_cast<uint64_t>(" + total + ")" : total;
@@ -1025,8 +1066,8 @@
 
     // The %p text of an array whose elements are arrays, or of a map.
     std::string nested_array_text(Arr* a, const std::string& access) {
-        if (a->key_cls || a->elem_cls || a->elem_mixed_rec) {
-            unsupported(top_node_, "pattern text of an array of arrays with handles or unpacked records");
+        if (a->key_cls) {
+            unsupported(top_node_, "pattern text of a map with class handles as keys");
             return "std::string()";
         }
         const bool map = a->akind == 3;
@@ -1041,7 +1082,7 @@
         return "[&]() { std::string _s = \"'{\"; bool _f = true; const auto& _all = " + access + "; for (" +
                (down ? "size_t _i = _all.size(); _i-- > 0;" : "const auto& _e : _all") + ") { " + (down ? "const auto& _e = _all[_i]; " : "") +
                "if (!_f) _s += \", \"; _f = false; _s += " + key +
-               (a->row ? nested_array_text(a->row, value) : "vsim_rt::sequence_pattern(" + value + ", " + width + ")") + "; } return _s + \"}\"; }()";
+               (a->row ? nested_array_text(a->row, value) : own_element_text(a) && a->axes.empty() ? array_element_text(a, value) : "vsim_rt::sequence_pattern(" + value + ", " + width + ")") + "; } return _s + \"}\"; }()";
     }
 
     // Methods of an array whose elements are arrays. Empty for the ones that need no element.

@@ -110,7 +110,8 @@
             const std::string field = value + "." + member.cpp_field;
             const size_t rank = member.seq_akind != 0 ? 1 : member.arr_dims.size() + member.row_kinds.size();
             code += " + \"" + std::string(i ? ", " : "") + cstr(member.sv_name) + ":\" + ";
-            code += rank == 0 ? record_member_text(member, field, depth)
+            code += member.map ? nested_array_text(member_array(member, 0), "(" + field + ")")
+                : rank == 0 ? record_member_text(member, field, depth)
                 : nested_text("(" + field + ")", rank, [&](const std::string& e) { return record_member_text(member, e, depth); });
         }
         return code + " + \"}\"";
@@ -142,6 +143,12 @@
         if (array->elem_mixed_rec) return mixed_record_format_body(value, array->elem_mixed_rec);
         if (array->elem_is_real) return real_text(value, array->elem_is_shortreal);
         return packed_text(array->ets, value, array->ew);
+    }
+
+    // Elements whose text is not that of a plain number.
+    bool own_element_text(Arr* array) {
+        return array->elem_is_str || array->elem_is_real || array->elem_cls || array->elem_mixed_rec ||
+               !array->elem_vif_def.empty() || !flat_record_text(array->ets, "0", array->ew).empty();
     }
 
     static bool has_array_text(const Arr* array) { return array->akind != 3 && !array->elem_is_event; }
