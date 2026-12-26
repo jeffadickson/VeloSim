@@ -34,6 +34,9 @@ With `--four-state` each value is a pair of terms, as in the models: one for the
 round of the model's loop. Two rules follow VeloSim and Icarus, because the standard's text wasn't at hand: `c ? z : z` with an
 unknown `c` stays z, and unary `+` leaves x and z bits alone.
 
+`--four-state --constants` still reports differences: the front end keeps x and z digits that a constant expression only moves, but
+not what an operator makes of them, as in `localparam P = 3'b1x1 < 5;`. It refuses many of those.
+
 It covers values of up to a few hundred bits in combinational logic. It doesn't cover clocks, order of events, functions of the
 runtime that print or allocate, or what clang does after its intermediate code. It needs Linux, clang 19 and the .NET runtime of
 the front end.
