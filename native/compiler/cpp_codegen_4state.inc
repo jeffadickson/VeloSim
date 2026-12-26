@@ -368,7 +368,8 @@ private:
     std::string idx4(Node* n) {
         if (checked_index(n)) return flat_index(n, true, [&](Node* axis) { return idx4(axis); });
         SW s = index_type(n);
-        return "vsim_rt::lv_idx(" + gen4(n, s.w, s.s) + ", " + BL(s.s || s.w != self(n).w) + ")";
+        // As in as_sel_i64(), an unsigned `i - 6` of 32 or 64 bits can be negative: v[i - 6 +: 8] may start below bit 0.
+        return "vsim_rt::lv_idx(" + gen4(n, s.w, s.s) + ", " + BL(s.s || s.w != self(n).w || s.w == 32 || s.w == 64) + ")";
     }
 
     // ---------------- expressions ----------------
