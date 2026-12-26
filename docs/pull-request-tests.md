@@ -30,7 +30,7 @@ same line:
 | `/test with velosim-frontend#34` | Together with that pull request, whatever its branch is called (`VeloSim#12` from the other side) |
 | `/test alone` | With the other repository's main, even if a branch there has the same name |
 | `/test windows` | Also build and run ctest on native Windows |
-| `/test drivers t_a t_b` | Also run these drivers of the Verilator campaign. They come last on the line |
+| `/test drivers t_a t_b` | Also run these drivers of the Verilator campaign. They come last on the line. Drivers that only Verilator itself runs are left to the nightly |
 
 ## The result
 
@@ -40,6 +40,7 @@ the newest nightly of main is only counted; a crash is always listed.
 
 - One request runs at a time, within a few minutes of the comment. A newer request for the same pull request replaces one that
   still waits.
+- A test takes from about half an hour to an hour and a half, depending on what else the PC is doing.
 - From 10:45 PM to 7:05 AM (Los Angeles) nothing starts, because the PC is timing the speed run and running the nightly. Requests
   wait until then. They also wait while Hunter is paused.
 - With conflicts there is nothing to test, and the answer says so.
