@@ -1,6 +1,6 @@
 # To look at after the speed run 2026-12-26
 
-15 open. The run is still going.
+14 open. The run is still going.
 
 - **HammerBlade** wrong result since 2026-12-25, last run 2026-12-25: check: output differs: 'spmd_testbench.clock_gen with cycle_time_p 1000', Verilator 'MACHINE SETTINGS:'
 - **XuanTie-E902** waveforms differ since 2026-12-26, last run 2026-12-26: 0 tb.x_uart_mnt.sout_flop 1 != 0
@@ -15,10 +15,6 @@
   - Functions: `eval_p0` 8%, `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 6%, `_settle_part27` 4%
   - 0.7%, line `80442: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x400ULL)) != 0)) { try { seq742(); } catch (const ModelExit&`
   - 0.5%, line `80448: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x10000ULL)) != 0)) { try { seq751(); } catch (const ModelExi`
-- **XuanTie-E906** behind Verilator since 2026-12-25, last run 2026-12-25: 0.78 of Verilator's speed
-  - Functions: `void vsim_rt::mark_changed<Vt::NbaRegs0, 2748ul, 2335ul>` 5%, `eval_p0` 5%, `_settle_after` 4%
-  - 0.6%, line `274846: if (!_finished) { for (unsigned _dl = 0; _dl < 1000000u && !_finished; ++_dl) {`
-  - 0.4%, line `222840: if (_run[114]) _settle_part114();`
 - **XuanTie-C906** behind Verilator since 2026-12-25, last run 2026-12-25: 0.60 of Verilator's speed
   - Functions: `eval_p0` 31%, `void vsim_rt::mark_changed<Vt::NbaRegs0, 4429ul, 2946ul>` 3%, `_settle_after` 3%
   - 1.7%, line `261916: if (!(t0 || t1 || t2 || t3 || t4 || t5 || t6 || t7 || t8 || t9 || t10 || t11 || t12 || t13 || t14 || t`
