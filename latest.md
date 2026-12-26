@@ -24,13 +24,14 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | XuanTie-E902 | cmark | 200.1K | 292.9K | 1.46x faster (uncertain) | -31% | skipped | differ |
 | VeeR-EH2 | cmark | 53.3K | 78.4K | 1.47x faster (uncertain) | +43% | skipped | same |
 | biRISC-V | sorting, CRC, matrices, primes | 1.15M | 1.73M | 1.50x faster (uncertain) | +1% | skipped | same |
+| XuanTie-C910 | cmark | 4.3K | 6.4K | 1.50x faster (uncertain) | +828% | skipped | not compared |
 | JPEG | decodes a 256 x 192 picture | 845.7K | 1.41M | 1.67x faster (uncertain) | -51% | skipped | same |
 | FFT-parallel | 64 points, 1 block per clock | 352.4K | 616.6K | 1.75x faster (uncertain) | -12% | skipped | same |
 | FIR-bank | 32 taps, 16 channels | 1.19M | 2.13M | 1.79x faster (uncertain) | -53% | skipped | same |
 | RV32I | Fibonacci loop | 3.23M | 5.98M | 1.85x faster (uncertain) | -22% | skipped | same |
 | Ethernet10G | random packets, two clocks | 529.4K | 1.03M | 1.94x faster (uncertain) | -55% | skipped | same |
 | ChaCha20 | key stream blocks | 2.01M | 4.56M | 2.27x faster (uncertain) | -59% | skipped | same |
-| OpenTitan | cmark | 9.8K | 22.9K | 2.34x faster (uncertain) | first time | skipped | not compared |
+| OpenTitan | cmark | 9.8K | 22.9K | 2.34x faster (uncertain) | first time | skipped | differ |
 | SDRAM | random bursts | 1.51M | 3.57M | 2.37x faster (uncertain) | -62% | skipped | same |
 | AES | encrypts and decrypts blocks | 1.37M | 3.38M | 2.47x faster (uncertain) | -49% | skipped | same |
 | SHA256 | hashes blocks | 2.15M | 5.80M | 2.70x faster (uncertain) | -56% | skipped | same |
@@ -74,6 +75,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - XuanTie-E906 waveforms: 0 tb.x_uart_mnt.sout_flop 1 != 0
 - Vortex waveforms: 7010 tb.mem_rsp[0].data_d [511:0] 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 - NVDLA waveforms: verilate: stopped after 900 s
+- OpenTitan waveforms: 0 chip_sim_tb.u_dut.top_earlgrey.spi_device_passthrough_req [12:0] 0010100000001 != 0010100000000
 
 ## Failures
 
@@ -111,6 +113,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - Vortex (26.1 MB): wavetools differ in 0.52 s, WaveForge differ in 0.20 s. Values written twice at one time: VeloSim 0, Verilator 0
 - HammerBlade (82.6 MB): wavetools same in 1.39 s, WaveForge same in 0.63 s. Values written twice at one time: VeloSim 0, Verilator 0
 - OpenPiton (24.5 MB): wavetools same in 1.03 s, WaveForge same in 0.45 s. Values written twice at one time: VeloSim 0, Verilator 0
+- OpenTitan (164.6 MB): wavetools differ in 10.75 s, WaveForge differ in 5.54 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -242,6 +245,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.5%, line `1698222: { const auto _t944689 = fn306_prim_secded_inv_72_64_enc(((s271266_key_state_d).extract<512>(vsim_sext`
   - 0.4%, line `1231684: { const uint64_t _new = -static_cast<uint64_t>((!(_was380967 == s316680_tl_d_i_1) | !(_was380968 == s`
   - 0.3%, line `346: if (off + tail <= 64) to[n - 1] = (to[n - 1] & ~below(off + tail)) | rest;`
+- **XuanTie-C910**: `_settle_after` 6% (was 3%), `mark_readers<unsigned short, 63808UL, 20391UL, 27628UL>` 4% (was 0%), `vsim_rt::differing_bytes` 3% (was 1%), `commit0` 2% (was 1%), `_dispatch0_0` 2% (was 0%)
+  - 0.5%, line `40: [[gnu::always_inline]] void push_back(T&& w) { word_ |= bit_; std::vector<T>::push_back(std::move(w)); }`
+  - 0.2%, line `1582953: N0.s24350_ctrl_ir_hpcp_inst1_type = static_cast<uint8_t>(((static_cast<uint64_t>(static_cast<uint64_t`
+  - 0.1%, line `1833587: }`
 
 ## Uncertain timings
 
@@ -277,5 +284,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - HammerBlade: Windows was 18% busy before the runs, Windows was up to 28% busy between the runs
 - OpenPiton: Windows was 17% busy before the runs, Windows was 35% busy after the runs, Windows was up to 35% busy between the runs
 - OpenTitan: Windows was 25% busy before the runs, Windows was 25% busy after the runs, Windows was up to 39% busy between the runs
+- XuanTie-C910: Windows was 23% busy before the runs, Windows was 21% busy after the runs, Windows was up to 42% busy between the runs
 
 The run was still going when this was written.

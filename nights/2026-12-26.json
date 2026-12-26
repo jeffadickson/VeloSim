@@ -3655,6 +3655,118 @@
      "344: for (unsigned k = 0; k + 1 < n; ++k) { to[k] = rest | (v.w[k] << off); rest = v.w[k] >> (64 - off); }": 0.3,
      "1229808: { const uint64_t _new = -static_cast<uint64_t>((!(_was380283 == s316356_tl_d_i_1) | !(_was380284 == s316356_tl_d_i_2) | !(_was380285 == s316356_tl_d_i_16) | !(_was380286 == s316356_tl_d_i_48) | !(_was380287 == s316356_tl_d_i_49) | !(_was380": 0.3
     }
+   },
+   "waves": {
+    "equal": false,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 2120,
+      "seconds": 10.75,
+      "all": true,
+      "verdict": "differ",
+      "first": "0 chip_sim_tb.u_dut.top_earlgrey.spi_device_passthrough_req [12:0] 0010100000001 != 0010100000000"
+     },
+     "WaveForge": {
+      "differences": 884,
+      "seconds": 5.54,
+      "all": true,
+      "verdict": "differ",
+      "first": "0 chip_sim_tb.u_dut.top_earlgrey.spi_device_passthrough_req [12:0] 0010100000001 != 0010100000000",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "0 chip_sim_tb.u_dut.top_earlgrey.spi_device_passthrough_req [12:0] 0010100000001 != 0010100000000",
+    "cycles": 2000,
+    "signals": 452255,
+    "only_velosim": 49717,
+    "only_verilator": 2219,
+    "bytes": 164552013
+   }
+  },
+  "XuanTie-C910": {
+   "program": "cmark",
+   "started": "03:18",
+   "build": {
+    "velosim": {
+     "elaborate": 30.7,
+     "generate": 100.3,
+     "compile": 214.6
+    },
+    "verilator": {
+     "verilate": 89.6,
+     "compile": 338.5
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 4470
+   },
+   "speed": {
+    "velosim": {
+     "rate": 6428.8497977676725,
+     "slowest": 6310.048790559258,
+     "fastest": 6476.043044444825,
+     "cycles": 50000,
+     "seconds": 7.777,
+     "start": 0.031,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 4271.72197183667,
+     "slowest": 3970.921063283794,
+     "fastest": 4501.198767781363,
+     "cycles": 16726,
+     "seconds": 3.916,
+     "start": 0.141,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.89,
+    "windows_before": 23.0,
+    "windows_between": [
+     30.0,
+     27.0,
+     42.0,
+     24.0
+    ],
+    "others": 0.04,
+    "windows_after": 21.0
+   },
+   "hot": {
+    "samples": 1991,
+    "functions": {
+     "_settle_after": 6.1,
+     "mark_readers<unsigned short, 63808UL, 20391UL, 27628UL>": 4.3,
+     "vsim_rt::differing_bytes": 3.3,
+     "commit0": 2.3,
+     "_dispatch0_0": 1.9,
+     "list_changes<true, Vt::NbaRegs0>": 1.9,
+     "void vsim_rt::commit_groups<true, Vt::NbaRegs0, 1725ul, 20391ul, 27628ul>": 1.3,
+     "void vsim_rt::mark_changed<true, Vt::NbaRegs0, 20391ul, 27628ul>": 0.7,
+     "_settle_part870": 0.5,
+     "_settle_part3": 0.5
+    },
+    "lines": {
+     "40: [[gnu::always_inline]] void push_back(T&& w) { word_ |= bit_; std::vector<T>::push_back(std::move(w)); }": 0.5,
+     "1582953: N0.s24350_ctrl_ir_hpcp_inst1_type = static_cast<uint8_t>(((static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint64_t>(s24849_dp_ctrl_ir_inst1_hpcp_type))) & 0x7fULL)));": 0.2,
+     "1833587: }": 0.1,
+     "1412495: if (_run[615]) _settle_part615();": 0.1,
+     "298894: if (q.empty() || q.back().idx != i) q.push_back({i, vsim_rt::Wide<74>::zero(), vsim_rt::Wide<74>::zero()});": 0.1,
+     "1572444: N0.s12223_PortADataOut = static_cast<uint8_t>(vsim_ard(a12222_mem, static_cast<int64_t>(static_cast<uint64_t>(s12203_addr)), 0));": 0.1,
+     "704030: s23358_vec_norm_destv_vreg_3 = static_cast<uint8_t>(((static_cast<uint64_t>(((vsim_slice_shr(static_cast<uint64_t>(s23331_vec_inst), static_cast<int64_t>(7)) & 0x1fULL) | ((vsim_slice_shr(static_cast<uint64_t>(s23353_vec_norm_destv_offset),": 0.1,
+     "1841725: _now482543_ = static_cast<uint16_t>((_t1020164).extract_u64(40, 10));": 0.1,
+     "996758: s151506_r12_preg_expand.set_wide(_t856599, vsim_rt::Wide<96>::zero().put_u64(0, 1, ((static_cast<uint64_t>(0x1ULL) >> 12) & 1ULL)).put_u64(1, 1, ((static_cast<uint64_t>(s151657_x_dreg) >> 12) & 1ULL)).put_u64(2, 1, ((static_cast<uint64_t>(s": 0.1,
+     "1748538: if ((static_cast<uint64_t>(!(static_cast<uint64_t>(s191145_had_rst_b) != 0)) != 0)) {": 0.1
+    }
    }
   }
  },
@@ -3664,6 +3776,7 @@
   "HummingbirdV2-E203 waveforms: 0 tb_top.u_e203_soc_top.io_pads_qspi0_cs_0_o_oval 1 != 0",
   "XuanTie-E906 waveforms: 0 tb.x_uart_mnt.sout_flop 1 != 0",
   "Vortex waveforms: 7010 tb.mem_rsp[0].data_d [511:0] 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
-  "NVDLA waveforms: verilate: stopped after 900 s"
+  "NVDLA waveforms: verilate: stopped after 900 s",
+  "OpenTitan waveforms: 0 chip_sim_tb.u_dut.top_earlgrey.spi_device_passthrough_req [12:0] 0010100000001 != 0010100000000"
  ]
 }
