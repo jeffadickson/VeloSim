@@ -8,7 +8,7 @@
 # status.txt with the counts and findings.md with new failures. hunter.ps1 starts it with Windows and shows its status.
 # Stop it with: touch $OUT/stop. It starts nothing new while $OUT/pause exists.
 set -u
-export PYTHONDONTWRITEBYTECODE=1 DOTNET_ROOT=$HOME/.dotnet DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+export DOTNET_ROOT=$HOME/.dotnet DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 export PATH=$HOME/.dotnet:/usr/local/bin:/usr/bin:/bin CXX=clang++-19 DOTNET=$HOME/.dotnet/dotnet
 export VERILATOR=${VERILATOR:-$HOME/velosim-speed/verilator-5.050/bin/verilator}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -52,7 +52,7 @@ projects() {   # the testbenches of Jeff's other repositories, one file each. Th
         else timeout 600 git clone -q --depth 1 "https://github.com/jeffadickson/$r.git" "$ROOT/projects/$r"; fi || say "could not fetch $r"
     done
     rm -rf "$ROOT/work/projects"; mkdir -p "$ROOT/work/projects"
-    for r in "$ROOT"/projects/*/; do python3 "$TOOLS/../Hunter/own.py" "${r%/}" "$ROOT/work/projects" --skip "$skip"; done > "$ROOT/projects.log" 2>&1
+    for r in "$ROOT"/projects/*/; do dotnet "$TOOLS/generator/bin/Release/net11.0/generator.dll" own "${r%/}" "$ROOT/work/projects" --skip "$skip"; done > "$ROOT/projects.log" 2>&1
 }
 
 build() {

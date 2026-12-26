@@ -63,7 +63,13 @@ public sealed partial class Gen
     string Mask(int w, string of = "01?") => $"{w}'b" + string.Concat(Enumerable.Range(0, w).Select(_ => r.One(of)));
     static string Join(IEnumerable<string> x) => string.Join(", ", x);
     static List<T> Times<T>(int n, Func<T> make) { var x = new List<T>(n); for (var i = 0; i < n; i++) x.Add(make()); return x; }
-    static string Hex(BigInteger v) => v.IsZero ? "0" : v.ToString("x").TrimStart('0');
+    /// <summary>The design of a seed. The same arguments always give the same design.</summary>
+    public static string Make(BigInteger seed, double size, bool four, bool knownFaults, bool plain, string with = "") => new Gen(new Choices(seed), seed, size, four, knownFaults, plain, with).Design();
+
+    /// <summary>Starts work on a thread with a large stack, because expressions and statements nest.</summary>
+    public static Thread LargeStack(Action work) { var t = new Thread(() => work(), 256 << 20); t.Start(); return t; }
+
+    internal static string Hex(BigInteger v) => v.IsZero ? "0" : v.ToString("x").TrimStart('0');
 
     // ---- types
     int Width() => On("wide", 0.35) ? Pick(33, 40, 63, 64, 65, 66, 72, 96, 100, 127, 128, 129, 130, 160, 200) : Pick(1, 1, 1, 2, 3, 4, 5, 7, 8, 8, 9, 12, 16, 16, 17, 24, 31, 32, 32);

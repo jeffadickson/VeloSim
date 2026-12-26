@@ -1,31 +1,41 @@
 # Random designs
 
-[Hunter](../Hunter/README.md) uses these scripts to test all the time.
-
-Writes random SystemVerilog designs, runs each one on two simulators or on two of VeloSim's own models, and reports every
-difference. The designs are legal, free of races and never read an unset value, so a difference is a fault in one of the two.
+One C# program, in `generator/`, writes random SystemVerilog designs, runs each one on two simulators or on two of VeloSim's own
+models, reports every difference and shrinks it. The designs are legal, free of races and never read an unset value, so a difference
+is a fault in one of the two. [Hunter](../Hunter/README.md) uses it to test all the time.
 
 ```sh
 export VFE=.../vfe-cs READER=.../velosim_csharp_uhdm VERILATOR=.../bin/verilator
-python3 -B tools/RandomDesigns/nightly.py --minutes 6 --out nightly         # new seeds each day, sorted by whose fault it is
-python3 -B tools/RandomDesigns/run.py 1 500 --out found                    # against Verilator 5.050
-python3 -B tools/RandomDesigns/run.py 1 500 --against trace,save,check,share,O3  # VeloSim's options against each other
-python3 -B tools/RandomDesigns/run.py 1 500 --against four                 # four-state against two-state models
-python3 -B tools/RandomDesigns/shrink.py found/s17.sv                      # a shorter design with the same difference
+dotnet build -c Release tools/RandomDesigns/generator
+G="dotnet tools/RandomDesigns/generator/bin/Release/net11.0/generator.dll"
+$G 17 --size 0.3 > t.sv                                      # one design
+$G nightly --minutes 6 --out nightly                         # new seeds each day, sorted by whose fault it is
+$G compare 1 500 --out found                                 # against Verilator 5.050
+$G compare 1 500 --against trace,save,check,share,O3         # VeloSim's options against each other
+$G compare 1 500 --against four                              # four-state against two-state models
+$G compare 1 100 --with only,drives,waits                    # only these kinds of code: `Styles` in Expressions.cs lists them
+$G shrink found/s17.sv                                       # a shorter design with the same difference, in found/s17.min.sv
 ```
+
+Without arguments it lists all commands and partners. The same seed and options always give the same design (`--plain`: one that
+Icarus 12 can probably read). `compare` exits with 1 if a design differs. `nightly` prints each finding with its seed as VELOSIM
+(certain), VERILATOR (certain) or CHECK, counts refused designs, writes `summary.txt`, and exits with 1 for VELOSIM or CHECK and with 2
+if nothing ran. To repeat one: `--first SEED --count 1`. `shrink` goes on from its last result.
 
 | File | Use |
 |---|---|
-| `generator/` | The generator, in C#. `dotnet run -c Release --project tools/RandomDesigns/generator -- SEED` prints one design (`--plain`: one that Icarus 12 can probably read). The same seed and size always give the same design. The scripts build it when it has changed |
-| `run.py` | Compares many designs. It exits with 1 if one differs. `--help` lists the partners |
-| `nightly.py` | Runs for a limited time, about 80 designs a minute on four processors. It prints each finding with its seed as VELOSIM (certain), VERILATOR (certain) or CHECK, counts refused designs, and writes `summary.txt`. It exits with 1 for VELOSIM or CHECK. To repeat one: `--first SEED --count 1` |
-| `shrink.py` | Removes lines and parts of expressions while the difference stays |
+| `Design.cs`, `Modules.cs`, `Pieces.cs`, `Processes.cs`, `Expressions.cs`, `Types.cs` | The generator, from the whole design down to its types |
+| `Objects.cs` | Classes, queues, maps and interfaces |
+| `Timed.cs` | Tasks that wait, clocking blocks, indexes far outside, generate conditions |
+| `Choices.cs` | All random choices |
+| `Simulators.cs` | Builds and runs the models. Its first lines list the environment variables |
+| `Runs.cs` | `compare` and `nightly` |
+| `Shrinker.cs` | `shrink` |
+| `Variation.cs`, `OwnDesigns.cs`, `Blame.cs` | `vary`, `own` and `blame`, for Hunter |
 | `c_functions.cpp` | The C functions that designs import |
-| `sim.py` | Builds and runs the models. Its first lines list the environment variables |
 
-It needs Linux, Python 3.9, clang 19, the .NET 11 SDK and, except with `--against`, Verilator 5.050. The
-shrinker always needs Verilator, to leave out designs with missing drivers. With four processors, 500 designs of the
-default size take about 5 minutes against Verilator.
+It needs Linux, clang 19, the .NET 11 SDK and, except with `--against`, Verilator 5.050. The shrinker always needs Verilator, to leave
+out designs with missing drivers. With four processors, 500 designs of the default size take about 5 minutes against Verilator.
 
 ## How races are kept out
 
@@ -60,6 +70,10 @@ The random numbers are those of Python's `random.Random(seed)`, because the gene
 - Verilator takes a packed array of a signed named type for signed, although the array as a whole is unsigned (IEEE 1800-2023
   7.4.1). `{p.a, p.b} = {p.b, p.a}` on interface variables gives both the same value there. The generator leaves both out, unless
   the generator gets `--known-faults`.
+- Verilator 5.050 stores to another bit or element when an index is outside (`--with far` writes such designs), orders negative
+  keys of maps as if they were unsigned, reads elements that a slice of an empty queue doesn't have, loses drives of a clocking
+  output that has a skew while an earlier one is on its way, refuses casts like `e_t'(8'(8'h80 + e))` in some functions, and
+  refuses two instances of a module with an `interface` port.
 - Four-state models refuse many designs with arrays or records. That is a clear error and not a difference.
 - Legal differences at time 0 between two-state and four-state models, which `generator --four` avoids: a falling clock edge from x to 0,
   and `always @(a)` or `always @*` blocks, which don't run until something changes.
