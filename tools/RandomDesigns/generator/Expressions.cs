@@ -29,7 +29,7 @@ public sealed partial class Gen
         "wide", "signed", "arrays", "structs", "pieces", "merge", "latch", "neg", "gate", "div", "async", "partial", "inst", "func", "genfor", "params", "loops", "usel", "enum", "mem", "iface", "task", "clk2",
         "delay", "ranges", "union", "pack", "math", "hoist", "genif", "instarr", "words", "named", "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined",
         "tied", "knots", "writers", "many", "clocks", "reports", "calls", "forces", "fields", "choices", "objects", "stores", "buses",
-        "waits", "drives", "far", "decided", "rows", "scratch", "constraints",
+        "waits", "drives", "far", "decided", "rows", "scratch", "constraints", "nets", "gates",
     ];
 
     public Gen(Choices choices, BigInteger seed, double size, bool four, bool knownFaults, bool plain, string with = "")

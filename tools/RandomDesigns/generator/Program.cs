@@ -13,6 +13,9 @@ const string Help = """
     generator vary FILE SEED                                                    a variation of a small design
     generator own REPOSITORY FOLDER [--skip REGEX]                              one file for each testbench of a repository
     generator blame FOLDER --root ROOT [--against PARTNER] [--back 120] [--jobs 3]     which merge brought Hunter's failure in FOLDER
+    generator reached FROM TO | FOLDER [--out reached] [--jobs 4] [--size 0.3] [--four] [--with KINDS] [--each] [--beside FOLDER]     which lines of
+        VeloSim's generator these seeds, or the designs in FOLDER, reach. --each: how many lines each design adds. --beside: only what
+        the run in that folder reached and this one didn't
 
     --with: kinds of code that each design should have, such as objects,buses. With "only" in front it has no others.
     --against: verilator, verilator-O0 (without its optimizer), icarus, trace (records waveforms), save (can save its state), nofold (keeps
@@ -20,7 +23,7 @@ const string Help = """
     groups2 (the same with made-up groups of logic), O3, vector (O3 with this processor's instructions), gcc, four (four-state, alone).
     """;
 
-Dictionary<string, string> named = []; List<string> plain = []; string[] flags = ["--four", "--plain", "--known-faults", "--class"];
+Dictionary<string, string> named = []; List<string> plain = []; string[] flags = ["--four", "--plain", "--known-faults", "--class", "--each"];
 for (var i = 0; i < args.Length; i++)
     if (!args[i].StartsWith("--")) plain.Add(args[i]);
     else if (flags.Contains(args[i])) named[args[i]] = "";
@@ -68,6 +71,17 @@ int Run()
         }
         case ["vary", var file, var s]: Done(); Console.Write(Variation.Of(File.ReadAllText(file), Seed(s))); return 0;
         case ["own", var repository, var to]: { var skip = named.Remove("--skip", out var v) ? v : null; Done(); OwnDesigns.Make(repository, to, skip); return 0; }
+        case ["reached", .. var what]:
+        {
+            var jobs = Number("--jobs", 4); var size = Number("--size", 0.3); bool four = Flag("--four"), each = Flag("--each"); string to = Text("--out", "reached"), with = Text("--with", ""), beside = Text("--beside", ""); Done();
+            List<(string, Func<string>)> designs = what switch
+            {
+                [var folder] => [.. Directory.GetFiles(folder, "*.sv").Order(StringComparer.Ordinal).Select(f => (Path.GetFileName(f), (Func<string>)(() => File.ReadAllText(f))))],
+                [var a, var b] => [.. Enumerable.Range(0, (int)Math.Max(0, Seed(b) - Seed(a) + 1)).Select(i => (long)i + Seed(a)).Select(s => (s.ToString(), (Func<string>)(() => Gen.Make(s, size, four, false, false, with))))],
+                _ => throw new Failed("reached FROM TO, or reached FOLDER"),
+            };
+            Reached.Count(new(), designs, four, jobs, to, each, beside); return 0;
+        }
         case ["blame", var folder]:
         {
             var root = Text("--root", ""); var back = Number("--back", 120); var jobs = Number("--jobs", 3); Done();

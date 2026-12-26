@@ -3256,7 +3256,7 @@ protected:
             while (keep->alias_of) keep = keep->alias_of;
             while (drop->alias_of) drop = drop->alias_of;
             if (keep == drop) continue;
-            if (keep->w != drop->w || keep->vkind != 0 || drop->vkind != 0) { err("unsupported alias of nets with different types"); continue; }
+            if (keep->w != drop->w || !same_view(keep, drop) || keep->vkind != 0 || drop->vkind != 0) { err("unsupported alias of nets with different types"); continue; }
             if (drop->top_port && !keep->top_port) std::swap(keep, drop);
             const auto is_strong_net = [](int nt) {
                 return nt == V::VpiTri1 || nt == V::VpiTri0 || nt == V::VpiWor ||
@@ -3723,6 +3723,16 @@ protected:
         }
     }
 
+    // Whether a select, a sign extension or a print means the same for both names of one storage.
+    static bool same_view(const Sig* a, const Sig* b) {
+        const auto ranges = [](const Sig* s) -> std::vector<std::pair<int32_t, int32_t>> {
+            if (!s->packed_ranges.empty()) return s->packed_ranges;
+            if (s->has_range) return {{s->left_range, s->right_range}};
+            return {{static_cast<int32_t>(s->w) - 1, 0}};
+        };
+        return a->sgn == b->sgn && ranges(a) == ranges(b);
+    }
+
     bool alias_sig(Sig* from, Sig* to, bool allow_var = false) {
         if (!from || !to || from == to ||
             (!allow_var && (!from->is_net || !to->is_net)) ||
@@ -3731,7 +3741,7 @@ protected:
             return false;
         if (from->mixed_record || to->mixed_record) {
             if (!same_mixed_record(from->mixed_record, to->mixed_record)) return false;
-        } else if (from->w != to->w) {
+        } else if (from->w != to->w || !same_view(from, to)) {
             return false;
         }
         const auto is_strong_net = [](int nt) {
@@ -33291,7 +33301,7 @@ protected:
         // A big design has tens of thousands of values. Compared in a table, they take the C++ compiler no time.
         std::string save, compare, table;
         for (const auto& s : sigs_)
-            if (made.count(s->id) && !local_wires_.contains(s->id)) {
+            if (made.count(s->id) && !local_wires_.contains(s->id) && !shared_wires_.contains(s->id)) {
                 const std::string id = std::to_string(s->id);
                 if (s->vkind == 0 && !s->mixed && !s->mixed_record && !s->string_record && !s->top_port && !s->is_scalar_ref &&
                     std::ranges::all_of(s->cpp, [](char c) { return ident_char(c) || c == '.'; })) {
