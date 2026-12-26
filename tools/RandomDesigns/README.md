@@ -30,6 +30,7 @@ if nothing ran. To repeat one: `--first SEED --count 1`. `shrink` goes on from i
 | `Scratch.cs` | Local arrays, queues, maps and texts in blocks, loops, functions and tasks (`--with scratch`) |
 | `Constraints.cs` | Classes with random variables and constraints that check their own draws (`--with constraints`) |
 | `Nets.cs` | Nets with several drivers, pulls and strengths that check their own value (`--with nets`), gates and primitives with tables (`--with gates`) |
+| `Streams.cs` | Streaming operators that pack and take apart vectors, arrays, queues, structures and texts, and check their own result (`--with streams`) |
 | `Timed.cs` | Tasks that wait, clocking blocks, indexes far outside, generate conditions |
 | `Choices.cs` | All random choices |
 | `Simulators.cs` | Builds and runs the models. Its first lines list the environment variables |
@@ -83,6 +84,10 @@ built or run. Rebuild the generator after a change to its source, and start with
   over 64 bits, arrays, `solve before`, cyclic variables), which counts as its fault. VeloSim must never do it.
 - Nets print RULE too, when their value isn't what their drivers and strengths give. Verilator 5.050 refuses a third of these designs,
   and in a tenth its value is wrong, for example when a weak driver meets the pull of a `tri1` net.
+- Streams print RULE as well. Verilator 5.050 refuses a quarter of these designs or writes C++ that doesn't compile, and puts bits in the
+  wrong places of queue elements over 64 bits. `{<<4{a, b}} = v` with a `v` that has more bits than `a` and `b`: the standard (11.4.14.3) takes
+  the bits on the left first and then turns them. Verilator turns all of `v` first if `a` and `b` are packed, its test t_stream.v asks for
+  that, and VeloSim does the same. The designs don't check this case themselves.
 - More known faults of Verilator 5.050: actions of assertions run before other processes read what they write at the same edge
   (the designs copy their counters at the other edge), `cover property` never runs its action, `get` of a mailbox misses
   logic that reads the variable, arguments of `push_back` are calculated with too few bits, and `'{default: ...}` is refused
