@@ -295,15 +295,29 @@ public:
         vars_.back().touched = false;
         if (vars_.back().domain.empty()) vars_.back().touched = true;
     }
-    // Wide values that no constraint reads are filled with random bits.
-    template <class F> void fill(F f) { fills_.push_back(std::move(f)); }
+    // The names of an enumerated member at a place inside a wide value.
+    struct Labels { unsigned lo, w; std::vector<uint64_t> names; };
+    // A value of more than 64 bits. It is filled with random bits, unless a constraint reads it. Then each word is a variable.
+    template <class T, class F> void wide(T& slot, unsigned w, F fill, std::vector<Labels> labels = {}) {
+        if (wide_at_.contains(&slot)) return;
+        Wide v;
+        v.w = w;
+        v.fill = std::move(fill);
+        v.labels = std::move(labels);
+        v.store = [&slot](size_t k, uint64_t x) { slot.w[k] = x; };
+        wide_at_.emplace(&slot, wides_.size());
+        wides_.push_back(std::move(v));
+    }
 
     // Sizes are chosen first, then the elements (18.5.8.1).
     template <class C> void array(C& a, unsigned w, bool sgn, bool enabled, const std::vector<uint64_t>& labels = {}) {
         if (!enabled) return;
         constexpr bool resizes = requires { a.resize(1); };
         if (!sizing_ || !resizes) {
-            for (size_t i = 0; i < a.size(); ++i) field(a[i], w, sgn, true, labels);
+            for (size_t i = 0; i < a.size(); ++i)
+                if constexpr (requires { a[i].w[0]; })
+                    wide(a[i], w, [this, &e = a[i]] { for (auto& word : e.w) word = rng_(); e.norm(); });
+                else field(a[i], w, sgn, true, labels);
             return;
         }
         length(a, true);
@@ -345,8 +359,13 @@ public:
     }
 
     template <class T> Val read(const T& slot, unsigned w) {
-        if (auto it = at_.find(&slot); it != at_.end()) return value(it->second);
-        return constant(static_cast<uint64_t>(slot), w);
+        if constexpr (requires { slot.w[0]; }) {
+            const auto it = wide_at_.find(&slot);
+            return it == wide_at_.end() ? constant(slot, w) : wide_value(wides_[it->second]);
+        } else {
+            if (auto it = at_.find(&slot); it != at_.end()) return value(it->second);
+            return constant(static_cast<uint64_t>(slot), w);
+        }
     }
     // An element outside the array reads as zero (7.4.5).
     template <class C> Val element(const C& a, int64_t i, unsigned w) {
@@ -374,6 +393,12 @@ public:
         for (unsigned i = 0; i < w; ++i) v.b.push_back(i < 64 && ((x >> i) & 1) ? kTrue : kFalse);
         return v;
     }
+    template <class T> requires requires(const T& x) { x.w[0]; } static Val constant(const T& x, unsigned w) {
+        Val v;
+        for (unsigned i = 0; i < w; ++i) v.b.push_back(i / 64 < std::size(x.w) && ((x.w[i / 64] >> (i % 64)) & 1) ? kTrue : kFalse);
+        return v;
+    }
+    static Val ones(unsigned w) { return invert(constant(0, w)); }
     static Val bit(Lit l, unsigned w) {
         Val v = constant(0, w);
         v.b[0] = l;
@@ -463,7 +488,7 @@ public:
     // A negative exponent leaves only 1 and -1 different from zero (11.4.3).
     Val power(const Val& a, const Val& by, bool sgn, bool signed_exponent) {
         const auto w = static_cast<unsigned>(a.b.size());
-        const Val one = constant(1, w), zero = constant(0, w), all = constant(~0ULL, w);
+        const Val one = constant(1, w), zero = constant(0, w), all = ones(w);
         Val r = one, square = a;
         for (size_t i = 0; i < by.b.size(); ++i) {
             if (by.b[i] != kFalse) r = pick(by.b[i], mul(r, square), r);
@@ -496,6 +521,7 @@ public:
     Lit parity(const Val& v) { Lit r = kFalse; for (Lit l : v.b) r = differ(r, l); return r; }
     Lit eq(const Val& a, const Val& b) {
         const Lit l = equal_bits(a, b);
+        if (a.b.size() > kNumber) return l;
         if (is_const(b)) note(l, a, number(b, signed_var(a)), number(b, signed_var(a)));
         else if (is_const(a)) note(l, b, number(a, signed_var(b)), number(a, signed_var(b)));
         return l;
@@ -508,6 +534,7 @@ public:
             if (sgn && i + 1 == a.b.size()) std::swap(x, y);
             r = either(both(x ^ 1, y), both(differ(x, y) ^ 1, r));
         }
+        if (a.b.size() > kNumber) return r;
         const Int edge = or_equal ? 0 : 1;
         if (a.var >= 0 && is_const(b) && comparable(a, sgn)) note(r, a, kLow, number(b, sgn) - edge);
         else if (b.var >= 0 && is_const(a) && comparable(b, sgn)) note(r, b, number(a, sgn) + edge, kHigh);
@@ -559,7 +586,7 @@ public:
             if (!i.weight) continue;
             const Lit in = both(less(i.lo, x, sgn, true), less(x, i.hi, sgn, true));
             any = either(any, in);
-            const Int span = is_const(i.lo) && is_const(i.hi) ? number(i.hi, sgn) - number(i.lo, sgn) + 1 : 1;
+            const Int span = x.b.size() <= kNumber && is_const(i.lo) && is_const(i.hi) ? number(i.hi, sgn) - number(i.lo, sgn) + 1 : 1;
             d.weights.push_back(static_cast<double>(i.weight) * (i.each && span > 0 ? real(span) : 1.0));
             d.in.push_back(either(guard ^ 1, in));
         }
@@ -660,7 +687,7 @@ public:
                 (*v.used)[v.result] = true;
             }
         }
-        for (auto& f : fills_) f();
+        for (auto& v : wides_) if (v.parts.empty()) v.fill();
     }
 
 private:
@@ -672,7 +699,15 @@ private:
         uint64_t result = 0;
         bool sgn = false, touched = false, size = false;
     };
+    struct Wide {
+        unsigned w = 0;
+        std::function<void()> fill;
+        std::function<void(size_t, uint64_t)> store;
+        std::vector<Labels> labels;
+        std::vector<int> parts;
+    };
     struct Dist { std::vector<double> weights; std::vector<Lit> in; };
+    static constexpr size_t kNumber = 100; // More bits are not kept as a number, so nothing is noted about them.
     static constexpr Int kLow = -(Int{1} << 100), kHigh = Int{1} << 100;
 
     std::mt19937_64& rng_;
@@ -686,7 +721,9 @@ private:
     std::vector<Lit> soft_;
     std::vector<Dist> dists_;
     std::vector<std::pair<int, int>> order_;
-    std::vector<std::function<void()>> undo_, fills_;
+    std::vector<std::function<void()>> undo_;
+    std::deque<Wide> wides_;
+    std::unordered_map<const void*, size_t> wide_at_;
     std::vector<int> group_; // Literals that depend on each other lead to the same root.
 
     int root(Lit l) {
@@ -700,12 +737,25 @@ private:
         for (unsigned i = 0; i < w; ++i) v.b.push_back(sat_.fresh());
         const Int span = Int{1} << w;
         v.domain = v.sgn ? Set{{-(span >> 1), (span >> 1) - 1}} : Set{{0, span - 1}};
-        at_.emplace(at, static_cast<int>(vars_.size()));
+        if (at) at_.emplace(at, static_cast<int>(vars_.size()));
         vars_.push_back(std::move(v));
     }
     Val value(int id) {
         vars_[id].touched = true;
         return {vars_[id].b, id};
+    }
+    Val wide_value(Wide& v) {
+        const bool first = v.parts.empty();
+        if (first) for (size_t k = 0; k * 64 < v.w; ++k) {
+            Var word;
+            word.write = [&v, k](uint64_t x) { v.store(k, x); };
+            v.parts.push_back(static_cast<int>(vars_.size()));
+            make(nullptr, std::move(word), std::min(64u, v.w - static_cast<unsigned>(k) * 64));
+        }
+        Val all = value(v.parts[0]);
+        for (size_t k = 1; k < v.parts.size(); ++k) all = concat(value(v.parts[k]), all);
+        if (first) for (const auto& l : v.labels) labels(slice(all, l.lo, l.w), l.names);
+        return all;
     }
     template <class F> static Val zip(const Val& a, const Val& b, F f) {
         Val r;
@@ -715,8 +765,8 @@ private:
     static bool is_const(const Val& v) { return std::all_of(v.b.begin(), v.b.end(), [](Lit l) { return l <= kFalse; }); }
     static Int number(const Val& v, bool sgn) {
         Int x = 0;
-        for (size_t i = 0; i < v.b.size() && i < 100; ++i) if (v.b[i] == kTrue) x |= Int{1} << i;
-        if (sgn && !v.b.empty() && v.b.back() == kTrue) x -= Int{1} << v.b.size();
+        for (size_t i = 0; i < v.b.size() && i < kNumber; ++i) if (v.b[i] == kTrue) x |= Int{1} << i;
+        if (sgn && !v.b.empty() && v.b.size() <= kNumber && v.b.back() == kTrue) x -= Int{1} << v.b.size();
         return x;
     }
     bool signed_var(const Val& v) const { return v.var >= 0 && vars_[v.var].sgn; }

@@ -151,8 +151,9 @@ public sealed partial class Simulators
         r = Sh([Cxx, "-std=c++20", "-O0", "-pthread", "-w", .. VerilatorRuntime(), "-I.", "all.cpp", .. Imported(folder), "-fuse-ld=gold", "-o", "model"], sub, 300);
         if (r.Code != 0) return ("Verilator's C++ is bad", r.Text);
         r = Sh(["verilator/model"], folder, RunSeconds);
-        // Verilator 5.050 gets some constant functions wrong, so the lines about them count only for VeloSim.
-        return (r.Code == 0 ? "ok" : "Verilator's model failed", string.Join("\n", r.Text.Split('\n').Where(l => !l.StartsWith("- ") && !l.StartsWith("CONST"))));
+        if (r.Text.Contains("RULE")) return ("Verilator broke a constraint", r.Text);
+        // Verilator 5.050 gets some constant functions wrong, so the lines about them count only for VeloSim. A failed randomize() gives warnings.
+        return (r.Code == 0 ? "ok" : "Verilator's model failed", string.Join("\n", r.Text.Split('\n').Where(l => !l.StartsWith("- ") && !l.StartsWith("CONST") && !l.StartsWith("%Warning") && !l.StartsWith("         "))));
     }
 
     /// <summary>Builds and runs t.sv with Icarus, which reads only designs of generator --plain and small examples.</summary>
@@ -204,6 +205,8 @@ public sealed partial class Simulators
         // A model times two versions of its settled logic while it runs. Both must agree.
         var plain = RunModel(Path.Combine(folder, "model"), "plain");
         if (plain.Code != 0 || FirstDifference(plain.Text, usual) != "") found.Add(new("plain", "DIFFERENT", FirstDifference(plain.Text, usual)));
+        // The design checks its own constraints.
+        if (usual.Split('\n').FirstOrDefault(l => l.Contains("RULE")) is { } broken) found.Add(new("velosim", "broke a constraint", broken));
         foreach (var partner in partners)
         {
             string text, detail = "";

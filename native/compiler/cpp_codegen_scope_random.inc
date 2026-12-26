@@ -2,7 +2,7 @@
 // constraints. It uses the same interval algebra but the scope RNG stream.
 #include "cpp_codegen_fixed_scope.inc"
     static bool is_scope_draw(Node* n) {
-        return n && (n->name()=="vfe.std.empty.1" || n->name()=="vfe.std.fixed.1" || n->name()=="vfe.std.free.1" || n->name()=="vfe.std.joint.2" ||
+        return n && (n->name()=="vfe.std.empty.1" || n->name()=="vfe.std.general.1" || n->name()=="vfe.std.fixed.1" || n->name()=="vfe.std.free.1" || n->name()=="vfe.std.joint.2" ||
                      n->name()=="vfe.std.guarded.1" || n->name()=="vfe.std.joint.1" || n->name()=="vfe.std.randomize.1" || n->name()=="vfe.std.randomize.2" ||
                      n->name()=="vfe.object.selection.1");
     }
@@ -417,9 +417,27 @@
 )joint"+checks+publish+"      return 1ULL; }()";
     }
 
+    // The plans come first, because they are fast and small. The solver draws what none of them takes.
+    std::string scope_random_call(Node* call) {
+        if (call->name()=="vfe.std.general.1") return scope_general_call(call);
+        const size_t errors=res_.errors.size(), repeats=repeated_errors_;
+        auto planned=scope_plan_call(call);
+        if (res_.errors.size()==errors && repeated_errors_==repeats) return planned;
+        auto* block=ref1(call,"With");
+        auto* first=ref1(call,"Prefix");
+        const auto name=[](Node* n) { return n && n->object_type()==OT::RefObj; };
+        const bool guarded=call->name()=="vfe.std.guarded.1"; // Its argument is the guard, which the general form has too.
+        if (!(guarded || call->name()=="vfe.std.joint.1" || call->name()=="vfe.std.joint.2" || call->name()=="vfe.std.free.1" ||
+              call->name()=="vfe.std.randomize.1") || opts_.four_state || opts_.threads!=1 || !name(first) || (block && !spare(block))) return planned;
+        if (!guarded) for (auto* next:lst(call,"Tf_call_args")) if (!name(next)) return planned;
+        while (res_.errors.size()>errors) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+        repeated_errors_=repeats;
+        return scope_general_call(call);
+    }
+
     // Validate every selector and bound before emitting any storage change.
     // An empty scalar domain fails. A foreach over zero elements is vacuous.
-    std::string scope_random_call(Node* call) {
+    std::string scope_plan_call(Node* call) {
         if (call->name()=="vfe.std.guarded.1") return guarded_draw_call(call);
         if (call->name()=="vfe.std.free.1") return free_scope_call(call);
         if (call->name()=="vfe.std.fixed.1") return fixed_scope_call(call);

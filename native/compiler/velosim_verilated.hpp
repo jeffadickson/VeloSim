@@ -2149,6 +2149,14 @@ public:
     ProcessRngScope& operator=(const ProcessRngScope&) = delete;
     ~ProcessRngScope() { active_process_rng = previous_; }
 };
+// The elements of an array from the last one to the first.
+template <class C> struct Reversed {
+    C& of;
+    auto begin() const { return of.rbegin(); }
+    auto end() const { return of.rend(); }
+};
+template <class C> Reversed<C> reversed(C& of) { return {of}; }
+
 inline std::mt19937_64& sv_rng() {
     return active_process_rng ? *active_process_rng : shared_rng();
 }

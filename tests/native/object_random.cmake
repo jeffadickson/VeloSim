@@ -1045,8 +1045,23 @@ endmodule
 simulate(wide_draw 0 "^wide draws 128\n$")
 reject(wide_range "class C; rand bit [65:0] q[$]; constraint k { q[0]<5; } endclass"
   "if(c.randomize()) $stop;" "RAND_DOMAIN")
-reject(wide_shape "class C; rand bit [65:0] q[2:1]; endclass"
-  "if(c.randomize()) $stop;" "RAND_ARRAY_SHAPE")
+file(WRITE "${root}/wide_shape.sv" [=[
+class C; rand bit [65:0] q[2:1]; endclass
+module t;
+  C c; bit [65:0] seen;
+  initial begin
+    c=new;
+    repeat (40) begin
+      if (!c.randomize()) $stop;
+      seen |= c.q[1] & c.q[2];
+    end
+    if (seen != {66{1'b1}}) $stop;
+    $display("wide shape 40");
+    $finish;
+  end
+endmodule
+]=])
+simulate(wide_shape 0 "^wide shape 40\n$")
 
 # Different range lengths distinguish := from :/ even at equal weights.
 file(WRITE "${root}/distribution.sv" [=[

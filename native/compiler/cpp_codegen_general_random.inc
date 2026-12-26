@@ -115,6 +115,56 @@
         return path && path->object_type()==OT::HierPath ? path : nullptr;
     }
 
+    // The part of a scalar or packed structure that a path ends at. Step `at` names the variable, and outer selects bits of the last member.
+    void place_in(RandomPlace& out, Sig* f, const std::string& expr, const std::vector<Node*>& steps, size_t at, Node* outer) {
+        const auto part=[](const Node* step) { return step->object_type()==OT::PartSelect || step->object_type()==OT::IndexedPartSelect; };
+        out.sig=f;
+        out.expr=expr;
+        out.w=out.part=f->w;
+        out.sgn=f->sgn;
+        auto* final=steps.back();
+        if (outer) {
+            if (final->object_type()!=OT::RefObj) return; // A bit of a bit.
+            final=outer;
+        }
+        if (at+1==steps.size()) {
+            // Bits are numbered from the right bound of one descending range.
+            if (final->object_type()!=OT::RefObj &&
+                (f->packed_ranges.size()>1 || (f->has_range && f->left_range<f->right_range))) return;
+            out.low=f->has_range ? f->right_range : 0;
+        } else {
+            const std::span<Node* const> rest(steps.data()+at+1,steps.size()-at-1);
+            for (auto* member:rest) if (member!=steps.back() && member->object_type()!=OT::RefObj) return;
+            if (!struct_slice(f->node->get_field_ref("Typespec"),rest,out.lo,out.part,out.sgn)) return;
+            if (final->object_type()!=OT::RefObj && !zero_based(f->node->get_field_ref("Typespec"),rest)) return;
+        }
+        if (final->object_type()==OT::BitSelect) out.index=ref1(final,"VpiIndex");
+        else if (part(final)) out.range=final;
+        out.ok=true;
+    }
+
+    // Variables that std::randomize draws. The solver works on copies, which are stored if the draw succeeds.
+    struct ScopeCopy { Sig* sig; Arr* arr; std::string name; };
+    std::unordered_map<Node*,ScopeCopy> scope_copies_;
+    bool solves_scope_=false;
+    bool scope_place(RandomPlace& out, const std::vector<Node*>& steps, Node* outer) {
+        const auto it=scope_copies_.find(ref1(steps[0],"Actual_group"));
+        if (it==scope_copies_.end()) return false;
+        const auto& [sig,arr,name]=it->second;
+        out.random=true;
+        if (sig) { place_in(out,sig,name,steps,0,outer); return true; }
+        out.node=it->first;
+        out.arr=arr;
+        out.expr=name;
+        out.w=out.part=arr->ew;
+        out.sgn=arr->esgn;
+        auto* step=steps.size()==1 ? outer ? outer : steps[0] : nullptr;
+        if (!step || (step->object_type()!=OT::RefObj && step->object_type()!=OT::BitSelect)) return true;
+        if (step->object_type()==OT::BitSelect) out.index=ref1(step,"VpiIndex");
+        out.ok=true;
+        return true;
+    }
+
     RandomPlace random_place(Node* n) {
         RandomPlace out;
         const auto kind=n->object_type();
@@ -131,6 +181,7 @@
             steps.insert(steps.begin(),inner.begin(),inner.end()-1);
         }
         if (steps.empty()) return out;
+        if (!scope_copies_.empty() && scope_place(out,steps,outer)) return out;
         Cls* c=cur_cls_;
         std::string object="this->";
         size_t at=0;
@@ -183,29 +234,7 @@
                 continue;
             }
             if (f->vkind) return out;
-            out.sig=f;
-            out.expr=object+f->cpp;
-            out.w=out.part=f->w;
-            out.sgn=f->sgn;
-            auto* final=steps.back();
-            if (outer) {
-                if (final->object_type()!=OT::RefObj) return out; // A bit of a bit.
-                final=outer;
-            }
-            if (last) {
-                // Bits are numbered from the right bound of one descending range.
-                if (final->object_type()!=OT::RefObj &&
-                    (f->packed_ranges.size()>1 || (f->has_range && f->left_range<f->right_range))) return out;
-                out.low=f->has_range ? f->right_range : 0;
-            } else {
-                const std::span<Node* const> rest(steps.data()+at+1,steps.size()-at-1);
-                for (auto* member:rest) if (member!=steps.back() && member->object_type()!=OT::RefObj) return out;
-                if (!struct_slice(f->node->get_field_ref("Typespec"),rest,out.lo,out.part,out.sgn)) return out;
-                if (final->object_type()!=OT::RefObj && !zero_based(f->node->get_field_ref("Typespec"),rest)) return out;
-            }
-            if (final->object_type()==OT::BitSelect) out.index=ref1(final,"VpiIndex");
-            else if (part(final)) out.range=final;
-            out.ok=true;
+            place_in(out,f,object+f->cpp,steps,at,outer);
             return out;
         }
         return out;
@@ -325,7 +354,6 @@
     static std::string width_text(uint32_t w) { return std::to_string(w); }
 
     std::string read_place(const RandomPlace& p, Node* n) {
-        if (p.w>64) return general_reject(n,"a constraint reads a value wider than 64 bits");
         if (p.arr) {
             if (!p.index) return general_reject(n,"an array is used as a value");
             const auto w=width_text(p.w);
@@ -406,8 +434,8 @@
         const auto shape=with ? self(with) : SW{place.w,place.sgn};
         const auto width=width_text(shape.w);
         const auto item=with ? solve_value(with,shape.w,shape.s) : "_fv"+id;
-        const auto initial=name=="and" ? "~0ULL" : name=="product" ? "1ULL" : "0ULL";
-        return extended("[&]{ auto _fa"+id+" = "+solver()+"constant("+initial+", "+width+"); for (size_t _fi"+id+" = 0; _fi"+id+" < "+place.expr+
+        const auto initial=std::string(solver())+(name=="and" ? "ones(" : name=="product" ? "constant(1ULL, " : "constant(0ULL, ")+width+")";
+        return extended("[&]{ auto _fa"+id+" = "+initial+"; for (size_t _fi"+id+" = 0; _fi"+id+" < "+place.expr+
             ".size(); ++_fi"+id+") { const uint64_t _fp"+id+" = _fi"+id+" + "+std::to_string(place.arr->lo)+"; (void)_fp"+id+"; const auto _fv"+id+
             " = _s.read("+place.expr+"[_fi"+id+"], "+width_text(place.w)+"); (void)_fv"+id+"; _fa"+id+" = _s."+step+"(_fa"+id+", "+item+"); } return _fa"+id+"; }()",
             shape.w,w,s);
@@ -415,7 +443,7 @@
 
     // The value at the width and signedness of its context, as gen does for ordinary expressions.
     std::string solve_value(Node* n, uint32_t w, bool s) {
-        if (!n || w>64) return general_reject(n,"an expression is wider than 64 bits");
+        if (!n) return general_reject(n,"an expression is missing");
         if (!may_be_random(n)) return std::string(solver())+"constant("+plain_value(n,w,s)+", "+width_text(w)+")";
         const auto own=self(n);
         if (auto* iterator=fold_iterator(n)) {
@@ -430,7 +458,7 @@
                 if (auto* element=element_of(n)) {
                     const auto p=random_place(element);
                     const auto first=element_low(p.node);
-                    if (!first || p.w>64) return general_reject(n,"unsupported select of an array element");
+                    if (!first) return general_reject(n,"unsupported select of an array element");
                     const bool bit=n->object_type()==OT::BitSelect;
                     return extended(selected_bits(read_place(p,element),bit ? nullptr : n,bit ? ref1(n,"VpiIndex") : nullptr,*first,n),
                                     bit ? 1 : self(n).w,w,s);
@@ -477,6 +505,9 @@
                 return extended(value,own.w,w,s);
             }
         }
+        if (args.size()==2 && w>128 && (op==V::VpiMultOp || op==V::VpiDivOp || op==V::VpiModOp || op==V::VpiPowerOp) &&
+            (op!=V::VpiMultOp || (may_be_random(args[0]) && may_be_random(args[1]))))
+            return general_reject(n,"a product or quotient of random variables wider than 128 bits");
         if (args.size()==2) switch (op) {
             case V::VpiAddOp: return pair("add")+")";
             case V::VpiSubOp: return pair("sub")+")";
@@ -520,9 +551,9 @@
         if (!may_be_random(n)) return "(("+nz(plain_value(n,own.w,own.s),own.w)+") ? vsim_solve::kTrue : vsim_solve::kFalse)";
         if (n->object_type()==OT::SysFuncCall && (n->name()=="$onehot" || n->name()=="$onehot0") && lst(n,"Tf_call_args").size()==1) {
             auto* arg=lst(n,"Tf_call_args")[0];
-            const auto count="_s.count_ones("+solve_value(arg,self(arg).w,false)+", 8)";
-            return n->name()=="$onehot" ? "_s.eq("+count+", "+solver()+"constant(1, 8))" :
-                "_s.less("+count+", "+solver()+"constant(1, 8), false, true)";
+            const auto count="_s.count_ones("+solve_value(arg,self(arg).w,false)+", 24)";
+            return n->name()=="$onehot" ? "_s.eq("+count+", "+solver()+"constant(1, 24))" :
+                "_s.less("+count+", "+solver()+"constant(1, 24), false, true)";
         }
         const auto op=n->object_type()==OT::Operation ? n->get_field_int("VpiOpType") : 0;
         const auto args=n->object_type()==OT::Operation ? lst(n,"Operands") : std::span<Node* const>{};
@@ -566,7 +597,7 @@
                         (hi ? compare(args[0],hi,"less",", true") : "vsim_solve::kTrue")+")";
                 } else if ((args[i]->object_type()==OT::RefObj || args[i]->object_type()==OT::HierPath) && whole_array(args[i])) {
                     const auto p=random_place(args[i]);
-                    if (!p.ok || p.w>64) { general_reject(args[i],"unsupported array in a membership test"); return "vsim_solve::kTrue"; }
+                    if (!p.ok) { general_reject(args[i],"unsupported array in a membership test"); return "vsim_solve::kTrue"; }
                     const auto x=self(args[0]);
                     const auto w=std::max(x.w,p.w);
                     const bool s=x.s && p.sgn;
@@ -681,7 +712,7 @@
                 for (size_t i=1;i<args.size();++i)
                     if (listed_array(args[i])) {
                         const auto p=random_place(lst(args[i],"Tf_call_args")[0]);
-                        if (p.w>64 || args[i]->name()!="vfe.c.bin.each") { general_reject(args[i],"unsupported array in a dist"); return; }
+                        if (args[i]->name()!="vfe.c.bin.each") { general_reject(args[i],"unsupported array in a dist"); return; }
                         shape.w=std::max(shape.w,p.w);
                         shape.s=shape.s && p.sgn;
                         arrays=true;
@@ -783,7 +814,7 @@
         if (auto* a=v->object_type()==OT::ArrayVar ? owner->find_arr_field(v->name()) : nullptr) {
             const auto on=listed ? std::string("true") : "_rand_enabled_"+a->cpp;
             const auto name=object+a->cpp;
-            if (a->static_prop || cyclic || a->akind==3 || !a->axes.empty() || a->elem_is_str || a->elem_is_real || (!a->elem_cls && a->ew>64)) {
+            if (a->static_prop || cyclic || a->akind==3 || !a->axes.empty() || a->elem_is_str || a->elem_is_real ) {
                 general_reject(v,"unsupported random array "+v->name());
                 return false;
             }
@@ -796,12 +827,7 @@
                 hooks+=visit+"_solve_hook(_before, _seen);\n";
                 return true;
             }
-            std::vector<uint64_t> labels;
-            if (auto element=lst(v,"Variables"); !element.empty() && element[0]->object_type()==OT::EnumVar)
-                if (auto* type=unwrap_ts(ref1(element[0],"Typespec")))
-                    for (auto* label:lst(type,"Enum_consts")) if (auto k=enum_number(label,a->ew,false)) labels.push_back(static_cast<uint64_t>(*k));
-            fields+="      _s.array("+name+", "+width_text(a->ew)+", "+(a->esgn ? "true" : "false")+", "+on+
-                    (labels.empty() ? "" : ", "+enum_labels(labels))+");\n";
+            fields+=general_array(a,v,name,on);
             return true;
         }
         auto* f=owner->find_field(v->name());
@@ -816,6 +842,66 @@
             hooks+=visit+"_solve_hook(_before, _seen);\n";
             return true;
         }
+        return general_scalar(f,v,name,on,rng,object.empty() ? "this" : "&",cyclic ? ", &"+object+"_cycle_used_"+f->cpp : "",fields);
+    }
+
+    std::string general_array(Arr* a, Node* v, const std::string& name, const std::string& on) {
+        std::vector<uint64_t> labels;
+        if (auto element=lst(v,"Variables"); !element.empty() && element[0]->object_type()==OT::EnumVar)
+            if (auto* type=unwrap_ts(ref1(element[0],"Typespec")))
+                for (auto* label:lst(type,"Enum_consts")) if (auto k=enum_number(label,a->ew,false)) labels.push_back(static_cast<uint64_t>(*k));
+        return "      _s.array("+name+", "+width_text(a->ew)+", "+(a->esgn ? "true" : "false")+", "+on+
+               (labels.empty() ? "" : ", "+enum_labels(labels))+");\n";
+    }
+
+    // std::randomize with any constraint, or of variables that the plans don't take. No object, hooks or modes take part (18.12).
+    std::string scope_general_call(Node* call) {
+        const auto refuse=[&](const std::string& why) { unsupported(call,"RAND_SCOPE: "+why); return std::string("0ULL"); };
+        if (!compat() || opts_.four_state || opts_.threads!=1) return refuse("requires single-thread two-state compatibility mode");
+        auto* block=ref1(call,"With");
+        if (block && !has_attr(block,"vfe.general_constraint.1") && !spare(block)) return refuse("the constraint has no general form");
+        std::vector<Node*> targets;
+        if (auto* first=ref1(call,"Prefix")) targets.push_back(first);
+        if (call->name()!="vfe.std.guarded.1") for (auto* next:lst(call,"Tf_call_args")) targets.push_back(next);
+        struct Restore { std::unordered_map<Node*,ScopeCopy>& copies; std::unordered_map<Node*,ScopeCopy> before; ~Restore() { copies=std::move(before); } }
+            restore{scope_copies_,std::exchange(scope_copies_,{})};
+        std::unordered_map<Node*,ScopeCopy> copies;
+        std::string bind,fields,publish;
+        for (auto* target:targets) {
+            auto* declared=ref1(target,"Actual_group");
+            if (target->object_type()!=OT::RefObj || !declared || copies.contains(declared)) return refuse("expected different names of variables");
+            const auto found=resolve_ref(target);
+            const auto name="_draw"+std::to_string(general_serial_++);
+            if (auto* a=found.arr) {
+                if (a->constant_storage || a->nba || a->static_prop || a->akind==3 || !a->axes.empty() || !a->fixed_axes.empty() || a->elem_cls || a->elem_is_str || a->elem_is_real || !a->ew)
+                    return refuse("unsupported array "+declared->name());
+                note_write(a->id);
+                bind+="      auto "+name+" = "+acc_arr(a)+";\n";
+                publish+="      "+acc_arr(a)+" = std::move("+name+");\n";
+                fields+=general_array(a,declared,name,"true");
+                copies.emplace(declared,ScopeCopy{nullptr,a,name});
+                continue;
+            }
+            auto* s=found.sig;
+            if (!s || !s->node || !s->w || s->vkind || s->is_net || s->forced || s->dir || s->nba || declared->get_field_bool("VpiConstantVariable"))
+                return refuse("expected a writable integral variable");
+            note_write(s->id);
+            bind+="      "+stype(s->w)+" "+name+" = "+rd_raw(s)+";\n";
+            publish+="      "+rd_raw(s)+" = "+name+";\n";
+            if (!general_scalar(s,declared,name,"true","vsim_rt::sv_rng()","&","",fields)) return "0ULL";
+            copies.emplace(declared,ScopeCopy{s,nullptr,name});
+        }
+        scope_copies_=std::move(copies);
+        solves_scope_=true;
+        const auto rules=block ? general_block(general_terms(block)) : std::string{};
+        return "[&]() -> uint64_t {\n"+bind+"      if (!vsim_solve::draw(vsim_rt::sv_rng(), [&]([[maybe_unused]] auto& _s) {\n"+fields+
+               "      }, [&]([[maybe_unused]] auto& _s) {\n"+rules+"      })) return 0ULL;\n"+publish+"      return 1ULL; }()";
+    }
+
+    // A scalar, or a packed structure whose enumerated members take their names. Cycle: the values a randc variable has used.
+    bool general_scalar(Sig* f, Node* v, const std::string& name, const std::string& on, const std::string& rng,
+                        const std::string& captures, const std::string& cycle, std::string& fields) {
+        const bool cyclic=!cycle.empty();
         std::vector<EnumLeaf> leaves;
         if (f->enum_vals.empty()) enum_leaves(ref1(v,"Typespec"),0,leaves);
         // Two names of an enumeration cannot share a value (6.19).
@@ -824,7 +910,7 @@
             if (!values.insert(value & maskv(f->w)).second) { general_reject(v,"RAND_ENUM_VALUE: the names of an enumeration repeat a value"); return false; }
         if (f->w>64) {
             if (cyclic) { general_reject(v,"randc variable wider than 64 bits"); return false; }
-            fields+="      if ("+on+") _s.fill([&_f = "+name+", "+(object.empty() ? "this" : "&")+"] { for (auto& _word : _f.w) _word = 0; for (unsigned _k = 0; _k < "+
+            fields+="      if ("+on+") _s.wide("+name+", "+width_text(f->w)+", ["+captures+", &_f = "+name+"] { for (auto& _word : _f.w) _word = 0; for (unsigned _k = 0; _k < "+
                     std::to_string((f->w+63)/64)+"u; ++_k) _f.w[_k] = "+rng+"(); _f.norm();";
             for (const auto& leaf:leaves) {
                 fields+=" { static constexpr uint64_t _names[]="+enum_labels(leaf.names)+"; const uint64_t _name = _names["+rng+"() % "+
@@ -832,14 +918,20 @@
                     width_text(leaf.lo)+" + _k) / 64]; const unsigned _at = ("+width_text(leaf.lo)+" + _k) % 64; "
                     "_word = (_word & ~(uint64_t{1} << _at)) | (((_name >> _k) & 1) << _at); } }";
             }
-            fields+=" });\n";
+            fields+=" }";
+            if (!leaves.empty()) {
+                std::string places;
+                for (const auto& leaf:leaves) places+=(places.empty() ? "{" : ", {")+width_text(leaf.lo)+", "+width_text(leaf.w)+", "+enum_labels(leaf.names)+"}";
+                fields+=", {"+places+"}";
+            }
+            fields+=");\n";
             return true;
         }
         if (cyclic && f->w>16) { general_reject(v,"randc variable wider than 16 bits"); return false; }
         std::vector<uint64_t> labels;
         for (const auto& [value,label]:f->enum_vals) labels.push_back(value & maskv(f->w));
         fields+="      _s.field("+name+", "+width_text(f->w)+", "+(f->sgn ? "true" : "false")+", "+on+
-                (labels.empty() && !cyclic ? "" : ", "+enum_labels(labels))+(cyclic ? ", &"+object+"_cycle_used_"+f->cpp : "")+");\n";
+                (labels.empty() && !cyclic ? "" : ", "+enum_labels(labels))+cycle+");\n";
         for (const auto& leaf:leaves)
             fields+="      if ("+on+") _s.labels("+solver()+"slice(_s.read("+name+", "+width_text(f->w)+"), "+width_text(leaf.lo)+", "+
                     width_text(leaf.w)+"), "+enum_labels(leaf.names)+");\n";

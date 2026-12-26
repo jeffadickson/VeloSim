@@ -10422,6 +10422,14 @@ protected:
         return true;
     }
 
+    // Methods visit a fixed array from its left bound, and its indexes are the declared ones (7.12.1). The lowest index is stored first.
+    static bool stored_backwards(const Arr* a) { return a->akind==0 && a->left>a->right; }
+    static std::string from_left(const Arr* a, const std::string& array) { return stored_backwards(a) ? "vsim_rt::reversed("+array+")" : array; }
+    static std::string first_index(const Arr* a) { return std::to_string(a->akind==0 ? a->left : 0); }
+    static std::string both_ends(const Arr* a, const std::string& array) {
+        return stored_backwards(a) ? array+".rbegin(), "+array+".rend()" : array+".begin(), "+array+".end()";
+    }
+
     // Capture object or wide record values before any callbacks, including when the
     // destination aliases it. Distinct keys select original handles or
     // source positions, never the projected value itself.
@@ -10458,15 +10466,15 @@ protected:
         }
         out+=indent+"{ const auto _source="+arr_expr_cpp(prefix)+"; std::decay_t<decltype("+target+")> _matches; ";
         if (unique) out+="std::set<uint64_t> _seen; ";
-        if (index) out+="uint32_t _pos=0; ";
-        out+="for (const auto& _wi : _source) { ";
+        if (index) out+="uint32_t _pos=static_cast<uint32_t>("+first_index(src)+"); ";
+        out+="for (const auto& _wi : "+from_left(src,"_source")+") { ";
         const auto predicate=unique ? "_seen.insert(static_cast<uint64_t>("+key+")).second" : key;
         out+="if ("+predicate+") { ";
         if (last) out+="_matches.clear(); ";
         out+="_matches.push_back("+std::string(index ? "_pos" : "_wi")+"); ";
         if (first) out+="break; ";
         out+="} ";
-        if (index) out+="++_pos; ";
+        if (index) out+=stored_backwards(src) ? "--_pos; " : "++_pos; ";
         out+="} "+target+"=std::move(_matches); }\n";
         return true;
     }
@@ -10518,7 +10526,7 @@ protected:
         const bool last=method=="find_last" || method=="find_last_index";
         out+=indent+"{ const auto& _source="+arr_expr_cpp(prefix)+"; std::decay_t<decltype("+target+")> _found; ";
         if (unique) out+="std::set<std::string> _seen; ";
-        out+="for (const auto& _entry : _source) { ";
+        out+="for (const auto& _entry : "+from_left(src,"_source")+") { ";
         out+=text_key ? "const uint64_t _wi=vsim_seq_val(_entry); " : "const auto& _wi=_entry; ";
         out+="(void)_wi; if ("+predicate+") { ";
         if (last) out+="_found.clear(); ";
@@ -10853,6 +10861,10 @@ protected:
                 unsupported(n, "class randomization method " + mname);
                 return "0ULL";
             }
+            if (!m && pc->node && !pc->is_process && !pc->is_semaphore && !pc->is_mailbox && mname != "new" && mname != "pre_randomize" && mname != "post_randomize") {
+                unsupported(n, "class " + std::string(pc->node->name()) + " has no method " + mname);
+                return "0ULL";
+            }
             std::string call;
             if (is_super) call = pc->cpp + "::" + (m ? m->cpp : ("m_" + sanitize(mname))) + "(";
             else if (m && m->is_static) call = pc->cpp + "::" + m->cpp + "(";
@@ -11148,8 +11160,8 @@ protected:
                     }
                     if (mname == "sort" || mname == "rsort") {
                         const std::string cmp = mname == "sort" ? "<" : ">";
-                        return "[&]{ auto _kf = " + keyfn + "; std::stable_sort(" + ac + ".begin(), " + ac +
-                               ".end(), [&](const auto& _a, const auto& _b) { return _kf(vsim_seq_val(_a)) " + cmp + " _kf(vsim_seq_val(_b)); }); return 0ULL; }()";
+                        return "[&]{ auto _kf = " + keyfn + "; std::stable_sort(" + both_ends(a, ac) +
+                               ", [&](const auto& _a, const auto& _b) { return _kf(vsim_seq_val(_a)) " + cmp + " _kf(vsim_seq_val(_b)); }); return 0ULL; }()";
                     }
                     const uint64_t m = kw >= 64 ? ~0ULL : ((1ULL << kw) - 1ULL);
                     const std::string ms = std::to_string(m) + "ULL";
@@ -11210,12 +11222,12 @@ protected:
             if ((mname == "sort" || mname == "rsort") && a->esgn && !a->elem_is_real && !a->elem_is_str && !a->elem_cls) {
                 const std::string first = mname == "sort" ? "_a" : "_b", second = mname == "sort" ? "_b" : "_a";
                 const std::string width = std::to_string(a->ew);
-                return "(std::sort(" + ac + ".begin(), " + ac + ".end(), [](const auto& _a, const auto& _b) { return " +
+                return "(std::sort(" + both_ends(a, ac) + ", [](const auto& _a, const auto& _b) { return " +
                        (a->ew > 64 ? first + ".slt(" + second + ")"
                                    : "vsim_sext(" + first + ", " + width + ") < vsim_sext(" + second + ", " + width + ")") + "; }), 0ULL)";
             }
-            if (mname == "sort") return "(std::sort(" + ac + ".begin(), " + ac + ".end()), 0ULL)";
-            if (mname == "rsort") return "(std::sort(" + ac + ".begin(), " + ac + ".end(), " +
+            if (mname == "sort") return "(std::sort(" + both_ends(a, ac) + "), 0ULL)";
+            if (mname == "rsort") return "(std::sort(" + both_ends(a, ac) + ", " +
                 (a->ew > 64 && !a->elem_is_str && !a->elem_cls ? "[](const auto& _a, const auto& _b) { return _b < _a; }" : "std::greater<>{}") + "), 0ULL)";
             if (mname == "shuffle") return "(std::shuffle(" + ac + ".begin(), " + ac + ".end(), vsim_rt::sv_rng()), 0ULL)";
             if (mname == "unique") return "(vsim_seq_unique(" + ac + "), 0ULL)";
@@ -17555,7 +17567,8 @@ protected:
                     const std::string et = "std::decay_t<decltype(" + ac + "[0])>";
                     std::string loop = assoc
                         ? "for (const auto& _x : _src) { const int64_t _p = static_cast<int64_t>(_x.first); const uint64_t _wp = static_cast<uint64_t>(_p); (void)_wp; const uint64_t _wi = vsim_seq_val(_x); (void)_wi; const " + kt + " _k = " + key + "; BODY }"
-                        : "for (size_t _pi = 0; _pi < _src.size(); ++_pi) { const int64_t _p = static_cast<int64_t>(_pi); const uint64_t _wp = static_cast<uint64_t>(_p); (void)_wp; " +
+                        : (stored_backwards(sa) ? std::string("for (size_t _pi = _src.size(); _pi-- > 0;) {") : std::string("for (size_t _pi = 0; _pi < _src.size(); ++_pi) {")) +
+                          " const int64_t _p = static_cast<int64_t>(_pi)" + (sa->akind == 0 && sa->lo ? " + " + std::to_string(sa->lo) : "") + "; const uint64_t _wp = static_cast<uint64_t>(_p); (void)_wp; " +
                           (string_index ? std::string("const auto& _wi = _src[_pi]; ") : "const uint64_t _wi = vsim_seq_val(_src[_pi]); ") +
                           "(void)_wi; const " + kt + " _k = " + key + "; BODY }";
                     std::string body, pre, post;
@@ -34792,7 +34805,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         if (!random_classes_.empty()) o += "#include <sstream>\n#include <locale>\n#include <stdexcept>\n";
         if (compat() || has_dpi_) o += "#include \"velosim_verilated.hpp\"\n\n";
         if (opts_.learn_groups) o += "#include \"velosim_groups.hpp\"\n\n";
-        if (!general_rules_.empty()) o += "#include \"velosim_solver.hpp\"\n\n";
+        if (!general_rules_.empty() || solves_scope_) o += "#include \"velosim_solver.hpp\"\n\n";
         for (const std::string& block : opts_.header_blocks) o += block + "\n";
         o += "namespace vsim_rt {\n";
         o += "static inline constexpr int64_t vsim_sext_c(uint64_t v, unsigned w) { return (w == 0u || w >= 64u) ? static_cast<int64_t>(v) : static_cast<int64_t>(v << (64u - w)) >> (64u - w); }\n";

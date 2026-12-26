@@ -1,5 +1,4 @@
-// VSIM-M10-QUAL-231. A wide bound beyond nonzero is unsupported.
-// This must fail before publishing a model.
+// VSIM-M10-QUAL-231. A bound beyond nonzero on a field over 128 bits.
 typedef enum bit [15:0] { RED=3, GREEN=7, BLUE=11 } Color;
 class Values;
   constraint colors { color inside {RED,BLUE}; }
@@ -18,13 +17,20 @@ class Values;
 endclass
 module t;
   Values obj;
-  int covered;
+  int bad;
   bit [130:0] seen;
-  bit [130:0] all_set;
   initial begin
     obj=new;
     obj.srandom(358001);
-    if (obj.randomize()) $stop;
-    $finish;
+    repeat (40) begin
+      if (obj.randomize() != 1) bad |= 1;
+      if (obj.color != RED && obj.color != BLUE) bad |= 2;
+      if (obj.pin != 17 || !(obj.code inside {1,4,8})) bad |= 4;
+      if (obj.mag <= 5 || obj.mag >= 12 || obj.flags != 1) bad |= 8;
+      if (obj.payload <= 2) bad |= 16;
+      seen |= obj.payload;
+    end
+    if (seen[130:64] == 0 || seen[63:0] == 0) bad |= 32;
+    $display("bad %0h", bad); $finish;
   end
 endmodule

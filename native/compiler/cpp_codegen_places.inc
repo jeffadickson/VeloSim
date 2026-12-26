@@ -851,8 +851,10 @@
         if (cur_rw_) cur_rw_->reads.insert(a->id);
         const std::string id = std::to_string(projection_id(call)), method = call->name();
         const std::string item = "_wi" + id, at = "_wp" + id;
+        const bool back = stored_backwards(a);
+        const std::string step = back ? "--" : "++";
         const std::string each = a->akind == 3 ? "for (auto& [" + at + ", " + item + "] : _array) { (void)" + at + "; (void)" + item + "; "
-            : "int64_t " + at + " = -1; for (auto& " + item + " : _array) { ++" + at + "; ";
+            : "int64_t " + at + " = " + first_index(a) + (back ? " + 1" : " - 1") + "; for (auto& " + item + " : " + from_left(a, "_array") + ") { " + step + at + "; ";
         static const std::map<std::string, std::string> folds{{"sum", "+"}, {"product", "*"}, {"and", "&"}, {"or", "|"}, {"xor", "^"}};
         if (const auto fold = folds.find(method); fold != folds.end()) {
             const SW sw = self(with);
@@ -880,8 +882,9 @@
                 return "0ULL";
             }
             if (cur_rw_) cur_rw_->writes.insert(a->id);
-            return "[&]() -> uint64_t { auto& _array = " + arr_expr_cpp(prefix) + "; int64_t " + at + " = -1; auto _key = [&](auto& " + item + ") { ++" + at + "; return " + key +
-                   "; }; vsim_order_by<" + (method == "sort" ? "false" : "true") + ">(_array, _key); return 0ULL; }()";
+            const std::string turn = back ? "std::reverse(_array.begin(), _array.end()); " : "";
+            return "[&]() -> uint64_t { auto& _array = " + arr_expr_cpp(prefix) + "; " + turn + "int64_t " + at + " = " + first_index(a) + (back ? " + 1" : " - 1") + "; auto _key = [&](auto& " + item + ") { " + step + at + "; return " + key +
+                   "; }; vsim_order_by<" + (method == "sort" ? "false" : "true") + ">(_array, _key); " + turn + "return 0ULL; }()";
         }
         const bool index = method.ends_with("index");
         const std::string type = target ? local_storage(target) : "std::deque<" + (index ? std::string(a->akind == 3 ? map_key_type(a) : "uint32_t")
