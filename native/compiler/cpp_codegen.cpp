@@ -9950,8 +9950,12 @@ protected:
                 return true;
             };
             if (pt == V::VpiMultiConcatOp) return walk(pat, 0);
-            for (Node* op : lst(pat, "Operands"))
-                if (!walk(op, 0)) return false;
+            // In a list for one dimension {n{x}} is one element.
+            const bool rows = (a && a->fixed_axes.size() > 1) || (b && b->fixed_axes.size() > 1);
+            for (Node* op : lst(pat, "Operands")) {
+                if (!rows) out.push_back(op);
+                else if (!walk(op, 0)) return false;
+            }
             return true;
         };
         auto elem_eq_lambda = [](const Arr* x) -> std::string {
@@ -17588,62 +17592,36 @@ protected:
                 }
                 o += p_ind + "_nv.push_back(" + ev + ");\n";
             };
-            bool ok_seq = true;
+            o += I + "{ " + (la->akind == 1 ? "std::vector<" : "std::deque<") + arr_elem_cpp_type(la) + "> _nv;\n";
             for (Node* op : ops) {
-                if (op && op->object_type() == OT::Operation && op->get_field_int("VpiOpType") == V::VpiMultiConcatOp) {
-                    auto mops = lst(op, "Operands");
-                    ConstVal rep = mops.size() == 2 ? parse_const(mops[0]) : ConstVal{};
-                    if (mops.size() != 2 || !rep.ok || rep.fill || rep.v() > 2147483647ULL ||
-                        (rep.sgn && const_s64(rep) < 0)) { ok_seq = false; break; }
-                }
-            }
-            if (ok_seq) {
-                o += I + "{ " + (la->akind == 1 ? "std::vector<" : "std::deque<") + arr_elem_cpp_type(la) + "> _nv;\n";
-                for (Node* op : ops) {
-                    if (op && op->object_type() == OT::Operation && op->get_field_int("VpiOpType") == V::VpiMultiConcatOp) {
-                        auto mops = lst(op, "Operands");
-                        ConstVal rep = parse_const(mops[0]);
-                        const std::string rv = tmp();
-                        o += I + "  for (uint64_t " + rv + " = 0; " + rv + " < " + std::to_string(rep.v()) + "ULL; ++" + rv + ") {\n";
-                        if (mops[1] && mops[1]->object_type() == OT::Operation &&
-                            (mops[1]->get_field_int("VpiOpType") == V::VpiConcatOp ||
-                             mops[1]->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp) &&
-                            !la->elem_mixed_rec) {
-                            for (Node* sub : lst(mops[1], "Operands")) push_one(sub, I + "    ");
-                        } else {
-                            push_one(mops[1], I + "    ");
-                        }
-                        o += I + "  }\n";
+                // An item {n{x}} is one vector or text, so one element (IEEE 1800-2023 10.10.3).
+                // Unpacked concatenation splices a sequence, even when empty.
+                // Keep the destination intact until all aliased reads finish.
+                if (is_concat) {
+                    if (Arr* src = queue_slice(op)) {
+                        if (!slice_compatible(la, src)) unsupported(op, "incompatible queue slice splice");
+                        else o += I + "  { const auto _part = " + read_slice(op, src) +
+                            "; _nv.insert(_nv.end(), _part.begin(), _part.end()); }\n";
                         continue;
                     }
-                    // Unpacked concatenation splices a sequence, even when empty.
-                    // Keep the destination intact until all aliased reads finish.
-                    if (is_concat) {
-                        if (Arr* src = queue_slice(op)) {
-                            if (!slice_compatible(la, src)) unsupported(op, "incompatible queue slice splice");
-                            else o += I + "  { const auto _part = " + read_slice(op, src) +
-                                "; _nv.insert(_nv.end(), _part.begin(), _part.end()); }\n";
-                            continue;
+                    if (Arr* src = resolve_arr_expr(op)) {
+                        if ((src->akind != 1 && src->akind != 2) ||
+                            src->elem_cls != la->elem_cls || src->elem_is_str != la->elem_is_str ||
+                            src->elem_mixed_rec != la->elem_mixed_rec ||
+                            src->ew != la->ew || src->esgn != la->esgn) {
+                            unsupported(op, "unsupported unpacked concatenation domain");
+                        } else {
+                            if (cur_rw_) cur_rw_->reads.insert(src->id);
+                            o += I + "  { const auto& _src = " + arr_expr_cpp(op) +
+                                 "; _nv.insert(_nv.end(), _src.begin(), _src.end()); }\n";
                         }
-                        if (Arr* src = resolve_arr_expr(op)) {
-                            if ((src->akind != 1 && src->akind != 2) ||
-                                src->elem_cls != la->elem_cls || src->elem_is_str != la->elem_is_str ||
-                                src->elem_mixed_rec != la->elem_mixed_rec ||
-                                src->ew != la->ew || src->esgn != la->esgn) {
-                                unsupported(op, "unsupported unpacked concatenation domain");
-                            } else {
-                                if (cur_rw_) cur_rw_->reads.insert(src->id);
-                                o += I + "  { const auto& _src = " + arr_expr_cpp(op) +
-                                     "; _nv.insert(_nv.end(), _src.begin(), _src.end()); }\n";
-                            }
-                            continue;
-                        }
+                        continue;
                     }
-                    push_one(op, I + "  ");
                 }
-                o += I + "  " + ac + " = std::move(_nv); }\n";
-                return true;
+                push_one(op, I + "  ");
             }
+            o += I + "  " + ac + " = std::move(_nv); }\n";
+            return true;
         }
         return false;
     }
@@ -19393,7 +19371,7 @@ protected:
         // 3. Whole array assignment (`a = new[N]`, `q = {}`, `a = b`, `a = '{...}`)
         if (Arr* la = resolve_arr_expr(lhs)) {
             note_write(la->id); // for every form below: a default without it looks like the only driver and would run just once
-            if (la->row || has_projection(rhs)) {
+            if (la->row || has_projection(rhs) || takes_row(rhs)) {
                 if (!blocking || la->queue_limit) unsupported(lhs, "nonblocking or bounded assignment of an array value");
                 const std::string target = arr_expr_cpp(lhs);
                 if (cur_rw_) cur_rw_->writes.insert(la->id);

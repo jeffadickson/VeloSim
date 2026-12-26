@@ -626,7 +626,7 @@
                             return array;
                         }
                 for (const char* field : {"Left_range", "Right_range", "Base_expr", "Width_expr"}) child(field, ElementUse::read);
-                if (Node* base = ref1(n, "Actual_group"); base && (base->object_type() == OT::HierPath || base->object_type() == OT::BitSelect)) {
+                if (Node* base = ref1(n, "Actual_group"); base && base->object_type() != OT::RefObj) {
                     const bool outer = std::exchange(naming_bits_, true);
                     child("Actual_group", use);
                     naming_bits_ = outer;
@@ -932,6 +932,13 @@
         for (; a && b; a = a->row, b = b->row)
             if (!a->akind && a->depth > 1 && (a->left > a->right) != (b->left > b->right)) return false;
         return !a && !b;
+    }
+
+    // Whether a call takes an array out of a queue of arrays.
+    bool takes_row(Node* n) {
+        if (!n || n->object_type() != OT::MethodFuncCall || (n->name() != "pop_front" && n->name() != "pop_back")) return false;
+        const Arr* from = resolve_arr_expr(ref1(n, "Prefix"));
+        return from && from->row;
     }
 
     // The value of an expression as a whole array of the given type.
