@@ -48,6 +48,19 @@ int main(int argc, char** argv) {
         check(has(p.header, "int a_ = [] { return 1; }(); std::function<void(int)> call;"), "members stay");
     }
     {
+        // Setting many members costs the optimizer minutes, also when the constructor itself is short.
+        std::string source = "struct M {\n  M() { go(); }\n  ~M() { go(); }\n  void go() { }\n  struct In { In() { } };\n";
+        for (int i = 0; i < 100; ++i) source += "  int a" + std::to_string(i) + "{};\n";
+        PieceOptions options;
+        options.plain_constructor_class = 500;
+        auto p = divide_header(source + "};\n", options);
+        check(p.error.empty() && p.moved.size() == 1 && has(all(p), "__attribute__((noinline, optnone)) M::M() { go(); }"),
+              "a short constructor of a large class moves");
+        options.plain_constructor_class = 50'000;
+        p = divide_header(source + "};\n", options);
+        check(p.error.empty() && p.moved.empty(), "a short constructor of a small class stays");
+    }
+    {
         const auto p = divide("struct M {\n  template <class T> void a(T t) { t(); }\n  constexpr int b() { return 1; }\n"
                               "  bool operator==(const M& o) const { return true; }\n  friend void c(M&) { }\n"
                               "  auto d() { return 1; }\n  std::array<int, 3> e{1, 2, 3};\n  enum { X, Y };\n  union { int u; };\n};\n"
