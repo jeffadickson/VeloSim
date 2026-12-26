@@ -392,7 +392,8 @@ static Args generator(long seed) {
 
 struct Finding { string group, partner, kind, detail; };   // group: VELOSIM, CHECK, VERILATOR or REFUSED, as in nightly.py
 
-static vector<Finding> judge(const fs::path& folder, const Plan& p) {
+// small: a shrunk example, which was made with Verilator without its optimizer.
+static vector<Finding> judge(const fs::path& folder, const Plan& p, bool small = false) {
     static const std::set<string> certain{"front end crashed", "generator crashed", "bad C++", "model crashed", "model failed", "DIFFERENT"};
     vector<Finding> found;
     const auto add = [&](const string& partner, const string& kind, const string& text) {
@@ -437,6 +438,12 @@ static vector<Finding> judge(const fs::path& folder, const Plan& p) {
     if (!works) return found;
     const string detail = first_difference(base.value(), other.value());
     if (detail.empty()) {
+        if (small)
+            if (const Outcome slow = verilator(folder, {"-O0"}); slow.is_ok())
+                if (const auto d = first_difference(base.value(), slow.value()); !d.empty()) {
+                    found.push_back({"VERILATOR", "verilator", "DIFFERENT", d + " (Verilator with its optimizer agrees with VeloSim)"});
+                    return found;
+                }
         // Both may be wrong. An x is no difference, because the others have two states only.
         if (!p.plain) return found;
         const Outcome third = icarus(folder);
@@ -662,7 +669,7 @@ static bool shrink_one() {
         fs::remove_all(again);
         fs::create_directories(again);
         fs::copy_file(folder / "big.min.sv", again / "t.sv");
-        const auto found = judge(again, p);
+        const auto found = judge(again, p, true);
         const auto match = std::find_if(found.begin(), found.end(), [&](auto& f) { return f.partner == a->f.partner && f.kind == a->f.kind; });
         if (match == found.end()) small = false;   // the small one shows something else, so it is no example
         else if (match->group == "VERILATOR") {
