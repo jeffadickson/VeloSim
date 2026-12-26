@@ -96,6 +96,8 @@ public sealed partial class Shrinker(Simulators sim, string partner)
             // A process that never ran leaves a 0, which is another fault than a wrong number. Small designs slip from one to the other easily.
             var values = strict && src.Contains(Signal) ? Regex.Match(detail, @"(\w+) for (\w+)") : Match.Empty;
             var zeros = values.Success ? string.Concat(new[] { 1, 2 }.Select(k => values.Groups[k].Value.Trim('0') == "" ? " 0" : " 1")) : "";
+            // Wrong only at the first clock is mostly a race at time 0 of what a cut left undriven, and not the fault that comes later.
+            if (values.Success) zeros = (detail.Contains(" at the first clock") ? " at once" : " later") + zeros;
             // An x that appears only in the four-state model is another class than a wrong number.
             return $"{name} {kind}" + (partner == "four" && kind == "DIFFERENT" && detail.Split(" for ")[0].ToLowerInvariant().Split(": ")[^1].Contains('x') ? " x" : "") + zeros;
         }

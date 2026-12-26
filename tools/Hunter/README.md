@@ -9,7 +9,7 @@ tools/Hunter/hunter.sh --count 100   # this many
 ```
 
 `hunter.sh` needs what tools/RandomDesigns needs, Icarus and GitHub access. It fetches and builds the newest main and runs
-`hunter.cpp`, except between 11:50 PM and 7:00 AM. It keeps clones, builds and scratch files in `ROOT` (`~/velosim-random`) and results in
+`hunter.cpp`, except between 11:40 PM and 7:00 AM. It keeps clones, builds and scratch files in `ROOT` (`~/velosim-random`) and results in
 `OUT` (`/mnt/j/dev/hunter`). A stop loses nothing: the next start goes on with the next seed.
 
 `hunter.ps1` is a window for Windows that starts Hunter if it does not run and shows what it does, with keys to pause, resume and stop.
