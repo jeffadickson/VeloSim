@@ -1393,6 +1393,33 @@ class SystemCRequests(unittest.TestCase):
 class Comparison(unittest.TestCase):
     """Probe campaign accounting with one driver and deliberately stale evidence."""
 
+    def test_front_end_program(self):
+        """vfe-cs starts by itself, vfe-cs.dll through .NET."""
+        front_end = backend.velosim_builds.front_end
+        with patch.dict(backend.os.environ, VELOSIM_CSHARP_CLI="cli/vfe-cs.dll", VELOSIM_CSHARP_DOTNET="dotnet.exe"):
+            self.assertEqual(front_end(), ("dotnet.exe", ["cli/vfe-cs.dll"]))
+        for name in ("vfe-cs", "vfe-cs.exe"):
+            with patch.dict(backend.os.environ, VELOSIM_CSHARP_CLI="cli/" + name, VELOSIM_CSHARP_DOTNET="dotnet"):
+                self.assertEqual(front_end(), (str(Path("cli", name).resolve()), []))
+
+    def test_native_snapshot(self):
+        """A campaign with the native front end records that one program, and not the files of vfe-cs.dll."""
+        from velosim_results import campaign_backend, front_end_files
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "csharp/cli").mkdir(parents=True)
+            cli = root / "csharp/cli/vfe-cs"
+            cli.write_text("program")
+            self.assertEqual(front_end_files(root), ("csharp/cli/vfe-cs",))
+            env = dict(VELOSIM_CSHARP_CLI=str(cli), VELOSIM_CSHARP_READER=str(root / "csharp/reader"),
+                       VELOSIM_CSHARP_RUNTIME=str(root / "csharp/runtime"))
+            self.assertEqual(campaign_backend(root, env), "csharp")
+            # Beside vfe-cs.dll, vfe-cs is only its starter, so the snapshot must name the library.
+            (root / "csharp/cli/vfe-cs.dll").write_text("library")
+            self.assertEqual(len(front_end_files(root)), 5)
+            with self.assertRaises(ValueError):
+                campaign_backend(root, env)
+
     def test_csharp_snapshot(self):
         from velosim_results import campaign_hashes, campaign_backend
         from velosim_compare import load_run

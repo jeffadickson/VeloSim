@@ -16,15 +16,26 @@ if(EXISTS "${work}")
 endif()
 file(MAKE_DIRECTORY "${work}")
 
-# A Windows .NET build can drive a Linux simulation under WSL.
+# The front end is a program of its own, or vfe-cs.dll, which .NET starts.
+if(CLI MATCHES "[.]dll$")
+  set(front_end_host "${DOTNET}")
+else()
+  set(front_end_host "${CLI}")
+endif()
+# A Windows build of it can drive a Linux simulation under WSL.
 function(managed_path result path)
-  if(UNIX AND DOTNET MATCHES "[.]exe$")
+  if(UNIX AND front_end_host MATCHES "[.]exe$")
     execute_process(COMMAND wslpath -w "${path}" OUTPUT_VARIABLE path
       OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
   endif()
   set(${result} "${path}" PARENT_SCOPE)
 endfunction()
-managed_path(cli_path "${CLI}")
+if(CLI MATCHES "[.]dll$")
+  managed_path(cli_path "${CLI}")
+  set(front_end "${DOTNET}" "${cli_path}")
+else()
+  set(front_end "${CLI}")
+endif()
 include("${CMAKE_CURRENT_LIST_DIR}/csharp_limits.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/csharp_registry.cmake")
 foreach(probe IN LISTS selected_probes)
@@ -45,27 +56,27 @@ foreach(probe IN LISTS selected_probes)
     # Only the managed process needs the synthetic test key, including
     # dotnet.exe launched across WSL. Never reuse an unprotected cache.
     execute_process(COMMAND "${CMAKE_COMMAND}" -E env "VFE_PROTECT_KEY=demo-key"
-      "WSLENV=VFE_PROTECT_KEY:$ENV{WSLENV}" "${DOTNET}" "${cli_path}" --protect-ids --uhdm "${graph}" "${source}"
+      "WSLENV=VFE_PROTECT_KEY:$ENV{WSLENV}" ${front_end} --protect-ids --uhdm "${graph}" "${source}"
       TIMEOUT 180 COMMAND_ERROR_IS_FATAL ANY)
   elseif(probe MATCHES "^(vpiobjects|vpilate|vpimemory|tiedvpi|wavecontrol|rootaccess|tiedroot)$")
     managed_path(comments "${dir}/source.meta")
-    execute_process(COMMAND "${DOTNET}" "${cli_path}" --no-skip-identical --uhdm "${graph}" --metacomments "${comments}" "${source}"
+    execute_process(COMMAND ${front_end} --no-skip-identical --uhdm "${graph}" --metacomments "${comments}" "${source}"
       TIMEOUT 180 COMMAND_ERROR_IS_FATAL ANY)
   elseif(probe STREQUAL "widewaits" AND CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
     # Clang reads wide values with vector instructions only where the processor may have them.
     set(native_flags -march=native)
   elseif(probe STREQUAL "timeliterals")
-    execute_process(COMMAND "${DOTNET}" "${cli_path}" --no-skip-identical --timescale 1ns/1ns --uhdm "${graph}" "${source}"
+    execute_process(COMMAND ${front_end} --no-skip-identical --timescale 1ns/1ns --uhdm "${graph}" "${source}"
       TIMEOUT 180 COMMAND_ERROR_IS_FATAL ANY)
   elseif(probe STREQUAL "consttext")
-    execute_process(COMMAND "${DOTNET}" "${cli_path}" --no-skip-identical --uhdm "${graph}" "${source}"
+    execute_process(COMMAND ${front_end} --no-skip-identical --uhdm "${graph}" "${source}"
       TIMEOUT 180 COMMAND_ERROR_IS_FATAL ANY ERROR_VARIABLE messages)
     string(REPLACE "\r\n" "\n" messages "${messages}")
     if(NOT messages STREQUAL "-Info: \"          5\"\n-Info: \"          4\"\n")
       message(FATAL_ERROR "Incorrect elaboration displays ${messages}")
     endif()
   elseif(probe STREQUAL "badprocstmt")
-    execute_process(COMMAND "${DOTNET}" "${cli_path}" --no-skip-identical --uhdm "${graph}" "${source}"
+    execute_process(COMMAND ${front_end} --no-skip-identical --uhdm "${graph}" "${source}"
       TIMEOUT 180 RESULT_VARIABLE cli_rc ERROR_VARIABLE cli_err)
     if(cli_rc STREQUAL "0" OR
        NOT cli_err MATCHES "VFE_UNSUPPORTED_PROCEDURAL_ASSIGN")
@@ -74,7 +85,7 @@ foreach(probe IN LISTS selected_probes)
     message(STATUS "C# badprocstmt rejected at elaboration with exit ${cli_rc}")
     continue()
   elseif(probe STREQUAL "badrecordqueue")
-    execute_process(COMMAND "${DOTNET}" "${cli_path}" --no-skip-identical --uhdm "${graph}" "${source}"
+    execute_process(COMMAND ${front_end} --no-skip-identical --uhdm "${graph}" "${source}"
       TIMEOUT 180 RESULT_VARIABLE cli_rc ERROR_VARIABLE cli_err)
     if(cli_rc STREQUAL "0" OR NOT cli_err MATCHES "VFE_STRUCT_CONCATENATION .*csharp_badrecordqueue.sv:10 ")
       message(FATAL_ERROR "Concatenation as a structure accepted or misreported ${cli_rc} ${cli_err}")
@@ -82,7 +93,7 @@ foreach(probe IN LISTS selected_probes)
     message(STATUS "C# badrecordqueue rejected at elaboration with exit ${cli_rc}")
     continue()
   elseif(probe STREQUAL "badargs")
-    execute_process(COMMAND "${DOTNET}" "${cli_path}" --no-skip-identical --uhdm "${graph}" "${source}"
+    execute_process(COMMAND ${front_end} --no-skip-identical --uhdm "${graph}" "${source}"
       TIMEOUT 180 RESULT_VARIABLE cli_rc ERROR_VARIABLE cli_err)
     if(cli_rc STREQUAL "0" OR
        NOT cli_err MATCHES "VFE_INVALID_CALL_ARGUMENT" OR
@@ -92,7 +103,7 @@ foreach(probe IN LISTS selected_probes)
     message(STATUS "C# badargs rejected at elaboration with exit ${cli_rc}")
     continue()
   else()
-    execute_process(COMMAND "${DOTNET}" "${cli_path}" --no-skip-identical --uhdm "${graph}" "${source}"
+    execute_process(COMMAND ${front_end} --no-skip-identical --uhdm "${graph}" "${source}"
       TIMEOUT 180 COMMAND_ERROR_IS_FATAL ANY)
   endif()
   if(probe STREQUAL "forevernested")

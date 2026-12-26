@@ -89,6 +89,24 @@ jobs:
           dotnet run --project tests/Vfe.Tests -c Release > "$GITHUB_WORKSPACE/frontend-tests.log" 2>&1 || status=$?
           grep -v '\[PASS\]' "$GITHUB_WORKSPACE/frontend-tests.log" | tail -60
           exit ${status:-0}
+      - name: Native C# front end
+        # It has to write the same files and messages as vfe-cs.dll.
+        if: ${{ !cancelled() }}
+        working-directory: velosim-frontend/csharp
+        run: |
+          dotnet publish src/Vfe.Cli -c Release -o ../../native-front-end -v q
+          cd ../../VeloSim/tests/native
+          different=0
+          for source in csharp_*.sv; do
+            for kind in native dll; do
+              if [ $kind = native ]; then set -- ../../../native-front-end/vfe-cs; else set -- dotnet ../../../velosim-frontend/csharp/src/Vfe.Cli/bin/Release/net11.0/vfe-cs.dll; fi
+              rm -f graph.uhdm
+              { "$@" --no-skip-identical --uhdm graph.uhdm "$source" 2>&1; echo "exit $?"; [ ! -f graph.uhdm ] || cksum < graph.uhdm; } > $kind.txt
+            done
+            cmp -s native.txt dll.txt || { echo "different: $source"; different=1; }
+          done
+          rm -f graph.uhdm native.txt dll.txt
+          exit $different
       - name: C# probes (macOS)
         # The probe script needs a Unix system.
         if: ${{ !cancelled() && runner.os == 'macOS' }}
