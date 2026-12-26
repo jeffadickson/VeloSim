@@ -5,6 +5,7 @@
 - **HammerBlade** wrong result since 2026-12-25, last run 2026-12-25: check: output differs: 'spmd_testbench.clock_gen with cycle_time_p 1000', Verilator 'MACHINE SETTINGS:'
 - **XuanTie-E902** waveforms differ since 2026-12-26, last run 2026-12-26: 0 tb.x_uart_mnt.sout_flop 1 != 0
 - **HummingbirdV2-E203** waveforms differ since 2026-12-26, last run 2026-12-26: 0 tb_top.u_e203_soc_top.io_pads_qspi0_cs_0_o_oval 1 != 0
+- **XuanTie-E906** waveforms differ since 2026-12-26, last run 2026-12-26: 0 tb.x_uart_mnt.sout_flop 1 != 0
 - **Vortex** waveforms differ since 2026-12-25, last run 2026-12-25: 7010 tb.mem_rsp[0].data_d [511:0] 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 - **XiangShan** waveforms differ since 2026-12-25, last run 2026-12-25: 0 tb.top.l_soc.misc.debugModule.debug.dmOuter.dmiBypass.bar.bypass_reg 0 != 1
 - **Caliptra** failed since 2026-12-25, last run 2026-12-25: run: not finished after 150 s
@@ -15,10 +16,6 @@
   - Functions: `eval_p0` 8%, `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 6%, `_settle_part27` 4%
   - 0.7%, line `80442: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x400ULL)) != 0)) { try { seq742(); } catch (const ModelExit&`
   - 0.5%, line `80448: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x10000ULL)) != 0)) { try { seq751(); } catch (const ModelExi`
-- **XuanTie-C906** behind Verilator since 2026-12-25, last run 2026-12-25: 0.60 of Verilator's speed
-  - Functions: `eval_p0` 31%, `void vsim_rt::mark_changed<Vt::NbaRegs0, 4429ul, 2946ul>` 3%, `_settle_after` 3%
-  - 1.7%, line `261916: if (!(t0 || t1 || t2 || t3 || t4 || t5 || t6 || t7 || t8 || t9 || t10 || t11 || t12 || t13 || t14 || t`
-  - 1.1%, line `261774: const bool t193 = (((_fell & 0x8ULL) | (_rosew3 & 0x1ULL)) != 0);`
 - **Vortex** behind Verilator since 2026-12-25, last run 2026-12-25: 0.30 of Verilator's speed
   - Functions: `eval_p0` 10%, `void vsim_rt::mark_changed<Vt::NbaRegs0, 1191ul, 932ul>` 4%, `library (library)` 4%
   - 0.3%, line `52438: s6162_rdata_w = ((static_cast<uint64_t>((static_cast<uint64_t>(R0.s6152_prev_write) != 0) && (static_ca`
@@ -32,7 +29,7 @@
   - 0.2%, line `1288543: if (((static_cast<uint64_t>(_now32840_) & static_cast<uint64_t>(static_cast<uint64_t>(_now32839_) == `
   - 0.2%, line `1538563: _now255319_ = static_cast<uint8_t>((static_cast<uint64_t>((static_cast<uint64_t>(_now255466_) != 0)) `
 
-## Merges between the good run of 2026-12-25 and that of 2026-12-26: XuanTie-E902, HummingbirdV2-E203
+## Merges between the good run of 2026-12-25 and that of 2026-12-26: XuanTie-E902, HummingbirdV2-E203, XuanTie-E906
 
 - VeloSim c8a28dbe #240: Four-state casts to two-state types turn x and z into 0; proofs for four-state models
 - VeloSim bca48675 #238: Random designs: all tools in C#, no Python

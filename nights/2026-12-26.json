@@ -2896,12 +2896,125 @@
      "237631: else std::memcpy(static_cast<void*>(&static_cast<NbaRegs0&>(R0)), &N0, offsetof(NbaRegs0, s21_retire_latch));": 0.3,
      "240764: if (_stores & 0x800000000ULL) {": 0.3
     }
+   },
+   "waves": {
+    "equal": false,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 2,
+      "seconds": 1.61,
+      "all": true,
+      "verdict": "differ",
+      "first": "0 tb.x_uart_mnt.sout_flop 1 != 0"
+     },
+     "WaveForge": {
+      "differences": 2,
+      "seconds": 0.5,
+      "all": true,
+      "verdict": "differ",
+      "first": "0 tb.x_uart_mnt.sout_flop 1 != 0",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "0 tb.x_uart_mnt.sout_flop 1 != 0",
+    "cycles": 2000,
+    "signals": 43108,
+    "only_velosim": 12629,
+    "only_verilator": 3,
+    "bytes": 29052435
+   }
+  },
+  "XuanTie-C906": {
+   "program": "cmark",
+   "started": "01:11",
+   "build": {
+    "velosim": {
+     "elaborate": 8.0,
+     "generate": 12.0,
+     "compile": 33.7
+    },
+    "verilator": {
+     "verilate": 25.3,
+     "compile": 87.4
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 3326
+   },
+   "speed": {
+    "velosim": {
+     "rate": 68645.30421710578,
+     "slowest": 67981.35779678494,
+     "fastest": 69750.94415345194,
+     "cycles": 325353,
+     "seconds": 4.74,
+     "start": 0.027,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 56728.22708763174,
+     "slowest": 56224.50477451684,
+     "fastest": 57114.34986874122,
+     "cycles": 249350,
+     "seconds": 4.396,
+     "start": 0.134,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.23,
+    "windows_before": 30.0,
+    "windows_between": [
+     23.0,
+     21.0,
+     24.0,
+     25.0
+    ],
+    "others": 0.04,
+    "windows_after": 20.0
+   },
+   "hot": {
+    "samples": 1208,
+    "functions": {
+     "_dispatch0_0": 4.3,
+     "_settle_part113": 3.2,
+     "_settle_after": 2.7,
+     "eval_p0": 2.5,
+     "commit0": 2.1,
+     "_dispatch0_4": 2.1,
+     "mark_readers<unsigned short, 8832UL, 4532UL, 5528UL>": 1.9,
+     "void vsim_rt::commit_groups<false, Vt::NbaRegs0, 586ul, 4532ul, 5528ul>": 1.8,
+     "_settle_part59": 1.6,
+     "_settle_part89": 1.5
+    },
+    "lines": {
+     "337175: if ((((_rose0[0] & 0x80000000000ULL) | (_fell0[0] & 0x8ULL)) != 0)) {": 0.2,
+     "268970: const bool t321 = _first_change0 || !(cc3 == prev_c0_3) || !(cc4 == prev_c0_4) || !(cc5 == prev_c0_5) || !(cc6 == prev_c0_6) || !(cc7 == prev_c0_7) || !(cc8 == prev_c0_8) || !(cc9 == prev_c0_9) || !(cc10 == prev_c0_10) || !(cc11 == prev_c0_": 0.2,
+     "269015: if (_coro_quiet()) {": 0.2,
+     "304161: if ((static_cast<uint64_t>(!(static_cast<uint64_t>(s38974_ciu_rst_b) != 0)) != 0)) {": 0.2,
+     "300170: void _clocked187() {": 0.2,
+     "28432: _coro_sched.call_after(_coro_now(), 50ULL, [](void* m) { static_cast<_Self*>(m)->_clock_0(); }, this, _clock_0_touches);": 0.2,
+     "303182: _now32696_ = static_cast<uint8_t>(static_cast<uint64_t>((static_cast<uint64_t>((static_cast<uint64_t>(s27374_iui_regs_csr_en) != 0) && (static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint64_t>(s27255_cp0_dtu_addr)) == 0xfe2ULL) != ": 0.2,
+     "270783: N0.s2694_PortADataOut = static_cast<uint8_t>(vsim_ard(a2693_mem, static_cast<int64_t>(static_cast<uint64_t>(s2668_addr)), 0));": 0.2,
+     "337475: }": 0.2,
+     "334250: _now61733_ = static_cast<uint16_t>((((static_cast<uint64_t>(static_cast<uint64_t>(0x0ULL)) * 0x3ffULL) & static_cast<uint64_t>(static_cast<uint64_t>(_now61668_))) | static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint16_t>(static_ca": 0.2
+    }
    }
   }
  },
  "not_run": [],
  "notes": [
   "XuanTie-E902 waveforms: 0 tb.x_uart_mnt.sout_flop 1 != 0",
-  "HummingbirdV2-E203 waveforms: 0 tb_top.u_e203_soc_top.io_pads_qspi0_cs_0_o_oval 1 != 0"
+  "HummingbirdV2-E203 waveforms: 0 tb_top.u_e203_soc_top.io_pads_qspi0_cs_0_o_oval 1 != 0",
+  "XuanTie-E906 waveforms: 0 tb.x_uart_mnt.sout_flop 1 != 0"
  ]
 }
