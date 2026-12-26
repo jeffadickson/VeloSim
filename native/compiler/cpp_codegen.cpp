@@ -22668,8 +22668,14 @@ protected:
         }
         return gen_str_expr(n);
     }
-    struct TgtInfo { bool str = false, real = false; Sig* sig = nullptr; LV lv; uint32_t w = 0; };
-    TgtInfo tgt_info(Node* t) {
+    struct TgtInfo {
+        bool str = false, real = false;
+        Sig* sig = nullptr;
+        LV lv;
+        uint32_t w = 0;
+        size_t logic = 0; // The target in a four-state model
+    };
+    virtual TgtInfo tgt_info(Node* t) {
         TgtInfo ti;
         if (Sig* sig = named_sig(t)) {
             if (sig->vkind == 2) { ti.str = true; ti.sig = sig; return ti; }
@@ -22680,13 +22686,13 @@ protected:
         ti.w = ti.real ? 64 : ti.lv.w;
         return ti;
     }
-    void store_str(const TgtInfo& ti, const std::string& se, std::string& o, int in, bool comb) {
+    virtual void store_str(const TgtInfo& ti, const std::string& se, std::string& o, int in, bool comb) {
         if (ti.str && !ti.sig->local) note_write(ti.sig->id);
         if (ti.str) { o += ind_s(in) + rd_raw(ti.sig) + " = " + se + ";\n"; return; }
         const std::string w = std::to_string(ti.w);
         emit_store(ti.lv, ti.w <= 64 ? "vsim_rt::sv_pack64(" + se + ", " + w + ")" : "vsim_rt::sv_str_to_wide<" + ty(ti.w) + ">(" + se + ", " + w + ")", false, comb, o, in);
     }
-    void store_scan(const TgtInfo& ti, const std::string& so, std::string& o, int in, bool comb) {
+    virtual void store_scan(const TgtInfo& ti, const std::string& so, std::string& o, int in, bool comb) {
         if (ti.str && !ti.sig->local) note_write(ti.sig->id);
         if (ti.str) { o += ind_s(in) + rd_raw(ti.sig) + " = vsim_rt::sv_so_str(" + so + ");\n"; return; }
         const std::string w = std::to_string(ti.w);
@@ -22710,7 +22716,7 @@ protected:
         std::string wd;
         for (size_t i = 2; i < args.size(); ++i) { ts.push_back(tgt_info(args[i])); wd += (i > 2 ? ", " : "") + std::to_string(ts.back().str ? 0u : ts.back().w); }
         b += "  std::vector<uint32_t> _wd{" + wd + "};\n  std::vector<vsim_rt::ScanOut> _so(" + std::to_string(ts.size()) + ");\n";
-        b += "  const int _n = vsim_rt::sv_scan(_src, _sf, _wd, _so);\n";
+        b += "  const int _n = vsim_rt::sv_scan(_src, _sf, _wd, _so" + std::string(opts_.four_state ? ", true" : "") + ");\n";
         for (size_t i = 0; i < ts.size(); ++i) {
             b += "  if (_so[" + std::to_string(i) + "].set) {\n";
             store_scan(ts[i], "_so[" + std::to_string(i) + "]", b, 2, false);
@@ -22721,7 +22727,7 @@ protected:
     }
     // Array element access helpers for $fread / $readmem / $writemem.
     std::string arr_size_expr(Arr* a) { return a->akind == 0 ? std::to_string(a->depth) + "LL" : "static_cast<int64_t>(" + acc_arr(a) + ".size())"; }
-    std::string gen_fread(std::span<Node* const> args) {
+    virtual std::string gen_fread(std::span<Node* const> args) {
         if (args.size() < 2) return "0ULL";
         auto have = [&](size_t i) {
             return i < args.size() && args[i] != nullptr &&
@@ -22756,7 +22762,7 @@ protected:
         b += "  }\n  return _r;\n}()";
         return b;
     }
-    std::string gen_readmem(const std::string& fnm, std::span<Node* const> args) {
+    virtual std::string gen_readmem(const std::string& fnm, std::span<Node* const> args) {
         if (args.size() < 2 || args.size() > 4) { err("invalid argument count for " + fnm); return "0ULL"; }
         const std::string read_end = std::string("  }, ") +
             (compat() ? (cur_cls_ ? "_g_top->_ctx" : "_ctx") : "nullptr") + ")) " +

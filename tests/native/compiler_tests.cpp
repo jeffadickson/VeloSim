@@ -724,7 +724,9 @@ void qualification_boundaries() {
           "a slice force with a dynamic source keeps following the source");
     opts.four_state = true;
     auto four_force = emit_text("module top; logic a; initial begin force a = 1; end endmodule", "top", opts);
-    CHECK(!four_force.ok(), "four-state mode must reject unsupported force rather than substituting two-state");
+    CHECK(four_force.ok() && contains(four_force.header_source, "vsim_rt::lv_under("), "a four-state force holds the value above later stores");
+    auto four_element = emit_text("module top; logic a [2]; initial begin force a[1] = 1; end endmodule", "top", opts);
+    CHECK(!four_element.ok(), "four-state mode must reject unsupported force rather than substituting two-state");
     opts.four_state = false;
     auto random = emit_text("class C; rand bit x; endclass module top; C c; int r; "
                             "initial begin c = new; r = c.randomize(); end endmodule", "top", opts);

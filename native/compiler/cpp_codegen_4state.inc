@@ -621,6 +621,7 @@ private:
                     if (!pe.empty()) return pe;
                     return LT(sw.w) + "::allx()";
                 }
+                if (const std::string call = io_call4(n, n->name()); !call.empty()) return LT(sw.w) + "(" + call + ")";
                 unsupported(n, "four-state system function " + n->name());
                 return LT(sw.w) + "::allx()";
             }
@@ -1794,7 +1795,9 @@ private:
                 }
                 const bool diagnostic = nm == "$error" || nm == "$fatal" || nm == "$stop";
                 const bool info_msg = nm == "$info" || nm == "$warning";
-                if ((nm == "$display" || nm == "$write" || diagnostic || info_msg) && compat4()) {
+                const char radix = nm.ends_with("yb") || nm.ends_with("eb") ? 'b' : nm.ends_with("yo") || nm.ends_with("eo") ? 'o' : nm.ends_with("yh") || nm.ends_with("eh") ? 'h' : 'd';
+                const std::string plain_name = radix == 'd' ? nm : nm.substr(0, nm.size() - 1);
+                if ((plain_name == "$display" || plain_name == "$write" || diagnostic || info_msg) && compat4()) {
                     std::string list;
                     const auto args = lst(s, "Tf_call_args");
                     // The finish number is not a format argument. $stop has
@@ -1802,7 +1805,7 @@ private:
                     const size_t first = nm == "$stop" ? args.size() : nm == "$fatal" ? 1 : 0;
                     list = logic_format_list(args, first);
                     if (!diagnostic || !list.empty())
-                        o += I + "vsim_rt::sv_print(" + BL(nm != "$write") + ", 'd', {" + list + "}, _ctx ? _ctx->time() : 0ULL);\n";
+                        o += I + "vsim_rt::sv_print(" + BL(plain_name != "$write") + ", '" + radix + "', {" + list + "}, _ctx ? _ctx->time() : 0ULL);\n";
                     if (!diagnostic) return;
                     // File names are data. A percent in a path must never
                     // consume an argument or change the diagnostic text.
@@ -1827,7 +1830,11 @@ private:
                 } else if (compat4() && (nm == "$test$plusargs" || nm == "$value$plusargs")) {
                     std::string pe = gen_plusarg4(s, nm, lst(s, "Tf_call_args"));
                     if (!pe.empty()) o += I + "(void)" + pe + ";\n";
-                } else unsupported(s, "four-state system task " + nm);
+                } else if (const auto args = lst(s, "Tf_call_args"); compat4() && nm == "$sformat" && args.size() >= 2) {
+                    store_str(tgt_info(args[0]), "vsim_rt::sv_format_str({" + logic_format_list(args, 1) + "}, " + "(_ctx ? _ctx->time() : 0ULL), " + std::to_string(scope_ticks_per_unit()) + "ULL)", o, in, comb);
+                } else if (compat4() && gen_io_print(nm, args, I, o, in, comb)) {
+                } else if (const std::string call = io_call4(s, nm); !call.empty()) o += I + "(void)" + call + ";\n";
+                else unsupported(s, "four-state system task " + nm);
                 return;
             }
             case OT::Force:
@@ -1914,6 +1921,102 @@ private:
                "if (_ch) _s.push_back(static_cast<char>(_ch)); } return _s; }()";
     }
 
+    // ---------------- files, scanning and text ----------------
+    // Targets of system tasks. What reads and formats is shared with two-state models.
+    std::vector<LV4> targets4_;
+    TgtInfo tgt_info(Node* t) override {
+        TgtInfo ti;
+        if (Sig* const sig = named_sig(t); sig && plain4(sig)) {
+            ti.str = sig->vkind == 2;
+            ti.real = !ti.str;
+            ti.sig = sig;
+            ti.w = 64;
+            return ti;
+        }
+        LV4 lv = parse_lv4(t);
+        if (lv.arr && plain4(lv.arr) && !lv.slice) {
+            ti.str = lv.arr->elem_is_str;
+            ti.real = !ti.str;
+            lv.plain = true;
+        }
+        ti.w = ti.real ? 64 : lv.w;
+        targets4_.push_back(std::move(lv));
+        ti.logic = targets4_.size();
+        return ti;
+    }
+    void store_to4(const TgtInfo& ti, const std::string& value, std::string& o, int in, bool comb) {
+        if (ti.logic) emit_store4(targets4_[ti.logic - 1], value, false, comb, o, in);
+        else store_whole4(ti.sig, value, false, comb, o, in);
+    }
+    void store_str(const TgtInfo& ti, const std::string& se, std::string& o, int in, bool comb) override {
+        store_to4(ti, ti.str ? se : ti.real ? "std::bit_cast<uint64_t>(static_cast<double>(vsim_rt::sv_pack64(" + se + ", 64)))" : "vsim_rt::sv_str_logic<" + LT(ti.w) + ">(" + se + ")", o, in, comb);
+    }
+    void store_scan(const TgtInfo& ti, const std::string& so, std::string& o, int in, bool comb) override {
+        store_to4(ti, ti.str ? "vsim_rt::sv_so_str(" + so + ")" : ti.real ? "vsim_rt::sv_so_real(" + so + ")" : "vsim_rt::sv_so_logic<" + LT(ti.w) + ">(" + so + ")", o, in, comb);
+    }
+    // The array that a memory file or a binary file fills.
+    Arr* memory4(Node* n) {
+        Arr* const a = resolve_arr_expr(n);
+        if (!a || a->akind || plain4(a) || a->elem_cls || a->elem_mixed_rec) return nullptr;
+        note_read4(a->id);
+        if (cur_rw_) cur_rw_->writes.insert(a->id);
+        if (in_comb4_) comb_arrs_.insert(a);
+        return a;
+    }
+    std::string gen_readmem(const std::string& fnm, std::span<Node* const> args) override {
+        const auto have = [&](size_t i) {
+            return i < args.size() && args[i] && !(args[i]->object_type() == OT::Operation && args[i]->get_field_int("VpiOpType") == V::VpiNullOp);
+        };
+        Arr* const a = args.size() >= 2 && args.size() <= 4 ? memory4(args[1]) : nullptr;
+        if (!a) {
+            unsupported(args.empty() ? nullptr : args[0], "four-state " + fnm + " of this target");
+            return "0ULL";
+        }
+        const std::string T = LT(a->ew), depth = std::to_string(a->depth);
+        const std::string common = "(" + str_arg(args[0]) + ", " + BL(fnm.back() == 'h') + ", " + std::to_string(a->ew) + ", " + std::to_string(a->lo) + ", " + depth + ", " +
+                                   BL(have(2)) + ", " + (have(2) ? as_i64(args[2]) : "0") + ", " + BL(have(3)) + ", " + (have(3) ? as_i64(args[3]) : "0") + ", [&](int64_t _i";
+        if (!fnm.starts_with("$readmem"))
+            return "[&]() -> uint64_t { vsim_rt::sv_writemem" + common + ") { const auto& _x = " + a->cpp + "[static_cast<size_t>(_i)]; return std::pair(std::vector<uint64_t>(_x.a, _x.a + " +
+                   T + "::N), std::vector<uint64_t>(_x.b, _x.b + " + T + "::N)); }); return 0ULL; }()";
+        return "[&]() -> uint64_t { if (!vsim_rt::sv_readmem" + common + ", const std::vector<uint64_t>& _w, const std::vector<uint64_t>& _u) { if (_i < 0 || _i >= " + depth + ") return; " + T +
+               " _t; std::ranges::copy(_w, _t.a); std::ranges::copy(_u, _t.b); _t.norm(); " + a->cpp + "[static_cast<size_t>(_i)] = " + stored4(a, "_t") + "; }, _ctx)) _record_task(true, true);" +
+               follow4(a->id) + " return 0ULL; }()";
+    }
+    std::string gen_fread(std::span<Node* const> args) override {
+        if (args.size() < 2) return "0ULL";
+        const auto have = [&](size_t i) {
+            return i < args.size() && args[i] && !(args[i]->object_type() == OT::Operation && args[i]->get_field_int("VpiOpType") == V::VpiNullOp);
+        };
+        const std::string fd = fdx(args[1]);
+        const auto setter = [](const std::string& type, const std::string& size, const std::string& element) {
+            return "auto _set = [&](int64_t _e, int _sh, int _c, bool _f) { if (_e < 0 || _e >= " + size + ") return; auto& _x = " + element + "; if (_f) _x = " + type +
+                   "::zero(); _x.a[_sh / 64] |= static_cast<uint64_t>(_c) << (_sh % 64); _x.norm(); }; ";
+        };
+        if (Arr* const a = memory4(args[0]))
+            return "[&]() -> uint64_t { " + setter(LT(a->ew), std::to_string(a->depth), a->cpp + "[static_cast<size_t>(_e)]") + "return vsim_rt::sv_fread(" + std::to_string(a->ew) + ", " +
+                   std::to_string(a->lo) + ", " + std::to_string(a->depth) + ", " + fd + ", " + BL(have(2)) + ", " + (have(2) ? as_i64(args[2]) : "0") + ", " + BL(have(3)) + ", " +
+                   (have(3) ? as_i64(args[3]) : "0") + ", _set); }()";
+        const TgtInfo ti = tgt_info(args[0]);
+        if (ti.str || ti.real) {
+            unsupported(args[0], "four-state $fread into a string or real");
+            return "0ULL";
+        }
+        std::string b = "[&]() -> uint64_t { " + LT(ti.w) + " _v; " + setter(LT(ti.w), "1", "_v") + "const uint64_t _r = vsim_rt::sv_fread(" + std::to_string(ti.w) + ", 0, 1, " + fd +
+                        ", false, 0, false, 0, _set);\n  if (_r) {\n";
+        store_to4(ti, "_v", b, 2, in_comb4_);
+        return b + "  }\n  return _r;\n}()";
+    }
+    // System functions that the two-state generator makes, whose results have no unknown bits.
+    std::string io_call4(Node* n, const std::string& name) {
+        static const std::unordered_set<std::string> shared = {
+            "$fopen", "$fclose", "$fflush", "$feof", "$fgetc", "$ungetc", "$ftell", "$rewind", "$frewind", "$fseek", "$ferror", "$fgets", "$fscanf", "$sscanf", "$fread",
+            "$readmemb", "$readmemh", "$writememb", "$writememh", "$system", "$timeformat", "$stacktrace", "$timeunit", "$timeprecision", "$isunbounded", "$get_initial_random_seed",
+            "$asserton", "$assertoff", "$assertkill", "$assertpasson", "$assertpassoff", "$assertfailon", "$assertfailoff", "$assertnonvacuouson", "$assertvacuousoff", "$assertcontrol",
+            "$monitoron", "$monitoroff"};
+        if (!compat4() || !(shared.contains(name) || name.starts_with("$dump") || name.starts_with("$coverage"))) return {};
+        return gen_io_func(name, lst(n, "Tf_call_args"), n);
+    }
+
     std::string gen_plusarg4(Node* n, const std::string& nm, std::span<Node* const> args) {
         if (!compat4() || args.empty() || !args[0]) {
             unsupported(n, "four-state system function " + nm);
@@ -1963,7 +2066,7 @@ private:
 
     // Whether running code twice shows, apart from what it stores.
     bool acts4(const std::string& code) const {
-        for (const char* mark : {"sv_print", "_ctx->recordError", "sv_rand", "sv_srandom", "sv_urandom", "ModelExit"})
+        for (const char* mark : {"sv_print", "_ctx->recordError", "sv_rand", "sv_srandom", "sv_urandom", "ModelExit", "sv_f", "sv_strobe", "sv_monitor", "sv_system", "sv_readmem", "sv_writemem", "sv_ungetc", "sv_rewind"})
             if (code.find(mark) != std::string::npos) return true;
         return std::ranges::any_of(acting_fns_, [&](const std::string& name) { return code.find(name + "(") != std::string::npos; });
     }
@@ -2508,6 +2611,8 @@ private:
         if (has_delay_) o += startup_members();
         else o += "  bool eventsPending() const { return false; }\n"
                   "  uint64_t nextTimeSlot() const { return ~0ULL; }\n";
+        o += "  void _record_task(bool error, bool halt) {\n    if (error) { _aborted = true; _ctx->recordError(); }\n"
+             "    if (halt) { _finished = true; _ctx->gotFinish(true); throw ModelExit{}; }\n  }\n";
         o += "  void eval_step() { eval(); }\n  void eval_end_step() {}\n";
         if (!vpi4()) return o;
         o += "  void trace(VerilatedVcdC* tfp, int = 99) { if (tfp) tfp->attach(&vsim_rt::Runtime::instance(), this, sizeof *this); }\n";
@@ -2643,6 +2748,7 @@ private:
         o += has_delay_ ? "    resume_initial();\n" : initial_code();
         o += "    if (!_finished) settle();\n    } catch (const ModelExit&) {}\n";
         for (const Arr* a : comb_arrs_) o += "    p_" + a->cpp + " = " + a->cpp + ";\n";
+        if (uses_post_) o += "    if (_finished && !_aborted) vsim_rt::sv_post_flush(_ctx->time());\n";
         for (size_t i = 0; i < edge_code4_.size(); ++i) o += "    prev_e" + std::to_string(i) + " = " + edge_code4_[i] + ";\n";
         // What the initial blocks scheduled is stored in the first eval, when all processes wait.
         o += "    _pending = true;\n";
@@ -2681,7 +2787,7 @@ private:
         // Scheduled updates wait until no process has anything left to do (4.4.2).
         o += "      if (!(" + (any.empty() ? std::string("false") : any) + ")) {\n        if (!_pending) break;\n        _pending = false;\n        commit();\n        snap();\n        settle();\n        continue;\n      }\n      _pending = true;\n";
         for (auto& [lj, sq] : run) o += "      if (t" + std::to_string(lj) + ") seq" + std::to_string(sq) + "();\n";
-        o += "      settle();\n    }\n    } catch (const ModelExit&) {}\n  }\n";
+        o += "      settle();\n    }\n    } catch (const ModelExit&) {}\n" + std::string(uses_post_ ? "    vsim_rt::sv_post_flush(_ctx->time());\n" : "") + "  }\n";
         o += final_code() + "};\n";
         return o;
     }
