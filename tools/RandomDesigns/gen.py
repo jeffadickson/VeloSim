@@ -95,10 +95,10 @@ class Gen:
         g.structs = []; g.ustructs = []; g.unions = []; g.pkgfuncs = []; g.pkgparams = []; g.modules = []; g.n = 0
         r = g.r
         g.style = {k: r.random() for k in ("wide", "signed", "arrays", "structs", "pieces", "merge", "latch", "neg", "gate", "div", "async", "partial", "inst", "func", "genfor", "params", "loops", "usel", "enum", "mem", "iface", "task", "clk2", "delay", "ranges", "union", "pack", "math", "hoist", "genif", "instarr", "words", "named",
-            "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined", "tied", "knots", "writers", "many", "clocks", "reports")}
+            "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined", "tied", "knots", "writers", "many", "clocks", "reports", "calls")}
         g.four, g.known_faults = four, known_faults   # a clock from outside and only what four-state models know
         if g.four:
-            g.style.update({k: 0 for k in ("neg", "task", "clk2", "delay", "hoist", "iface", "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined", "knots", "writers", "many", "clocks", "reports")})
+            g.style.update({k: 0 for k in ("neg", "task", "clk2", "delay", "hoist", "iface", "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined", "knots", "writers", "many", "clocks", "reports", "calls")})
             # Four-state models refuse many designs with arrays, so half of the designs go without them.
             if seed % 2: g.style.update({k: 0 for k in ("arrays", "structs", "union", "mem", "words", "math", "async", "instarr", "named", "ranges")})
         # Logic that can never change is removed only in designs without assertions, so half of the designs with much of it have none.
@@ -682,6 +682,8 @@ class Gen:
             for s in new: declare(s, ";")
             sigs += new; combs += its
         if top and not g.delay and g.on("many", 0.12): sigs.append(g.many(sigs, decl, items, latch_ok))
+        if latch_ok and not g.delay and g.style["import"] > 0.5 and g.on("calls", 0.8):
+            for i in range(r.randint(1, 3)): sigs += g.calls(sigs, decl, items); m["latch"] = True   # its variables change at the edge itself, like open latches
         if m.get("late"):
             for s in sigs:
                 if s.name.startswith("l") and s.src & {"p", "n"}: s.src |= {"T"}
@@ -1203,7 +1205,7 @@ class Gen:
             own = [Sig(h, q, "P"), Sig(n, INT, "P")]
             c = Ctx([x for x in sigs if ("n" if dom == "N" else "p") not in x.src] + own * 2)
             low = r.randint(0, 45)
-            when = r.choice([f"{n} % 64 == {r.randint(1, 55)}", f"{n} > {low} && {n} < {low + r.randint(2, 15)}", f"{h}[0]", f"{h} == {h}_{k}", f"$time > {low * 10} && $time < {low * 10 + 95}", f"$time % 70 == {r.choice([5, 8, 3])}", ""])
+            when = r.choice([f"{n} % 64 == {r.randint(1, 55)}", f"{n} > {low} && {n} < {low + r.randint(2, 15)}", f"{h}[0]" if q.w > 1 else h, f"{h} == {h}_{k}", f"$time > {low * 10} && $time < {low * 10 + 95}", f"$time % 70 == {r.choice([5, 8, 3])}", ""])
             if "_rp" in when: decl.append(f"{q.decl()} {h}_{k} = {g.init(q)};"); items.append([f"always_ff @(posedge clk) if ({n} % 23 == 9) {h}_{k} <= {h};"])
             if when == "" or g.p(0.4): when = f"({when}) && {g.bit(2, c)}" if when else f"{g.bit(1, c)} && {g.bit(1, c)}"
             def text(more=()):
@@ -1230,6 +1232,47 @@ class Gen:
             else: body = [f"if (!rst_n) begin if ({n} > 0) $display(\"RP %0t {k} reset\", $time); end else if ({when}) begin"] + ["  " + l for l in tell()] + ["end"]; edge += r.choice([" or negedge rst_n", ""])
             items.append([f"{head} @({edge}) begin"] + ["  " + l for l in body] + ["end"])
         if g.p(0.15): items.append([f"always @(posedge clk) if ({n} == {r.randint(20, 58)} && {g.bit(1, early)}) begin", f'  {r.choice(["$finish;", "$finish;", "$warning(;)".replace(";", chr(34) + "RP" + chr(34)) + ";"])}', "end"])
+
+    def calls(g, sigs, decl, items):
+        """A clocked block that writes variables of the module through C functions and in the actions of assertions, and schedules
+        stores to wide memories. Other logic reads all of them. Returns the variables."""
+        r = g.r; dom = r.choice("PPN"); e = dom.lower(); c = Ctx([x for x in sigs if e not in x.src]); new = []; out = []
+        now, later = frozenset(dom + e), frozenset(dom)
+        def var(t, src):
+            s = Sig(g.new("k"), t, src); decl.append(f"{s.decl()} = {g.init(t)};"); new.append(s); return s
+        def place(t):
+            """A variable of type t that changes at once, or an element of one."""
+            if g.p(0.6): return var(t, now).name
+            n = r.randint(2, 9); s = var(Ua(n, t), now); return f"{s.name}[{g.index(n, c)}]"
+        for _ in range(r.randint(1, 4)):
+            k = r.choice(["next", "not", "long", "mix", "turn", "swap", "reverse", "assert", "assert", "memory", "memory", "copy"]); own = c.with_(sigs=c.sigs + new)
+            if k == "next": l = [f"c_next({g.value(BITS(100), 2, own)}, {place(BITS(100))});"]
+            elif k == "not": l = [f"c_not({g.value(BITS(40, 'logic'), 2, own)}, {place(BITS(40, 'logic'))});"]
+            elif k == "long": l = [f"{place(LONG)} = c_long({g.value(LONG, 2, own)}, {g.value(INT, 1, own)});"]
+            elif k == "mix": s = var(INT, later); l = [f"{s.name} <= c_mix({g.value(INT, 2, own)}, {s.name});"]
+            elif k == "turn": l = [f"c_turn({place(INT)}, {g.value(INT, 2, own)});"]
+            elif k == "swap": a, b = place(BITS(128)), place(BITS(128)); s = var(INT, later); l = [f"{s.name} <= c_swap({a}, {b});"]
+            elif k == "reverse":
+                n = r.randint(2, 6); a, b = var(Ua(n, INT), now).name, var(Ua(n, INT), now).name
+                l = [f"{a}[{g.index(n, c)}] = {g.value(INT, 2, own)};", f"c_reverse({a}, {b});"]
+            elif k == "assert":
+                t = g.vec(); op = r.choice(["=", "<="]); s = var(t, now if op == "=" else later); store = lambda: f"{s.name} {op} {g.value(t, 2, own)}"
+                l = [f"assert ({g.bit(2, own)}) {r.choice(['', store() + '; '])}else {store()};"]
+            elif k == "memory":   # some words of an entry, and the old entry
+                n, w = r.choice([4, 8, 32]), r.choice([3, 4, 5]); s, q = var(Ua(n, Vec(32 * w)), later), var(Vec(32 * w), later); i = g.new("i")
+                l = [f"for (int {i} = 0; {i} < {w}; {i}++) if ({g.bit(1, own.with_(loops=[(i, w)]))}) {s.name}[{g.index(n, own)}][{i}*32 +: 32] <= {g.value(Vec(32), 2, own)};" if g.p(0.6) else f"{s.name}[{g.index(n, own)}] <= {g.value(Vec(32 * w), 2, own)};",
+                     f"{q.name} <= {s.name}[{g.index(n, own)}];"]
+            else:   # an entry that changes at once
+                n, w = r.choice([4, 8, 32]), r.choice([66, 96, 128, 160]); s = var(Ua(n, Vec(w)), now); a, b = g.index(n, own), g.index(n, own)
+                l = [f"{s.name}[{a}] = {s.name}[{b}] ^ {g.value(Vec(w), 2, own)};"]
+            if g.p(0.6): l = [f"if ({g.bit(2, own)}) begin"] + ["  " + x for x in l] + ["end"]
+            out += l
+        for x in [x for x in new if isinstance(x.t, Ua)]:   # Verilator 5.050 forgets an array between edges if only this block uses it
+            i = c.with_(); i.read = {}; at = g.index(x.t.n, i); y = Sig(g.new("k"), x.t.e, x.src.union(*[z.src for z in i.read.values()])); decl.append(f"{y.decl()};"); items.append([f"assign {y.name} = {x.name}[{at}];"]); new.append(y)
+        edge = f"{'posedge' if dom == 'P' else 'negedge'} clk"
+        if g.p(0.25): items.append(["initial begin", "  forever begin", f"    @({edge});"] + ["    " + l for l in out] + ["  end", "end"])
+        else: items.append([f"always @({edge}) begin"] + ["  " + l for l in out] + ["end"])
+        return new
 
     def assertion(g, s, sigs, top):
         """An assertion that counts in s how often it fails, or a cover statement that counts matches."""
@@ -1268,7 +1311,8 @@ class Gen:
         if g.style["import"] > 0.5:
             show = lambda t, out=False: f"{'output' if out else 'input'} {t.word}"
             pack += [f'import "DPI-C" {r.choice(["pure ", ""]) if ret else ""}function {ret.word if ret else "void"} {n}(' + ", ".join([f"{show(t)} a{i}" for i, t in enumerate(args)] + ([f"{show(out, True)} z"] if out else [])) + ");" for n, args, ret, out in C_FUNCTIONS]
-            pack += ['import "DPI-C" function int c_text(input string a);', 'import "DPI-C" function void c_reverse(input int a[], output int z[]);']
+            pack += ['import "DPI-C" function int c_text(input string a);', 'import "DPI-C" function void c_reverse(input int a[], output int z[]);',
+                     'import "DPI-C" function void c_turn(inout int a, input int b);', 'import "DPI-C" function int c_swap(inout bit [127:0] a, inout bit [127:0] b);']
             g.pkgfuncs = g.pkgfuncs + [{"name": n, "args": args, "ret": ret, "reads": [], "out": out} for n, args, ret, out in r.sample(C_FUNCTIONS, 3)]
         ms = []
         for i in range(r.choice([0, 0, 1, 1, 2, 3]) if g.size >= 1 else r.choice([0, 0, 0, 1])): ms.append(g.module(f"m{i}", ms[-2:]))
