@@ -506,7 +506,7 @@ foreach(probe IN LISTS selected_probes)
     get_filename_component(src "${HOST}" DIRECTORY)
     set(probe_host "${src}/csharp_changewatch_host.cpp")
     set(emission --settle-reads)
-  elseif(probe MATCHES "^(sampledclock|fourarrays|elementparts_4state|ownvalues_4state|tied_4state)$")
+  elseif(probe MATCHES "^(sampledclock|fourarrays|fourcalls|elementparts_4state|ownvalues_4state|tied_4state|startclock_4state)$")
     get_filename_component(src "${HOST}" DIRECTORY)
     set(probe_host "${src}/csharp_clock_host.cpp")
     if(NOT probe STREQUAL "sampledclock")
@@ -1122,6 +1122,24 @@ foreach(probe IN LISTS selected_probes)
   elseif(probe STREQUAL "fourarrays")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "FOURARRAYS_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "A whole array lost x or z ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "fourcalls")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "FOURCALLS_OK" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "Wrong four-state subroutine, system function or assertion ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "forceargs")
+    string(CONCAT expected
+      "56 000abcdef0123456789abcdef 56 1 39\n"
+      "56\n"
+      "07 000abcdef0123456789abcdef 08\n"
+      "cc 1 1c\n"
+      "04\n"
+      "07\n"
+      "0a\n"
+      "0d\n"
+      "0d")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A force lost the value of an argument ${rc} ${out} ${err}")
     endif()
   elseif(probe STREQUAL "checkedlogic")
     file(READ "${dir}/Vt.h" model)
@@ -1996,6 +2014,16 @@ foreach(probe IN LISTS selected_probes)
     if(NOT model MATCHES "_sva16.open" OR model MATCHES "_sva17.open")
       message(FATAL_ERROR "Attempts must be bits of a word if, and only if, one is long enough")
     endif()
+  elseif(probe MATCHES "^clocking(drives|parts)$")
+    file(READ "${CMAKE_CURRENT_LIST_DIR}/csharp_${probe}.txt" expected)
+    string(STRIP "${expected}" expected)
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL expected)
+      message(FATAL_ERROR "Clocking outputs or their parts ${rc} ${out} ${err}")
+    endif()
+  elseif(probe STREQUAL "implicitlists")
+    if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "IMPLICITLISTS_OK")
+      message(FATAL_ERROR "An implicit event list misses changes ${rc} ${out} ${err}")
+    endif()
   elseif(probe STREQUAL "clockingsteps")
     if(NOT rc STREQUAL "0" OR NOT err STREQUAL "" OR NOT out STREQUAL "7 posedge
 7 sync.a=1 sync.b=1 c=1
@@ -2678,7 +2706,7 @@ in time: 6
         message(FATAL_ERROR "Assertions kept logic that can never run: ${enables} processes")
       endif()
     endif()
-  elseif(probe MATCHES "^(tiedvpi|tiedroot|tiedsaved|tied_4state)$")
+  elseif(probe MATCHES "^(tiedvpi|tiedroot|tiedsaved|tied_4state|startclock_4state)$")
     string(TOUPPER "${probe}_OK" expected)
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
       message(FATAL_ERROR "A program found a constant where a signal can change or is unknown ${rc} ${out} ${err}")

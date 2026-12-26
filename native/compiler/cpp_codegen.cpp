@@ -332,6 +332,7 @@ struct Item {
     bool from_always = false;
     bool holds_assertion = false; // a concurrent assertion in a process, which is only known from its code
     bool implicit_list = false; // `always @*`, which waits for a change before it runs
+    bool waits_first = false; // `always @*` or `always @(a)`, also for the parts of such a block
     bool is_inout_bind = false;
     bool is_shared_copy = false; // the target reads its source directly
     int part = 0; // partition index, -1 = epilogue
@@ -982,13 +983,36 @@ protected:
         const ClockingInfo* ci = nullptr;
         std::string io_name;
         uint64_t output_skew_ticks = 0;
-        Node* target_expr = nullptr;
+        Node* target_expr = nullptr; // Only where the whole output is driven, not a part of it
+        std::string handle;          // The virtual interface that the path goes through, of this type
+        std::string vif_def;
+        size_t elements = 0;         // How many elements of the path name the output
     };
 
+    // The output that a store goes to, also where it selects an element, bits or a field of the output.
     ClockingOutputInfo resolve_clocking_output(Node* lhs, Node* from_scope) {
-        if (!lhs || lhs->object_type() != OT::HierPath) return {};
-        auto elems = path_elems(lhs);
-        if (elems.size() < 2) return {};
+        if (clocking_blocks_.empty()) return {};
+        const auto is_select = [](const Node* n) {
+            const auto type = n->object_type();
+            return type == OT::BitSelect || type == OT::PartSelect || type == OT::IndexedPartSelect || type == OT::VarSelect;
+        };
+        Node* path = lhs;
+        for (int depth = 0; path && is_select(path) && depth < 16; ++depth) {
+            Node* const actual = ref1(path, "Actual_group");
+            path = actual && (actual->object_type() == OT::HierPath || is_select(actual)) ? actual : ref1(path, "VpiParent");
+        }
+        if (!path || path->object_type() != OT::HierPath) return {};
+        const auto elems = path_elems(path);
+        for (size_t length = 2; length <= elems.size(); ++length)
+            if (auto found = clocking_output(std::span(elems).first(length), from_scope); found.ok) {
+                if (path != lhs || length < elems.size() || elems.back()->object_type() != OT::RefObj) found.target_expr = nullptr;
+                found.elements = length;
+                return found;
+            }
+        return {};
+    }
+
+    ClockingOutputInfo clocking_output(std::span<Node* const> elems, Node* from_scope) {
         auto match_cb = [&](Node* sc, const std::string& cb_name, const std::string& io_name) -> ClockingOutputInfo {
             if (!sc) return {};
             auto sit = scope_clocking_.find(sc);
@@ -1064,8 +1088,11 @@ protected:
             if (vr.ok && vr.next_idx + 2 == elems.size()) {
                 if (auto iit = ifaces_by_def_.find(vr.def); iit != ifaces_by_def_.end()) {
                     for (Node* inst : iit->second) {
-                        if (auto r = match_cb(inst, elems[vr.next_idx]->name(), elems[vr.next_idx + 1]->name()); r.ok)
+                        if (auto r = match_cb(inst, elems[vr.next_idx]->name(), elems[vr.next_idx + 1]->name()); r.ok) {
+                            r.handle = vr.handle_expr;
+                            r.vif_def = vr.def;
                             return r;
+                        }
                     }
                 }
             }
@@ -4714,7 +4741,7 @@ protected:
                 if (at == V::VpiAlways && writes_constants_only(ref1(st, "Stmt"))) return;
                 it->k = IK::Comb;
                 it->body = ref1(st, "Stmt");
-                it->implicit_list = at == V::VpiAlways;
+                it->implicit_list = it->waits_first = at == V::VpiAlways;
             } else if (!edges.empty() && !level) {
                 it->k = IK::Seq;
                 it->edges = std::move(edges);
@@ -4800,6 +4827,7 @@ protected:
                 it->k = IK::Comb;
                 it->body = ref1(st, "Stmt");
                 it->change_event = cond;
+                it->waits_first = true;
                 it->change_body = it->body;
             } else {
                 it->k = IK::Seq;
@@ -4860,6 +4888,7 @@ protected:
                     sub->from_always = true;
                     sub->body = st1;
                     sub->change_event = it->change_event;
+                    sub->waits_first = it->waits_first;
                     sub->change_body = it->change_body;
                     sub->lscope = sub->rscope = it->lscope;
                     sub->grp = g;
@@ -13139,7 +13168,7 @@ protected:
             Node* const named=a->object_type()==OT::RefObj && ref1(a,"Actual_group") && ref1(a,"Actual_group")->object_type()==OT::Parameter ? ref1(a,"Actual_group") : nullptr;
             const Arr* const taken=a->object_type()==OT::MethodFuncCall && (a->name()=="pop_front" || a->name()=="pop_back") && ref1(a,"Prefix") ? resolve_arr_expr(ref1(a,"Prefix")) : nullptr;
             if (a->object_type()==OT::Operation || a->object_type()==OT::BitSelect || path || returns || taken || named ||
-                (a->object_type()==OT::PartSelect && a->get_field_bool("VpiStructMember"))) {
+                a->object_type()==OT::PartSelect || a->object_type()==OT::IndexedPartSelect) {
                 auto* domain=path ? (resolve_vif_member(a).ok || is_str_expr(a) || resolve_arr_expr(a) ? nullptr : enum_member_type(a))
                                   : unwrap_ts(ref1(returns ? called->ret->node : named ? named : a,"Typespec"));
                 if (taken && taken->axes.empty()) domain=unwrap_ts(taken->ets);
@@ -16566,14 +16595,81 @@ protected:
         for (const char* child : {"VpiIndex", "Left_range", "Right_range", "Base_expr", "Width_expr", "Prefix"})
             note_force_sources(ref1(rhs, child), depth + 1);
     }
+    // Whether a variable or argument of a subroutine is ever stored to after it was declared.
+    static bool changes_later(const Node* variable) {
+        const Node* subroutine = variable;
+        while (subroutine && subroutine->object_type() != OT::Task && subroutine->object_type() != OT::Function) subroutine = subroutine->parent;
+        if (!subroutine) return true;
+        const auto named_by = [&](Node* n) {
+            for (int depth = 0; n && depth < 64; ++depth) {
+                if (n == variable) return true;
+                n = n->object_type() == OT::HierPath && !lst(n, "Path_elems").empty() ? lst(n, "Path_elems").front() : ref1(n, "Actual_group");
+            }
+            return false;
+        };
+        std::vector<Node*> pending;
+        std::unordered_set<const Node*> seen{subroutine};
+        const auto add_children = [&](const Node* n) {
+            for (const auto& slot : n->slots())
+                for (Node* child : slot.links())
+                    if (child && child->parent == n && seen.insert(child).second) pending.push_back(child);
+        };
+        for (add_children(subroutine); !pending.empty();) {
+            Node* n = pending.back();
+            pending.pop_back();
+            switch (n->object_type()) {
+                case OT::Assignment: {
+                    std::vector<Node*> targets{ref1(n, "Lhs")};
+                    while (!targets.empty()) {
+                        Node* target = targets.back();
+                        targets.pop_back();
+                        if (named_by(target)) return true;
+                        if (target && target->object_type() == OT::Operation) std::ranges::copy(lst(target, "Operands"), std::back_inserter(targets));
+                    }
+                    break;
+                }
+                case OT::Operation: {
+                    const int64_t op = n->get_field_int("VpiOpType");
+                    if (op != V::VpiPostIncOp && op != V::VpiPostDecOp && op != V::VpiPreIncOp && op != V::VpiPreDecOp && op != V::VpiAssignmentOp) break;
+                    if (const auto operands = lst(n, "Operands"); !operands.empty() && named_by(operands[0])) return true;
+                    break;
+                }
+                case OT::MethodFuncCall: case OT::MethodTaskCall: case OT::TaskCall: case OT::FuncCall: case OT::SysFuncCall: case OT::SysTaskCall: {
+                    if (named_by(ref1(n, "Prefix"))) return true;
+                    if (n->object_type() == OT::SysTaskCall && n->name().starts_with("$display")) break;
+                    // The callee may store to an argument that isn't an input.
+                    Node* const callee = ref1(n, n->object_type() == OT::TaskCall || n->object_type() == OT::MethodTaskCall ? "Task" : "Function");
+                    const auto formals = callee ? lst(callee, "Io_decls") : std::span<Node* const>{};
+                    const auto arguments = lst(n, "Tf_call_args");
+                    for (size_t i = 0; i < arguments.size(); ++i)
+                        if (named_by(arguments[i]) && (i >= formals.size() || formals[i]->get_field_int("VpiDirection") != V::VpiInput)) return true;
+                    break;
+                }
+                default: break;
+            }
+            add_children(n);
+        }
+        return false;
+    }
+    // A variable of a running subroutine that keeps its value. Taking the value when the force starts is then the same as
+    // following the variable, which may be gone before the force is. Strictly, 6.21 keeps such variables out of a force.
+    bool ends_unchanged(const Ref& r, const Node* variable) const {
+        const bool passed = r.arr && cur_fn_ && std::ranges::any_of(cur_fn_->params, [&](const Sig* p) { return p->parr == r.arr && !p->is_static_formal; });
+        if (!variable || !(r.sig || r.arr) || (r.sig ? !r.sig->local || r.sig->is_static_formal : !r.arr->function_local && !r.arr->block_array && !passed)) return false;
+        for (const Node* n = variable; n; n = n->parent)
+            if (n->object_type() == OT::Task || n->object_type() == OT::Function) return !changes_later(variable);
+        return false;
+    }
     // Whether an expression reads a variable, so that a force has to follow it.
     bool force_reads_state(Node* rhs, int depth = 0) {
         if (!rhs) return false;
         if (depth > 64) return true;
         const OT kind = rhs->object_type();
         if (kind == OT::RefObj || kind == OT::BitSelect || kind == OT::PartSelect || kind == OT::IndexedPartSelect) {
-            const Ref r = kind == OT::RefObj ? resolve_ref(rhs) : base_of(rhs);
-            if (!r.param || r.sig || r.arr) return true;
+            Node* whole = rhs; // The variable of a select, below those of further dimensions
+            for (Node* below; (below = ref1(whole, "Actual_group")) && (below->object_type() == OT::BitSelect || below->object_type() == OT::PartSelect);) whole = below;
+            const Ref r = kind == OT::RefObj ? resolve_ref(rhs) : base_of(whole);
+            if (!ends_unchanged(r, ref1(whole, "Actual_group")) && (!r.param || r.sig || r.arr)) return true;
         }
         if (kind == OT::HierPath) return !parse_const(rhs).ok;
         for (const char* list : {"Operands", "Tf_call_args"})
@@ -21515,6 +21611,11 @@ protected:
                 return;
             }
             case OT::Assignment: {
+                if (comb && !s->get_field_bool("VpiBlocking") && resolve_clocking_output(ref1(s, "Lhs"), cur_scope_).ok) {
+                    unsupported(s, "clocking output driven by combinational logic");
+                    return;
+                }
+                if (emit_clocking_drive(s, o, in, true)) return;
                 if ((ref1(s, "Delay_control") || ref1(s, "Event_control")) && opts_.allow_delays) {
                     if (!comb && emit_late_store(s, o, in)) return;
                     calendar_limit(s, "intra-assignment timing control requires two-state coroutine execution");
@@ -27283,9 +27384,12 @@ protected:
             if (coro_fns_.contains(t)) { trigger = true; break; }
             check_trigger(ref1(t->node, "Stmt"), t);
         }
-        auto scan_fn_join_none = [&](Node* root) {
+        auto scan_function = [&](Node* root) {
             walk_coro_ast(root, [&](Node* s) {
                 if (trigger) return;
+                if (s->object_type() == OT::Assignment && !s->get_field_bool("VpiBlocking") && !clocking_blocks_.empty() &&
+                    resolve_clocking_output(ref1(s, "Lhs"), s).ok)
+                    trigger = true;
                 if ((s->object_type() == OT::ForkStmt || s->object_type() == OT::NamedFork) &&
                     s->get_field_int("VpiJoinType") == V::VpiJoinNone)
                     trigger = true;
@@ -27293,12 +27397,12 @@ protected:
         };
         if (!trigger) {
             for (const auto& fp : fns_)
-                if (!fp->is_task) scan_fn_join_none(ref1(fp->node, "Stmt"));
+                if (!fp->is_task) scan_function(ref1(fp->node, "Stmt"));
         }
         if (!trigger) {
             for (const auto& cp : classes_)
                 for (Fn* m : cp->methods)
-                    if (!m->is_task) scan_fn_join_none(ref1(m->node, "Stmt"));
+                    if (!m->is_task) scan_function(ref1(m->node, "Stmt"));
         }
         // Also check non-trivial loops with timing inside Initial (e.g. for/while/repeat/forever/if containing @ or # when non-linear)
         if (!trigger) {
@@ -27651,36 +27755,115 @@ protected:
         }
     }
 
+    // Whether an expression names something that only the running process or subroutine can see.
+    bool reads_local(Node* e, unsigned depth = 0) {
+        if (!e || depth > 64) return false;
+        if (e->object_type() == OT::RefObj) {
+            const Ref r = resolve_ref(e);
+            return (r.sig && (r.sig->local || r.sig->cpp.find("->") != std::string::npos)) || (r.arr && (r.arr->function_local || r.arr->block_array));
+        }
+        for (const char* f : {"Actual_group", "VpiIndex", "Base_expr", "Left_range", "Right_range", "Prefix"})
+            if (Node* part = ref1(e, f); part && part->object_type() != OT::Constant && reads_local(part, depth + 1)) return true;
+        for (const char* f : {"Operands", "Tf_call_args", "VpiIndexes", "Path_elems"})
+            for (Node* part : lst(e, f))
+                if (reads_local(part, depth + 1)) return true;
+        return false;
+    }
+
+    // What an implicit event list waits for: every variable that the statement reads. An element or bits with constant
+    // indices count alone, with other indices all of the variable does (IEEE 1800-2023 9.4.2.2, 11.5.3).
     void collect_auto_sens_nodes(Node* root, Node* scope, std::vector<Node*>& out) {
         if (!root) return;
-        std::unordered_set<const Sig*> seen_sigs;
-        std::unordered_set<const Node*> seen_nodes;
+        std::unordered_set<std::string> seen;
         Node* saved_sc = cur_scope_;
         cur_scope_ = scope;
+        const auto add = [&](Node* e) {
+            if (seen.insert(place_text(e)).second) out.push_back(e);
+        };
+        const auto quietly = [&](auto&& look) {
+            const size_t nerr = res_.errors.size();
+            auto found = look();
+            while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+            return found;
+        };
+        const auto is_select = [](Node* e) {
+            const auto type = e->object_type();
+            return type == OT::BitSelect || type == OT::PartSelect || type == OT::IndexedPartSelect || type == OT::VarSelect;
+        };
         auto rec_expr = [&](auto&& self_e, Node* e) -> void {
             if (!e) return;
             const auto ot = e->object_type();
             if (ot == OT::RefObj) {
                 if (e->name() == "this" || e->name() == "super") return;
-                const size_t nerr = res_.errors.size();
-                Ref r = resolve_ref(e);
-                while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
-                if (r.sig && !r.sig->local && r.sig->vkind != 6 && r.sig->vkind != 3) {
-                    if (seen_sigs.insert(r.sig).second) out.push_back(e);
+                const Ref r = quietly([&] { return resolve_ref(e); });
+                if (r.sig && !r.sig->local && r.sig->vkind != 6 && r.sig->vkind != 3) add(e);
+                else if (r.arr && !r.arr->function_local && !r.arr->block_array && quietly([&] { return waited_array(e); })) add(e);
+                return;
+            }
+            if (is_select(e)) {
+                bool fixed = true;
+                Node* base = e;
+                for (int depth = 0; base && is_select(base) && depth < 32; ++depth) {
+                    for (const char* f : {"VpiIndex", "Base_expr"})
+                        if (Node* index = ref1(base, f)) {
+                            fixed &= parse_const(index).ok;
+                            self_e(self_e, index);
+                        }
+                    for (Node* index : lst(base, "VpiIndexes")) {
+                        fixed &= parse_const(index).ok;
+                        self_e(self_e, index);
+                    }
+                    Node* const next = ref1(base, "Actual_group");
+                    if (!next || (!is_select(next) && next->object_type() != OT::HierPath)) break;
+                    base = next;
                 }
+                if (base->object_type() == OT::HierPath) {
+                    if (fixed) add(e);
+                    else self_e(self_e, base);
+                    return;
+                }
+                const Ref b = quietly([&] { return base_of(base); });
+                if (b.sig ? b.sig->local || b.sig->vkind == 6 || b.sig->vkind == 3 : !b.arr || b.arr->function_local || b.arr->block_array) return;
+                if (fixed) {
+                    add(e);
+                    return;
+                }
+                Node* const whole = synth_db_.create(OT::RefObj);
+                whole->set_string("VpiName", base->name());
+                whole->set_ref("Actual_group", ref1(base, "Actual_group"));
+                whole->parent = base->parent;
+                whole->file = base->file;
+                whole->line_no = base->line_no;
+                whole->column_no = base->column_no;
+                if (b.sig || quietly([&] { return waited_array(whole); })) add(whole);
+                else if (!reads_local(e)) add(e);
+                else unsupported(e, "implicit event list with this kind of array");
                 return;
             }
             if (ot == OT::HierPath) {
-                if (VifAccess va = resolve_vif_member(e); va.ok && !va.all_sigs.empty() && !va.is_slice && va.vkind == 0 && va.w <= 64) {
-                    if (seen_nodes.insert(e).second) out.push_back(e);
+                bool fixed = true;
+                for (Node* element : path_elems(e))
+                    if (is_select(element))
+                        for (const char* f : {"VpiIndex", "Base_expr"})
+                            if (Node* index = ref1(element, f)) {
+                                fixed &= parse_const(index).ok;
+                                self_e(self_e, index);
+                            }
+                if (!fixed && reads_local(e)) {
+                    unsupported(e, "implicit event list with a local index in a hierarchical name");
                     return;
                 }
-                const size_t nerr = res_.errors.size();
-                Slice sl = resolve_hier(e);
-                while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
-                if (sl.ok && sl.sig && !sl.sig->local && sl.sig->vkind == 0) {
-                    if (seen_sigs.insert(sl.sig).second) out.push_back(e);
+                if (VifAccess va = quietly([&] { return resolve_vif_member(e); }); va.ok) {
+                    if (!va.all_sigs.empty() && !va.is_slice && va.vkind == 0 && va.w <= 64) add(e);
+                    return;
                 }
+                const Slice sl = quietly([&] { return resolve_hier(e); });
+                if (sl.ok && sl.sig) {
+                    if (!sl.sig->local && sl.sig->vkind != 6 && sl.sig->vkind != 3) add(e);
+                    return;
+                }
+                if (quietly([&] { return waited_array(e); })) add(e);
+                else if (const Resolved place = quietly([&] { return resolve_path(e); }); place.kind == RK::ArrElemSlice) add(e);
                 return;
             }
             static const char* const sf[] = {"Rhs", "Prefix", "VpiIndex", "VpiCondition", "Left_expr", "Right_expr", "Base_expr"};
@@ -29512,135 +29695,7 @@ protected:
                 const bool blocking = s->get_field_bool("VpiBlocking");
                 Node* dc = ref1(s, "Delay_control");
                 Node* ec = ref1(s, "Event_control");
-                if (!blocking && !ec && (!dc || has_attr(dc, "vfe.cycle_delay.1"))) {
-                    Node* lhs = ref1(s, "Lhs");
-                    Node* rhs = ref1(s, "Rhs");
-                    if (auto cbo = resolve_clocking_output(lhs, cur_scope_); cbo.ok && rhs) {
-                        LV lv;
-                        if (cbo.target_expr) {
-                            Node* save_lv_sc = cur_scope_;
-                            cur_scope_ = cbo.ci->scope;
-                            lv = parse_lv(cbo.target_expr);
-                            cur_scope_ = save_lv_sc;
-                        } else {
-                            lv = parse_lv(lhs);
-                        }
-                        if ((!lv.sig && !lv.concat) || (lv.sig && (lv.sig->local || lv.sig->vkind == 2))) {
-                            unsupported(s, "clocking output drive requires a non-local scalar or wide signal target");
-                            return;
-                        }
-                        coro_has_nba_ = true;
-                        std::string cyc_expr = "0ULL";
-                        if (dc) {
-                            cyc_expr = "1ULL";
-                            if (Node* de = ref1(dc, "Delay")) {
-                                SW dsw = self(de);
-                                std::string dv = gen(de, std::max<uint32_t>(dsw.w, 1), dsw.s);
-                                cyc_expr = (dsw.s && dsw.w <= 64)
-                                    ? ("static_cast<uint64_t>(std::max<int64_t>(0, " + as_i64(de) + "))")
-                                    : ("static_cast<uint64_t>(" + dv + ")");
-                            }
-                        }
-                        const uint32_t target_w = std::max<uint32_t>(lv.w, 1);
-                        std::string val_ty, val_init;
-                        if (!lv.slice && lv.sig && lv.sig->vkind == 1) {
-                            val_ty = sig_cpp_type(lv.sig, false);
-                            val_init = real_store_expr(lv.sig->is_shortreal, gen_real(rhs));
-                        } else {
-                            SW rsw = self(rhs);
-                            const uint32_t eval_w = std::max(rsw.w, target_w);
-                            val_ty = ty(target_w);
-                            val_init = fit(gen(rhs, eval_w, rsw.s), eval_w, rsw.s, target_w);
-                        }
-                        const bool cap_lo = lv.slice && !lv.lo.empty();
-                        const std::string lo_init = cap_lo ? lv.lo : "";
-                        const int hid = coro_helper_id_++;
-                        const std::string hname = "_coro_cb_drv_" + std::to_string(hid);
-                        const bool has_self = (cur_cls_ != nullptr && (!cur_fn_ || !cur_fn_->is_static));
-                        const bool is_static_cls = (cur_cls_ != nullptr && cur_fn_ && cur_fn_->is_static);
-                        std::string sig_extra = ", " + val_ty + " _val, uint64_t _cyc";
-                        std::string arg_extra = ", " + val_init + ", " + cyc_expr;
-                        if (cap_lo) { sig_extra += ", int64_t _lhs_lo"; arg_extra += ", static_cast<int64_t>(" + lo_init + ")"; lv.lo = "_lhs_lo"; }
-                        std::string hb;
-                        hb += "  " + std::string(is_static_cls ? "static " : "") + "vsim_rt::VCoro " + hname + "(" +
-                              coro_helper_params_sig(has_self) + sig_extra + ") {\n";
-                        if (has_self) hb += "    (void)_self;\n";
-                        hb += "    vsim_rt::VProcFinishGuard _fg{_proc};\n";
-                        Node* ev_cond = cbo.ci->event_cond;
-                        Node* ev_scope = cbo.ci->scope ? cbo.ci->scope : cur_scope_;
-                        if (ev_cond) {
-                            Node* save_sc = cur_scope_;
-                            cur_scope_ = ev_scope;
-                            if (is_event_expr(ev_cond)) {
-                                const std::string evx = gen_event_expr(ev_cond);
-                                hb += "    if (_cyc == 0ULL) {\n";
-                                hb += "      " + top + "_coro_check_triggers();\n";
-                                hb += "      if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
-                                hb += "      if (!(" + evx + ").triggered(" + top + "_coro_now())) {\n";
-                                hb += "        co_await (" + evx + ").await_trigger(_proc, &" + top + "_coro_sched);\n";
-                                hb += "      }\n";
-                                hb += "    } else {\n";
-                                hb += "      for (uint64_t _ci = 0; _ci < _cyc; ++_ci) {\n";
-                                hb += "        " + top + "_coro_check_triggers();\n";
-                                hb += "        if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
-                                hb += "        co_await (" + evx + ").await_trigger(_proc, &" + top + "_coro_sched);\n";
-                                hb += "        if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
-                                hb += "      }\n";
-                                hb += "    }\n";
-                            } else {
-                                int tid = add_coro_trig(ev_cond, ev_scope);
-                                if (tid < 0) {
-                                    cur_scope_ = save_sc;
-                                    unsupported(s, "clocking output event cannot be lowered");
-                                    return;
-                                }
-                                const std::string trig = top + "_ctrig_" + std::to_string(tid);
-                                hb += "    if (_cyc == 0ULL) {\n";
-                                hb += "      " + top + "_coro_check_triggers();\n";
-                                hb += "      if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
-                                hb += "      if (" + trig + ".last_fire_time != " + top + "_coro_now()) {\n";
-                                hb += "        co_await " + trig + ".await_trigger(_proc.get());\n";
-                                hb += "      }\n";
-                                hb += "    } else {\n";
-                                hb += "      for (uint64_t _ci = 0; _ci < _cyc; ++_ci) {\n";
-                                hb += "        " + top + "_coro_check_triggers();\n";
-                                hb += "        if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
-                                hb += "        co_await " + trig + ".await_trigger(_proc.get());\n";
-                                hb += "        if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
-                                hb += "      }\n";
-                                hb += "    }\n";
-                            }
-                            cur_scope_ = save_sc;
-                            hb += "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
-                        }
-                        if (Sig* wake = cbo.ci->wake) {
-                            // The drive takes effect after the processes that the block wakes have run (14.16).
-                            clocking_waited_.insert(wake);
-                            const std::string event = rd_raw(wake);
-                            const auto at = std::ranges::find_if(clocking_order_, [&](const auto& key) { return clocking_blocks_.at(key).wake == wake; });
-                            const std::string hit = top + "_cb_hit_" + std::to_string(at - clocking_order_.begin()); // Set until the block wakes
-                            hb += "    if (" + hit + " || !" + event + ".triggered(" + top + "_coro_now())) co_await " + event + ".await_trigger(_proc, &" + top + "_coro_sched);\n";
-                            hb += "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
-                        }
-                        if (cbo.output_skew_ticks > 0) {
-                            hb += "    co_await " + top + "_coro_sched.delay(" + top + "_coro_now(), " +
-                                  std::to_string(cbo.output_skew_ticks) + "ULL, _proc.get());\n";
-                            hb += "    if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
-                        }
-                        emit_store(lv, "_val", true, false, hb, 2);
-                        hb += "    " + top + "_coro_nba_pending = true;\n";
-                        hb += "    co_return;\n  }\n";
-                        append_coro_helper(hb);
-                        const std::string ep = tmp();
-                        o += I + "{\n";
-                        o += I + "  auto " + ep + " = vsim_rt::VProc::spawn(nullptr, &" + top + "_coro_sched);\n";
-                        o += I + "  " + top + "_coro_roots.push_back(" + ep + ");\n";
-                        o += I + "  { vsim_rt::VProcActiveGuard _ag(" + ep + "); (void)" + hname + "(" +
-                             coro_helper_params_args("std::move(" + ep + ")", has_self) + arg_extra + "); }\n";
-                        o += I + "}\n";
-                        return;
-                    }
-                }
+                if (emit_clocking_drive(s, o, in)) return;
                 if (!dc && !ec) {
                     if (!blocking) coro_has_nba_ = true;
                     gen_stmt(s, o, in, false);
@@ -31707,6 +31762,7 @@ protected:
             while (begin && word(code[begin - 1])) --begin;
             const std::string_view name(code.data() + begin, end - begin);
             if (name.empty() || known.count(name)) continue;
+            if (clocking_drivers_.contains(name)) return false;
             if (std::none_of(fns_.begin(), fns_.end(), [&](const auto& f) { return f->generated && f->cpp == name; })) return false;
         }
         return true;
@@ -37095,6 +37151,7 @@ EmitResult Gen::run() {
         if (f->is_dpi_export || f->is_dpi_import) gen_fn(f.get());
     for (auto& c : classes_) gen_finit(c.get());
     gen_all();
+    find_clocking_drivers();
     use_constants();
     if (!constants_.empty()) drop_unused_clocks();
     cov_find_causes();

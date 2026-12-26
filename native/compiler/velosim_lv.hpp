@@ -228,6 +228,17 @@ Lv<32> lv_countbits(const Lv<W>& data, std::initializer_list<Lv<1>> controls) {
     }
     return Lv<32>(count);
 }
+// The ceiling of the logarithm to base 2, and 0 for 0 (20.8.1). An unknown argument has no logarithm.
+template <unsigned W>
+Lv<32> lv_clog2(const Lv<W>& data) {
+    if (data.has_unknown()) return Lv<32>::allx();
+    unsigned ones = 0, top = 0;
+    for (unsigned i = 0; i < Lv<W>::N; ++i) {
+        ones += std::popcount(data.a[i]);
+        if (data.a[i]) top = i * 64 + 63 - std::countl_zero(data.a[i]);
+    }
+    return Lv<32>(ones > 1 ? top + 1 : top);
+}
 inline Lv<1> lv_true() { return lv_bit1(1, 0); }
 inline Lv<1> lv_false() { return lv_bit1(0, 0); }
 inline Lv<1> lv_x1() { return lv_bit1(1, 1); }

@@ -161,6 +161,17 @@ public:
             items_ = std::move(kept);
         }
 
+        // An output of a static subroutine keeps its value from one call to the next (13.3.1).
+        for (auto& f : fns_) {
+            if (!f->node || f->owner_cls || f->node->get_field_bool("VpiAutomatic") || std::ranges::find(f->param_dirs, 2) == f->param_dirs.end()) continue;
+            for (size_t i = 0; i < f->params.size(); ++i) {
+                Sig* const p = f->params[i];
+                if (p->vkind || p->parr) continue;
+                p->is_static_formal = true;
+                p->cpp = "_sf_" + std::to_string(f->id) + "_" + std::to_string(i) + "_" + sanitize(p->sv_name);
+            }
+        }
+
         // Pass 1 discovers non-blocking targets and combinationally written state; pass 2 emits with that knowledge.
         gen_all4();
         gen_all4();
@@ -437,19 +448,12 @@ private:
             case OT::FuncCall: {
                 Fn* f = resolve_fn(n);
                 if (!f) return reject_value4(n,sw,"unresolved function "+n->name());
-                auto args = lst(n, "Tf_call_args");
-                if (args.size()!=f->params.size())
-                    return reject_value4(n,sw,"function argument count "+n->name());
-                gen_fn4(f);
-                std::string call = f->cpp + "(";
-                for (size_t i = 0; i < f->params.size(); ++i) {
-                    if (i) call += ", ";
-                    if (!args[i]) return reject_value4(n,sw,"missing function argument");
-                    SW a = self(args[i]);
-                    uint32_t W = std::max(a.w, f->params[i]->w);
-                    call += stored4(f->params[i], fit4(gen4(args[i], W, a.s), W, false, f->params[i]->w));
-                }
-                return call + ")";
+                if (const char* reason = refused_call4(n, f)) return reject_value4(n, sw, reason);
+                std::string before, after;
+                const std::string call = call4(n, f, before, after, in_comb4_, 2);
+                if (after.empty()) return call;
+                const std::string result = tmp();
+                return "[&]() -> " + LT(f->rw) + " {\n" + before + "    const auto " + result + " = " + call + ";\n" + after + "    return " + result + "; }()";
             }
             case OT::SysFuncCall: {
                 auto args = lst(n, "Tf_call_args");
@@ -465,6 +469,16 @@ private:
                         controls += fit4(gen4(args[i], c.w, c.s), c.w, false, 1);
                     }
                     return "vsim_rt::lv_countbits(" + gen4(args[0], a.w, a.s) + ", {" + controls + "})";
+                }
+                // Both follow from $countbits (20.9), so an x or z bit is no one.
+                if ((n->name() == "$onehot" || n->name() == "$onehot0") && args.size() == 1) {
+                    const SW a = self(args[0]);
+                    return "vsim_rt::lv_bit1(vsim_rt::lv_countbits(" + gen4(args[0], a.w, a.s) + ", {vsim_rt::lv_true()}).low64() " +
+                           (n->name() == "$onehot" ? "== 1" : "<= 1") + ", 0)";
+                }
+                if (n->name() == "$clog2" && args.size() == 1) {
+                    const SW a = self(args[0]);
+                    return "vsim_rt::lv_clog2(" + gen4(args[0], a.w, a.s) + ")";
                 }
                 if ((n->name() == "$signed" || n->name() == "$unsigned") && args.size() == 1) {
                     const SW a = self(args[0]);
@@ -1109,6 +1123,48 @@ private:
         return "vsim_rt::lv_truth(" + gen4(c, sc.w, sc.s) + ")";
     }
 
+    bool in_comb4_ = false; // Making a statement or an expression of combinational logic
+
+    // Why a subroutine can't be called from here, or null.
+    static const char* refused_call4(Node* call, const Fn* f) {
+        const auto args = lst(call, "Tf_call_args");
+        if (f->owner_cls || f->interface_inputs) return "call of a method or with an interface argument";
+        if (args.size() != f->params.size() || std::ranges::any_of(args, [](const Node* a) { return !a; })) return "call with missing arguments";
+        if (std::ranges::any_of(f->params, [](const Sig* p) { return p->vkind || p->parr; })) return "call with arguments that aren't packed";
+        if (std::ranges::any_of(f->locals, [](const Sig* l) { return l->vkind; })) return "subroutine with variables that aren't packed";
+        return nullptr;
+    }
+
+    // The call of a subroutine, with the statements that must run before and after it.
+    std::string call4(Node* n, Fn* f, std::string& before, std::string& after, bool comb, int in) {
+        const auto args = lst(n, "Tf_call_args");
+        const std::string I = ind_s(in);
+        gen_fn4(f);
+        std::string call = f->cpp + "(";
+        for (size_t i = 0; i < args.size(); ++i) {
+            const Sig* const p = f->params[i];
+            const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
+            std::string value = initv(p);
+            if (dir != 2) {
+                const SW a = self(args[i]);
+                const uint32_t width = std::max(a.w, p->w);
+                value = stored4(p, fit4(gen4(args[i], width, a.s), width, false, p->w));
+            }
+            if (i) call += ", ";
+            if (dir == 1) {
+                call += value;
+                continue;
+            }
+            // Outputs are copied out when the subroutine returns (13.5).
+            const std::string place = tmp();
+            before += I + LT(p->w) + " " + place + " = " + value + ";\n";
+            call += place;
+            const LV4 to = parse_lv4(args[i]);
+            emit_store4(to, fit4(p->is_static_formal ? p->cpp : place, p->w, p->sgn, to.w), false, comb, after, in);
+        }
+        return call + ")";
+    }
+
     void gen_branch4(Node* s, std::string& o, int in, bool comb) {
         Node* outer = std::exchange(branch_, in > kDeep ? s : nullptr);
         gen_stmt4(s, o, in, comb);
@@ -1117,6 +1173,11 @@ private:
 
     void gen_stmt4(Node* s, std::string& o, int in, bool comb) {
         if (!s) return;
+        struct Restore {
+            bool& flag;
+            bool old;
+            ~Restore() { flag = old; }
+        } restore{in_comb4_, std::exchange(in_comb4_, comb)};
         const std::string I = ind_s(in);
         switch (s->object_type()) {
             case OT::NullStmt: return;
@@ -1349,26 +1410,40 @@ private:
                 Fn* f = resolve_fn(s);
                 if (!f) { unsupported(s,"four-state unresolved task "+s->name()); return; }
                 const auto args = lst(s, "Tf_call_args");
-                // Copy inputs before running the body. A task may modify
-                // the signal that supplied its argument.
-                if (!f->is_task || !f->node->get_field_bool("VpiAutomatic") || f->owner_cls ||
-                    args.size() != f->params.size() || f->interface_inputs ||
-                    std::ranges::any_of(f->param_dirs, [](int dir) { return dir != 1; }) ||
-                    std::ranges::any_of(f->params, [](Sig* p) { return p->vkind || p->parr; }) ||
-                    std::ranges::any_of(f->locals, [](Sig* p) { return p->vkind; })) {
-                    unsupported(s, "four-state task requires automatic lifetime and packed input arguments");
-                    return;
+                if (const char* reason = refused_call4(s, f)) { unsupported(s, std::string("four-state ") + reason); return; }
+                std::string before, after;
+                const std::string call = call4(s, f, before, after, comb, in + 1);
+                if (after.empty()) o += I + (f->is_task ? "" : "(void)") + call + ";\n";
+                else o += I + "{\n" + before + I + "  " + (f->is_task ? "" : "(void)") + call + ";\n" + after + I + "}\n";
+                return;
+            }
+            case OT::ImmediateAssert:
+            case OT::ImmediateAssume:
+            case OT::ImmediateCover: {
+                if (!opts_.assertions || never_fails(s)) return;
+                Node* c = ref1(s, "Expr");
+                if (!c || !compat4()) { unsupported(s, "four-state immediate assertion"); return; }
+                const bool cover = s->object_type() == OT::ImmediateCover, assume = s->object_type() == OT::ImmediateAssume;
+                const uint32_t kind = (s->get_field_int("VpiIsFinal") ? 8 : s->get_field_int("VpiIsDeferred") ? 4 : 2) << (cover ? 8 : assume ? 16 : 0);
+                const std::string bit = "(" + std::to_string(kind) + "u)";
+                // An unknown condition fails (16.3).
+                o += I + "if (" + assertions() + ".enabled" + bit + ") {\n" + I + "  if (" + truth4(c) + ") {\n";
+                if (Node* pass = ref1(s, "Stmt")) {
+                    if (assert_actions()) o += I + "    if (" + assertions() + ".pass" + bit + ") {\n";
+                    gen_stmt4(pass, o, in + 2, comb);
+                    if (assert_actions()) o += I + "    }\n";
                 }
-                gen_fn4(f);
-                o += I + f->cpp + "(";
-                for (size_t i = 0; i < args.size(); ++i) {
-                    if (!args[i]) { unsupported(s, "missing four-state task argument"); return; }
-                    if (i) o += ", ";
-                    SW a = self(args[i]);
-                    uint32_t width = std::max(a.w, f->params[i]->w);
-                    o += fit4(gen4(args[i], width, a.s), width, false, f->params[i]->w);
+                o += I + "  }";
+                if (!cover) {
+                    o += " else " + (assert_actions() ? "if (" + assertions() + ".fail" + bit + ") " : std::string()) + "{\n";
+                    if (Node* fail = ref1(s, "Else_stmt")) gen_stmt4(fail, o, in + 2, comb);
+                    else {
+                        o += sva_default_fail_code(s, assume ? 1 : 0, I + "    ");
+                        if (opts_.stop_fail) o += I + "    throw ModelExit{};\n";
+                    }
+                    o += I + "  }";
                 }
-                o += ");\n";
+                o += "\n" + I + "}\n";
                 return;
             }
             case OT::SysTaskCall: {
@@ -1545,10 +1620,20 @@ private:
             if (i) c += ", ";
             const auto type = LT(f->params[i]->w);
             // A body that assigns its input works on a copy.
-            const bool copied = f->is_task || writes_name(body, f->params[i]->cpp);
-            c += (copied ? type + " " : "const " + type + "& ") + f->params[i]->cpp;
+            const Sig* const p = f->params[i];
+            const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
+            const bool copied = f->is_task || writes_name(body, p->cpp);
+            if (p->is_static_formal) c += "const " + type + "& _in" + std::to_string(i);
+            else c += (dir != 1 ? type + "& " : copied ? type + " " : "const " + type + "& ") + p->cpp;
         }
         c += ") {\n";
+        // The arguments of a static task keep their values between calls. The caller reads its outputs from there.
+        for (size_t i = 0; i < f->params.size(); ++i) {
+            const Sig* const p = f->params[i];
+            if (!p->is_static_formal) continue;
+            c = "  " + LT(p->w) + " " + p->cpp + " = " + initv(p) + ";\n" + c;
+            if (i >= f->param_dirs.size() || f->param_dirs[i] != 2) c += "    " + p->cpp + " = _in" + std::to_string(i) + ";\n";
+        }
         if (!f->is_task) c += "    " + LT(f->rw) + " _ret = " + LT(f->rw) + (two_state4(f) ? "::zero();\n" : "::allx();\n");
         for (Sig* l : f->locals) c += "    " + LT(l->w) + " " + l->cpp + " = " + initv(l) + ";\n";
         c += body;
@@ -1743,6 +1828,7 @@ private:
     }
 
     void gen_item4(Item& it) {
+        in_comb4_ = it.k == IK::Cont || it.k == IK::Bind || it.k == IK::Comb;
         it.code.clear();
         it.edge_use.clear();
         cur_rw_ = nullptr;
@@ -1804,7 +1890,7 @@ private:
                 gen_assign4(it.lhs, it.rhs, true, true, it.code, 2, it.lscope, it.rscope);
                 break;
             case IK::Comb:
-                it.code += "    {\n";
+                it.code += it.waits_first ? "    if (_started) {\n" : "    {\n";
                 gen_stmt4(it.body, it.code, 3, true);
                 it.code += "    }\n";
                 break;
@@ -1984,7 +2070,10 @@ private:
         }
         for (const Arr* a : comb_arrs_) o += "  std::vector<" + LT(a->ew) + "> p_" + a->cpp + ";\n";
         for (size_t i = 0; i < edge_code4_.size(); ++i) o += "  uint8_t prev_e" + std::to_string(i) + " = 2;\n";
-        o += "  bool _finished = false;\n  bool _aborted = false;\n\n";
+        // `always @(a)` runs when a changes. Before the host sets the inputs it would only spread their x,
+        // and a clock made there would then rise at time 0.
+        if (std::ranges::any_of(items_, [](const auto& it) { return it->waits_first; })) o += "  bool _started = false;\n";
+        o += "  bool _finished = false;\n  bool _aborted = false;\n  uint64_t _sva_fail_count = 0;\n\n";
         if (compat4()) o += compat_members4();
         for (auto& [f, code] : fn_code4_) o += code;
         int sid = 0;
@@ -2035,6 +2124,7 @@ private:
         // A host may call eval again after termination. Never restart a
         // stopped process or commit the interrupted edge's pending writes.
         o += "  void eval() {\n    if (_finished) return;\n    try {\n";
+        if (std::ranges::any_of(items_, [](const auto& it) { return it->waits_first; })) o += "    _started = true;\n";
         if (has_delay_) o += "    resume_initial(); if (_finished) return;\n";
         o += "    settle();\n    for (int _i = 0; _i < 8; ++_i) {\n";
         for (size_t i = 0; i < edge_code4_.size(); ++i) o += "      const uint8_t c" + std::to_string(i) + " = " + edge_code4_[i] + ";\n";

@@ -3,7 +3,7 @@
 cmake_minimum_required(VERSION 3.22)
 set(registered_probes
   defaultformals
-  startupedge startuplogic runseed checkedlogic widewaits enumargs fourarrays
+  startupedge startuplogic runseed checkedlogic widewaits enumargs fourarrays fourcalls forceargs
   vectorbounds
   typedkeys
   staticlocals calleffects classconstants localqueries discardedrecursion recordarrays objectarrays packedproperties instancefields selffeeding
@@ -92,14 +92,14 @@ set(registered_probes
   splitkeeps
   consttables consttableonly waitskip manyclocks manyedges wholearrays manymemories latestores plaindelays manyparts splitbus sharedreset localwires
   partlydriven processseeds wildconst wildparts wildrepeat
-  splitflow wholebits boolasserts trackedasserts vacuouspass vacuousnested checksthathold partlist callorder clockingsteps vifclocking
+  splitflow wholebits boolasserts trackedasserts vacuouspass vacuousnested checksthathold partlist callorder clockingsteps vifclocking clockingdrives clockingparts implicitlists
   signedparts intresults defaultparts onesigned doublewidth portpatterns partpatterns buspatterns busarrays
   consttypes constranges constpatterns constsizes enumsigns selfsized laterdefault genvarsigns importedtop instanceslices arraywaits calledparts constupdates
   hiersigned
   idleclocks idlepins sinkchain idleorder idlestart idledelay idleactions idlereports forcegroups learnedgroups
   directregs outlinedregs paddedregs viflogic manyregs latchcommit twowriters actioncommit startmarks startmany
   partloops dividedloop partlyloop foldedreads recordfields chosenfields errorport followtests smallfields wholedefault
-  startvalues startvalues_4state ownvalues_4state
+  startvalues startvalues_4state startclock_4state ownvalues_4state
   sharedcode sharedwire startlatch startlatchslot portarrays portnumbers bitproduct searchloops
   forceskip forcewake forcecopies forcefields wakeups
   loopvec loopblock looparr loopcall unreadvars decided pieceofpiece dividedbits manyactions
