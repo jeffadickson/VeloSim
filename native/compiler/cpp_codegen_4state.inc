@@ -254,8 +254,8 @@ private:
 
     std::string idx4(Node* n) {
         if (checked_index(n)) return flat_index(n, true, [&](Node* axis) { return idx4(axis); });
-        SW s = self(n);
-        return "vsim_rt::lv_idx(" + gen4(n, s.w, s.s) + ", " + BL(s.s) + ")";
+        SW s = index_type(n);
+        return "vsim_rt::lv_idx(" + gen4(n, s.w, s.s) + ", " + BL(s.s || s.w != self(n).w) + ")";
     }
 
     // ---------------- expressions ----------------
