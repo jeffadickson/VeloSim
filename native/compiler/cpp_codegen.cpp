@@ -31700,6 +31700,8 @@ protected:
         return {n.once * 23 / 10, n.all * 23 / 10};
     }
 
+#include "cpp_codegen_learned.inc"
+
     void plan_cells() {
         const size_t count = settle_units_.size();
         std::vector<size_t> size(count, 0), work_of(count, 0);
@@ -31895,6 +31897,58 @@ protected:
             a = Cell{};
             a.gone = true;
         };
+        cells_.clear();
+        cell_of_.clear();
+        auto& items = parts_[0].comb;
+        items.clear();
+        const auto take = [&](std::vector<int> units) {
+            std::sort(units.begin(), units.end());
+            for (int u : units)
+                for (int i : settle_units_[static_cast<size_t>(u)]) {
+                    items.push_back(i);
+                    cell_of_[i] = static_cast<int>(cells_.size());
+                }
+            cells_.push_back(std::move(units));
+        };
+        if (opts_.learn_groups) { // The smallest cells there can be
+            for (int c : order()) take(cells[static_cast<size_t>(c)].units);
+            return;
+        }
+        if (!opts_.groups.empty() || opts_.random_groups) {
+            std::vector<Piece> pieces(cells.size());
+            std::vector<std::vector<int>> units(cells.size());
+            for (size_t c = 0; c < cells.size(); ++c) {
+                Piece& p = pieces[c];
+                p.members = {static_cast<int>(c)};
+                p.to = cells[c].to;
+                p.from = cells[c].from;
+                p.size = cells[c].size;
+                p.work = static_cast<double>(cells[c].work);
+                units[c] = cells[c].units;
+                std::set<int> written;
+                for (int u : cells[c].units)
+                    for (int i : settle_units_[static_cast<size_t>(u)]) {
+                        const auto& w = items_[static_cast<size_t>(i)]->rw.writes;
+                        written.insert(w.begin(), w.end());
+                    }
+                for (int w : written) {
+                    const auto r = readers.find(w);
+                    if (r == readers.end()) continue;
+                    std::set<int> others;
+                    for (int u : r->second) others.insert(cell[static_cast<size_t>(u)]);
+                    others.erase(static_cast<int>(c));
+                    if (!others.empty()) p.read_by.emplace_back(others.begin(), others.end());
+                }
+            }
+            if (find_activity(pieces, units)) {
+                for (const auto& members : GroupPlan(std::move(pieces)).cells()) {
+                    std::vector<int> joined;
+                    for (int m : members) joined.insert(joined.end(), units[static_cast<size_t>(m)].begin(), units[static_cast<size_t>(m)].end());
+                    take(std::move(joined));
+                }
+                return;
+            }
+        }
         // In characters of generated code. Smaller cells skip more, but cost more checks and wrong branch guesses.
         constexpr size_t cone = 8000, twin = 16384, tail = 3000;
         for (int round = 0; round < 3; ++round) {
@@ -31974,10 +32028,6 @@ protected:
             }
             if (!changed) break;
         }
-        cells_.clear();
-        cell_of_.clear();
-        auto& items = parts_[0].comb;
-        items.clear();
         // Neighbors in order often run together. A test of its own for a little logic is mostly a wrong branch guess,
         // which costs as much as some fifty instructions.
         constexpr size_t together = 5000;
@@ -31988,15 +32038,7 @@ protected:
             runs.back().first += a.size;
             runs.back().second.insert(runs.back().second.end(), a.units.begin(), a.units.end());
         }
-        for (auto& [size, units] : runs) {
-            std::sort(units.begin(), units.end());
-            for (int u : units)
-                for (int i : settle_units_[static_cast<size_t>(u)]) {
-                    items.push_back(i);
-                    cell_of_[i] = static_cast<int>(cells_.size());
-                }
-            cells_.push_back(units);
-        }
+        for (auto& [size, units] : runs) take(std::move(units));
     }
 
     // Marks cells to run. With a condition, only when it holds.
@@ -32159,6 +32201,7 @@ protected:
     }
 
     // The settled logic, one function for each word of cells.
+    static constexpr size_t kPlainCode = 2048 * 1024; // Most settled logic for a second version
     bool two_versions_ = false; // Whether the model can also settle without checking for changes
 
     std::string settle_members(std::vector<std::string>& bodies, const std::vector<int>& firsts) {
@@ -32357,7 +32400,7 @@ protected:
                             slice_read(s->second->cpp, s->second->w, std::to_string(lo), static_cast<uint32_t>(hi - lo)));
             }
             std::string& o = parts[static_cast<size_t>(word)];
-            o += "    if (_run[" + std::to_string(word) + "] & " + lit(uint64_t{1} << bit) + ") {\n" + save;
+            o += "    if (_run[" + std::to_string(word) + "] & " + lit(uint64_t{1} << bit) + ") {\n" + (opts_.learn_groups ? "    _sample.ran(" + std::to_string(c) + ");\n" : "") + save;
             if (repeats[static_cast<size_t>(word)] >= 0) o += "    _run[" + std::to_string(word) + "] &= " + lit(~(uint64_t{1} << bit)) + ";\n";
             if (!if_noted.empty()) o += "    _chg0 = false;\n";
             o += code[c];
@@ -32368,9 +32411,11 @@ protected:
         // Where nearly everything changes, checking for changes only costs time. Such a model has a
         // second version that goes by the causes alone, and times both.
         const size_t total = std::accumulate(code.begin(), code.end(), size_t{0}, [](size_t n, const auto& text) { return n + text.size(); });
-        two_versions_ = watches_.empty() && spans.empty() && total <= 2048 * 1024 && !opts_.savable && !code.empty() && !cov_active_;
+        two_versions_ = watches_.empty() && spans.empty() && total <= kPlainCode && !opts_.savable && !code.empty() && !cov_active_ && !opts_.learn_groups;
+        res_.stats.two_versions = two_versions_;
         std::string o = two_versions_ ? "  bool _checks = true;\n  vsim_rt::SettleTimer _timer;\n"
                                       : "  static constexpr bool _checks = true;\n";
+        if (opts_.learn_groups) o += learning_members();
         o += shared;
         o += "  uint64_t _changed = ~0ULL;\n  uint64_t _due = 0;\n  bool _woken = false;\n"
                         "  uint64_t _seen_touches = 0;\n" + std::string(vpi() ? "  uint64_t _seen_writes = 0;\n" : "") +
@@ -32456,6 +32501,7 @@ protected:
              "    _seen_touches = vsim_rt::g_touches.count;\n";
         if (two_versions_)
             o += "    if (!_checks) {\n      _settle_plain(_moved);\n      _choose_version();\n      return;\n    }\n";
+        if (opts_.learn_groups) o += "    _sample.step();\n";
         o += "    if (_moved == ~0ULL) {\n      _run.fill(~0ULL);\n    } else if (_moved) {\n";
         for (const auto& [cause, cells] : woken_) o += wake_cells(cells, "      ", "_moved & " + lit(cause));
         o += "    }\n";
@@ -34165,6 +34211,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         o += "\n";
         if (!random_classes_.empty()) o += "#include <sstream>\n#include <locale>\n#include <stdexcept>\n";
         if (compat() || has_dpi_) o += "#include \"velosim_verilated.hpp\"\n\n";
+        if (opts_.learn_groups) o += "#include \"velosim_groups.hpp\"\n\n";
         if (!general_rules_.empty()) o += "#include \"velosim_solver.hpp\"\n\n";
         for (const std::string& block : opts_.header_blocks) o += block + "\n";
         o += "namespace vsim_rt {\n";
@@ -37034,6 +37081,17 @@ EmitResult generate_model(const UhdmDatabase& db, const EmitOptions& opts) {
 EmitResult emit_cpp26_model(const UhdmDatabase& db, const EmitOptions& opts) {
     EmitResult result;
     on_deep_stack([&] { result = generate_model(db, opts); });
+    // Learned groups made small models, which may also run everything, slower more often than not.
+    if (!opts.random_groups && result.stats.two_versions && result.stats.groups_pieces && result.stats.groups_unused.empty()) {
+        EmitOptions usual = opts;
+        usual.groups.clear();
+        const size_t pieces = result.stats.groups_pieces, known = result.stats.groups_known;
+        result = EmitResult{};
+        on_deep_stack([&] { result = generate_model(db, usual); });
+        result.stats.groups_pieces = pieces;
+        result.stats.groups_known = known;
+        result.stats.groups_unused = "the model is small enough to run everything";
+    }
     return result;
 }
 
