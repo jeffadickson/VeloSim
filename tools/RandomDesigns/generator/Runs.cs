@@ -6,7 +6,7 @@ namespace RandomDesigns;
 /// <summary>Runs many random designs: to compare chosen models, or for a limited time as a nightly test.</summary>
 public static class Runs
 {
-    static string Design(long seed, double size, bool four, bool plain) => Gen.Make(seed, size, four, false, plain);
+    static string Design(long seed, double size, bool four, bool plain, string with = "") => Gen.Make(seed, size, four, false, plain, with);
 
     static T InFolder<T>(Simulators sim, long seed, string design, string keep, Func<string, T> what, Func<T, bool> bad)
     {
@@ -23,7 +23,7 @@ public static class Runs
     static void Threads(int jobs, Action work) { var all = Enumerable.Range(0, jobs).Select(_ => Gen.LargeStack(work)).ToList(); foreach (var t in all) t.Join(); }
 
     /// <summary>Reports every difference between VeloSim's usual model and the partners. Returns 1 if there is one.</summary>
-    public static int Compare(Simulators sim, IEnumerable<long> seeds, string[] partners, double size, int jobs, string keep)
+    public static int Compare(Simulators sim, IEnumerable<long> seeds, string[] partners, double size, int jobs, string keep, string with = "")
     {
         if (partners.FirstOrDefault(p => !Simulators.Models.ContainsKey(p) && !Simulators.Others.Contains(p)) is { } unknown) throw new Failed($"unknown partner {unknown}");
         if (partners.Contains("four") && partners.Length > 1) throw new Failed("four needs its own designs, so run it alone");
@@ -32,7 +32,7 @@ public static class Runs
         {
             while (todo.TryDequeue(out var seed))
             {
-                var found = InFolder(sim, seed, Design(seed, size, partners.Contains("four"), partners.Contains("icarus")), keep, f => sim.Compare(f, partners), r => r.Any(x => x.Kind != "same"));
+                var found = InFolder(sim, seed, Design(seed, size, partners.Contains("four"), partners.Contains("icarus"), with), keep, f => sim.Compare(f, partners), r => r.Any(x => x.Kind != "same"));
                 lock (counts)
                     foreach (var (partner, kind, detail) in found)
                     {

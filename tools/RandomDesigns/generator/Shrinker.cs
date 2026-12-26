@@ -47,7 +47,7 @@ public sealed partial class Shrinker(Simulators sim, string partner)
     static bool Sound(string src)
     {
         const RegexOptions SM = RegexOptions.Singleline | RegexOptions.Multiline;
-        if (All(src, @"^\s*function.*?endfunction", 0, SM).Any(f => !f.Contains("return") && !f.Contains(" void "))) return false;
+        if (All(src, @"^\s*function.*?endfunction", 0, SM).Any(f => !f.Contains("return") && !Is(f.Split('\n')[0], @"\bvoid\b|\bnew\b *[(;]"))) return false;
         foreach (Match m in Regex.Matches(src, @"^  (always_comb|always @\(?\*\)?|always @\([^()]*\)) begin\n(.*?)^  end$", SM))
         {
             var head = m.Groups[1].Value;
@@ -463,7 +463,9 @@ public sealed partial class Shrinker(Simulators sim, string partner)
     public void Shrink(string file, int jobs, int seconds)
     {
         var o = Path.ChangeExtension(file, ".min.sv"); var src = File.ReadAllText(File.Exists(o) ? o : file);
-        usual = In(src, f => Lint(f).Item2); var want = Classify(src); Console.WriteLine($"class: {want ?? "none"} {src.Count(c => c == '\n')} lines");
+        usual = In(src, f => Lint(f).Item2); var want = Classify(src);
+        if (want is null && Classify(src, strict: false) is { } refused && !refused.Contains("DIFFERENT")) want = refused;   // a refusal or a crash is a fault in any legal design
+        Console.WriteLine($"class: {want ?? "none"} {src.Count(c => c == '\n')} lines");
         if (want is null or "same") throw new Failed("nothing to shrink");
         sim.RunSeconds = 5;   // these designs take far less than a second, and a cut can make one that never ends
         DateTime begun = DateTime.UtcNow, end = begun.AddSeconds(seconds); var size = 0; HashSet<UInt128> tried = []; bool front = want.StartsWith("velosim front end"), strict = want.Contains("DIFFERENT");

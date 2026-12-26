@@ -197,6 +197,7 @@ private:
         uint32_t w = 1;
         bool concat = false;
         std::vector<LV4> parts;
+        std::vector<LV::Inner> inner; // As in two-state models
     };
 
     std::vector<std::string> edge_code4_;
@@ -732,6 +733,19 @@ private:
         err("unresolved select base '" + sel->name() + "' in assignment target");
         return lv;
     }
+    static LV4 compose_inside4(LV4 sub, const std::string& lo, uint32_t w, std::optional<std::pair<int64_t, int64_t>> range) {
+        const bool known = range && range->first >= 0 && range->second + w <= sub.w;
+        if (sub.slice && (!known || !sub.inner.empty())) sub.inner.push_back({sub.lo, lo, sub.w, w, false});
+        return compose4(std::move(sub), lo, w);
+    }
+    // The call that stores a value into the selected bits.
+    static std::string put4(const LV4& lv, const std::string& v) {
+        if (lv.inner.empty()) return ".put_idx(" + lv.lo + ", " + v + ")";
+        std::string at = lv.inner.back().at;
+        for (size_t i = lv.inner.size() - 1; i-- > 0;)
+            at = "vsim_rt::lv_idx_in_row(" + lv.inner[i].at + ", " + std::to_string(static_cast<int64_t>(lv.inner[i].width) - lv.inner[i].w) + ", " + at + ")";
+        return ".put_inside(" + lv.inner.back().from + ", " + at + ", " + std::to_string(lv.inner.back().width) + ", " + v + ")";
+    }
     static LV4 compose4(LV4 sub, const std::string& lo, uint32_t w) {
         sub.lo = sub.slice ? "vsim_rt::lv_idx_plus(" + sub.lo + ", " + lo + ")" : lo;
         sub.slice = true;
@@ -793,7 +807,7 @@ private:
                     lv.w = b.arr->ew;
                     return lv;
                 }
-                return compose4(lv_of_base4(b, n), map_idx4(b, idx4(idx)), 1);
+                return compose_inside4(lv_of_base4(b, n), map_idx4(b, idx4(idx)), 1, select_range(b, idx, 1));
             }
             case OT::PartSelect: {
                 Ref b = base_of(n);
@@ -802,7 +816,7 @@ private:
                 const int64_t lv_b = const_s64(l), rv_b = const_s64(r);
                 int64_t lo = map_part_lo(b, lv_b, rv_b);
                 int64_t wd = std::llabs(lv_b - rv_b) + 1;
-                return compose4(lv_of_base4(b, n), "vsim_rt::lv_idx_const(" + std::to_string(lo) + ")", static_cast<uint32_t>(wd));
+                return compose_inside4(lv_of_base4(b, n), "vsim_rt::lv_idx_const(" + std::to_string(lo) + ")", static_cast<uint32_t>(wd), std::pair(lo, lo));
             }
             case OT::IndexedPartSelect: {
                 Ref b = base_of(n);
@@ -810,7 +824,9 @@ private:
                 std::string bx = idx4(ref1(n, "Base_expr"));
                 std::string lo = map_ips_lo4(b, bx, static_cast<uint32_t>(w.v()),
                                              n->get_field_int("VpiIndexedPartSelectType") == V::VpiNegIndexed);
-                return compose4(lv_of_base4(b, n), lo, static_cast<uint32_t>(w.v()));
+                const auto bits = static_cast<uint32_t>(w.v());
+                const bool down = n->get_field_int("VpiIndexedPartSelectType") == V::VpiNegIndexed;
+                return compose_inside4(lv_of_base4(b, n), lo, bits, select_range(b, ref1(n, "Base_expr"), down ? -static_cast<int64_t>(bits) : bits));
             }
             default: {
                 Ref r = resolve_actual(n, std::string(), n);
@@ -843,7 +859,7 @@ private:
             const bool shadow = nba && !s->local;
             const std::string tgt = shadow ? s->shadow : s->cpp;
             const std::string v = stored4(s, val);
-            std::string body = lv.slice ? tgt + " = " + tgt + ".put_idx(" + lv.lo + ", " + v + ");" : tgt + " = " + v + ";";
+            std::string body = lv.slice ? tgt + " = " + tgt + put4(lv, v) + ";" : tgt + " = " + v + ";";
             if (!s->local && s->nba && !nba && !comb) body += " " + s->shadow + " = " + s->cpp + ";";
             o += I + body + "\n";
             return;
@@ -862,13 +878,16 @@ private:
                 // Several of these can meet in one element, so each queues only its own bits.
                 a->nba_parts = true;
                 const std::string l = tmp();
-                o += I + "    auto& " + nv + " = " + wide_part(a, "q_" + a->cpp, k) + ";\n    " + I + "const vsim_rt::Idx " + l + " = " + lv.lo + ";\n";
-                o += I + "    " + nv + ".val = " + nv + ".val.put_idx(" + l + ", " + v + ");\n";
-                o += I + "    " + nv + ".mask = " + nv + ".mask.put_idx(" + l + ", " + LT(lv.w) + "::ones());\n";
+                o += I + "    auto& " + nv + " = " + wide_part(a, "q_" + a->cpp, k) + ";\n";
+                LV4 part = lv;
+                part.lo = l;
+                if (part.inner.empty()) o += I + "    const vsim_rt::Idx " + l + " = " + lv.lo + ";\n";
+                o += I + "    " + nv + ".val = " + nv + ".val" + put4(part, v) + ";\n";
+                o += I + "    " + nv + ".mask = " + nv + ".mask" + put4(part, LT(lv.w) + "::ones()") + ";\n";
                 o += I + "  }\n" + I + "}\n";
                 return;
             }
-            if (lv.slice) o += I + "    const " + LT(a->ew) + " " + nv + " = " + elem + ".put_idx(" + lv.lo + ", " + v + ");\n";
+            if (lv.slice) o += I + "    const " + LT(a->ew) + " " + nv + " = " + elem + put4(lv, v) + ";\n";
             else o += I + "    const " + LT(a->ew) + " " + nv + " = " + v + ";\n";
             if (nba) o += I + "    q_" + a->cpp + ".push_back({static_cast<uint32_t>(" + k + "), " + nv + "});\n";
             else o += I + "    " + elem + " = " + nv + ";\n";

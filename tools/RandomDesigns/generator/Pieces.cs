@@ -143,8 +143,8 @@ public sealed partial class Gen
     /// <summary>A register that several processes write: each its own pieces, at different edges, or in turns.</summary>
     List<Sig> Writers(List<Sig> sigs, List<string> decl, List<List<string>> items, bool latchOk)
     {
-        Ctx At(string d) => new(sigs.Where(x => (x.Src & (d == "P" ? Edges.p : d == "N" ? Edges.n : 0)) == 0)); string Edge(string d) => d == "P" ? "posedge clk" : d == "N" ? "negedge clk" : edge2;
-        string[] kinds = ["pieces", "pieces", "edges", "turns", .. latchOk ? new[] { "latch" } : []]; var k = r.One(kinds);
+        Ctx At(string d) => new(sigs.Where(x => (x.Src & (d == "P" ? Edges.p : d == "N" ? Edges.n : 0)) == 0)); string Edge(string d) => d == "P" ? "posedge clk" : d == "N" ? four ? "posedge clk" : "negedge clk" : edge2;   // from x to 0 at the start is a falling edge in a four-state model
+        string[] kinds = ["pieces", "pieces", four ? "turns" : "edges", "turns", .. latchOk ? new[] { "latch" } : []]; var k = r.One(kinds);
         if (k == "latch")
         {
             var lt = NewType(); var l = new Sig(New("l"), lt, Edges.N | Edges.n); decl.Add($"{l.Decl()} = {Init(lt)};");
@@ -157,10 +157,11 @@ public sealed partial class Gen
             foreach (var (d, q) in two) items.Add([$"always @({Edge(d)}) if ({q}) begin", .. Statements([w], "<=", At(d), 1).In(), "end"]);
             return [w];
         }
-        var t = Container(); var s = new Sig(New("w"), t); var src = Edges.None; var ps = Pieces(s.Name, t); var blocks = new OrderedDictionary<(string, int), List<string>>(); decl.Add($"{s.Decl()};");
+        var t = Container(); var s = new Sig(New("w"), t); var src = Edges.None; var ps = Pieces(s.Name, t); var blocks = new OrderedDictionary<(string, int), List<string>>();
+        decl.Add($"{s.Decl()}{(four ? $" = {Init(t)}" : "")};");   // a four-state register that nothing sets stays x
         foreach (var (q, pt, _) in ps)
         {
-            string[] ways = ["P", "P", "N", "logic", .. use2 ? new[] { "Q" } : [], .. latchOk ? new[] { "low", "high" } : []]; var d = r.One(ways);
+            string[] ways = ["P", "P", "N", .. four ? [] : new[] { "logic" }, .. use2 ? new[] { "Q" } : [], .. latchOk ? new[] { "low", "high" } : []]; var d = r.One(ways);
             if (d is "P" or "N" or "Q")
             {
                 var at = At(d); var l = $"{(P(0.5) ? $"if ({Bit(1, at)}) " : "")}{q} <= {Value(pt, 2, at)};"; src |= Enum.Parse<Edges>(d); var key = (d, r.Below(3));

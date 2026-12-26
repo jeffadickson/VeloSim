@@ -28,22 +28,29 @@ public sealed partial class Gen
     [
         "wide", "signed", "arrays", "structs", "pieces", "merge", "latch", "neg", "gate", "div", "async", "partial", "inst", "func", "genfor", "params", "loops", "usel", "enum", "mem", "iface", "task", "clk2",
         "delay", "ranges", "union", "pack", "math", "hoist", "genif", "instarr", "words", "named", "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined",
-        "tied", "knots", "writers", "many", "clocks", "reports", "calls", "forces", "fields", "choices",
+        "tied", "knots", "writers", "many", "clocks", "reports", "calls", "forces", "fields", "choices", "objects", "stores", "buses",
+        "waits", "drives", "far", "decided", "rows",
     ];
 
-    public Gen(Choices choices, BigInteger seed, double size, bool four, bool knownFaults, bool plain)
+    public Gen(Choices choices, BigInteger seed, double size, bool four, bool knownFaults, bool plain, string with = "")
     {
         r = choices; title = seed.ToString(); this.size = size; this.four = four; this.knownFaults = knownFaults; this.plain = plain;
         foreach (var k in Styles) style[k] = r.Fraction();
+        var wanted = with.Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
+        // Small designs about one thing: apart from it, only kinds of types.
+        if (wanted.Remove("only")) foreach (var k in Styles.Except("arrays structs union words enum named signed wide ranges".Split(' '))) style[k] = 0;
+        foreach (var k in wanted) style[k] = 0.95;
+        // Verilator 5.050 stores to another element or bit when an index is outside. tests/native checks all forms.
+        if (!knownFaults && !with.Contains("far")) style["far"] = 0;
         void Without(string keys) { foreach (var k in keys.Split(' ')) style[k] = 0; }
         if (four)
         {
-            Without("neg task clk2 delay hoist iface hier derived rst0 syncreset assert import text containers process bounds joined knots writers many clocks reports calls forces fields choices");
+            Without("neg clk2 delay rst0 assert import text containers process bounds many clocks reports calls forces objects stores buses waits drives far rows");
             // Four-state models refuse many designs with arrays, so half of the designs go without them.
             if (!seed.IsEven) Without("arrays structs union mem words math async instarr named ranges");
         }
         // Only what Icarus 12 reads.
-        if (plain) Without("structs union arrays mem words enum named math task delay iface hier derived assert import text containers process bounds joined knots writers many reports calls tied ranges instarr merge neg clk2 hoist rst0 syncreset clocks");
+        if (plain) Without("structs union arrays mem words enum named math task delay iface hier derived assert import text containers process bounds joined knots writers many reports calls tied ranges instarr merge neg clk2 hoist rst0 syncreset clocks objects stores buses waits drives far decided rows");
         // Logic that can never change is removed only in designs without assertions, so half of the designs with much of it have none.
         if (style["tied"] > 0.5 && !seed.IsEven) style["assert"] = 0;
     }
@@ -57,7 +64,7 @@ public sealed partial class Gen
     static string Join(IEnumerable<string> x) => string.Join(", ", x);
     static List<T> Times<T>(int n, Func<T> make) { var x = new List<T>(n); for (var i = 0; i < n; i++) x.Add(make()); return x; }
     /// <summary>The design of a seed. The same arguments always give the same design.</summary>
-    public static string Make(BigInteger seed, double size, bool four, bool knownFaults, bool plain) => new Gen(new Choices(seed), seed, size, four, knownFaults, plain).Design();
+    public static string Make(BigInteger seed, double size, bool four, bool knownFaults, bool plain, string with = "") => new Gen(new Choices(seed), seed, size, four, knownFaults, plain, with).Design();
 
     /// <summary>Starts work on a thread with a large stack, because expressions and statements nest.</summary>
     public static Thread LargeStack(Action work) { var t = new Thread(() => work(), 256 << 20); t.Start(); return t; }
@@ -92,6 +99,9 @@ public sealed partial class Gen
     /// <summary>A packed array of a named type. Verilator 5.050 takes one of a signed type for signed, which it isn't (IEEE 1800-2023 7.4.1).</summary>
     Ty NamedArray(int[] sizes, Vec t) => t.Signed && !knownFaults ? t : new Pk(r.One(sizes), 0, t);
 
+    /// <summary>What an unpacked array can hold. Verilator 5.050 refuses most patterns of packed arrays of an enumeration.</summary>
+    Ty Element() { var t = PackedType(); return t is Pk && t.HoldsEnum() && !knownFaults ? NewVec() : t; }
+
     Ty PackedType0(bool paramOk)
     {
         if (structs.Count > 0 && On("structs", 0.3)) return r.One(structs);
@@ -104,7 +114,7 @@ public sealed partial class Gen
 
     Ty NewType0(bool paramOk)
     {
-        if (On("arrays", 0.22)) { var n = Pick(2, 3, 4, 4, 5, 8, 16); return new Ua(n, PackedType()); }
+        if (On("arrays", 0.22)) { var n = Pick(2, 3, 4, 4, 5, 8, 16); return new Ua(n, Element()); }
         if (ustructs.Count > 0 && On("structs", 0.12)) return r.One(ustructs);
         return PackedType(paramOk);
     }
@@ -304,8 +314,8 @@ public sealed partial class Gen
             return ($"({a} {Pick("==?", "!=?")} {pat})", 1, false);
         }
         if (q < 0.953 && On("math")) { var a = X(); return ($"{a.W}'({a.E} ** {Between(0, 4)})", a.W, a.S); }   // Verilator 5.050 calculates a square with the width of its operand
-        if (q < 0.965) { var a = X(); return ($"{(four ? Pick("$signed", "$unsigned") : Pick("$countones", "$countones", "$clog2"))}({a.E})", four ? a.W : 32, true); }
-        if (q < 0.975) { var a = X(); return (four ? $"(^{a.E})" : $"{Pick("$onehot", "$onehot0")}({a.E})", 1, false); }
+        if (q < 0.965) { var a = X(); return ($"{Pick("$countones", "$countones", "$clog2")}({a.E})", 32, true); }
+        if (q < 0.975) { var a = X(); return ($"{Pick("$onehot", "$onehot0")}({a.E})", 1, false); }
         if (q < 0.977)
         {
             var a = Leaf(c, d);

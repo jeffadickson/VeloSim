@@ -68,7 +68,7 @@ public sealed partial class Gen
         }
         else if (q < loops)   // generate loop, maybe a chain
         {
-            var n = Pick(2, 3, 4, 8); var v = New("g"); Several t = P(0.6) ? new Pk(n, Pick(1, 2, 8, 9, 33, 65)) : new Ua(n, PackedType());
+            var n = Pick(2, 3, 4, 8); var v = New("g"); Several t = P(0.6) ? new Pk(n, Pick(1, 2, 8, 9, 33, 65)) : new Ua(n, Element());
             Range(t); var s = new Sig(New("y"), t); var el = $"{s.Name}[{t.At(v)}]"; var c2 = c.With(loops: [(v, n)]);
             var nm = New("gb"); var chain = P(0.5); var body = Value(t.E, 3, c2); var head = $"for (genvar {v} = 0; {v} < {n}; {v}++) begin : {nm}";
             List<string> lines;
@@ -120,7 +120,7 @@ public sealed partial class Gen
         {
             var dom = On("neg", 0.25) ? 'N' : On("div", 0.25) ? 'D' : On("gate", 0.3) ? 'G' : use2 && On("clk2", 0.4) ? 'Q' : 'P';
             Ty t;
-            if (delay == "" && On("mem", 0.25)) { var words = Pick(32, 64, 64, 100, 256); t = new Ua(words, PackedType()); }
+            if (delay == "" && On("mem", 0.25)) { var words = Pick(32, 64, 64, 100, 256); t = new Ua(words, Element()); }
             else t = delay != "" ? PackedType(true) : NewType(true);
             var n0 = (bus is not null && P(0.5) ? bus + "." : "") + New("r");
             regs.Add((new Sig(n0, t, delay != "" ? Edges.None : dom switch { 'N' => Edges.N, 'D' => Edges.D, 'Q' => Edges.Q, _ => Edges.P }, "reg"), dom));
@@ -150,6 +150,7 @@ public sealed partial class Gen
         List<Fn> own = [];
         if (On("text", 0.6)) { var (f, t) = TextFunction(); own.Add(f); items.Add(t); }
         if (On("containers", 0.6)) { var (f, t) = ContainerFunction(); own.Add(f); items.Add(t); }
+        if (On("objects", 0.6)) { var (f, t) = ObjectFunction(); own.Add(f); items.Add(t); }
         own.AddRange(m.Funcs.Where(f => f.Out is null && f.Name.StartsWith("fn") && !f.Name.Contains("::") && !pkgFuncs.Contains(f)).ToList());
         m.Funcs.AddRange(own.Where(f => !m.Funcs.Contains(f)).ToList());
         // f reads signals only through always_comb and assign, see Comb
@@ -187,6 +188,14 @@ public sealed partial class Gen
                     items.Add([$"{(four || plain ? "always_comb" : $"always @({two[0].Name})")} {s.Name} = {Value(s.T, 2, new Ctx(two))};"]); sigs.Add(s); continue;
                 }
             }
+            if (delay == "" && On("objects", 0.25)) { sigs.AddRange(Objects(sigs, decl, items)); continue; }
+            if (delay == "" && On("stores", 0.35)) { sigs.AddRange(P(0.5) ? Queue(sigs, decl, items) : Map(sigs, decl, items)); continue; }
+            if (delay == "" && On("rows", 0.3)) { sigs.AddRange(Rows(sigs, decl, items)); continue; }
+            if (delay == "" && On("buses", 0.3)) { sigs.AddRange(Buses(sigs, decl, items)); m.Low = true; continue; }   // the clock goes on through a port of the interface, which is an edge at time 0
+            if (delay == "" && On("waits", 0.25)) { sigs.AddRange(Waiting(sigs, decl, items)); continue; }
+            if (delay == "" && On("drives", 0.25)) { sigs.AddRange(Drives(sigs, decl, items)); continue; }
+            if (delay == "" && On("far", 0.25)) { sigs.AddRange(Far(sigs, decl, items)); continue; }
+            if (On("decided", 0.25)) { sigs.AddRange(Decided(sigs, decl, items)); continue; }
             if (On("knots", 0.35)) { sigs.AddRange(Knot(sigs, decl, items)); continue; }
             if (delay == "" && On("writers", 0.3)) { sigs.AddRange(Writers(sigs, decl, items, latchOk)); continue; }
             pre = bus is not null && P(0.3) ? bus + "." : "";

@@ -554,7 +554,7 @@ void name_resolution() {
         auto r = emit_text("module t; int q[$]; int qv[$]; int m[int]; int s;\n"
                            "  initial begin q.sort; qv = q.min; qv = q.max; s = m.sum; end endmodule\n", "t");
         CHECK(r.ok(), "array methods: bare q.sort, queue-valued min/max, assoc sum");
-        CHECK(contains(r.header_source, "std::sort(a0_q.begin(), a0_q.end())"), "parenthesis-free method call statement q.sort;");
+        CHECK(contains(r.header_source, "std::sort(a0_q.begin(), a0_q.end()"), "parenthesis-free method call statement q.sort;");
         CHECK(contains(r.header_source, "if (_found) a1_qv.push_back("), "qv = q.min returns a queue (empty for an empty source)");
     }    {
         auto r = emit_text("module t; int q[$]; int qv[$]; int qi[$]; int s;\n"
@@ -1373,7 +1373,7 @@ void wave232_regressions() {
             "always @(posedge clk) begin b <= a[idx+:4]; a[idx+:4] <= 4'hA; end endmodule",
             "top", opts);
         CHECK(r.ok() && contains(r.header_source, "vsim_slice_shr(") &&
-              contains(r.header_source, "l < 0 ? ((-l >= 64) ? 0ULL") &&
+              contains(r.header_source, "l < 0 ? (l <= -64 ? 0ULL") &&
               contains(r.header_source, "static_cast<uint64_t>(-"),
               "B2: negative runtime lo supported in vsim_slice_shr and narrow emit_store");
     });

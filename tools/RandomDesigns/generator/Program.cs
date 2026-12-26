@@ -5,15 +5,16 @@ using RandomDesigns;
 const string Help = """
     Random SystemVerilog designs, and what to do with them. See tools/RandomDesigns/README.md.
 
-    generator SEED [--size 1.0] [--four] [--plain] [--known-faults] > t.sv      one design
+    generator SEED [--size 1.0] [--four] [--plain] [--known-faults] [--with KINDS] > t.sv     one design
     generator SEED --count N --to FOLDER                                        N designs from SEED on, as FOLDER/SEED.sv
-    generator compare FROM TO [--against verilator] [--size 0.3] [--jobs 4] [--out random-found] [--seeds 5,17]
+    generator compare FROM TO [--against verilator] [--size 0.3] [--jobs 4] [--out random-found] [--seeds 5,17] [--with KINDS]
     generator nightly [--minutes 6] [--jobs N] [--size 0.3] [--first SEED] [--count N] [--out random-nightly]
     generator shrink FILE [--against verilator] [--jobs 4] [--limit 100] [--class]     --class only prints what goes wrong
     generator vary FILE SEED                                                    a variation of a small design
     generator own REPOSITORY FOLDER [--skip REGEX]                              one file for each testbench of a repository
     generator blame FOLDER --root ROOT [--against PARTNER] [--back 120] [--jobs 3]     which merge brought Hunter's failure in FOLDER
 
+    --with: kinds of code that each design should have, such as objects,buses. With "only" in front it has no others.
     --against: verilator, verilator-O0 (without its optimizer), icarus, trace (records waveforms), save (can save its state), nofold (keeps
     every wire), share (equal instances share their code), check (stops when skipped logic would have changed something), groups and
     groups2 (the same with made-up groups of logic), O3, vector (O3 with this processor's instructions), gcc, four (four-state, alone).
@@ -40,18 +41,18 @@ int Run()
     {
         case [var s] when BigInteger.TryParse(s, out var seed):
         {
-            var size = Number("--size", 1.0); bool four = Flag("--four"), known = Flag("--known-faults"), easy = Flag("--plain"); var count = Number("--count", 0); var to = Text("--to", ""); Done();
-            if (count == 0) { using var o = Console.OpenStandardOutput(); o.Write(System.Text.Encoding.UTF8.GetBytes(Gen.Make(seed, size, four, known, easy))); return 0; }
+            var size = Number("--size", 1.0); bool four = Flag("--four"), known = Flag("--known-faults"), easy = Flag("--plain"); var count = Number("--count", 0); string to = Text("--to", ""), with = Text("--with", ""); Done();
+            if (count == 0) { using var o = Console.OpenStandardOutput(); o.Write(System.Text.Encoding.UTF8.GetBytes(Gen.Make(seed, size, four, known, easy, with))); return 0; }
             if (to == "") throw new Failed("--count needs --to FOLDER");
             Directory.CreateDirectory(to);
-            for (var i = 0; i < count; i++) File.WriteAllText(Path.Combine(to, $"{seed + i}.sv"), Gen.Make(seed + i, size, four, known, easy));
+            for (var i = 0; i < count; i++) File.WriteAllText(Path.Combine(to, $"{seed + i}.sv"), Gen.Make(seed + i, size, four, known, easy, with));
             return 0;
         }
         case ["compare", .. var range]:
         {
-            var some = Text("--seeds", ""); var size = Number("--size", 0.3); var jobs = Number("--jobs", 4); var keep = Text("--out", "random-found"); Done();
+            var some = Text("--seeds", ""); var size = Number("--size", 0.3); var jobs = Number("--jobs", 4); string keep = Text("--out", "random-found"), with = Text("--with", ""); Done();
             var seeds = some != "" ? some.Split(',').Select(Seed) : range is [var a, var b] && Seed(a) is var first && Seed(b) is var last && last >= first ? Enumerable.Range(0, (int)(last - first + 1)).Select(i => first + i) : throw new Failed("compare FROM TO");
-            return Runs.Compare(new(), seeds, against.Split(','), size, jobs, keep);
+            return Runs.Compare(new(), seeds, against.Split(','), size, jobs, keep, with);
         }
         case ["nightly"]:
         {
