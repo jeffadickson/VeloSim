@@ -1117,6 +1117,7 @@ protected:
         std::vector<Arr*> arrs;
         std::unordered_map<const Sig*, std::string> sig_fields;
         std::unordered_map<const Arr*, std::string> arr_fields;
+        std::unordered_set<const Arr*> by_reference; // fields that point to the caller's array
     };
     struct CoroTrig {
         int id = 0;
@@ -4512,6 +4513,31 @@ protected:
         return op == V::VpiEventOrOp && std::any_of(operands.begin(), operands.end(), [&](Node* o) { return waits_for_clocking(o, scope); });
     }
 
+    // Whether a path ends at an event of an instance or generate block below. Their names aren't registered yet
+    // while the processes above them are collected.
+    static bool names_event_ahead(const std::vector<Node*>& path, Node* scope) {
+        const auto within = [&](auto&& self, Node* at, size_t next) -> bool {
+            const std::string name = path[next]->name();
+            if (next + 1 == path.size())
+                return std::ranges::any_of(lst(at, "Named_events"), [&](Node* event) { return event->name() == name; });
+            for (const char* relation : {"Modules", "Interfaces", "Programs", "Gen_scope_arrays"})
+                for (Node* child : lst(at, relation)) {
+                    if (tail_name(child->name()) != name) continue;
+                    if (child->object_type() != OT::GenScopeArray) {
+                        if (self(self, child, next + 1)) return true;
+                        continue;
+                    }
+                    for (Node* block : lst(child, "Gen_scopes"))
+                        if (self(self, block, next + 1)) return true;
+                }
+            return false;
+        };
+        if (path.size() < 2) return false;
+        for (Node* at = scope; at; at = at->parent)
+            if (within(within, at, 0)) return true;
+        return false;
+    }
+
     void add_process(Node* p, Node* scope) {
         auto it = std::make_unique<Item>();
         it->lscope = it->rscope = scope;
@@ -4557,7 +4583,7 @@ protected:
                 const bool ev = is_event_expr(e);
                 cur_scope_ = saved_sc;
                 while (res_.errors.size() > nerr) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
-                return ev;
+                return ev || names_event_ahead(elems, scope);
             }
             if (e->object_type() == OT::Operation) {
                 for (Node* op : lst(e, "Operands"))
@@ -6865,11 +6891,13 @@ protected:
             if (start_i < elems.size()) {
                 Node* pts = unwrap_ts(ref1(root.param, "Typespec"));
                 uint32_t lo = 0, w = 0; bool sg = false;
-                if (!pts || !struct_slice(pts, std::span<Node* const>(elems).subspan(start_i), lo, w, sg)) {
+                Node* leaf = nullptr;
+                if (!pts || !struct_slice(pts, std::span<Node* const>(elems).subspan(start_i), lo, w, sg, &leaf)) {
                     if (!quiet) err("unsupported hierarchical reference '" + hp->name() + "'");
                     return s;
                 }
                 s.lo = lo; s.w = w; s.sgn = sg;
+                if (leaf && leaf->object_type() == OT::EnumTypespec) s.leaf_ts = leaf;
             }
             s.ok = true;
             return s;
@@ -7017,7 +7045,18 @@ protected:
         Node* cur_ts = nullptr;
         if (elems[0]->object_type() == OT::FuncCall || elems[0]->object_type() == OT::MethodFuncCall) {
             Fn* rf = resolve_any_fn_call(elems[0]);
-            if (!rf || !rf->ret || !rf->ret->mixed_record) return ma;
+            if (!rf || !rf->ret) return ma;
+            if (!rf->ret->mixed_record) {
+                // Any other record is returned as one vector.
+                Node* const type = unwrap_ts(rf->ret->node ? ref1(rf->ret->node, "Typespec") : nullptr);
+                if (rf->ret->vkind != 0 || !type || elems.size() < 2 ||
+                    !struct_slice(type, std::span<Node* const>(elems).subspan(1), ma.slice_lo, ma.slice_w, ma.sgn, &ma.leaf_ts))
+                    return ma;
+                ma.expr = "(" + gen_self(elems[0], self(elems[0])) + ")";
+                ma.w = std::max<uint32_t>(rf->ret->w, 1);
+                ma.is_packed_slice = ma.ok = true;
+                return ma;
+            }
             start_i = 1;
             ma.root_sig = nullptr;
             ma.expr = "(" + gen_self(elems[0], self(elems[0])) + ")";
@@ -7231,7 +7270,7 @@ protected:
             } else if (cur_ts && (cur_ts->object_type() == OT::StructTypespec || cur_ts->object_type() == OT::UnionTypespec)) {
                 uint32_t lo = 0, sw = 1;
                 bool sgn = false;
-                if (!struct_slice(cur_ts, std::span<Node* const>(elems).subspan(i), lo, sw, sgn)) {
+                if (!struct_slice(cur_ts, std::span<Node* const>(elems).subspan(i), lo, sw, sgn, &ma.leaf_ts)) {
                     err("unknown struct member '" + elems[i]->name() + "'");
                     return {};
                 }
@@ -7787,6 +7826,7 @@ protected:
         bool is_slice = false;
         uint32_t slice_lo = 0, slice_w = 0;
         bool slice_sgn = false;
+        Node* slice_ts = nullptr;
     };
 
     // True if a struct/union typespec contains a string member at any depth (no bit-level layout).
@@ -7801,7 +7841,7 @@ protected:
     }
 
     // Resolve the remaining path elems `rest[0..]` as struct members of typespec `ts`; returns false if not a struct.
-    bool struct_slice(Node* ts, std::span<Node* const> rest, uint32_t& lo, uint32_t& w, bool& sgn) {
+    bool struct_slice(Node* ts, std::span<Node* const> rest, uint32_t& lo, uint32_t& w, bool& sgn, Node** leaf = nullptr) {
         lo = 0; sgn = false;
         ts = unwrap_ts(ts);
         for (Node* el : rest) {
@@ -7830,6 +7870,7 @@ protected:
             }
             if (!found) return false;
         }
+        if (leaf) *leaf = ts;
         return true;
     }
 
@@ -8149,7 +8190,7 @@ protected:
                 if (f->vkind != 3 || !f->cls) {
                     // `c.p.fst`: remaining elems select members of a struct-typed class field
                     uint32_t lo = 0, w = 0; bool sg = false;
-                    if (f->vkind == 0 && !f->mixed_record && struct_slice(ref1(f->node, "Typespec"), std::span<Node* const>(elems).subspan(i + 1), lo, w, sg)) {
+                    if (f->vkind == 0 && !f->mixed_record && struct_slice(ref1(f->node, "Typespec"), std::span<Node* const>(elems).subspan(i + 1), lo, w, sg, &out.slice_ts)) {
                         out.field_sig = f; out.expr = acc; out.ok = true;
                         out.is_slice = true; out.slice_lo = lo; out.slice_w = w; out.slice_sgn = sg;
                     }
@@ -10532,6 +10573,17 @@ protected:
 
 #include "cpp_codegen_random.inc"
 
+    // The enumeration of a member that a path ends at, or null.
+    Node* enum_member_type(Node* path) {
+        Node* ts=nullptr;
+        if (const MixedRecAccess ma=resolve_mixed_record_hier(path); ma.ok) {
+            if (!ma.seq_akind && !ma.nested_rec) ts=unwrap_ts(ma.leaf_ts);
+        } else if (const ClsAccess ca=resolve_cls_hier(path); ca.ok) {
+            if (ca.field_sig && ca.field_sig->node) ts=unwrap_ts(ca.is_slice ? ca.slice_ts : ref1(ca.field_sig->node,"Typespec"));
+        } else if (const Slice sl=resolve_hier(path,/*quiet=*/true); sl.ok) ts=unwrap_ts(sl.leaf_ts);
+        return ts && ts->object_type()==OT::EnumTypespec ? ts : nullptr;
+    }
+
     // A selected field or navigation result is a value, not necessarily
     // a signal. Bind the receiver's declaration, never an equal-width enum
     // or an associative container with a similarly named method.
@@ -10545,13 +10597,7 @@ protected:
         } else if (p->object_type()==OT::HierPath) {
             const std::string mn=call->name();
             if (mn!="name" && mn!="num" && mn!="first" && mn!="last" && mn!="next" && mn!="prev") return nullptr;
-            if (ClsAccess ca=resolve_cls_hier(p); ca.ok && ca.field_sig && ca.field_sig->node) {
-                auto* ts=unwrap_ts(ref1(ca.field_sig->node,"Typespec"));
-                return ts && ts->object_type()==OT::EnumTypespec ? ts : nullptr;
-            }
-            if (Slice sl=resolve_hier(p,/*quiet=*/true); sl.ok && sl.leaf_ts && sl.leaf_ts->object_type()==OT::EnumTypespec)
-                return sl.leaf_ts;
-            return nullptr;
+            return enum_member_type(p);
         } else if (p->object_type()!=OT::MethodFuncCall &&
                    !(p->object_type()==OT::PartSelect && p->get_field_bool("VpiStructMember"))) {
             return nullptr;
@@ -10616,7 +10662,12 @@ protected:
             call_args += ", ";
             const int dir = i < proto->param_dirs.size() ? proto->param_dirs[i] : 1;
             const std::string pt = sig_cpp_type(proto->params[i], false);
-            if (dir == 1 || i >= args.size()) {
+            Node* const given = i < args.size() ? args[i] : nullptr;
+            if (sequence_input(proto, i)) {
+                call_args += sequence_argument(n, proto->params[i], given);
+            } else if (proto->params[i]->parr) {
+                call_args += gen_arr_arg(n, proto->params[i], dir, given);
+            } else if (dir == 1 || i >= args.size()) {
                 call_args += gen_input_arg(proto->params[i], i < args.size() ? args[i] : nullptr);
             } else if (proto->params[i]->vkind == 3 || proto->params[i]->vkind == 2 || proto->params[i]->vkind == 5 || proto->params[i]->vkind == 6 || proto->params[i]->vkind == 7 || proto->params[i]->mixed_record) {
                 const std::string tv = tmp();
@@ -13070,8 +13121,13 @@ protected:
         for (size_t i = first; i < args.size(); ++i) {
             Node* a = args[i];
             if (!list.empty()) list += ", ";
-            if (a->object_type()==OT::Operation || a->object_type()==OT::BitSelect) {
-                auto* domain=unwrap_ts(ref1(a,"Typespec"));
+            const bool path=a->object_type()==OT::HierPath;
+            const Fn* const called=a->object_type()==OT::FuncCall || a->object_type()==OT::MethodFuncCall ? resolve_any_fn_call(a) : nullptr;
+            const bool returns=called && called->ret && called->ret->node && !called->ret_str;
+            if (a->object_type()==OT::Operation || a->object_type()==OT::BitSelect || path || returns ||
+                (a->object_type()==OT::PartSelect && a->get_field_bool("VpiStructMember"))) {
+                auto* domain=path ? (resolve_vif_member(a).ok || is_str_expr(a) || resolve_arr_expr(a) ? nullptr : enum_member_type(a))
+                                  : unwrap_ts(ref1(returns ? called->ret->node : a,"Typespec"));
                 if (domain && domain->object_type()==OT::EnumTypespec && ts_width(domain)<=64) {
                     auto sw=self(a);
                     if (sw.w!=ts_width(domain)) unsupported(a,"inconsistent enum format width");
@@ -16783,8 +16839,11 @@ protected:
     }
 
     // The same for a field, or bits of one, that is stored through its place.
+    std::string late_put_; // Takes the store instead, for one that waits first
+    std::string object_put() const { return !late_put_.empty() ? late_put_ : std::string(cur_cls_ ? "_g_top->" : "") + "_nba_put("; }
+
     void schedule_field_store(const LV& lv, const std::string& val, bool comb, std::string& o, int in) {
-        const std::string I = ind_s(in), put = std::string(cur_cls_ ? "_g_top->" : "") + "_nba_put(";
+        const std::string I = ind_s(in), put = object_put();
         const std::string owner = lv.owner == "this" ? kSelf : lv.owner;
         LV later = lv;
         later.mixed_lval = "(*_nd)";
@@ -16807,7 +16866,7 @@ protected:
     // the value are taken now, and the store happens with the other nonblocking ones.
     void schedule_member_store(const LV& lv, const std::string& val, bool comb, std::string& o, int in) {
         const std::string I = ind_s(in), place = acc_arr(lv.arr), member = "->" + lv.arr->cpp;
-        const std::string put = std::string(cur_cls_ ? "_g_top->" : "") + "_nba_put(";
+        const std::string put = object_put();
         const std::string owner = array_owner(lv.arr);
         LV later = lv;
         later.element = nullptr;
@@ -23453,7 +23512,10 @@ protected:
     }
 
     void gen_sva() {
-        if (!opts_.assertions) return;
+        if (!opts_.assertions) {
+            keep_waited_sequences();
+            if (sva_items_.empty()) return;
+        }
         if (!compat()) {
             if (!sva_items_.empty()) unsupported(sva_items_.front().node, "concurrent assertion requires compatible host");
             else if (!proc_sva_items_.empty()) unsupported(proc_sva_items_.front().node, "concurrent assertion requires compatible host");
@@ -23513,7 +23575,8 @@ protected:
                         continue;
                     }
                     if (p_in->object_type() == OT::ClockedProperty) {
-                        if (!ev) ev = ref1(p_in, "VpiClockingEvent");
+                        // The clock written closest to a term is the one it has.
+                        if (Node* const own = ref1(p_in, "VpiClockingEvent")) ev = own;
                         p_in = ref1(p_in, "VpiPropertyExpr");
                         continue;
                     }
@@ -27497,12 +27560,15 @@ protected:
             return p;
         };
 
-        // An array argument lives with the variables of its task, unless it is passed by reference or static.
-        std::unordered_set<const Arr*> kept_arrays;
+        // An array argument lives with the variables of its task, unless it is static. Of an array that is passed by
+        // reference, only the place is kept: the processes of a fork-join work on the caller's array, which waits for them.
+        std::unordered_set<const Arr*> kept_arrays, referenced_arrays;
         for (const Fn* t : all_tasks)
             for (size_t i = 0; i < t->params.size() && i < t->param_dirs.size(); ++i)
-                if (t->params[i] && t->params[i]->parr && (t->param_dirs[i] == 4 || t->params[i]->is_static_formal))
-                    kept_arrays.insert(t->params[i]->parr);
+                if (t->params[i] && t->params[i]->parr) {
+                    if (t->params[i]->is_static_formal) kept_arrays.insert(t->params[i]->parr);
+                    else if (t->param_dirs[i] == 4) referenced_arrays.insert(t->params[i]->parr);
+                }
         for (auto& [sc, vars] : scope_vars) {
             for (Node* v : vars) {
                 if (auto it = sig_by_node_.find(v); it != sig_by_node_.end()) {
@@ -27530,6 +27596,10 @@ protected:
                         a->function_local = true;
                         a->block_array = false;
                         a->cpp = ds->var_name + "->" + fname;
+                        if (referenced_arrays.contains(a)) {
+                            ds->by_reference.insert(a);
+                            a->cpp = "(*" + a->cpp + ")";
+                        }
                     }
                 }
             }
@@ -27640,6 +27710,27 @@ protected:
         cur_scope_ = saved_sc;
     }
 
+    // A wait on a whole fixed array compares all of its elements. Returns its type and its value.
+    std::optional<std::pair<std::string, std::string>> waited_array(Node* n) {
+        if (n->object_type() != OT::RefObj && n->object_type() != OT::HierPath) return std::nullopt;
+        const size_t errors = res_.errors.size();
+        const Arr* const a = resolve_arr_expr(n);
+        while (res_.errors.size() > errors) {
+            errset_.erase(res_.errors.back());
+            res_.errors.pop_back();
+        }
+        if (!a || a->akind != 0 || a->elem_is_event || !a->elem_vif_def.empty()) return std::nullopt;
+        std::string type = local_storage(a);
+        if (n->object_type() == OT::HierPath)
+            if (const VifAccess va = resolve_vif_member(n); va.ok && va.proto_arr) {
+                const std::string place = "(" + va.handle_expr + ")._a_" + sanitize(va.member);
+                return std::pair{type, "(" + place + " ? *" + place + " : " + type + "{})"};
+            }
+        std::string value = arr_expr_cpp(n);
+        if (value.empty()) return std::nullopt;
+        return std::pair{std::move(type), std::move(value)};
+    }
+
     int add_coro_trig(Node* cond, Node* scope, Node* auto_stmt = nullptr) {
         if (cond) std::tie(cond, scope) = waited_event(cond, scope);
         if (!cond && !auto_stmt) {
@@ -27745,6 +27836,12 @@ protected:
                 key += "L:uint64_t:" + expr + ";";
                 lvl_types.push_back("uint64_t");
                 lvl_exprs.push_back(std::move(expr));
+                continue;
+            }
+            if (auto whole = waited_array(ln)) {
+                key += "L:" + whole->first + ":" + whole->second + ";";
+                lvl_types.push_back(std::move(whole->first));
+                lvl_exprs.push_back(std::move(whole->second));
                 continue;
             }
             SW lsw = self(ln);
@@ -27897,6 +27994,11 @@ protected:
                 if (expr.empty()) expr = "(" + gen_event_expr(ln) + ").gen()";
                 lvl_types.push_back("uint64_t");
                 lvl_exprs.push_back(std::move(expr));
+                continue;
+            }
+            if (auto whole = waited_array(ln)) {
+                lvl_types.push_back(std::move(whole->first));
+                lvl_exprs.push_back(std::move(whole->second));
                 continue;
             }
             SW lsw = self(ln);
@@ -29460,6 +29562,15 @@ protected:
                     unsupported(s, "malformed intra-assignment timing control");
                     return;
                 }
+                // a <= repeat(n) @(e) b counts n events. The number is taken when the statement runs (IEEE 1800-2023 9.4.5).
+                std::string times;
+                bool times_varies = false;
+                if (ec && dc && has_attr(dc, "vfe.repeat_event.1")) {
+                    Node* const count = ref1(dc, "Delay");
+                    times = "std::max<int64_t>(0, " + as_i64(count) + ")";
+                    times_varies = !parse_const(count).ok;
+                    dc = nullptr;
+                }
                 if (emit_late_store(s, o, in)) return;
                 if (!blocking) coro_has_nba_ = true;
                 auto emit_intra_wait = [&](std::string& dst, int wi, const std::string& dly_var, const std::string& cev_var) -> bool {
@@ -29482,6 +29593,10 @@ protected:
                         dst += WI + "if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
                         return true;
                     }
+                    if (!times.empty()) {
+                        const std::string left = tmp();
+                        dst += WI + "for (int64_t " + left + " = " + (blocking || !times_varies ? times : "_times") + "; " + left + " > 0; --" + left + ") {\n";
+                    }
                     Node* raw_cond = ref1(ec, "VpiCondition");
                     auto [cond, ev_scope] = raw_cond ? waited_event(raw_cond, cur_scope_) : std::pair<Node*, Node*>{nullptr, cur_scope_};
                     Node* save_sc = cur_scope_;
@@ -29502,6 +29617,7 @@ protected:
                         dst += WI + "co_await " + top + "_ctrig_" + std::to_string(tid) + ".await_trigger(_proc.get());\n";
                     }
                     dst += WI + "if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
+                    if (!times.empty()) dst += WI + "}\n";
                     cur_scope_ = save_sc;
                     return true;
                 };
@@ -29614,6 +29730,7 @@ protected:
                             }
                         }
                         if (!dly_expr.empty()) { sig_extra += ", uint64_t _dly_ticks"; arg_extra += ", " + dly_expr; }
+                        if (times_varies) { sig_extra += ", int64_t _times"; arg_extra += ", " + times; }
                         if (direct_ev) {
                             Node* save_sc = cur_scope_;
                             cur_scope_ = ec_scope;
@@ -29701,8 +29818,108 @@ protected:
                         }
                     }
                 }
+                // A whole fixed array. The process keeps a copy of the value and stores it element by element after the wait.
+                Arr* array = lhs->object_type() == OT::RefObj ? resolve_ref(lhs).arr : nullptr;
+                if (lhs->object_type() == OT::HierPath) {
+                    size_t used = 0;
+                    const auto elems = path_elems(lhs);
+                    if (const Ref found = elems.empty() ? Ref{} : hierarchy_root(elems, used, true); used == elems.size()) array = found.arr;
+                }
+                if (array && array->akind == 0 && array->axes.empty() && array->elem_vif_def.empty() && !array->elem_is_str &&
+                    !array->elem_cls && !array->elem_is_event && !array->elem_is_real && !array->elem_mixed_rec &&
+                    (blocking || !array->function_local) && !array->block_array) {
+                    Sig formal;
+                    formal.parr = array;
+                    formal.node = lhs;
+                    const std::string value = gen_arr_arg(s, &formal, 1, rhs);
+                    const auto store_all = [&](const std::string& copy, std::string& code, int at) {
+                        const std::string pad = ind_s(at), index = tmp();
+                        LV element;
+                        element.arr = array;
+                        element.w = array->ew;
+                        element.idx = index;
+                        if (cur_rw_) cur_rw_->writes.insert(array->id);
+                        code += pad + "for (int64_t " + index + " = " + std::to_string(array->lo) + "; " + index + " < " +
+                                std::to_string(array->lo + static_cast<int64_t>(array->depth)) + "; ++" + index + ") {\n";
+                        const std::string item = copy + "[static_cast<size_t>(" + index + " - " + std::to_string(array->lo) + ")]";
+                        emit_store(element, array->ew > 64 ? item : "static_cast<uint64_t>(" + item + ")", !blocking, false, code, at + 1);
+                        code += pad + "}\n";
+                    };
+                    const std::string type = local_storage(array);
+                    if (blocking) {
+                        const std::string copy = tmp(), ticks = tmp(), event = tmp();
+                        o += I + "{\n" + I + "  const " + type + " " + copy + " = " + value + ";\n";
+                        if (!dly_expr.empty()) o += I + "  const uint64_t " + ticks + " = " + dly_expr + ";\n";
+                        if (direct_ev) {
+                            Node* const outer = std::exchange(cur_scope_, ec_scope);
+                            o += I + "  vsim_rt::VEvent " + event + " = " + gen_event_expr(ec_cond) + ";\n";
+                            cur_scope_ = outer;
+                        }
+                        if (emit_intra_wait(o, in + 1, dly_expr.empty() ? "" : ticks, direct_ev ? event : "")) store_all(copy, o, in + 1);
+                        o += I + "}\n";
+                        return;
+                    }
+                    const std::string name = "_coro_intra_" + std::to_string(coro_helper_id_++);
+                    const bool in_object = cur_cls_ && (!cur_fn_ || !cur_fn_->is_static);
+                    std::string formals = ", " + type + " _val", actuals = ", " + value;
+                    if (!dly_expr.empty()) { formals += ", uint64_t _dly_ticks"; actuals += ", " + dly_expr; }
+                    if (times_varies) { formals += ", int64_t _times"; actuals += ", " + times; }
+                    if (direct_ev) {
+                        Node* const outer = std::exchange(cur_scope_, ec_scope);
+                        formals += ", vsim_rt::VEvent _cev";
+                        actuals += ", " + gen_event_expr(ec_cond);
+                        cur_scope_ = outer;
+                    }
+                    std::string body = "  " + std::string(cur_cls_ && !in_object ? "static " : "") + "vsim_rt::VCoro " + name + "(" +
+                                       coro_helper_params_sig(in_object) + formals + ") {\n";
+                    if (in_object) body += "    (void)_self;\n";
+                    body += "    vsim_rt::VProcFinishGuard _fg{_proc};\n";
+                    if (!emit_intra_wait(body, 2, dly_expr.empty() ? "" : "_dly_ticks", direct_ev ? "_cev" : "")) return;
+                    store_all("_val", body, 2);
+                    append_coro_helper(body + "    " + top + "_coro_nba_pending = true;\n    co_return;\n  }\n");
+                    const std::string process = tmp();
+                    o += I + "{\n" + I + "  auto " + process + " = vsim_rt::VProc::spawn(nullptr, &" + top + "_coro_sched);\n";
+                    o += I + "  " + top + "_coro_roots.push_back(" + process + ");\n";
+                    o += I + "  { vsim_rt::VProcActiveGuard _ag(" + process + "); (void)" + name + "(" +
+                         coro_helper_params_args("std::move(" + process + ")", in_object) + actuals + "); }\n" + I + "}\n";
+                    return;
+                }
                 LV lv = parse_lv(lhs);
-                if (!lv.sig && !lv.arr && !lv.concat) {
+                // A field, or an element of an array, that belongs to an object. The object is taken when the statement runs.
+                if (!blocking && !lv.concat && (!lv.mixed_lval.empty() || !lv.owner.empty() || !lv.arr_place.empty() ||
+                                                (lv.arr && !lv.idx.empty() && lv.arr->cpp.starts_with("f_")))) {
+                    const uint32_t width = std::max<uint32_t>(lv.w, 1);
+                    const SW size = self(rhs);
+                    const uint32_t W = std::max(size.w, width);
+                    const std::string name = "_coro_intra_" + std::to_string(coro_helper_id_++), store = tmp(), process = tmp();
+                    std::string formals = ", std::function<void()> _late", actuals = ", std::move(" + store + ")";
+                    if (!dly_expr.empty()) { formals += ", uint64_t _dly_ticks"; actuals += ", " + dly_expr; }
+                    if (times_varies) { formals += ", int64_t _times"; actuals += ", " + times; }
+                    if (direct_ev) {
+                        Node* const outer = std::exchange(cur_scope_, ec_scope);
+                        formals += ", vsim_rt::VEvent _cev";
+                        actuals += ", " + gen_event_expr(ec_cond);
+                        cur_scope_ = outer;
+                    }
+                    const bool in_object = cur_cls_ && (!cur_fn_ || !cur_fn_->is_static);
+                    std::string body = "  " + std::string(cur_cls_ && !in_object ? "static " : "") + "vsim_rt::VCoro " + name + "(" +
+                                       coro_helper_params_sig(in_object) + formals + ") {\n";
+                    if (in_object) body += "    (void)_self;\n";
+                    body += "    vsim_rt::VProcFinishGuard _fg{_proc};\n";
+                    if (!emit_intra_wait(body, 2, dly_expr.empty() ? "" : "_dly_ticks", direct_ev ? "_cev" : "")) return;
+                    append_coro_helper(body + "    if (_late) " + object_put() + "std::move(_late));\n    " + top +
+                                       "_coro_nba_pending = true;\n    co_return;\n  }\n");
+                    o += I + "{\n" + I + "  std::function<void()> " + store + ";\n";
+                    late_put_ = store + " = (";
+                    emit_store(lv, fit(gen(rhs, W, size.s), W, size.s, width), true, false, o, in + 1);
+                    late_put_.clear();
+                    o += I + "  auto " + process + " = vsim_rt::VProc::spawn(nullptr, &" + top + "_coro_sched);\n";
+                    o += I + "  " + top + "_coro_roots.push_back(" + process + ");\n";
+                    o += I + "  { vsim_rt::VProcActiveGuard _ag(" + process + "); (void)" + name + "(" +
+                         coro_helper_params_args("std::move(" + process + ")", in_object) + actuals + "); }\n" + I + "}\n";
+                    return;
+                }
+                if (!lv.sig && !lv.arr && !lv.concat && !(blocking && !lv.mixed_lval.empty())) {
                     unsupported(s, "intra-assignment timing control target");
                     return;
                 }
@@ -29711,7 +29928,9 @@ protected:
                         if (ds->sig_fields.contains(sg)) return true;
                     return false;
                 };
-                if (!blocking && lv.sig && lv.sig->local && !lv.sig->is_static_formal && !sig_in_active_ds(lv.sig)) {
+                // A property of the object that runs this. The helper is one of its methods.
+                const bool own_field = lv.sig && cur_cls_ && (!cur_fn_ || !cur_fn_->is_static) && cur_cls_->find_field(lv.sig->sv_name) == lv.sig;
+                if (!blocking && lv.sig && lv.sig->local && !lv.sig->is_static_formal && !own_field && !sig_in_active_ds(lv.sig)) {
                     unsupported(s, "nonblocking intra-assignment timing control to local variable");
                     return;
                 }
@@ -29785,6 +30004,7 @@ protected:
                 std::string sig_extra = ", " + val_ty + " _val";
                 std::string arg_extra = ", " + val_init;
                 if (!dly_expr.empty()) { sig_extra += ", uint64_t _dly_ticks"; arg_extra += ", " + dly_expr; }
+                if (times_varies) { sig_extra += ", int64_t _times"; arg_extra += ", " + times; }
                 if (direct_ev) {
                     Node* save_sc = cur_scope_;
                     cur_scope_ = ec_scope;
@@ -29801,7 +30021,7 @@ protected:
                 hb += "    vsim_rt::VProcFinishGuard _fg{_proc};\n";
                 if (!emit_intra_wait(hb, 2, dly_expr.empty() ? "" : "_dly_ticks", direct_ev ? "_cev" : ""))
                     return;
-                if (!blocking && lv.sig && lv.sig->local) {
+                if (!blocking && lv.sig && lv.sig->local && !own_field) {
                     std::string cap = has_self ? "this, _self, _val" : "this, _val";
                     if (cap_lo) cap += ", _lhs_lo";
                     for (const CoroDynScope* ds : active_dyn_scopes_) {
@@ -29975,7 +30195,10 @@ protected:
                 if (p->is_static_formal || !in_frame(p) || arg_names[i].empty()) continue;
                 const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
                 if (dir == 1 || dir == 3 || dir == 4) {
-                    c += "    " + (p->parr ? p->parr->cpp : p->cpp) + " = " + arg_names[i] + ";\n";
+                    if (p->parr && fn_ds->by_reference.contains(p->parr))
+                        c += "    " + fn_ds->var_name + "->" + fn_ds->arr_fields.at(p->parr) + " = &" + arg_names[i] + ";\n";
+                    else
+                        c += "    " + (p->parr ? p->parr->cpp : p->cpp) + " = " + arg_names[i] + ";\n";
                 }
             }
             for (Sig* l : f->locals) {
@@ -30030,7 +30253,7 @@ protected:
             Sig* p = f->params[i];
             if ((!p->is_static_formal && !in_frame(p)) || arg_names[i].empty()) continue;
             const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
-            if (dir != 1 && !p->is_scalar_ref) {
+            if (dir != 1 && !p->is_scalar_ref && !(p->parr && fn_ds && fn_ds->by_reference.contains(p->parr))) {
                 c += "    " + arg_names[i] + " = " + (p->parr ? p->parr->cpp : p->cpp) + ";\n";
             }
         }
@@ -30230,7 +30453,9 @@ protected:
             }
             for (const Arr* a : ds->arrs) {
                 const auto& fn = ds->arr_fields.at(a);
-                if (a->akind == 0 && a->depth > 65536)
+                if (ds->by_reference.contains(a))
+                    o += "    " + array_argument(a) + "* " + fn + " = nullptr;\n";
+                else if (a->akind == 0 && a->depth > 65536)
                     o += "    std::vector<" + arr_elem_cpp_type(a) + "> " + fn + ";\n";
                 else
                     o += "    " + local_storage(a) + " " + fn + "{};\n";
@@ -30812,9 +31037,10 @@ protected:
         return code;
     }
 
-    // Whether a process can write to more than the variables that its code names. CODE includes the coroutines that it
-    // starts. Ending a process changes nothing that the design reads. An imported function only changes what the call
-    // passes to it, unless it can call an exported one or write through VPI. An open array hands out the storage itself.
+    // Whether a process or combinational logic can write to more than the variables that its code names. CODE includes the
+    // coroutines that it starts. Ending a process changes nothing that the design reads. An imported function only changes
+    // what the call passes to it, unless it can call an exported one or write through VPI. An open array hands out the
+    // storage itself.
     bool process_reaches_objects(std::string code) const {
         const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
         code = without_own_process(without_counts(std::move(code)));
@@ -30948,7 +31174,9 @@ protected:
             used.insert(it.rw.reads.begin(), it.rw.reads.end());
             made.insert(it.rw.writes.begin(), it.rw.writes.end());
             const std::string code = reached_code(it.code);
-            if (reaches_objects(code)) return keep("combinational logic uses objects");
+            // C code is called again when what the logic reads changes, not when its own data does (9.2.2.2).
+            // What a coroutine started from here writes later isn't followed.
+            if (uses(code, "spawn(") || process_reaches_objects(code)) return keep("combinational logic uses objects");
             for (const char* part : {"rand", "dist_", "_rng", "sv_rng"})
                 if (uses(code, part)) return keep("combinational logic draws random numbers");
             item_causes_[i] = uses(code, "_ctx") ? kTimePassed : 0;

@@ -146,11 +146,18 @@
         return code;
     }
 
+    // Code that waits for a sequence needs its matches even without assertions.
+    void keep_waited_sequences() {
+        std::erase_if(sva_items_, [](const SvaItem& item) { return !item.scope || !item.scope->name().starts_with("vfe_sequence_"); });
+        proc_sva_items_.clear();
+    }
+
     // The same once for all passes that remove something. Empty without assertions, null if it can't be generated.
     const std::string* previewed_assertions() {
         if (!assertions_previewed_) {
             assertions_previewed_ = true;
-            if (opts_.assertions && (!sva_items_.empty() || !proc_sva_items_.empty())) assertion_preview_ = preview_assertions();
+            if (!opts_.assertions) keep_waited_sequences();
+            if ((!sva_items_.empty() || !proc_sva_items_.empty())) assertion_preview_ = preview_assertions();
             else assertion_preview_.emplace();
         }
         return assertion_preview_ ? &*assertion_preview_ : nullptr;

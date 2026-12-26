@@ -59,7 +59,7 @@ MOST_OUTPUT = 50_000_000  # Characters read from a wavediff
 MOST_ELEMENTS = 2048  # Verilator writes code for each element of a memory in a waveform, so compare_state.py skips larger ones.
 KEPT_NIGHTS = 5  # Nights whose waveforms stay on disk when the two wavediffs disagree.
 CYCLES_FILE = "_rtlmeter_cycles.txt"
-LIMITS = {"elaborate": 300, "generate": 300, "compile": 1500, "verilate": 900, "check": 150}  # seconds
+LIMITS = {"elaborate": 300, "generate": 600, "compile": 2400, "verilate": 900, "check": 150}  # seconds
 
 
 @dataclasses.dataclass
@@ -1188,7 +1188,8 @@ def main():
             continue
         for design in group:
             entry = night["designs"][design.name]
-            if "check" not in entry or deadline.left() < 600 or waves_can_wait(design, earlier):
+            building = sum(seconds for steps in entry.get("build", {}).values() for seconds in steps.values())
+            if "check" not in entry or deadline.left() < 600 + building or waves_can_wait(design, earlier):
                 continue
             try:
                 entry["waves"] = bench.waves(design)
