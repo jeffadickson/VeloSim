@@ -98,7 +98,7 @@ class Gen:
             "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined", "tied", "knots", "writers", "many", "clocks", "reports", "calls", "forces", "fields", "choices")}
         g.four, g.known_faults, g.plain = four, known_faults, plain   # a clock from outside and only what four-state models know
         if g.four:
-            g.style.update({k: 0 for k in ("neg", "clk2", "delay", "rst0", "assert", "import", "text", "containers", "process", "bounds", "many", "clocks", "reports", "calls", "forces")})
+            g.style.update({k: 0 for k in ("neg", "task", "clk2", "delay", "hoist", "iface", "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined", "knots", "writers", "many", "clocks", "reports", "calls", "forces", "fields", "choices")})
             # Four-state models refuse many designs with arrays, so half of the designs go without them.
             if seed % 2: g.style.update({k: 0 for k in ("arrays", "structs", "union", "mem", "words", "math", "async", "instarr", "named", "ranges")})
         if g.plain:   # only what Icarus 12 reads
@@ -348,9 +348,9 @@ class Gen:
         if q < 0.953 and g.on("math"):
             a, w, s = X(); return f"{w}'({a} ** {r.randint(0, 4)})", w, s   # Verilator 5.050 calculates a square with the width of its operand
         if q < 0.965:
-            a, w, s = X(); return f"{r.choice(['$countones', '$countones', '$clog2'])}({a})", 32, True
+            a, w, s = X(); return f"{r.choice(['$countones', '$countones', '$clog2'] if not g.four else ['$signed', '$unsigned'])}({a})", 32 if not g.four else w, True
         if q < 0.975:
-            a, w, s = X(); return f"{r.choice(['$onehot', '$onehot0'])}({a})", 1, False
+            a, w, s = X(); return (f"(^{a})" if g.four else f"{r.choice(['$onehot', '$onehot0'])}({a})"), 1, False
         if q < 0.977:
             a, w, s = g.leaf(c, d)
             if g.plain: return a, w, s
@@ -963,8 +963,7 @@ class Gen:
     def writers(g, sigs, decl, items, latch_ok):
         """A register that several processes write: each its own pieces, at different edges, or in turns."""
         r = g.r; at = lambda d: Ctx([x for x in sigs if {"P": "p", "N": "n"}.get(d, "-") not in x.src]); edges = {"P": "posedge clk", "N": "negedge clk", "Q": g.edge2}
-        if g.four: edges["N"] = "posedge clk"   # the fall from x to 0 at the start is an edge there
-        k = r.choice(["pieces", "pieces", "turns" if g.four else "edges", "turns"] + ["latch"] * latch_ok)
+        k = r.choice(["pieces", "pieces", "edges", "turns"] + ["latch"] * latch_ok)
         if k == "latch":
             t = g.type(); s = Sig(g.new("l"), t, "Nn"); decl.append(f"{s.decl()} = {g.init(t)};"); items.append([f"{r.choice(['always_latch', 'always @*'])} if (!clk) {s.name} <= {g.value(t, 2, Ctx(sigs))};"]); return [s]
         if k in ("edges", "turns"):
@@ -972,11 +971,9 @@ class Gen:
             a, b = (("P", e), ("N", g.bit(2, at("N")))) if k == "edges" else (("P", e), ("P", f"!({e})"))
             for d, q in (a, b): items.append([f"always @({edges[d]}) if ({q}) begin"] + ["  " + l for l in g.stmts([s], "<=", at(d), 1)] + ["end"])
             return [s]
-        t = g.container(); s = Sig(g.new("w"), t); src = set(); ps = g.pieces(s.name, t); blocks = {}
-        # Four-state models start with x where nothing is set, and some of these registers keep it.
-        decl.append(f"{s.decl()} = {g.init(t)};" if g.four else f"{s.decl()};")
+        t = g.container(); s = Sig(g.new("w"), t); src = set(); ps = g.pieces(s.name, t); blocks = {}; decl.append(f"{s.decl()};")
         for q, pt, whole in ps:
-            d = r.choice(["P", "P", "N"] + ["logic"] * (not g.four) + ["Q"] * g.use2 + ["low", "high"] * latch_ok)
+            d = r.choice(["P", "P", "N", "logic"] + ["Q"] * g.use2 + ["low", "high"] * latch_ok)
             if d in edges:
                 c = at(d); l = f"{f'if ({g.bit(1, c)}) ' if g.p(0.5) else ''}{q} <= {g.value(pt, 2, c)};"; src |= {d}
                 blocks.setdefault((d, r.randrange(3)), []).append(l); continue

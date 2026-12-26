@@ -1890,7 +1890,7 @@ private:
                 gen_assign4(it.lhs, it.rhs, true, true, it.code, 2, it.lscope, it.rscope);
                 break;
             case IK::Comb:
-                it.code += "    {\n";
+                it.code += it.waits_first ? "    if (_started) {\n" : "    {\n";
                 gen_stmt4(it.body, it.code, 3, true);
                 it.code += "    }\n";
                 break;
@@ -2070,6 +2070,9 @@ private:
         }
         for (const Arr* a : comb_arrs_) o += "  std::vector<" + LT(a->ew) + "> p_" + a->cpp + ";\n";
         for (size_t i = 0; i < edge_code4_.size(); ++i) o += "  uint8_t prev_e" + std::to_string(i) + " = 2;\n";
+        // `always @(a)` runs when a changes. Before the host sets the inputs it would only spread their x,
+        // and a clock made there would then rise at time 0.
+        if (std::ranges::any_of(items_, [](const auto& it) { return it->waits_first; })) o += "  bool _started = false;\n";
         o += "  bool _finished = false;\n  bool _aborted = false;\n  uint64_t _sva_fail_count = 0;\n\n";
         if (compat4()) o += compat_members4();
         for (auto& [f, code] : fn_code4_) o += code;
@@ -2121,6 +2124,7 @@ private:
         // A host may call eval again after termination. Never restart a
         // stopped process or commit the interrupted edge's pending writes.
         o += "  void eval() {\n    if (_finished) return;\n    try {\n";
+        if (std::ranges::any_of(items_, [](const auto& it) { return it->waits_first; })) o += "    _started = true;\n";
         if (has_delay_) o += "    resume_initial(); if (_finished) return;\n";
         o += "    settle();\n    for (int _i = 0; _i < 8; ++_i) {\n";
         for (size_t i = 0; i < edge_code4_.size(); ++i) o += "      const uint8_t c" + std::to_string(i) + " = " + edge_code4_[i] + ";\n";

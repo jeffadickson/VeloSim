@@ -332,6 +332,7 @@ struct Item {
     bool from_always = false;
     bool holds_assertion = false; // a concurrent assertion in a process, which is only known from its code
     bool implicit_list = false; // `always @*`, which waits for a change before it runs
+    bool waits_first = false; // `always @*` or `always @(a)`, also for the parts of such a block
     bool is_inout_bind = false;
     bool is_shared_copy = false; // the target reads its source directly
     int part = 0; // partition index, -1 = epilogue
@@ -4740,7 +4741,7 @@ protected:
                 if (at == V::VpiAlways && writes_constants_only(ref1(st, "Stmt"))) return;
                 it->k = IK::Comb;
                 it->body = ref1(st, "Stmt");
-                it->implicit_list = at == V::VpiAlways;
+                it->implicit_list = it->waits_first = at == V::VpiAlways;
             } else if (!edges.empty() && !level) {
                 it->k = IK::Seq;
                 it->edges = std::move(edges);
@@ -4826,6 +4827,7 @@ protected:
                 it->k = IK::Comb;
                 it->body = ref1(st, "Stmt");
                 it->change_event = cond;
+                it->waits_first = true;
                 it->change_body = it->body;
             } else {
                 it->k = IK::Seq;
@@ -4886,6 +4888,7 @@ protected:
                     sub->from_always = true;
                     sub->body = st1;
                     sub->change_event = it->change_event;
+                    sub->waits_first = it->waits_first;
                     sub->change_body = it->change_body;
                     sub->lscope = sub->rscope = it->lscope;
                     sub->grp = g;
