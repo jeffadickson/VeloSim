@@ -6,6 +6,7 @@
         Sig* sig = nullptr; // Describes a scalar, handle, string or structure.
         Arr* arr = nullptr; // Describes an array.
         std::string expr;
+        std::string grown; // If a store can append to a queue on the way here: that queue and the indexes, as arguments
         bool ok() const { return sig || arr; }
     };
 
@@ -57,7 +58,7 @@
 
     // The type of one element of an array.
     Place element_type(const Arr* a) {
-        if (a->row) return {nullptr, a->row, {}};
+        if (a->row) return {nullptr, a->row, {}, {}};
         if (!a->axes.empty() || a->string_record || a->string_rank) return {};
         Sig* s = typed_place(a->elem_mixed_rec ? a->elem_mixed_rec : a->ets, a->ew, a->esgn);
         s->cls = a->elem_cls;
@@ -68,7 +69,7 @@
         s->vif_is_modport = a->elem_vif_is_modport;
         s->vkind = a->elem_cls ? 3 : a->elem_is_str ? 2 : a->elem_is_real ? 1 : a->elem_is_event ? 5 :
                    !a->elem_vif_def.empty() ? 6 : 0;
-        return {s, nullptr, {}};
+        return {s, nullptr, {}, {}};
     }
 
     bool any_nested_ = false;     // The design has an array whose elements are arrays.
@@ -87,7 +88,9 @@
             out.expr = use == ElementUse::read ? "vsim_map_ref(" + base.expr + ", " + key + ")" : base.expr + "[" + subscript(key) + "]";
         } else {
             std::string offset = a->akind ? key : "(" + arr_index_i64(base.arr, index, select) + ") - (" + std::to_string(a->lo) + "LL)";
-            out.expr = record_element_ref(base.expr, offset, a->akind == 2 && use == ElementUse::assign);
+            const bool append = a->akind == 2 && use == ElementUse::assign;
+            if (append || !base.grown.empty()) out.grown = (base.grown.empty() ? base.expr : base.grown) + ", " + offset;
+            out.expr = base.grown.empty() ? record_element_ref(base.expr, offset, append) : "vsim_rt::grown_element(" + out.grown + ")";
         }
         return out;
     }
@@ -710,6 +713,19 @@
         }
     }
 
+    // Names the elements of arrays of arrays in a start value.
+    void name_initial(Sig* s) {
+        if (!s->init || !any_nested_ || opts_.four_state) return;
+        const size_t errors = res_.errors.size();
+        bool changed = false;
+        nested_only_ = true;
+        if (Node* value = name_places(s->init, ElementUse::read, 0, changed); value != s->init)
+            replaced_.push_back([s, old = std::exchange(s->init, value)] { s->init = old; });
+        nested_only_ = false;
+        while (res_.errors.size() > errors) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+        if (changed) self_memo_.clear();
+    }
+
     // Generates a statement, and generates it again with its places named if that was refused.
     template <class Emit> void with_places(Node* s, std::string& o, bool comb, Emit&& emit) {
         const size_t errors = res_.errors.size(), text = o.size(), repeats = repeated_errors_;
@@ -926,7 +942,7 @@
         if (Arr* from = resolve_arr_expr(n)) {
             if (cur_rw_) cur_rw_->reads.insert(from->id);
             const std::string value = arr_expr_cpp(n);
-            if (same_storage(type, from)) return value;
+            if (same_storage(type, from) || (!from->axes.empty() && same_rows(from, 0, type))) return value;
             const bool lists = type->akind && type->akind != 3 && from->akind != 3 && (from->akind || from->left <= from->right);
             if (lists && !type->queue_limit && arr_elem_cpp_type(type) == arr_elem_cpp_type(from) &&
                 (!type->row || same_storage(type->row, from->row)))
@@ -973,6 +989,14 @@
             return code + storage + " _fixed{}; for (size_t _i = 0; _i < _items.size() && _i < _fixed.size(); ++_i) _fixed[" +
                    (type->left > type->right ? "_fixed.size() - 1 - _i" : "_i") + "] = _items[_i]; return _fixed; }()";
         }
+        if (kind == OT::Operation && op == V::VpiMultiConcatOp && type->akind != 3 && has_attr(n, "vfe.pattern.repeat_one")) {
+            const auto parts = lst(n, "Operands");
+            if (const ConstVal count = parts.size() == 2 ? parse_const(parts[0]) : ConstVal{}; count.ok && count.v() >= 1 && count.v() <= 0x7fffffff) {
+                const std::string item = arr_elem_cpp_type(type) + "(" + element_value(type, parts[1]) + ")";
+                if (type->akind) return storage + "(" + std::to_string(count.v()) + ", " + item + ")";
+                return "[&]{ " + storage + " _fixed{}; _fixed.fill(" + item + "); return _fixed; }()";
+            }
+        }
         if (kind == OT::Operation && op == V::VpiConditionOp) {
             const auto parts = lst(n, "Operands");
             if (parts.size() == 3) {
@@ -996,13 +1020,14 @@
             return "std::string()";
         }
         const bool map = a->akind == 3;
-        if (!a->row && !map) return needs_array_text(a) ? array_text(a, access) : "vsim_rt::sequence_pattern(" + access + ", " + std::to_string(a->ew) + ")";
+        const bool down = !a->akind && a->left > a->right;
+        if (!a->row && !map && needs_array_text(a)) return array_text(a, access);
+        if (!a->row && !map && !down) return "vsim_rt::sequence_pattern(" + access + ", " + std::to_string(a->ew) + ")";
         const std::string width = std::to_string(a->ew), value = map ? "_e.second" : "_e";
         const std::string key = !map ? "" : a->assoc_str_key ? "vsim_rt::pattern_string(_e.first) + \":\" + "
             : a->key_width > 64 ? "vsim_rt::pattern_hex(vsim_rt::FmtArg::wide(_e.first.w, " + std::to_string(a->key_width) + ", false)) + \":\" + "
                                 : "vsim_rt::pattern_hex(vsim_rt::FmtArg::u64(static_cast<uint64_t>(_e.first), " +
                                   std::to_string(a->key_width ? a->key_width : 64) + ", false)) + \":\" + ";
-        const bool down = !a->akind && a->left > a->right;
         return "[&]() { std::string _s = \"'{\"; bool _f = true; const auto& _all = " + access + "; for (" +
                (down ? "size_t _i = _all.size(); _i-- > 0;" : "const auto& _e : _all") + ") { " + (down ? "const auto& _e = _all[_i]; " : "") +
                "if (!_f) _s += \", \"; _f = false; _s += " + key +

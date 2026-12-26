@@ -733,7 +733,8 @@ private:
         return lv;
     }
     static LV4 compose_inside4(LV4 sub, const std::string& lo, uint32_t w, std::optional<std::pair<int64_t, int64_t>> range) {
-        if (sub.slice && !(range && range->first >= 0 && range->second + w <= sub.w)) sub.inner.push_back({sub.lo, lo, sub.w, w, false});
+        const bool known = range && range->first >= 0 && range->second + w <= sub.w;
+        if (sub.slice && (!known || !sub.inner.empty())) sub.inner.push_back({sub.lo, lo, sub.w, w, false});
         return compose4(std::move(sub), lo, w);
     }
     // The call that stores a value into the selected bits.

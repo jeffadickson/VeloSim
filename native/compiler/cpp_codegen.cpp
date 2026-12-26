@@ -118,6 +118,7 @@ struct Arr {
     bool constant_storage = false; // A selected draw cannot write through a const declaration.
     bool bounded_queue = false; // Legacy marker for unresolved or nested bounds.
     uint32_t queue_limit = 0; // Capacity for flat queues. Zero means unbounded.
+    bool is_row = false;      // The type of an element of another array.
     bool block_array = false; // Automatic storage declared inside the generated C++ block.
     bool sparse_rows = false; // Only explicit unsigned owner/cell projections.
     std::string record_owner; // Projected columns share one sparse outer key set.
@@ -1584,6 +1585,20 @@ protected:
         return "[&](){ auto _copy="+value+"; std::reverse(_copy.begin(),_copy.end()); return _copy; }()";
     }
 
+    // Arrays of arrays have two descriptions, `axes` and `row`. Whether both stand for the same storage here.
+    bool same_rows(const Arr* a, size_t level, const Arr* nested) const {
+        if (a->ew != nested_leaf(nested)->ew || sequence_type(a, level) != local_storage(nested)) return false;
+        for (; nested && level < a->axes.size(); nested = nested->row, ++level)
+            if (!nested->akind && nested->depth > 1 && (nested->left > nested->right || a->axes[level].descending)) return false;
+        return !nested && level == a->axes.size();
+    }
+    static const Arr* nested_leaf(const Arr* a) {
+        while (a->row) a = a->row;
+        return a;
+    }
+    // The start value of an array of arrays.
+    std::string rows_value(Arr* a, Node* n) { return a->row ? array_value(a, n) : sequence_value(a, n, 0); }
+
     std::string sequence_value(Arr* a, Node* n, size_t level) {
         if (level == a->axes.size()) {
             if (a->elem_is_str) return gen_str_expr(n);
@@ -1591,6 +1606,10 @@ protected:
             const auto width = std::max(a->ew, sw.w);
             return "static_cast<" + stype(a->ew) + ">(" +
                    fit(gen(n, width, sw.s), width, false, a->ew) + ")";
+        }
+        if (Arr* src = n ? resolve_arr_expr(n) : nullptr; src && src->row && same_rows(a, level, src)) {
+            if (cur_rw_) cur_rw_->reads.insert(src->id);
+            return arr_expr_cpp(n);
         }
         // A whole sequence and a row are both values. Use the native
         // container copy only for identical element and axis layouts.
@@ -2025,6 +2044,7 @@ protected:
         a->id = next_id_++;
         a->function_local = true;
         a->cpp = "_row";
+        a->is_row = true;
         if (elems.size() != 1 || has_attr(v, "vfe.bounded_queue.1")) {
             unsupported(v, "nested array element or bounded queue row");
             return nullptr;
@@ -2298,7 +2318,7 @@ protected:
                 p->function_local = true;
                 p->init = ref1(v, "Expr");
                 fn->automatic_containers.push_back(p);
-                if (p->init && p->akind != 3 && p->axes.empty()) {
+                if (p->init && p->akind != 3 && p->axes.empty() && !p->row) {
                     const OT iot = p->init->object_type();
                     if (is_user_call(p->init) ||
                         ((p->akind == 1 || p->akind == 2) && (iot == OT::Operation || iot == OT::MethodFuncCall)) ||
@@ -11931,7 +11951,7 @@ protected:
             return 0;
         }
         if (Arr* a = resolve_arr_expr(o)) {
-            if (a->akind == 0 && a->axes.empty() && !a->elem_is_str && !a->elem_cls && a->depth > 0)
+            if (a->akind == 0 && !a->row && a->axes.empty() && !a->elem_is_str && !a->elem_cls && a->depth > 0)
                 return static_cast<uint64_t>(a->depth) * a->ew;
             return 0;
         }
@@ -13354,7 +13374,8 @@ protected:
                     continue;
                 }
                 if (ar.arr && cur_rw_) cur_rw_->reads.insert(ar.arr->id);
-                if (ar.arr && ar.arr->row) {
+                // An array in an array is written from its left bound to its right bound (IEEE 1800-2023 21.2.1.6).
+                if (ar.arr && (ar.arr->row || (ar.arr->is_row && ar.arr->akind == 0 && !needs_array_text(ar.arr)))) {
                     list += "vsim_rt::FmtArg::raw_str(" + nested_array_text(ar.arr, array_access) + ")";
                     continue;
                 }
@@ -16695,11 +16716,18 @@ protected:
     }
 
     static LV compose_inside(LV sub, const std::string& lo, uint32_t w, std::optional<std::pair<int64_t, int64_t>> range, bool whole) {
-        if (sub.slice && !(range && range->first >= 0 && range->second + w <= sub.w)) sub.inner.push_back({sub.lo, lo, sub.w, w, whole});
-        return compose(std::move(sub), lo, w);
+        const bool known = range && range->first >= 0 && range->second + w <= sub.w;
+        // What is selected in a part that can lie outside counts from that part.
+        if (sub.slice && (!known || !sub.inner.empty())) sub.inner.push_back({sub.lo, lo, sub.w, w, whole || known});
+        return joined(std::move(sub), lo, w);
     }
 
     static LV compose(LV sub, const std::string& lo, uint32_t w) {
+        const bool outside = !sub.inner.empty();
+        return outside ? compose_inside(std::move(sub), lo, w, std::pair<int64_t, int64_t>(0, 0), true) : joined(std::move(sub), lo, w);
+    }
+
+    static LV joined(LV sub, const std::string& lo, uint32_t w) {
         sub.lo = sub.slice ? "(" + sub.lo + " + " + lo + ")" : lo;
         if (const auto at = sub.slice ? constant_index(sub.lo) : std::nullopt) sub.lo = std::to_string(*at);
         sub.slice = true;
@@ -17865,7 +17893,21 @@ protected:
 
     void emit_stream_push_elem(Arr* a, const std::string& elem_expr, const std::string& bs,
                                std::string& o, const std::string& I) {
-        if (a->elem_mixed_rec) {
+        if (a->row) {
+            // Maps have no place in a stream (IEEE 1800-2023 11.4.14.1).
+            if (a->row->akind == 3 || a->row->elem_cls || a->row->elem_is_event || !a->row->elem_vif_def.empty())
+                unsupported(top_node_, "streaming an array of arrays of this type");
+            const std::string row = tmp(), at = tmp();
+            if (!a->row->akind && a->row->left > a->row->right) {
+                o += I + "{ const auto& " + row + " = " + elem_expr + "; for (size_t " + at + " = " + row + ".size(); " + at + "-- > 0;) {\n";
+                emit_stream_push_elem(a->row, row + "[" + at + "]", bs, o, I + "  ");
+                o += I + "} }\n";
+            } else {
+                o += I + "for (const auto& " + row + " : " + elem_expr + ") {\n";
+                emit_stream_push_elem(a->row, row, bs, o, I + "  ");
+                o += I + "}\n";
+            }
+        } else if (a->elem_mixed_rec) {
             emit_mixed_record_stream_pack(elem_expr, a->elem_mixed_rec, bs, o, I);
         } else if (a->elem_is_str) {
             o += I + bs + ".push_str(" + elem_expr + ");\n";
@@ -18247,7 +18289,7 @@ protected:
         const bool is_arr_cast = (rop == V::VpiCastOp && unwrap_ts(ref1(rhs, "Typespec")) &&
                                   unwrap_ts(ref1(rhs, "Typespec"))->object_type() == OT::ArrayTypespec);
         if (rop != V::VpiStreamLROp && rop != V::VpiStreamRLOp && !is_arr_cast) return false;
-        if (!dst->axes.empty() || dst->elem_cls || dst->elem_is_event || !dst->elem_vif_def.empty() || dst->akind == 3) {
+        if (dst->row || !dst->axes.empty() || dst->elem_cls || dst->elem_is_event || !dst->elem_vif_def.empty() || dst->akind == 3) {
             unsupported(rhs, "streaming into incompatible unpacked array");
             return true;
         }
@@ -18313,7 +18355,7 @@ protected:
         if (!n || n->object_type() == OT::Constant) return {};
         const Arr* array = resolve_arr_expr(n);
         std::vector<Node*> indices;
-        bool unsized = (array && (array->akind == 1 || array->akind == 2 || array->elem_is_str || !array->axes.empty())) || is_unsized_stream(n) || is_str_expr(n) || nested_rows(n, indices);
+        bool unsized = (array && (array->akind == 1 || array->akind == 2 || array->elem_is_str || array->row || !array->axes.empty())) || is_unsized_stream(n) || is_str_expr(n) || nested_rows(n, indices);
         if (!unsized && (n->object_type() == OT::RefObj || n->object_type() == OT::HierPath || n->object_type() == OT::BitSelect)) {
             const MixedRecAccess member = resolve_mixed_rec_access(n);
             const Ref whole = n->object_type() == OT::RefObj ? resolve_ref(n) : Ref{};
@@ -21326,6 +21368,7 @@ protected:
                     const std::string lcpp = (cur_cls_ && !l->local) ? ("_g_top->" + l->cpp) : l->cpp;
                     Node* saved_scope = cur_scope_;
                     cur_scope_ = s;
+                    name_initial(l);
                     // A block can be entered many times within one activation.
                     // Uninitialized two-state values and handles start afresh.
                     if (l->mixed_record) emit_mixed_record_assign(lcpp, l->mixed_record, l->init, s, o, I + "  ");
@@ -24665,6 +24708,8 @@ protected:
         std::string o;
         for (Sig* f : c->fields) {
             if (f->static_prop) continue;
+            cur_scope_ = f->node ? f->node->parent : c->node;
+            name_initial(f);
             if (f->vkind == 5) {
                 cur_scope_ = f->node ? f->node->parent : c->node;
                 if (has_attr(f->node, "vfe.event.init_null.1")) {
@@ -24881,6 +24926,7 @@ protected:
             c += "    " + local_storage(a) + " " + a->cpp + "{};\n";
         }
         for (Sig* l : f->locals) {
+            if (!l->blk_init) name_initial(l);
             if (l->blk_init) {
                 c += "    " + sig_cpp_type(l, false) + " " + l->cpp +
                      ((l->vkind == 3 || l->vkind == 2 || l->vkind == 5 || l->vkind == 6 || l->vkind == 7 || l->mixed_record) ? ";\n" : "{};\n");
@@ -24917,8 +24963,8 @@ protected:
             }
         }
         for (Arr* a : f->automatic_containers) {
-            if (!a->axes.empty() && a->init)
-                c += "    " + a->cpp + " = " + sequence_value(a,a->init,0) + ";\n";
+            if ((a->row || !a->axes.empty()) && a->init)
+                c += "    " + a->cpp + " = " + rows_value(a, a->init) + ";\n";
             else if (a->akind == 3 && a->init && !emit_map_value(a, a->init, a->cpp, c, "    "))
                 unsupported(a->init, "automatic map initializer");
         }
@@ -28691,6 +28737,7 @@ protected:
         }
         Node* saved_scope = cur_scope_;
         cur_scope_ = scope;
+        name_initial(l);
         if (l->mixed_record) {
             emit_mixed_record_assign(lcpp, l->mixed_record, l->init, scope, o, pad);
         } else if (l->vkind == 7) {
@@ -28738,8 +28785,8 @@ protected:
         if (!map->init) return;
         Node* saved = cur_scope_;
         cur_scope_ = scope;
-        if (!map->axes.empty()) {
-            o += pad + target + " = " + sequence_value(map, map->init, 0) + ";\n";
+        if (map->row || !map->axes.empty()) {
+            o += pad + target + " = " + rows_value(map, map->init) + ";\n";
         } else if (map->akind != 3) {
             bool emitted = false;
             if (map->akind == 0) {
@@ -30626,8 +30673,8 @@ protected:
         for (Arr* a : f->automatic_containers) {
             if (a->block_array || (fn_ds && fn_ds->arr_fields.contains(a))) continue;
             c += "    " + local_storage(a) + " " + a->cpp + "{};\n";
-            if (!a->axes.empty() && a->init)
-                c += "    " + a->cpp + " = " + sequence_value(a, a->init, 0) + ";\n";
+            if ((a->row || !a->axes.empty()) && a->init)
+                c += "    " + a->cpp + " = " + rows_value(a, a->init) + ";\n";
             else if (a->akind == 3 && a->init && !emit_map_value(a, a->init, a->cpp, c, "    "))
                 unsupported(a->init, "automatic map initializer");
         }
@@ -36798,6 +36845,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         if (it == sig_by_node_.end()) return;
         Sig* s = it->second;
         cur_scope_ = v->parent;
+        name_initial(s);
         if (s->mixed_record) {
             emit_mixed_record_assign(s->cpp, s->mixed_record, s->init, v->parent, o, "    ");
             return;
@@ -36937,10 +36985,10 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 cur_scope_ = saved;
                 continue;
             }
-            if (!la->axes.empty()) {
+            if (la->row || !la->axes.empty()) {
                 Node* saved = cur_scope_;
                 cur_scope_ = scope;
-                o += "    " + acc_arr(la) + " = " + sequence_value(la, rhs, 0) + ";\n";
+                o += "    " + acc_arr(la) + " = " + rows_value(la, rhs) + ";\n";
                 cur_scope_ = saved;
                 continue;
             }

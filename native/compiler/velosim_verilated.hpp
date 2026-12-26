@@ -861,6 +861,34 @@ template <class C> inline auto& record_element(C&& c, int64_t i, [[maybe_unused]
     return static_cast<Element&>(spare_element<std::remove_const_t<Element>>());
 }
 
+// Whether a store to these indexes of a new, empty element would store something.
+template <class T> constexpr bool fits_new() { return true; }
+template <class T, class... Rest> constexpr bool fits_new(int64_t i, Rest... rest) {
+    if constexpr (requires { std::tuple_size<T>::value; })
+        return i >= 0 && static_cast<uint64_t>(i) < std::tuple_size<T>::value && fits_new<typename T::value_type>(rest...);
+    else if constexpr (requires(T& t) { t.emplace_front(); }) return i == 0 && fits_new<typename T::value_type>(rest...);
+    else return false;
+}
+// An element of an array in an array, for a store. The next element of a queue is appended, but only for a store
+// whose other indexes are valid.
+template <class C, class... Rest> inline auto& grown_element(C& c, int64_t i, Rest... rest) {
+    const auto at = static_cast<uint64_t>(i);
+    bool found = at < c.size();
+    if constexpr (requires { c.emplace_front(); }) {
+        if (at == c.size() && fits_new<typename C::value_type>(rest...)) {
+            c.emplace_back();
+            found = true;
+        }
+    }
+    if constexpr (sizeof...(rest) == 0) {
+        using Element = std::remove_reference_t<decltype(c[0])>;
+        return found ? static_cast<Element&>(c[static_cast<size_t>(at)]) : static_cast<Element&>(spare_element<Element>());
+    } else {
+        using Element = std::remove_reference_t<decltype(grown_element(c[0], rest...))>;
+        return found ? static_cast<Element&>(grown_element(c[static_cast<size_t>(at)], rest...)) : static_cast<Element&>(spare_element<Element>());
+    }
+}
+
 template <class C, class K> inline auto& record_entry(C&& c, const K& key) {
     using Element = std::remove_reference_t<decltype((c.find(key)->second))>;
     const auto it = c.find(key);
