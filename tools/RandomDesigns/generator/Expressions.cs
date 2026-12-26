@@ -55,7 +55,8 @@ public sealed partial class Gen
         if (style["tied"] > 0.5 && !seed.IsEven) style["assert"] = 0;
     }
 
-    bool On(string k, double scale = 1.0) => r.Fraction() < style[k] * scale;
+    readonly SortedSet<string> used = new(StringComparer.Ordinal);   // the kinds of code in this design, which its first line names
+    bool On(string k, double scale = 1.0) { var on = r.Fraction() < style[k] * scale; if (on) used.Add(k); return on; }
     bool P(double x) => r.Fraction() < x;
     string New(string start) => $"{start}{++names}";
     T Pick<T>(params T[] of) => r.One(of);
@@ -100,7 +101,8 @@ public sealed partial class Gen
     Ty NamedArray(int[] sizes, Vec t) => t.Signed && !knownFaults ? t : new Pk(r.One(sizes), 0, t);
 
     /// <summary>What an unpacked array can hold. Verilator 5.050 refuses most patterns of packed arrays of an enumeration.</summary>
-    Ty Element() { var t = PackedType(); return t is Pk && t.HoldsEnum() && !knownFaults ? NewVec() : t; }
+    Ty Element() => Held(PackedType());
+    Ty Held(Ty t) => t is Pk && t.HoldsEnum() && !knownFaults ? NewVec() : t;
 
     Ty PackedType0(bool paramOk)
     {
