@@ -3183,6 +3183,88 @@
     8
    ],
    "failure": "check: output differs: '  >>> SoC: Ready for Fuses deasserted after polling           1 times', Verilator '* TESTCASE PASSED'"
+  },
+  "NVDLA": {
+   "program": "conv",
+   "started": "01:57",
+   "build": {
+    "velosim": {
+     "elaborate": 61.4,
+     "generate": 240.8,
+     "compile": 1141.4
+    },
+    "verilator": {
+     "verilate": 264.5,
+     "compile": 724.2
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 2400
+   },
+   "speed": {
+    "velosim": {
+     "rate": 8823.507587485494,
+     "slowest": 8034.397813050229,
+     "fastest": 9107.508943405852,
+     "cycles": 32106,
+     "seconds": 3.639,
+     "start": 0.434,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 1301.2719006998009,
+     "slowest": 1244.924702213767,
+     "fastest": 1369.414930573754,
+     "cycles": 5095,
+     "seconds": 3.915,
+     "start": 1.297,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.71,
+    "windows_before": 31.0,
+    "windows_between": [
+     28.0,
+     18.0,
+     24.0,
+     44.0
+    ],
+    "others": 0.06,
+    "windows_after": 26.0
+   },
+   "hot": {
+    "samples": 996,
+    "functions": {
+     "_settle_after": 15.4,
+     "std::vector<unsigned int, std::allocator<unsigned int> >::_M_fill_assign": 8.2,
+     "vsim_rt::differing_bytes": 7.0,
+     "list_changes<true, Vt::NbaRegs0>": 4.0,
+     "eval_p0": 2.5,
+     "_settle_part419": 2.4,
+     "_settle_part418": 1.7,
+     "void vsim_rt::mark_changed<true, Vt::NbaRegs0, 48592ul, 45642ul>": 1.5,
+     "_settle_part412": 1.4,
+     "_settle_part423": 1.3
+    },
+    "lines": {
+     "2641023: s334081_r0_dout_tmp.set_u64(_t784415, 1, ((((R0.s334080_collision_ff).bit(vsim_sext(static_cast<uint64_t>(s334078_a), 32)) | ((static_cast<uint64_t>(static_cast<uint64_t>(R0.s334038_ra_lat) == static_cast<uint64_t>(R0.s334035_wa_lat)) & sta": 1.5,
+     "2634151: s33230_r0_dout_tmp.set_u64(_t708350, 1, ((((R0.s33229_collision_ff).bit(vsim_sext(static_cast<uint64_t>(s33227_a), 32)) | ((static_cast<uint64_t>(static_cast<uint64_t>(R0.s33187_ra_lat) == static_cast<uint64_t>(R0.s33184_wa_lat)) & static_c": 1.4,
+     "238: else { for (unsigned i = 0; i < Words; ++i) r.w[i] = a.w[i] & b.w[i]; }": 1.1,
+     "248: friend Wide operator~(const Wide& a) { Wide r; for (unsigned i = 0; i < Words; ++i) r.w[i] = ~a.w[i]; r.norm(); return r; }": 0.4,
+     "4403264: if (_run[410]) _settle_part410();": 0.3,
+     "2640300: s302038_r0_dout_tmp.set_u64(_t761711, 1, ((((R0.s302037_collision_ff).bit(vsim_sext(static_cast<uint64_t>(s302035_a), 32)) | ((static_cast<uint64_t>(static_cast<uint64_t>(R0.s301995_ra_lat) == static_cast<uint64_t>(R0.s301992_wa_lat)) & sta": 0.3,
+     "2640102: s293299_r0_dout_tmp.set_u64(_t755519, 1, ((((R0.s293298_collision_ff).bit(vsim_sext(static_cast<uint64_t>(s293296_a), 32)) | ((static_cast<uint64_t>(static_cast<uint64_t>(R0.s293256_ra_lat) == static_cast<uint64_t>(R0.s293253_wa_lat)) & sta": 0.3,
+     "4404604: if (_run[1750]) _settle_part1750();": 0.2,
+     "4952507: if (_hit[22]) _watched74();": 0.2,
+     "4403008: if (_run[154]) _settle_part154();": 0.2
+    }
+   }
   }
  },
  "not_run": [],

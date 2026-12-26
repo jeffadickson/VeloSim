@@ -33,6 +33,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | SHA256 | hashes blocks | 2.15M | 5.80M | 2.70x faster (uncertain) | -56% | skipped | same |
 | ModExp | 1,024-bit exponentiations | 2.41M | 9.06M | 3.76x faster (uncertain) | -20% | skipped | same |
 | FIR-direct | 64 taps, 1 channel | 1.54M | 7.40M | 4.81x faster (uncertain) | -56% | skipped | same |
+| NVDLA | conv | 1.3K | 8.8K | 6.78x faster (uncertain) | first time | skipped | not compared |
 
 ## Slower than the last time
 
@@ -211,6 +212,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 1.2%, line `330: w[wi] = (w[wi] & ~(m << off)) | (v << off);`
   - 0.4%, line `132864: N0.s9403_mid_pipe_input_mant_q = static_cast<vsim_rt::Wide<96>>((N0.s9403_mid_pipe_input_mant_q & _pen`
   - 0.4%, line `132861: s9387_destination_exp = static_cast<uint16_t>(((((static_cast<uint64_t>(vsim_sext(static_cast<uint64_t`
+- **NVDLA**: `_settle_after` 15%, `std::vector<unsigned int, std::allocator<unsigned int> >::_M_fill_assign` 8%, `vsim_rt::differing_bytes` 7%, `list_changes<true, Vt::NbaRegs0>` 4%, `eval_p0` 2%
+  - 1.5%, line `2641023: s334081_r0_dout_tmp.set_u64(_t784415, 1, ((((R0.s334080_collision_ff).bit(vsim_sext(static_cast<uint6`
+  - 1.4%, line `2634151: s33230_r0_dout_tmp.set_u64(_t708350, 1, ((((R0.s33229_collision_ff).bit(vsim_sext(static_cast<uint64_`
+  - 1.1%, line `238: else { for (unsigned i = 0; i < Words; ++i) r.w[i] = a.w[i] & b.w[i]; }`
 
 ## Uncertain timings
 
@@ -242,5 +247,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - XuanTie-E906: Windows was 34% busy before the runs, Windows was 26% busy after the runs, Windows was up to 24% busy between the runs
 - XuanTie-C906: Windows was 30% busy before the runs, Windows was 20% busy after the runs, Windows was up to 25% busy between the runs
 - Vortex: Windows was 19% busy before the runs, Windows was 26% busy after the runs, Windows was up to 27% busy between the runs
+- NVDLA: Windows was 31% busy before the runs, Windows was 26% busy after the runs, Windows was up to 44% busy between the runs
 
 The run was still going when this was written.
