@@ -13,6 +13,7 @@ export PATH=$HOME/.dotnet:/usr/local/bin:/usr/bin:/bin CXX=clang++-19 DOTNET=$HO
 export VERILATOR=${VERILATOR:-$HOME/velosim-speed/verilator-5.050/bin/verilator}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=${ROOT:-$HOME/velosim-random}; OUT=${OUT:-/mnt/j/dev/hunter}
+SLANG_HOME=${SLANG_HOME:-/mnt/j/dev/veloformal/.tools/oss-cad-suite}
 SRC=$ROOT/src; RAILWAY=13cd00e3342683d21f19229c272b2dfc9bebfd7d   # as in the nightly
 LOGFORGE=2fc016cfefff9ecd18ca97f0fa24ecbd75aabfa9
 mkdir -p "$SRC" "$ROOT/work" "$OUT"
@@ -95,6 +96,11 @@ while ! stopped; do
     projects
     export VFE=$SRC/velosim-frontend/csharp/src/Vfe.Cli/bin/Release/net11.0/vfe-cs.dll READER VELOSIM_SOURCE=$SRC/VeloSim
     READER=$(find "$ROOT/build" -name velosim_csharp_uhdm -type f | head -1)
+    # slang sorts refused designs into legal and illegal ones. A Windows program will do, and none too.
+    if [ -z "${SLANG:-}" ] && [ -x "$SLANG_HOME/bin/slang.exe" ]; then
+        printf '#!/bin/sh\nPATH=%s/bin:%s/lib:$PATH WSLENV=PATH/l exec %s/bin/slang.exe "$@"\n' "$SLANG_HOME" "$SLANG_HOME" "$SLANG_HOME" > "$ROOT/slang"
+        chmod +x "$ROOT/slang"; "$ROOT/slang" --version > /dev/null 2>&1 && export SLANG=$ROOT/slang
+    fi
     say "running"
     phase running
     "$ROOT/hunter" --source "$SRC/VeloSim" --tools "$TOOLS" --out "$OUT" --work "$ROOT/work" "$@" 9>&- &

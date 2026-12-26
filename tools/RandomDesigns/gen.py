@@ -14,7 +14,7 @@ Every simulator must print the same text for it. How races are kept out:
 - A reset that is active from the start loads the start values, because simulators may count its edge at time 0 or not.
 - Indexes stay inside their range, divisors are never zero, every variable has a start value.
 """
-import argparse, random, sys
+import argparse, random, re, sys
 
 
 class Range:   # how the dimension of size n is declared: [n-1+off:off] or [off:off+n-1]
@@ -66,7 +66,11 @@ class Sig:
     def __init__(s, name, t, src=(), kind="comb"): s.name, s.t, s.src, s.kind = name, t, frozenset(src), kind
     def decl(s): return f"{s.t.decl()} {s.name}" + ((f" [{s.t.n}]" if not s.t.off and not s.t.asc and s.t.short else f" {s.t.rng(s.t.n)}") if isinstance(s.t, Ua) else "")
 
+def is_part(name): return re.search(r":[^\[\]]*\]$", name)   # a range, of which nothing can be selected
 def packed(t): return not isinstance(t, (Ua, Us))
+def holds_enum(t):
+    """A default of another type is applied to each enumeration inside, which needs a cast then."""
+    return isinstance(t, En) or isinstance(t, (Pk, PkSt, Ua)) and holds_enum(t.e) or isinstance(t, (St, Un, Us)) and any(holds_enum(x) for _, x in t.fields)
 
 
 # Functions of c_functions.cpp: name, arguments, result or output.
@@ -106,6 +110,7 @@ class Gen:
                                            "joined", "knots", "writers", "many", "reports", "calls", "tied", "ranges", "instarr", "merge", "neg", "clk2", "hoist", "rst0", "syncreset", "clocks")})
         # Logic that can never change is removed only in designs without assertions, so half of the designs with much of it have none.
         if g.style["tied"] > 0.5 and seed % 2: g.style["assert"] = 0
+        g.casts = set()   # widths that need a type of their own, because only a cast to a type takes a stream
         g.enums = []; g.named = []; g.head = []; g.delay = ""; g.use2 = False
 
     def on(g, k, scale=1.0): return g.r.random() < g.style[k] * scale
@@ -204,6 +209,7 @@ class Gen:
 
     def init(g, t):
         # A default goes on to the fields of a structure, which Verilator misses.
+        if isinstance(t, Ua) and holds_enum(t.e) and not isinstance(t.e, En): v = g.init(t.e); return "'{" + ", ".join([v] * t.n) + "}"
         if isinstance(t, Ua): return "'{default:" + ("'0" if isinstance(t.e, (St, PkSt, Un)) else g.init(t.e)) + "}"
         if isinstance(t, Us): return "'{" + ", ".join(g.init(x) for _, x in t.fields) + "}"
         if isinstance(t, En): return g.r.choice(t.labels)[0] if g.p(0.8) else f"{t.word}'({g.const(t.w)})"
@@ -241,7 +247,7 @@ class Gen:
             n, x = r.choice(t.fields); return g.sub(f"{name}.{n}", x, c, d, depth + 1)
         if isinstance(t, PkSt): return g.sub(f"{name}[{t.at(g.index(t.n, c, d))}]", t.e, c, d, depth + 1)
         if isinstance(t, Pk): return g.sub(f"{name}[{t.at(g.index(t.n, c, d))}]", t.e, c, d, depth + 1)
-        if t.w == 1 or t.word: return name, t.w, t.signed
+        if t.w == 1 or t.word or is_part(name): return name, t.w, t.signed
         q = r.random()
         if q < 0.35:
             hi = r.randrange(t.w); lo = r.randint(0, hi)
@@ -353,8 +359,9 @@ class Gen:
             a, w, s = X(); return (f"(^{a})" if g.four else f"{r.choice(['$onehot', '$onehot0'])}({a})"), 1, False
         if q < 0.977:
             a, w, s = g.leaf(c, d)
-            if g.plain: return a, w, s
-            return f"({w}'({{<<{r.choice(['', ''] + [x for x in ('2', '4', '8', '3') if int(x) < w])}{{{a}}}}}) | 1'd0)", w, False   # Verilator misplaces a source of less than a slice
+            if g.plain or any(isinstance(x.t, Vec) and x.t.param and a == x.name for x in c.sigs): return a, w, s   # W may differ between instances
+            g.casts.add(w)
+            return f"(b{w}_t'({{<<{r.choice(['', ''] + [x for x in ('2', '4', '8', '3') if int(x) < w])}{{{a}}}}}) | 1'd0)", w, False   # Verilator misplaces a source of less than a slice
         if q < 0.985:
             return f"({g.bit(d-1, c)} {r.choice(['&&', '||'])} {g.bit(d-1, c)})", 1, False
         fs = [f for f in c.funcs if not f.get("out")]
@@ -379,8 +386,9 @@ class Gen:
             if big and g.on("bounds"):
                 s = r.choice(big); c.read[s.name] = s; k = r.randint(0, s.t.n - t.n); return s.name + (f"[{k}:{k + t.n - 1}]" if not s.t.off and s.t.short else s.t.part(k + t.n - 1, k))
             if isinstance(t, Ua):
+                if t.n > 16 and holds_enum(t.e): v = g.value(t.e, d - 1, c); return "'{" + ", ".join([v] * t.n) + "}"
                 if t.n > 16: return "'{default:" + ("'0" if isinstance(t.e, (St, PkSt, Un)) else g.value(t.e, d - 1, c)) + "}"
-                if g.p(0.2) and g.default_ok and not isinstance(t.e, (St, PkSt, Us, Un)):
+                if g.p(0.2) and g.default_ok and not isinstance(t.e, (St, PkSt, Us, Un)) and (isinstance(t.e, En) or not holds_enum(t.e)):
                     return "'{default:" + g.value(t.e, d - 1, c) + "}"
                 return "'{" + ", ".join(g.value(t.e, d - 1, c) for _ in range(t.n)) + "}"
             return "'{" + ", ".join(f"{n}:{g.value(x, d-1, c)}" for n, x in t.fields) + "}"
@@ -405,7 +413,7 @@ class Gen:
         if isinstance(t, (St, Us, Un)):
             n, x = r.choice(t.fields); return g.target(f"{name}.{n}", x, c, 0.7)
         if isinstance(t, Pk): return g.target(f"{name}[{t.at(g.index(t.n, c, 1))}]", t.e, c, 0.7)
-        if t.w == 1 or t.word: return name, t
+        if t.w == 1 or t.word or is_part(name): return name, t
         q = r.random()
         if q < 0.4:
             hi = r.randrange(t.w); lo = r.randint(0, hi); return f"{name}{t.part(hi, lo)}", Vec(hi - lo + 1)
@@ -571,6 +579,7 @@ class Gen:
             fr = any(x["reads"] for x in m["funcs"])
             kind = "comb" if fr or g.p(0.5) else r.choice(["star", "list"])
             if kind != "comb" and not c.read: kind = "comb"
+            if kind == "list" and not all(packed(s.t) for s in c.read.values()): kind = "star"   # an event can't be a whole unpacked variable
             items = [(kind, body)]
         src = frozenset().union(*[s.src for s in c.read.values()]) if c.read else frozenset()
         for s in new: s.src = src
@@ -658,14 +667,15 @@ class Gen:
                 continue
             if latch_ok and g.p(0.12):
                 s = Sig(g.new("l"), g.type(), "Nn"); c = Ctx(sigs); q = r.random()
-                if g.four or g.plain or g.p(0.6): decl.append(f"{s.decl()} = {g.init(s.t)};")
+                alone = g.four or g.plain or g.p(0.6)   # nothing else may write what an always_latch writes
+                if alone: decl.append(f"{s.decl()} = {g.init(s.t)};")
                 else: decl.append(f"{s.decl()};"); items.append([f"initial {s.name} = {g.init(s.t)};"])   # the latch stores again after this
                 if not g.four and g.p(0.25):   # open only until the nonblocking stores of the start
                     en = g.new("en"); decl.append(f"logic {en} = 1;"); items.append([f"initial {en} <= 0;"])
-                    items.append([f"always_latch if ({en}) {s.name} {r.choice(['=', '<='])} {g.init(s.t)};"]); s.src = frozenset(); sigs.append(s); m["latch"] = True; continue
+                    items.append([f"{'always_latch' if alone else 'always @*'} if ({en}) {s.name} {r.choice(['=', '<='])} {g.init(s.t)};"]); s.src = frozenset(); sigs.append(s); m["latch"] = True; continue
                 pr = [x for x, d in regs if d == "P" and isinstance(x.t, Vec)]
                 nr = [x for x, d in regs if d == "N" and isinstance(x.t, Vec) and x.name in g.noreset]
-                hd = r.choice(["always_latch", "always @*" if not g.four and not g.plain else "always_latch"])
+                hd = r.choice(["always_latch" if alone else "always @*", "always @*" if not g.four and not g.plain else "always_latch"])
                 if q < 0.4: items.append([f"{hd} if (!clk) {s.name} = {g.value(s.t, 3, c)};"])
                 elif q < 0.7:
                     items.append([f"{hd} if (clk) {s.name} = {g.value(s.t, 3, c)};"]); s.src = frozenset("Pp")
@@ -747,7 +757,7 @@ class Gen:
                 how, active = g.reset_of(m, decl, items) if not g.four else ("", "!rst_n")
                 items.append([f"{kw} @({edge}{'' if sync or g.four else ' or ' + how}) begin", f"  if ({active}) begin"] + ["    " + l for l in rst] + ["  end else begin"] + ["    " + l for l in body] + ["  end", "end"])
             else: items.append([f"{kw} @({edge}) begin"] + ["  " + l for l in body] + ["end"])
-        for s in waits: items += g.process(s, sigs)
+        for s in waits: new = g.process(s, sigs); decl += [i[0] for i in new if len(i) == 1]; items += [i for i in new if len(i) > 1]
         for s in counts: items += g.assertion(s, sigs, top)
         if not g.four and not g.delay and g.on("reports", 0.7): g.reports(ck, sigs, decl, items)
         # Outputs: some are registers, some logic of everything not read yet.
@@ -826,7 +836,9 @@ class Gen:
             else: con.append(f".{s.name}({g.actual(s.t, c)})")
         for s in [] if ch["port"] else ch["outs"]:
             t = s.t
-            if isinstance(t, Vec) and not isinstance(t, En) and g.p(0.25): t = g.vec()   # another width or sign
+            if isinstance(t, Vec) and not isinstance(t, En) and g.p(0.25):   # another width or sign
+                t = g.vec()
+                if isinstance(t, En): t = Vec(t.w, t.signed)
             if isinstance(t, Ua) and g.on("bounds", 0.6): t = g.rebound(t)
             if isinstance(t, Vec) and not t.param and not isinstance(t, En) and t.w > 1 and g.on("joined", 0.4):   # two wires, or a part of one
                 if g.p(0.5):
@@ -874,7 +886,9 @@ class Gen:
         t = t.e if isinstance(t, Ua) else t
         return isinstance(t, Vec) and not isinstance(t, En) and not g.four and g.on("tied", 0.8)
 
-    def zero(g, t): return "'{default:'0}" if isinstance(t, Ua) else "'0"
+    def zero(g, t):
+        if isinstance(t, Ua): return "'{" + ", ".join([g.zero(t.e)] * t.n) + "}" if holds_enum(t.e) else "'{default:'0}"
+        return f"{t.word}'({t.w}'d0)" if isinstance(t, En) else "'0"
 
     def actual(g, t, c):
         """An input of an instance: a constant, a value with some constant bits, or any value."""
@@ -1014,7 +1028,7 @@ class Gen:
         elif isinstance(t, Vec) and not isinstance(t, En) and not t.param and not t.word and t.w > 1:
             c = g.r.randrange(1, t.w); out = [(n + t.part(t.w - 1, c), Vec(t.w - c)), (n + t.part(c - 1, 0), Vec(c))]
         else: return [(n, t)]
-        return [y for x in out for y in (g.split(*x) if len(out) < 9 and g.p(0.3) else [x])]
+        return [y for x in out for y in (g.split(*x) if len(out) < 9 and g.p(0.3) and not isinstance(t, Vec) else [x])]   # a part of a part is illegal
 
     def starts(g, path, ch):
         """Initial blocks that never wait. They write signals that nothing else writes at time 0, some of them one signal in parts."""
@@ -1172,8 +1186,8 @@ class Gen:
 
     def process_kind(g):
         """How a process waits, and the time at which it writes."""
-        r = g.r; k = r.choice(["edges", "late", "fork", "any", "none", "event", "while", "mailbox", "wait"])
-        if k != "any": return k, {"edges": "P", "while": "P", "late": "T", "event": "T"}.get(k, "N"), None
+        r = g.r; k = r.choice(["edges", "late", "argument", "fork", "any", "none", "event", "while", "mailbox", "wait"])
+        if k != "any": return k, {"edges": "P", "while": "P", "late": "T", "event": "T", "argument": "T"}.get(k, "N"), None
         return (k, "T", "disable fork;") if g.p(0.5) else (k, "N", "wait fork;")
 
     def process(g, s, sigs):
@@ -1186,6 +1200,9 @@ class Gen:
         if k == "edges": return [[B] + loc + [f"  {loop} begin", f"    @(posedge clk) {v} = {at('p')};", r.choice(["    @(negedge clk);", "    repeat (2) @(negedge clk);", "    @(posedge clk or negedge clk);"]),
                                 f"    {w} = {g.value(s.t, 2, Ctx([x for x in sigs if not x.src & {'p', 'n'}], locals_=[(v, s.t)]))};", "    @(posedge clk);", f"    {s.name} <= {at('p', 2, both)};", "  end", "end"]]
         if k == "late": return [[r.choice(["always begin", "initial forever begin"]), "  @(posedge clk);", "  #4;", f"  {s.name} {r.choice(['=', '<='])} {at('T', 3)};", "end"]]
+        if k == "argument":   # a task that waits after it was called and stores its argument then
+            f = g.new("tw"); return [[f"task automatic {f}(input {s.t.decl()} a);", "  @(posedge clk);", "  #4;", f"  {s.name} = a;", "endtask"],
+                                     [B] + loc + [f"  {loop} begin", "    @(negedge clk);", f"    {f}({at('n')});", "  end", "end"]]
         if k == "wait":
             q = [x for x in sigs if x.kind == "reg" and x.src == frozenset("P") and isinstance(x.t, Vec)]; hold = ""
             if q: x = r.choice(q); hold = f"wait ({x.name}{f'[{x.t.at(0)}]' if x.t.w > 1 and not x.t.word else ''} {r.choice(['==', '!='])} 0);"
@@ -1237,7 +1254,7 @@ class Gen:
             elif kind == "count":   # counts its own runs or reports
                 head = "always"; v = g.new("rv"); every = g.p(0.5); body = [f"static int {v} = 0;"] + ([f"{v} = {v} + 1;"] if every else []) + [f"if ({when}) begin"] + ([] if every else [f"  {v}++;"]) + ["  " + l for l in tell([v])] + ["end"]
             elif kind == "last":   # compares with the edge before
-                v = g.new("rv"); head = "always"; e = g.value(q, 1, c); body = [f"static {q.decl()} {v} = 0;", f"automatic {q.decl()} {v}_ = {e};", f"if ({v} != {v}_ && ({when})) begin"] + ["  " + l for l in tell([v])] + ["end", f"{v} = {v}_;"]
+                v = g.new("rv"); head = "always"; e = g.value(q, 1, c); body = [f"static {q.decl()} {v} = {g.zero(q)};", f"automatic {q.decl()} {v}_ = {e};", f"if ({v} != {v}_ && ({when})) begin"] + ["  " + l for l in tell([v])] + ["end", f"{v} = {v}_;"]
             elif kind == "case": body = [f"case ({n}[{r.randint(3, 4)} +: 2])"] + [x for i in r.sample(range(4), 2) for x in [f"  {i}: if ({when}) begin"] + ["    " + l for l in tell()] + ["  end"]] + ["  default: ;", "endcase"]
             elif kind == "loop": v = g.new("i"); body = [f"for (int {v} = 0; {v} < {r.randint(2, 4)}; {v}++) if (({n} >> {v}) % 32 == {r.randint(1, 30)}) begin"] + ["  " + l for l in tell([v])] + ["end"]
             else: body = [f"if (!rst_n) begin if ({n} > 0) $display(\"RP %0t {k} reset\", $time); end else if ({when}) begin"] + ["  " + l for l in tell()] + ["end"]; edge += r.choice([" or negedge rst_n", ""])
@@ -1416,7 +1433,7 @@ class Gen:
         ms = []
         for i in range(r.choice([0, 0, 1, 1, 2, 3]) if g.size >= 1 else r.choice([0, 0, 0, 1])): ms.append(g.module(f"m{i}", ms[-2:]))
         dut = g.module("dut", ms[-3:], True)
-        L = ["// verilator lint_off DUMMY" if False else f"// random design, seed {g.seed}"] + pack
+        L = ["// verilator lint_off DUMMY" if False else f"// random design, seed {g.seed}"]; casts = len(L); L += pack
         for m in g.modules: L += m
         cyc = 60
         T = ["module t(input logic clk);" if g.four else "module t;", "  logic rst_n = 1, clk2 = 0;" if g.four else f"  logic clk = 0, rst_n = {int(not g.rst0)}, clk2 = 0;", "  int cyc = 0;", f"  localparam int W = {dut['W']};", f"  logic [63:0] s0 = 64'h{r.getrandbits(64)|1:x}, s1 = 64'h{r.getrandbits(64)|2:x};"]
@@ -1455,6 +1472,8 @@ class Gen:
             if g.p(0.5): T += clk2 + ["  always #5 clk = ~clk;", f"  initial begin #8; repeat ({cyc}) begin {show} #5 {show} #5; end $finish; end",
                                f"  initial begin #7 {'' if g.rst0 else 'rst_n = 0; '}#20 rst_n = 1; #200 rst_n = 0; #20 rst_n = 1; end"]
             else: T += ([f"  initial begin #2; forever #{r.choice([13, 26])} clk2 = ~clk2; end"] if g.use2 else []) + ["  initial begin", f"    for (int k = 0; k < {cyc}; k++) begin", "      #5 clk = 1; #2 rst_n = (k % 23) != 3;", f"      #1 {show} #2 clk = 0;", f"      #3 {show}", "    end", "    $finish;", "  end"]
+        casts += "package pk;" in pack   # a package sees nothing outside
+        L[casts:casts] = [f"typedef logic [{w-1}:0] b{w}_t;" for w in sorted(g.casts)]
         return "\n".join(L + T + ["endmodule"]) + "\n"
 
 

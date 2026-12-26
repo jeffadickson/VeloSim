@@ -75,7 +75,7 @@ def velosim(folder, name="model", options=(), flags=("-O0",), settle="checked", 
     if code: return ("generator crashed" if code < 0 or code > 100 else "generator refused"), out
     defines = CLOCKED if outside_clock else SELF_DRIVEN
     headers = [] if flags[0] != "-O0" else compiled_header("velosim", '#include "velosim_verilated.hpp"\n', [f"-I{RUNTIME}"])
-    code, out = sh([CXX, "-std=c++20", *flags, "-pthread", "-w", "-I.", f"-I{RUNTIME}", *headers, *defines, HOST, *imported(folder), "-o", "model"], sub, 300)
+    code, out = sh(["g++" if name == "gcc" else CXX, "-std=c++20", *flags, "-pthread", "-w", "-I.", f"-I{RUNTIME}", *headers, *defines, HOST, *imported(folder), "-o", "model"], sub, 300)
     if code: return "bad C++", out
     code, out = sh(["./model"], sub, 30, VELOSIM_SETTLE=settle)
     if code: return ("model hangs" if code == -99 else "model crashed" if code < 0 else "model failed"), out[-3000:]

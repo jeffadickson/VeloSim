@@ -64,7 +64,7 @@ using Args = vector<string>;
 
 static std::atomic<bool> stopping{false};   // start nothing new. Designs that run are finished
 static fs::path source, tools, out, work;
-static string vfe, reader, verilator_program, cxx = "clang++-19", dotnet = "dotnet", python = "python3";
+static string vfe, reader, verilator_program, cxx = "clang++-19", dotnet = "dotnet", python = "python3", slang;   // slang: may be missing
 
 static string env_or(const char* name, string other) { const char* v = getenv(name); return v && *v ? v : other; }
 static string read(const fs::path& p) { std::ifstream f(p, std::ios::binary); return {std::istreambuf_iterator<char>(f), {}}; }
@@ -205,6 +205,7 @@ static const vector<Model> MODELS = {
     {"trace", {"--trace"}, {"-O0", "-DVS_TRACE=1"}, "checked"}, {"save", {"--save-state"}, {"-O0"}, "plain"},
     {"nofold", {"--no-fold-wires"}, {"-O0"}, "checked"},        {"share", {"--share-code", "0"}, {"-O0"}, "checked"},
     {"check", {}, {"-O0", "-DVELOSIM_CHECK_SETTLE"}, "plain"},  {"vector", {}, {"-O3", "-march=native"}, "plain"},
+    {"gcc", {}, {"-O3", "-march=native"}, "plain"},   // the same with g++: the two compilers have different faults
     {"groups", {"--random-groups", "1"}, {"-O0", "-DVELOSIM_CHECK_SETTLE"}, "checked"}, {"groups2", {"--random-groups", "2"}, {"-O0", "-DVELOSIM_CHECK_SETTLE"}, "checked"},
     {"four", {"--four-state"}, {"-O0"}, "checked"}};
 static const Model BASE{"model", {}, {"-O0"}, "checked"};
@@ -290,7 +291,8 @@ static Outcome velosim(const fs::path& folder, const Model& m, bool outside_cloc
     if (r.code) return fail(r.code == TIMEOUT ? "generator hangs" : r.code < 0 || r.code > 100 ? "generator crashed" : "generator refused", r.text());
     Args defines{"-DVS_TIMING_LOOP=1", "-DVS_SIM_TIME=1100ULL", "-DVS_MULT=1ULL"};
     if (!outside_clock) defines.push_back("-DVS_SELF_DRIVEN=1");
-    r = sh(Args{cxx, "-std=c++20"} + m.flags + Args{"-pthread", "-w", "-I.", "-I" + runtime().string()} + (m.flags[0] == "-O0" ? velosim_headers : vector_headers) + defines +
+    const bool gcc = m.name == "gcc";
+    r = sh(Args{gcc ? "g++" : cxx, "-std=c++20"} + m.flags + Args{"-pthread", "-w", "-I.", "-I" + runtime().string()} + (gcc ? Args{} : m.flags[0] == "-O0" ? velosim_headers : vector_headers) + defines +
            Args{source / "tools/M10Qualification/upstream_host.cpp"} + (imports(folder) ? Args{velosim_functions} : Args{}) + Args{"-fuse-ld=gold", "-o", "model"}, sub, 600);
     if (r.code) return fail(r.code == TIMEOUT ? "C++ takes too long" : "bad C++", r.text());
     return run_model(sub, m.settle);
@@ -332,6 +334,22 @@ static Outcome icarus(const fs::path& folder) {
     return r.code ? fail("Icarus failed", r.text()) : ok(plain_output(r.text()));
 }
 
+// Whether slang takes a design as legal: "legal", "illegal", or "not judged" if slang can't be run. Only a help to sort refusals.
+static string by_slang(const fs::path& folder) {
+    if (slang.empty()) return "not judged";
+    const auto r = sh({slang, "--single-unit", "--top", "t", "-Wnone", "--error-limit=0", "t.sv"}, folder, 60, false);
+    if (!r.code) return "legal";
+    bool any = false;
+    std::istringstream s(r.text());
+    for (string l; std::getline(s, l);) {
+        if (!has(l, ": error: ")) continue;
+        // slang is stricter than the standard with `<= #1` in a task, and with a unique case without a match in a constant function.
+        if (!has(l, "cannot contain blocking timing controls") && !has(l, "case statement matched value")) return "illegal";
+        any = true;
+    }
+    return any ? "legal" : "not judged";
+}
+
 // ---------------------------------------------------------------- judging
 
 struct Plan { bool four; string partner; double size; bool plain = false; };   // plain: a design that Icarus can read
@@ -340,9 +358,10 @@ static Plan plan(long seed) {
     const long r = seed % 10;
     if (r == 0) return {true, "four", 0.3};
     if (r == 1) return {false, "share", 0.9};   // small designs rarely have equal instances
-    if (r == 2 || r == 5 || r == 8) return {false, "vector", 0.3};
+    if (r == 4 && seed / 10 % 3 == 0) return {false, "gcc", 0.3};
+    if (r == 2 || r == 4 || r == 5 || r == 8 || (r == 9 && seed / 10 % 2)) return {false, "vector", 0.3};   // as users build models
     if (r == 3 || r == 7) return {false, "check", 0.3, true};
-    return {false, own[(seed / 10 + r) % 6], 0.3};
+    return {false, own[(seed / 20 + r) % 6], 0.3};
 }
 // Small examples of earlier failures: tools/Hunter/cases, and new/ and done/ of the output folder. Each is run once on every new
 // VeloSim, and one design of ten is a variation of one, to find related faults.
@@ -400,8 +419,16 @@ static vector<Finding> judge(const fs::path& folder, const Plan& p) {
     const Outcome other = verilator(folder);
     if (other.is_err()) {
         const bool both_fatal = !works && base.error().kind == "model failed" && other.error().kind == "Verilator's model failed";   // its own $fatal
-        if (!found.empty() && (found[0].group == "CHECK" || both_fatal)) found.clear();   // neither accepts it
         found.push_back({"REFUSED", "verilator", other.error().kind, brief(other.error().text)});
+        const Outcome third = icarus(folder);   // proves something only if it runs
+        if (!works) {
+            if (found[0].group == "CHECK" && third.is_ok()) found[0].detail += " (Icarus runs it)";
+            else if (found[0].group == "CHECK" || both_fatal) found[0].group = "REFUSED";   // neither accepts it
+        } else if (third.is_ok()) {
+            if (const auto d = first_difference(base.value(), third.value()); d.empty()) found.push_back({"ICARUS", "icarus", "agrees", ""});
+            else if (has(third.value(), "x") || has(third.value(), "X")) found.push_back({"REFUSED", "icarus", "Icarus gives an x", d});
+            else found.push_back({"LOOK", "icarus", "DIFFERENT", d + " (Verilator refuses it)"});
+        } else found.push_back({"REFUSED", "icarus", third.error().kind, brief(third.error().text)});
         return found;
     }
     if (!works) return found;
@@ -454,6 +481,42 @@ static bool repeats(const string& s) {   // and remembers it
 }
 static size_t folders(const char* name) { size_t n = 0; std::error_code e; for (auto& p : fs::directory_iterator(out / name, e)) n += p.is_directory(); return n; }
 
+// Who refuses a design and why, for this VeloSim. The keys in counts: "who: ...", "why: ...", and "eg: ..." with the last seed of a reason.
+static string reason(const string& text) {   // without place, names and numbers
+    string r, line = text.substr(0, text.find(" / "));
+    if (const size_t at = line.find("t.sv:"); at != line.npos) {
+        const size_t end = line.find(": ", at);
+        if (end != line.npos) line = line.substr(end + 2);
+    }
+    bool quoted = false;
+    for (const char c : signature(line)) { if (c == '\'') { if (!quoted) r += "'..'"; quoted = !quoted; } else if (!quoted) r += c == '"' || c == '\\' ? ' ' : c; }
+    return r.substr(0, 110);
+}
+static void count_refusal(long seed, const fs::path& folder, const vector<Finding>& found) {
+    const Finding *ours = nullptr, *theirs = nullptr;
+    for (auto& f : found) {
+        if ((f.partner == "velosim" || f.partner == "four") && has(f.kind, "refused")) ours = &f;
+        if (f.partner == "verilator" && f.group == "REFUSED") theirs = &f;
+    }
+    if (!ours && !theirs) return;
+    const string law = by_slang(folder);
+    const Finding& f = ours ? *ours : *theirs;
+    const string who = ours && theirs ? "both" : theirs ? "only Verilator" : ours->partner == "four" ? "only the four-state model" : "only VeloSim";
+    const string why = who + ", " + law + ": " + (f.kind == "Verilator refused" || has(f.kind, "refused") ? "" : f.kind + ", ") + reason(f.detail);
+    Log::info("refused", {{"seed", int64_t(seed)}, {"who", who}, {"slang", law}, {"detail", f.detail}});
+    std::lock_guard l(books);
+    const long version = long(std::hash<string>{}(commit) >> 2);
+    if (counts["refusals of"] != version) {
+        std::erase_if(counts, [](auto& x) { return x.first.starts_with("who: ") || x.first.starts_with("why: ") || x.first.starts_with("eg: "); });
+        counts["refusals of"] = version;
+    }
+    ++counts["who: " + who];
+    ++counts["who: " + law];
+    ++counts["why: " + why];
+    counts["eg: " + why] = seed;
+}
+static long counted(const string& name) { const auto i = counts.find(name); return i == counts.end() ? 0 : i->second; }
+
 static void save_state() {
     std::lock_guard l(books);
     const long from = running.empty() ? next_seed : std::min(next_seed, *running.begin());
@@ -483,6 +546,12 @@ static void status(const string& doing, long this_run) {
       << counts["reruns"] << " reruns of earlier failures, and " << counts["unsound variations"] << " variations of them left out as unsound\n"
       << counts["unsteady"] << " failed once but not when tried again\n"
       << folders("pending") << " waiting for the shrinker\n" << folders("new") << " new failures, in findings.md\n";
+    vector<std::pair<long, string>> why;
+    for (auto& [k, n] : counts) if (k.starts_with("why: ")) why.push_back({n, k.substr(5)});
+    std::sort(why.rbegin(), why.rend());
+    s << "\nRefused since this VeloSim: " << counted("who: only Verilator") << " only by Verilator, " << counted("who: only the four-state model") << " only by the four-state model, "
+      << counted("who: only VeloSim") << " only by VeloSim, " << counted("who: both") << " by both. slang takes " << counted("who: legal") << " as legal and " << counted("who: illegal") << " as illegal\n";
+    for (size_t i = 0; i < std::min<size_t>(8, why.size()); ++i) s << "  " << why[i].first << " x " << why[i].second << " (seed " << counted("eg: " + why[i].second) << ")\n";
     write(out / "status.txt", s.str());
 }
 
@@ -502,6 +571,8 @@ static void live_status(const string& state, long this_run, double rate) {
     number("total", double(counts["designs"])), number("today", counts["day"] == atol(now("%Y%m%d").c_str()) ? double(counts["today"]) : 0), number("this_run", double(this_run));
     number("rate", std::round(rate * 10) / 10), number("agree", double(counts["agree"])), number("refused", double(counts["REFUSED"])), number("verilator", double(counts["VERILATOR"]));
     number("repeats", double(counts["repeat"])), number("unsteady", double(counts["unsteady"])), number("reruns", double(counts["reruns"]));
+    number("refused_verilator", double(counted("who: only Verilator"))), number("refused_four", double(counted("who: only the four-state model")));
+    number("refused_velosim", double(counted("who: only VeloSim"))), number("refused_both", double(counted("who: both"))), number("illegal", double(counted("who: illegal")));
     number("icarus_agrees", double(counts["icarus agrees"])), number("icarus_differs", double(counts["icarus differs"]));
     number("pending", double(folders("pending"))), number("new", double(folders("new"))), number("done", double(folders("done")));
     s << "\n}\n";
@@ -720,6 +791,7 @@ static void one(long seed) {
                 f.group = "unsteady";
             }
         }
+        count_refusal(seed, folder, found);
     }
     {
         std::lock_guard l(books);
@@ -734,7 +806,7 @@ static void one(long seed) {
     }
     for (auto& f : found) {
         if (f.group == "VERILATOR") drop(seed, f, "judged");
-        if (f.group == "LOOK") drop(seed, f, "Icarus is alone");
+        if (f.group == "LOOK") drop(seed, f, has(f.detail, "Verilator refuses") ? "only Icarus to compare with" : "Icarus is alone");
         if (f.group != "VELOSIM" && f.group != "CHECK") continue;
         if (const auto* from = varied(seed); from && (is_open(*from) || !fs::exists(*from))) {
             { std::lock_guard l(books); ++counts["repeat"]; }
@@ -798,7 +870,7 @@ int main(int argc, char** argv) {
         else { fprintf(stderr, "unknown option %s\n", a.c_str()); return 2; }
     }
     vfe = env_or("VFE", ""), reader = env_or("READER", ""), verilator_program = env_or("VERILATOR", "verilator");
-    cxx = env_or("CXX", cxx), dotnet = env_or("DOTNET", dotnet);
+    cxx = env_or("CXX", cxx), dotnet = env_or("DOTNET", dotnet), slang = env_or("SLANG", "");
     if (source.empty() || out.empty() || work.empty() || !fs::exists(vfe) || !fs::exists(reader)) {
         fprintf(stderr, "set --source, --out and --work, and VFE, READER and VERILATOR in the environment\n");
         return 2;

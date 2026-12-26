@@ -30,7 +30,7 @@ MODELS = {"trace": (["--trace"], ["-O0", "-DVS_TRACE=1"], "checked"), "save": ([
           "check": ([], ["-O0", "-DVELOSIM_CHECK_SETTLE"], "plain"),
           "groups": (["--random-groups", "1"], ["-O0", "-DVELOSIM_CHECK_SETTLE"], "checked"),
           "groups2": (["--random-groups", "2"], ["-O0", "-DVELOSIM_CHECK_SETTLE"], "checked"),
-          "O3": ([], ["-O3"], "plain"), "vector": ([], ["-O3", "-march=native"], "plain"), "four": (["--four-state"], ["-O0"], "checked")}
+          "O3": ([], ["-O3"], "plain"), "vector": ([], ["-O3", "-march=native"], "plain"), "gcc": ([], ["-O3", "-march=native"], "plain"), "four": (["--four-state"], ["-O0"], "checked")}
 
 
 def compare(folder, partners):

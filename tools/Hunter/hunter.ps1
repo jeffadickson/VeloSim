@@ -83,7 +83,7 @@ function Format-Status($r) {
         & $line 'Designs in total' $d.total
         ''
         & $line 'Agree' $d.agree '' 'green'
-        & $line 'Refused' $d.refused 'Verilator or the four-state model cannot read them'
+        & $line 'Refused' $d.refused "now: Verilator $($d.refused_verilator), four-state $($d.refused_four), both $($d.refused_both)"
         & $line 'Verilator''s faults' $d.verilator 'known, only counted'
         & $line 'Repeats' $d.repeats 'of a failure that is reported'
         & $line 'Compared with Icarus' ($d.icarus_agrees + $d.icarus_differs) "$($d.icarus_differs) differ"
