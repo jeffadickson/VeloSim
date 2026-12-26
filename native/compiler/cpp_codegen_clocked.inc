@@ -17,7 +17,7 @@ int first_clocked() const { return static_cast<int>(cells_.size() + watches_.siz
 bool commits_groups() const { return !clocked_owner_.empty(); }
 
 bool may_skip_clocked() const {
-    if (!compat() || !opts_.inline_processes || cov_active_ || any_force_ || timed_masks_ || opts_.savable || object_nba_ || opts_.emit_vpi ||
+    if (!compat() || !opts_.inline_processes || cov_active_ || host_forces() || timed_masks_ || opts_.savable || object_nba_ || opts_.emit_vpi ||
         delayed_edges_ || startup_edges_ || (has_delay_ && !oscillators_.empty())) return false;
     size_t code = 0, largest = 0; // One large process runs nearly every time
     for (int i : parts_[0].seq) {
@@ -196,6 +196,16 @@ void plan_clocked_cells(const std::unordered_map<int, const Sig*>& sigs, const s
     for (const auto& f : fns_)
         if (f->generated)
             for (int x : f->rwset.reads) readers[x] += 2;
+    // Register files keep their fields in one variable, and each field has a process. Such processes are independent.
+    std::unordered_map<int, std::vector<int>> clocked_writers;
+    for (int i : parts_[0].seq)
+        for (int w : items_[static_cast<size_t>(i)]->rw.writes) clocked_writers[w].push_back(i);
+    const auto apart_from_others = [&](int item, int w) {
+        const auto& all = clocked_writers[w];
+        if (!sigs.contains(w) || writers[w] != static_cast<int>(all.size())) return false; // Others write it too
+        const Access& own = items_[static_cast<size_t>(item)]->rw.writes;
+        return std::none_of(all.begin(), all.end(), [&](int i) { return i != item && own.overlaps(items_[static_cast<size_t>(i)]->rw.writes, w); });
+    };
     struct Open { int cell = -1; size_t size = 0; std::set<int> near; };
     std::map<std::vector<std::pair<int, bool>>, Open> open; // By clock
     for (int i : parts_[0].seq) {
@@ -205,7 +215,7 @@ void plan_clocked_cells(const std::unordered_map<int, const Sig*>& sigs, const s
         const bool reports = silent != it.code;
         if (reached_code(it.code) != it.code || !only_computes(silent)) continue;
         const bool stays = std::all_of(it.rw.writes.begin(), it.rw.writes.end(), [&](int w) {
-            if (writers[w] > 1) return false;
+            if (writers[w] > 1 && !apart_from_others(i, w)) return false;
             if (const auto s = sigs.find(w); s != sigs.end()) {
                 if (s->second->vkind != 0 || s->second->mixed || s->second->top_port) return false;
                 if (!stored_at_once_.count(w)) return !reports && !s->second->shadow.empty();
@@ -251,9 +261,14 @@ void plan_group_commits() {
     std::unordered_set<int> shadowed;
     for (const Sig* s : parts_[0].nba_sigs)
         if (!s->shadow.empty() && !direct_regs_.count(s->id)) shadowed.insert(s->id);
-    for (const auto& [i, cell] : clocked_cell_)
-        for (int w : items_[static_cast<size_t>(i)]->rw.writes)
-            if (shadowed.count(w) && !stored_at_once_.count(w)) clocked_owner_[w] = cell - first_clocked();
+    constexpr int outside = -1; // Not in a group
+    std::unordered_map<int, std::set<int>> cells; // That write each register
+    for (int i : parts_[0].seq) {
+        const auto cell = clocked_cell_.find(i);
+        for (int w : items_[static_cast<size_t>(i)]->rw.writes) cells[w].insert(cell == clocked_cell_.end() ? outside : cell->second);
+    }
+    for (const auto& [w, by] : cells)
+        if (by.size() == 1 && *by.begin() != outside && shadowed.count(w) && !stored_at_once_.count(w)) clocked_owner_[w] = *by.begin() - first_clocked();
 }
 
 std::string all_groups() const { return "vsim_rt::all_groups<" + std::to_string(clocked_cells_) + ">()"; }
@@ -327,15 +342,15 @@ template<class Start> std::vector<std::pair<int, std::string>> clocked_calls(con
 // Proves in a test build that a call which is left out would have changed nothing.
 std::string clocked_proof(int group, const std::string& call) const {
     std::string save, compare;
-    for (const auto& [i, cell] : clocked_cell_) {
-        if (cell != group) continue;
-        for (int w : items_[static_cast<size_t>(i)]->rw.writes)
-            if (const auto s = proof_sigs_.find(w); s != proof_sigs_.end() && !stored_at_once_.count(w)) {
-                const std::string old = "_old" + std::to_string(w);
-                save += "const auto " + old + " = " + s->second->shadow + "; ";
-                compare += " if (!(" + old + " == " + s->second->shadow + ")) { std::fputs(\"VELOSIM_CHECK_SETTLE " + cstr(s->second->cpp) + "\\n\", stderr); std::abort(); }";
-            }
-    }
+    std::set<int> written; // Several of its processes may write to parts of one register
+    for (const auto& [i, cell] : clocked_cell_)
+        if (cell == group) written.insert(items_[static_cast<size_t>(i)]->rw.writes.begin(), items_[static_cast<size_t>(i)]->rw.writes.end());
+    for (int w : written)
+        if (const auto s = proof_sigs_.find(w); s != proof_sigs_.end() && !stored_at_once_.count(w)) {
+            const std::string old = "_old" + std::to_string(w);
+            save += "const auto " + old + " = " + s->second->shadow + "; ";
+            compare += " if (!(" + old + " == " + s->second->shadow + ")) { std::fputs(\"VELOSIM_CHECK_SETTLE " + cstr(s->second->cpp) + "\\n\", stderr); std::abort(); }";
+        }
     if (compare.empty()) return {}; // It stores to memories only
     return "\n#ifdef VELOSIM_CHECK_SETTLE\n            else { " + save + call + compare + " }\n#endif";
 }
