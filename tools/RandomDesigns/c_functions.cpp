@@ -1,4 +1,4 @@
-// The C functions that random designs import. gen.py declares them (C_FUNCTIONS). All are pure.
+// The C functions that random designs import. gen.py declares them (C_FUNCTIONS). None keeps a state.
 #include "svdpi.h"
 #include <cstdint>
 #include <cstring>
@@ -27,5 +27,12 @@ void c_not(const svLogicVecVal* a, svLogicVecVal* z) {
 void c_reverse(const svOpenArrayHandle a, const svOpenArrayHandle z) {
     int lo = svLow(a, 1), hi = svHigh(a, 1), to = svHigh(z, 1);
     for (int i = lo; i <= hi; ++i) *static_cast<int*>(svGetArrElemPtr1(z, to - (i - lo))) = *static_cast<int*>(svGetArrElemPtr1(a, i));
+}
+void c_turn(int* a, int b) { *a = int((uint32_t(*a) << 7 | uint32_t(*a) >> 25) + uint32_t(b)); }
+// Exchanges a and b and turns the bits of b around. Returns whether they were the same.
+int c_swap(svBitVecVal* a, svBitVecVal* b) {
+    int same = 1;
+    for (int i = 0; i < 4; ++i) { const svBitVecVal x = a[i]; same &= x == b[i]; a[i] = b[i]; b[i] = ~x; }
+    return same;
 }
 }
