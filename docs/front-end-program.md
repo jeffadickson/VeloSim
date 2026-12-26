@@ -26,16 +26,17 @@ snapshot, `csharp/cli`, holds the native `vfe-cs` alone, or `vfe-cs.dll` with it
 
 On 2026-12-26, with the front end of ed404d6 on x86-64 Linux, both kinds gave the same exit codes and messages and the same
 `.uhdm` files, byte for byte, on 4,003 sources: Verilator's `t/*.v` and `t/*.sv`, `tests/native/*.sv` and old crash cases. So
-did 28 whole designs. Code nested too deeply gets the same error from both. Four processors, seconds and peak memory:
+did 28 whole designs. Code nested too deeply gets the same error from both. Seconds and peak memory on a cloud machine with four
+processors:
 
 | Design | `.uhdm` | Native | With .NET |
 |---|---|---|---|
-| AES | 0.2 MB | 0.03 s, 25 MB | 0.6 s, 61 MB |
+| AES | 0.2 MB | 0.05 s, 24 MB | 0.6 s, 61 MB |
 | VeeR EH1 | 16 MB | 1.4 s, 297 MB | 4.3 s, 337 MB |
-| VeeR EH2 | 48 MB | 4.3 s, 612 MB | 9.7 s, 659 MB |
-| XiangShan | 226 MB | 17 s, 2.5 GB | 20 s, 2.6 GB |
-| XuanTie C910 | 325 MB | 27 s, 3.6 GB | 30 s, 3.6 GB |
-| NVDLA | 733 MB | 56 to 66 s, 6.8 GB | 61 to 67 s, 6.9 GB |
+| VeeR EH2 | 48 MB | 4.8 s, 612 MB | 9.7 s, 659 MB |
+| XiangShan | 226 MB | 17 to 20 s, 2.5 GB | 20 to 21 s, 2.5 GB |
+| XuanTie C910 | 325 MB | 27 to 29 s, 3.6 GB | 29 to 30 s, 3.6 GB |
+| NVDLA | 733 MB | 55 to 66 s, 6.8 GB | 57 to 67 s, 6.9 GB |
 
-EH2 and the smaller designs were timed with four running at once in the .NET column. NVDLA's native times are from before
-`OptimizationPreference` was set to `Speed`, which saves about 5% on the C910.
+The first three ran four at a time, the others alone and in turns. The machine's speed varies: one run of NVDLA took 88 s native,
+and one took 115 s with .NET.
