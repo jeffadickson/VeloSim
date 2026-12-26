@@ -68,6 +68,7 @@ std::string delay_ticks(Node* delay) {
 bool emit_late_store(Node* s, std::string& o, int in) {
     if (!use_coro_ || !stores_late(s, cur_scope_, cur_fn_)) return false;
     Node* dc = ref1(s, "Delay_control");
+    if (ref1(s, "Event_control")) return false;
     Node* lhs = ref1(s, "Lhs");
     Node* rhs = ref1(s, "Rhs");
     uint64_t literal = 0;

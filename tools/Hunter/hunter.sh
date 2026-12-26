@@ -59,6 +59,8 @@ while [ ! -e "$ROOT/stop" ]; do
         else say "the build failed, see $ROOT/build-*.log"; exit 1; fi
     fi
     TOOLS=$SRC/VeloSim/tools/RandomDesigns; [ -e "$SRC/VeloSim/tools/Hunter/hunter.cpp" ] || TOOLS=$HERE/../RandomDesigns
+    rm -rf "$ROOT/tools"; mkdir "$ROOT/tools"; cp -r "$TOOLS" "$TOOLS/../Hunter" "$ROOT/tools/"   # so that nobody changes them during a run
+    TOOLS=$ROOT/tools/RandomDesigns
     clang++-19 -std=c++2c -O3 -march=native -Wall -Wextra -pthread -isystem "$SRC/RailwayForge/ports/cpp26/include" \
         -isystem "$SRC/LogForge/sdks/cpp/include" "$TOOLS/../Hunter/hunter.cpp" -o "$ROOT/hunter" || exit 1
     export VFE=$SRC/velosim-frontend/csharp/src/Vfe.Cli/bin/Release/net11.0/vfe-cs.dll READER VELOSIM_SOURCE=$SRC/VeloSim

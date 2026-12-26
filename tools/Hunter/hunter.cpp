@@ -201,6 +201,7 @@ static const vector<Model> MODELS = {
     {"trace", {"--trace"}, {"-O0", "-DVS_TRACE=1"}, "checked"}, {"save", {"--save-state"}, {"-O0"}, "plain"},
     {"nofold", {"--no-fold-wires"}, {"-O0"}, "checked"},        {"share", {"--share-code", "0"}, {"-O0"}, "checked"},
     {"check", {}, {"-O0", "-DVELOSIM_CHECK_SETTLE"}, "plain"},  {"vector", {}, {"-O3", "-march=native"}, "plain"},
+    {"groups", {"--random-groups", "1"}, {"-O0", "-DVELOSIM_CHECK_SETTLE"}, "checked"}, {"groups2", {"--random-groups", "2"}, {"-O0", "-DVELOSIM_CHECK_SETTLE"}, "checked"},
     {"four", {"--four-state"}, {"-O0"}, "checked"}};
 static const Model BASE{"model", {}, {"-O0"}, "checked"};
 static const Model& model(const string& name) { return *std::find_if(MODELS.begin(), MODELS.end(), [&](auto& m) { return m.name == name; }); }
@@ -329,12 +330,12 @@ static Outcome icarus(const fs::path& folder) {
 
 struct Plan { bool four; string partner; double size; };
 static Plan plan(long seed) {
-    static const char* const own[] = {"trace", "save", "check", "nofold"};
+    static const char* const own[] = {"trace", "save", "check", "nofold", "groups", "groups2"};
     const long r = seed % 10;
     if (r == 0) return {true, "four", 0.3};
     if (r == 1) return {false, "share", 0.9};   // small designs rarely have equal instances
     if (r == 2 || r == 5 || r == 8) return {false, "vector", 0.3};
-    return {false, own[(seed / 10 + r) % 4], 0.3};
+    return {false, own[(seed / 10 + r) % 6], 0.3};
 }
 static Args generator(long seed) {
     const Plan p = plan(seed);
