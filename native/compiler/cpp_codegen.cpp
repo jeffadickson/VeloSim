@@ -5629,6 +5629,9 @@ protected:
                 if (!at.ok || at.fill) return nullptr;
                 elems.back() = indexed_elem(elems.back(), const_s64(at));
             }
+            // A variable hides an instance with the same name further out.
+            if (const auto kind = elems[0]->object_type(); kind == OT::RefObj || kind == OT::BitSelect)
+                if (const Ref root = kind == OT::RefObj ? resolve_ref(elems[0]) : base_of(elems[0]); root.sig || root.arr) return nullptr;
             Node* sc = nullptr;
             size_t idx = 1;
             std::string nm0 = scope_elem_name(elems[0]);
