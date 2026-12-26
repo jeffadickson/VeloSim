@@ -79,14 +79,25 @@ def reconcile(tests, root):
         yield row
 
 
+def front_end_files(root):
+    """The files of the C# front end in a campaign: vfe-cs.dll with its libraries, or the native program alone."""
+    cli = "csharp/cli/"
+    if not (root / cli / "vfe-cs.dll").exists():
+        for name in ("vfe-cs", "vfe-cs.exe"):
+            if (root / cli / name).exists():
+                return (cli + name,)
+    return tuple(cli + name for name in ("vfe-cs.dll", "Vfe.dll", "RailwayForge.dll", "vfe-cs.deps.json",
+                                         "vfe-cs.runtimeconfig.json"))
+
+
 def campaign_backend(root, env):
     """Tie the selected adapter to this extraction's actual compiler inputs."""
     if "VELOSIM_CSHARP_CLI" not in env:
         return "native"
-    targets = {"CLI": "cli/vfe-cs.dll", "READER": "reader", "RUNTIME": "runtime"}
+    targets = {"CLI": front_end_files(root)[0], "READER": "csharp/reader", "RUNTIME": "csharp/runtime"}
     for name, relative in targets.items():
         key = "VELOSIM_CSHARP_" + name
-        if not env.get(key) or Path(env[key]).resolve() != (root / "csharp" / relative).resolve():
+        if not env.get(key) or Path(env[key]).resolve() != (root / relative).resolve():
             raise ValueError(f"{key} must identify the campaign snapshot")
     return "csharp"
 
@@ -99,9 +110,7 @@ def campaign_hashes(root, backend):
     if backend == "native":
         files.append("velosim_cc")
     elif backend == "csharp":
-        files.extend(("csharp/reader", "csharp/cli/vfe-cs.dll", "csharp/cli/Vfe.dll",
-                      "csharp/cli/RailwayForge.dll", "csharp/cli/vfe-cs.deps.json",
-                      "csharp/cli/vfe-cs.runtimeconfig.json", "csharp/runtime/velosim_lv.hpp",
+        files.extend(("csharp/reader", *front_end_files(root), "csharp/runtime/velosim_lv.hpp",
                       "csharp/runtime/velosim_vpi_decls.h", "csharp/runtime/velosim_verilated.hpp"))
         # A run made before the solver existed has no such file.
         if (root / "csharp/runtime/velosim_solver.hpp").exists():

@@ -6,7 +6,7 @@
 with libFuzzer, Release builds of the front end with its Vfe.FuzzTests, and the generator:
 
 ```sh
-export VFE=.../Vfe.Cli/bin/Release/net11.0/vfe-cs.dll READER=.../velosim_csharp_uhdm FRONTEND=.../velosim-frontend
+export VFE=.../vfe-cs READER=.../velosim_csharp_uhdm FRONTEND=.../velosim-frontend
 python3 tools/fuzz/nightly.py --minutes 55 --jobs 8 --out ~/fuzz-nightly
 ```
 

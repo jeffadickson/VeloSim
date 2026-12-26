@@ -1,6 +1,7 @@
 # VeloSim
 
 [CPU instructions for models](docs/model-cpu-setting.md) covers the `--cpu` setting. [The two versions of a model](docs/model-versions.md) covers `VELOSIM_SETTLE`.
+[The C# front end as a program](docs/front-end-program.md) explains the native build of `vfe-cs` and how to make each kind.
 [Apple silicon and Windows on ARM](docs/arm-support.md) lists what was checked there and the rules for portable code.
 [Signals of interest](docs/signals-of-interest.md) is the design rule for fast models.
 

@@ -11,10 +11,10 @@ function(check_reduction_limit)
 endclass
 module t; Bound b; endmodule
 ]=])
-  execute_process(COMMAND "${DOTNET}" "${cli_path}" --uhdm "${graph}" "${source}"
+  execute_process(COMMAND ${front_end} --uhdm "${graph}" "${source}"
     TIMEOUT 300 COMMAND_ERROR_IS_FATAL ANY)
   file(SHA256 "${dir}/bound.uhdm" before)
-  execute_process(COMMAND "${DOTNET}" "${cli_path}" --uhdm "${graph}" "${source}"
+  execute_process(COMMAND ${front_end} --uhdm "${graph}" "${source}"
     --constraint-array-limit 3 TIMEOUT 300 RESULT_VARIABLE rc ERROR_VARIABLE diag)
   file(SHA256 "${dir}/bound.uhdm" after)
   if(NOT rc STREQUAL "1" OR NOT before STREQUAL after OR
@@ -23,13 +23,13 @@ module t; Bound b; endmodule
   endif()
   managed_path(fresh "${dir}/fresh.uhdm")
   foreach(bad IN ITEMS -1 2147483648 x)
-    execute_process(COMMAND "${DOTNET}" "${cli_path}" --uhdm "${fresh}" "${source}"
+    execute_process(COMMAND ${front_end} --uhdm "${fresh}" "${source}"
       --constraint-array-limit "${bad}" TIMEOUT 300 RESULT_VARIABLE rc ERROR_VARIABLE diag)
     if(NOT rc STREQUAL "1" OR NOT diag MATCHES "nonnegative array limit" OR EXISTS "${dir}/fresh.uhdm")
       message(FATAL_ERROR "Malformed limit accepted or misreported ${bad} ${diag}")
     endif()
   endforeach()
-  execute_process(COMMAND "${DOTNET}" "${cli_path}" --uhdm "${fresh}" "${source}"
+  execute_process(COMMAND ${front_end} --uhdm "${fresh}" "${source}"
     --constraint-array-limit 4 TIMEOUT 300 COMMAND_ERROR_IS_FATAL ANY)
   if(NOT EXISTS "${dir}/fresh.uhdm")
     message(FATAL_ERROR "Missing graph at exact size boundary")
@@ -39,7 +39,7 @@ module t; Bound b; endmodule
   file(WRITE "${dir}/plain.sv" "${code}")
   managed_path(plain "${dir}/plain.sv")
   managed_path(result "${dir}/plain.uhdm")
-  execute_process(COMMAND "${DOTNET}" "${cli_path}" --uhdm "${result}" "${plain}"
+  execute_process(COMMAND ${front_end} --uhdm "${result}" "${plain}"
     --constraint-array-limit 3 TIMEOUT 300 COMMAND_ERROR_IS_FATAL ANY)
   if(NOT EXISTS "${dir}/plain.uhdm")
     message(FATAL_ERROR "Plain reduction misclassified")

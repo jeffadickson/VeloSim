@@ -8,6 +8,14 @@ from pathlib import Path
 import shlex
 
 
+def front_end():
+    """The program that starts the C# front end, and its first arguments: vfe-cs itself, or .NET with vfe-cs.dll."""
+    cli = os.environ["VELOSIM_CSHARP_CLI"]
+    if cli.endswith(".dll"):
+        return os.environ.get("VELOSIM_CSHARP_DOTNET", "dotnet"), [cli]
+    return str(Path(cli).resolve()), []
+
+
 def divided(model):
     """The words before a Clang command that build the model in several parts, with the runtime compiled ahead.
 
@@ -58,9 +66,9 @@ class EmbeddedModel:
         child = Path(test.obj_dir + "_child", "model")
         child.mkdir()
         graph = child / "source.uhdm"
-        dotnet = os.environ.get("VELOSIM_CSHARP_DOTNET", "dotnet")
-        test.step("elaborate", 300, [dotnet, test.managed(dotnet, os.environ["VELOSIM_CSHARP_CLI"]), "--no-skip-identical", "--uhdm",
-                                     test.managed(dotnet, graph), f"t/{test.name}_child.v"], str(child / "elaborate.log"))
+        host, program = front_end()
+        test.step("elaborate", 300, [host, *(test.managed(host, path) for path in program), "--no-skip-identical", "--uhdm",
+                                     test.managed(host, graph), f"t/{test.name}_child.v"], str(child / "elaborate.log"))
         test.step("generate", 300, [os.environ["VELOSIM_CSHARP_READER"], str(graph), str(child / "Vt.h"), "--settle-reads"],
                   str(child / "generate.log"))
         # The C++ source includes ../t_embed1_child/Vt_embed1_child.h, seen from the model's folder. Both models are

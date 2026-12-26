@@ -1,6 +1,6 @@
 #!/bin/bash
 # Counts instructions per clock cycle of small designs in VeloSim and Verilator, and compares their results.
-#   VFE="dotnet .../vfe-cs.dll" READER=.../velosim_csharp_uhdm VERILATOR=.../verilator measure.sh OUT [design...]
+#   VFE=.../vfe-cs READER=.../velosim_csharp_uhdm VERILATOR=.../verilator measure.sh OUT [design...]
 # EXTRA holds options for both generators, for example --coverage-line. Needs valgrind. See docs/signals-of-interest.md.
 set -u
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
