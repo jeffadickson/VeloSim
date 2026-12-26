@@ -93,7 +93,7 @@ set(registered_probes
   consttables consttableonly waitskip manyclocks manyedges wholearrays manymemories latestores plaindelays manyparts splitbus sharedreset localwires
   partlydriven processseeds wildconst wildparts wildrepeat
   splitflow wholebits boolasserts trackedasserts vacuouspass vacuousnested checksthathold partlist callorder clockingsteps vifclocking clockingdrives clockingparts implicitlists
-  rowinitials rowstarts elementrepeats mapcopies rowparts fieldstreams sequencevalues interfacecounters constructordefaults clockingorder outsideindexes outsideindexes_4state tolerances netdrivers_4state changewaits_4state plaintypes_4state forces_4state files_4state
+  rowinitials rowstarts elementrepeats mapcopies rowparts fieldstreams sequencevalues interfacecounters constructordefaults clockingorder outsideindexes outsideindexes_4state tolerances netdrivers_4state changewaits_4state plaintypes_4state forces_4state files_4state blockarrays arrayarguments_4state
   signedparts intresults defaultparts onesigned doublewidth portpatterns partpatterns buspatterns busarrays
   consttypes constranges constpatterns constsizes enumsigns selfsized laterdefault genvarsigns importedtop instanceslices arraywaits calledparts constupdates
   hiersigned

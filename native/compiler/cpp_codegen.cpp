@@ -2308,14 +2308,13 @@ protected:
                 return expr && ((expr->object_type() == OT::FuncCall && expr->name().rfind("__", 0) != 0) ||
                                 expr->object_type() == OT::MethodFuncCall);
             };
-            const bool call_init = is_user_call(ref1(v, "Expr"));
-            if ((p->akind == 3 || call_init || p->akind == 1 || p->akind == 2 || (p->akind == 0 && ref1(v, "Expr"))) &&
-                v->get_field_bool("VpiAutomatic") && scope &&
+            // An automatic array starts afresh whenever its block is entered, with or without a start value (6.21).
+            if (v->get_field_bool("VpiAutomatic") && scope &&
                 (scope->object_type() == OT::Begin || scope->object_type() == OT::NamedBegin ||
                  scope->object_type() == OT::ForkStmt || scope->object_type() == OT::NamedFork)) {
-                p->block_array = true;
                 p->init = ref1(v, "Expr");
-                if (!p->akind && p->depth > 65536) unsupported(v, "large automatic fixed array");
+                p->block_array = p->akind || p->init || p->depth <= 65536;
+                if (p->init && !p->akind && p->depth > 65536) unsupported(v, "large automatic fixed array");
             } else if (fn && scope == fn->node && v->get_field_bool("VpiAutomatic")) {
                 if (!p->akind && p->depth > 65536) unsupported(v, "large automatic fixed array");
                 p->function_local = true;
@@ -21361,6 +21360,9 @@ protected:
                         cur_scope_ = saved;
                         continue;
                     }
+                    // One that is too large for the stack belongs to the model.
+                    if (auto it = arr_by_node_.find(bv); it != arr_by_node_.end() && bv->get_field_bool("VpiAutomatic") && !it->second->akind && it->second->axes.empty())
+                        o += I + "  std::ranges::fill(" + acc_arr(it->second) + ", std::ranges::range_value_t<" + "decltype(" + acc_arr(it->second) + ")>{});\n";
                     auto bit = sig_by_node_.find(bv);
                     if (bit == sig_by_node_.end() || !bit->second->blk_init) continue;
                     Sig* l = bit->second;
