@@ -37,6 +37,7 @@ public sealed partial class Shrinker(Simulators sim, string partner)
     /// <summary>Printed by a design that is cut down to one wrong signal.</summary>
     const string Signal = "\"RP SIG %m %0t %h\"";
     HashSet<string> usual = [];   // warnings that the first design has too, which then say nothing
+    bool slang;   // slang judges what is legal, because Verilator itself refuses the first design
 
     static bool Is(string text, string pattern, RegexOptions o = 0) => Regex.IsMatch(text, pattern, o);
     static bool Starts(string text, string pattern) => Regex.IsMatch(text, $@"\A(?:{pattern})");
@@ -70,8 +71,23 @@ public sealed partial class Shrinker(Simulators sim, string partner)
     /// <summary>The exit code of Verilator, and which of Warnings it gives for t.sv.</summary>
     (int, HashSet<string>) Lint(string folder)
     {
+        if (slang) return (LegalBySlang(folder) ? 0 : 1, []);
         var r = Simulators.Sh([sim.Verilator, "--lint-only", "--timing", "-Wno-fatal", "-Wno-lint", "-Wno-style", .. Warnings.Select(w => $"-Wwarn-{w}"), "--top-module", "t", "t.sv"], folder, 20);
         return (r.Code, [.. All(r.Text, @"Warning-(\w+)", 1).Intersect(Warnings)]);
+    }
+
+    /// <summary>Whether slang (SLANG, which may be missing) takes t.sv as legal. A Windows program can't open files of WSL, so it gets the text.</summary>
+    static bool LegalBySlang(string folder)
+    {
+        if (Environment.GetEnvironmentVariable("SLANG") is not { Length: > 0 } program) return false;
+        return Simulators.Sh(["sh", "-c", "exec \"$0\" --single-unit --top t -Wnone --error-limit=0 - < t.sv", program], folder, 60, false).Code == 0;
+    }
+
+    /// <summary>Learns from the first design who judges the others, and which warnings say nothing.</summary>
+    void Begin(string src)
+    {
+        slang = false; (var code, usual) = In(src, Lint);
+        if (code != 0) { slang = In(src, LegalBySlang); usual = []; }
     }
 
     T In<T>(string src, Func<string, T> what)
@@ -465,7 +481,7 @@ public sealed partial class Shrinker(Simulators sim, string partner)
     public void Shrink(string file, int jobs, int seconds)
     {
         var o = Path.ChangeExtension(file, ".min.sv"); var src = File.ReadAllText(File.Exists(o) ? o : file);
-        usual = In(src, f => Lint(f).Item2); var want = Classify(src);
+        Begin(src); var want = Classify(src);
         if (want is null && Classify(src, strict: false) is { } refused && !refused.Contains("DIFFERENT")) want = refused;   // a refusal or a crash is a fault in any legal design
         Console.WriteLine($"class: {want ?? "none"} {src.Count(c => c == '\n')} lines");
         if (want is null or "same") throw new Failed("nothing to shrink");
@@ -489,5 +505,5 @@ public sealed partial class Shrinker(Simulators sim, string partner)
     }
 
     /// <summary>What goes wrong with a design as it is.</summary>
-    public string? ClassOf(string src) { usual = In(src, f => Lint(f).Item2); return Classify(src); }
+    public string? ClassOf(string src) { Begin(src); return Classify(src) ?? (Classify(src, strict: false) is { } k && !k.Contains("DIFFERENT") ? k : null); }
 }

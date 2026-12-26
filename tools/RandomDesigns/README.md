@@ -108,7 +108,8 @@ built or run. Rebuild the generator after a change to its source, and start with
   the generator gets `--known-faults`.
 - Verilator 5.050 stores to another bit or element when an index is outside (`--with far` writes such designs), orders negative
   keys of maps as if they were unsigned, reads elements that a slice of an empty queue doesn't have, loses drives of a clocking
-  output that has a skew while an earlier one is on its way, refuses casts like `e_t'(8'(8'h80 + e))` in some functions, and
+  output that has a skew or a delay like `##2` while an earlier one is on its way, sorts queues of signed numbers and finds their `min` and `max` as if they were
+  unsigned, refuses casts like `e_t'(8'(8'h80 + e))` in some functions, and
   refuses two instances of a module with an `interface` port.
 - Verilator 5.050 stores calculated elements of a pattern for a queue or a dynamic array with too many bits (`bit [2:0] q[$] = '{a}`),
   gives them the sign of the array's elements, and prints `1'(a)` with all bits of a signed `a`.
@@ -122,10 +123,13 @@ built or run. Rebuild the generator after a change to its source, and start with
   an associative array find nothing when the key isn't in it.
 - An assertion `a ##1 b |-> (c || d)` never fails in Verilator 5.050, nor does one that ends in `inside` with several items, which
   it turns into `||`. The generator adds `!= 0` there, except with `--known-faults`.
+- A clocked block that reads an interface only through a virtual interface can see what another block stores there at the same edge in
+  Verilator 5.050. The generator reads it at the other edge, except with `--known-faults`.
 - A method of a class inside a module reads the signals of the first instance in Verilator 5.050, whichever instance made the object.
   The generator writes such classes only in the module that has one instance.
 - A default of a constructor argument that reads an earlier argument stops Verilator 5.050 with an internal error.
-  The generator writes one only with `--known-faults`.
+  The generator writes one in ten of them, because VeloSim got these wrong too, and all with `--known-faults`. It also loses the values
+  of more than 64 bits that a call of `super.new` needs, so most constructor arguments are narrower.
 - Verilator 5.050 prints `%p` of a row of texts or reals as its first element.
 - A method of a class inside a module sometimes sees the new value of a signal at the clock edge that stores it in Verilator 5.050.
   Print the signal before the edge: the method has to use that value.

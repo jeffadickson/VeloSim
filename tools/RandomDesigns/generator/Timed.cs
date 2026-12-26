@@ -97,6 +97,8 @@ public sealed partial class Gen
         List<Ty> args = Times(Between(1, 2), () => PackedType()); List<(string, Ty)> named = [.. args.Select((t, i) => ($"a{i}", t))]; var inputs = Join(named.Select(a => $"input {a.Item2.Decl()} {a.Item1}"));
         items.Add([$"function automatic void {f}({inputs});", .. Statements([r.One(outs)], "<=", new Ctx([], locals: named), 2).In(), "endfunction"]);
         var (inner, _) = Moment(cb, calm); items.Add([$"task automatic {g}({inputs});", $"  {inner}", .. Statements([r.One(outs)], "<=", new Ctx([], locals: named), 2).In(), "endtask"]);
+        // Verilator 5.050 forgets the value of such a drive when the next one comes before it is done.
+        string[] Ahead(string value) { var n = Between(1, 3); return [$"{ahead!.Name} <= ##{n} ({value});", .. knownFaults ? new string[0] : [$"repeat ({n + 1}) @(posedge clk);"]]; }
         // What the inputs were at the last edge can be read when the edge is over.
         List<(string, Ty)> seen = [.. ins.Select(i => (i.Name, i.T))]; List<string> body = [];
         for (var left = Between(1, 4); left > 0; left--)
@@ -106,7 +108,7 @@ public sealed partial class Gen
             body.AddRange(Pick("line", "line", "function", "task", "cycles") switch
             {
                 "function" => [$"{f}({Join(args.Select(t => Value(t, 2, at)))});"], "task" => [$"{g}({Join(args.Select(t => Value(t, 2, at)))});"],
-                "cycles" when main && ahead is not null => [$"{ahead.Name} <= ##{Between(1, 3)} ({Value(ahead.T, 2, at)});"], _ => Statements([o], "<=", at, 2),
+                "cycles" when main && ahead is not null => Ahead(Value(ahead.T, 2, at)), _ => Statements([o], "<=", at, 2),
             });
         }
         if (ins.Count > 0) { var s = new Sig(New("r"), PackedType(), Edges.N); decl.Add($"{s.Decl()} = {Init(s.T)};"); made.Add(s); items.Add([$"always @(negedge clk) {s.Name} <= {Value(s.T, 2, new Ctx([], locals: seen))};"]); }
@@ -153,7 +155,7 @@ public sealed partial class Gen
             body = [$"case ({e})", $"  {Label()}: {To()}", $"  {Const(on.W, on.Signed)}, {Label()}: begin : {New("gb")} {To()} end", $"  default: {To()}", "endcase"]; }
         else body = [$"if ({Truth()}) begin : {New("gb")}", $"  {To()}", $"end else if ({Truth()}) {To()}", $"else begin : {New("gb")}", $"  if ({Truth()}) {To()}", $"  else {To()}", "end"];
         items.Add(body); made.Add(new Sig(y, t0, c.Sources())); decl.Add($"{made[0].Decl()};");
-        var n = Between(2, 9); var el = PackedType(); var z = new Sig(New("y"), new Ua(n, el), Edges.None); var g = New("g"); var cz = new Ctx(sigs); string Num(int v) => Pick($"{v}", $"5'd{v}", $"6'sd{v}", $"64'd{v}", $"70'd{v}", $"8'({v})", $"32'sh{v:x}");
+        var n = Between(2, 9); var el = Element(); var z = new Sig(New("y"), new Ua(n, el), Edges.None); var g = New("g"); var cz = new Ctx(sigs); string Num(int v) => Pick($"{v}", $"5'd{v}", $"6'sd{v}", $"64'd{v}", $"70'd{v}", $"8'({v})", $"32'sh{v:x}");
         var head = Pick($"for (genvar {g} = {Num(0)}; {g} < {Num(n)}; {g}++)", $"for (genvar {g} = {n - 1}; {g} >= 0; {g}--)", $"for (genvar {g} = {Num(0)}; {g} != {Num(n)}; {g} = {g} + {Num(1)})", $"for (genvar {g} = {Num(0)}; {g} <= {Num(n - 1)}; {g} += {Num(1)})");
         var low = Value(el, 2, cz.With(loops: [(g, n)])); var high = Value(el, 2, cz.With(loops: [(g, n)]));
         items.Add([$"{head} begin : {New("gb")}", $"  if ({g} {Pick("<", ">", "==", "!=", ">=")} {Pick(Num(Between(0, n)), $"-4'sd{Between(1, 7)}", known[0].Item1)}) assign {z.Name}[{g}] = {low};", $"  else assign {z.Name}[{g}] = {high};", "end"]);

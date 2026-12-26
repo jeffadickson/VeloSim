@@ -13,7 +13,7 @@ public sealed partial class Gen
     {
         // Verilator 5.050 prints 1'(a) with all bits of a, if a is signed.
         if (P(0.15)) return new Item("string", c => Pick("\"\"", "\"ab\"", $"$sformatf(\"%0d\", 6'd63 & ({Value(new Vec(6), 1, c)}))"), e => $"{e}.len()", false, () => Pick("\"\"", "\"xyz\""));
-        if (P(0.3)) { var p = PackedType(); return new Item(p.Decl(), c => Value(p, 2, c), e => $"$countones({e})", true, () => Init(p), !Zeroed(p) && !p.HoldsEnum()); }
+        if (P(0.3)) { var p = Element(); return new Item(p.Decl(), c => Value(p, 2, c), e => $"$countones({e})", true, () => Init(p), !Zeroed(p) && !p.HoldsEnum()); }
         Vec t = P(0.3) ? INT : BITS(Width()); return new Item(t.Decl(), c => Value(t, 2, c), e => $"$countones({e})", false, () => Init(t));
     }
 

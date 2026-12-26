@@ -39,12 +39,13 @@ public sealed partial class Gen
                 own.Add((New("f"), new Vec(pt.W, pt.Signed, word: "T"))); known.Add(("N", INT)); counts &= knownFaults;   // C++ that doesn't compile
             }
             List<(string Name, Ty Type)> all = [.. own, .. b?.Fields ?? []]; Ctx At(List<(string, Ty)>? more = null) => new(reads, locals: [.. known, .. all, .. more ?? []]);
-            List<Ty> args = Times(Between(0, 2), () => PackedType()); List<(string Name, Ty Type)> named = [.. args.Select((t, i) => ($"n{i}", t))];
+            List<Ty> args = Times(Between(0, 2), () => PackedType() is var t && (t.W <= 64 || knownFaults || P(0.1)) ? t : new Vec(Between(1, 64), P(0.4))); List<(string Name, Ty Type)> named = [.. args.Select((t, i) => ($"n{i}", t))];
             o.Add($"class {name}{head}{(b is null ? "" : $" extends {b.Name}")};");
             o.AddRange(own.Select(f => $"  {new Sig(f.Name, f.Type).Decl()} = {Init(f.Type)};"));
             if (counts) o.Add("  static int made = 0; int number = 0;");
-            o.Add($"  function new({Join(named.Select((x, i) => $"input {x.Type.Decl()} {x.Name} = {(P(0.3) ? Value(x.Type, 1, new Ctx([], locals: [.. known.Where(k => k.Item1 == "N"), .. named.Take(knownFaults ? i : 0)])) : Init(x.Type))}"))});");
-            if (b is not null && (b.New.Count > 0 || P(0.5))) o.Add($"    super.new({Join(b.New.Take(Between(0, b.New.Count)).Select(t => Value(t, 1, new Ctx([], locals: [.. named]))))});");
+            // Verilator 5.050 mostly refuses a default that reads an earlier argument, and loses the values of more than 64 bits for a call of super.new.
+            o.Add($"  function new({Join(named.Select((x, i) => $"input {x.Type.Decl()} {x.Name} = {(P(0.3) ? Value(x.Type, 1, new Ctx([], locals: [.. known.Where(k => k.Item1 == "N"), .. named.Take(knownFaults || P(0.1) ? i : 0)])) : Init(x.Type))}"))});");
+            if (b is not null && (b.New.Count > 0 || P(0.5))) o.Add($"    super.new({Join(b.New.Take(Between(0, b.New.Count)).Select(t => knownFaults || P(0.1) ? Value(t, 1, new Ctx([], locals: [.. named])) : named.Any(x => x.Type == t) ? named.First(x => x.Type == t).Name : Init(t)))});");
             if (counts) o.Add("    made++; number = made;");
             // Verilator 5.050 stores the elements of a pattern before it has read the others.
             foreach (var f in own) if (P(0.5)) o.Add($"    {(P(0.3) ? "this." : "")}{f.Name} = {Value(f.Type, 2, new Ctx([], locals: [.. named, .. all.Where(x => x != f || f.Type.Packed() || knownFaults)]))};");
@@ -157,12 +158,13 @@ public sealed partial class Gen
             {
                 "pop" => [$"if ({q}.size() > 0 && {Bit(1, c)}) {v} = {q}.pop_{Pick("front", "back")}();"],
                 "change" => [$"if ({q}.size() > 1) {q}[{Pick("0", "1", "$", "$-1", $"{q}.size() - 1")}] = {Some()};"],
-                "order" when num is not null and not En => [when + Pick($"{q}.reverse();", $"{q}.sort();", $"{q}.rsort();", $"{q}.sort with (item ^ {con});")],
+                // Verilator 5.050 takes negative numbers for the largest ones in `sort`, `min` and `max`.
+                "order" when num is not null and not En && (!num.Signed || knownFaults) => [when + Pick($"{q}.reverse();", $"{q}.sort();", $"{q}.rsort();", $"{q}.sort with (item ^ {con});")],
                 "order" => [$"{q}.reverse();"],
                 "find" when num is not null and not En => ["begin", $"  automatic {et} {u}[$] = {q}.{Pick("find", "find_last", "find_first")} with (item {Pick(">", "<=", "!=", "==")} {con});", "  " + All(u), "end"],
                 "first" when num is not null and not En => ["begin", $"  automatic int {u}[$] = {q}.{Pick("find_index", "find_first_index", "find_last_index")} with (item {Pick(">", "<=", "!=")} {con});", $"  if ({u}.size() > 0) {n} += {u}[0];", "end"],
                 "sum" when num is not null and not En => [$"{n} ^= {q}.{Pick("sum", "xor", "or", "sum")} with (32'(item));"],
-                "most" when num is not null and not En => ["begin", $"  automatic {et} {u}[$] = {q}.{Pick("min", "max")}();", $"  if ({u}.size() > 0) {v} = {u}[0];", "end"],
+                "most" when num is not null and not En && (!num.Signed || knownFaults) => ["begin", $"  automatic {et} {u}[$] = {q}.{Pick("min", "max")}();", $"  if ({u}.size() > 0) {v} = {u}[0];", "end"],
                 "unique" when num is not null and not En => ["begin", $"  automatic {et} {u}[$] = {q}.unique();", $"  {n} += {u}.size();", "end"],
                 // Verilator 5.050 crashes or adds elements where the slice is empty.
                 "part" => ["begin", $"  automatic {et} {u}[$];", $"  {(knownFaults ? "" : $"if ({q}.size() > 2) ")}{u} = {q}[{Pick("1:$", "0:1", "$-1:$", "2:4")}];", $"  {u} = {{{u}, {v}, {u}}};", "  " + All(u), "end"],
@@ -251,7 +253,9 @@ public sealed partial class Gen
         var pick = b + (n == 0 ? "" : $"[{r.Below(n)}]"); made.Add(new Sig($"{pick}.d", dt, Edges.P)); made.Add(new Sig($"{pick}.back", at, src));
         if (virt)   // a class or a block that reaches the interface through a handle
         {
-            string vi = New("vi"), h = New("dr"); var s = new Sig(New("r"), dt, Edges.P); decl.Add($"{s.Decl()} = {Init(dt)};"); made.Add(s); made.Add(new Sig($"{pick}.mark", vt, Edges.P)); var type = $"virtual {bi}{(pw == "" ? "" : pw)}"; var early = Early(sigs);
+            string vi = New("vi"), h = New("dr"); var same = knownFaults; var s = new Sig(New("r"), dt, same ? Edges.P : Edges.N); decl.Add($"{s.Decl()} = {Init(dt)};"); made.Add(s); made.Add(new Sig($"{pick}.mark", vt, Edges.P)); var type = $"virtual {bi}{(pw == "" ? "" : pw)}"; var early = Early(sigs);
+            // Verilator 5.050 sometimes reads what the sender stores at the same edge, so the handle reads it at the other edge.
+            void Load(string handle, string when) { if (!same) items.Add([$"always @(negedge clk) {when}{s.Name} <= {handle}.d;"]); }
             if (P(0.5))
             {
                 decl.AddRange([$"class {h};", $"  {type} v;", $"  function new({type} v); this.v = v; endfunction", $"  function void mark(input {vt.Decl()} a); v.mark <= a; endfunction", $"  function {ft.Decl()} mix(input {at.Decl()} a); return v.mix(a); endfunction", "endclass", $"{h} {vi} = new({pick});"]);
@@ -265,7 +269,7 @@ public sealed partial class Gen
                     items.Add(["always @(posedge clk) begin", mark, "end", "always @(negedge clk) begin", get, $"  {w.Name} <= {vi}.mix({Value(at, 2, new Ctx(Settled(sigs, Edges.n)))});", "end"]);
                 }
             }
-            else { decl.Add($"{type} {vi} = {pick};"); items.Add(["always @(posedge clk) begin", $"  if ({Bit(2, early)}) {vi}.mark <= {Value(vt, 2, early)};", $"  if ({vi}.go) {s.Name} <= {vi}.d;", "end"]); }
+            else { decl.Add($"{type} {vi} = {pick};"); items.Add(["always @(posedge clk) begin", $"  if ({Bit(2, early)}) {vi}.mark <= {Value(vt, 2, early)};", .. same ? new[] { $"  if ({vi}.go) {s.Name} <= {vi}.d;" } : [], "end"]); Load(vi, $"if ({vi}.go) "); }
         }
         return [.. made, .. made.Where(s => !s.T.Packed()).ToList().Select(s => Folded(s, decl, items))];
     }

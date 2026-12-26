@@ -72,16 +72,18 @@ function Get-Status {
     }
     $state = if ($phase -eq 'running' -and $r.data) { $r.data.state } else { $phase }
     $r.word, $r.why, $r.color = if (Test-File 'stop') { 'STOPPING', 'It finishes the designs that are running.', 'yellow' }
-        elseif ($phase -eq 'night' -or $state -eq 'stopping') { 'PAUSED', 'Until 7:00 AM, for the timed runs of the night.', 'yellow' }
-        elseif (Test-File 'pause') { 'PAUSED', 'Until you press R.', 'yellow' }
+        elseif ($state -in 'pausing', 'stopping') { 'PAUSING', 'Some programs still run.', 'yellow' }
+        elseif ($phase -eq 'night') { 'PAUSED', 'Until 7:00 AM, for the timed runs of the night.', 'yellow' }
+        elseif (Test-File 'pause') { if ($state -eq 'paused') { 'PAUSED', 'Everything stands still until you press R.', 'yellow' } else { 'PAUSING', 'Some programs still run.', 'yellow' } }
+        elseif ($phase -eq 'paused') { 'WAITING', 'A timed run or a test has the processor. It goes on by itself.', 'yellow' }
         elseif ($phase -eq 'building') { 'BUILDING', "The newest VeloSim, $detail. This takes about 15 minutes.", 'cyan' }
         elseif ($phase -eq 'fetching') { 'FETCHING', 'The newest VeloSim.', 'cyan' }
-        elseif ($state -eq 'waiting') { 'WAITING', 'A timed run has the processor. It goes on by itself.', 'yellow' }
+        elseif ($state -eq 'waiting') { 'WAITING', "$(if ($r.data.making_room) { 'A pull request is being tested' } else { 'A timed run has the processor' }). It goes on by itself.", 'yellow' }
         elseif ($state -in 'starting', 'ended') { 'STARTING', '', 'yellow' }
         elseif ($r.data.short_of -eq 'disk') { 'WAITING', 'The disk is nearly full (less than 10 GB free).', 'red' }
         else {
             $n = $r.data.processors
-            $why = if ($r.data.making_room) { "On $n processors, because a pull request is being tested." } elseif ($r.data.idle -ge 180) { "UNLEASHED: all $n processors, nobody is at the PC." } else { "On $n processors, because somebody is at the PC." }
+            $why = if ($r.data.idle -ge 180) { "UNLEASHED: all $n processors, nobody is at the PC." } else { "On $n processors, because somebody is at the PC." }
             if ($r.data.short_of) { $why += " Short of $($r.data.short_of)." }
             'RUNNING', $why, 'green'
         }
@@ -107,6 +109,11 @@ function Format-Status($r) {
         & $line 'Repeats' $d.repeats 'of a failure that is reported'
         & $line 'Compared with Icarus' ($d.icarus_agrees + $d.icarus_differs) "$($d.icarus_differs) differ"
         & $line 'Being shrunk' $d.pending
+        if ($d.faults_of) {
+            $per = { param($n, $of) '{0:N1}' -f (1000 * $n / $of) }
+            $before = if ($d.faults_before_of) { ", before $(& $per $d.faults_before $d.faults_before_of)" } else { '' }
+            '  {0,-22}{1,9}  {2}{3}{4}' -f 'Wrong per thousand', (& $per $d.faults $d.faults_of), $c.dim, "with this VeloSim$before", $c.off
+        }
         ''
         $tint = if ($d.new) { 'red' } else { 'green' }
         & $line 'NEW FAILURES' $d.new $(if ($d.new) { "latest: $($d.latest)" } else { 'none' }) $tint
@@ -141,7 +148,7 @@ try {
             }
             $alive = Test-Alive
             switch ($key) {
-                'P' { if ($alive) { Set-Mark 'pause' $true; $script:message = 'Paused. Designs that are running finish first.' } }
+                'P' { if ($alive) { Set-Mark 'pause' $true; $script:message = 'Told Hunter to pause.' } }
                 'R' { if ($alive) { Set-Mark 'pause' $false; $script:message = 'Resumed.' } }
                 'S' { if ($alive) { $script:asked = Get-Date } }
                 'N' { if (-not $alive) { Start-Hunter; $script:message = 'Starting Hunter.' } }

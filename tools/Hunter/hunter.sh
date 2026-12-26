@@ -22,6 +22,11 @@ renice -n 19 $$ > /dev/null
 rm -f "$ROOT/stop" "$OUT/stop" "$OUT/pause"
 cp "$HERE/hunter.ps1" "$OUT/"   # Windows starts it from there
 stopped() { [ -e "$ROOT/stop" ] || [ -e "$OUT/stop" ]; }
+# Whether Hunter has to stand still: somebody paused it, or a timed run or the test of a pull request holds its lock. The list of locks is read,
+# because trying a lock could make its owner fail.
+busy() { local f; [ -e "$OUT/pause" ] && return 0; for f in speed nightly pr; do [ -e "$HOME/velosim-$f/lock" ] && grep -q ":$(stat -c %i "$HOME/velosim-$f/lock") " /proc/locks && return 0; done; return 1; }
+night() { local t; t=$((10#$(date +%H%M))); [ $t -lt 700 ] || [ $t -ge 2340 ]; }
+tree() { local c; for c in $(pgrep -P "$1"); do echo "$c"; tree "$c"; done; }   # all that a program started. ninja gives each compiler a group of its own
 phase() { echo "$*" > "$OUT/phase.txt"; }   # for the status window: a word, then what it means
 phase starting
 (while kill -0 $$ 2> /dev/null; do touch "$OUT/alive"; sleep 5; done) 9>&- &   # tells the window that this script runs
@@ -56,13 +61,19 @@ projects() {   # the testbenches of Jeff's other repositories, one file each. Th
 }
 
 build() {
+    bash "$BUILD" native "$SRC" "$ROOT/build" > "$ROOT/build-native-front.log" 2>&1 || { rm -rf "$ROOT/build/front"; say "no native front end, see $ROOT/build-native-front.log; using the usual one"; }
     bash "$BUILD" front "$SRC" "$ROOT/build" > "$ROOT/build-front.log" 2>&1 && bash "$BUILD" generator "$SRC" "$ROOT/build" > "$ROOT/build-generator.log" 2>&1 && bash "$BUILD" reader "$SRC" "$ROOT/build" "$(nproc --ignore=6)" > "$ROOT/build-native.log" 2>&1
 }
 
-build_unless_stopped() {   # build, or 1 if it fails or is stopped
-    local b
-    set -m; build 9>&- & b=$!; set +m   # its own process group, to stop all of it
-    while kill -0 $b 2> /dev/null; do stopped && kill -TERM -- -$b 2> /dev/null; sleep 2; done
+build_unless_stopped() {   # build, or 1 if it fails or is stopped. It stands still while Hunter has to, and ends when the night begins
+    local b was; was=$(cat "$OUT/phase.txt")
+    build 9>&- & b=$!
+    while kill -0 $b 2> /dev/null; do
+        if stopped || night; then kill -KILL $b $(tree $b) 2> /dev/null
+        elif busy; then kill -STOP $b $(tree $b) 2> /dev/null; phase paused
+        elif [ "$(cat "$OUT/phase.txt")" = paused ]; then phase "$was"; kill -CONT $b $(tree $b) 2> /dev/null; fi
+        sleep 2
+    done
     wait $b
 }
 
@@ -71,9 +82,8 @@ BUILD=$HERE/build.sh
 main() {   # a function, so that bash has read all of it if this file changes during a run
 failures=0
 while ! stopped; do
-    hour=$(date +%H%M)
-    if [ $((10#$hour)) -lt 700 ] || [ $((10#$hour)) -ge 2340 ]; then phase night; sleep 5; continue; fi
-    if [ -e "$OUT/pause" ]; then phase paused; sleep 2; continue; fi
+    if night; then phase night; sleep 5; continue; fi
+    if busy; then phase paused; sleep 2; continue; fi
     phase fetching
     fetch || say "could not fetch the newest sources; going on with the ones here"
     if [ "$(heads)" != "$(cat "$ROOT/built" 2> /dev/null)" ]; then
@@ -82,11 +92,12 @@ while ! stopped; do
         [ -e "$OUT/status.txt" ] && sed -i "2s/.*/Building the newest VeloSim. The counts are from before./" "$OUT/status.txt"
         if build_unless_stopped; then heads > "$ROOT/built"
         elif stopped; then break
+        elif night; then continue
         elif [ -s "$ROOT/built" ]; then   # back to the last pair that built: sources and programs must match
             say "the newest sources do not build, see $ROOT/build-*.log; going back"
             { read -r v; read -r f; } < "$ROOT/built"
             git -C "$SRC/VeloSim" checkout -q --detach "$v"; git -C "$SRC/velosim-frontend" checkout -q --detach "$f"
-            build_unless_stopped || { stopped && break; say "the earlier sources do not build either"; phase failed; exit 1; }
+            build_unless_stopped || { stopped && break; night && continue; say "the earlier sources do not build either"; phase failed; exit 1; }
         else say "the build failed, see $ROOT/build-*.log"; phase failed; exit 1; fi
     fi
     TOOLS=$SRC/VeloSim/tools/RandomDesigns; [ -e "$SRC/VeloSim/tools/Hunter/hunter.cpp" ] || TOOLS=$HERE/../RandomDesigns
@@ -96,6 +107,7 @@ while ! stopped; do
         -isystem "$SRC/LogForge/sdks/cpp/include" "$TOOLS/../Hunter/hunter.cpp" -o "$ROOT/hunter" || { phase failed; exit 1; }
     projects
     export VFE=$SRC/velosim-frontend/csharp/src/Vfe.Cli/bin/Release/net11.0/vfe-cs.dll READER VELOSIM_SOURCE=$SRC/VeloSim BLAME_ROOT=$ROOT
+    [ -x "$ROOT/build/front/vfe-cs" ] && VFE=$ROOT/build/front/vfe-cs   # the same program, but it starts at once
     READER=$(find "$ROOT/build" -name velosim_csharp_uhdm -type f | head -1)
     # slang sorts refused designs into legal and illegal ones. A Windows program will do, and none too.
     if [ -z "${SLANG:-}" ] && [ -x "$SLANG_HOME/bin/slang.exe" ]; then

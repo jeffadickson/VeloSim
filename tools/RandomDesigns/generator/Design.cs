@@ -33,7 +33,7 @@ public sealed partial class Gen
         List<Mod> ms = [];
         for (int i = 0, n = size >= 1 ? Pick(0, 0, 1, 1, 2, 3) : Pick(0, 0, 0, 1); i < n; i++) ms.Add(Module($"m{i}", ms[Math.Max(0, ms.Count - 2)..]));
         var dut = Module("dut", ms[Math.Max(0, ms.Count - 3)..], true);
-        var bench = TestBench(dut); List<string> all = [$"// random design, seed {title}", .. pack, .. modules.SelectMany(m => m), .. bench, "endmodule"];
+        var bench = TestBench(dut); List<string> all = [$"// random design, seed {title}, with {string.Join(' ', used)}", .. pack, .. modules.SelectMany(m => m), .. bench, "endmodule"];
         all.InsertRange(inPackage ? 2 : 1, casts.Select(w => $"typedef logic [{w - 1}:0] b{w}_t;"));   // a package sees nothing outside
         return string.Join("\n", all) + "\n";
     }

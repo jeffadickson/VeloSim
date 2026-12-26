@@ -10,7 +10,7 @@
 //     findings.md      the new failures, each with its seed and small example. Nothing else needs reading
 //     status.txt       the counts, twice a minute
 //     status.json      the same for the status window (hunter.ps1), every two seconds
-//     pause            while this file exists, nothing new is started
+//     pause            while this file exists, everything stands still
 //     new/SEED/        t.sv, small.sv and about.txt of each new failure. Move a folder to done/ when it is dealt with
 //     pending/SEED/    failures that wait for the shrinker
 //     log/             starts, stops, new failures and every difference that was not reported, with its seed and the reason.
@@ -18,8 +18,10 @@
 //     known.txt        by hand: PARTNER, a tab, a regular expression for the small example, a tab, the reason
 //     seen.txt         signatures of what was reported, so that repeats stay quiet
 //
-// It starts nothing between 11:40 PM and 7:00 AM, so that all has ended when the timed runs begin at 11:50 PM, and waits while one of them holds
-// its lock at another time. It ends with 75 when that pause begins, so that hunter.sh can fetch new sources after it.
+// While a timed run or the test of a pull request holds its lock, everything that Hunter started is suspended, and so it is while `pause` exists,
+// here or in HUNTER_PAUSE, the folder of the Hunter that always runs, so that a trial copy stands still too. From 11:40 PM to 7:00 AM it doesn't
+// run at all, so that all has ended when the timed runs begin at 11:50 PM. It ends with 75 when that pause begins, so that hunter.sh can fetch
+// new sources after it.
 #include <cmath>
 #include <deque>
 #include <fcntl.h>
@@ -63,6 +65,10 @@ using Clock = std::chrono::steady_clock;
 using Args = vector<string>;
 
 static std::atomic<bool> stopping{false};   // start nothing new. Designs that run are finished
+static std::atomic<bool> asleep{false};     // all that was started is suspended, and nothing is started
+static std::atomic<bool> giving_up{false};  // stop at once, without a result
+static std::atomic<long> slept{0};          // seconds that it was asleep, which count for no time limit
+struct GivenUp {};
 static fs::path source, tools, out, work;
 static string vfe, reader, verilator_program, cxx = "clang++-19", dotnet = "dotnet", slang;   // slang: may be missing
 
@@ -93,8 +99,37 @@ static string slurp(int fd) {
     return text;
 }
 
+// Suspends all that this program started. Returns how many still run: a program that starts others may have to be looked at again.
+static int suspend_all() {
+    int awake = 0;
+    for (int pass = 0; pass < 20; ++pass) {
+        std::unordered_map<pid_t, vector<std::pair<pid_t, char>>> children;
+        std::error_code e;
+        for (auto& p : fs::directory_iterator("/proc", e)) {
+            const pid_t pid = atoi(p.path().filename().c_str());
+            if (pid <= 0) continue;
+            std::ifstream f(p.path() / "stat");
+            string l;
+            std::getline(f, l);
+            const size_t k = l.rfind(')');
+            if (k != string::npos && k + 4 < l.size()) children[pid_t(atoi(l.c_str() + k + 4))].push_back({pid, l[k + 2]});
+        }
+        awake = 0;
+        vector<pid_t> all{getpid()};
+        for (size_t i = 0; i < all.size(); ++i)
+            if (auto c = children.find(all[i]); c != children.end())
+                for (auto [pid, state] : c->second) {
+                    all.push_back(pid);
+                    if (state != 'T' && state != 't' && state != 'Z' && state != 'X') ++awake, kill(pid, SIGSTOP);
+                }
+        if (!awake) return 0;
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    return awake;
+}
+
 // Signals a program and all that it started. Its process group isn't enough: ninja gives each of its compilers a group of its own.
-static void signal_all(pid_t first, int number) {
+static void signal_all(pid_t first, int number, bool itself = true) {
     std::unordered_map<pid_t, vector<pid_t>> children;
     std::error_code e;
     for (auto& p : fs::directory_iterator("/proc", e)) {
@@ -108,11 +143,14 @@ static void signal_all(pid_t first, int number) {
     }
     vector<pid_t> all{first};
     for (size_t i = 0; i < all.size(); ++i) if (auto c = children.find(all[i]); c != children.end()) all.insert(all.end(), c->second.begin(), c->second.end());
-    for (pid_t p : all) kill(p, number);
-    kill(-first, number);
+    for (size_t i = itself ? 0 : 1; i < all.size(); ++i) kill(all[i], number);
+    if (itself) kill(-first, number);
 }
 
-static Result sh(const Args& command, const fs::path& folder, int seconds, bool limited = true, const Args& extra = {}, bool may_stop = false, std::atomic<pid_t>* who = nullptr) {
+static Result sh(const Args& command, const fs::path& folder, int seconds, bool limited = true, const Args& extra = {}, bool may_stop = false) {
+    while (asleep && !giving_up) std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    if (giving_up) throw GivenUp{};
+    const long slept_before = slept;
     vector<char*> argv, envp;
     for (auto& a : command) argv.push_back(const_cast<char*>(a.c_str()));
     argv.push_back(nullptr);
@@ -135,25 +173,27 @@ static Result sh(const Args& command, const fs::path& folder, int seconds, bool 
         _exit(127);
     }
     setpgid(pid, pid);
-    if (who) *who = pid;
     const int fd = int(syscall(SYS_pidfd_open, pid, 0));
     const auto end = Clock::now() + std::chrono::seconds(seconds);
     int forced = 0;
     for (;;) {
         pollfd p{fd, POLLIN, 0};
         if (poll(&p, 1, 500) > 0) break;
-        if (Clock::now() > end) forced = TIMEOUT;
-        else if (may_stop && stopping) forced = STOPPED;
+        const long nap = slept - slept_before;
+        if (giving_up || (may_stop && stopping)) forced = STOPPED;
+        else if (!asleep && may_stop && nap > 60) forced = STOPPED;   // its own time limits went on meanwhile, so it starts again
+        else if (!asleep && Clock::now() > end + std::chrono::seconds(nap)) forced = TIMEOUT;
         if (forced) break;
     }
-    if (who) *who = 0;
     if (forced) signal_all(pid, SIGKILL);
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
     if (!forced) kill(-pid, SIGKILL);   // what it may have left behind
     close(fd);
+    const bool given_up = giving_up;
     Result r{forced ? forced : WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status), slurp(o), slurp(e)};
     if (forced == TIMEOUT) r.out = "TIMEOUT", r.err.clear();
+    if (given_up) throw GivenUp{};
     return r;
 }
 
@@ -207,6 +247,8 @@ static string brief(const string& text) {
     return r.substr(0, 230);
 }
 
+static string without_comment(const string& design) { return design.starts_with("//") ? design.substr(std::min(design.find('\n'), design.size())) : design; }
+
 // Text without its numbers, so that repeats look the same.
 static string signature(std::string_view text) {
     string r;
@@ -238,10 +280,14 @@ static fs::path runtime() { return source / "native/compiler"; }
 static Args operator+(Args a, const Args& b) { a.insert(a.end(), b.begin(), b.end()); return a; }
 
 static void must(const Args& command, const fs::path& folder) {
-    if (const auto r = sh(command, folder, 600); r.code) { fprintf(stderr, "%s failed:\n%s\n", command[0].c_str(), r.text().substr(0, 3000).c_str()); exit(1); }
+    try { if (const auto r = sh(command, folder, 600); r.code) { fprintf(stderr, "%s failed:\n%s\n", command[0].c_str(), r.text().substr(0, 3000).c_str()); exit(1); } }
+    catch (const GivenUp&) {}   // prepare() tells
 }
 
 static void prepare() {
+    string root = sh({verilator_program, "--getenv", "VERILATOR_ROOT"}, work, 30).out;
+    while (!root.empty() && isspace(static_cast<unsigned char>(root.back()))) root.pop_back();
+    root += "/include";
     const fs::path f = work / "headers";
     fs::remove_all(f);
     fs::create_directories(f);
@@ -260,9 +306,6 @@ static void prepare() {
     std::thread vector([&] { must({cxx, "-std=c++20", "-O3", "-march=native", "-pthread", "-w", include, "-x", "c++-header", "-fpch-instantiate-templates", f / "vector.h", "-o", f / "vector.pch"}, f); });
     vector_headers = {"-include-pch", f / "vector.pch"};
 
-    string root = sh({verilator_program, "--getenv", "VERILATOR_ROOT"}, work, 30).out;
-    while (!root.empty() && isspace(static_cast<unsigned char>(root.back()))) root.pop_back();
-    root += "/include";
     Args flags{"-O0"};
     for (const char* x : {"COVERAGE", "SC", "TRACE", "TRACE_FST", "TRACE_VCD", "TRACE_SAIF"}) flags.push_back(string("-DVM_") + x + "=0");
     flags = flags + Args{"-DVM_TIMING=1", "-I" + root, "-I" + root + "/vltstd"};
@@ -279,6 +322,7 @@ static void prepare() {
     must(Args{cxx, "-std=c++20", "-w"} + flags + Args{"-c", tools / "c_functions.cpp", "-o", verilator_functions}, f);
     base.join(), vector.join();
     for (auto& t : parts) t.join();
+    if (giving_up) throw GivenUp{};
 }
 
 struct Failure { string kind, text; };   // kind: the class of failure, as in Simulators.cs
@@ -322,11 +366,16 @@ static Outcome velosim(const fs::path& folder, const Model& m, bool outside_cloc
 
 // The output of another simulator, without its own messages and without the lines about constant functions, which Verilator gets wrong.
 // Neither is a $fatal of a run that ended well: Verilator goes on with the other blocks of the time step in which $finish was called.
+// The output of a design without what Verilator and Icarus add. The second line of their messages starts with many spaces, and so may
+// a line of the design. A CONST line of theirs is their own fault with a constant.
 static string plain_output(const string& text) {
-    const auto after_finish = [](const string& l) { return l.starts_with("[") && has(l, "] %Fatal: "); };
     string r;
     std::istringstream s(text);
-    for (string l; std::getline(s, l);) if (!l.starts_with("- ") && !l.starts_with("-Info: ") && !after_finish(l) && !l.starts_with("CONST") && !l.starts_with("WARNING:") && !l.starts_with("         ") && !has(l, "$finish called at")) r += l + "\n";
+    bool message = false;
+    for (string l; std::getline(s, l);) {
+        message = l.starts_with("- ") || l.starts_with("-Info: ") || (l.starts_with("[") && has(l, "] %Fatal: ")) || l.starts_with("WARNING:") || has(l, "$finish called at") || (message && l.starts_with("         "));
+        if (!message && !l.starts_with("CONST")) r += l + "\n";
+    }
     return r;
 }
 
@@ -381,7 +430,7 @@ static Plan plan(long seed) {
     if (r == 0) return {true, "four", 0.3};
     if (r == 1) return {false, "share", 0.9};   // small designs rarely have equal instances
     if (r == 4 && seed / 10 % 3 == 0) return {false, "gcc", 0.3};
-    if (r == 2 || r == 4 || r == 5 || r == 8 || (r == 9 && seed / 10 % 2)) return {false, "vector", 0.3};   // as users build models
+    if (r == 2 || (r == 9 && seed / 10 % 2)) return {false, "vector", 0.3};   // as users build models. It takes ten times as long as a quick build
     if (r == 3 || r == 7) return {false, "check", 0.3, true};
     return {false, own[(seed / 20 + r) % 6], 0.3};
 }
@@ -504,7 +553,7 @@ static vector<Finding> judge(const fs::path& folder, const Plan& p, bool small =
 static std::mutex books;
 static std::atomic<int> processors{0};   // in use now, for the status
 static std::atomic<long> unused{-1};   // seconds since the last key or mouse movement, or -1 if not known
-static std::atomic<bool> making_room{false};   // for the test of a pull request
+static std::atomic<bool> making_room{false};   // asleep for the test of a pull request
 static std::atomic<const char*> short_of{""};   // memory or disk, when that holds designs back
 static std::map<string, long> counts;
 static std::set<string> seen;
@@ -539,6 +588,27 @@ static string reason(const string& text) {   // without place, names and numbers
     for (const char c : signature(line)) { if (c == '\'') { if (!quoted) r += "'..'"; quoted = !quoted; } else if (!quoted) r += c == '"' || c == '\\' ? ' ' : c; }
     return r.substr(0, 110);
 }
+// How often VeloSim is wrong: for each version, and for each kind of code that the first line of a design names. The keys in counts:
+// "designs of: ", "faults of: " and "new of: " a version, and "designs with: " and "faults with: " a kind.
+static vector<string> kinds_of(const string& design) {
+    vector<string> k;
+    const string first = design.substr(0, design.find('\n'));
+    if (const size_t at = first.find(" with "); at != first.npos) k = words(first.substr(at + 6));
+    return k;
+}
+static void count_design(const string& design) {   // while books is locked
+    ++counts["designs of: " + commit];
+    for (auto& k : kinds_of(design)) ++counts["designs with: " + k];
+    if (++counts["with"] < 20'000) return;   // old designs count less and less, so that a fault that is gone is forgotten
+    for (auto& [k, n] : counts) if (k == "with" || k.starts_with("designs with: ") || k.starts_with("faults with: ")) n /= 2;
+}
+static void count_fault(const string& design, const string& version, bool repeated) {   // while books is locked
+    ++counts["faults of: " + version];
+    if (!repeated) ++counts["new of: " + version];
+    for (auto& k : kinds_of(design)) ++counts["faults with: " + k];
+}
+static string per_thousand(double faults, double designs) { char b[32]; snprintf(b, sizeof b, "%.1f", designs > 0 ? 1000 * faults / designs : 0); return b; }
+
 static void count_refusal(long seed, const fs::path& folder, const vector<Finding>& found) {
     const Finding *ours = nullptr, *theirs = nullptr;
     for (auto& f : found) {
@@ -563,6 +633,16 @@ static void count_refusal(long seed, const fs::path& folder, const vector<Findin
     counts["eg: " + why] = seed;
 }
 static long counted(const string& name) { const auto i = counts.find(name); return i == counts.end() ? 0 : i->second; }
+
+// The versions that ran designs, the newest first.
+static vector<string> versions() {
+    vector<std::pair<string, string>> v;
+    for (auto& [k, n] : counts) if (k.starts_with("designs of: ")) if (const size_t at = k.find(" of ", 12); at != k.npos) v.push_back({k.substr(at + 4), k.substr(12)});
+    std::sort(v.rbegin(), v.rend());
+    vector<string> r;
+    for (auto& [when, name] : v) r.push_back(name);
+    return r;
+}
 
 static void save_state() {
     std::lock_guard l(books);
@@ -593,6 +673,19 @@ static void status(const string& doing, long this_run) {
       << counts["reruns"] << " reruns of earlier failures, and " << counts["unsound variations"] << " variations of them left out as unsound\n"
       << counts["unsteady"] << " failed once but not when tried again\n"
       << folders("pending") << " waiting for the shrinker\n" << folders("new") << " new failures, in findings.md\n";
+    s << "\nDesigns that VeloSim gets wrong, per thousand:\n";
+    const auto known = versions();
+    for (size_t i = 0; i < std::min<size_t>(6, known.size()); ++i) {
+        const string& v = known[i];
+        s << "  " << per_thousand(double(counted("faults of: " + v)), double(counted("designs of: " + v))) << " with VeloSim " << v << ": " << counted("faults of: " + v) << " of " << counted("designs of: " + v) << ", "
+          << counted("new of: " + v) << " of them new\n";
+    }
+    vector<std::pair<double, string>> kinds;
+    for (auto& [k, n] : counts) if (k.starts_with("faults with: ") && n && counted("designs with: " + k.substr(13))) kinds.push_back({double(n) / double(counted("designs with: " + k.substr(13))), k.substr(13)});
+    std::sort(kinds.rbegin(), kinds.rend());
+    if (!kinds.empty()) s << "The kinds of code with the most:\n";
+    for (size_t i = 0; i < std::min<size_t>(8, kinds.size()); ++i)
+        s << "  " << per_thousand(kinds[i].first, 1) << " with " << kinds[i].second << ": " << counted("faults with: " + kinds[i].second) << " of " << counted("designs with: " + kinds[i].second) << "\n";
     vector<std::pair<long, string>> why;
     for (auto& [k, n] : counts) if (k.starts_with("why: ")) why.push_back({n, k.substr(5)});
     std::sort(why.rbegin(), why.rend());
@@ -602,7 +695,7 @@ static void status(const string& doing, long this_run) {
     write(out / "status.txt", s.str());
 }
 
-// The same for the status window. state: starting, running, waiting (for a timed run), paused, stopping or ended.
+// The same for the status window. state: starting, running, pausing, waiting (for a timed run or the test of a pull request), paused, stopping or ended.
 static void live_status(const string& state, long this_run, double rate) {
     string latest;
     fs::file_time_type newest{};
@@ -621,6 +714,12 @@ static void live_status(const string& state, long this_run, double rate) {
     number("repeats", double(counts["repeat"])), number("unsteady", double(counts["unsteady"])), number("reruns", double(counts["reruns"]));
     number("refused_verilator", double(counted("who: only Verilator"))), number("refused_four", double(counted("who: only the four-state model")));
     number("refused_velosim", double(counted("who: only VeloSim"))), number("refused_both", double(counted("who: both"))), number("illegal", double(counted("who: illegal")));
+    if (const auto v = versions(); !v.empty()) {
+        number("faults", double(counted("faults of: " + v[0]))), number("faults_of", double(counted("designs of: " + v[0])));
+        long f = 0, n = 0;
+        for (size_t i = 1; i < v.size(); ++i) f += counted("faults of: " + v[i]), n += counted("designs of: " + v[i]);
+        number("faults_before", double(f)), number("faults_before_of", double(n));
+    }
     number("icarus_agrees", double(counts["icarus agrees"])), number("icarus_differs", double(counts["icarus differs"]));
     number("pending", double(folders("pending"))), number("new", double(folders("new"))), number("done", double(folders("done")));
     s << "\n}\n";
@@ -629,7 +728,7 @@ static void live_status(const string& state, long this_run, double rate) {
 
 // ---------------------------------------------------------------- failures
 
-struct About { long seed; Finding f; };
+struct About { long seed; Finding f; string version = commit; };
 static string about_text(const About& a) {
     string c;
     for (auto& x : generator(a.seed)) c += (c.empty() ? "" : " ") + (has(x, "/generator.dll") ? "tools/RandomDesigns/generator/bin/Release/net11.0/generator.dll" : x);
@@ -641,6 +740,7 @@ static std::optional<About> read_about(const fs::path& folder) {
     string seed;
     if (!std::getline(f, seed) || !std::getline(f, a.f.group) || !std::getline(f, a.f.partner) || !std::getline(f, a.f.kind) || !std::getline(f, a.f.detail)) return {};
     a.seed = atol(seed.c_str());
+    if (string again, v; std::getline(f, again) && std::getline(f, v) && has(v, " of ")) a.version = v;
     return a;
 }
 
@@ -676,6 +776,18 @@ static void write_findings() {
     if (text != read(out / "findings.md")) write(out / "findings.md", text);   // its time says when something was new
 }
 
+// Forgets what a failure looked like once it is gone, so that the same one in another design is new and no repeat.
+static void forget(const fs::path& folder) {
+    const auto a = read_about(folder);
+    if (!a) return;
+    std::lock_guard l(books);
+    seen.erase(a->f.partner + "|" + a->f.kind + "|" + signature(a->f.detail));
+    seen.erase(a->f.partner + "|" + std::to_string(std::hash<string>{}(signature(without_comment(read(folder / "small.sv"))))));
+    string text;
+    for (auto& s : seen) text += s + "\n";
+    write(out / "seen.txt", text);
+}
+
 // Shrinks one waiting failure, judges the small design again, and reports it unless it is known. False if none waits.
 static bool shrink_one() {
     vector<fs::path> all;
@@ -685,6 +797,7 @@ static bool shrink_one() {
     const fs::path kept = *std::min_element(all.begin(), all.end()), folder = work / "shrink";
     auto a = read_about(kept);
     if (!a) { fs::rename(kept, out / "done" / kept.filename()); return true; }
+    const string design = read(kept / "t.sv"), version = a->version;
     fs::remove_all(folder);
     fs::create_directories(folder);
     fs::copy_file(kept / "t.sv", folder / "big.sv");
@@ -697,6 +810,19 @@ static bool shrink_one() {
     Plan p = plan(a->seed);
     if (a->f.partner != "icarus" && a->f.partner != "verilator" && a->f.partner != "velosim" && a->f.partner != "plain") p.partner = a->f.partner;
     bool small = !r.code && fs::exists(folder / "big.min.sv");
+    if (!small && !slow) {   // a newer VeloSim may have fixed it while it waited
+        const fs::path again = work / "small";
+        fs::remove_all(again);
+        fs::create_directories(again);
+        fs::copy_file(kept / "t.sv", again / "t.sv");
+        const auto found = judge(again, p, true);
+        if (std::none_of(found.begin(), found.end(), [](auto& f) { return f.group == "VELOSIM" || f.group == "CHECK"; })) {
+            Log::info("gone", {{"seed", int64_t(a->seed)}, {"partner", a->f.partner}, {"kind", a->f.kind}, {"velosim", commit}});
+            forget(kept);
+            fs::rename(kept, out / "done" / kept.filename());
+            return true;
+        }
+    }
     if (small) {
         const fs::path again = work / "small";
         fs::remove_all(again);
@@ -729,9 +855,9 @@ static bool shrink_one() {
             try { if (std::regex_search(text, std::regex(l.substr(t + 1, u - t - 1)))) why = "known: " + l.substr(u + 1); }
             catch (const std::regex_error&) { Log::error("known.txt has a bad expression", l); }
         }
-        if (why.empty() && a->f.kind == "DIFFERENT" && repeats(a->f.partner + "|" + std::to_string(std::hash<string>{}(signature(text))))) why = "the same small example";
+        if (why.empty() && a->f.kind == "DIFFERENT" && repeats(a->f.partner + "|" + std::to_string(std::hash<string>{}(signature(without_comment(text)))))) why = "the same small example";
         if (!why.empty()) {
-            { std::lock_guard l(books); ++counts["repeat"]; }
+            { std::lock_guard l(books); ++counts["repeat"]; count_fault(design, version, true); }
             drop(a->seed, a->f, why);
             fs::remove_all(kept);
             return true;
@@ -740,6 +866,7 @@ static bool shrink_one() {
         if (const size_t at = r.out.rfind("first wrong: "); at != r.out.npos) write(kept / "first.txt", "First wrong, in modules by name: " + r.out.substr(at + 13, r.out.find('\n', at) - at - 13) + "\n");
     }
     write(kept / "about.txt", about_text(*a));
+    { std::lock_guard l(books); count_fault(design, version, false); }
     fs::rename(kept, out / "new" / kept.filename());
     Log::warn("new failure", {{"seed", int64_t(a->seed)}, {"group", a->f.group}, {"partner", a->f.partner}, {"kind", a->f.kind}, {"detail", a->f.detail}});
     write_findings();
@@ -760,18 +887,6 @@ static void only_the_design(const fs::path& folder) {   // for another try, beca
 }
 
 static const auto bad = [](const Finding& f) { return f.group == "VELOSIM" || f.group == "CHECK"; };
-
-// Forgets what a failure looked like once it is gone, so that the same one in another design is new and no repeat.
-static void forget(const fs::path& folder) {
-    const auto a = read_about(folder);
-    if (!a) return;
-    std::lock_guard l(books);
-    seen.erase(a->f.partner + "|" + a->f.kind + "|" + signature(a->f.detail));
-    seen.erase(a->f.partner + "|" + std::to_string(std::hash<string>{}(signature(read(folder / "small.sv")))));
-    string text;
-    for (auto& s : seen) text += s + "\n";
-    write(out / "seen.txt", text);
-}
 
 // Runs an earlier failure again. An open one that is gone is closed, and one that comes back is reported.
 static void again(const fs::path& file) {
@@ -805,7 +920,8 @@ static void again(const fs::path& file) {
             forget(file.parent_path());
             fs::rename(file.parent_path(), out / "done" / name, e);
         }
-    } else if (!is_open(file)) {
+    } else if (is_open(file)) Log::info("still open", {{"case", name}, {"partner", f->partner}, {"kind", f->kind}, {"detail", f->detail}});
+    else {
         bool passed;
         { std::lock_guard b(books); passed = seen.contains(mark); }
         Log::warn(passed ? "failed again" : "a case that never passed", {{"case", name}, {"partner", f->partner}, {"kind", f->kind}, {"detail", f->detail}});
@@ -827,6 +943,8 @@ static void one(long seed) {
     const Plan p = plan(seed);
     const auto made = sh(generator(seed), folder, 120);
     vector<Finding> found;
+    std::error_code gone;
+    if (const auto* from = varied(seed); made.code && from && !fs::exists(*from)) return (void)fs::remove_all(folder, gone);   // its example was just closed
     if (made.code) found.push_back({"CHECK", "generator", "failed", brief(made.text())});
     else {
         write(folder / "t.sv", made.out);
@@ -851,6 +969,7 @@ static void one(long seed) {
     {
         std::lock_guard l(books);
         ++counts["designs"];
+        count_design(made.code ? "" : made.out);
         if (const long day = atol(now("%Y%m%d").c_str()); counts["day"] != day) counts["day"] = day, counts["today"] = 0;
         ++counts["today"];
         counts["agree"] += std::all_of(found.begin(), found.end(), [](auto& f) { return f.partner == "icarus" && f.kind != "DIFFERENT"; });
@@ -864,7 +983,7 @@ static void one(long seed) {
         if (f.group == "LOOK") drop(seed, f, has(f.detail, "Verilator refuses") ? "only Icarus to compare with" : "Icarus is alone");
         if (f.group != "VELOSIM" && f.group != "CHECK") continue;
         if (const auto* from = varied(seed); from && (is_open(*from) || !fs::exists(*from))) {
-            { std::lock_guard l(books); ++counts["repeat"]; }
+            { std::lock_guard l(books); ++counts["repeat"]; count_fault(made.out, commit, true); }
             drop(seed, f, "a variation of the open failure " + case_name(*from));
             continue;
         }
@@ -874,7 +993,7 @@ static void one(long seed) {
             continue;
         }
         if (f.kind != "DIFFERENT" && repeats(f.partner + "|" + f.kind + "|" + signature(f.detail))) {
-            { std::lock_guard l(books); ++counts["repeat"]; }
+            { std::lock_guard l(books); ++counts["repeat"]; count_fault(made.out, commit, true); }
             drop(seed, f, "the same message");
             continue;
         }
@@ -949,8 +1068,8 @@ static bool locked(std::initializer_list<const char*> names) {
     }
     return false;
 }
-static bool timed_run() { return locked({"velosim-speed/lock", "velosim-nightly/lock"}); }   // Hunter waits
-static bool pull_request_test() { return locked({"velosim-pr/lock"}); }   // Hunter goes on with two processors
+static bool timed_run() { return locked({"velosim-speed/lock", "velosim-nightly/lock"}); }   
+static bool pull_request_test() { return locked({"velosim-pr/lock"}); }
 
 int main(int argc, char** argv) {
     int jobs = 6, most = int(std::thread::hardware_concurrency());   // while somebody uses the PC, and while nobody does
@@ -1004,83 +1123,39 @@ int main(int argc, char** argv) {
     Log::configure(log);
     Log::info("start", {{"velosim", commit}, {"seed", int64_t(next_seed)}, {"jobs", int64_t(jobs)}});
     live_status("starting", 0, 0);
-    prepare();
-    find_cases();
-    write_findings();
-    vector<fs::path> reruns;
-    if (read(work / "cases-ran-on") != commit) { reruns = cases; reruns.insert(reruns.end(), projects.begin(), projects.end()); }
-    std::atomic<size_t> next_case{0}, cases_done{0};
-
     std::atomic<long> started{0}, ended{0};
-    std::atomic<bool> waiting{false}, last{false};
-    vector<std::thread> pool;
+    std::atomic<bool> ready{false}, last{false};
     std::mutex door;
     int active = 0, allowed = jobs;   // designs that run, and that may run
-    const auto enter = [&] { std::lock_guard l(door); return !waiting && active < allowed && ++active; };
-    struct Leave { std::mutex& door; int& active; ~Leave() { std::lock_guard l(door); --active; } };
-    for (int i = 0; i < most; ++i) pool.emplace_back([&] {
-        while (!stopping) {
-            if (count && started >= count && next_case >= reruns.size()) break;
-            if (!enter()) { std::this_thread::sleep_for(std::chrono::seconds(1)); continue; }
-            const Leave leave{door, active};
-            if (const size_t i = next_case++; i < reruns.size()) {
-                try { again(reruns[i]); }
-                catch (const std::exception& e) { Log::error("a rerun failed", e.what(), {{"case", case_name(reruns[i])}}); }
-                if (++cases_done == reruns.size()) write(work / "cases-ran-on", commit), write_findings();
-                continue;
-            }
-            if (count && started++ >= count) break;
-            long seed;
-            { std::lock_guard l(books); seed = next_seed++; running.insert(seed); }
-            try { one(seed); }
-            catch (const std::exception& e) { Log::error("a design was given up", e.what(), {{"seed", int64_t(seed)}}); }
-            { std::lock_guard l(books); running.erase(seed); }
-            ++ended;
-        }
-    });
-    std::thread shrinker([&] {
-        while (!stopping) {
-            bool did = false;
-            try { did = !waiting && shrink_one(); }
-            catch (const std::exception& e) { Log::error("the shrinker failed", e.what()); std::this_thread::sleep_for(std::chrono::seconds(20)); }
-            if (!did && last) break;
-            if (!did) std::this_thread::sleep_for(std::chrono::seconds(1));
-        }
-    });
-    // Which merge brought a failure. Builds for it wait whenever the designs do, and while a pull request is tested.
-    std::atomic<pid_t> builder{0};
-    std::thread blamer([&] {
-        const fs::path root = env_or("BLAME_ROOT", "");
-        while (!stopping && !root.empty() && !count) {
-            std::error_code e;
-            for (auto& p : fs::directory_iterator(out / "new", e)) {
-                const auto a = read_about(p.path());
-                if (stopping || !a || fs::exists(p.path() / "since.txt")) continue;
-                const string partner = a->f.partner == "verilator" || a->f.partner == "velosim" || a->f.partner == "right output" ? "verilator-O0" : a->f.partner == "plain" ? "nofold" : a->f.partner;
-                const auto r = sh(csharp() + Args{"blame", p.path(), "--root", root, "--against", partner}, work, 12 * 3600, false, {}, true, &builder);
-                if (r.code == STOPPED) break;   // it goes on with what it has built after the next start
-                if (r.code) write(p.path() / "since.txt", "The search for the merge failed: " + brief(r.text()) + "\n");
-                Log::info("since", {{"failure", p.path().filename().string()}, {"answer", read(p.path() / "since.txt")}});
-                write_findings();
-                break;   // the folder may have changed
-            }
-            for (int i = 0; i < 30 && !stopping; ++i) std::this_thread::sleep_for(std::chrono::seconds(1));
-        }
-    });
     std::atomic<bool> finished{false};
     bool paused = false;
     std::thread clock([&] {
         int moved = 0;
+        Clock::time_point since;
+        std::optional<Clock::time_point> told;   // when it was told to stop
+        const fs::path common = env_or("HUNTER_PAUSE", "/mnt/j/dev/hunter/pause");
         std::deque<long> recent;   // designs that had ended, for the speed of the last five minutes
         for (int tick = 0; !finished; ++tick) {
             if (pause && night()) paused = true, stopping = true;
-            const bool timed = pause && !stopping && timed_run(), held = fs::exists(out / "pause");
-            waiting = timed || (held && !stopping);
+            const bool pr = pause && pull_request_test(), timed = pause && timed_run(), held = fs::exists(out / "pause") || (pause && fs::exists(common));
+            making_room = pr;
+            if (stopping && !giving_up) {   // designs that run may finish, if they are quick and nothing else needs the PC
+                if (!told) told = Clock::now();
+                giving_up = pr || timed || held || Clock::now() - *told > std::chrono::minutes(3);
+            }
+            const bool rest = (pr || timed || held) && !stopping;
+            int awake = 0;
+            if (rest) {
+                if (!asleep) since = Clock::now(), asleep = true;
+                awake = suspend_all();
+            } else if (asleep) {
+                slept += std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - since).count() + 1;
+                asleep = false;
+                signal_all(getpid(), SIGCONT, false);
+            }
             {   // All processors after three minutes without a key or the mouse, and back at once.
                 const long idle = pause ? idle_seconds() : -1;
-                const bool guest = pause && pull_request_test();
-                const int n = guest ? std::min(2, jobs) : idle >= 180 ? most : jobs;
-                making_room = guest;
+                const int n = idle >= 180 ? most : jobs;
                 unused = idle;
                 if (n != processors) {
                     Log::info("processors", {{"now", int64_t(n)}, {"idle_seconds", int64_t(idle)}});
@@ -1094,24 +1169,90 @@ int main(int argc, char** argv) {
                 allowed = full ? 0 : int(std::min<long>(n, std::max(1L, active + room)));
                 short_of = full ? "disk" : allowed < n ? "memory" : "";
             }
-            if (const pid_t b = builder) signal_all(b, (waiting || making_room) && !stopping ? SIGSTOP : SIGCONT);
             recent.push_back(ended);
             if (recent.size() > 151) recent.pop_front();
-            live_status(stopping ? "stopping" : held ? "paused" : timed ? "waiting" : "running", ended, recent.size() > 1 ? double(recent.back() - recent.front()) * 30 / double(recent.size() - 1) : 0);
-            if (tick % 15 == 0) { status(held ? "Paused." : timed ? "Waiting: a timed run has the processor." : "Running.", ended); save_state(); }
+            live_status(stopping ? "stopping" : awake ? "pausing" : rest ? (held ? "paused" : "waiting") : !ready ? "starting" : "running", ended, recent.size() > 1 ? double(recent.back() - recent.front()) * 30 / double(recent.size() - 1) : 0);
+            if (tick % 15 == 0 && ready) { status(!rest ? "Running." : held ? "Paused." : timed ? "Waiting: a timed run has the processor." : "Waiting: a pull request is being tested.", ended); save_state(); }
             std::this_thread::sleep_for(std::chrono::seconds(2));
+        }
+    });
+    const auto finish = [&] {
+        finished = true;
+        clock.join();
+        save_state();
+        live_status("ended", ended, 0);
+        status(paused ? "Paused until 7:00 AM for the timed runs." : "Stopped.", ended);
+        Log::info(paused ? "pause" : "stop", {{"designs", int64_t(ended.load())}});
+        Log::shutdown();
+        return paused ? 75 : 0;
+    };
+    try { prepare(); }
+    catch (const GivenUp&) { return finish(); }
+    find_cases();
+    write_findings();
+    vector<fs::path> reruns;
+    if (read(work / "cases-ran-on") != commit) { reruns = cases; reruns.insert(reruns.end(), projects.begin(), projects.end()); }
+    std::atomic<size_t> next_case{0}, cases_done{0};
+    ready = true;
+    vector<std::thread> pool;
+    const auto enter = [&] { std::lock_guard l(door); return !asleep && active < allowed && ++active; };
+    struct Leave { std::mutex& door; int& active; ~Leave() { std::lock_guard l(door); --active; } };
+    for (int i = 0; i < most; ++i) pool.emplace_back([&] {
+        while (!stopping) {
+            if (count && started >= count && next_case >= reruns.size()) break;
+            if (!enter()) { std::this_thread::sleep_for(std::chrono::seconds(1)); continue; }
+            const Leave leave{door, active};
+            if (const size_t i = next_case++; i < reruns.size()) {
+                try { again(reruns[i]); }
+                catch (const GivenUp&) { break; }
+                catch (const std::exception& e) { Log::error("a rerun failed", e.what(), {{"case", case_name(reruns[i])}}); }
+                if (++cases_done == reruns.size()) write(work / "cases-ran-on", commit), write_findings();
+                continue;
+            }
+            if (count && started++ >= count) break;
+            long seed;
+            { std::lock_guard l(books); seed = next_seed++; running.insert(seed); }
+            try { one(seed); }
+            catch (const GivenUp&) { break; }   // the seed stays in `running`, so it is the first after the next start
+            catch (const std::exception& e) { Log::error("a design was given up", e.what(), {{"seed", int64_t(seed)}}); }
+            { std::lock_guard l(books); running.erase(seed); }
+            ++ended;
+        }
+    });
+    std::thread shrinker([&] {
+        while (!stopping) {
+            bool did = false;
+            try { did = !asleep && shrink_one(); }
+            catch (const GivenUp&) { break; }
+            catch (const std::exception& e) { Log::error("the shrinker failed", e.what()); std::this_thread::sleep_for(std::chrono::seconds(20)); }
+            if (!did && last) break;
+            if (!did) std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
+    });
+    // Which merge brought a failure.
+    std::thread blamer([&] {
+        const fs::path root = env_or("BLAME_ROOT", "");
+        while (!stopping && !root.empty() && !count) {
+            std::error_code e;
+            for (auto& p : fs::directory_iterator(out / "new", e)) {
+                const auto a = read_about(p.path());
+                if (stopping || !a || fs::exists(p.path() / "since.txt")) continue;
+                const string partner = a->f.partner == "verilator" || a->f.partner == "velosim" || a->f.partner == "right output" ? "verilator-O0" : a->f.partner == "plain" ? "nofold" : a->f.partner;
+                Result r;
+                try { r = sh(csharp() + Args{"blame", p.path(), "--root", root, "--against", partner}, work, 12 * 3600, false, {}, true); }
+                catch (const GivenUp&) { return; }
+                if (r.code == STOPPED) break;   // it goes on with what it has built
+                if (r.code) write(p.path() / "since.txt", "The search for the merge failed: " + brief(r.text()) + "\n");
+                Log::info("since", {{"failure", p.path().filename().string()}, {"answer", read(p.path() / "since.txt")}});
+                write_findings();
+                break;   // the folder may have changed
+            }
+            for (int i = 0; i < 30 && !stopping; ++i) std::this_thread::sleep_for(std::chrono::seconds(1));
         }
     });
     for (auto& t : pool) t.join();
     last = true;
     shrinker.join();
     blamer.join();
-    finished = true;
-    clock.join();
-    save_state();
-    live_status("ended", ended, 0);
-    status(paused ? "Paused until 7:00 AM for the timed runs." : "Stopped.", ended);
-    Log::info(paused ? "pause" : "stop", {{"designs", int64_t(ended.load())}});
-    Log::shutdown();
-    return paused ? 75 : 0;
+    return finish();
 }
