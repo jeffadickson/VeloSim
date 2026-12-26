@@ -709,7 +709,7 @@ class Function:
             for i in range(n) if kind == "ctlz" else reversed(range(n)): out = z3.If(bit(i) == 1, z3.BitVecVal(n - 1 - i if kind == "ctlz" else i, n), out)
             return out
         if kind == "bswap": return z3.Concat(*[z3.Extract(i + 7, i, a) for i in range(0, n, 8)])
-        if kind == "bitreverse": return z3.Concat(*[bit(i) for i in range(n)])
+        if kind == "bitreverse": return z3.Concat(*[bit(i) for i in range(n)]) if n > 1 else a
         if kind == "abs": return z3.If(a < 0, -a, a)
         if kind == "umin": return z3.If(z3.ULT(a, b), a, b)
         if kind == "umax": return z3.If(z3.ULT(a, b), b, a)

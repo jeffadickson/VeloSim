@@ -4,7 +4,7 @@ An expression E has a width and a sign of its own (11.6.1, 11.8.1). term(W, S) i
 the sign S: operands that take their width from the context get both, all others are extended with S and their own sign.
 Values are two-state: a select outside its variable and a division by zero give 0.
 """
-import random
+import random, sys
 import z3
 
 EDGES = [1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 48, 63, 64, 65, 66, 95, 96, 127, 128, 129, 130, 191, 192, 193, 255, 256, 257]
@@ -16,6 +16,11 @@ def extend(x, w, signed):
     return z3.SignExt(w - n, x) if signed else z3.ZeroExt(w - n, x)
 
 
+If, simplify = z3.If, z3.simplify
+def truth(x): return x != 0
+def is_case(x, value): return x == value
+def number(value, w): return z3.BitVecVal(value, w)
+def flat(x, w=None): return extend(x, w or x.size(), False)
 def bit(c): return z3.If(c, z3.BitVecVal(1, 1), z3.BitVecVal(0, 1))
 
 
@@ -231,6 +236,16 @@ def place(v, index, n, kind):
     return low - v.right if v.down() else v.right - high
 
 
+def store(old, lo, bits):
+    """`old` with the bits stored at a place. Bits outside are lost."""
+    w, n = old.size(), bits.size()
+    size = max(lo.size(), (w + 2 * n).bit_length() + 2, w + 2 * n)
+    by = z3.SignExt(size - lo.size(), lo) + n
+    put = lambda b: z3.Extract(n + w - 1, n, z3.ZeroExt(size - n, b) << by)
+    mask = put(z3.BitVecVal(-1, n))
+    return z3.If(z3.And(lo > -n, lo < w), (old & ~mask) | put(bits), old)
+
+
 def select(v, index, n=1, kind="bit"):
     text = f"{v.name}[{index.text}]" if kind == "bit" else f"{v.name}[{index.text} {kind} {n}]"
     return fixed(text, n, False, lambda: at_place(v.term, place(v, index, n, kind), n), (index,))
@@ -302,16 +317,18 @@ class Writer:
     def __init__(self, seed, inputs, widest=260):
         self.r = random.Random(seed)
         self.widest = widest
+        self.kinds = sys.modules[type(self).__module__]   # two-state or four-state
         self.vectors = [v for v in inputs if isinstance(v, Variable)]
         self.packed = [v for v in inputs if isinstance(v, Packed)]
         self.records = [v for v in inputs if isinstance(v, Record)]
         self.memories = [v for v in inputs if isinstance(v, Memory)]
 
+    def fill(self, ones): return fill(ones)
     def leaf(self):
         r, k = self.r, self.r.random()
-        if not self.vectors: return fill(k < .07) if k < .1 else constant(r)
-        if k < .16: return constant(r)
-        if k < .20: return fill(r.random() < .7)
+        if not self.vectors: return self.fill(k < .07) if k < .1 else self.kinds.constant(r)
+        if k < .16: return self.kinds.constant(r)
+        if k < .20: return self.fill(r.random() < .7)
         if k < .28 and self.packed: return r.choice(self.packed).read()
         if k < .38 and self.records:
             v = r.choice(self.records)
@@ -319,19 +336,19 @@ class Writer:
         if k < .52:
             v = r.choice(self.vectors)
             n = r.randint(1, v.w)
-            if v.w > 1: return part(v, r.randint(0, v.w - n), n)
+            if v.w > 1: return self.kinds.part(v, r.randint(0, v.w - n), n)
         return r.choice(self.vectors).read()
 
     def index(self, depth):
         """An index that often is inside the variable, and sometimes far outside."""
         r = self.r
         e = self.make(depth)
-        if r.random() < .5 and e.w > 7: return size_cast(r.randint(2, 7), e)
+        if r.random() < .5 and e.w > 7: return self.kinds.size_cast(r.randint(2, 7), e)
         return e
 
     def small(self, depth, w=8):
         e = self.make(depth)
-        return e if e.w <= w else size_cast(self.r.randint(2, w), e)
+        return e if e.w <= w else self.kinds.size_cast(self.r.randint(2, w), e)
 
     def make(self, depth):
         for _ in range(50):
@@ -341,47 +358,47 @@ class Writer:
 
     def sized(self, e):
         """A concatenation takes no numbers without a size."""
-        return e if not e.text.startswith("'") and not e.text.isdigit() else self.r.choice(self.vectors).read() if self.vectors else size_cast(self.r.choice(EDGES[:12]), e)
+        return e if not e.text.startswith("'") and not e.text.isdigit() else self.r.choice(self.vectors).read() if self.vectors else self.kinds.size_cast(self.r.choice(EDGES[:12]), e)
 
     def divisor(self, d):
         """A constant quotient of 0 would be X, which has no two-state value."""
         e = self.small(d)
-        return e if self.vectors else binary("|", e, sized_number(3, 1))
+        return e if self.vectors else self.kinds.binary("|", e, self.kinds.sized_number(3, 1))
 
     def node(self, d):
         r = self.r
         kind = r.choice("binary binary binary shift shift shift unary compare compare logical reduction choice choice concat concat repeat "
                         "size size sign sign type inside count power two select select select part packed packed memory memory divide concat_part".split())
         make = lambda: self.make(d)
-        if kind == "binary": return binary(r.choice(["+", "-", "&", "|", "^", "~^", "+", "-"] + ["*"] * (r.random() < .3)), make(), make())
-        if kind == "divide": return size_cast(8, binary(r.choice("/%"), self.small(d), self.divisor(d)))   # Z3 can't do long ones
-        if kind == "shift": return shift(r.choice(["<<", ">>", ">>>", ">>>", "<<<"]), make(), make())
-        if kind == "unary": return unary(r.choice("-~~+"), make())
-        if kind == "compare": return compare(r.choice(["==", "!=", "<", "<=", ">", ">=", "===", "!=="]), make(), make())
+        if kind == "binary": return self.kinds.binary(r.choice(["+", "-", "&", "|", "^", "~^", "+", "-"] + ["*"] * (r.random() < .3)), make(), make())
+        if kind == "divide": return self.kinds.size_cast(8, self.kinds.binary(r.choice("/%"), self.small(d), self.divisor(d)))   # Z3 can't do long ones
+        if kind == "shift": return self.kinds.shift(r.choice(["<<", ">>", ">>>", ">>>", "<<<"]), make(), make())
+        if kind == "unary": return self.kinds.unary(r.choice("-~~+"), make())
+        if kind == "compare": return self.kinds.compare(r.choice(["==", "!=", "<", "<=", ">", ">=", "===", "!=="]), make(), make())
         if kind == "logical":
             op = r.choice(["!", "&&", "||", "->", "<->"])
-            return logical(op, make(), None if op == "!" else make())
-        if kind == "reduction": return reduction(r.choice(["&", "|", "^", "~&", "~|", "~^"]), make())
-        if kind == "choice": return choice(make(), make(), make())
-        if kind == "concat": return concat(*[self.sized(make()) for _ in range(r.randint(1, 4))])
-        if kind == "repeat": return repeat(r.choice([1, 2, 3, 4, 5, 8, 16]), self.sized(make()))
-        if kind == "size": return size_cast(r.choice(EDGES), make())
-        if kind == "sign": return sign_cast(r.random() < .7, make(), r.random() < .6)
-        if kind == "type": return type_cast(*r.choice([("int", 32, True), ("byte", 8, True), ("shortint", 16, True), ("longint", 64, True), ("bit", 1, False),
+            return self.kinds.logical(op, make(), None if op == "!" else make())
+        if kind == "reduction": return self.kinds.reduction(r.choice(["&", "|", "^", "~&", "~|", "~^"]), make())
+        if kind == "choice": return self.kinds.choice(make(), make(), make())
+        if kind == "concat": return self.kinds.concat(*[self.sized(make()) for _ in range(r.randint(1, 4))])
+        if kind == "repeat": return self.kinds.repeat(r.choice([1, 2, 3, 4, 5, 8, 16]), self.sized(make()))
+        if kind == "size": return self.kinds.size_cast(r.choice(EDGES), make())
+        if kind == "sign": return self.kinds.sign_cast(r.random() < .7, make(), r.random() < .6)
+        if kind == "type": return self.kinds.type_cast(*r.choice([("int", 32, True), ("byte", 8, True), ("shortint", 16, True), ("longint", 64, True), ("bit", 1, False),
                                                        ("integer", 32, True), ("logic", 1, False)]), make())
-        if kind == "inside": return inside(make(), [(make(), make()) if r.random() < .4 else make() for _ in range(r.randint(1, 3))])
-        if kind == "count": return counted(r.choice(["$countones", "$onehot", "$onehot0", "$clog2"]), self.sized(self.small(d, 64) if r.random() < .8 else make()))
-        if kind == "power": return power(self.small(d, 16), r.randint(0, 3))
-        if kind == "two": return power_of_two(r.choice([4, 8, 32, 33, 64, 65, 100]), self.small(d))
+        if kind == "inside": return self.kinds.inside(make(), [(make(), make()) if r.random() < .4 else make() for _ in range(r.randint(1, 3))])
+        if kind == "count": return self.kinds.counted(r.choice(["$countones", "$onehot", "$onehot0", "$clog2"]), self.sized(self.small(d, 64) if r.random() < .8 else make()))
+        if kind == "power": return self.kinds.power(self.small(d, 16), r.randint(0, 3))
+        if kind == "two": return self.kinds.power_of_two(r.choice([4, 8, 32, 33, 64, 65, 100]), self.small(d))
         if kind == "select" and self.vectors:
             v = r.choice(self.vectors)
             how = r.choice(["bit", "+:", "-:"])
-            return select(v, self.sized(self.index(d)), 1 if how == "bit" else r.randint(1, v.w), how)
+            return self.kinds.select(v, self.sized(self.index(d)), 1 if how == "bit" else r.randint(1, v.w), how)
         if kind == "part": return self.leaf()
         if kind == "concat_part":
-            c = concat(*[self.sized(make()) for _ in range(r.randint(2, 3))])
+            c = self.kinds.concat(*[self.sized(make()) for _ in range(r.randint(2, 3))])
             n = r.randint(1, c.w)
-            return concat_part(c, r.randint(0, c.w - n), n)
+            return self.kinds.concat_part(c, r.randint(0, c.w - n), n)
         if kind == "packed" and self.packed:
             v = r.choice(self.packed)
             i = self.sized(self.index(d))

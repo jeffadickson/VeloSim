@@ -5,7 +5,7 @@ every value of the inputs, or finds inputs for which it doesn't. See README.md.
 import argparse, collections, contextlib, io, multiprocessing, os, random, re, subprocess, sys, tempfile, time
 from pathlib import Path
 import z3
-import expressions as sv
+import expressions as sv   # replaced by four_state with --four-state
 import llvm_ir
 
 ROOT = Path(os.environ.get("VELOSIM_SOURCE") or Path(__file__).resolve().parents[2])
@@ -60,16 +60,29 @@ def generated(folder, inputs, outputs, text, options=()):
     code, out = sh([*FRONT_END, "--no-skip-identical", "--single-unit", "--uhdm", "s.uhdm", "--top-module", "t", "t.sv"], folder)
     if code: raise Refused("front end: " + (out.strip().splitlines() or [str(code)])[-1][:300] if code > 0 else f"front end crashed: {out[-300:]}")
     (folder / "Vt.h").unlink(missing_ok=True)
-    code, out = sh([READER, "s.uhdm", "Vt.h", "--settle-reads", *options], folder)
+    four = four_state_mode()
+    code, out = sh([READER, "s.uhdm", "Vt.h", *(["--four-state"] if four else []), "--settle-reads", *options], folder)
     if code: raise Refused(("generator: " if code > 0 else "generator crashed: ") + out.strip()[-300:])
     header = (folder / "Vt.h").read_text()
+    settle = "m->init_static(); settle(*m);"
+    if four:   # one round of its loop, which goes on until nothing changes
+        round_ = re.search(r"\n  void settle\(\) \{\n    for \([^\n]*\n(.*?)\n      bool _c = false;", header, re.S)[1]
+        header = header.replace("\n  void settle() {", "\n  void one_round() {\n" + round_ + "\n  }\n  void settle() {", 1)
+        # Unpacked arrays are on the heap. Here they are part of the model, read by the same code.
+        sizes = dict(re.findall(r"\b(a\d+_\w+)\.assign\((\d+),", header))
+        header = re.sub(r"\n  std::vector<(vsim_rt::Lv<\d+>)> (a\d+_\w+);", lambda m: f"\n  vsim_rt::Fixed<{m[1]}, {sizes[m[2]]}> {m[2]};", header)
+        read = re.search(r"template <unsigned EW> Lv<EW> lv_ard\(.*?\n\}\n", (ROOT / "native/compiler/velosim_lv.hpp").read_text(), re.S)[0]
+        read = read.replace("<unsigned EW>", "<unsigned EW, size_t N>").replace("std::vector<Lv<EW>>", "Fixed<Lv<EW>, N>")
+        header = header.replace("\nstruct Vt {", "\nnamespace vsim_rt {\ntemplate <class T, size_t N> struct Fixed : std::array<T, N> { void assign(size_t, const T& x) { this->fill(x); } };\n" + read + "}\nstruct Vt {", 1)
+        (folder / "Vt.h").write_text(header)
+        settle = "m->one_round();"
     member = {x.name: x.name for x in [*inputs, *outputs]}
     for v in inputs:   # the model adds a number to the name of an unpacked array
-        if isinstance(v, sv.Memory): member[v.name] = (re.findall(rf"^  std::array<.*> (a\d+_{v.name})\{{\}};", header, re.M) or [v.name])[0]
-    wires = re.findall(r"^  [\w:]+(?:<\d+>)? (s\d+_\w+)(?: = 0|\{\});", header, re.M)
+        if isinstance(v, sv.Memory): member[v.name] = (re.findall(rf"^  (?:std::array|vsim_rt::Fixed)<.*> (a\d+_{v.name})(?:\{{\}})?;", header, re.M) or [v.name])[0]
+    wires = re.findall(r"^  [\w:]+(?:<\d+>)? (s\d+_\w+)(?: = [^;\n]+|\{\});", header, re.M)
     (folder / "proof.cpp").write_text('#include "Vt.h"\n#include <cstddef>\ntemplate <class M> static void settle(M& m) { if constexpr (requires { m._settle_plain(~0ULL); }) m._settle_plain(~0ULL); }\nextern "C" {\n' + "".join(
         f"extern const unsigned long at_{n}, size_{n}; const unsigned long at_{n} = offsetof(Vt, {c}), size_{n} = sizeof(Vt::{c});\n" for n, c in [*member.items(), *((x, x) for x in wires)]) +
-        "void proof(Vt* m) { m->init_static(); settle(*m); }\n}\n")
+        "void proof(Vt* m) { " + settle + " }\n}\n")
     code, out = sh([CXX, *FLAGS, "-I.", f"-I{ROOT / 'native/compiler'}", *HEADER, "-S", "-emit-llvm", "proof.cpp", "-o", "proof.ll"], folder, 300)
     if code: raise Refused("bad C++: " + (re.findall(r"error: .*", out) or [out[-300:]])[0])
     ir = (folder / "proof.ll").read_text()
@@ -78,7 +91,9 @@ def generated(folder, inputs, outputs, text, options=()):
     for v in inputs:
         terms = v.terms if isinstance(v, sv.Memory) else [v.term]
         n = at[f"size_{v.name}"] // len(terms)
-        for k, x in enumerate(terms): put_input(memory, at[f"at_{v.name}"] + k * n, x, n)
+        for k, x in enumerate(terms):
+            planes = [x.a, x.b] if four else [x]   # each has half of the place
+            for i, plane in enumerate(planes): put_input(memory, at[f"at_{v.name}"] + k * n + i * n // 2, plane, n // len(planes))
     function = llvm_ir.Function(ir, "proof")
     after = function.run(memory, [(at[f"at_{x}"], at[f"at_{x}"] + at[f"size_{x}"]) for x in [*member, *wires]])
     if function.stray:
@@ -88,7 +103,10 @@ def generated(folder, inputs, outputs, text, options=()):
         if solver.check() != z3.unsat: raise llvm_ir.Unsupported("a store that may miss its variable")
     machine = llvm_ir.Function.__new__(llvm_ir.Function)
     machine.unknowns = 10 ** 9
-    return {o.name: machine.bytes_at({"model": after}, "model", at[f"at_{o.name}"], 8 * ((o.w + 63) // 64) if o.w > 64 else at[f"size_{o.name}"]) for o in outputs}
+    return {o.name: machine.bytes_at({"model": after}, "model", at[f"at_{o.name}"], 8 * ((o.w + 63) // 64) if o.w > 64 and not four else at[f"size_{o.name}"]) for o in outputs}
+
+
+def four_state_mode(): return sv.__name__ == "four_state"
 
 
 def put_input(memory, at, term, n):
@@ -98,9 +116,40 @@ def put_input(memory, at, term, n):
     for i in range(0, n, 8): llvm_ir.Function.put(memory, at + i, z3.simplify(z3.Extract(8 * i + 63, 8 * i, whole)), 8)
 
 
+def replay(inputs, o, wires, values, options=()):
+    """Runs the model with the inputs of a wrong result. True if it gives another value than the standard, and its value."""
+    four = four_state_mode()
+    with tempfile.TemporaryDirectory(prefix="replay-") as folder:
+        folder = Path(folder)
+        try: generated(folder, inputs, [o], module(inputs, [o], wires), options)
+        except llvm_ir.Unsupported: pass
+        code = (folder / "proof.cpp").read_text()
+        lines, known = [], []
+        for v in inputs:
+            terms = v.terms if isinstance(v, sv.Memory) else [v.term]
+            for k, x in enumerate(terms):
+                planes = [x.a, x.b] if four else [x]
+                for i, plane in enumerate(planes):
+                    value = values.get(str(plane), 0)
+                    known.append((plane, z3.BitVecVal(value, plane.size())))
+                    place = f"at_{v.name} + size_{v.name} / {len(terms)} * {k} + size_{v.name} / {len(terms) * len(planes)} * {i}"
+                    data = ", ".join(str(b) for b in value.to_bytes((plane.size() + 7) // 8, "little"))
+                    lines.append(f"  {{ const unsigned char b[] = {{{data}}}; std::memcpy(p + {place}, b, sizeof b); }}\n")
+        code += "#include <cstring>\n#include <cstdio>\nint main() {\n  static Vt m;\n  auto* p = reinterpret_cast<unsigned char*>(&m);\n" + "".join(lines) + \
+            f'  proof(&m);\n  for (unsigned long i = 0; i < size_{o.name}; ++i) std::printf("%02x", p[at_{o.name} + i]);\n}}\n'
+        (folder / "replay.cpp").write_text(code)
+        status, out = sh([CXX, *FLAGS, "-I.", f"-I{ROOT / 'native/compiler'}", "replay.cpp", "-o", "replay"], folder, 300)
+        if status: return None, "the replay doesn't compile: " + out[-300:]
+        status, out = sh([folder / "replay"], folder)
+        if status: return None, f"the replay stopped with {status}"
+        given = int.from_bytes(bytes.fromhex(out.strip()), "little")
+        wanted = z3.simplify(z3.substitute(sv.flat(o.term, len(out.strip()) * 4 // (2 if four else 1)), *known)).as_long()
+        return given != wanted, f"gives {given:#x}, should be {wanted:#x}"
+
+
 def compare(o, found, seconds, patience=0):
     """("proved" | "wrong" | "undecided", inputs)"""
-    wanted = sv.extend(o.term, found.size(), False)
+    wanted = sv.flat(o.term, found.size() // (1 if z3.is_expr(o.term) else 2))
     differ = z3.simplify(found != wanted)
     if z3.is_false(differ): return "proved", None
     solver = z3.SolverFor("QF_BV")
@@ -207,26 +256,20 @@ def block(r, writer, name, w, e, style):
     if style == "steps":
         c, x = writer.make(1), writer.make(2)
         lines += [f"    if ({c.text}) {name} = {x.text};"]
-        term = z3.If(c.term() != 0, value(x), term)
+        term = sv.If(sv.truth(c.term()), value(x), term)
         on = writer.small(1, 3)
         key, y = r.randrange(4), writer.make(2)
         lines += [f"    case ({on.text})", f"      3'd{key}: {name} = {y.text};", "      default: ;", "    endcase"]
         cw = max(3, on.w)
-        term = z3.If(sv.extend(on.term(cw, False), cw, False) == key, value(y), term)
+        term = sv.If(sv.is_case(sv.extend(on.term(cw, False), cw, False), sv.number(key, cw)), value(y), term)
     else:
         for _ in range(r.randint(1, 3)):
             n, how = r.randint(1, w), r.choice(["bit", "+:", "-:"])
             if how == "bit": n = 1
             i, x = writer.sized(writer.index(1)), writer.make(2)
-            lo = sv.place(target, i, n, how)
-            size = max(lo.size(), (w + 2 * n).bit_length() + 2, w + 2 * n)
-            by = z3.SignExt(size - lo.size(), lo) + n
-            bits = sv.stored(x, n)
-            put = lambda b: z3.Extract(n + w - 1, n, z3.ZeroExt(size - n, b) << by)
-            mask = put(z3.BitVecVal(-1, n))
-            term = z3.If(z3.And(lo > -n, lo < w), (term & ~mask) | put(bits), term)
+            term = sv.store(term, sv.place(target, i, n, how), sv.stored(x, n))
             lines.append(f"    {name}[{i.text}{'' if how == 'bit' else f' {how} {n}'}] = {x.text};")
-    return Output(name, w, False, "  always_comb begin\n" + "\n".join(lines) + "\n  end", z3.simplify(term))
+    return Output(name, w, False, "  always_comb begin\n" + "\n".join(lines) + "\n  end", sv.simplify(term))
 
 
 def constant_design(seed, count):
@@ -260,7 +303,7 @@ def constant_design(seed, count):
             o = assigned(name, a.read(), w)
             other = assigned(name, b.read(), w)
             o.code = f"  if ({e.text}) begin\n  {o.code}\n  end else begin\n  {other.code}\n  end"
-            o.term = z3.simplify(z3.If(e.term() != 0, o.term, other.term))
+            o.term = sv.simplify(sv.If(sv.truth(e.term()), o.term, other.term))
         outputs.append(o)
     return inputs, outputs, []
 
@@ -280,9 +323,20 @@ def table_designs():
                 made = [sv.binary(op, a, b) for op in ("+", "-", "&", "^", "~^") + ("*", "/", "%") * small] + \
                        [sv.shift(op, a, b) for op in ("<<", ">>", ">>>")] + [sv.compare(op, a, b) for op in ("==", "<", ">=")] + \
                        [sv.choice(by[1, False], a, b), sv.concat(a, b)]
+                if four_state_mode():   # each of these has rules of its own for x and z
+                    made += [sv.binary("|", a, b)] + [sv.compare(op, a, b) for op in ("!=", "===", "!==", "==?", "!=?", ">", "<=")] + \
+                            [sv.logical(op, a, b) for op in ("&&", "||", "->", "<->")] + [sv.inside(a, [b, (a, b)])]
                 for e in made:
                     for w in (e.w, max(wa, wb) + 5, 130):
                         outputs.append((e, w))
+    if four_state_mode():
+        for a in by.values():
+            made = [sv.unary(op, a) for op in ("+", "-", "~")] + [sv.reduction(op, a) for op in ("&", "~&", "|", "~|", "^", "~^")] + \
+                   [sv.logical("!", a), sv.is_unknown(a), sv.repeat(3, a)] + [sv.counted(n, a) for n in ("$countones", "$onehot", "$onehot0", "$clog2")] + \
+                   [sv.type_cast(n, w, s, a) for n, w, s in (("bit", 1, False), ("byte", 8, True), ("shortint", 16, True), ("int", 32, True),
+                       ("longint", 64, True), ("logic", 1, False), ("integer", 32, True))] + \
+                   [sv.size_cast(w, a) for w in widths] + [sv.sign_cast(s, a, t) for s in (False, True) for t in (False, True)]
+            outputs += [(e, w) for e in made for w in (e.w, a.w + 5, 130)]
     names = {v.name: v for v in inputs}
     for i in range(0, len(outputs), 150):
         rows = [assigned(f"y{k}", e, w) for k, (e, w) in enumerate(outputs[i:i + 150])]
@@ -311,6 +365,14 @@ def examine(job):
             return
         for o in outputs:
             result, values = compare(o, found[o.name], options.seconds, options.patience)
+            if result == "wrong" and "found by" not in values:
+                real, about = replay(inputs, o, wires, values, options.option)
+                values["model"] = about
+                if real is False:   # The model is right with these inputs, so the prover has a gap. Shared code of many outputs is harder to follow
+                    if len(outputs) > 1:
+                        attempt([o])
+                        continue
+                    result = "prover differs"
             rows.append((result, o.code.strip(), module(inputs, [o], wires) if result != "proved" else "", values))
     attempt(outputs)
     return job[:2], rows
@@ -320,6 +382,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--table", action="store_true", help="every operator at pairs of widths, instead of random expressions")
     p.add_argument("--constants", action="store_true", help="expressions of constants, which the front end works out")
+    p.add_argument("--four-state", action="store_true", help="values with x and z, in four-state models")
     p.add_argument("--first", type=int, default=1)
     p.add_argument("--designs", type=int, default=40)
     p.add_argument("--count", type=int, default=30, help="outputs per design")
@@ -331,6 +394,8 @@ def main():
     p.add_argument("--option", action="append", default=[], help="an option for the generator")
     p.add_argument("--out", default="proofs", help="a folder for the designs that fail")
     o = p.parse_args()
+    global sv
+    if o.four_state: import four_state as sv
     if o.table: jobs = [("table", i, o) for i, _ in enumerate(table_designs())]
     else: jobs = [("constants" if o.constants else "plain" if o.plain else "random", s, o) for s in range(o.first, o.first + o.designs)]
     out = Path(o.out)
