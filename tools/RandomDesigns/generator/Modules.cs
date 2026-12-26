@@ -195,6 +195,7 @@ public sealed partial class Gen
             if (On("gates", 0.2)) { if (latchOk && P(0.4)) { sigs.Add(Stored(sigs, decl, items)); m.Latch = true; } else sigs.AddRange(Gates(sigs, decl, items)); continue; }
             if (delay == "" && On("scratch", 0.3)) { sigs.AddRange(Scratch(sigs, decl, items)); continue; }
             if (delay == "" && On("constraints", 0.12)) { sigs.AddRange(Constraints(sigs, decl, items)); continue; }
+            if (delay == "" && On("streams", 0.15)) { sigs.AddRange(Streams(sigs, decl, items)); continue; }
             if (delay == "" && On("buses", 0.3)) { sigs.AddRange(Buses(sigs, decl, items)); m.Low = true; continue; }   // the clock goes on through a port of the interface, which is an edge at time 0
             if (delay == "" && On("waits", 0.25)) { sigs.AddRange(Waiting(sigs, decl, items)); continue; }
             if (delay == "" && On("drives", 0.25)) { sigs.AddRange(Drives(sigs, decl, items)); continue; }

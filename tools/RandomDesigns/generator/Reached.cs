@@ -24,7 +24,7 @@ public static class Reached
             if (l.StartsWith("SF:")) { file = l[3..].Contains("/native/compiler/") && !l.EndsWith(".hpp") && !l.EndsWith(".h") ? l[3..] : ""; if (file != "") c.Functions.TryAdd(file, []); }
             else if (file == "") continue;
             else if (l.StartsWith("DA:")) { var x = l[3..].Split(','); var at = (file, int.Parse(x[0])); c.Lines[at] = c.Lines.GetValueOrDefault(at) || x[1] != "0"; }
-            else if (l.StartsWith("FN:") && l.Split(',', 2) is [var first, var name] && !Regex.IsMatch(name, @"\$_|Ul.*E\d*_|^_ZZ")) c.Functions[file].TryAdd(int.Parse(first[3..]), name.Split(':')[^1]);   // no lambdas
+            else if (l.StartsWith("FN:") && l.Split(',', 2) is [var first, var name] && !Regex.IsMatch(name, @"\$_|Ul.*E\d*_|^_ZZ|[CD][0-2]E")) c.Functions[file].TryAdd(int.Parse(first[3..]), name.Split(':')[^1]);   // no lambdas or constructors
         // Lines that only refuse a design, and braces, say nothing.
         foreach (var f in c.Functions.Keys)
         {
@@ -79,7 +79,7 @@ public static class Reached
         string Function((string File, int Line) at) => functions.GetValueOrDefault(at.File)?.LastOrDefault(f => f.Key <= at.Line).Value ?? "?";
         var parts = missed.GroupBy(l => (File: Path.GetFileName(l.Item1), Name: Function(l))).OrderByDescending(g => g.Count()).Take(60).ToList();
         var names = parts.Count == 0 ? [] : Simulators.Sh([$"llvm-cxxfilt{Regex.Match(sim.Cxx, @"-\d+$").Value}", "-p", .. parts.Select(p => p.Key.Name)], to, 60, false).Text.Split('\n');
-        for (var i = 0; i < parts.Count; i++) Console.WriteLine($"{parts[i].Count(),5} {parts[i].Key.File}:{parts[i].Min(l => l.Item2)} {Regex.Match(names[i], @"(\w+)(\[abi:cxx11\])?(<[^()]*>)?\((?!anonymous)").Groups[1].Value}");
+        for (var i = 0; i < parts.Count; i++) Console.WriteLine($"{parts[i].Count(),5} {parts[i].Key.File}:{parts[i].Min(l => l.Item2)} {Regex.Match(names[i], @"(\w+)(\[abi:cxx11\])?(<.*>)?(\(.*\))?( const)?$").Groups[1].Value}");
         Console.WriteLine($"{all.Count(l => l.Value)} of {all.Count} lines reached, {100.0 * all.Count(l => l.Value) / Math.Max(1, all.Count):0.0}%{(others is null ? "" : $"; {missed.Count} more by {beside}")}. "
             + $"{designs.Count} designs in {(DateTime.UtcNow - start).TotalSeconds:0} s, {plain / Math.Max(1, designs.Count):0.0} s of the generator for each; refused: {bad.Distinct().Count()}{(bad.Count > 0 ? $" ({string.Join(", ", bad.Distinct().Take(8))})" : "")}");
     }
