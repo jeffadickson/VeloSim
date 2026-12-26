@@ -148,7 +148,7 @@ endfunction()
 reject(depth "initial $dumpvars(2,t);")
 reject(control "initial $dumpoff;" --4state)
 reject(inactive "initial #0 $finish;" --4state)
-reject(output_arg "logic a; task automatic get(output logic y); y = 1; endtask initial get(a);" --4state)
+reject(text_arg "int n; function automatic int size(string s); return s.len(); endfunction initial n = size(\"ab\");" --4state)
 reject(nba "logic a; initial #2 a <= 1;" --4state)
 reject(disabled_delay "initial #1 $finish;" --4state --no-timing)
 
