@@ -138,7 +138,7 @@ def replay(inputs, o, wires, values, options=()):
         code += "#include <cstring>\n#include <cstdio>\nint main() {\n  static Vt m;\n  auto* p = reinterpret_cast<unsigned char*>(&m);\n" + "".join(lines) + \
             f'  proof(&m);\n  for (unsigned long i = 0; i < size_{o.name}; ++i) std::printf("%02x", p[at_{o.name} + i]);\n}}\n'
         (folder / "replay.cpp").write_text(code)
-        status, out = sh([CXX, *FLAGS, "-I.", f"-I{ROOT / 'native/compiler'}", "replay.cpp", "-o", "replay"], folder, 300)
+        status, out = sh([CXX, "-std=c++20", "-O1", "-w", "-I.", f"-I{ROOT / 'native/compiler'}", "replay.cpp", "-o", "replay"], folder, 300)
         if status: return None, "the replay doesn't compile: " + out[-300:]
         status, out = sh([folder / "replay"], folder)
         if status: return None, f"the replay stopped with {status}"
@@ -248,11 +248,24 @@ def random_design(seed, count, depth, wires=True):
     return inputs, outputs, between
 
 
-def block(r, writer, name, w, e, style):
-    """An always_comb block with an if, a case, or stores to parts."""
+def store_parts(r, writer, target, term):
+    """One to three stores to parts of a variable. Returns the lines and the new value."""
+    lines = []
+    for _ in range(r.randint(1, 3)):
+        n, how = r.randint(1, target.w), r.choice(["bit", "+:", "-:"])
+        if how == "bit": n = 1
+        i, x = writer.sized(writer.index(1)), writer.make(2)
+        term = sv.store(term, sv.place(target, i, n, how), sv.stored(x, n))
+        lines.append(f"    {target.name}[{i.text}{'' if how == 'bit' else f' {how} {n}'}] = {x.text};")
+    return lines, term
+
+
+def block(r, writer, name, w, e, style, start=None):
+    """An always_comb block with an if, a case, or stores to parts. With a start value, nothing is stored first."""
     target = sv.Variable(name, w)
+    target.in_function = getattr(writer, "constant", False)
     value = lambda x: sv.stored(x, w)
-    lines, term = [f"    {name} = {e.text};"], value(e)
+    lines, term = ([f"    {name} = {e.text};"], value(e)) if start is None else ([], start)
     if style == "steps":
         c, x = writer.make(1), writer.make(2)
         lines += [f"    if ({c.text}) {name} = {x.text};"]
@@ -263,12 +276,8 @@ def block(r, writer, name, w, e, style):
         cw = max(3, on.w)
         term = sv.If(sv.is_case(sv.extend(on.term(cw, False), cw, False), sv.number(key, cw)), value(y), term)
     else:
-        for _ in range(r.randint(1, 3)):
-            n, how = r.randint(1, w), r.choice(["bit", "+:", "-:"])
-            if how == "bit": n = 1
-            i, x = writer.sized(writer.index(1)), writer.make(2)
-            term = sv.store(term, sv.place(target, i, n, how), sv.stored(x, n))
-            lines.append(f"    {name}[{i.text}{'' if how == 'bit' else f' {how} {n}'}] = {x.text};")
+        more, term = store_parts(r, writer, target, term)
+        lines += more
     return Output(name, w, False, "  always_comb begin\n" + "\n".join(lines) + "\n  end", sv.simplify(term))
 
 
@@ -315,17 +324,30 @@ def constant_function(r, seed, name, numbers, e, output, w):
     for k, actual in enumerate((e, numbers.make(1))):
         v = sv.Variable(f"v{k}", r.choice([n for n in sv.EDGES if n <= 70]), r.random() < .5)
         kept = four_state_mode() and r.random() < .7   # otherwise the type is `bit`, which has no x and z
-        v.term = sv.stored(actual, v.w)
+        v.term, v.in_function = sv.stored(actual, v.w), True
         if not kept and four_state_mode(): v.term, v.two_state = sv.two_state(v.term), True
         formals.append((v, "logic" if kept else "bit"))
         actuals.append(actual.text)
-    writer = sv.Writer(seed, [v for v, _ in formals], 130)
-    writer.constant = True
-    inner = block(r, writer, name, r.choice(sv.EDGES), writer.make(2), r.choice(["steps", "places"]))
+    def constant_writer(seed, more=()):
+        writer = sv.Writer(seed, [*(v for v, _ in formals), *more], 130)
+        writer.constant = True
+        return writer
+    writer = constant_writer(seed)
+    # A variable of which only parts are stored. The rest is x, or 0 in a `bit`.
+    part, kept = sv.Variable("part", r.choice(sv.EDGES), r.random() < .5), four_state_mode() and r.random() < .7
+    part.in_function = True
+    lines, part.term = store_parts(r, writer, part, sv.all_x(part.w) if kept else sv.number(0, part.w))
+    if not kept and four_state_mode(): part.term, part.two_state = sv.two_state(part.term), True
+    lines.insert(0, f"    {'logic' if kept else 'bit'} {'signed ' * part.signed}[{part.w - 1}:0] part;")
+    if r.random() < .5: writer = constant_writer(seed + 1, [part])
+    else: lines = []
+    width = r.choice(sv.EDGES)
+    start = sv.all_x(width) if four_state_mode() and r.random() < .4 else None
+    inner = block(r, writer, name, width, writer.make(2), r.choice(["steps", "places"]), start)
     ports = ", ".join(f"input {kind} {'signed ' * v.signed}[{v.w - 1}:0] {v.name}" for v, kind in formals)
     body = inner.code.split("begin\n", 1)[1].rsplit("\n", 1)[0]
     o = assigned(output, sv.fixed(f"P{name}", inner.w, False, lambda: inner.term), w)
-    o.code = (f"  function automatic logic [{inner.w - 1}:0] {name}({ports});\n{body}\n  endfunction\n"
+    o.code = (f"  function automatic logic [{inner.w - 1}:0] {name}({ports});\n{chr(10).join([*lines, body])}\n  endfunction\n"
               f"  localparam P{name} = {name}({', '.join(actuals)});\n{o.code}")
     return o
 

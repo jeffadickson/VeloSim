@@ -35,7 +35,7 @@ round of the model's loop. Two rules follow VeloSim and Icarus, because the stan
 unknown `c` stays z, and unary `+` leaves x and z bits alone.
 
 `--constants` also writes functions with an `if`, a `case` and stores to parts, which the front end runs to get the value of a
-parameter. Every bit of a variable is stored there before it is read: the front end starts variables of functions at 0, not at x.
+parameter. In some of them a variable is read although only parts of it have been stored: the rest is x, or 0 in a `bit`.
 
 It covers values of up to a few hundred bits in combinational logic. It doesn't cover clocks, order of events, functions of the
 runtime that print or allocate, or what clang does after its intermediate code. It needs Linux, clang 19 and the .NET runtime of
