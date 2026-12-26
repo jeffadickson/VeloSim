@@ -21,6 +21,9 @@ tools/Hunter/hunter.sh --count 100   # this many
   example, a tab, the reason. When a failure is dealt with, move its folder from `new/` to `done/`.
 - Two of ten designs are plain (`gen.py --plain`), so that Icarus can run about two thirds of them. It is compared even where VeloSim and Verilator
   agree, because both can be wrong. Icarus 12 is wrong by itself in about 1 of 20, so for now these are only counted and logged ("Icarus is alone").
+- Every fault goes back in. `cases/` and the small examples in `new/` and `done/` run once on every new VeloSim. An open failure that is gone moves
+  to `done/` by itself, and one that comes back is reported. One design of ten is a variation of such an example (`vary.py`): another width, sign,
+  operator, constant or clock edge. Faults in variations of an open failure count as repeats.
 - Three of ten designs run on a model built with `-O3 -march=native`, one on a four-state model, and the others on quick builds.
 - It uses six processors at most (`--jobs`) at the lowest priority, and waits while a speed run or nightly holds its lock.
 - Logs come from LogForge and stay below 8 MB. Designs that agree are only counted. Results are RailwayForge values: what a design printed,

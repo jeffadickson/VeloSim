@@ -338,7 +338,22 @@ static Plan plan(long seed) {
     if (r == 3 || r == 7) return {false, "check", 0.3, true};
     return {false, own[(seed / 10 + r) % 6], 0.3};
 }
+// Small examples of earlier failures: tools/Hunter/cases, and new/ and done/ of the output folder. Each is run once on every new
+// VeloSim, and one design of ten is a variation of one, to find related faults.
+static vector<fs::path> cases;
+static void find_cases() {
+    std::error_code e;
+    for (auto& f : fs::directory_iterator(tools / "../Hunter/cases", e)) if (f.path().extension() == ".sv") cases.push_back(f.path());
+    for (const char* d : {"new", "done"})
+        for (auto& f : fs::directory_iterator(out / d, e)) if (fs::exists(f.path() / "small.sv") && fs::file_size(f.path() / "small.sv") < 200'000) cases.push_back(f.path() / "small.sv");
+    std::sort(cases.begin(), cases.end());
+}
+static string case_name(const fs::path& f) { return f.filename() == "small.sv" ? f.parent_path().filename().string() : f.stem().string(); }
+static bool is_open(const fs::path& f) { return f.filename() == "small.sv" && f.parent_path().parent_path().filename() == "new"; }
+static const fs::path* varied(long seed) { return seed % 10 == 9 && !cases.empty() ? &cases[size_t(seed / 10) % cases.size()] : nullptr; }
+
 static Args generator(long seed) {
+    if (const auto* f = varied(seed)) return {python, "-B", tools / "../Hunter/vary.py", *f, std::to_string(seed)};
     const Plan p = plan(seed);
     return Args{python, "-B", tools / "gen.py", std::to_string(seed), "--size", p.size == 0.9 ? "0.9" : "0.3"} + (p.four ? Args{"--four"} : p.plain ? Args{"--plain"} : Args{});
 }
@@ -450,6 +465,7 @@ static void status(const string& doing, long this_run) {
       << counts["agree"] << " agree\n" << counts["REFUSED"] << " not accepted by Verilator or by the four-state model\n"
       << counts["VERILATOR"] << " differ because of a fault in Verilator\n" << counts["icarus agrees"] + counts["icarus differs"] << " compared with Icarus too: " << counts["icarus agrees"] << " agree, " << counts["icarus differs"] << " differ. It can't read "
       << counts["icarus refuses"] << " more\n" << counts["repeat"] << " repeats of a reported failure\n"
+      << counts["reruns"] << " reruns of earlier failures, and " << counts["unsound variations"] << " variations of them left out as unsound\n"
       << counts["unsteady"] << " failed once but not when tried again\n"
       << folders("pending") << " waiting for the shrinker\n" << folders("new") << " new failures, in findings.md\n";
     write(out / "status.txt", s.str());
@@ -460,7 +476,7 @@ static void status(const string& doing, long this_run) {
 struct About { long seed; Finding f; };
 static string about_text(const About& a) {
     string c;
-    for (auto& x : generator(a.seed)) c += (c.empty() ? "" : " ") + (has(x, "/gen.py") ? "tools/RandomDesigns/gen.py" : x);
+    for (auto& x : generator(a.seed)) c += (c.empty() ? "" : " ") + (has(x, "/gen.py") ? "tools/RandomDesigns/gen.py" : has(x, "/vary.py") ? "tools/Hunter/vary.py" : x);
     return std::to_string(a.seed) + "\n" + a.f.group + "\n" + a.f.partner + "\n" + a.f.kind + "\n" + a.f.detail + "\n" + c + "\n" + commit + "\n" + now() + "\n";
 }
 static std::optional<About> read_about(const fs::path& folder) {
@@ -487,7 +503,7 @@ static void write_findings() {
         if (n == SHOWN + 1) text += "There are more of the kind \"" + a->f.partner + ": " + a->f.kind + "\" in new/.\n\n";
         if (n > SHOWN) continue;
         ++shown;
-        text += "## Seed " + std::to_string(a->seed) + ": " + a->f.group + ", " + a->f.partner + ", " + a->f.kind + "\n\n" + a->f.detail + "\n\n";
+        text += "## " + (a->seed ? "Seed " + std::to_string(a->seed) : p.filename().string()) + ": " + a->f.group + ", " + a->f.partner + ", " + a->f.kind + "\n\n" + a->f.detail + "\n\n";
         std::ifstream f(p / "small.sv");
         if (!f) { text += "Not shrunk. The design is new/" + p.filename().string() + "/t.sv.\n\n"; continue; }
         text += "```systemverilog\n";
@@ -567,6 +583,50 @@ static bool shrink_one() {
     return true;
 }
 
+// Whether Verilator sees nothing in a variation that would make a difference prove nothing.
+static bool sound(const fs::path& folder) {
+    const auto r = sh({verilator_program, "--lint-only", "--timing", "-Wno-fatal", "-Wno-lint", "-Wno-style", "-Wwarn-PINMISSING", "-Wwarn-IMPLICIT", "-Wwarn-MULTIDRIVEN",
+                       "-Wwarn-UNDRIVEN", "-Wwarn-SELRANGE", "--top-module", "t", "t.sv"}, folder, 60);
+    return !r.code && !has(r.text(), "%Warning-");
+}
+
+static const auto bad = [](const Finding& f) { return f.group == "VELOSIM" || f.group == "CHECK"; };
+
+// Runs an earlier failure again. An open one that is gone is closed, and one that comes back is reported.
+static void again(const fs::path& file) {
+    const string name = case_name(file);
+    const fs::path folder = work / "designs" / ("case-" + name);
+    fs::remove_all(folder);
+    fs::create_directories(folder);
+    fs::copy_file(file, folder / "t.sv");
+    const auto found = judge(folder, {false, "check", 0.3, false});
+    const auto f = std::find_if(found.begin(), found.end(), bad);
+    static std::mutex one_at_a_time;
+    std::lock_guard l(one_at_a_time);
+    std::error_code e;
+    const string mark = "passed|" + name;
+    { std::lock_guard b(books); ++counts["reruns"]; }
+    if (f == found.end()) {
+        repeats(mark);
+        if (is_open(file)) {
+            Log::info("fixed", {{"case", name}, {"velosim", commit}});
+            fs::rename(file.parent_path(), out / "done" / name, e);
+        }
+    } else if (!is_open(file)) {
+        bool passed;
+        { std::lock_guard b(books); passed = seen.contains(mark); }
+        Log::warn(passed ? "failed again" : "a case that never passed", {{"case", name}, {"partner", f->partner}, {"kind", f->kind}, {"detail", f->detail}});
+        const fs::path to = out / "new" / ("again-" + name);
+        if (passed && !fs::exists(to) && !name.starts_with("again-")) {
+            fs::create_directories(to);
+            fs::copy_file(file, to / "small.sv");
+            fs::copy_file(file, to / "t.sv");
+            write(to / "about.txt", about_text({0, {f->group, f->partner, f->kind, "Worked before, and fails again. " + f->detail}}));
+        }
+    }
+    fs::remove_all(folder, e);
+}
+
 static void one(long seed) {
     const fs::path folder = work / "designs" / std::to_string(seed);
     fs::remove_all(folder);
@@ -577,8 +637,14 @@ static void one(long seed) {
     if (made.code) found.push_back({"CHECK", "gen.py", "failed", brief(made.text())});
     else {
         write(folder / "t.sv", made.out);
+        if (varied(seed) && !sound(folder)) {
+            std::lock_guard l(books);
+            ++counts["unsound variations"];
+            std::error_code e;
+            fs::remove_all(folder, e);
+            return;
+        }
         found = judge(folder, p);
-        const auto bad = [](auto& f) { return f.group == "VELOSIM" || f.group == "CHECK"; };
         if (std::any_of(found.begin(), found.end(), bad)) {   // once more, so that a full disk or a busy PC is no finding
             for (auto& s : fs::directory_iterator(folder)) if (s.path().filename() != "t.sv") fs::remove_all(s.path());
             const auto again = judge(folder, p);
@@ -601,6 +667,11 @@ static void one(long seed) {
         if (f.group == "VERILATOR") drop(seed, f, "judged");
         if (f.group == "LOOK") drop(seed, f, "Icarus is alone");
         if (f.group != "VELOSIM" && f.group != "CHECK") continue;
+        if (const auto* from = varied(seed); from && (is_open(*from) || !fs::exists(*from))) {
+            { std::lock_guard l(books); ++counts["repeat"]; }
+            drop(seed, f, "a variation of the open failure " + case_name(*from));
+            continue;
+        }
         if (f.kind != "DIFFERENT" && repeats(f.partner + "|" + f.kind + "|" + signature(f.detail))) {
             { std::lock_guard l(books); ++counts["repeat"]; }
             drop(seed, f, "the same message");
@@ -687,7 +758,11 @@ int main(int argc, char** argv) {
     Log::configure(log);
     Log::info("start", {{"velosim", commit}, {"seed", int64_t(next_seed)}, {"jobs", int64_t(jobs)}});
     prepare();
+    find_cases();
     write_findings();
+    vector<fs::path> reruns;
+    if (read(work / "cases-ran-on") != commit) reruns = cases;
+    std::atomic<size_t> next_case{0}, cases_done{0};
 
     std::atomic<long> started{0}, ended{0};
     std::atomic<bool> waiting{false}, last{false};
@@ -695,6 +770,12 @@ int main(int argc, char** argv) {
     for (int i = 0; i < jobs; ++i) pool.emplace_back([&] {
         while (!stopping) {
             if (waiting) { std::this_thread::sleep_for(std::chrono::seconds(1)); continue; }
+            if (const size_t i = next_case++; i < reruns.size()) {
+                try { again(reruns[i]); }
+                catch (const std::exception& e) { Log::error("a rerun failed", e.what(), {{"case", case_name(reruns[i])}}); }
+                if (++cases_done == reruns.size()) write(work / "cases-ran-on", commit), write_findings();
+                continue;
+            }
             if (count && started++ >= count) break;
             long seed;
             { std::lock_guard l(books); seed = next_seed++; running.insert(seed); }
