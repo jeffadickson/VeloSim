@@ -13,7 +13,7 @@
     static std::string watch_hit(int watch) { return "((_hit[" + std::to_string(watch / 64) + "] >> " + std::to_string(watch % 64) + ") & 1ULL)"; }
 
     bool may_watch() const {
-        return parts_[0].chg_code.size() >= kWatchFrom && !any_force_ && !timed_masks_ && !cov_active_ && !wait_processes_ && !has_seq_udp_ && !startup_edges_ && !delayed_edges_ &&
+        return parts_[0].chg_code.size() >= kWatchFrom && !host_forces() && !timed_masks_ && !cov_active_ && !wait_processes_ && !has_seq_udp_ && !startup_edges_ && !delayed_edges_ &&
                !opts_.savable && !opts_.root_access;
     }
 
