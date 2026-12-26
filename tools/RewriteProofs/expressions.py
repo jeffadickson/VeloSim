@@ -318,6 +318,7 @@ class Writer:
         self.r = random.Random(seed)
         self.widest = widest
         self.kinds = sys.modules[type(self).__module__]   # two-state or four-state
+        self.constant = False   # whether all inputs are constants
         self.vectors = [v for v in inputs if isinstance(v, Variable)]
         self.packed = [v for v in inputs if isinstance(v, Packed)]
         self.records = [v for v in inputs if isinstance(v, Record)]
@@ -363,7 +364,7 @@ class Writer:
     def divisor(self, d):
         """A constant quotient of 0 would be X, which has no two-state value."""
         e = self.small(d)
-        return e if self.vectors else self.kinds.binary("|", e, self.kinds.sized_number(3, 1))
+        return e if self.vectors and not self.constant else self.kinds.binary("|", e, self.kinds.sized_number(3, 1))
 
     def node(self, d):
         r = self.r
