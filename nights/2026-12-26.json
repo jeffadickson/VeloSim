@@ -3008,6 +3008,123 @@
      "337475: }": 0.2,
      "334250: _now61733_ = static_cast<uint16_t>((((static_cast<uint64_t>(static_cast<uint64_t>(0x0ULL)) * 0x3ffULL) & static_cast<uint64_t>(static_cast<uint64_t>(_now61668_))) | static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint16_t>(static_ca": 0.2
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 1.65,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.58,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 55109,
+    "only_velosim": 8462,
+    "only_verilator": 3,
+    "bytes": 17507316
+   }
+  },
+  "Vortex": {
+   "program": "sgemm",
+   "started": "01:14",
+   "build": {
+    "velosim": {
+     "elaborate": 5.1,
+     "generate": 27.0,
+     "compile": 21.0
+    },
+    "verilator": {
+     "verilate": 26.0,
+     "compile": 76.7
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    507,
+    507,
+    507,
+    507
+   ],
+   "check": {
+    "cycles": 40897
+   },
+   "speed": {
+    "velosim": {
+     "rate": 109937.80486297829,
+     "slowest": 109013.93188718996,
+     "fastest": 110530.29417252592,
+     "cycles": 498188,
+     "seconds": 4.532,
+     "start": 0.07,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 84253.44675588924,
+     "slowest": 81854.55866923316,
+     "fastest": 84581.19332252162,
+     "cycles": 367373,
+     "seconds": 4.36,
+     "start": 0.002,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.77,
+    "windows_before": 19.0,
+    "windows_between": [
+     18.0,
+     27.0,
+     22.0,
+     12.0
+    ],
+    "others": 0.05,
+    "windows_after": 26.0
+   },
+   "hot": {
+    "samples": 1174,
+    "functions": {
+     "vsim_rt::differing_bytes": 4.3,
+     "snap0": 3.7,
+     "library (library)": 3.4,
+     "mark_readers<unsigned short, 12672UL, 1209UL, 1116UL>": 3.2,
+     "_settle_after": 2.6,
+     "eval_p0": 2.6,
+     "operator": 2.0,
+     "void vsim_rt::commit_groups<false, Vt::NbaRegs0, 76ul, 1209ul, 1116ul>": 1.8,
+     "void vsim_rt::mark_changed<false, Vt::NbaRegs0, 1209ul, 1116ul>": 1.5,
+     "_settle_part9": 1.4
+    },
+    "lines": {
+     "330: w[wi] = (w[wi] & ~(m << off)) | (v << off);": 1.2,
+     "132864: N0.s9403_mid_pipe_input_mant_q = static_cast<vsim_rt::Wide<96>>((N0.s9403_mid_pipe_input_mant_q & _pending9508) | (R0.s9403_mid_pipe_input_mant_q & ~_pending9508));": 0.4,
+     "132861: s9387_destination_exp = static_cast<uint16_t>(((((static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(s9380_input_exp), 9)) & 0xffffffffULL) + fn20_bias(static_cast<uint64_t>(s9348_dst_fmt_q))) & 0xffffffffULL) & 0x1ffULL));": 0.4,
+     "242: else { for (unsigned i = 0; i < Words; ++i) r.w[i] = a.w[i] | b.w[i]; }": 0.4,
+     "140567: if (_ran0 && _last0_0 == s7775_fpu_op && _last0_1 == s7777_fpu_op_mod && _last0_2 == s8237_operands_i && _last0_3 == s8348_is_up_cast) return false;": 0.3,
+     "177586: N0.s10137_out_pipe_valid_q = static_cast<uint16_t>((static_cast<uint64_t>(N0.s10137_out_pipe_valid_q) & ~_t126832) | (((static_cast<uint64_t>(((static_cast<uint64_t>(s7613_reset_o) != 0) ? 0x0ULL : ((static_cast<uint64_t>(static_cast<uint64": 0.3,
+     "181504: N0.s11817_out_pipe_valid_q = static_cast<uint16_t>((static_cast<uint64_t>(N0.s11817_out_pipe_valid_q) & ~_t132736) | (((static_cast<uint64_t>(((static_cast<uint64_t>(s7613_reset_o) != 0) ? 0x0ULL : ((static_cast<uint64_t>(static_cast<uint64": 0.3,
+     "182669: N0.s13119_inp_pipe_valid_q = static_cast<uint8_t>((static_cast<uint64_t>(N0.s13119_inp_pipe_valid_q) & ~_t134022) | (((static_cast<uint64_t>(((static_cast<uint64_t>(s7613_reset_o) != 0) ? 0x0ULL : ((static_cast<uint64_t>(static_cast<uint64_": 0.3,
+     "126034: if (_own & 0x10ULL) {": 0.3,
+     "126335: }": 0.3
+    }
    }
   }
  },

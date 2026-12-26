@@ -1,6 +1,6 @@
 # To look at after the speed run 2026-12-26
 
-14 open. The run is still going.
+13 open. The run is still going.
 
 - **HammerBlade** wrong result since 2026-12-25, last run 2026-12-25: check: output differs: 'spmd_testbench.clock_gen with cycle_time_p 1000', Verilator 'MACHINE SETTINGS:'
 - **XuanTie-E902** waveforms differ since 2026-12-26, last run 2026-12-26: 0 tb.x_uart_mnt.sout_flop 1 != 0
@@ -16,10 +16,6 @@
   - Functions: `eval_p0` 8%, `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 6%, `_settle_part27` 4%
   - 0.7%, line `80442: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x400ULL)) != 0)) { try { seq742(); } catch (const ModelExit&`
   - 0.5%, line `80448: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x10000ULL)) != 0)) { try { seq751(); } catch (const ModelExi`
-- **Vortex** behind Verilator since 2026-12-25, last run 2026-12-25: 0.30 of Verilator's speed
-  - Functions: `eval_p0` 10%, `void vsim_rt::mark_changed<Vt::NbaRegs0, 1191ul, 932ul>` 4%, `library (library)` 4%
-  - 0.3%, line `52438: s6162_rdata_w = ((static_cast<uint64_t>((static_cast<uint64_t>(R0.s6152_prev_write) != 0) && (static_ca`
-  - 0.2%, line `173822: const uint64_t _levelsw3 = static_cast<uint64_t>(c192) | static_cast<uint64_t>(c193) << 1 | static_cas`
 - **OpenPiton** behind Verilator since 2026-12-25, last run 2026-12-25: 0.03 of Verilator's speed
   - Functions: `_comb_part0_141` 4%, `vsim_rt::Wide<364u> vsim_rt::Wide<2912u>::extract<364u>` 3%, `library (library)` 2%
   - 1.2%, line `99338: s18462_in_tmp.set_u64(_t91004, 1, ((0x1ULL != 0) ? (s18456_in_i).bit((int64_t{_i91003} * -1 + 108)) : (`
