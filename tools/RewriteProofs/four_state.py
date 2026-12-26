@@ -178,8 +178,7 @@ def inside(a, items):
     def value():
         yes, no = [], []
         for item in items:
-            if isinstance(item, tuple):   # a range whose left bound is the greater one is empty, also for a value with x
-                found = logical("&&", compare("<=", *item), logical("&&", compare(">=", a, item[0]), compare("<=", a, item[1]))).term()
+            if isinstance(item, tuple): found = logical("&&", compare(">=", a, item[0]), compare("<=", a, item[1])).term()
             else: found = compare("==?", a, item).term()
             yes.append(truth(found))
             no.append(false(found))
