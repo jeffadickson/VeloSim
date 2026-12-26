@@ -1,15 +1,16 @@
 # To look at after the speed run 2026-12-26
 
-12 open. The run is still going.
+13 open. The run is still going.
 
 - **Caliptra** wrong result since 2026-12-26, last run 2026-12-26: check: output differs: ' >>> SoC: Ready for Fuses deasserted after polling 1 times', Verilator '* TESTCASE PASSED'
+- **BlackParrot** wrong result since 2026-12-26, last run 2026-12-26: check: 5420 cycles, Verilator 5481
 - **HammerBlade** wrong result since 2026-12-25, last run 2026-12-25: check: output differs: 'spmd_testbench.clock_gen with cycle_time_p 1000', Verilator 'MACHINE SETTINGS:'
 - **XuanTie-E902** waveforms differ since 2026-12-26, last run 2026-12-26: 0 tb.x_uart_mnt.sout_flop 1 != 0
 - **HummingbirdV2-E203** waveforms differ since 2026-12-26, last run 2026-12-26: 0 tb_top.u_e203_soc_top.io_pads_qspi0_cs_0_o_oval 1 != 0
 - **XuanTie-E906** waveforms differ since 2026-12-26, last run 2026-12-26: 0 tb.x_uart_mnt.sout_flop 1 != 0
 - **Vortex** waveforms differ since 2026-12-25, last run 2026-12-26: 7010 tb.mem_rsp[0].data_d [511:0] 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+- **NVDLA** waveforms differ since 2026-12-26, last run 2026-12-26: verilate: stopped after 900 s
 - **XiangShan** waveforms differ since 2026-12-25, last run 2026-12-25: 0 tb.top.l_soc.misc.debugModule.debug.dmOuter.dmiBypass.bar.bypass_reg 0 != 1
-- **BlackParrot** failed since 2026-12-25, last run 2026-12-25: run: not finished after 150 s
 - **OpenTitan** failed since 2026-12-25, last run 2026-12-25: generate: stopped after 300 s
 - **AXI-Crossbar** behind Verilator since 2026-12-25, last run 2026-12-26: 0.93 of Verilator's speed
   - Functions: `eval_p0` 8%, `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 6%, `_settle_part27` 4%

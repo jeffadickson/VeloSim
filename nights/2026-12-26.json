@@ -3264,7 +3264,37 @@
      "4952507: if (_hit[22]) _watched74();": 0.2,
      "4403008: if (_run[154]) _settle_part154();": 0.2
     }
+   },
+   "waves": {
+    "equal": false,
+    "first": "verilate: stopped after 900 s"
    }
+  },
+  "BlackParrot": {
+   "program": "cmark",
+   "started": "02:42",
+   "build": {
+    "velosim": {
+     "elaborate": 12.9,
+     "generate": 31.1,
+     "compile": 59.8
+    },
+    "verilator": {
+     "verilate": 17.7,
+     "compile": 25.1
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    43,
+    37,
+    21,
+    18
+   ],
+   "failure": "check: 5420 cycles, Verilator 5481"
   }
  },
  "not_run": [],
@@ -3272,6 +3302,7 @@
   "XuanTie-E902 waveforms: 0 tb.x_uart_mnt.sout_flop 1 != 0",
   "HummingbirdV2-E203 waveforms: 0 tb_top.u_e203_soc_top.io_pads_qspi0_cs_0_o_oval 1 != 0",
   "XuanTie-E906 waveforms: 0 tb.x_uart_mnt.sout_flop 1 != 0",
-  "Vortex waveforms: 7010 tb.mem_rsp[0].data_d [511:0] 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  "Vortex waveforms: 7010 tb.mem_rsp[0].data_d [511:0] 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+  "NVDLA waveforms: verilate: stopped after 900 s"
  ]
 }

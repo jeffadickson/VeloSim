@@ -33,7 +33,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | SHA256 | hashes blocks | 2.15M | 5.80M | 2.70x faster (uncertain) | -56% | skipped | same |
 | ModExp | 1,024-bit exponentiations | 2.41M | 9.06M | 3.76x faster (uncertain) | -20% | skipped | same |
 | FIR-direct | 64 taps, 1 channel | 1.54M | 7.40M | 4.81x faster (uncertain) | -56% | skipped | same |
-| NVDLA | conv | 1.3K | 8.8K | 6.78x faster (uncertain) | first time | skipped | not compared |
+| NVDLA | conv | 1.3K | 8.8K | 6.78x faster (uncertain) | first time | skipped | differ |
 
 ## Slower than the last time
 
@@ -63,10 +63,12 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - HummingbirdV2-E203 waveforms: 0 tb_top.u_e203_soc_top.io_pads_qspi0_cs_0_o_oval 1 != 0
 - XuanTie-E906 waveforms: 0 tb.x_uart_mnt.sout_flop 1 != 0
 - Vortex waveforms: 7010 tb.mem_rsp[0].data_d [511:0] 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+- NVDLA waveforms: verilate: stopped after 900 s
 
 ## Failures
 
 - **Caliptra**: check: output differs: '  >>> SoC: Ready for Fuses deasserted after polling           1 times', Verilator '* TESTCASE PASSED'
+- **BlackParrot**: check: 5420 cycles, Verilator 5481
 
 ## Waveform tools
 
