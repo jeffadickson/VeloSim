@@ -1,0 +1,41 @@
+   negedge, late xxxx
+0: past x 0000, rose 0 0, fell 0, stable 1, changed 0
+   at 0 a=x b=x passed 0 failed 0 implied 0 covered 0
+   gated at 1, sampled 0
+1: past x 0000, rose 0 0, fell 0, stable 1, changed 0
+   at 1 a=x b=x passed 0 failed 1 implied 1 covered 0
+2: past x 0000, rose 0 0, fell 0, stable 1, changed 0
+   at 2 a=x b=x passed 0 failed 2 implied 2 covered 0
+   gated at 3, sampled 2
+3: past x 0001, rose 1 0, fell 0, stable 1, changed 0
+   at 3 a=1 b=x passed 0 failed 3 implied 3 covered 0
+   when a: b is 1 at 4, sampled x
+4: past 1 0010, rose 0 1, fell 0, stable 0, changed 1
+   at 4 a=1 b=1 passed 1 failed 3 implied 3 covered 0
+   gated at 5, sampled 4
+5: past 1 0011, rose 0 0, fell 0, stable 1, changed 0
+   at 5 a=1 b=1 passed 2 failed 3 implied 4 covered 0
+6: past 1 0100, rose 0 0, fell 0, stable 0, changed 1
+   at 6 a=1 b=x passed 3 failed 3 implied 5 covered 1
+   b doesn't follow a, n was 6 and is 7, $past(b) 1
+   order at 6
+   gated at 7, sampled 6
+   when a: b is x at 7, sampled x
+7: past 1 0101, rose 0 0, fell 0, stable 1, changed 0
+   at 7 a=1 b=x passed 4 failed 3 implied 5 covered 1
+   b doesn't follow a, n was 7 and is 8, $past(b) x
+   when a: b is x at 8, sampled x
+8: past 1 0110, rose 0 0, fell 0, stable 1, changed 0
+   at 8 a=z b=x passed 5 failed 3 implied 5 covered 1
+   b doesn't follow a, n was 8 and is 9, $past(b) x
+   gated at 9, sampled 8
+9: past z 0111, rose 0 0, fell 0, stable 1, changed 0
+   at 9 a=z b=x passed 5 failed 4 implied 6 covered 1
+10: past z 1000, rose 0 0, fell 1, stable 0, changed 1
+   at 10 a=0 b=0 passed 5 failed 5 implied 7 covered 1
+   gated at 11, sampled 10
+11: past 0 1001, rose 0 0, fell 0, stable 1, changed 0
+   at 11 a=0 b=0 passed 5 failed 6 implied 8 covered 1
+12: past 0 1010, rose 0 0, fell 0, stable 1, changed 0
+   at 12 a=0 b=0 passed 5 failed 7 implied 9 covered 1
+implied 10 covered 1

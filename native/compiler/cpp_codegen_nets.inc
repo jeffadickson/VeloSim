@@ -693,7 +693,8 @@ void resolve_nets() {
         cur_scope_ = d.scope;
         return may_float(d.rhs);
     };
-    for (bool again = true; again;) {
+    // A four-state value has its floating bits in itself, so it needs no plane.
+    for (bool again = !opts_.four_state; again;) {
         again = false;
         for (Sig* s : order) {
             if (floating_.contains(s)) continue;
@@ -712,8 +713,11 @@ void resolve_nets() {
                 if (maybe[b] && !sure[b]) { floating_.insert(s); again = true; break; }
         }
     }
+    if (opts_.four_state)
+        for (Sig* s : order)
+            if (drivers[s].size() > 1 || !default_strength(drivers[s].front())) resolved.insert(s);
     drop_planes(order, drivers, joined_nets, resolved);
-    for (bool again = true; again;) {
+    for (bool again = !opts_.four_state; again;) {
         again = false;
         for (Sig* s : order)
             if (floating_.contains(s) && s->is_net && std::all_of(drivers[s].begin(), drivers[s].end(), [&](const NetDriver& d) { return never_drives(d); }))
@@ -759,7 +763,9 @@ void resolve_nets() {
     // that depend on each other, such as a selection tree in one vector, then settle in order.
     const auto separate = [&](Sig* s) {
         const auto& ds = drivers[s];
-        if (ds.size() < 2 || s->w <= 64 || is_wired(s)) return false;
+        // A four-state variable has other bits that procedures assign: storing it as a whole would set them to z.
+        const bool shared = opts_.four_state && !s->is_net;
+        if (((ds.size() < 2 || s->w <= 64) && !shared) || is_wired(s)) return false;
         std::vector<bool> taken(s->w);
         uint64_t bits = 0;
         for (const NetDriver& d : ds) {
@@ -770,7 +776,7 @@ void resolve_nets() {
             }
             bits += d.w;
         }
-        return bits == s->w || s->is_net;
+        return bits == s->w || s->is_net || shared;
     };
     const auto place = [&](Sig* s) {
         if (!placed.insert(s).second) return;

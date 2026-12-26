@@ -1085,7 +1085,7 @@ inline bool shows_unknown(char spec) {
     return spec == 'b' || spec == 'o' || spec == 'h' || spec == 'x' || spec == 'd' || spec == 'u' || spec == 'z' || spec == 'v';
 }
 inline void check_logic_spec(const FmtArg& a, char spec) {
-    if (a.k == FmtArg::LogicBits && !shows_unknown(spec)) {
+    if (a.k == FmtArg::LogicBits && !shows_unknown(spec) && spec != 'p' && spec != 't') {
         std::fprintf(stderr, "VSIM_UNSUPPORTED four-state X/Z conversion %%%c\n", spec);
         std::exit(1);
     }
@@ -1359,6 +1359,10 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
             if (args[i].two_state && !shows_unknown(sp)) args[i] = args[i].known();
             const FmtArg& a = args[i++];
             check_logic_spec(a, sp);
+            if (sp == 't' && a.k == FmtArg::LogicBits) {
+                out += fmt_unknown_digits(a, 'd', minw, width > 0 ? width : minw || left ? 0 : 20, left);
+                continue;
+            }
             if (a.enum_name && (sp == 's' || sp == 'p')) {
                 out += enum_text(a, sp, width, left, minw);
                 continue;
@@ -1612,8 +1616,8 @@ struct ScanSrc {
     int get_raw() { if (f) return std::fgetc(f); return pos < s->size() ? static_cast<unsigned char>((*s)[pos++]) : -1; }
     void unget(int c) { if (c < 0) return; if (f) std::ungetc(c, f); else if (pos) --pos; }
 };
-struct ScanOut { bool set = false; char kind = 0; std::vector<uint64_t> w; std::string str; double d = 0; };
-inline int sv_scan(ScanSrc& in, const std::string& fmt, const std::vector<uint32_t>& widths, std::vector<ScanOut>& outs) {
+struct ScanOut { bool set = false; char kind = 0; std::vector<uint64_t> w, unknown; std::string str; double d = 0; };
+inline int sv_scan(ScanSrc& in, const std::string& fmt, const std::vector<uint32_t>& widths, std::vector<ScanOut>& outs, bool four_state = false) {
     int count = 0; size_t argi = 0; bool eof = false;
     auto skipws = [&]() { int c; while ((c = in.get()) >= 0 && std::isspace(c)) {} if (c < 0) eof = true; in.unget(c); return c >= 0; };
     for (size_t i = 0; i < fmt.size(); ++i) {
@@ -1666,24 +1670,45 @@ inline int sv_scan(ScanSrc& in, const std::string& fmt, const std::vector<uint32
             const unsigned base = sp == 'b' ? 2 : sp == 'o' ? 8 : (sp == 'x' || sp == 'h') ? 16 : 10;
             if (!skipws()) goto done;
             bool neg = false; size_t used = 0, nd = 0;
+            const auto digit = [](int c) { return c == '_' ? -2 : c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
             const size_t nw = std::max<size_t>(1, (bits + 63) / 64);
             o.w.assign(nw, 0);
             int c = in.get();
             if (base == 10 && (c == '-' || c == '+') && used < lim) { neg = (c == '-'); ++used; c = in.get(); }
             double dv = 0;
-            while (c >= 0 && used < lim) {
-                int dg;
-                if (c == '_') dg = -2;
-                else if (c >= '0' && c <= '9') dg = c - '0';
-                else if (c >= 'a' && c <= 'f') dg = c - 'a' + 10;
-                else if (c >= 'A' && c <= 'F') dg = c - 'A' + 10;
-                else dg = -1;
+            if (four_state) o.unknown.assign(nw, 0);
+            // An x sets both planes, a z only the second. A decimal number is wholly unknown or not at all.
+            const auto unknown = [&](int d) { return four_state && (d == 'x' || d == 'X' || d == 'z' || d == 'Z' || d == '?'); };
+            const auto shift_in = [&](std::vector<uint64_t>& plane, unsigned low) {
+                unsigned __int128 carry = low;
+                for (uint64_t& word : plane) { const unsigned __int128 p = static_cast<unsigned __int128>(word) * base + carry; word = static_cast<uint64_t>(p); carry = p >> 64; }
+            };
+            if (base == 10 && used < lim && !neg && unknown(c)) {
+                o.w.assign(nw, c == 'x' || c == 'X' ? ~0ULL : 0);
+                o.unknown.assign(nw, ~0ULL);
+                ++nd;
+                c = in.get();
+            } else while (c >= 0 && used < lim) {
+                if (base != 10 && unknown(c)) {
+                    // As in a literal, an x or z in front fills the bits before it (5.7.1).
+                    if (nd == 0) {
+                        o.w.assign(nw, c == 'x' || c == 'X' ? ~0ULL : 0);
+                        o.unknown.assign(nw, ~0ULL);
+                    }
+                    ++used;
+                    ++nd;
+                    shift_in(o.w, c == 'x' || c == 'X' ? base - 1 : 0);
+                    shift_in(o.unknown, base - 1);
+                    c = in.get();
+                    continue;
+                }
+                const int dg = digit(c);
                 if (dg == -1 || (dg >= 0 && static_cast<unsigned>(dg) >= base)) break;
                 ++used;
                 if (dg >= 0) {
                     ++nd;
-                    unsigned __int128 carry = static_cast<unsigned>(dg);
-                    for (size_t k = 0; k < nw; ++k) { unsigned __int128 p = static_cast<unsigned __int128>(o.w[k]) * base + carry; o.w[k] = static_cast<uint64_t>(p); carry = p >> 64; }
+                    shift_in(o.w, static_cast<unsigned>(dg));
+                    if (four_state) shift_in(o.unknown, 0);
                     dv = dv * base + dg;
                 }
                 c = in.get();
@@ -1730,6 +1755,23 @@ template <class T> inline T sv_so_wide(const ScanOut& o, unsigned bits) {
     r.norm();
     return r;
 }
+// The same for a four-state target.
+template <class Logic> inline Logic sv_str_logic(const std::string& s) {
+    Logic r;
+    sv_str_to_words(s, r.a, Logic::N * 64);
+    r.norm();
+    return r;
+}
+template <class Logic> inline Logic sv_so_logic(const ScanOut& o) {
+    if (o.kind == 's') return sv_str_logic<Logic>(o.str);
+    Logic r;
+    for (size_t k = 0; k < Logic::N; ++k) {
+        if (k < o.w.size()) r.a[k] = o.w[k];
+        if (k < o.unknown.size()) r.b[k] = o.unknown[k];
+    }
+    r.norm();
+    return r;
+}
 inline std::string sv_so_str(const ScanOut& o) {
     if (o.kind == 's' || o.kind == 'c') return o.str;
     return std::to_string(o.w.empty() ? 0ULL : o.w[0]);
@@ -1770,6 +1812,7 @@ inline uint64_t sv_fread(unsigned width, int64_t lsb, int64_t size, uint32_t fd,
     return nread;
 }
 // $readmemh/$readmemb. set(storage_index, words) stores one element. lo = lowest array index (storage index 0).
+// With a third parameter, set also gets the words that tell which bits are x or z.
 template <class Set>
 inline bool sv_readmem(const std::string& fn, bool hex, unsigned width, int64_t lo, int64_t depth, bool has_start, int64_t start, bool has_finish, int64_t finish, Set set, VerilatedContext* ctx = nullptr) {
     // Report the zero-based record number used by the compatibility CLI.
@@ -1838,19 +1881,24 @@ inline bool sv_readmem(const std::string& fn, bool hex, unsigned width, int64_t 
         if (overflow || depth <= 0 || addr < lo || offset >= uint64_t(depth))
             return error("$readmem file address beyond bounds of array");
         if (has_finish && (step > 0 ? addr > finish : addr < finish)) break;
-        std::vector<uint64_t> w((size_t(width) + 63) / 64, 0);
+        constexpr bool four_state = std::is_invocable_v<Set, int64_t, const std::vector<uint64_t>&, const std::vector<uint64_t>&>;
+        std::vector<uint64_t> w((size_t(width) + 63) / 64, 0), unknown(four_state ? w.size() : 0, 0);
         const unsigned bpd = hex ? 4 : 1;
         size_t bit = 0;
         for (size_t k = i; k-- > begin && bit < width;) {
             const unsigned char d = txt[k];
             if (d == '_') continue;
             // Validated four-state digits honor +verilator+rand+reset+N via ctx.
-            unsigned v = std::isdigit(d) ? d - '0' : std::isxdigit(d) ? std::tolower(d) - 'a' + 10
-                       : (ctx ? static_cast<unsigned>(ctx->resetBits(bpd)) : 0u);
-            for (unsigned b = 0; b < bpd && bit < width; ++b, ++bit)
+            const bool known = std::isxdigit(d);
+            unsigned v = std::isdigit(d) ? d - '0' : known ? std::tolower(d) - 'a' + 10
+                       : four_state ? (d == 'x' || d == 'X' ? ~0u : 0u) : (ctx ? static_cast<unsigned>(ctx->resetBits(bpd)) : 0u);
+            for (unsigned b = 0; b < bpd && bit < width; ++b, ++bit) {
                 if ((v >> b) & 1u) w[bit / 64] |= 1ULL << (bit % 64);
+                if (four_state && !known) unknown[bit / 64] |= 1ULL << (bit % 64);
+            }
         }
-        set(static_cast<int64_t>(offset), w);
+        if constexpr (four_state) set(static_cast<int64_t>(offset), w, unknown);
+        else set(static_cast<int64_t>(offset), w);
         if (has_finish && addr == finish) { reached = true; break; }
         overflow = step > 0 ? addr == INT64_MAX : addr == INT64_MIN;
         if (!overflow) addr += step;
@@ -1867,13 +1915,25 @@ inline void sv_writemem(const std::string& fn, bool hex, unsigned width, int64_t
     const int64_t a1 = has_finish ? finish : lo + depth - 1;
     for (int64_t a = a0; a <= a1; ++a) {
         if (a < lo || a >= lo + depth) continue;
-        const std::vector<uint64_t> w = get(a - lo);
+        const auto got = get(a - lo); // Words, or two sets of words with x and z
+        std::vector<uint64_t> w, unknown;
+        if constexpr (std::is_same_v<decltype(got), const std::vector<uint64_t>>) w = got;
+        else std::tie(w, unknown) = got;
         std::string line;
         const unsigned nd = hex ? (width + 3) / 4 : width, bpd = hex ? 4 : 1;
         for (unsigned d = nd; d-- > 0;) {
-            unsigned v = 0;
-            for (unsigned b = 0; b < bpd; ++b) { const unsigned bit = d * bpd + b; if (bit < width && ((w[bit / 64] >> (bit % 64)) & 1ULL)) v |= 1u << b; }
-            line += "0123456789abcdef"[v];
+            unsigned v = 0, u = 0, all = 0;
+            for (unsigned b = 0; b < bpd; ++b) {
+                const unsigned bit = d * bpd + b;
+                if (bit >= width) continue;
+                all |= 1u << b;
+                if ((w[bit / 64] >> (bit % 64)) & 1ULL) v |= 1u << b;
+                if (!unknown.empty() && ((unknown[bit / 64] >> (bit % 64)) & 1ULL)) u |= 1u << b;
+            }
+            // Capital letters stand for a digit that is only partly unknown (21.2.1.4).
+            if (!u) line += "0123456789abcdef"[v];
+            else if (u & v) line += (u & v) == all ? 'x' : 'X';
+            else line += u == all ? 'z' : 'Z';
         }
         out << line << '\n';
     }
@@ -2454,37 +2514,25 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, [[maybe_unu
                 out += enum_text(a, sp, minw, left, zpad);
                 continue;
             }
-            if (sp == 't' && left && a.k != FmtArg::S && a.k != FmtArg::R) {
-                const size_t start = out.size();
-                uint64_t ticks = scale ? scale : 1;
-                if (!sv_timefmt().set) ticks = 1;
-                else if (!scale) for (int unit = sv_design_time().prec; unit < sv_design_time().unit; ++unit) ticks *= 10;
-                if (a.real_value) out += fmt_real_time(std::bit_cast<double>(a.u), ticks, true, 0);
-                else out += sv_timefmt().set ? sv_fmt_time(a.low_word() * ticks, 0) : std::to_string(a.low_word());
-                pad_time_right(out, start, zpad, minw);
-                continue;
-            }
             if (sp == 't') {
-                if (minw > 0) zpad = false;  // A time is padded with blanks, also in %03t.
-                // Like a numeric conversion, %t consumes its own argument.
-                // Only an explicit time format needs conversion into ticks.
-                if (a.real_value) {
-                    uint64_t ticks = scale ? scale : 1;
-                    if (!sv_timefmt().set) ticks = 1; // as for an integral argument below
-                    else if (!scale) for (int unit = sv_design_time().prec; unit < sv_design_time().unit; ++unit) ticks *= 10;
-                    out += fmt_real_time(std::bit_cast<double>(a.u), ticks, zpad, minw);
+                if (a.k == FmtArg::LogicBits) {
+                    out += fmt_unknown_digits(a, 'd', zpad && minw == 0, minw > 0 ? minw : zpad || left ? 0 : 20, left);
                     continue;
                 }
-                if (a.k==FmtArg::S || a.k==FmtArg::R) {
+                if (a.k == FmtArg::S || a.k == FmtArg::R) {
                     std::fputs("VSIM_UNSUPPORTED string formatting %t requires an integral value\n", stderr);
                     std::exit(1);
                 }
-                if (sv_timefmt().set) {
-                    uint64_t ticks = a.low_word();
-                    if (scale) ticks *= scale;
-                    else for (int unit=sv_design_time().prec; unit<sv_design_time().unit; ++unit) ticks *= 10;
-                    out += sv_fmt_time(ticks, zpad ? 0 : minw);
-                } else out += fmt_digits(a, 'd', zpad, minw < 0 ? 0 : minw);
+                // The argument is in time units of the scope, and %t shows it in those of $timeformat, at first the smallest precision (20.4.3).
+                uint64_t unit = scale ? scale : 1;
+                if (!scale) for (int at = sv_design_time().prec; at < sv_design_time().unit; ++at) unit *= 10;
+                if (minw > 0) zpad = false;  // A time is padded with blanks, also in %03t.
+                const size_t start = out.size();
+                const int field = zpad || left ? 0 : minw;
+                if (a.real_value) out += fmt_real_time(std::bit_cast<double>(a.u), unit, zpad || left, field);
+                else if (sv_timefmt().set) out += sv_fmt_time(a.low_word() * unit, field);
+                else out += fmt_digits(FmtArg::u64(a.low_word() * unit, 64, false), 'd', zpad || left, std::max(field, 0));
+                if (left) pad_time_right(out, start, zpad, minw);
                 continue;
             }
             if (sp == 'p' && a.quote_pattern) { out += pattern_string(a.r); continue; }
@@ -4092,6 +4140,13 @@ struct VProc : std::enable_shared_from_this<VProc> {
         }
     }
 };
+
+// Runs its function when a block is left in any way.
+template <class F> struct AtExit {
+    F run;
+    ~AtExit() { run(); }
+};
+template <class F> AtExit(F) -> AtExit<F>;
 
 struct VProcActiveGuard {
     std::shared_ptr<VProc>& active;

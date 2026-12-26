@@ -326,7 +326,9 @@ void sva_assertions() {
     CHECK(contains(r.header_source, "if (_sva_edge0_ && _ctx->assertions().enabled(1u))"), "clocked assertions respect the host context");
     auto four = o;
     four.four_state = true;
-    auto missing = emit_text("module a(input clk, input d); assert property (@(posedge clk) d); endmodule", "a", four);
+    auto known = emit_text("module a(input clk, input d); assert property (@(posedge clk) d); endmodule", "a", four);
+    CHECK(known.ok() && contains(known.header_source, "_sva_tick();") && contains(known.header_source, "vsim_rt::lv_posedge"), "four-state models check concurrent assertions");
+    auto missing = emit_text("module a(input clk, input [3:0] d); property p; logic [3:0] v; @(posedge clk) (d[0], v = d) |=> d == v; endproperty assert property (p); endmodule", "a", four);
     CHECK(!missing.ok(), "never silently omit an unsupported four-state property");
     CHECK(contains(r.header_source, "_svh"), "sampled-value history emitted");
     CHECK(contains(r.header_source, "++_sva_fail_count"), "immediate assertion failure counter emitted");
@@ -724,7 +726,9 @@ void qualification_boundaries() {
           "a slice force with a dynamic source keeps following the source");
     opts.four_state = true;
     auto four_force = emit_text("module top; logic a; initial begin force a = 1; end endmodule", "top", opts);
-    CHECK(!four_force.ok(), "four-state mode must reject unsupported force rather than substituting two-state");
+    CHECK(four_force.ok() && contains(four_force.header_source, "vsim_rt::lv_under("), "a four-state force holds the value above later stores");
+    auto four_element = emit_text("module top; logic a [2]; initial begin force a[1] = 1; end endmodule", "top", opts);
+    CHECK(!four_element.ok(), "four-state mode must reject unsupported force rather than substituting two-state");
     opts.four_state = false;
     auto random = emit_text("class C; rand bit x; endclass module top; C c; int r; "
                             "initial begin c = new; r = c.randomize(); end endmodule", "top", opts);

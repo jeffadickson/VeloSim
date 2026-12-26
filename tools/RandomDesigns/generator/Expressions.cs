@@ -29,7 +29,7 @@ public sealed partial class Gen
         "wide", "signed", "arrays", "structs", "pieces", "merge", "latch", "neg", "gate", "div", "async", "partial", "inst", "func", "genfor", "params", "loops", "usel", "enum", "mem", "iface", "task", "clk2",
         "delay", "ranges", "union", "pack", "math", "hoist", "genif", "instarr", "words", "named", "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined",
         "tied", "knots", "writers", "many", "clocks", "reports", "calls", "forces", "fields", "choices", "objects", "stores", "buses",
-        "waits", "drives", "far", "decided", "rows",
+        "waits", "drives", "far", "decided", "rows", "scratch",
     ];
 
     public Gen(Choices choices, BigInteger seed, double size, bool four, bool knownFaults, bool plain, string with = "")
@@ -45,12 +45,12 @@ public sealed partial class Gen
         void Without(string keys) { foreach (var k in keys.Split(' ')) style[k] = 0; }
         if (four)
         {
-            Without("neg clk2 delay rst0 assert import text containers process bounds many clocks reports calls forces objects stores buses waits drives far rows");
-            // Four-state models refuse many designs with arrays, so half of the designs go without them.
+            Without("neg clk2 delay rst0 assert import containers process bounds many clocks reports calls objects stores buses waits drives far rows");
+            // Four-state models refuse some designs with arrays, so half of the designs go without them.
             if (!seed.IsEven) Without("arrays structs union mem words math async instarr named ranges");
         }
         // Only what Icarus 12 reads.
-        if (plain) Without("structs union arrays mem words enum named math task delay iface hier derived assert import text containers process bounds joined knots writers many reports calls tied ranges instarr merge neg clk2 hoist rst0 syncreset clocks objects stores buses waits drives far decided rows");
+        if (plain) Without("structs union arrays mem words enum named math task delay iface hier derived assert import text containers process bounds joined knots writers many reports calls tied ranges instarr merge neg clk2 hoist rst0 syncreset clocks objects stores buses waits drives far decided rows scratch");
         // Logic that can never change is removed only in designs without assertions, so half of the designs with much of it have none.
         if (style["tied"] > 0.5 && !seed.IsEven) style["assert"] = 0;
     }

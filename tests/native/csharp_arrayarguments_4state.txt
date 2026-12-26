@@ -1,0 +1,80 @@
+tw=xxxx tot=xxxx
+0 f=xxxxxxxx sum=x 6 rec=x
+0 xx xx xx xx
+xx 66 65 64 sum=xxxx
+else
+xx xx
+xx 
+1.250000
+xxxx 64 1z
+tw=xxxx tot=xxxx
+1 f=00000001 sum=x 7 rec=101
+1 xx xx xx xx
+xx 67 66 65 sum=xxxx
+odd
+else
+xx 
+0.500000
+xxxx 65 1z
+tw=xxxx tot=xxxx
+2 f=xxxxxxxx sum=x 8 rec=103
+2 xx xx xx xx
+xx 68 98 66 sum=xxxx
+one
+01 A
+1.500000
+0010 66 1z
+tw=xxxx tot=xxxx
+3 f=00000011 sum=x 9 rec=105
+3 xx xx xx 02
+xx 69 68 98 sum=xxxx
+odd
+one
+11 B
+2.500000
+0011 98 1z
+tw=xxxx tot=xxxx
+4 f=xxxxxxxx sum=x 10 rec=x
+4 04 03 xx 02
+xx 6a 69 68 sum=xxxx
+mid
+else
+10 C
+3.500000
+xxxx 68 1z
+tw=xxxx tot=xxxx
+5 f=00000101 sum=x 11 rec=105
+5 04 03 05 02
+xx 94 6a 69 sum=xxxx
+mid
+else
+01 A
+4.500000
+xxxx 69 1z
+tw=xxxx tot=xxxx
+6 f=xxxxxxxx sum=x 12 rec=107
+6 04 03 05 02
+xx 6c 94 6a sum=0012
+mid
+one
+11 B
+5.500000
+0110 6a 1z
+tw=xxxx tot=xxxx
+7 f=00000111 sum=x 13 rec=109
+7 04 03 05 06
+xx 6d 6c 94 sum=0012
+one
+10 C
+6.500000
+0111 94 1z
+tw=xxxx tot=xxxx
+8 f=xxxxxxxx sum=x 14 rec=x
+8 08 07 05 06
+xx 6e 6d 6c sum=001a
+wild
+else
+01 A
+7.500000
+xxxx 6c 1z
+tw=xxxx tot=xxxx

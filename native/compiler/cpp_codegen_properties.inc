@@ -20,8 +20,7 @@
         return "0";
     }
     std::string formula_leaf(FormulaCode& code, Node* n) {
-        const uint32_t w = std::max<uint32_t>(self(n).w, 1);
-        code.values.push_back(nz(gen(n, w, self(n).s), w));
+        code.values.push_back(sva_true(n));
         return formula_node(code, "leaf(" + std::to_string(code.values.size() - 1) + ")");
     }
 
@@ -222,7 +221,7 @@
         const std::string I = std::to_string(idx);
         FormulaCode code;
         code.id = "_svform" + I;
-        if (opts_.four_state || a->object_type() == OT::Cover || assert_actions()) return false;
+        if (a->object_type() == OT::Cover || assert_actions()) return false;
         const std::string root = formula_property(code, pe);
         if (!code.ok || !sva_ctx_->ok || !sva_ctx_->hist.empty()) return false;
 
