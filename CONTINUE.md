@@ -140,7 +140,7 @@ stored with `=` reached nobody. The 4 AM run of 2026-12-27 found it (seed 725000
 the marks are set again after the blocks, if one of them does more than compute (`settles_between`). Probe `releasededges`.
 Sixteen other things at a clock edge were compared with Verilator in the same design: `fork`, events, mailboxes, methods through virtual interfaces, tasks that wait, functions
 that store, `assign`/`deassign`, `randomize`, `kill`, assertion actions, clocking blocks, and forces of parts, elements and ports. Only releases had the fault. Events and
-mailboxes differ from Verilator by the order of two blocks, which is free. Not tried: exported C functions, VPI callbacks, and the same with four-state models.
+mailboxes differ from Verilator by the order of two blocks, which is free. Exported C functions and four-state models have not got it either. Not tried: VPI callbacks.
 
 **Open wrong result.** `force arr[1] = n` keeps the first value instead of following `n` (10.6.2), for elements of unpacked arrays only. Whole variables and parts of them
 follow. See `force_live_part` and the array branch after it in `cpp_codegen.cpp`.
