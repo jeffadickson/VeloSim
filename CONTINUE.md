@@ -279,4 +279,4 @@ that depends on the counter (`gains_from_unrolling`).
 blocked. Then time all designs of `/mnt/project-files/speed/designs` in turns, not only those with loops: the first version was right and made FIR-bank 16 times slower, because `stores_array`
 took a vector load for a store and the delay lines lost their second array.
 
-**Open ideas, none started.** Loops with `if` as a choice (`select`), loops over fields of records, comparisons that count hits. Of OpenTitan's 402 loops none has a vector form yet, and of Caliptra's 21,893 only six or so.
+**Open ideas, none started.** Loops with `if` as a choice (`select`), loops over fields of records, comparisons that count hits. Of OpenTitan's 402 loops none has a vector form yet, and of Caliptra's 21,893 only twelve.

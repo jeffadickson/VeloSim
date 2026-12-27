@@ -111,8 +111,12 @@ Measured again on December 27, 2026 on the 24 usual designs. 12 of them have loo
 - No hint, `unroll(full)` everywhere, and `vectorize(enable) interleave(enable)` give the same program for CVFPU, Ethernet10G, FIR-bank, Ibex, NoC-8x8 and biRISC-V.
 - `vectorize(enable)` was never faster. It ran FIR-direct at 0.63 of the speed: Clang vectorizes the loop by itself, and in a better way.
 - `unroll(full)` on all loops: FIR-direct 1.03, all others equal within the noise.
-- The hint that models had, for loops over parts of vectors with up to 64 turns, cost FFT-parallel a quarter of its speed (two loops with 64 turns). It now stops at 16 turns, where it saves
-  up to 2% of the instructions of VeeR EH1. `Wide` keeps its hints.
+- The hint that models had was for any loop over parts of vectors with up to 64 turns. It cost FFT-parallel a quarter of its speed: two loops, a checksum and a random number,
+  that select bits at fixed places. Limiting it to 16 turns helped there and Caliptra (1.04), but made OpenTitan 3% to 4% slower. Now it is for loops that select bits at a
+  place which depends on the counter, where unrolling removes range checks, masks and shifts. `Wide` keeps its hints.
+
+The largest designs with this and the vector types, against the code before (same output, medians of 5 to 15 runs in turns): C910 1.02 and XiangShan 1.00 (measured with the limit
+of 16 turns, but neither has such loops), OpenTitan 1.01 to 1.02, Caliptra 1.01. A second copy of the same program gave 0.98 to 1.02.
 
 ## Other parts of C++26
 

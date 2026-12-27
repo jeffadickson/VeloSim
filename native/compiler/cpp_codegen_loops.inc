@@ -721,9 +721,7 @@
         return text;
     }
 
-    // The hint saves up to 2% of the instructions of loops with few turns. Of two loops with 64 turns, a checksum and a
-    // random number, it made code that runs FFT-parallel 1.3 times slower.
-    static constexpr uint64_t kUnrolledTurns = 16;
+    static constexpr uint64_t kUnrolledTurns = 64;
     static constexpr size_t kUnrolledSize = 256 * 1024; // Characters of code that a loop may turn into
     bool selects_record_ = false;                       // the current loop selects bits of a wide wire at a position it calculates
     size_t unrolled_size_ = 0;                          // of the unrolled loops within the current one
@@ -731,10 +729,32 @@
 
     // Whether a loop body reads or writes parts of a vector at places that depend on the index. Such a part needs
     // range checks, masks and shifts, and a wide vector a word address too. Once the index is a constant, they are gone.
+    // Parts at fixed places gain nothing: a checksum and a random number of 64 turns made FFT-parallel 1.3 times slower.
     static bool gains_from_unrolling(std::string_view text, std::string_view index) {
         if (text.find("co_await") != std::string_view::npos || text.find(index) == std::string_view::npos) return false;
-        for (const std::string_view part : {".extract_u64(", ".piece_u64<", ".extract<", ".set_u64(", ".set_wide(", ".get64(", "vsim_bit(", "vsim_slice_shr(", "vsim_smod("})
-            if (text.find(part) != std::string_view::npos) return true;
+        if (text.find("vsim_smod(") != std::string_view::npos) return true;
+        struct Part { std::string_view call; int place; }; // and which argument says where the part is
+        for (const Part part : {Part{".extract_u64(", 0}, {".piece_u64<", 0}, {".extract<", 0}, {".set_u64(", 0}, {".set_wide(", 0}, {".get64(", 0}, {"vsim_bit(", 1}, {"vsim_slice_shr(", 1}})
+            for (size_t p = text.find(part.call); p != std::string_view::npos; p = text.find(part.call, p + 1))
+                if (!fixed_argument(text, text.find('(', p), part.place)) return true;
+        return false;
+    }
+
+    // Whether an argument of a generated call names no variable. All of them have an underscore in their name.
+    static bool fixed_argument(std::string_view text, size_t open, int number) {
+        if (open == std::string_view::npos) return false;
+        int depth = 0;
+        for (size_t p = open; p < text.size(); ++p) {
+            const char c = text[p];
+            if (c == '(' || c == '{' || c == '[') ++depth;
+            else if (c == ')' || c == '}' || c == ']') { if (--depth == 0) return true; }
+            else if (c == ',' && depth == 1) { if (number-- == 0) return true; }
+            else if (c == '_' && number == 0) {
+                if (text.substr(p - std::min<size_t>(p, 6), 12) == "static_cast<") continue;
+                if (p >= 5 && text.substr(p - 5, 7) == "int64_t") continue;
+                return false;
+            }
+        }
         return false;
     }
 
@@ -906,7 +926,7 @@
             // Once written out, a loop stays so in the next pass: split_buses() counts on it, although a wire that turned
             // out to be a register no longer shows as one here.
             const std::pair<const Node*, const Sig*> place{s, loop->index};
-            if (!search && (written_out_.contains(place) || (unroll && comb && selects_record_ && may_drop_wires()))) {
+            if (!search && (written_out_.contains(place) || (unroll && turns <= 16 && comb && selects_record_ && may_drop_wires()))) {
                 written_out_.insert(place);
                 // Written out, every turn uses parts of a record or a wide bus at constant positions. See split_buses().
                 *cur_rw_ = before;
