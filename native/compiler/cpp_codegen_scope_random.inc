@@ -18,11 +18,71 @@
         return a && (membership_source(a) || (a->elem_is_str && a->axes.empty() && (a->akind == 1 || a->akind == 2)));
     }
 
+    // A list inside a structure, such as s.list or s.table[1].
+    std::optional<MixedRecAccess> record_list(Node* n) {
+        if (auto member = record_array_member(n)) return member;
+        if (n && n->object_type() == OT::HierPath && !resolve_arr_expr(n))
+            if (auto member = resolve_mixed_rec_access(n); member.ok && member.seq_akind != 0) return member;
+        return {};
+    }
+
+    // Whether an operand is an array, so that a comparison with it asks for membership.
+    bool array_operand(Node* n) {
+        std::vector<Node*> indices;
+        return n && (resolve_arr_expr(n) || resolve_fixed_subarray(n) || row_slice(n) || queue_slice(n) || nested_rows(n, indices) || record_list(n));
+    }
+
     // An array or a row in the set of an inside expression, and the C++ value whose elements are compared.
     std::pair<Arr*, std::string> member_values(Node* item) {
         if (const auto row = row_copy(item)) return {row->shape, row->value};
+        if (Arr* const queue = queue_slice(item)) {
+            if (cur_rw_) cur_rw_->reads.insert(queue->id);
+            return {queue, read_slice(item, queue)};
+        }
+        // The elements of all rows, and those of an array inside a structure.
+        const auto leaves = [&](Arr shape, const std::string& source) -> std::pair<Arr*, std::string> {
+            shape.axes.clear();
+            shape.fixed_axes.clear();
+            shape.fixed_bounds.clear();
+            shape.row = nullptr;
+            shape.akind = 2;
+            const std::string type = arr_elem_cpp_type(&shape);
+            return {row_shapes_.emplace_back(std::make_unique<Arr>(std::move(shape))).get(),
+                    "[&]{ std::vector<" + type + "> _all; const auto _add = [&](const auto& _more, const auto& _part) -> void { if constexpr (std::is_convertible_v<decltype(_part), " +
+                    type + ">) _all.push_back(_part); else for (const auto& _next : _part) _more(_more, _next); }; _add(_add, " + source + "); return _all; }()"};
+        };
+        std::vector<Node*> indices;
+        if (Arr* rows = nested_rows(item, indices); rows && !rows->elem_cls && !rows->elem_mixed_rec && !rows->elem_is_event && rows->elem_vif_def.empty()) {
+            if (cur_rw_) cur_rw_->reads.insert(rows->id);
+            std::string source = indices.empty() ? arr_expr_cpp(item) : acc_arr(rows);
+            for (size_t k = 0; k < indices.size(); ++k) source = "vsim_at(" + source + ", " + axis_offset_at(rows, k, indices[k]) + ")";
+            return leaves(*rows, source);
+        }
+        if (const auto member = record_list(item)) {
+            const MixedRecMember& field = member->seq_mf;
+            if (field.cls || field.nested_rec || std::ranges::find(field.row_kinds, 3) != field.row_kinds.end()) {
+                unsupported(item, "INSIDE_SEQUENCE: expected an array of numbers or strings");
+                return {};
+            }
+            if (member->root_sig && !member->root_sig->local && cur_rw_) cur_rw_->reads.insert(member->root_sig->id);
+            Arr shape;
+            shape.elem_is_str = field.is_str;
+            shape.elem_is_real = field.is_real;
+            shape.elem_is_shortreal = field.is_shortreal;
+            shape.ew = field.w;
+            shape.esgn = field.sgn;
+            return leaves(std::move(shape), member->expr);
+        }
         Arr* const a = resolve_arr_expr(item);
         if (!a) return {};
+        if (a->row && a->akind < 3) {
+            const Arr* leaf = a->row;
+            while (leaf->row && leaf->akind < 3) leaf = leaf->row;
+            if (leaf->akind < 3 && leaf->axes.empty() && !leaf->elem_cls && !leaf->elem_mixed_rec && !leaf->elem_is_event && leaf->elem_vif_def.empty()) {
+                if (cur_rw_) cur_rw_->reads.insert(a->id);
+                return leaves(*leaf, arr_expr_cpp(item));
+            }
+        }
         if (a->akind > 2 || !a->axes.empty() || a->row || a->elem_cls || a->elem_mixed_rec || !a->elem_vif_def.empty()) {
             unsupported(item, "INSIDE_SEQUENCE: expected an array of numbers or strings");
             return {};

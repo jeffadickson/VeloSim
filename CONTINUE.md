@@ -71,13 +71,24 @@ Wrong results fixed on the way: `$size` and the like of a field of an object gav
 nonblocking stream into an array stored at once. 0 of the last 91 random designs differ because of VeloSim. Random designs reach 52% of the generator's lines, the
 probes 76%.
 
+New at night: class parameters that are arrays, reals or wide, arguments that are queues, dynamic arrays or maps of arrays, rows and slices of rows as values of queues
+and dynamic arrays (`q = M[1]`), slices of rows read and stored, and whole arrays, rows and slices as sets in constraints. Wrong results fixed on the way:
+`x inside {K}` in a constraint ignored the values of an array outside the object, a slice of a row read bits of one element, an argument `int m[string][2]` read 0,
+and real constants made of those of packages were 0. The random designs have these too (`Rows.cs`, `Tables.cs`, `Reals.cs`, `Constraints.cs`).
+Open: seed 920020 with `--with rows,reals,tables,constraints` at `--size 0.3` differs from Verilator in one number, not judged yet.
+
 **How a few things work.** A row of a fixed array that a method or a stream takes is an array of its own (`read_by_method`, `row_shape`), and `ordered_row_` names the
 copy that takes the place of the row afterwards. `call_item` reads one element of what a call or a search returns. `emit_later_unpack` keeps the values of a
 nonblocking stream. An array query that can't be answered is an error (`refuse_unknown_queries`), never 0.
 
+An argument that is an array of arrays is registered from the hidden variable `vfe.nested_formal.1` in `register_fn` and passed by `nested_argument`. `row_copy` is a
+row or slice as a value, `solved_list` a set of a constraint, `member_values` a set of `inside` elsewhere.
+
 **Legal code still refused in two-state models, next in this order.**
-- array parameters of a class, `class c #(parameter int K[2] = '{4, 5})` (VFE_UNSUPPORTED_CLASS_TEMPLATE)
-- queue arguments with fixed-array elements (VFE_SEQUENCE_FORMAL), a start value of a `rand` queue of arrays
+- functions that return arrays of arrays (`typedef int q2[$][2]; function q2 f()`), bounded queues as arguments (`int q[$:4]`)
+- two-dimensional rows as values (`int q[$][2]; q = M[1]` with `int M[2][2][2]`), methods on slices (`M[1][1:2].sum()`)
+- a module variable of an unnamed structure type with a queue inside, a slice of a random array in its own constraint
+- a start value of a `rand` queue of arrays
 - `q.find_first(x) with (...)[0].field`, streams with a range (`with [0 +: 2]`) as the target of a nonblocking assignment
 - `d[4] = c` for maps of two-dimensional rows, maps of arrays in structures
 - methods with a clause on an array inside a structure or queue row of an object, products over 128 bits in clauses

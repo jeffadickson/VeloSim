@@ -603,6 +603,15 @@
             case V::VpiUnaryXNorOp: return flip("_s.parity("+solve_value(args[0],self(args[0]).w,false)+")");
             default: break;
         }
+        // A set with one item can arrive as `x ==? item`.
+        const auto member=[&](Node* item) {
+            const auto p=solved_list(item);
+            if (!p.arr) return wildcard(args[0],item);
+            const auto x=self(args[0]);
+            const auto w=std::max(x.w,p.w);
+            const bool s=x.s && p.sgn;
+            return "_s.member("+solve_value(args[0],w,s)+", "+p.values+", "+width_text(p.w)+", "+(s ? "true" : "false")+")";
+        };
         if (op==V::VpiInsideOp && args.size()>1) {
             std::string any="vsim_solve::kFalse";
             for (size_t i=1;i<args.size();++i) {
@@ -611,14 +620,7 @@
                     auto *lo=ref1(args[i],"Left_expr"),*hi=ref1(args[i],"Right_expr");
                     one="_s.both("+(lo ? compare(args[0],lo,"less",", true",true) : "vsim_solve::kTrue")+", "+
                         (hi ? compare(args[0],hi,"less",", true") : "vsim_solve::kTrue")+")";
-                } else if ((args[i]->object_type()==OT::RefObj || args[i]->object_type()==OT::HierPath) && whole_array(args[i])) {
-                    const auto p=random_place(args[i]);
-                    if (!p.ok) { general_reject(args[i],"unsupported array in a membership test"); return "vsim_solve::kTrue"; }
-                    const auto x=self(args[0]);
-                    const auto w=std::max(x.w,p.w);
-                    const bool s=x.s && p.sgn;
-                    one="_s.member("+solve_value(args[0],w,s)+", "+p.expr+", "+width_text(p.w)+", "+(s ? "true" : "false")+")";
-                } else one=wildcard(args[0],args[i]);
+                } else one=member(args[i]);
                 any="_s.either("+any+", "+one+")";
             }
             return any;
@@ -626,7 +628,7 @@
         if (args.size()==2) switch (op) {
             case V::VpiEqOp: case V::VpiCaseEqOp: return compare(args[0],args[1],"eq","");
             case V::VpiNeqOp: case V::VpiCaseNeqOp: return flip(compare(args[0],args[1],"eq",""));
-            case V::VpiWildEqOp: return wildcard(args[0],args[1]);
+            case V::VpiWildEqOp: return member(args[1]);
             case V::VpiWildNeqOp: return flip(wildcard(args[0],args[1]));
             case V::VpiLtOp: return compare(args[0],args[1],"less",", false");
             case V::VpiLeOp: return compare(args[0],args[1],"less",", true");
@@ -653,6 +655,22 @@
     bool whole_array(Node* n) {
         const auto p=random_place(n);
         return p.ok && p.arr && !p.index;
+    }
+
+    // An array whose elements a rule lists: one of the object, or any other that no draw changes.
+    struct SolvedList { Arr* arr=nullptr; std::string values; uint32_t w=0; bool sgn=false, drawn=false; };
+    SolvedList solved_list(Node* n) {
+        if (!n || (n->object_type()!=OT::RefObj && n->object_type()!=OT::HierPath && n->object_type()!=OT::BitSelect &&
+                   n->object_type()!=OT::PartSelect && n->object_type()!=OT::IndexedPartSelect)) return {};
+        if (const auto p=random_place(n); p.ok && p.arr && !p.index) return {p.arr,p.expr,p.w,p.sgn,p.random};
+        else if (p.ok && p.arr && !p.arr->fixed_axes.size() && p.arr->axes.empty()) return {}; // One element.
+        const auto [a,values]=member_values(n);
+        if (!a) return {};
+        if (may_be_random(n) || a->elem_is_str || a->elem_is_real || !a->ew) {
+            general_reject(n,"unsupported array in a rule");
+            return {};
+        }
+        return {a,values,a->ew,a->esgn,false};
     }
 
     // Elements exist only once the sizes are known.
@@ -708,14 +726,15 @@
                 continue;
             }
             if (kind=="each") {
-                const auto p=random_place(args[0]);
+                const auto p=solved_list(args[0]);
                 auto* variable=ref1(args[1],"Actual_group");
-                if (!p.ok || !p.arr || p.index || !variable) { general_reject(item,"unsupported foreach constraint"); return; }
+                if (!p.arr || !variable) { general_reject(item,"unsupported foreach constraint"); return; }
                 const auto name="_i"+std::to_string(general_serial_++);
                 if (auto it=sig_by_node_.find(variable); it!=sig_by_node_.end()) it->second->cpp=name;
                 else new_sig(variable,name,32,true,true);
-                out+=pad+(p.arr->akind && p.random ? "if (!_s.sizing())\n"+pad : "")+"for (size_t "+name+"_at = 0; "+name+"_at < "+p.expr+
-                     ".size(); ++"+name+"_at) {\n"+pad+"  const uint64_t "+name+" = static_cast<uint32_t>("+name+"_at + "+
+                const auto count=p.arr->akind ? "("+p.values+").size()" : std::to_string(p.arr->depth);
+                out+=pad+(p.arr->akind && p.drawn ? "if (!_s.sizing())\n"+pad : "")+"for (size_t "+name+"_at = 0; "+name+"_at < "+count+
+                     "; ++"+name+"_at) {\n"+pad+"  const uint64_t "+name+" = static_cast<uint32_t>("+name+"_at + "+
                      std::to_string(p.arr->lo)+");\n"+pad+"  (void)"+name+";\n";
                 general_items(args.subspan(2,1),guard,out,pad+"  ");
                 out+=pad+"}\n";
@@ -724,10 +743,10 @@
             if (kind=="dist") {
                 auto shape=self(args[0]);
                 bool arrays=false;
-                const auto listed_array=[&](Node* bin) { auto* low=lst(bin,"Tf_call_args")[0]; return low && whole_array(low); };
+                std::vector<SolvedList> lists(args.size());
+                for (size_t i=1;i<args.size();++i) lists[i]=solved_list(lst(args[i],"Tf_call_args")[0]);
                 for (size_t i=1;i<args.size();++i)
-                    if (listed_array(args[i])) {
-                        const auto p=random_place(lst(args[i],"Tf_call_args")[0]);
+                    if (const auto& p=lists[i]; p.arr) {
                         if (args[i]->name()!="vfe.c.bin.each") { general_reject(args[i],"unsupported array in a dist"); return; }
                         shape.w=std::max(shape.w,p.w);
                         shape.s=shape.s && p.sgn;
@@ -743,9 +762,8 @@
                 for (size_t i=1;i<args.size();++i) {
                     const auto bin=lst(args[i],"Tf_call_args");
                     if (may_be_random(bin[2])) { general_reject(bin[2],"a random weight"); return; }
-                    if (listed_array(args[i])) {
-                        const auto p=random_place(bin[0]);
-                        extra+=pad+"  for (const auto& _e : "+p.expr+") { const auto _v = "+solver()+"extend(_s.read(_e, "+width_text(p.w)+"), "+
+                    if (const auto& p=lists[i]; p.arr) {
+                        extra+=pad+"  for (const auto& _e : "+p.values+") { const auto _v = "+solver()+"extend(_s.read(_e, "+width_text(p.w)+"), "+
                                width_text(shape.w)+", "+(shape.s ? "true" : "false")+"); "+list+".push_back({_v, _v, "+
                                plain_value(bin[2],64,self(bin[2]).s)+", true}); }\n";
                         continue;
@@ -765,19 +783,19 @@
                 const auto list="_u"+std::to_string(general_serial_++);
                 uint32_t w=1;
                 bool elements=false, s=true;
+                std::vector<SolvedList> lists;
                 for (auto* arg:args) {
-                    const auto p=whole_array(arg) ? random_place(arg) : RandomPlace{};
-                    w=std::max(w,p.ok ? p.w : self(arg).w);
-                    s=s && (p.ok ? p.sgn : self(arg).s);
-                    elements=elements || p.ok || reads_element(arg);
+                    const auto& p=lists.emplace_back(solved_list(arg));
+                    w=std::max(w,p.arr ? p.w : self(arg).w);
+                    s=s && (p.arr ? p.sgn : self(arg).s);
+                    elements=elements || p.arr || reads_element(arg);
                 }
                 out+=pad+(elements ? "if (!_s.sizing()) {\n" : "{\n")+pad+"  std::vector<vsim_solve::Val> "+list+";\n";
-                for (auto* arg:args)
-                    if (whole_array(arg)) {
-                        const auto p=random_place(arg);
-                        out+=pad+"  for (const auto& _e : "+p.expr+") "+list+".push_back("+solver()+"extend(_s.read(_e, "+width_text(p.w)+"), "+
+                for (size_t i=0;i<args.size();++i)
+                    if (const auto& p=lists[i]; p.arr) {
+                        out+=pad+"  for (const auto& _e : "+p.values+") "+list+".push_back("+solver()+"extend(_s.read(_e, "+width_text(p.w)+"), "+
                              width_text(w)+", "+(s ? "true" : "false")+"));\n";
-                    } else out+=pad+"  "+list+".push_back("+solve_value(arg,w,s)+");\n";
+                    } else out+=pad+"  "+list+".push_back("+solve_value(args[i],w,s)+");\n";
                 out+=pad+"  _s.unique("+guard+", "+list+");\n"+pad+"}\n";
                 continue;
             }
