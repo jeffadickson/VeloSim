@@ -150,8 +150,35 @@ Sixteen other things at a clock edge were compared with Verilator in the same de
 that store, `assign`/`deassign`, `randomize`, `kill`, assertion actions, clocking blocks, and forces of parts, elements and ports. Only releases had the fault. Events and
 mailboxes differ from Verilator by the order of two blocks, which is free. Exported C functions and four-state models have not got it either. Not tried: VPI callbacks.
 
-**Open wrong result.** `force arr[1] = n` keeps the first value instead of following `n` (10.6.2), for elements of unpacked arrays only. Whole variables and parts of them
-follow. See `force_live_part` and the array branch after it in `cpp_codegen.cpp`.
+**Limits that ended silently (2026-12-27).** Jeff asked for each of them to report an error. Method: every depth limit of the generator was made switchable and lowered, one
+at a time, over 3,843 designs. 46 of 104 could lose something without a word, the others only give up an optimization or refuse. Now:
+- Walks over the design go `kDeepestCode` (20,000) levels down and then refuse (`too_deep`). A new walk that would *miss* something at its limit has to use it too.
+- Loops of the running model end after `kMostRounds` (10,000) with `VSIM_NONCONVERGENCE` and exit code 1 (`never_settles`). Logic that feeds itself stopped after 32 passes, forces that
+  follow each other after 32, a time step after 1,000,000. A default that a pass writes before the real value counts as a change, so after the old limit the values of
+  two passes are compared as well (`keeps_values`, `vsim_rt::keep_values`).
+- Front end: a vector whose range can't be calculated was one bit wide (`VFE_UNRESOLVED_RANGE` now), and `let`, sequences and properties stopped after 16 levels (`VFE_EXPANSION_DEPTH`).
+- Left as they are, all with a message: the solver's budget, `$past` over 1,048,576 steps, constant functions over 500,000 steps, constant expressions over 256 levels, fields over 65,536 bits.
+- Constraints that need an array of more than 1,048,576 elements: `randomize()` still returns 0, and a warning on stderr now says why (`velosim_solver.hpp`, `too_long_`).
+- `keep_values` takes one argument per value, over a thousand in a large loop. Nothing in it may nest by that number (Clang stops at 256 nested folds), and it is only
+  called through `vsim_rt::out_of_line`: inside the loop's function it cost the AXI crossbar 16% more instructions. No probe shows such a cost, so build the AXI crossbar
+  of the benchmark designs and count its instructions after a change to settle loops.
+Probes: `longsettles`, `manysettles`, `dividedsettles`, `neversettles_*`, `laterwidths`.
+
+**Forces (2026-12-27).** A force of an array element, a real, a text or a field of a structure follows its expression now (`force_places_`, `force_exprs_`), as whole variables and parts of them did.
+Stores with `=` to a forced field, and through a virtual interface to a forced signal, went past the force: `_hold_fields` and `hold_viewed` put the forced bits back. Probes `forcedplaces` and
+`forcedfields`. A force of some bits after a force of the whole signal was lost, too (`_followsN`, probe `forcedbits`). Verilator 5.050 writes over the neighbors of forced fields, so don't trust it there. An instance with the name of the module instance around it (`b.b`) printed its path
+instead of its signal (`resolve_concrete_iface`, probe `innernames`).
+
+**Logic that reads objects (2026-12-27).** Two faults, found while testing the forces. A store with `<=` to a field, or behind a handle, woke nobody in the version that skips unchanged
+logic (`wake_registers` marks what fired if `_nba_objs` isn't empty). Logic that read nothing but fields of objects counted as constant, because its reads list no scalar fields
+(`reads_unlisted`). A block that prints compares the fields it reads (`fields_read`), so a message comes once per change; Verilator prints it on every pass. A block that only prints
+and reaches a field through a second handle (`c.b.v`) or a method still runs only at the start. Probes `fieldwakes`, `objectlogic`.
+
+**Open differences.**
+- `release` of a variable that `always_comb` drives: VeloSim shows the driven value at once. By 10.6.2 it keeps the forced value until the block runs again, as in Verilator.
+- An array that one `always_comb` block shifts after an earlier store to it (`k[0] = a; for (...) k[n] = k[n-1]`, downwards) settles to the end in VeloSim, while the standard keeps old values.
+- Refused with an error: a force of a field over 64 bits (`unsupported force/release target`), a force with a list as target or in a class that follows variables, `let` in constant
+  expressions, `localparam` with 5,000 elements by replication, a field `int a[70000]` in a structure.
 
 ## The midnight speed run (thread "Build the nightly speed benchmark")
 
