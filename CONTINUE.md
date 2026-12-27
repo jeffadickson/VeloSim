@@ -97,3 +97,45 @@ nonblocking stream. An array query that can't be answered is an error (`refuse_u
 - `alias` with different ranges or signs, `localparam m = e.size()`
 
 Four-state models refuse classes, queues, maps, dynamic arrays, delays, waits and forks. Jeff put that on hold on 2026-12-26: don't start it.
+
+## The nightly and the pull request tester (thread "Set up nightly 3 AM regression")
+
+Both run on Jeff's PC, Optiplex7090. Their scripts are only there and not in this repository, so back up the two `scripts` folders and the two
+`launch.ps1` before you change anything. They need no tokens. All times are Los Angeles.
+
+**The nightly.** The scheduled task `VeloSim-Nightly-Regression` starts `J:\dev\velosim-nightly\launch.ps1` at 4:00 AM, which runs the programs in
+`scripts` one after another. The commits of both mains are fixed at 4:00 for all of them, and nothing is tested if neither changed. Work is in
+`~/velosim-nightly` in WSL Ubuntu-24.04 (`runs/STAMP-main` for one night) and in `J:\dev\velosim-nightly\windows`.
+
+| Program | What it does | Over by |
+|---|---|---|
+| `nightly.py` | Linux: builds, front end tests, compiler tests, probes, contracts, Verilator campaign, UVM, other native tests | about 5:15 |
+| `windows.py` | Native Windows: build and ctest | about 5:25 |
+| `random_designs.py` | Six minutes of random designs against Verilator | |
+| `compare.py` | Output of the benchmark designs against Verilator's | 6:05 |
+| `proofs.py` | `tools/RewriteProofs` and `tools/SkippedLogic`; the full table only when code it covers changed | 6:20 |
+| `native_program.py` | Publishes the native `vfe-cs`, on Linux and then on Windows, and compares its output with that of `vfe-cs.dll`, which the rest of the night uses | 6:33, 6:43 |
+| `fuzz.py` | `tools/fuzz/nightly.py` for the time that is left | 6:55 |
+| `news.py` | Compares the night with earlier ones | |
+
+A program that starts late gets less time or is left out, and says so. Most of them can be tried by hand without touching the report: see `--help`.
+
+**Reading it.** `J:\dev\velosim-nightly\reports\news.md` lists only what is new, and `news.json` has `wake: true` when somebody has to look. All details are
+in `latest.md`, one line per step and night in `history.txt`, and the times in `launch.log`. Known findings are in `~/velosim-nightly/proofs.json` and
+`native-program.json`; what is listed there is only counted. A probe that only timed out was usually slowed by other work: run it alone first
+(its command is the first line of `runs/STAMP-main/logs/packed/NAME.log`). `bigregs` is the slowest, with a limit of 360 seconds for its C++ compiler.
+
+**The speed run.** `VeloSim-Speed-Midnight` starts `tools/SpeedBench/speed.py` at 12:00 AM. It stops by 3:41 and pushes only to the branch `speed-results`.
+
+**The pull request tester.** docs/pull-request-tests.md says how to ask it. The task `VeloSim-PR-Tester` starts `J:\dev\velosim-prtest\launch.ps1` when Jeff
+signs in to Windows. `status.txt` there says what it is doing, and `results` has every answer. To stop it, create a file `stop` there; to start it, run the task.
+Only comments of jeffadickson count. Comments that a cloud session posts are altered on the way and don't work. For those, stop the tester, run
+`prtest.py --once "VeloSim#12 with velosim-frontend#34 windows"` in WSL, which posts nothing, and start the task again. Hunter stands aside while it runs.
+
+**State on 2026-12-26, evening.** The night of December 26 had no new failure (VeloSim c8a28db, front end ab5645b). `proofs.py`, `native_program.py` and
+`news.py` were tried by hand, and run in the chain for the first time on December 27.
+
+**Next.**
+- Read the night of December 27. Check in `history.txt` that every step has its line, and whether the proofs' full table got done by 6:20. It took 50 minutes on
+  a busy PC. If it never gets done, move it to a time of its own.
+- `/test drivers` hasn't been tried on a pull request yet.
