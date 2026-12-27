@@ -56,7 +56,7 @@ def generate(options, folder, *extra):
 
 
 def build(options, folder, level):
-    done = subprocess.run([options.cxx, "-std=c++20", level, "-pthread", "-I.", f"-I{options.runtime}",
+    done = subprocess.run([options.cxx, "-std=c++26", level, "-pthread", "-I.", f"-I{options.runtime}",
                            *shlex.split(options.cxx_args), options.host, "-o", "model"],
                           cwd=folder, capture_output=True, text=True)
     if done.returncode:

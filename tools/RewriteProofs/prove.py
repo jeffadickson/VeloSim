@@ -13,7 +13,7 @@ CXX = os.environ.get("CXX", "clang++-19")
 VFE, READER = os.environ.get("VFE", ""), os.environ.get("READER", "")
 FRONT_END = [os.environ.get("DOTNET", "dotnet"), VFE] if VFE.endswith(".dll") else [VFE]
 # One function without loops, so that every path ends. The compiler's own vectors would only make the terms longer.
-FLAGS = ["-std=c++20", "-O2", "-fno-vectorize", "-fno-slp-vectorize", "-fno-stack-protector", "-w", "-mllvm", "-inline-threshold=1000000",
+FLAGS = ["-std=c++26", "-O2", "-fno-vectorize", "-fno-slp-vectorize", "-fno-stack-protector", "-w", "-mllvm", "-inline-threshold=1000000",
          "-mllvm", "-unroll-threshold=1000000"]
 
 
@@ -138,7 +138,7 @@ def replay(inputs, o, wires, values, options=()):
         code += "#include <cstring>\n#include <cstdio>\nint main() {\n  static Vt m;\n  auto* p = reinterpret_cast<unsigned char*>(&m);\n" + "".join(lines) + \
             f'  proof(&m);\n  for (unsigned long i = 0; i < size_{o.name}; ++i) std::printf("%02x", p[at_{o.name} + i]);\n}}\n'
         (folder / "replay.cpp").write_text(code)
-        status, out = sh([CXX, "-std=c++20", "-O1", "-w", "-I.", f"-I{ROOT / 'native/compiler'}", "replay.cpp", "-o", "replay"], folder, 300)
+        status, out = sh([CXX, "-std=c++26", "-O1", "-w", "-I.", f"-I{ROOT / 'native/compiler'}", "replay.cpp", "-o", "replay"], folder, 300)
         if status: return None, "the replay doesn't compile: " + out[-300:]
         status, out = sh([folder / "replay"], folder)
         if status: return None, f"the replay stopped with {status}"

@@ -63,7 +63,7 @@ class Host(unittest.TestCase):
             root = Path(tmp)
             (root / "Vt.h").write_text(MODEL)
             exe = root / "host"
-            subprocess.run(["clang++-19", "-std=c++20", "-I", tmp,
+            subprocess.run(["clang++-19", "-std=c++26", "-I", tmp,
                             *["-D" + d for d in defines], "upstream_host.cpp",
                             "-o", exe], check=True, timeout=30)
             result = subprocess.run([exe], capture_output=True, text=True, timeout=3)
@@ -103,7 +103,7 @@ endmodule
                                 "--prefix", "Vt", "--Mdir", tmp, str(source)],
                                check=True, timeout=30)
                 exe = root / "race"
-                subprocess.run(["clang++-19", "-std=c++20", "-I", tmp, "-pthread",
+                subprocess.run(["clang++-19", "-std=c++26", "-I", tmp, "-pthread",
                                 "-DVS_TIMING_LOOP=1", "-DVS_SELF_DRIVEN=1",
                                 "-DVS_SIM_TIME=1100ULL", "-DVS_MULT=1ULL",
                                 "upstream_host.cpp", "-o", exe], check=True, timeout=90)

@@ -42,11 +42,16 @@ Without a solver every constraint seems broken.
   Until now it rejected each design with a function that sets its result bit by bit, so those were never made small.
 - Open faults of VeloSim, handed to the coordinator on 2026-12-27 with small examples, all refusals: 1000008337 (a slice of a row of a constant array, `T[1][3:4]`),
   1000008987 (a cast pattern with indexes for an array of arrays), 1000005838 again (a `localparam` structure with an unpacked array of packed rows), and an
-  undeclared net in brackets at a port, `m u((K));`, which has no design of its own.
+  undeclared net in brackets at a port, `m u((K));`, which has no design of its own. Later that day 1000011118 joined them: one bit such as `v[2]`
+  at a port of an array of instances, `m x[0:1](v[2]);`.
 - The four of 2026-12-26 are fixed, each with a probe: 1000008167 (`queuedrecords`: `push_back` of a pattern for an unpacked array of packed
   structs lost the width of a member), 1000008257 (`enumrows`: `%p` of a row of an array of an enumeration), 1000008262 (`propertypaths`: `t.dut.u.b[0].f2` in a named
   property) and 1000005838 (`packedmembers`: a `localparam` structure whose packed-array member gets a pattern of its own). Hunter closes them itself when they are gone.
-- New faults of Verilator: 49, 50 (`min with` rounds the elements of a `real` queue; the generator no longer writes it), 51 and 52 (avoided too).
+- New faults of Verilator: 49, 50 (`min with` rounds the elements of a `real` queue; the generator no longer writes it), 51, 52 and 53 (avoided too), and 54 (two shifts in a row by narrow variable
+  amounts). The generator still writes 54, seen once in about 14,000 designs, because VeloSim should be tested with narrow amounts. It is right with -O0.
+  The generator wrote 34 (a nonblocking store with `#14`, longer than the period) until 2026-12-27, seen once as 1000010987.
+  55 (`5'(rows >> n)` for a packed array of rows) was known, and has a program now. The generator puts braces around the rows, which prevents it.
+  Stores through a virtual interface now happen 4 after the edge, because others see them too early in Verilator (13, seen as 1000011111).
 - A small example can show another fault than the design did. 1000006438 did: it differed only in a line that Verilator still printed after `$finish` in the
   same time step, and its small example showed number 49. The generator now ends a run with `#1 $finish`. If in doubt,
   change the small example's cause in `t.sv` and see if the difference stays.
@@ -235,21 +240,43 @@ an interface signal, which depends on a variable that a C function writes. Veril
 - `/test drivers` hasn't been tried on a pull request yet.
 - The scripts of the nightly and the tester are only on the PC. Jeff may want them in a repository.
 
+## C++26, LogForge and RailwayForge (cloud thread "Use LogForge and RailwayForge across VeloSim")
+
+Goal (Jeff, 2026-12-27): the front end and the emitted code send their messages through LogForge and use RailwayForge where something can fail. RailwayForge's C++ headers
+need C++26, so Jeff decided to move the emitted code to C++26. Vector types (`std::simd`) and other C++26 features in models, and loop hints, belong to the thread
+"Speed up models with vector instructions".
+
+**Step 1, the language switch (this commit).** Everything that compiles a model says `-std=c++26`: `main.cpp` (`velosim_cc --build`), the probes, the adapter in
+`tools/M10Qualification`, the speed run, Hunter, the random designs and the proofs. What only compiles Verilator's models stays at C++20, as Verilator itself asks for. The
+old SDK of `src/VeloSim.Core` and its tests are unchanged. The compilers that work are in `docs/model-build-time.md` under Compilers: Clang 19 or GCC 14.
+- Hunter's models with g++ need `g++-14` or newer. Without one Hunter builds those designs with Clang. Jeff's PC has g++ 13 as far as known: `sudo apt install g++-14`
+  in WSL brings the g++ models back. It also makes Clang use the C++ library of GCC 14, which is untested in the nightly.
+- To check a change of compiler settings, build the same `Vt.h` twice and compare `objdump -d` without addresses. For C++20 against C++26 it is equal on 15 designs.
+
+**Step 2, LogForge.** Written, compiles, not tested or merged. Copies of both changes: `logforge-wip/` in the project's files. Design:
+- `velosim_log.hpp` is small and knows nothing of LogForge. `velosim_messages.cpp` connects it to LogForge when it is linked in, which `velosim_build` does by itself.
+  Text goes to stderr and stdout exactly as before, directly and in order. `VELOSIM_LOG=<file>` or `tcp://host:port` also writes every message and printed line as JSON.
+- Printing costs the same with LogForge linked. With `VELOSIM_LOG` set, a line costs about 10 microseconds more.
+- `deferred_async` of LogForge loses records when its ring is full, so it isn't used.
+
+**Step 3, RailwayForge** (`ports/cpp26`) for the paths of the emitted code and the generator that can fail, not in the simulation loop.
+
 ## Vector types and loop hints (thread "Speed up models with vector instructions")
 
 Jeff asked on 2026-12-27 for C++26 in the emitted code, above all `std::simd` types "so that we know what it's doing", and for loop hints to be measured again.
-The switch of the models to `-std=c++26` is the work of the thread "Use LogForge and RailwayForge across VeloSim". Models compile as C++20 and as C++26 here.
+Models are compiled as C++26 since pull request 277.
 
 **What there is.** `native/compiler/velosim_simd.hpp` has the names of `std::simd` as `vsim_simd`: the real one with GCC 16 on x86-64, otherwise a small version of our own, because
 Clang, Apple's and Microsoft's libraries and every ARM compiler lack it. Users: `differing_bytes` in `velosim_verilated.hpp`, `Wide::Block`, and "Loops as vectors" in
 `cpp_codegen_loops.inc`, which writes loops that calculate over arrays eight elements at a time. Models without the runtime headers get the header pasted in (`own_simd`).
 When a library gets `std::simd`, only the test at the top of the header has to change: then compare speed, because the header's own version was tuned (`products`).
 
-**Numbers and the list of other C++26 features** are in docs/model-cpu-setting.md. Clang stays the compiler for models. The unroll hint is for loops of up to 16 turns only.
+**Numbers and the list of other C++26 features** are in docs/model-cpu-setting.md. Clang stays the compiler for models. The unroll hint is only for loops that select bits at a place
+that depends on the counter (`gains_from_unrolling`).
 
 **To check a change here:** probes `vectorloops` (checksum from Verilator 5.050), `countedloops`, `partloops`, `widework`. Build the model of `vectorloops` also with GCC 16 `-std=c++26`,
 `-march=x86-64-v3`, `-fsanitize=address,undefined` and for ARM (`clang++ --target=aarch64-linux-gnu -static`, run with `qemu-aarch64`). GCC 16 and Clang 23 come from conda-forge where apt.llvm.org is
 blocked. Then time all designs of `/mnt/project-files/speed/designs` in turns, not only those with loops: the first version was right and made FIR-bank 16 times slower, because `stores_array`
 took a vector load for a store and the delay lines lost their second array.
 
-**Open ideas, none started.** Loops with `if` as a choice (`select`), loops over fields of records, comparisons that count hits, and OpenTitan's 402 loops, none of which has such a form yet.
+**Open ideas, none started.** Loops with `if` as a choice (`select`), loops over fields of records, comparisons that count hits. Of OpenTitan's 402 loops none has a vector form yet, and of Caliptra's 21,893 only six or so.

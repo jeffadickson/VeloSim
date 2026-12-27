@@ -23,7 +23,7 @@ for design; do
   rm -rf Vt.h model verilated result.*
   $VFE --no-skip-identical --uhdm graph.uhdm "$source" > front.log 2>&1
   "$READER" graph.uhdm Vt.h --settle-reads --self-driven ${EXTRA:-} > generate.log 2>&1 &&
-    "$cxx" -std=c++20 -O3 -gline-tables-only -pthread -I. "-I$root/native/compiler" -DVS_TIMING_LOOP=1 -DVS_SELF_DRIVEN=1 \
+    "$cxx" -std=c++26 -O3 -gline-tables-only -pthread -I. "-I$root/native/compiler" -DVS_TIMING_LOOP=1 -DVS_SELF_DRIVEN=1 \
       -DVS_SIM_TIME=100000000ULL -DVS_MULT=1ULL "$root/tools/M10Qualification/upstream_host.cpp" -o model > compile.log 2>&1
   "$VERILATOR" --binary --timing --assert -Wno-fatal ${EXTRA:-} --prefix Vt --top-module t "$source" -Mdir verilated \
     -MAKEFLAGS "CXX=$cxx LINK=$cxx" -CFLAGS -O3 > verilate.log 2>&1

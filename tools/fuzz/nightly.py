@@ -32,7 +32,7 @@ VFE, READER = os.environ.get("VFE", ""), os.environ.get("READER", "")
 FRONTEND = Path(os.environ.get("FRONTEND", ROOT.parent / "velosim-frontend")).resolve()
 DOTNET = os.environ.get("DOTNET", "dotnet")
 MODEL_NAMES = ["array_index", "assoc_auto", "caller_field", "checked_index", "function_row", "indexed_pattern"]
-FLAGS = ["-std=c++20", "-g", "-O1", "-w", "-pthread", "-fno-omit-frame-pointer", "-fsanitize=fuzzer,address,undefined",
+FLAGS = ["-std=c++26", "-g", "-O1", "-w", "-pthread", "-fno-omit-frame-pointer", "-fsanitize=fuzzer,address,undefined",
          "-fno-sanitize-recover=undefined", *(["-march=x86-64-v3"] if platform.machine() in ("x86_64", "AMD64") else [])]
 SLICE = 180   # at most this many seconds before the next libFuzzer program gets its turn
 

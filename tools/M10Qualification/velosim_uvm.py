@@ -92,7 +92,7 @@ def run(row, args):
             generate += ["--vpi", "Verilator", "--dpi-hdr", out / "Vt__Dpi.h"]
         step("generate", generate, out / "generate.log", 300)
         # The upstream drivers build UVM without optimization too: it takes most of the time and the runs are short.
-        compiler = [args.cxx, "-std=c++20", "-O0", "-w", "-pthread", f"-I{out}", f"-I{args.runtime}"]
+        compiler = [args.cxx, "-std=c++26", "-O0", "-w", "-pthread", f"-I{out}", f"-I{args.runtime}"]
         host = ["-DVS_TIMING_LOOP=1", "-DVS_SIM_TIME=1100ULL", "-DVS_MULT=1ULL", "-DVS_SELF_DRIVEN=1"]
         objects = []
         if dpi:

@@ -717,7 +717,7 @@ class Bench:
             level.append('-DVS_STATE_FILE="state.vcd"')
         # Several files at once, as Verilator's makefile does. VELOSIM_SINGLE_FILE=1 keeps the model in one.
         divided = [self.builder, "--model", out / "Vt.h", "-j", self.options.jobs, "--"] if self.builder.is_file() else []
-        step("compile", [*divided, CXX, "-std=c++20", *level, "-pthread", f"-I{out}", f"-I{self.runtime}", "-DVS_TIMING_LOOP=1",
+        step("compile", [*divided, CXX, "-std=c++26", *level, "-pthread", f"-I{out}", f"-I{self.runtime}", "-DVS_TIMING_LOOP=1",
                          "-DVS_SELF_DRIVEN=1", "-DVS_SIM_TIME=1100ULL", "-DVS_MULT=1ULL", f"-DVS_TRACE={int(trace)}", '-DVS_TRACE_FILE="trace.vcd"',
                          self.runtime / "upstream_host.cpp", *extra, "-o", out / "model"])
         return out / "model", times
