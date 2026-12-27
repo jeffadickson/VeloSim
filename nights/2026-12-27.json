@@ -3455,6 +3455,96 @@
     18
    ],
    "failure": "check: 5420 cycles, Verilator 5481"
+  },
+  "HammerBlade": {
+   "program": "amoadd",
+   "started": "02:43",
+   "build": {
+    "velosim": {
+     "elaborate": 3.9,
+     "generate": 16.5,
+     "compile": 40.5
+    },
+    "verilator": {
+     "verilate": 8.0,
+     "compile": 22.3
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    50,
+    50,
+    50,
+    50,
+    16,
+    16,
+    11
+   ],
+   "check": {
+    "cycles": 1182
+   },
+   "speed": {
+    "velosim": {
+     "rate": 49978.447420474666,
+     "slowest": 49879.95564404228,
+     "fastest": 50176.38161349967,
+     "cycles": 216586,
+     "seconds": 4.334,
+     "start": 0.029,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 126605.43539345019,
+     "slowest": 125509.87062257876,
+     "fastest": 127272.59655103898,
+     "cycles": 584169,
+     "seconds": 4.614,
+     "start": 0.085,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.28,
+    "windows_before": 24.0,
+    "windows_between": [
+     22.0,
+     21.0,
+     13.0,
+     30.0
+    ],
+    "others": 0.04,
+    "windows_after": 21.0
+   },
+   "hot": {
+    "samples": 1097,
+    "functions": {
+     "_settle_after": 7.5,
+     "eval_p0": 4.2,
+     "_settle_part245": 2.6,
+     "_settle_part244": 2.1,
+     "commit0": 1.6,
+     "_settle_part326": 1.2,
+     "_settle_part341": 1.2,
+     "mark_readers<unsigned short, 2816UL, 1287UL, 1792UL>": 1.2,
+     "library (library)": 1.1,
+     "_settle_part33": 1.0
+    },
+    "lines": {
+     "33642: }": 0.4,
+     "42846: }": 0.4,
+     "363821: for (int _it = 0; _run[244] | _run[245] | _run[246] | _run[247] | _run[248] | _run[249] | _run[250] | _run[251] | _run[252] | _run[253] | _run[254] | _run[255] | _run[256] | _run[257] | _run[258] | _run[259] | _run[260] | _run[261] | _run[2": 0.4,
+     "380060: const bool t3 = (((_rose & 0x4ULL)) != 0);": 0.4,
+     "45423: ++_sva_pass_count;": 0.4,
+     "386410: if ((vsim_bit(static_cast<uint64_t>(s11176_clear_combined), (int64_t{_i348879})) != 0)) {": 0.3,
+     "31815: ++_sva_pass_count;": 0.3,
+     "33937: ++_sva_pass_count;": 0.3,
+     "47207: }": 0.3,
+     "341405: void _settle_part319() {": 0.3
+    }
+   }
   }
  },
  "not_run": [],

@@ -10,10 +10,10 @@
   - Functions: `eval_p0` 9%, `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 6%, `_settle_part27` 5%
   - 0.5%, line `79931: bool _launched = _coro_nba_pending; // By a process that suspends`
   - 0.5%, line `80445: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x400ULL)) != 0)) { try { seq742(); } catch (const ModelExit&`
-- **HammerBlade** behind Verilator since 2026-12-26, last run 2026-12-26: 0.39 of Verilator's speed
-  - Functions: `_settle_after` 8%, `eval_p0` 5%, `_settle_part245` 2%
-  - 0.5%, line `363818: for (int _it = 0; _run[244] | _run[245] | _run[246] | _run[247] | _run[248] | _run[249] | _run[250] | `
-  - 0.4%, line `55880: }`
+- **HammerBlade** behind Verilator since 2026-12-26, last run 2026-12-27: 0.39 of Verilator's speed
+  - Functions: `_settle_after` 8%, `eval_p0` 4%, `_settle_part245` 3%
+  - 0.4%, line `33642: }`
+  - 0.4%, line `42846: }`
 - **XiangShan** behind Verilator since 2026-12-25, last run 2026-12-27: 0.91 of Verilator's speed
   - Functions: `mark_readers<unsigned int, 195392UL, 67258UL, 23140UL>` 10%, `vsim_rt::differing_bytes` 5%, `void vsim_rt::commit_groups<true, Vt::NbaRegs0, 1130ul, 67258ul, 23140ul>` 4%
   - 0.4%, line `1377547: _now83475_ = vsim_rt::WideJoin<4096>().u64(0, 64, (static_cast<uint64_t>(s79265_data_next_0) | (stati`
