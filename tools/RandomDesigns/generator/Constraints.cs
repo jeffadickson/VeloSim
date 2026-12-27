@@ -21,6 +21,9 @@ public sealed partial class Gen
     /// <summary>A rule as a constraint, and as an expression or, with Loop in front, a statement that checks it. Check is null if nothing can be checked.</summary>
     sealed record Rule(string Text, string? Check, string Loop = "");
 
+    /// <summary>Constant arrays that rules use as sets, declared in front of the class.</summary>
+    readonly List<string> sets = [];
+
     /// <summary>A condition and its value for the solution.</summary>
     (string Text, bool True) Condition(List<Unknown> all, int depth)
     {
@@ -59,7 +62,12 @@ public sealed partial class Gen
                 for (var left = Between(1, 3); left > 0; left--)
                 {
                     BigInteger a = Near(f.Number, f.Least, f.Most), b = Near(f.Number, f.Least, f.Most); if (a > b) (a, b) = (b, a);
-                    if (P(0.4)) { of.Add(f.Lit(a)); there |= a == f.Number; } else { of.Add($"[{f.Lit(a)}:{f.Lit(b)}]"); there |= a <= f.Number && f.Number <= b; }
+                    if (f.Type == "" && P(0.2))
+                    {
+                        var set = New("K"); of.Add(set); there |= a == f.Number || b == f.Number;
+                        sets.Add($"{Pick("localparam ", "")}{Declared(f)} {set}[2] = '{{{f.Lit(a)}, {f.Lit(b)}}};");
+                    }
+                    else if (P(0.4)) { of.Add(f.Lit(a)); there |= a == f.Number; } else { of.Add($"[{f.Lit(a)}:{f.Lit(b)}]"); there |= a <= f.Number && f.Number <= b; }
                 }
                 return ($"({n} inside {{{Join(of)}}})", there);
             }
@@ -139,7 +147,7 @@ public sealed partial class Gen
         string Of(string rule, string prefix) => rule.Replace("@", prefix);
         List<string> Checks(IEnumerable<Rule> rules, string prefix, int from) => [.. rules.Where(x => x.Check != null).Select((x, i) => $"{Of(x.Loop, prefix)}if (!({Of(x.Check!, prefix)})) {wrong} |= {1 << ((i + from) % 24)};")];
         var labels = (Unknown f, string prefix) => f.Type == "" ? "" : $"if (!({prefix}{f.Name} inside {{{Join(enums.First(e => e.Decl() == f.Type).Labels.Select(l => l.Name))}}})) {wrong} |= {1 << 24};";
-        decl.Add($"{bad.Decl()} = 0;"); decl.Add($"int {left} = 0;");
+        decl.Add($"{bad.Decl()} = 0;"); decl.Add($"int {left} = 0;"); var front = decl.Count; sets.Clear();
         if (P(0.25))
         {
             var few = Times(Between(1, 3), NewFree); var rules = Times(Between(1, 3), () => NewRule(few)).Where(x => x.Check != null).ToList();
@@ -219,6 +227,7 @@ public sealed partial class Gen
                 }
             }
         }
+        decl.InsertRange(front, sets);
         items.Add([$"always @(posedge clk) if ({left} < 16) begin", .. body.In(), $"  if ({wrong} != 0) $display(\"RULE {left} %h\", {wrong});", $"  {bad.Name} <= {bad.Name} + {wrong};", $"  {left} = {left} + 1;", "end"]);
         return [bad];
     }

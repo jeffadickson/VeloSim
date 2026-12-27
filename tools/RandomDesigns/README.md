@@ -103,6 +103,9 @@ built or run. Rebuild the generator after a change to its source, and start with
   element has changed, gives a plain `default: 1` in an array of packed structures to the whole structure instead of each member, prints
   descending arrays with %p from the lowest index, stores wrong bits for `[5 -: 10]`, and gets `5'(rows >>> 3)` and `-(r >>> 1)` in
   a wide packed structure wrong. A read of `i.x` right after `v.x = ...` through a virtual interface may give the old value.
+- Verilator 5.050 stops with an internal error where a row or slice of a fixed array becomes a queue or dynamic array, or a slice of a row stands in
+  %p, `inside` or a concatenation. It refuses slices of rows at a calculated position and array patterns as class parameters, and its solver
+  fails on some sets that are arrays.
 - More known faults of Verilator 5.050: actions of assertions run before other processes read what they write at the same edge
   (the designs copy their counters at the other edge), `cover property` never runs its action, `get` of a mailbox misses
   logic that reads the variable, arguments of `push_back` are calculated with too few bits, and `'{default: ...}` is refused

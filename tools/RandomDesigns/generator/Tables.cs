@@ -32,9 +32,14 @@ public sealed partial class Gen
         for (var left = Between(3, 7); left > 0; left--)
         {
             var (x, type, sizes, down) = r.One(tables); string i = New("k"), whole = sizes.Length == 1 ? x : $"{x}[{Index(sizes[0])}]"; var size = sizes[^1]; var at = $"{whole}[{Index(size)}]"; bool numbers = type is not ("string" or "real") && type != en;
-            switch (Pick("read", "read", "copy", "equal", "each", "text", "add", "best", "block", "module", "name", "inside"))
+            switch (Pick("read", "read", "copy", "part", "equal", "each", "text", "add", "best", "block", "module", "name", "inside"))
             {
                 case "copy": head.Add($"{type} {i} [{(down ? $"{size - 1}:0" : $"{size}")}];"); body.AddRange([$"{i} = {whole};", Fold(Number(type, $"{i}[{Index(size)}]"))]); break;
+                case "part" when size > 2:
+                {
+                    var from = Between(0, size - 2); head.Add($"{type} {i} [{(down ? "1:0" : "2")}];");
+                    body.AddRange([$"{i} = {whole}[{(down ? $"{from + 1}:{from}" : $"{from}:{from + 1}")}];", Fold(Number(type, $"{i}[{Index(2)}]"))]); break;
+                }
                 case "equal": head.Add($"{type} {i} [{(down ? $"{size - 1}:0" : $"{size}")}];"); body.AddRange([$"{i} = {whole};", $"if ({Value(new Vec(1), 1, c)}) {i}[{Index(size)}] = {Element(type)};", Fold($"{{{i} == {whole}, {whole} != {i}}}")]); break;
                 case "each": body.Add(sizes.Length == 1 ? $"foreach ({x}[{i}]) {Fold(Number(type, $"{x}[{i}]"))}" : $"foreach ({x}[{i}, {i}b]) {Fold(Number(type, $"{x}[{i}][{i}b]"))}"); break;
                 // Verilator 5.050 writes descending arrays from the lowest index, and something else for a constant array of texts or reals.

@@ -51,6 +51,16 @@ public sealed partial class Gen
 
         var reg = new Sig(New("r"), INT, Edges.P); decl.Add($"int {reg.Name} = 0;"); List<string> code = [];
         for (var left = Between(2, 5); left > 0; left--) code.AddRange(Step());
+        if (P(0.4))
+        {
+            // Constants that others are made of. All are multiples of 1/16, so that no result is rounded.
+            string pack = New("p"), number = New("tr"), first = New("C"), second = New("C"), third = New("C"), whole = New("C"), type = Pick("real", number, number);
+            string Part() => Pick($"{Between(-9, 9)}.5", $"{Between(-20, 20)}", "0.25", "-1.75", "3");
+            modules.Insert(0, [$"package {pack};", $"  typedef real {number};", $"  localparam {type} {first} = {Part()};", $"  localparam {type} {second} = {first} * {Between(2, 5)} + {Part()};", "endpackage"]);
+            if (type != "real") type = $"{pack}::{number}";
+            decl.AddRange([$"localparam {type} {third} = {pack}::{Pick(first, second)} * 0.5 {Pick("+", "-")} {Part()};", $"localparam int {whole} = {Pick("int'", "$rtoi")}({third} * 4);"]);
+            code.AddRange([$"{n} ^= int'({pack}::{second} * 16 + {third} * 64) ^ {whole};", $"if ({third} > {pack}::{first}) {n}++;"]);
+        }
         items.Add(["always @(posedge clk) begin", $"  automatic int {n} = 0;", .. code.In(), $"  {reg.Name} <= {n};", "end"]);
         if (record) decl.Add($"typedef struct {{string name; real items[$];}} {rec};");
         if (member) decl.AddRange([$"class {cls};", "  shortreal items[$];", "endclass"]);

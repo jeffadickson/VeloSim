@@ -2776,6 +2776,9 @@ protected:
                 scope_names_[f][name] = r2;
             }
         }
+        // The type of a formal that is an array of arrays is declared like a variable of the function.
+        std::unordered_map<std::string, Node*> nested_formals;
+        for (Node* v : lst(f, "Variables")) if (has_attr(v, "vfe.nested_formal.1")) nested_formals[v->name()] = v;
         int pi = 0;
         for (Node* io : lst(f, "Io_decls")) {
             int64_t dir = io->get_field_int("VpiDirection");
@@ -2783,6 +2786,20 @@ protected:
             int64_t w = io->get_field_int("VpiSize");
             Sig* s = new_sig(io, "a" + std::to_string(pi++), static_cast<uint32_t>(std::clamp<int64_t>(w <= 0 ? 1 : w, 1, kMaxWidth)),
                              io->get_field_bool("VpiSigned"), true);
+            if (const auto nested = nested_formals.find(io->name()); nested != nested_formals.end()) {
+                register_var(nested->second, f, true, p);
+                Arr* const a = arr_by_node_.contains(nested->second) ? arr_by_node_[nested->second] : nullptr;
+                if (!a) continue;
+                a->cpp = "f_p" + a->cpp;
+                a->function_local = true;
+                s->parr = a;
+                s->cpp = a->cpp;
+                arr_by_node_[io] = a;
+                sig_by_node_.erase(io);
+                p->params.push_back(s);
+                p->param_dirs.push_back(dcode);
+                continue;
+            }
             if (Cls* ic = resolve_class_of_var(io)) {
                 s->vkind = 3;
                 s->cls = ic;
@@ -9090,7 +9107,8 @@ protected:
             // Materialize a fresh value for an input map. A declaration
             // reference copies its fallback too. A keyed pattern is built in
             // caller scope using exactly the formal's index representation.
-            if (p->parr && p->parr->akind==3) {
+            if (p->parr && p->parr->row) al += nested_argument(p, ctor->param_dirs[i], arg);
+            else if (p->parr && p->parr->akind==3) {
                 if (ctor->param_dirs[i]!=1) {
                     unsupported(arg,"associative constructor formal requires input direction");
                     return {};
@@ -9585,6 +9603,8 @@ protected:
         int64_t offset = 0; // First element of a slice, counted in elements.
         std::shared_ptr<const std::vector<std::pair<int64_t, int64_t>>> slice_bounds = {}; // Storage for the bounds of a slice.
         Node* path = nullptr; // How to reach the array when an object or a virtual interface holds it.
+        Node* start = nullptr; // Where an indexed slice begins, if that isn't constant.
+        int64_t start_first = 0, start_last = 0, start_stride = 0; // Its lowest and highest legal value, and the elements it moves by.
     };
 
     std::string holder(const FixedSubarray& sub) { return sub.path ? arr_expr_cpp(sub.path) : acc_arr(sub.arr); }
@@ -9592,7 +9612,7 @@ protected:
     // A slice with constant bounds is a smaller array whose first axis has the bounds of the slice.
     std::optional<FixedSubarray> constant_slice(Node* n) {
         if (!n || n->object_type() != OT::PartSelect) return {};
-        if (Node* base = ref1(n, "Actual_group"); base && base->object_type() == OT::BitSelect) return {};
+        if (Node* base = ref1(n, "Actual_group"); base && base->object_type() == OT::BitSelect) return row_slice(n);
         Arr* a = unpacked_arr_slice(n);
         if (!a || a->akind != 0) return {};
         const ConstVal lv = parse_const(ref1(n, "Left_range")), rv = parse_const(ref1(n, "Right_range"));
@@ -9606,6 +9626,51 @@ protected:
         const int64_t row = a->depth / (high - low + 1);
         bounds->front() = left <= right ? std::pair{std::min(l, r), std::max(l, r)} : std::pair{std::max(l, r), std::min(l, r)};
         return FixedSubarray{a, {}, *bounds, row * (std::llabs(l - r) + 1), row * (std::min(l, r) - low), bounds};
+    }
+
+    // A slice of a row, as in a[i][3:2] or a[i][j+:2], or any slice of a fixed array.
+    std::optional<FixedSubarray> row_slice(Node* n) {
+        if (!n || (n->object_type() != OT::PartSelect && n->object_type() != OT::IndexedPartSelect)) return {};
+        std::optional<FixedSubarray> from;
+        if (Node* base = ref1(n, "Actual_group"); base && base->object_type() == OT::BitSelect) from = resolve_fixed_subarray(base);
+        else if (Arr* a = base_of(n).arr; a && a->akind == 0 && a->axes.empty() && a->record_owner.empty()) {
+            auto whole = std::make_shared<std::vector<std::pair<int64_t, int64_t>>>(a->fixed_bounds);
+            if (whole->empty()) whole->emplace_back(a->left, a->right);
+            from = FixedSubarray{a, {}, *whole, a->depth, 0, whole};
+        }
+        if (!from || from->rem_bounds.empty() || from->start) return {};
+        auto bounds = std::make_shared<std::vector<std::pair<int64_t, int64_t>>>(from->rem_bounds.begin(), from->rem_bounds.end());
+        const auto [left, right] = bounds->front();
+        const int64_t low = std::min(left, right), high = std::max(left, right), row = from->sub_depth / (high - low + 1);
+        int64_t first = 0, last = 0;
+        if (n->object_type() == OT::PartSelect) {
+            const ConstVal lv = parse_const(ref1(n, "Left_range")), rv = parse_const(ref1(n, "Right_range"));
+            if (!lv.ok || !rv.ok) return {};
+            const int64_t l = const_s64(lv), r = const_s64(rv);
+            if (l != r && (l < r) != (left < right)) return {};
+            std::tie(first, last) = std::minmax(l, r);
+        } else {
+            const ConstVal width = parse_const(ref1(n, "Width_expr")), at = parse_const(ref1(n, "Base_expr"));
+            if (!width.ok || const_s64(width) < 1 || const_s64(width) > high - low + 1) return {};
+            const int64_t more = const_s64(width) - 1;
+            const bool down = n->get_field_int("VpiIndexedPartSelectType") == V::VpiNegIndexed;
+            if (at.ok) first = const_s64(at) - (down ? more : 0);
+            else {
+                first = low;
+                from->start = ref1(n, "Base_expr");
+                from->start_first = low + (down ? more : 0);
+                from->start_last = high - (down ? 0 : more);
+                from->start_stride = row;
+            }
+            last = first + more;
+        }
+        if (first < low || last > high) return {};
+        bounds->front() = left <= right ? std::pair{first, last} : std::pair{last, first};
+        from->offset += row * (first - low);
+        from->sub_depth = row * (last - first + 1);
+        from->rem_bounds = *bounds;
+        from->slice_bounds = bounds;
+        return from;
     }
 
     // A whole array whose axes do not all run the same way as those of the target. Its elements
@@ -9627,6 +9692,8 @@ protected:
 
     std::optional<FixedSubarray> resolve_fixed_subarray(Node* n) {
         if (auto slice = constant_slice(n)) return slice;
+        if (n && n->object_type() == OT::IndexedPartSelect)
+            if (Node* base = ref1(n, "Actual_group"); base && base->object_type() == OT::BitSelect) return row_slice(n);
         if (!n || n->object_type() != OT::BitSelect) return {};
         const std::string tag = n->get_field_string("VpiDecompile");
         if (tag.rfind("vfe.subarray:", 0) != 0) return {};
@@ -9674,6 +9741,10 @@ protected:
             o += ind + "if (" + iv + " < " + std::to_string(low) + "LL || " + iv + " >= " + std::to_string(low + len) + "LL) " + pfx + "_ok = false;\n";
             o += ind + "else " + pfx + "_base += (" + iv + " - " + std::to_string(low) + "LL) * " + std::to_string(strides[d]) + "LL;\n";
         }
+        if (!sub.start) return;
+        o += ind + "const int64_t " + pfx + "_from = " + as_i64(sub.start) + ";\n";
+        o += ind + "if (" + pfx + "_from < " + std::to_string(sub.start_first) + "LL || " + pfx + "_from > " + std::to_string(sub.start_last) + "LL) " + pfx + "_ok = false;\n";
+        o += ind + "else " + pfx + "_base += (" + pfx + "_from - " + std::to_string(sub.start_first) + "LL) * " + std::to_string(sub.start_stride) + "LL;\n";
     }
 
     // Plain elements are printed from the lowest index, whatever the declared direction.
@@ -9700,8 +9771,12 @@ protected:
         return shape;
     }
 
+    bool is_row(Node* n) {
+        return n && !opts_.four_state && (n->object_type() == OT::BitSelect ? resolve_fixed_subarray(n) : row_slice(n)).has_value();
+    }
+
     std::optional<RowCopy> row_copy(Node* n) {
-        const auto sub = n && n->object_type() == OT::BitSelect ? resolve_fixed_subarray(n) : std::nullopt;
+        const auto sub = n && n->object_type() == OT::BitSelect ? resolve_fixed_subarray(n) : row_slice(n);
         if (!sub) return {};
         Arr* const shape = row_shape(*sub);
         if (cur_rw_) note_subarray(cur_rw_->reads, *sub);
@@ -9714,6 +9789,7 @@ protected:
 
     // Where a row starts, counted in elements, if its position is constant.
     std::optional<int64_t> first_element(const FixedSubarray& sub) {
+        if (sub.start) return std::nullopt;
         const auto& bounds = sub.arr->fixed_bounds;
         int64_t first = sub.offset, stride = sub.arr->depth;
         for (size_t d = 0; d < sub.indices.size() && d < bounds.size(); ++d) {
@@ -10380,7 +10456,7 @@ protected:
     // Missing inputs and scalar arguments must never turn into empty arrays.
     static bool sequence_input(Fn* fn,size_t i) {
         auto* a=fn->params[i]->parr;
-        return fn->param_dirs[i]==1 && a && (a->akind==1 || a->akind==2) &&
+        return fn->param_dirs[i]==1 && a && !a->row && (a->akind==1 || a->akind==2) &&
             !is_dpi_open_array(fn->params[i]);
     }
 
@@ -10506,10 +10582,27 @@ protected:
                (dir != 1 ? "true" : "false") + ">(" + place + ", {" + axes + "}).ref()";
     }
 
+    // An array of arrays as an argument.
+    std::string nested_argument(Sig* param, int dir, Node* supplied) {
+        const Arr* formal = param->parr;
+        if (dir == 1) return array_value(formal, supplied ? supplied : ref1(param->node, "Expr"));
+        Arr* from = supplied ? resolve_arr_expr(supplied) : nullptr;
+        if (!from || !(same_storage(formal, from) || (!from->axes.empty() && same_rows(from, 0, formal)))) {
+            unsupported(supplied ? supplied : param->node, "incompatible array argument");
+            return local_storage(formal) + "{}";
+        }
+        if (cur_rw_) {
+            cur_rw_->reads.insert(from->id);
+            cur_rw_->writes.insert(from->id);
+        }
+        return arr_expr_cpp(supplied);
+    }
+
     std::string gen_arr_arg(Node* /*call*/, Sig* param, int dir, Node* supplied) {
         Arr* dst = param ? param->parr : nullptr;
         if (!dst) return {};
         if (is_dpi_open_array(param)) return gen_open_array_arg(param, dir, supplied);
+        if (dst->row) return nested_argument(param, dir, supplied);
         if (dst->akind == 0 && dst->axes.empty() && dst->elem_vif_def.empty()) {
             const std::pair<int64_t, int64_t> one{dst->left, dst->right};
             const auto formal = dst->fixed_bounds.empty() ? std::span(&one, 1) : std::span<const std::pair<int64_t, int64_t>>(dst->fixed_bounds);
@@ -16553,6 +16646,8 @@ protected:
         auto ops = lst(n, "Operands");
         int64_t t = n->get_field_int("VpiOpType");
         auto op = [&](size_t i) { return i < ops.size() ? ops[i] : nullptr; };
+        // `value inside {array}` can arrive as a wildcard comparison with the array.
+        if (t == V::VpiWildEqOp && ops.size() == 2 && !opts_.four_state && !array_operand(ops[0]) && array_operand(ops[1])) t = V::VpiInsideOp;
         switch (t) {
             case V::VpiTriggeredOp: {
                 if (!compat() || !op(0)) return "0ULL";
@@ -18156,10 +18251,12 @@ protected:
             return true;
         }
         // `d = '{1, 2, 3}` / `q = {1, 2, 3}` on dynamic arrays and queues: rebuild from the operand list
-        if ((la->akind == 1 || la->akind == 2) && rhs && rhs->object_type() == OT::Operation &&
-            (rhs->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp || rhs->get_field_int("VpiOpType") == V::VpiConcatOp)) {
-            auto ops = lst(rhs, "Operands");
-            const bool is_concat = rhs->get_field_int("VpiOpType") == V::VpiConcatOp;
+        const bool whole_row = is_row(rhs); // The row of a fixed array is copied like {row}.
+        if ((la->akind == 1 || la->akind == 2) && rhs && (whole_row || (rhs->object_type() == OT::Operation &&
+            (rhs->get_field_int("VpiOpType") == V::VpiAssignmentPatternOp || rhs->get_field_int("VpiOpType") == V::VpiConcatOp)))) {
+            Node* const row[] = {rhs};
+            const std::span<Node* const> ops = whole_row ? std::span<Node* const>(row) : std::span<Node* const>(lst(rhs, "Operands"));
+            const bool is_concat = whole_row || rhs->get_field_int("VpiOpType") == V::VpiConcatOp;
             auto push_one = [&](Node* elem, const std::string& p_ind) {
                 if (la->elem_mixed_rec) {
                     const std::string em = tmp();
@@ -20237,7 +20334,7 @@ protected:
                 }
                 // single-element `q = '{x}` collapsed to a scalar by the frontend
                 if (rhs && (la->akind == 1 || la->akind == 2) && !la->elem_is_str && !la->elem_cls &&
-                    rhs->object_type() != OT::Operation && rhs->object_type() != OT::FuncCall && !resolve_arr_expr(rhs) &&
+                    rhs->object_type() != OT::Operation && rhs->object_type() != OT::FuncCall && !resolve_arr_expr(rhs) && !is_row(rhs) &&
                     rhs->object_type() != OT::MethodFuncCall && rhs->object_type() != OT::HierPath) {
                     SW rs = self(rhs);
                     uint32_t W = std::max(la->ew, rs.w);

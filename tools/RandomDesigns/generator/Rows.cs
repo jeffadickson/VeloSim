@@ -61,6 +61,13 @@ public sealed partial class Gen
             var z = Reg(INT); Ctx own = new([], locals: [("a", t)]);
             decl.AddRange([$"function automatic int {of}(input {et} a);", .. few.Select(e => $"  {et} {e} = {Value(t, 1, own)};"), $"  {et} l{all} = {Whole(() => knownFaults ? Value(t, 1, own) : Pick(["a", .. few]))};", "  int z = 0;", "  " + Walk("l", "z"), "  return z;", "endfunction"]); body.Add($"{z.Name} <= {of}({v});");
         }
+        if (P(0.5))
+        {
+            // The whole array as an argument. What the function stores reaches the caller unless the argument is an input.
+            var z = Reg(INT); var take = New("f"); decl.AddRange([$"function automatic int {take}({Pick("input", "input", "inout", "ref")} {et} l{all}, input {et} v);", "  int z = 0;", "  " + Walk("l", "z"),
+                $"  foreach (l[a, b]) if (b == {(inner == "fixed" ? low : 0)}) l[a][b] = v;", "  " + Walk("l", "z"), "  return z;", "endfunction"]);
+            body.AddRange([$"{n} = {take}({q}, {v});", $"{z.Name} <= {n};", Walk(q, n), $"{a.Name} <= {n};"]);
+        }
         items.Add([$"{Pick("always", "always_ff")} @(posedge clk) begin", .. body.In(), "end"]);
         return Known(made, decl, items);
     }

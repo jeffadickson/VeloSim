@@ -1003,6 +1003,15 @@
             unsupported(n, "incompatible array value");
             return storage + "{}";
         }
+        if (!type->row && type->akind != 3 && is_row(n))
+            if (const auto row = row_copy(n); row->shape->fixed_axes.empty() && row->shape->ew == type->ew &&
+                                              arr_elem_cpp_type(row->shape) == arr_elem_cpp_type(type) && (type->akind || type->depth == row->shape->depth)) {
+                const Arr* from = row->shape;
+                const bool turned = type->akind ? stored_backwards(from) : stored_backwards(from) != stored_backwards(type);
+                const std::string ends = turned ? "_from.rbegin(), _from.rend()" : "_from.begin(), _from.end()";
+                if (type->akind) return "[&]{ const auto _from = " + row->value + "; return " + storage + "(" + ends + "); }()";
+                return "[&]{ const auto _from = " + row->value + "; " + storage + " _fixed{}; std::copy(" + ends + ", _fixed.begin()); return _fixed; }()";
+            }
         const std::string name = n->name();
         const OT kind = n->object_type();
         if (kind == OT::FuncCall && name == "__empty_queue__") return storage + "{}";
