@@ -7,13 +7,19 @@
 #
 # ROOT (~/velosim-random) gets its own clones, builds and scratch files, and OUT (/mnt/j/dev/hunter) the results:
 # status.txt with the counts and findings.md with new failures. hunter.ps1 starts it with Windows and shows its status.
+# Another machine has its own values in ROOT/settings, which setup.sh writes, and its finds come here with sync.sh.
 # Stop it with: touch $OUT/stop. It starts nothing new while $OUT/pause exists.
 set -u
 export DOTNET_ROOT=$HOME/.dotnet DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 export PATH=$HOME/.dotnet:/usr/local/bin:/usr/bin:/bin CXX=clang++-19 DOTNET=$HOME/.dotnet/dotnet
-export VERILATOR=${VERILATOR:-$HOME/velosim-speed/verilator-5.050/bin/verilator}
 HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=${ROOT:-$HOME/velosim-random}; OUT=${OUT:-/mnt/j/dev/hunter}
+ROOT=${ROOT:-$HOME/velosim-random}; [ -f "$ROOT/settings" ] && . "$ROOT/settings"
+OUT=${OUT:-/mnt/j/dev/hunter}
+export VERILATOR=${VERILATOR:-$HOME/velosim-speed/verilator-5.050/bin/verilator} HUNTER_MACHINE=${MACHINE:-} HUNTER_PAUSE=${HUNTER_PAUSE:-/mnt/j/dev/hunter/pause}
+[ -n "${SLANG:-}" ] && export SLANG
+export GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never WSLENV=${WSLENV:+$WSLENV:}GCM_INTERACTIVE   # no sign-in window in the background
+OPTIONS=(${FIRST:+--begin "$FIRST"} ${JOBS:+--jobs "$JOBS"}); [ "${NIGHT:-yes}" = yes ] || OPTIONS+=(--nights)
+THIS=$(cksum < "$0")
 SLANG_HOME=${SLANG_HOME:-/mnt/j/dev/veloformal/.tools/oss-cad-suite}
 SRC=$ROOT/src; RAILWAY=13cd00e3342683d21f19229c272b2dfc9bebfd7d   # as in the nightly
 LOGFORGE=2fc016cfefff9ecd18ca97f0fa24ecbd75aabfa9
@@ -21,13 +27,14 @@ RENEW=${RENEW:-10800}
 mkdir -p "$SRC" "$ROOT/work" "$OUT"
 exec 9> "$ROOT/lock"; flock -n 9 || { echo "it runs already"; exit 1; }
 renice -n 19 $$ > /dev/null
-rm -f "$ROOT/stop" "$OUT/stop" "$OUT/pause"
+[ -n "${HUNTER_AGAIN:-}" ] || rm -f "$ROOT/stop" "$OUT/stop" "$OUT/pause"; unset HUNTER_AGAIN
 cp "$HERE/hunter.ps1" "$OUT/"   # Windows starts it from there
+[ -n "${WSL_DISTRO_NAME:-}" ] && echo "$WSL_DISTRO_NAME" > "$OUT/distro.txt"
 stopped() { [ -e "$ROOT/stop" ] || [ -e "$OUT/stop" ]; }
 # Whether Hunter has to stand still: somebody paused it, or a timed run or the test of a pull request holds its lock. The list of locks is read,
 # because trying a lock could make its owner fail.
 busy() { local f; [ -e "$OUT/pause" ] && return 0; for f in speed nightly pr; do [ -e "$HOME/velosim-$f/lock" ] && grep -q ":$(stat -c %i "$HOME/velosim-$f/lock") " /proc/locks && return 0; done; return 1; }
-night() { local t; t=$((10#$(date +%H%M))); [ $t -lt 700 ] || [ $t -ge 2340 ]; }
+night() { [ "${NIGHT:-yes}" = yes ] || return 1; local t; t=$((10#$(date +%H%M))); [ $t -lt 700 ] || [ $t -ge 2340 ]; }
 tree() { local c; for c in $(pgrep -P "$1"); do echo "$c"; tree "$c"; done; }   # all that a program started. ninja gives each compiler a group of its own
 leftovers() {   # ends what a Hunter that crashed or was killed left running. All that it started carries the name of its folder
     local p own=" $$ $(tree $$ | tr '\n' ' ')"
@@ -38,9 +45,10 @@ leftovers() {   # ends what a Hunter that crashed or was killed left running. Al
 phase() { echo "$*" > "$OUT/phase.txt"; }   # for the status window: a word, then what it means
 phase starting
 (while kill -0 $$ 2> /dev/null; do touch "$OUT/alive"; sleep 5; done) 9>&- &   # tells the window that this script runs
+helpers=$!
 # Whether somebody uses the PC. Windows knows, and without an answer Hunter behaves as if somebody did.
 P=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
-[ -x $P ] && (cd "$OUT" && exec $P -NoProfile -File "$(wslpath -w "$OUT/hunter.ps1")" -Watch) > /dev/null 2>&1 < /dev/null 9>&- &
+[ -x $P ] && { (cd "$OUT" && exec $P -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w "$OUT/hunter.ps1")" -Watch) > /dev/null 2>&1 < /dev/null 9>&- & helpers+=" $!"; }
 say() { echo "$(date '+%F %T') $*" | tee -a "$ROOT/hunter.log"; }
 heads() { git -C "$SRC/VeloSim" rev-parse HEAD; git -C "$SRC/velosim-frontend" rev-parse HEAD; }
 
@@ -94,6 +102,13 @@ build_unless_stopped() {   # build, or 1 if it fails or is stopped. It stands st
 
 BUILD=$HERE/build.sh
 
+exchange() {   # finds and counts to and from other machines, every half hour
+    [ "${SYNC:-no}" != no ] && [ $((SECONDS - exchanged)) -ge 1800 ] || return
+    exchanged=$SECONDS
+    (bash "$SRC/VeloSim/tools/Hunter/sync.sh" 2>&1 | tail -5 | while read -r l; do say "results: $l"; done) 9>&- &
+}
+exchanged=-1800
+
 main() {   # a function, so that bash has read all of it if this file changes during a run
 failures=0
 while ! stopped; do
@@ -101,6 +116,8 @@ while ! stopped; do
     if busy; then phase paused; sleep 2; continue; fi
     phase fetching
     fetch || say "could not fetch the newest sources; going on with the ones here"
+    # A newer hunter.sh takes over by itself. The process stays the same.
+    [ "$HERE" = "$SRC/VeloSim/tools/Hunter" ] && [ "$(cksum < "$HERE/hunter.sh")" != "$THIS" ] && { say "going on with the newer hunter.sh"; kill $helpers 2> /dev/null; HUNTER_AGAIN=1 exec bash "$HERE/hunter.sh" "$@"; }
     heads | tr '\n' ' ' > "$ROOT/tried"   # if they don't build, newer() waits for others
     if [ "$(heads)" != "$(cat "$ROOT/built" 2> /dev/null)" ]; then
         say "building $(heads | cut -c1-8 | xargs)"
@@ -139,10 +156,11 @@ while ! stopped; do
     fi
     say "running"
     phase running
-    HUNTER_ROOT=$ROOT "$ROOT/hunter" --source "$SRC/VeloSim" --tools "$TOOLS" --out "$OUT" --work "$ROOT/work" "$@" 9>&- 2> "$ROOT/hunter-errors.log" &
+    HUNTER_ROOT=$ROOT "$ROOT/hunter" --source "$SRC/VeloSim" --tools "$TOOLS" --out "$OUT" --work "$ROOT/work" "${OPTIONS[@]}" "$@" 9>&- 2> "$ROOT/hunter-errors.log" &
     runner=$!; seen=""; asked=$SECONDS; since=$SECONDS; renew=""
     while kill -0 $runner 2> /dev/null; do
         stopped && kill -TERM $runner
+        busy || exchange
         if [ -z "$renew" ] && [ $((SECONDS - since)) -ge $((RENEW - 600)) ] && [ $((SECONDS - asked)) -ge $((RENEW < 600 ? RENEW : 600)) ] && ! busy; then
             asked=$SECONDS
             newer && [ $((SECONDS - since)) -ge $RENEW ] && { renew=1; say "main has something newer"; kill -TERM $runner; }

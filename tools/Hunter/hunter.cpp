@@ -1,10 +1,12 @@
 // Hunter tests VeloSim with random designs all the time, several at once, and writes down only new failures.
 //
-//     hunter --source VeloSim --out DIR --work DIR [--tools DIR] [--jobs 6] [--most N] [--count N] [--first SEED] [--no-pause]
+//     hunter --source VeloSim --out DIR --work DIR [--tools DIR] [--jobs 6] [--most N] [--count N] [--first SEED] [--begin SEED] [--nights] [--no-pause]
 //
 // Each design runs on VeloSim and Verilator and on one more kind of VeloSim model (see plan()). A difference is judged by
 // Verilator without its optimizer and by Icarus, then shrunk by the generator program and judged again. Known faults and repeats are
 // only counted. hunter.sh builds this program and sets VFE, READER and VERILATOR as Simulators.cs does.
+//
+// --begin is the first seed of a machine that has tested nothing yet, so that no two machines test the same designs. --nights: run at night too.
 //
 // DIR gets:
 //     findings.md      the new failures, each with its seed and small example. Nothing else needs reading
@@ -15,6 +17,7 @@
 //     pause            while this file exists, everything stands still
 //     new/SEED/        t.sv, small.sv and about.txt of each new failure. Move a folder to done/ when it is dealt with
 //     pending/SEED/    failures that wait for the shrinker
+//     incoming/NAME/   finds of other machines, which sync.sh brings. They go to new/ with the machine's name unless they are known here
 //     log/             starts, stops, new failures and every difference that was not reported, with its seed and the reason.
 //                      LogForge writes it and keeps at most 8 MB
 //     known.txt        by hand: PARTNER, a tab, a regular expression for the small example, a tab, the reason
@@ -537,6 +540,8 @@ static vector<Finding> judge(const fs::path& folder, const Plan& p, bool small =
     }
     if (!works) return found;
     // Designs with random constraints check them, and print RULE for one that a draw broke.
+    // If both print the same, then the rule of the design is wrong, as in some small examples.
+    if (has(base.value(), "RULE") && base.value() == other.value()) return found;
     if (has(base.value(), "RULE")) {
         found.push_back({"VELOSIM", "verilator", "broke a constraint", first_difference(base.value(), other.value())});
         return found;
@@ -589,7 +594,7 @@ static std::set<string> seen;
 static std::set<long> running;
 static long next_seed = 1'000'000'000;   // the nightly has the seeds below
 static const auto begun = Clock::now();
-static string commit;
+static string commit, machine;   // machine: a name for this one, where there are several
 
 static string now(const char* format = "%Y-%m-%d %H:%M") { const time_t t = time(nullptr); tm l{}; localtime_r(&t, &l); char b[64]; strftime(b, sizeof b, format, &l); return b; }
 static void append(const fs::path& p, const string& line) { std::ofstream(p, std::ios::app) << line << "\n"; }
@@ -736,7 +741,7 @@ static void live_status(const string& state, long this_run, double rate) {
     const auto text = [&](const char* name, const string& value) { s << (s.tellp() > 0 ? ",\n" : "{\n") << '"' << name << "\": \"" << value << '"'; };   // none has quotes in it
     const auto number = [&](const char* name, double value) { s << ",\n\"" << name << "\": " << value; };
     s.precision(12);
-    text("state", state), text("velosim", commit), text("latest", latest), text("short_of", short_of.load());
+    text("state", state), text("machine", machine), text("velosim", commit), text("latest", latest), text("short_of", short_of.load());
     number("processors", processors.load()), number("making_room", making_room), number("idle", double(unused));
     number("total", double(counts["designs"])), number("today", counts["day"] == atol(now("%Y%m%d").c_str()) ? double(counts["today"]) : 0), number("this_run", double(this_run));
     number("rate", std::round(rate * 10) / 10), number("agree", double(counts["agree"])), number("refused", double(counts["REFUSED"])), number("verilator", double(counts["VERILATOR"]));
@@ -1014,6 +1019,31 @@ static bool shrink_one(int lane) {
     return true;
 }
 
+// Puts the finds of other machines with the new failures here, unless the same one was seen before. They were shrunk and judged there.
+static void take_incoming() {
+    bool any = false;
+    for (auto& p : entries(out / "incoming")) {
+        const string name = p.path().filename();
+        if (!p.is_directory() || p.path().extension() == ".part") continue;
+        const auto a = read_about(p.path());
+        const string small = read(p.path() / "small.sv");
+        std::error_code e;
+        if (!a || fs::exists(out / "new" / name) || fs::exists(out / "done" / name)) { fs::remove_all(p.path(), e); continue; }
+        const string key = a->f.kind != "DIFFERENT" ? a->f.kind + "|" + signature(a->f.detail) : small.empty() ? "" : std::to_string(std::hash<string>{}(signature(without_comment(small))));
+        if (!key.empty() && repeats(a->f.partner + "|" + key)) {
+            { std::lock_guard l(books); ++counts["repeat"]; }
+            drop(a->seed, a->f, "found by another machine and known here: " + name);
+            fs::remove_all(p.path(), e);
+            continue;
+        }
+        move_folder(p.path(), out / "new" / name);
+        Log::warn("new failure", {{"machine", name}, {"group", a->f.group}, {"partner", a->f.partner}, {"kind", a->f.kind}, {"detail", a->f.detail}});
+        write_log(name, a->f.partner + ": " + a->f.kind + ", " + a->f.detail, fault_name(a->f.group), "open", "");
+        any = true;
+    }
+    if (any) write_findings();
+}
+
 // Whether Verilator sees nothing in a variation that would make a difference prove nothing.
 static bool sound(const fs::path& folder) {
     const auto r = sh({verilator_program, "--lint-only", "--timing", "-Wno-fatal", "-Wno-lint", "-Wno-style", "-Wwarn-PINMISSING", "-Wwarn-IMPLICIT", "-Wwarn-MULTIDRIVEN",
@@ -1205,7 +1235,8 @@ static void use_processors(int n) {
 
 // ---------------------------------------------------------------- times
 
-static bool night() { const int t = atoi(now("%H%M").c_str()); return t >= 2340 || t < 700; }
+static bool nights = false;   // run at night too
+static bool night() { if (nights) return false; const int t = atoi(now("%H%M").c_str()); return t >= 2340 || t < 700; }
 
 // Whether one of these files in the home folder is locked. Reads the list of locks, because trying a lock could make its owner fail.
 static bool locked(std::initializer_list<const char*> names) {
@@ -1224,7 +1255,7 @@ static bool pull_request_test() { return locked({"velosim-pr/lock"}); }
 
 int main(int argc, char** argv) {
     int jobs = 6, most = int(std::thread::hardware_concurrency());   // while somebody uses the PC, and while nobody does
-    long count = 0, first = 0;
+    long count = 0, first = 0, begin = 0;
     bool pause = true;
     for (int i = 1; i < argc; ++i) {
         const string a = argv[i];
@@ -1237,11 +1268,13 @@ int main(int argc, char** argv) {
         else if (a == "--most") most = atoi(value().c_str());
         else if (a == "--count") count = atol(value().c_str());
         else if (a == "--first") first = atol(value().c_str());
+        else if (a == "--begin") begin = atol(value().c_str());
+        else if (a == "--nights") nights = true;
         else if (a == "--no-pause") pause = false;
         else { fprintf(stderr, "unknown option %s\n", a.c_str()); return 2; }
     }
     vfe = env_or("VFE", ""), reader = env_or("READER", ""), verilator_program = env_or("VERILATOR", "verilator");
-    cxx = env_or("CXX", cxx), dotnet = env_or("DOTNET", dotnet), slang = env_or("SLANG", ""), wavediff = env_or("WAVEDIFF", "");
+    cxx = env_or("CXX", cxx), dotnet = env_or("DOTNET", dotnet), slang = env_or("SLANG", ""), machine = env_or("HUNTER_MACHINE", ""), wavediff = env_or("WAVEDIFF", "");
     if (source.empty() || out.empty() || work.empty() || !fs::exists(vfe) || !fs::exists(reader)) {
         fprintf(stderr, "set --source, --out and --work, and VFE, READER and VERILATOR in the environment\n");
         return 2;
@@ -1275,6 +1308,7 @@ int main(int argc, char** argv) {
     signal(SIGINT, [](int) { stopping = true; });
     commit = sh({"git", "log", "-1", "--format=%h of %cd", "--date=format:%Y-%m-%d %H:%M"}, source, 20).out;
     if (!commit.empty()) commit.pop_back();
+    if (begin) next_seed = begin;
     load_state();
     if (first) next_seed = first;
     // Designs that agree are only counted, so this gets a few hundred lines a day. LogForge keeps 2 MB and three older files.
@@ -1389,7 +1423,7 @@ int main(int argc, char** argv) {
     for (int lane = 0; lane < 3; ++lane) shrinkers.emplace_back([&, lane] {
         while (!stopping) {
             bool did = false;
-            try { did = !asleep && shrink_one(lane); }
+            try { if (!lane && !asleep) take_incoming(); did = !asleep && shrink_one(lane); }
             catch (const GivenUp&) { break; }
             catch (const std::exception& e) { Log::error("the shrinker failed", e.what()); std::this_thread::sleep_for(std::chrono::seconds(20)); }
             if (!did && last) break;

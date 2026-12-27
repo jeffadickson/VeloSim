@@ -11,12 +11,29 @@ tools/Hunter/hunter.sh --count 100   # this many
 `hunter.sh` needs what tools/RandomDesigns needs, Icarus and GitHub access. It fetches and builds the newest main and runs
 `hunter.cpp`, except between 11:40 PM and 7:00 AM. It keeps clones, builds and scratch files in `ROOT` (`~/velosim-random`) and results in
 `OUT` (`/mnt/j/dev/hunter`). It takes a newer main at 7:00 AM and, when it
-has run for three hours, during the day. A newer `hunter.sh` counts only after a stop and a new start. A stop loses nothing: the next start goes on with the next seed. After a crash it starts again, and
+has run for three hours, during the day. A newer `hunter.sh` takes over then too. A stop loses nothing: the next start goes on with the next seed. After a crash it starts again, and
 `crash.txt` in `OUT` and `hunter-errors.log` in `ROOT` say why.
 
 `hunter.ps1` is a window for Windows that starts Hunter if it does not run and shows what it does, with keys to pause, resume and stop.
 Closing it leaves Hunter running. It closes itself when a newer window opens and when Hunter was stopped. `hunter.sh` copies it to `OUT`, and `powershell -File J:\dev\hunter\hunter.ps1 -Install` makes both start at
 sign-in (`-Uninstall` undoes that). Without the window, `touch OUT/stop` stops Hunter, and everything stands still while `OUT/pause` exists.
+
+## On another PC
+
+Copy `setup.cmd`, `setup.ps1` and `setup.sh` into one folder on a Windows PC and double-click `setup.cmd`. It shows what Hunter needs and what is
+missing, asks once, and then installs it: WSL, Git for Windows (for the GitHub sign-in), and an Ubuntu 24.04 of Hunter's own with the
+compilers, .NET, Verilator 5.050 and slang. It says what needs administrator rights. After the installation of WSL Windows must restart; run it again
+then. `setup.cmd -Check` only looks. On Linux (Ubuntu 24.04) run `setup.sh`. To remove all of it, stop Hunter, then `hunter.ps1 -Uninstall` and `wsl --unregister Hunter`.
+
+- `ROOT/settings` has the name of the machine, its first seed and its folders. Each machine has seeds of its own, so no two test the same designs. It
+  runs at night too, updates itself with VeloSim, and a newer `hunter.sh` takes over without a new start.
+- `sync.sh` sends its finds and counts to the branch `hunter-results` every half hour. The machine with `SYNC=home` takes the finds from
+  there and puts them with its own, as `NAME-SEED-PARTNER`. From then on they are treated like all others: they are run again on every new VeloSim and closed when gone.
+  Those that are judged to be no fault of VeloSim move to `dropped/` on the machine that found them, which also gets `known.txt`.
+- Without GitHub: `setup.cmd -ResultsInFile`. `results-NAME.tar.gz` in the folder of results has the same, and `sync.sh --from FILE` takes it.
+- The sign-in stays in the Credential Manager of Windows, and nothing writes a token to a file. If it has run out, `hunter.log` says that GitHub refused. Run `setup.cmd` again then.
+
+## How it works
 
 - `findings.md` has the new failures with seed and small example, and is the only file to read. `status.txt` has the counts.
 - A failure is tried twice, then shrunk. Up to three are shrunk at once when several wait and nobody uses the PC. Where VeloSim and Verilator differ, Verilator without its optimizer and Icarus decide, if they can.

@@ -12,14 +12,15 @@ hunter.sh copies this file to its folder of results, and this script reads and w
 seconds), phase.txt and alive (hunter.sh), pause, stop and window.txt (this script). ASCII only, because Windows PowerShell 5.1 reads it.
 #>
 param([switch]$NoStart, [switch]$Install, [switch]$Uninstall, [switch]$Once, [switch]$Watch, [string]$Out = $PSScriptRoot,
-      [string]$Distro = 'Ubuntu-24.04', [string]$Command = 'exec ~/velosim-random/src/VeloSim/tools/Hunter/hunter.sh')
+      [string]$Distro = '', [string]$Command = 'exec ~/velosim-random/src/VeloSim/tools/Hunter/hunter.sh')
 
+if (-not $Distro) { $Distro = try { [IO.File]::ReadAllText((Join-Path $Out 'distro.txt')).Trim() } catch { 'Ubuntu-24.04' } }   # hunter.sh and setup.ps1 write it
 $link = Join-Path ([Environment]::GetFolderPath('Startup')) 'Hunter.lnk'
 if ($Uninstall) { if (Test-Path $link) { Remove-Item $link }; "Hunter no longer starts with Windows."; exit }
 if ($Install) {
     $s = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
     $s.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-    $s.Arguments = "-NoProfile -File `"$(Join-Path $Out 'hunter.ps1')`""
+    $s.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $Out 'hunter.ps1')`""
     $s.WorkingDirectory = $Out
     $s.Description = 'Hunter: random designs for VeloSim'
     $s.Save()
@@ -95,7 +96,7 @@ function Format-Status($r) {
     $d = $r.data
     $c = $color
     $line = { param($name, $value, $note = '', $tint = '') '  {0,-22}{1}{2,9:N0}{3}  {4}{5}{3}' -f $name, $c[$tint], $value, $c.off, $c.dim, $note }
-    "  $($c.bold)HUNTER$($c.off)   random designs for VeloSim"
+    "  $($c.bold)HUNTER$($c.off)   random designs for VeloSim$(if ($d.machine) { ", on $($d.machine)" })"
     '  ' + $c.dim + ($bar * 66) + $c.off
     "  $($c[$r.color])$($c.bold)$($r.word)$($c.off)  $($r.why)"
     ''
