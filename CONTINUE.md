@@ -40,9 +40,9 @@ Without a solver every constraint seems broken.
 - Not judged yet: 2200040131 and what else is in `pending/`, and what Hunter adds. After a merge try each with
   `generator shrink FILE --against verilator --class` first: "same" means that it is gone. "nothing" means that the shrinker rejects the design, and says why.
   Until now it rejected each design with a function that sets its result bit by bit, so those were never made small.
-- Open faults of VeloSim, handed to the coordinator on 2026-12-26 with small examples: 1000008167 (wrong value: `push_back` of a pattern for an unpacked array of
-  packed structs loses the width of a member), 1000008257 (`%p` of a row of an array of an enumeration is refused), 1000008262 (`t.dut.u.b[0].f2` in a
-  named property is refused) and 1000005838 (a `localparam` structure whose packed-array member gets a pattern of its own is refused). Hunter closes them itself when they are gone.
+- No fault of VeloSim is open. The four of 2026-12-26 are fixed, each with a probe: 1000008167 (`queuedrecords`: `push_back` of a pattern for an unpacked array of packed
+  structs lost the width of a member), 1000008257 (`enumrows`: `%p` of a row of an array of an enumeration), 1000008262 (`propertypaths`: `t.dut.u.b[0].f2` in a named
+  property) and 1000005838 (`packedmembers`: a `localparam` structure whose packed-array member gets a pattern of its own). Hunter closes them itself when they are gone.
 - New faults of Verilator: 49 and 50 (`min with` rounds the elements of a `real` queue; the generator no longer writes it).
 - A small example can show another fault than the design did. 1000006438 did: it differed only in a line that Verilator still printed after `$finish` in the
   same time step, and its small example showed number 49. The generator now ends a run with `#1 $finish`. If in doubt,
@@ -107,7 +107,8 @@ and real constants made of those of packages were 0. The random designs have the
 99 of the last 100 designs of all kinds agree or fail in Verilator. The other, seed 920020 with `--with rows,reals,tables,constraints --size 0.3`, is a race that
 the generator wrote: `#34` in a task ends at time 39, when the test bench prints. Both orders are legal. `Timed.cs` should avoid delays that end at a print.
 
-**Stopped here on 2026-12-26 at night, at Jeff's wish.** Everything above is merged and nothing is half done. Go on with that race in the generator, then with the list of
+**Stopped here on 2026-12-26 at night, at Jeff's wish.** Only faults that Hunter finds are still fixed ("keep up with hunter"), one pair of pull requests for each
+batch, without going beyond their causes. The first four are above, under Hunter. Nothing is half done. When Jeff says to go on, go on with that race in the generator, then with the list of
 refused code below from the top. A new kind of legal code gets a probe and, if Verilator can run it, a place in the random designs.
 
 **How a few things work.** A row of a fixed array that a method or a stream takes is an array of its own (`read_by_method`, `row_shape`), and `ordered_row_` names the
@@ -118,6 +119,9 @@ An argument that is an array of arrays is registered from the hidden variable `v
 row or slice as a value, `solved_list` a set of a constraint, `member_values` a set of `inside` elsewhere.
 
 **Legal code still refused in two-state models, next in this order.**
+- a selected bit or element as the port of an array of instances (`m u[0:2](.clk(c[0]))`, `VFE_INSTANCE_PORT_WIDTH`), found by seed 960012
+- constant arrays whose elements are packed arrays with a pattern of their own (`localparam logic [1:0][7:0] x[2] = '{'{1, 2}, '{3, 4}}`, also as a member of a
+  structure): `FillConstArrayPattern` doesn't know the packed dimensions of an element. `%p` of one element of a constant array of structures prints a number
 - functions that return arrays of arrays (`typedef int q2[$][2]; function q2 f()`), bounded queues as arguments (`int q[$:4]`)
 - two-dimensional rows as values (`int q[$][2]; q = M[1]` with `int M[2][2][2]`), methods on slices (`M[1][1:2].sum()`)
 - a module variable of an unnamed structure type with a queue inside, a slice of a random array in its own constraint
