@@ -25,6 +25,9 @@ A new fault of Verilator gets a program and a line in `tools/Hunter/verilator`, 
 Without a solver every constraint seems broken.
 
 **State on 2026-12-26.**
+- Jeff asked for a break in the evening of 2026-12-26 ("push and take a break"). Hunter goes on alone at its usual hours and writes to `log.tsv`,
+  `hunter-log.md` and `findings.md`. Nothing wakes Claude for new finds: no scheduled task, timer or watcher does. To resume, read `findings.md` and the open
+  lines of the log, then judge them as above.
 - Shrinker, repaired: the comparison dropped lines that begin with nine blanks from Verilator's output only, so `$display(0)` looked like a difference, and
   slang judged only designs that Verilator refuses. Now slang also has to take each result, if it takes the first design. Copy all of
   `tools/RandomDesigns` to run the generator elsewhere, not only its program, because it looks for `c_functions.cpp` beside it.
