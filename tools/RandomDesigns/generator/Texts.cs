@@ -83,7 +83,7 @@ public sealed partial class Gen
                         var v = New("m"); var w = Pick(4, 8, 16, 32, 33, 64, 80); var end = Pick(" ", ",", ":", " - ");
                         switch (Pick("d", "h", "b", "o", "s", "r", "skip", "c", "wide"))
                         {
-                            case "d": head.Add($"logic signed [{w - 1}:0] {v} = {w}'d7;"); format.Add("%0d"); ins.Add("%d"); values.Add(P(0.5) ? Number(Math.Min(w, 62), d) : Number(8, d)); outs.Add(v); after.Add($"{v}|%0d"); break;
+                            case "d": if (!knownFaults) w = Math.Min(w, 64); head.Add($"logic signed [{w - 1}:0] {v} = {w}'d7;"); format.Add("%0d"); ins.Add("%d"); values.Add(P(0.5) ? Number(Math.Min(w, 62), d) : Number(8, d)); outs.Add(v); after.Add($"{v}|%0d"); break;
                             case "h": case "b": case "o": { var k = Pick("h", "x", "b", "o"); head.Add($"logic [{w - 1}:0] {v} = '0;"); format.Add($"%0{k}"); ins.Add($"%{k}"); values.Add(Data(w, d)); outs.Add(v); after.Add($"{v}|%h"); break; }
                             case "wide": head.Add($"logic [{w - 1}:0] {v} = '0;"); format.Add("%h"); ins.Add("%2h"); values.Add(Data(8, d)); outs.Add(v); after.Add($"{v}|%h"); break;
                             case "s": head.Add($"string {v} = \"old\";"); format.Add("%s"); ins.Add("%s"); values.Add($"$sformatf(\"w%0d\", {Data(8, d)})"); outs.Add(v); after.Add($"{v}|%s"); end = " "; break;
