@@ -29,6 +29,12 @@ stopped() { [ -e "$ROOT/stop" ] || [ -e "$OUT/stop" ]; }
 busy() { local f; [ -e "$OUT/pause" ] && return 0; for f in speed nightly pr; do [ -e "$HOME/velosim-$f/lock" ] && grep -q ":$(stat -c %i "$HOME/velosim-$f/lock") " /proc/locks && return 0; done; return 1; }
 night() { local t; t=$((10#$(date +%H%M))); [ $t -lt 700 ] || [ $t -ge 2340 ]; }
 tree() { local c; for c in $(pgrep -P "$1"); do echo "$c"; tree "$c"; done; }   # all that a program started. ninja gives each compiler a group of its own
+leftovers() {   # ends what a Hunter that crashed or was killed left running. All that it started carries the name of its folder
+    local p own=" $$ $(tree $$ | tr '\n' ' ')"
+    for p in $(grep -lzxF "HUNTER_ROOT=$ROOT" /proc/[0-9]*/environ 2> /dev/null | cut -d/ -f3); do
+        [[ "$own" == *" $p "* ]] || { say "ending $p, which was left behind"; kill -KILL "$p" 2> /dev/null; }
+    done
+}
 phase() { echo "$*" > "$OUT/phase.txt"; }   # for the status window: a word, then what it means
 phase starting
 (while kill -0 $$ 2> /dev/null; do touch "$OUT/alive"; sleep 5; done) 9>&- &   # tells the window that this script runs
@@ -133,7 +139,7 @@ while ! stopped; do
     fi
     say "running"
     phase running
-    "$ROOT/hunter" --source "$SRC/VeloSim" --tools "$TOOLS" --out "$OUT" --work "$ROOT/work" "$@" 9>&- &
+    HUNTER_ROOT=$ROOT "$ROOT/hunter" --source "$SRC/VeloSim" --tools "$TOOLS" --out "$OUT" --work "$ROOT/work" "$@" 9>&- 2> "$ROOT/hunter-errors.log" &
     runner=$!; seen=""; asked=$SECONDS; since=$SECONDS; renew=""
     while kill -0 $runner 2> /dev/null; do
         stopped && kill -TERM $runner
@@ -144,7 +150,8 @@ while ! stopped; do
         sleep 2
     done
     wait $runner; code=$?
-    say "Hunter ended with $code"
+    say "Hunter ended with $code $(tail -c 300 "$ROOT/hunter-errors.log" | tr '\n' ' ')"
+    leftovers
     [ -n "$renew" ] && ! stopped && { failures=0; continue; }
     [ $code = 75 ] && { failures=0; continue; }
     [ $code = 0 ] && break

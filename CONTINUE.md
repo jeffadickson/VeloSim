@@ -25,21 +25,23 @@ A new fault of Verilator gets a program and a line in `tools/Hunter/verilator`, 
 Without a solver every constraint seems broken.
 
 **State on 2026-12-26.**
-- Jeff asked for a break in the evening of 2026-12-26 ("push and take a break"). Hunter goes on alone at its usual hours and writes to `log.tsv`,
-  `hunter-log.md` and `findings.md`. Nothing wakes Claude for new finds: no scheduled task, timer or watcher does. To resume, read `findings.md` and the open
-  lines of the log, then judge them as above.
+- Jeff asked for a break in the evening of 2026-12-26, except for Hunter ("keep up with hunter"): look at new finds at most once an hour, and hand
+  VeloSim's faults with a small design to the coordinator. No large new features. Nothing wakes Claude by itself when Hunter finds something.
 - Status windows of earlier runs stayed open. `hunter.ps1` now writes its number to `window.txt`, and older windows see that and close. They close
   after a stop too. If one stays open, press Q in it.
 - Shrinker, repaired: the comparison dropped lines that begin with nine blanks from Verilator's output only, so `$display(0)` looked like a difference, and
   slang judged only designs that Verilator refuses. Now slang also has to take each result, if it takes the first design. Copy all of
   `tools/RandomDesigns` to run the generator elsewhere, not only its program, because it looks for `c_functions.cpp` beside it.
 - 1000003594 was Verilator's fault number 46 in `tools/Hunter/verilator`. The generator still writes such a store in about one design of 600.
-- Judged so far today, all faults of Verilator and in `log.tsv`: 1000003594, 1000003645, 1000003851, 1000003954, 1000004008, 1000004232, and 1000004276
-  (number 26, there with -O0 too when the method reads an input). 1000005618 is Verilator's too: a shift in a constraint, number 36.
-- Not judged yet: 1000003881 and 1000003922 (144 and 134 lines after 25 minutes of shrinking), 2200040131, 1000005890 (another result in the four-state
-  model; the shrinker finds nothing to shrink there), 1000004872 (`process::self()` refused; try it with a newer VeloSim first), and those that Hunter
-  adds to `new/` and `pending/`. What Hunter shrank before the repair below may be illegal or no fault at all: try it with
-  `generator shrink FILE --against verilator --class` first.
+- Judged on 2026-12-26, see `log.tsv`: all that Hunter had made small by 8:45 PM. They are faults of Verilator (numbers 11, 13, 24, 26, 36, 46 and the new 47
+  and 48), gone with the VeloSim of that evening (1000004872, 1000005331, 1000005443, 1000005890, 1000005988), or a race that the generator wrote
+  (1000005192, 1000006005, 1000006111: a counter with `=` in `Timed.cs`, now `<=`). No fault of VeloSim is open.
+- Not judged yet: 2200040131 and what else is in `pending/`, and what Hunter adds. After a merge try each with
+  `generator shrink FILE --against verilator --class` first: "nothing" means that it is gone.
+- The generator no longer writes primitives that toggle at an edge (number 48), except with `--known-faults`.
+- Hunter ended with 134 (an abort) at 1:22 PM and 4:11 PM. The reason isn't known: WSL keeps only ten dumps. Now `crash.txt` in the results and
+  `hunter-errors.log` in `ROOT` get it. The clock and the search for merges had no guard against exceptions, and have one now. After a crash a search for merges
+  went on for hours without its Hunter; `leftovers` in `hunter.sh` ends such programs.
 - Hunter took a newer main only at the start of a run until now. The new check in `hunter.sh` (`newer`, `RENEW`) was tried with stand-ins for the build and
   for Hunter. It counts only after a stop and a new start with this `hunter.sh`, and has not been seen live yet.
 - No small example yet: Verilator gives a random enumeration a value it doesn't have (seed 2200090005, `--with only,constraints`).

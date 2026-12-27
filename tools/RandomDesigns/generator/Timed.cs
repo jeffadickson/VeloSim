@@ -61,7 +61,8 @@ public sealed partial class Gen
                 var counter = new Sig(New("r"), INT, Edges.P | Edges.N | Edges.T); string o = New("v"), q = New("v"), g = New("pr"); var up = P(0.7); decl.Add($"{counter.Decl()} = 0;"); made.Add(counter);
                 decl.AddRange([$"{new Sig(o, ot).Decl()} = {Init(ot)};", $"{io.Decl()} {q} = {Init(io)};"]);
                 var at = new Ctx(Settled(sigs, up ? Edges.p : Edges.n), locals: [(q, io)]);
-                items.Add([$"always @({(up ? "posedge" : "negedge")} clk) begin : {g}", $"  {f}({Join(ins.Select(t => Value(t, 2, at)))}, {o}, {q});", $"  {counter.Name} {Pick("=", "<=")} {counter.Name} + 1;", "end"]);
+                // Not `=`: the task may end at an edge where others read the counter.
+                items.Add([$"always @({(up ? "posedge" : "negedge")} clk) begin : {g}", $"  {f}({Join(ins.Select(t => Value(t, 2, at)))}, {o}, {q});", $"  {counter.Name} <= {counter.Name} + 1;", "end"]);
                 continue;
             }
             string z = New("v"), y = New("v"); List<(string, Ty)> own = [(z, ot), (y, io)]; var (wait, not) = Moment(); var direct = P(0.25); var last = P(0.7) ? Edges.P : Edges.N; var c = new Ctx(Settled(sigs, not), locals: own);
