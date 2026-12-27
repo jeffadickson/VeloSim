@@ -40,7 +40,9 @@ Without a solver every constraint seems broken.
 - Not judged yet: 2200040131 and what else is in `pending/`, and what Hunter adds. After a merge try each with
   `generator shrink FILE --against verilator --class` first: "same" means that it is gone. "nothing" means that the shrinker rejects the design, and says why.
   Until now it rejected each design with a function that sets its result bit by bit, so those were never made small.
-- A small example can show another fault than the design did. 1000006438 did: change the small example's cause in `t.sv` and see if the difference stays.
+- A small example can show another fault than the design did. 1000006438 did: it differed only in a line that Verilator still printed after `$finish` in the
+  same time step, and its small example showed number 49. The generator now ends a run with `#1 $finish`. If in doubt,
+  change the small example's cause in `t.sv` and see if the difference stays.
 - About one design of 20 is illegal for slang (a clocked block that calls a task which waits, `unique case` without a match in a constant function, a few casts).
   Hunter no longer reports a difference from Verilator or Icarus for those, and counts them in its status as "different but illegal".
 - Windows sometimes refuses to move a folder of the results for a moment. That lost four finds. `move_folder` tries for 5 seconds, and a start picks up what is left

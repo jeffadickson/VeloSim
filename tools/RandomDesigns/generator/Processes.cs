@@ -141,6 +141,9 @@ public sealed partial class Gen
         return Pick(("negedge rs", "!rs"), ("posedge arst", "arst"), ("posedge arst", "arst"));
     }
 
+    /// <summary>Ends a run after the whole time step, because simulators may end in the middle of it. Four-state designs get their clock from outside.</summary>
+    string End => four ? "$finish;" : "#1 $finish;";
+
     /// <summary>How a process waits, and the time at which it writes.</summary>
     (string, char, string?) ProcessKind()
     {
@@ -247,7 +250,7 @@ public sealed partial class Gen
             }
             items.Add([$"{head} @({edge}) begin", .. body.In(), "end"]);
         }
-        if (P(0.15)) items.Add([$"always @(posedge clk) if ({n} == {Between(20, 58)} && {Bit(1, early)}) begin", $"  {Pick("$finish;", "$finish;", "$warning(\"RP\");")}", "end"]);
+        if (P(0.15)) items.Add([$"always @(posedge clk) if ({n} == {Between(20, 58)} && {Bit(1, early)}) begin", $"  {Pick(End, End, "$warning(\"RP\");")}", "end"]);
     }
 
     /// <summary>A register whose fields have a clocked block each, with their own enables and resets. Some share a clock, some a block.</summary>

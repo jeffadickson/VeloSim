@@ -65,7 +65,7 @@ public sealed partial class Gen
             else outs.Add(n);
         }
         foreach (var s in dut.Outs) Flat(s.Name, s.T);
-        var show = $"$display(\"%0d {string.Join(" ", outs.Select(_ => "%h"))}\", cyc, {Join(outs.Select(x => $"{{{x}}}"))});"; var stop = $"    if (cyc == {Cycles}) $finish;";
+        var show = $"$display(\"%0d {string.Join(" ", outs.Select(_ => "%h"))}\", cyc, {Join(outs.Select(x => $"{{{x}}}"))});"; var stop = $"    if (cyc == {Cycles}) {End}";
         if (four) o.AddRange(["    rst_n <= !(cyc inside {2, 3, 30});", $"    {show}", stop, "  end"]);
         else if (sampled)   // reads at the clock edge, as most real designs do
         {
