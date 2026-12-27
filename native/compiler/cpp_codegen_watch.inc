@@ -90,7 +90,7 @@
                     now += "      const " + P.chg_types[static_cast<size_t>(c)] + " _now" + C + " = " + P.chg_code[static_cast<size_t>(c)] + ";\n";
                     differ += " | static_cast<uint64_t>(!(_now" + C + " == " + old + "))";
                     keep += "      " + old + " = _now" + C + ";\n";
-                    check += "    if (!(static_cast<" + P.chg_types[static_cast<size_t>(c)] + ">(" + P.chg_code[static_cast<size_t>(c)] + ") == " + old + ")) { std::fputs(\"VELOSIM_CHECK_SETTLE watch " + std::to_string(n) + "\\n\", stderr); std::abort(); }\n";
+                    check += "    if (!(static_cast<" + P.chg_types[static_cast<size_t>(c)] + ">(" + P.chg_code[static_cast<size_t>(c)] + ") == " + old + ")) { vsim_log::message(vsim_log::Level::error, \"VELOSIM_CHECK_SETTLE watch " + std::to_string(n) + "\\n\"); std::abort(); }\n";
                 }
                 const std::string bit = std::to_string(n % 64);
                 look += "    if (_marked & " + lit(uint64_t{1} << (n % 64)) + ") {\n" + now + "      _found |= (static_cast<uint64_t>(_first_change0)" + differ + ") << " + bit + ";\n" + keep + "    }\n";

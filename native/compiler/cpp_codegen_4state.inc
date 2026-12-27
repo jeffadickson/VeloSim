@@ -2993,7 +2993,7 @@ private:
                 seq_id[i] = sid;
                 o += "  void seq" + std::to_string(sid++) + "() {\n" + items_[i]->code + "  }\n";
             }
-        o += "  void unsettled() {\n    std::fprintf(stderr, \"%%Error: " + cstr(top_def_name_) + ": logic doesn't settle\\n\");\n    _finished = _aborted = true;\n" +
+        o += "  void unsettled() {\n    vsim_log::error(\"%%Error: " + cstr(top_def_name_) + ": logic doesn't settle\\n\");\n    _finished = _aborted = true;\n" +
              (compat4() ? "    _ctx->recordError();\n    _ctx->gotFinish(true);\n" : "") + "    throw ModelExit{};\n  }\n";
         o += "  void settle() {\n    for (int _it = 0;; ++_it) {\n      if (_it > 10000) unsettled();\n";
         const auto run_logic = [&](bool acting) {

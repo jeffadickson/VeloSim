@@ -220,12 +220,12 @@
         check += R"CPP(      };
       bool _positive = false;
       for (auto _it=_items.begin(); _it!=_items.end(); ++_it) {
-        if (_it->weight<0) { std::fputs("VSIM_INVALID_DIST_WEIGHT\n",stderr); _g_top->_record_task(true,true); return false; }
+        if (_it->weight<0) { vsim_log::message(vsim_log::Level::error, "VSIM_INVALID_DIST_WEIGHT\n"); _g_top->_record_task(true,true); return false; }
 )CPP";
         check += "        if (_it->lo<"+std::to_string(range.lo)+"LL || _it->hi>"+std::to_string(range.hi)+"LL || _it->lo>_it->hi) return false;\n";
         check += R"CPP(        for (auto _p=_items.begin(); _p!=_it; ++_p)
           if (_p->lo<=_it->hi && _it->lo<=_p->hi) {
-            std::fputs("VSIM_UNSUPPORTED_DIST_OVERLAP\n",stderr); _g_top->_record_task(true,true); return false;
+            vsim_log::message(vsim_log::Level::error, "VSIM_UNSUPPORTED_DIST_OVERLAP\n"); _g_top->_record_task(true,true); return false;
           }
         _positive |= _it->weight>0;
       }
@@ -1745,7 +1745,7 @@
                "          if (_arg==\"+verilator+wno+unsatconstr+1\") _quiet=true;\n"
                "          if (_arg==\"+verilator+wno+unsatconstr+0\") _quiet=false;\n"
                "        }\n"
-               "        if (!_quiet) std::fputs(\""+escaped+"\",stdout); }\n";
+               "        if (!_quiet) vsim_log::print(\""+escaped+"\"); }\n";
     }
 
     // Solve a strict partial order over closed, contiguous integer domains.
@@ -2740,7 +2740,7 @@
     }
 
     std::string undrawn_stop(Cls* c) const {
-        return "      std::fputs(\"" + cstr("%Error: randomize() of " + c->sv_name + ": " + undrawn_.at(c)) + "\\n\", stderr);\n"
+        return "      vsim_log::message(vsim_log::Level::error, \"" + cstr("%Error: randomize() of " + c->sv_name + ": " + undrawn_.at(c)) + "\\n\");\n"
                "      _g_top->_record_task(true, true);\n"
                "      return false;\n";
     }
@@ -3663,7 +3663,7 @@
             "      bool parsed = false;\n"
             "      try { parsed = static_cast<bool>(in >> next); } catch (const std::invalid_argument&) {}\n"
             "      if (!parsed || in.peek() != std::char_traits<char>::eof()) {\n"
-            "        std::fputs(\"VSIM_INVALID_RANDOM_STATE\\n\", stderr);\n"
+            "        vsim_log::message(vsim_log::Level::error, \"VSIM_INVALID_RANDOM_STATE\\n\");\n"
             "        _g_top->_record_task(true, true);\n"
             "      }\n"
             "      " + rng_acc + " = next;\n"
@@ -3687,7 +3687,7 @@
                     // imposing allocation or state on ordinary edges.
                     code+="    bool _visiting=false;\n";
                     enter="      if (_visiting) {\n"
-                          "        std::fputs(\"VSIM_UNSUPPORTED RAND_CHILD_CYCLE "+cstr(f->node->file)+":"+std::to_string(f->node->line_no)+" "+f->cpp+"\\n\", stderr);\n"
+                          "        vsim_log::message(vsim_log::Level::error, \"VSIM_UNSUPPORTED RAND_CHILD_CYCLE "+cstr(f->node->file)+":"+std::to_string(f->node->line_no)+" "+f->cpp+"\\n\");\n"
                           "        _g_top->_record_task(true,true);\n      }\n      _visiting=true;\n";
                     leave="      _visiting=false;\n";
                 }

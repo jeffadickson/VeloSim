@@ -79,6 +79,8 @@
 #define VS_DPI_EXPORT __attribute__((visibility("default"), used))
 #endif
 
+#include "velosim_files.hpp"
+#include "velosim_log.hpp"
 #include "velosim_vpi_decls.h"
 #include "svdpi.h"
 
@@ -303,14 +305,13 @@ public:
             if (!fresh && !own) it->second.first = common(it->second.first, hier);
             it->second.second += g.hits[i];
         }
-        std::ofstream out(name, std::ios::binary);
-        if (!out) { std::fprintf(stderr, "%%Error: Can't write '%s'\n", name.c_str()); return; }
-        out << "# SystemC::Coverage-3\n";
+        std::string text = "# SystemC::Coverage-3\n";
         for (const auto& [key, value] : lines) {
-            out << "C '" << key;
-            if (!value.first.empty()) out << "\001h\002" << value.first;
-            out << "' " << value.second << '\n';
+            text += "C '" + key;
+            if (!value.first.empty()) text += "\001h\002" + value.first;
+            text += "' " + std::to_string(value.second) + '\n';
         }
+        vsim_log::report(vsim_log::write_file(name, text, {vsim_log::Level::error, "%Error: Can't write '" + name + "'\n"}));
     }
 private:
     struct Group {
@@ -410,7 +411,7 @@ public:
                 unsigned value=0;
                 auto result=std::from_chars(s.data()+prefix.size(),end,value);
                 if (result.ec!=std::errc{} || result.ptr!=end || value>static_cast<unsigned>(hi)) {
-                    std::fprintf(stderr,"VSIM_RESET_ARGUMENT: invalid %s\n",s.c_str());
+                    vsim_log::error("VSIM_RESET_ARGUMENT: invalid %s\n",s.c_str());
                     recordError();
                 } else set(static_cast<int>(value));
             };
@@ -487,7 +488,7 @@ public:
     // Record the HDL request separately from host-owned trace handles.
     void requestDumpFile(const std::string& path) {
         if (dump_requested_) {
-            std::fputs("VSIM_DUMPFILE_AFTER_DUMPVARS\n", stderr);
+            vsim_log::message(vsim_log::Level::error, "VSIM_DUMPFILE_AFTER_DUMPVARS\n");
             recordError();
         } else dump_path_ = path;
     }
@@ -535,25 +536,25 @@ public:
     void fatalOnCastFailure(bool enabled) { halt_cast_ = enabled; }
     bool reportCastFailure(std::string_view file, unsigned line, const char* scope) const {
         if (!halt_cast_) {
-            std::fprintf(stderr, "VSIM_CAST_FAILED %.*s:%u incompatible cast source\n",
+            vsim_log::error("VSIM_CAST_FAILED %.*s:%u incompatible cast source\n",
                          static_cast<int>(file.size()), file.data(), line);
             return false;
         }
         const auto leaf = file.substr(file.find_last_of("/\\") + 1);
-        std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: '$cast' failed.\n",
+        vsim_log::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: '$cast' failed.\n",
                     static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line, scope);
-        std::printf("%%Error: %.*s:%u: Verilog $stop\nAborting...\n",
+        vsim_log::printf("%%Error: %.*s:%u: Verilog $stop\nAborting...\n",
                     static_cast<int>(file.size()), file.data(), line);
         std::fflush(stdout);
         return true;
     }
     void qualifierViolation(const char* kind, const char* stmt, std::string_view file, unsigned line, const char* scope, bool stop = true) const {
         const auto leaf = file.substr(file.find_last_of("/\\") + 1);
-        std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: '%s %s' statement violated\n",
+        vsim_log::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: '%s %s' statement violated\n",
                     static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line,
                     scope ? scope : "", kind ? kind : "unique", stmt ? stmt : "if");
         if (stop) {
-            std::printf("%%Error: %.*s:%u: Verilog $stop\nAborting...\n",
+            vsim_log::printf("%%Error: %.*s:%u: Verilog $stop\nAborting...\n",
                         static_cast<int>(file.size()), file.data(), line);
         }
         std::fflush(stdout);
@@ -562,14 +563,14 @@ public:
         const auto leaf = file.substr(file.find_last_of("/\\") + 1);
         const char* k = kind ? kind : "unique";
         const bool is_synth = (std::strncmp(k, "synthesis", 9) == 0);
-        std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: %s%s, but multiple matches found",
+        vsim_log::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: %s%s, but multiple matches found",
                     static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line,
                     scope ? scope : "", k, is_synth ? "" : " case");
         // A string selector has no width and no value to show.
-        if (width) std::printf(" for '%u'h%llx'", width, static_cast<unsigned long long>(val));
-        std::printf("\n");
+        if (width) vsim_log::printf(" for '%u'h%llx'", width, static_cast<unsigned long long>(val));
+        vsim_log::printf("\n");
         if (stop) {
-            std::printf("%%Error: %.*s:%u: Verilog $stop\nAborting...\n",
+            vsim_log::printf("%%Error: %.*s:%u: Verilog $stop\nAborting...\n",
                         static_cast<int>(file.size()), file.data(), line);
         }
         std::fflush(stdout);
@@ -578,24 +579,24 @@ public:
         const auto leaf = file.substr(file.find_last_of("/\\") + 1);
         const char* k = kind ? kind : "unique";
         if (std::strncmp(k, "synthesis", 9) == 0) {
-            std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: %s, but non-match found",
+            vsim_log::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: %s, but non-match found",
                         static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line,
                         scope ? scope : "", k);
-            if (width) std::printf(" for '%u'h%llx'", width, static_cast<unsigned long long>(val));
-            std::printf("\n");
+            if (width) vsim_log::printf(" for '%u'h%llx'", width, static_cast<unsigned long long>(val));
+            vsim_log::printf("\n");
         } else if (std::strcmp(k, "priority") == 0) {
-            std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: priority case, but non-match found",
+            vsim_log::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: priority case, but non-match found",
                         static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line,
                         scope ? scope : "");
-            if (width) std::printf(" for '%u'h%llx'", width, static_cast<unsigned long long>(val));
-            std::printf("\n");
+            if (width) vsim_log::printf(" for '%u'h%llx'", width, static_cast<unsigned long long>(val));
+            vsim_log::printf("\n");
         } else {
-            std::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: %s case, but none matched\n",
+            vsim_log::printf("[%llu] %%Error: %.*s:%u: Assertion failed in %s: %s case, but none matched\n",
                         static_cast<unsigned long long>(time()), static_cast<int>(leaf.size()), leaf.data(), line,
                         scope ? scope : "", k);
         }
         if (stop) {
-            std::printf("%%Error: %.*s:%u: Verilog $stop\nAborting...\n",
+            vsim_log::printf("%%Error: %.*s:%u: Verilog $stop\nAborting...\n",
                         static_cast<int>(file.size()), file.data(), line);
         }
         std::fflush(stdout);
@@ -615,7 +616,7 @@ public:
     uint64_t assertKillSeq() const { return assertions_.kill_seq; }
     void assertControl(int64_t type, int64_t types = 255, int64_t directives = 7) {
         if (!assertions_.control(type, types, directives))
-            std::printf("%%Warning: Bad $assertcontrol control_type '%lld' (IEEE 1800-2023 Table 20-5)\n",
+            vsim_log::printf("%%Warning: Bad $assertcontrol control_type '%lld' (IEEE 1800-2023 Table 20-5)\n",
                         static_cast<long long>(type));
     }
     int argc() const { return static_cast<int>(args_.size()); }
@@ -693,8 +694,8 @@ struct Verilated {
 #endif
 inline uint64_t vl_time_stamp64() { return Verilated::time(); }
 [[noreturn]] inline void vl_fatal(const char* file, int line, const char*, const char* message) {
-    std::printf("%%Error: %s%s%d: %s\n", file ? file : "", file && *file ? ":" : "", line, message);
-    std::printf("Aborting...\n");
+    vsim_log::printf("%%Error: %s%s%d: %s\n", file ? file : "", file && *file ? ":" : "", line, message);
+    vsim_log::printf("Aborting...\n");
     std::fflush(nullptr);
     std::_Exit(1);
 }
@@ -762,8 +763,7 @@ template <class T, class M> unsigned host_force(T& shown, M& forced, M& value, T
 template <class T> void host_input(const T& value, uint64_t mask, const char* name) {
     if (!(static_cast<uint64_t>(value) & ~mask)) return;
     std::fflush(stdout);
-    std::fprintf(stderr, "%%Error: unknown:0: Testbench C set input '%s' to value that overflows what the signal's width can fit\nAborting...\n", name);
-    std::fflush(stderr);
+    vsim_log::error("%%Error: unknown:0: Testbench C set input '%s' to value that overflows what the signal's width can fit\nAborting...\n", name);
     std::exit(1);
 }
 // Nested subscripts, each from the lowest index of its dimension, over an array stored as one row.
@@ -1086,7 +1086,7 @@ inline bool shows_unknown(char spec) {
 }
 inline void check_logic_spec(const FmtArg& a, char spec) {
     if (a.k == FmtArg::LogicBits && !shows_unknown(spec) && spec != 'p' && spec != 't') {
-        std::fprintf(stderr, "VSIM_UNSUPPORTED four-state X/Z conversion %%%c\n", spec);
+        vsim_log::error("VSIM_UNSUPPORTED four-state X/Z conversion %%%c\n", spec);
         std::exit(1);
     }
 }
@@ -1433,7 +1433,7 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
 }
 inline void sv_print(bool nl, char radix, std::initializer_list<FmtArg> list, uint64_t now = 0, uint64_t scale = 1) {
     const std::string out = sv_print_s(nl, radix, list, now, scale);
-    std::fwrite(out.data(), 1, out.size(), stdout);
+    vsim_log::print(out, now);
     if (sv_autoflush_flag()) std::fflush(stdout);
 }
 
@@ -1513,13 +1513,14 @@ inline void sv_fwrite(uint32_t fd, const std::string& s) {
         const uint32_t i = fd & 0x7fffffffu;
         if (i == 0) return;
         if (FILE* f = sv_fp(fd)) {
-            std::fwrite(s.data(), 1, s.size(), f);
+            if (i == 1) vsim_log::print(s);
+            else std::fwrite(s.data(), 1, s.size(), f);
             if (flush) std::fflush(f);
         }
         return;
     }
     if (fd & 1u) {
-        std::fwrite(s.data(), 1, s.size(), stdout);
+        vsim_log::print(s);
         if (flush) std::fflush(stdout);
     }
     for (int b = 1; b <= 30; ++b) {
@@ -1811,23 +1812,16 @@ inline uint64_t sv_fread(unsigned width, int64_t lsb, int64_t size, uint32_t fd,
     }
     return nread;
 }
-// $readmemh/$readmemb. set(storage_index, words) stores one element. lo = lowest array index (storage index 0).
+// Stores the elements that the text of a memory file gives. `fn` is its name, for messages. set(storage_index, words) stores one element. lo = lowest array index (storage index 0).
 // With a third parameter, set also gets the words that tell which bits are x or z.
 template <class Set>
-inline bool sv_readmem(const std::string& fn, bool hex, unsigned width, int64_t lo, int64_t depth, bool has_start, int64_t start, bool has_finish, int64_t finish, Set set, VerilatedContext* ctx = nullptr) {
+[[nodiscard]] inline vsim_log::Done load_memory(const std::string& fn, const std::string& txt, bool hex, unsigned width, int64_t lo, int64_t depth, bool has_start, int64_t start, bool has_finish, int64_t finish, Set& set, VerilatedContext* ctx) {
     // Report the zero-based record number used by the compatibility CLI.
     // Reject malformed digits before invoking the model's storage callback.
     size_t line = 0;
     auto error = [&](const char* what) {
-        std::fprintf(stderr, "%%Error: %s:%zu: %s\nAborting...\n", fn.c_str(), line, what);
-        return false;
+        return vsim_log::Done::err(vsim_log::Level::error, "%Error: " + fn + ":" + std::to_string(line) + ": " + what + "\nAborting...\n");
     };
-    std::ifstream in(fn, std::ios::binary);
-    if (!in) {
-        std::fprintf(stderr, "%%Warning: %s:0: $readmem file not found\n", fn.c_str());
-        return true;
-    }
-    const std::string txt((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     int64_t addr = has_start ? start : lo;
     const int step = has_finish && finish < addr ? -1 : 1;
     bool sparse = false, reached = false, overflow = false;
@@ -1904,13 +1898,22 @@ inline bool sv_readmem(const std::string& fn, bool hex, unsigned width, int64_t 
         if (!overflow) addr += step;
     }
     if (has_finish && !sparse && !reached)
-        std::fprintf(stderr, "%%Warning: %s:%zu: $readmem file ended before specified final address (IEEE 1800-2023 21.4)\n", fn.c_str(), line);
-    return true;
+        return vsim_log::Done::err(vsim_log::Level::warning, "%Warning: " + fn + ":" + std::to_string(line) + ": $readmem file ended before specified final address (IEEE 1800-2023 21.4)\n");
+    return vsim_log::done();
+}
+// $readmemh/$readmemb. False if the simulation has to end. A missing file is only a warning.
+template <class Set>
+inline bool sv_readmem(const std::string& fn, bool hex, unsigned width, int64_t lo, int64_t depth, bool has_start, int64_t start, bool has_finish, int64_t finish, Set set, VerilatedContext* ctx = nullptr) {
+    return vsim_log::settle(vsim_log::read_file(fn, {vsim_log::Level::warning, "%Warning: " + fn + ":0: $readmem file not found\n"})
+        .bind([&](const std::string& text) { return load_memory(fn, text, hex, width, lo, depth, has_start, start, has_finish, finish, set, ctx); }));
+}
+// What $writememh and $writememb end with.
+inline void sv_store_memory(const std::string& fn, const std::string& text) {
+    vsim_log::report(vsim_log::write_file(fn, text, {vsim_log::Level::warning, "%Warning: $writemem file not writable: " + fn + "\n"}));
 }
 template <class Get>
 inline void sv_writemem(const std::string& fn, bool hex, unsigned width, int64_t lo, int64_t depth, bool has_start, int64_t start, bool has_finish, int64_t finish, Get get) {
-    std::ofstream out(fn, std::ios::binary);
-    if (!out) { std::fprintf(stderr, "%%Warning: $writemem file not writable: %s\n", fn.c_str()); return; }
+    std::string text;
     const int64_t a0 = has_start ? start : lo;
     const int64_t a1 = has_finish ? finish : lo + depth - 1;
     for (int64_t a = a0; a <= a1; ++a) {
@@ -1935,8 +1938,9 @@ inline void sv_writemem(const std::string& fn, bool hex, unsigned width, int64_t
             else if (u & v) line += (u & v) == all ? 'x' : 'X';
             else line += u == all ? 'z' : 'Z';
         }
-        out << line << '\n';
+        text += line + '\n';
     }
+    sv_store_memory(fn, text);
 }
 inline std::string sv_timescale_str(int p) {
     // p = power of ten in seconds (-12 = 1ps) -> "1ps". Magnitudes are 1/10/100 of the unit at 3-decade steps.
@@ -1950,9 +1954,8 @@ inline std::string sv_timescale_str(int p) {
 inline VsimAssertControl& sv_assertions() { static VsimAssertControl control; return control; }
 inline void sv_assert_control(int64_t type, int64_t types = 255, int64_t directives = 7) {
     if (sv_assertions().control(type, types, directives)) return;
-    std::fprintf(stderr, "%%Warning: Bad $assertcontrol control_type '%lld' (IEEE 1800-2023 Table 20-5)\n",
+    vsim_log::warning("%%Warning: Bad $assertcontrol control_type '%lld' (IEEE 1800-2023 Table 20-5)\n",
                  static_cast<long long>(type));
-    std::fflush(stderr);
 }
 inline int64_t sv_system(const std::string& cmd) {
     std::fflush(nullptr);
@@ -2528,7 +2531,7 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, [[maybe_unu
                     continue;
                 }
                 if (a.k == FmtArg::S || a.k == FmtArg::R) {
-                    std::fputs("VSIM_UNSUPPORTED string formatting %t requires an integral value\n", stderr);
+                    vsim_log::message(vsim_log::Level::error, "VSIM_UNSUPPORTED string formatting %t requires an integral value\n");
                     std::exit(1);
                 }
                 // The argument is in time units of the scope, and %t shows it in those of $timeformat, at first the smallest precision (20.4.3).
@@ -6038,7 +6041,7 @@ inline VS_VPI_EXPORT PLI_INT32 vpi_control(PLI_INT32 operation, ...) {
 }
 
 inline VS_VPI_EXPORT PLI_INT32 vpi_printf(PLI_BYTE8* fmt, ...) {
-    va_list ap; va_start(ap, fmt); const int n = std::vfprintf(stdout, fmt, ap); va_end(ap); return n;
+    va_list ap; va_start(ap, fmt); const std::string text = vsim_log::format(fmt, ap); va_end(ap); vsim_log::print(text); return static_cast<PLI_INT32>(text.size());
 }
 
 inline VS_VPI_EXPORT PLI_INT32 vpi_get_vlog_info(p_vpi_vlog_info info) {
@@ -6257,8 +6260,7 @@ struct DpiRuntime {
     }
     [[noreturn]] static void scope_missing(const char* cname) {
         std::fflush(stdout);
-        std::fprintf(stderr, "%%Error: unknown:0: Testbench C called '%s' but scope wasn't set, perhaps due to dpi import call without 'context', or missing svSetScope. See IEEE 1800-2023 35.5.3.\nAborting...\n", cname);
-        std::fflush(stderr);
+        vsim_log::error("%%Error: unknown:0: Testbench C called '%s' but scope wasn't set, perhaps due to dpi import call without 'context', or missing svSetScope. See IEEE 1800-2023 35.5.3.\nAborting...\n", cname);
         std::exit(1);
     }
     // True while C code runs that was imported without `context`; it must not ask for its scope.
@@ -6266,7 +6268,7 @@ struct DpiRuntime {
     static void context_needed() {
         if (!no_context_slot()) return;
         std::fflush(stdout);
-        std::fputs("%Warning: DPI C Function called by Verilog DPI import with missing 'context' keyword.\n", stderr);
+        vsim_log::message(vsim_log::Level::warning, "%Warning: DPI C Function called by Verilog DPI import with missing 'context' keyword.\n");
     }
     // Selects the exporting instance for a call from C.
     template <size_t N>
@@ -6279,9 +6281,8 @@ struct DpiRuntime {
         {
             const char* shown = scope->name.c_str();
             if (std::strncmp(shown, "top.", 4) == 0) shown += 4;
-            std::fprintf(stderr, "%%Error: unknown:0: Testbench C called '%s' but this DPI export function exists only in other scopes, not scope '%s'\nAborting...\n", cname, shown);
+            vsim_log::error("%%Error: unknown:0: Testbench C called '%s' but this DPI export function exists only in other scopes, not scope '%s'\nAborting...\n", cname, shown);
         }
-        std::fflush(stderr);
         std::exit(1);
     }
     bool is_valid(svScope sc) const {
@@ -6326,8 +6327,7 @@ inline const VerilatedScope* Verilated::dpiScope() {
 namespace vsim_rt {
 [[noreturn]] inline void save_failed(const std::string& file, const char* what) {
     std::fflush(stdout);
-    std::fprintf(stderr, "%%Error: %s:0: %s%s\nAborting...\n", file.c_str(), what, file.c_str());
-    std::fflush(stderr);
+    vsim_log::error("%%Error: %s:0: %s%s\nAborting...\n", file.c_str(), what, file.c_str());
     std::exit(1);
 }
 // Moves the values of a model in one direction. Types without a rule here do not compile.
@@ -6445,8 +6445,8 @@ public:
 
 inline void VerilatedContext::scopesDump() const { Verilated::scopesDump(); }
 inline void Verilated::scopesDump() {
-    std::printf("DPI scopes:\n");
-    for (const auto& sc : vsim_rt::DpiRuntime::instance().scopes) std::printf("  %s\n", sc.name.c_str());
+    vsim_log::printf("DPI scopes:\n");
+    for (const auto& sc : vsim_rt::DpiRuntime::instance().scopes) vsim_log::printf("  %s\n", sc.name.c_str());
 }
 
 extern "C" {

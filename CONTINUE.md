@@ -283,17 +283,29 @@ Goal (Jeff, 2026-12-27): the front end and the emitted code send their messages 
 need C++26, so Jeff decided to move the emitted code to C++26. Vector types (`std::simd`) and other C++26 features in models, and loop hints, belong to the thread
 "Speed up models with vector instructions".
 
-**Step 1, the language switch (this commit).** Everything that compiles a model says `-std=c++26`: `main.cpp` (`velosim_cc --build`), the probes, the adapter in
+**Step 1, the language switch (PR 277).** Everything that compiles a model says `-std=c++26`: `main.cpp` (`velosim_cc --build`), the probes, the adapter in
 `tools/M10Qualification`, the speed run, Hunter, the random designs and the proofs. What only compiles Verilator's models stays at C++20, as Verilator itself asks for. The
 old SDK of `src/VeloSim.Core` and its tests are unchanged. The compilers that work are in `docs/model-build-time.md` under Compilers: Clang 19 or GCC 14.
-- Hunter's models with g++ need `g++-14` or newer. Without one Hunter builds those designs with Clang. Jeff's PC has g++ 13 as far as known: `sudo apt install g++-14`
-  in WSL brings the g++ models back. It also makes Clang use the C++ library of GCC 14, which is untested in the nightly.
+- Hunter's models with g++ need `g++-14` or newer, which Jeff's PC has. Without one Hunter builds those designs with Clang.
 - To check a change of compiler settings, build the same `Vt.h` twice and compare `objdump -d` without addresses. For C++20 against C++26 it is equal on 15 designs.
 
-**Step 2, LogForge.** Written, compiles, not tested or merged. Copies of both changes: `logforge-wip/` in the project's files. Design:
-- `velosim_log.hpp` is small and knows nothing of LogForge. `velosim_messages.cpp` connects it to LogForge when it is linked in, which `velosim_build` does by itself.
-  Text goes to stderr and stdout exactly as before, directly and in order. `VELOSIM_LOG=<file>` or `tcp://host:port` also writes every message and printed line as JSON.
-- Printing costs the same with LogForge linked. With `VELOSIM_LOG` set, a line costs about 10 microseconds more.
-- `deferred_async` of LogForge loses records when its ring is full, so it isn't used.
+**Step 2, LogForge (this commit).** `docs/messages.md` says how it works, what `VELOSIM_LOG` does and what it costs. The front end's part is in velosim-frontend's CONTINUE.md.
+- LogForge is copied unchanged at commit fb58828 into `external/LogForge` (C++) and, in the front end, `csharp/external/LogForge.StaticLogger`.
+- New text for the user goes through `vsim_log` in the runtime, in generated code and in the tools, never straight to `std::cerr` or `stderr`.
+- Nothing in `velosim_log.hpp` may be inlined into model logic: inlined, it cost up to 0.6% more instructions per cycle.
+- LogForge's `deferred_async` loses the text of records when its ring is full, so it isn't used. Its queue drops the oldest records when it is full, so `record()` waits for it.
+- LogForge makes a record inside the call that reports it (4 to 8 microseconds: a copy of its settings, the time as text, the JSON text, and a lock that its writing thread
+  also takes for every record). So `Printed` in `velosim_messages.cpp` has a queue and a thread of its own. Three small changes to LogForge made the same records in a third of the time:
+  `logforge-wip/logforge-faster.patch` in the project's files, an experiment that needs LogForge's own tests and Jeff's yes.
 
-**Step 3, RailwayForge** (`ports/cpp26`) for the paths of the emitted code and the generator that can fail, not in the simulation loop.
+**Step 3, RailwayForge (this commit).** What reads or writes a file in a model's runtime or in `velosim_coverage` gives a `vsim_log::Result<T>` (`velosim_files.hpp`): `$readmem`,
+`$writemem`, coverage data and learned groups. Nothing in the simulation loop uses it.
+- `velosim_railway.hpp` is RailwayForge's `Result` as one file, written by `external/RailwayForge/flatten.py <checkout of RailwayForge>`. Don't change it by hand. The script makes two
+  changes: the reasons of deleted functions and the `std::expected` functions are there only for compilers that know them (Clang 18 with GCC's library doesn't).
+- `settle()` reports a failure and returns false only for errors, so a warning keeps the simulation going, as before. Exit codes and texts of old messages didn't change.
+- New messages: `$writemem` of an associative array to a file that can't be written used to say nothing, and so did a full disk. Test: `tests/native/messages.cmake`.
+- Left as they are, because they already report and stop: `model_build.cpp` and `main.cpp` (exceptions caught in one place), saved models, `$dumpfile`.
+- Check a change with `tests/native/readmem_tests.cpp` under Clang 18, 19 and GCC 14. Installing g++-14 makes Clang use its library, so remove it again afterwards.
+
+Checked in the cloud: quick tests, contracts, 18 UVM test benches, all 728 probes. Next: the native Windows run on Jeff's PC for steps 2 and 3, then the merge, and ask Jeff about
+the LogForge changes above.

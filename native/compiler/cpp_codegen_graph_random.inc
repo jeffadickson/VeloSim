@@ -87,7 +87,7 @@
         // The source addition is signed int, not widened mathematical
         // arithmetic. Reject potentially wrapping domains before sampling.
         if (a.lo+b.lo < -2147483648LL || a.hi+b.hi > 2147483647LL) {
-          std::fputs("VSIM_UNSUPPORTED RAND_OBJECT_SUM_OVERFLOW\n",stderr);
+          vsim_log::message(vsim_log::Level::error, "VSIM_UNSUPPORTED RAND_OBJECT_SUM_OVERFLOW\n");
           _g_top->_record_task(true,true);
           return false;
         }
@@ -571,8 +571,8 @@
                     }
                     if (f->cls==c) {
                         binds+="      if ("+enabled+" && "+access+f->cpp+") {\n"
-                               "        std::fputs(\"VSIM_UNSUPPORTED RAND_GRAPH_RECURSION "+cstr(f->node->file)+
-                               ":"+std::to_string(f->node->line_no)+" "+f->cpp+"\\n\",stderr);\n"
+                               "        vsim_log::message(vsim_log::Level::error, \"VSIM_UNSUPPORTED RAND_GRAPH_RECURSION "+cstr(f->node->file)+
+                               ":"+std::to_string(f->node->line_no)+" "+f->cpp+"\\n\");\n"
                                "        _g_top->_record_task(true,true); return false;\n      }\n";
                         continue;
                     }

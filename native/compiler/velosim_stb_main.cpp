@@ -65,11 +65,11 @@ int main(int argc, char** argv) {
         tracing = true;
     }
     const char* host = std::getenv("CS_NATIVE_HOST");
-    if (!host || !*host) { std::fputs("CS_NATIVE_HOST is required\n", stderr); return 10; }
+    if (!host || !*host) { vsim_log::message(vsim_log::Level::error, "CS_NATIVE_HOST is required\n"); return 10; }
     void* library = open_host(host);
-    if (!library) { std::fprintf(stderr, "Native host: %s\n", last_error()); return 11; }
+    if (!library) { vsim_log::error("Native host: %s\n", last_error()); return 11; }
     auto initialize = reinterpret_cast<void (*)()>(find_symbol(library, "stb_vpi_startup"));
-    if (!initialize) { std::fputs("Missing stb_vpi_startup\n", stderr); return 12; }
+    if (!initialize) { vsim_log::message(vsim_log::Level::error, "Missing stb_vpi_startup\n"); return 12; }
     initialize();
     VerilatedVpi::callCbs(cbStartOfSimulation);
     unsigned same_time_dispatches = 0;
@@ -84,7 +84,7 @@ int main(int argc, char** argv) {
             if (!changed && !writable) { settled = true; break; }
         }
         if (!settled) {
-            std::fputs("SharpTestBench: model/callback settling limit exceeded\n", stderr);
+            vsim_log::message(vsim_log::Level::error, "SharpTestBench: model/callback settling limit exceeded\n");
             return 13;
         }
         VerilatedVpi::callCbs(cbReadOnlySynch);
@@ -93,7 +93,7 @@ int main(int argc, char** argv) {
         const uint64_t deadline = VerilatedVpi::cbNextDeadline();
         if (deadline == std::numeric_limits<uint64_t>::max()) break;
         if (deadline < context.time()) {
-            std::fputs("SharpTestBench: callback deadline moved backwards\n", stderr);
+            vsim_log::message(vsim_log::Level::error, "SharpTestBench: callback deadline moved backwards\n");
             return 14;
         }
         if (deadline > context.time()) {
@@ -101,7 +101,7 @@ int main(int argc, char** argv) {
             context.time(deadline);
             VerilatedVpi::callCbs(cbNextSimTime);
         } else if (++same_time_dispatches == 100000) {
-            std::fputs("SharpTestBench: zero-time callback limit exceeded\n", stderr);
+            vsim_log::message(vsim_log::Level::error, "SharpTestBench: zero-time callback limit exceeded\n");
             return 13;
         }
     }
