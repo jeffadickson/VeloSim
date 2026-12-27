@@ -39,4 +39,5 @@ The second one deletes the Ubuntu that the setup made, with all that is in it. G
 ## What was tried
 
 - On 2026-12-27 the setup installed everything in a new Ubuntu on Jeff's PC, in 15 minutes. WSL, Git and the GitHub sign-in were there already.
+- Hunter ran there, and a find went over GitHub to Jeff's PC and its verdict back.
 - Not tried yet: a PC without WSL or Git, the restart in between, and a first GitHub sign-in.

@@ -29,7 +29,8 @@ Without a solver every constraint seems broken.
   finds, and `ROOT/settings` holds what differs between machines. See the README of `tools/Hunter`. The exchange was tried with two pretend machines and a local
   repository. On 2026-12-27 the
   setup installed everything in a new WSL distribution on Jeff's PC, in 15 minutes. The steps for Jeff are in `tools/Hunter/OTHER-PC.md`, with what was not tried. Jeff allowed the
-  branch `hunter-results`, and it exists. `~/velosim-random/settings` on Jeff's PC makes it the one that collects (`SYNC=home`). A find sent over GitHub has not been tried yet.
+  branch `hunter-results`, and it exists. `~/velosim-random/settings` on Jeff's PC makes it the one that collects (`SYNC=home`). A find went from
+  there over GitHub to Jeff's PC and its verdict back. The trial distribution is deleted. Jeff wants all wrapped up: nothing else is planned, Hunter just goes on.
 - Judged on 2026-12-27 after the move to 35b43c79: nothing is open. 1000013147 was fault 34. 1000012536 and 1000012905 were a race in the design (a task's delay of
   34 ends when a testbench with a period of 13 prints), 1000013132 was a design that is far too large, and the small example of 1000008167 had a rule that is wrong by
   itself. The generator, the shrinker and `hunter.cpp` are changed for these. Models with `g++-14` and with Clang, both C++26 and -O3, were tried by hand and print the same.
@@ -61,7 +62,7 @@ Without a solver every constraint seems broken.
   The generator wrote 34 (a nonblocking store with `#14`, longer than the period) until 2026-12-27, seen once as 1000010987.
   55 (`5'(rows >> n)` for a packed array of rows) was known, and has a program now. The generator puts braces around the rows, which prevents it.
   Stores through a virtual interface now happen 4 after the edge, because others see them too early in Verilator (13, seen as 1000011111).
-  56 (`(~x) >> n` with a small element `x`) is new, and the generator still writes it. So is 57 (`r >>> 9'd232` of a negative number, wrong only with -O0).
+  56 (`(~x) >> n` with a small element `x`) is new, and the generator still writes it. 57 (`r >>> 32` of a negative number of up to 31 bits; seen as 1000013375) is wrong with and without optimization, and no longer written.
   It no longer writes 17 for tables, 26 for classes in a module (methods that read signals run 4 after the edge), and what was left of 51.
 - A small example can show another fault than the design did. 1000006438 did: it differed only in a line that Verilator still printed after `$finish` in the
   same time step, and its small example showed number 49. The generator now ends a run with `#1 $finish`. If in doubt,
