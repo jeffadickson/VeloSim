@@ -1,0 +1,27 @@
+5 outer 0
+5 part 0
+15 fixed
+15 given 1
+15 given 0
+15 outer 1
+15 outer 0
+15 seen 0 1
+15 seen 1 1
+15 part 1
+15 part 0
+25 fixed
+25 given 1
+25 outer 1
+25 seen 0 1
+25 seen 1 1
+25 part 1
+25 part 0
+35 fixed
+35 given 1
+35 given 0
+35 outer 1
+35 outer 0
+35 seen 0 1
+35 seen 1 1
+35 part 1
+35 part 0
