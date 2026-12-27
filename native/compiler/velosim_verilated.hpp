@@ -3682,6 +3682,43 @@ template<class T> inline void copy_registers(T& to, const T& from) {
     to = from;
 }
 
+// Whether two values are the same, where a NaN equals itself. Logic that feeds itself has settled when a pass leaves
+// the same values behind.
+template<class T> struct Elements { static constexpr bool value = false; };
+template<class U, size_t N> struct Elements<std::array<U, N>> { static constexpr bool value = true; using type = U; };
+template<class U, class A> struct Elements<std::vector<U, A>> { static constexpr bool value = true; using type = U; };
+template<class T> constexpr bool can_compare() {
+    if constexpr (Elements<T>::value) return can_compare<typename Elements<T>::type>();
+    else return std::is_copy_constructible_v<T> && requires(const T& a) { static_cast<bool>(a == a); };
+}
+template<class T> inline bool same(const T& a, const T& b) {
+    if constexpr (Elements<T>::value) return std::ranges::equal(a, b, [](const auto& x, const auto& y) { return same(x, y); });
+    else if constexpr (std::is_floating_point_v<T>) return a == b || (a != a && b != b);
+    else return static_cast<bool>(a == b);
+}
+
+// A copy of these values. Those that can't be compared, such as structures with objects, are left out.
+template<class... T> class KeptValues {
+    template<class U> using Copy = std::conditional_t<can_compare<U>(), U, std::monostate>;
+    std::tuple<Copy<T>...> was_;
+    template<class U> static Copy<U> copy(const U& value) {
+        if constexpr (can_compare<U>()) return value;
+        else return {};
+    }
+public:
+    explicit KeptValues(const T&... values) : was_(copy(values)...) {}
+    bool same(const T&... now) const {
+        return std::apply([&](const auto&... was) {
+            const auto one = [](const auto& a, const auto& b) {
+                if constexpr (std::is_same_v<std::decay_t<decltype(a)>, std::monostate>) return true;
+                else return vsim_rt::same(a, b);
+            };
+            return (one(was, now) && ...);
+        }, was_);
+    }
+};
+template<class... T> inline std::unique_ptr<KeptValues<T...>> keep_values(const T&... values) { return std::make_unique<KeptValues<T...>>(values...); }
+
 // A clock for short times, in ticks of any length.
 inline uint64_t cpu_ticks() {
 #if defined(__x86_64__) && !defined(_MSC_VER)
@@ -3760,6 +3797,12 @@ public:
         return checks_;
     }
 };
+
+// Puts the forced bits back into a field that something may have stored to.
+template<class T> inline void put_forced(const void* field, uint64_t bits, uint64_t value) {
+    T& at = *static_cast<T*>(const_cast<void*>(field));
+    at = static_cast<T>((static_cast<uint64_t>(at) & ~bits) | (value & bits));
+}
 
 // Puts the forced bits back into the words of a wide variable that a store of `count` bits at `lo` has reached.
 template<class T> inline void hold_forced(T& value, const T& mask, const T& forced, int64_t lo = 0, int64_t count = static_cast<int64_t>(sizeof(T) * 8)) {
