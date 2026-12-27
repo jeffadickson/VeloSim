@@ -3697,27 +3697,34 @@ template<class T> inline bool same(const T& a, const T& b) {
     else return static_cast<bool>(a == b);
 }
 
-// A copy of these values. Those that can't be compared, such as structures with objects, are left out.
-template<class... T> class KeptValues {
-    template<class U> using Copy = std::conditional_t<can_compare<U>(), U, std::monostate>;
-    std::tuple<Copy<T>...> was_;
-    template<class U> static Copy<U> copy(const U& value) {
+// A copy of these values. Those that can't be compared, such as structures with objects, are left out. A design may
+// have thousands, so nothing here nests by their number, as std::tuple and fold expressions do.
+template<class U> using KeptCopy = std::conditional_t<can_compare<U>(), U, std::monostate>;
+template<size_t Index, class U> struct KeptValue {
+    KeptCopy<U> was;
+    explicit KeptValue(const U& value) : was(copy(value)) {}
+    static KeptCopy<U> copy(const U& value) {
         if constexpr (can_compare<U>()) return value;
         else return {};
     }
-public:
-    explicit KeptValues(const T&... values) : was_(copy(values)...) {}
-    bool same(const T&... now) const {
-        return std::apply([&](const auto&... was) {
-            const auto one = [](const auto& a, const auto& b) {
-                if constexpr (std::is_same_v<std::decay_t<decltype(a)>, std::monostate>) return true;
-                else return vsim_rt::same(a, b);
-            };
-            return (one(was, now) && ...);
-        }, was_);
+    bool same(const U& now) const {
+        if constexpr (can_compare<U>()) return vsim_rt::same(was, now);
+        else return true;
     }
 };
-template<class... T> inline std::unique_ptr<KeptValues<T...>> keep_values(const T&... values) { return std::make_unique<KeptValues<T...>>(values...); }
+template<class Indexes, class... T> class KeptValues;
+template<size_t... Index, class... T> class KeptValues<std::index_sequence<Index...>, T...> : KeptValue<Index, T>... {
+public:
+    explicit KeptValues(const T&... values) : KeptValue<Index, T>(values)... {}
+    bool same(const T&... now) const {
+        const bool equal[] = {true, static_cast<const KeptValue<Index, T>&>(*this).same(now)...};
+        return std::ranges::find(equal, false) == std::end(equal);
+    }
+};
+template<class... T> inline auto keep_values(const T&... values) { return std::make_unique<KeptValues<std::index_sequence_for<T...>, T...>>(values...); }
+
+// Runs code that is rarely needed, without a trace of it in the function around it.
+template<class Code> [[gnu::noinline, gnu::cold]] auto out_of_line(const Code& code) { return code(); }
 
 // A clock for short times, in ticks of any length.
 inline uint64_t cpu_ticks() {

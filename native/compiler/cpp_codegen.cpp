@@ -34090,7 +34090,7 @@ protected:
                 n = last;
                 // A default before the real value counts as a change, so after some passes values and marks are compared.
                 o += "    for (int _it = 0; " + any + "; ++_it) {\n" + keeps_values(std::max<size_t>(32, opened_.size()), values) + calls +
-                     "      if (_kept && _kept->same(" + values + ")) {" + clear + " break; }\n      if (_it == " + std::to_string(kMostRounds) +
+                     "      if (" + kept_all(values) + ") {" + clear + " break; }\n      if (_it == " + std::to_string(kMostRounds) +
                      ") [[unlikely]] " + never_settles("the values of logic that feeds itself", kMostRounds) + "\n    }\n";
                 continue;
             }
@@ -35570,7 +35570,11 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
 
     // From pass `from` on, keeps the values that a pass of a settle loop starts with.
     static std::string keeps_values(size_t from, const std::string& values) {
-        return "    const auto _kept = _it < " + std::to_string(from) + " ? nullptr : vsim_rt::keep_values(" + values + ");\n";
+        return "    const auto _kept = _it < " + std::to_string(from) + " ? nullptr : vsim_rt::out_of_line([&] { return vsim_rt::keep_values(" + values + "); });\n";
+    }
+    // Whether a pass left the values as it found them. Few passes get here, so both stay out of the loop's own code.
+    static std::string kept_all(const std::string& values) {
+        return "_kept && vsim_rt::out_of_line([&] { return _kept->same(" + values + "); })";
     }
 
     std::string vif_arr_cpp_storage(const Arr* a) const {
@@ -36922,7 +36926,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     // A default before the real value sets it on every pass, so after some passes the values are compared.
                     const std::string values = loop_values(written);
                     save = keeps_values(std::max<size_t>(32, items + 1), values) + "    _chg" + K + " = false;\n";
-                    same = "!_chg" + K + " || (_kept && _kept->same(" + values + "))";
+                    same = "!_chg" + K + " || (" + kept_all(values) + ")";
                 }
                 // Each pass takes a value at least one step on, which can be one bit of a vector.
                 bodies.push_back("    for (int _it = 0;; ++_it) {\n" + save + text + "    if (" + same + ") break;\n    if (_it == " + std::to_string(kMostRounds) +
@@ -36956,7 +36960,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             } else {
                 for (size_t n = 0; n < ends.size(); ++n) o += "    " + helper(n) + ";\n";
             }
-            if (whole) o += "    _vcov_cause = 0;\n    if (!_chg" + K + " || (_kept && _kept->same(" + whole_values + "))) break;\n    if (_it == " + std::to_string(kMostRounds) +
+            if (whole) o += "    _vcov_cause = 0;\n    if (!_chg" + K + " || (" + kept_all(whole_values) + ")) break;\n    if (_it == " + std::to_string(kMostRounds) +
                             ") [[unlikely]] " + never_settles("the values of logic that feeds itself", kMostRounds) + "\n    }\n";
             o += settled_forces;
             if (cov_active_) o += "    _vcov_cause = 0;\n    _vcov_on = 1;\n    if (!_vcov_hold && !_vcov_quiet) _vcov_toggles();\n";
