@@ -41,6 +41,8 @@ struct EmitOptions {
     uint32_t threads = 1;
     /// Verilator-style model API (VerilatedContext constructor, contextp(), eventsPending(), nextTimeSlot()).
     bool verilator_compat = false;
+    /// $size and the like of something whose shape the graph lacks is an error instead of 0.
+    bool refuse_unknown_queries = false;
     /// Register scopes/signals/arrays with the VPI runtime (velosim_verilated.hpp).
     bool emit_vpi = false;
     /// Describe the visible scopes, types and storage to the VPI object model (velosim_vpi_objects.hpp). Hosts must
