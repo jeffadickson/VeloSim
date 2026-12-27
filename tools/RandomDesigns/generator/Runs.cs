@@ -56,11 +56,11 @@ public static class Runs
         foreach (var (partner, kind, detail) in found.Where(f => f.Kind != "same"))
         {
             var where = partner == "velosim" ? "" : $"{partner} model: ";
-            o.Add(Certain.Contains(kind) ? ("VELOSIM", $"{where}{kind} {Simulators.Brief(detail)}") : four && partner == "four" ? ("REFUSED", "four-state model") : ("CHECK", $"{where}{kind} {Simulators.Brief(detail)}"));
+            o.Add(Certain.Contains(kind) ? ("VELOSIM", $"{where}{kind} {Simulators.Brief(detail)}") : four && partner == "four" ? ("REFUSED", $"VeloSim's four-state model: {kind} {Simulators.Brief(detail)}") : ("CHECK", $"{where}{kind} {Simulators.Brief(detail)}"));
         }
         if (four) return o;
         var (how, text) = sim.RunVerilator(folder);
-        if (how != "ok") return o.Count > 0 && o[0].Item1 == "CHECK" ? [("REFUSED", how)] : [.. o, ("REFUSED", how)];   // neither accepts it
+        if (how != "ok") return o.Count > 0 && o[0].Item1 == "CHECK" ? [("REFUSED", $"VeloSim and Verilator: {o[0].Item2} / {how} {Simulators.Brief(text)}")] : [.. o, ("REFUSED", $"{how}: {Simulators.Brief(text)}")];
         if (found[0].Partner == "velosim") return o;
         if (text.Contains("RULE")) return [.. o, ("VERILATOR", "Verilator broke a constraint")];
         var usual = sim.RunModel(Path.Combine(folder, "model"), "checked").Text; var difference = Simulators.FirstDifference(usual, text);
@@ -76,13 +76,14 @@ public static class Runs
     ///     VELOSIM    VeloSim's fault for certain: it crashes, writes C++ that doesn't compile, or two of its models differ
     ///     CHECK      VeloSim and Verilator differ, or only VeloSim refuses the design or takes too long. Read the design and the standard
     ///     VERILATOR  Verilator's fault for certain: without its optimizer it gives VeloSim's result
-    ///     REFUSED    Verilator refuses the design or can't build it, or a four-state model refuses it. Only counted
+    ///     REFUSED    Verilator refuses the design or can't build it, or a four-state model refuses it. Only counted,
+    ///                by who refuses it. refused.txt has the reasons
     /// Returns 1 if there is a VELOSIM or CHECK, 2 if nothing ran, and otherwise 0. keep gets those designs and summary.txt.
     /// </summary>
     public static int Nightly(Simulators sim, double minutes, int jobs, double size, long first, int count, string keep)
     {
         foreach (var (name, file) in new[] { ("VFE", sim.Vfe), ("READER", sim.Reader) }) if (!File.Exists(file)) throw new Failed($"set {name} in the environment");
-        Directory.CreateDirectory(keep); var start = DateTime.UtcNow; var end = start.AddMinutes(minutes); Dictionary<string, int> counts = []; List<string> lines = []; int done = 0; long next = first;
+        Directory.CreateDirectory(keep); var start = DateTime.UtcNow; var end = start.AddMinutes(minutes); Dictionary<string, int> counts = []; SortedDictionary<string, int> reasons = new(StringComparer.Ordinal); List<string> lines = [], refused = []; int done = 0; long next = first;
         void Say(string text) { Console.WriteLine(text); lines.Add(text); }
         Threads(jobs, () =>
         {
@@ -93,12 +94,17 @@ public static class Runs
                 {
                     done++;
                     foreach (var g in found.Count == 0 ? ["agree"] : found.Select(f => f.Group).Distinct()) counts[g] = counts.GetValueOrDefault(g) + 1;
-                    foreach (var (group, text) in found) if (group != "REFUSED") Say($"{group} seed {seed}: {text}");
+                    foreach (var (group, text) in found)
+                    {
+                        if (group != "REFUSED") { Say($"{group} seed {seed}: {text}"); continue; }
+                        refused.Add($"seed {seed}: {text}"); var who = text.Split(':')[0]; reasons[who] = reasons.GetValueOrDefault(who) + 1;
+                    }
                 }
             }
         });
         int Of(string g) => counts.GetValueOrDefault(g);
-        Say($"{done} random designs from seed {first} in {(DateTime.UtcNow - start).TotalSeconds:0} s: {Of("agree")} agree, {Of("VELOSIM")} VeloSim's fault, {Of("CHECK")} to check, {Of("VERILATOR")} Verilator's fault, {Of("REFUSED")} refused");
+        Say($"{done} random designs from seed {first} in {(DateTime.UtcNow - start).TotalSeconds:0} s: {Of("agree")} agree, {Of("VELOSIM")} VeloSim's fault, {Of("CHECK")} to check, {Of("VERILATOR")} Verilator's fault, {Of("REFUSED")} refused{(reasons.Count == 0 ? "" : $" ({string.Join(", ", reasons.Select(x => $"{x.Key} {x.Value}"))})")}");
+        File.WriteAllLines(Path.Combine(keep, "refused.txt"), refused);
         File.WriteAllText(Path.Combine(keep, "summary.txt"), string.Join("\n", lines) + "\n");
         return done == 0 ? 2 : Of("VELOSIM") + Of("CHECK") > 0 ? 1 : 0;
     }

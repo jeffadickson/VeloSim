@@ -208,10 +208,17 @@ signs in to Windows. `status.txt` there says what it is doing, and `results` has
 Only comments of jeffadickson count. Comments that a cloud session posts are altered on the way and don't work. For those, stop the tester, run
 `prtest.py --once "VeloSim#12 with velosim-frontend#34 windows"` in WSL, which posts nothing, and start the task again. Hunter stands aside while it runs.
 
-**State on 2026-12-26, evening.** The night of December 26 had no new failure (VeloSim c8a28db, front end ab5645b). `proofs.py`, `native_program.py` and
-`news.py` were tried by hand, and run in the chain for the first time on December 27.
+**Refused random designs.** The line of the random designs says who refused how many, and `random/refused.txt` of that night has each reason. On December 27 all 61 were
+Verilator's: 29 refused, 10 with C++ that doesn't compile, 18 without a constraint solver and 4 with a broken constraint. The step has `z3` on its path since then. The four that
+could have been illegal code are legal: slang takes them, the casts are explicit, and the array has as many elements as the overridden size.
+
+**State on 2026-12-27, morning.** The first night with the whole chain ran on time, with VeloSim 6b4e2aa and front end b5d79d4. The proofs' full table took 19 minutes.
+All steps were clean except for one random design, seed 72500052, which VeloSim 17ba699 still gets wrong. The model's two versions of its settled logic differ:
+`VELOSIM_SETTLE=plain` against `checked`, and `-DVELOSIM_CHECK_SETTLE` stops at `s35_oh`. In the small example only the cycle of a `release` is wrong, for an output that reads
+an interface signal, which depends on a variable that a C function writes. Verilator refuses the design. It went to the thread "Find wrong results with random designs". Repeat it with
+`generator nightly --first 72500052 --count 1`. Work pauses here at Jeff's wish; the nightly goes on by itself.
 
 **Next.**
-- Read the night of December 27. Check in `history.txt` that every step has its line, and whether the proofs' full table got done by 6:20. It took 50 minutes on
-  a busy PC. If it never gets done, move it to a time of its own.
+- Look at `news.md` after each night. The next one should show the fix for BlackParrot in the midnight run too.
 - `/test drivers` hasn't been tried on a pull request yet.
+- The scripts of the nightly and the tester are only on the PC. Jeff may want them in a repository.
