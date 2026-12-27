@@ -13821,8 +13821,8 @@ protected:
             const bool returns=called && called->ret && called->ret->node && !called->ret_str;
             Node* const named=a->object_type()==OT::RefObj && ref1(a,"Actual_group") && ref1(a,"Actual_group")->object_type()==OT::Parameter ? ref1(a,"Actual_group") : nullptr;
             const Arr* const taken=a->object_type()==OT::MethodFuncCall && (a->name()=="pop_front" || a->name()=="pop_back") && ref1(a,"Prefix") ? resolve_arr_expr(ref1(a,"Prefix")) : nullptr;
-            if (a->object_type()==OT::Operation || a->object_type()==OT::BitSelect || path || returns || taken || named ||
-                a->object_type()==OT::PartSelect || a->object_type()==OT::IndexedPartSelect) {
+            if (!is_row(a) && (a->object_type()==OT::Operation || a->object_type()==OT::BitSelect || path || returns || taken || named ||
+                a->object_type()==OT::PartSelect || a->object_type()==OT::IndexedPartSelect)) {
                 auto* domain=path ? (resolve_vif_member(a).ok || is_str_expr(a) || resolve_arr_expr(a) ? nullptr : enum_member_type(a))
                                   : unwrap_ts(ref1(returns ? called->ret->node : named ? named : a,"Typespec"));
                 if (taken && taken->axes.empty()) domain=unwrap_ts(taken->ets);
