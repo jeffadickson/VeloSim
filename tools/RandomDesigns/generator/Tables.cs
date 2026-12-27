@@ -45,8 +45,8 @@ public sealed partial class Gen
                 // Verilator 5.050 writes descending arrays from the lowest index, and something else for a constant array of texts or reals.
                 case "text" when !down || knownFaults: body.Add($"$display(\"RP TB {x} %0t %p\", $time, {(P(0.3) || !numbers && type != en && !knownFaults ? at : whole)});"); break;
                 case "add" when numbers: body.Add(Fold($"{whole}.{Pick("sum()", "xor()", "and()", "or()", "sum() with (item ^ 5)")}")); break;
-                // Verilator 5.050 searches a descending range from its lowest index.
-                case "best" when numbers: head.Add($"{type} {i}[$];"); body.AddRange([$"{i} = {whole}.{(down && !knownFaults ? Pick("min()", "max()", "unique()") : Pick("min()", "max()", "unique()", $"find with (item > {Element(type)})", $"find_first with (item != {Element(type)})"))};", $"foreach ({i}[{i}j]) {Fold($"{i}[{i}j]")}"]); break;
+                // Verilator 5.050 searches a descending range from its lowest index, and takes negative numbers for the largest.
+                case "best" when numbers: head.Add($"{type} {i}[$];"); body.AddRange([$"{i} = {whole}.{(!knownFaults && type == "int" && (down || P(0.4)) ? "unique()" : !knownFaults && type == "int" ? Pick($"find with (item > {Element(type)})", $"find_first with (item != {Element(type)})") : down && !knownFaults ? Pick("min()", "max()", "unique()") : Pick("min()", "max()", "unique()", $"find with (item > {Element(type)})", $"find_first with (item != {Element(type)})"))};", $"foreach ({i}[{i}j]) {Fold($"{i}[{i}j]")}"]); break;
                 case "name" when type == en: body.Add($"$display(\"RP TB {x} %0t %s %0d\", $time, {at}.name(), {at});"); break;
                 case "inside" when type is "int" or "string": body.Add(Fold($"{at} inside {{{Element(type)}, {(sizes.Length == 1 ? x : at)}}}")); break;
                 case "block" when sizes.Length == 1 && type is "string" or "real" or "int":

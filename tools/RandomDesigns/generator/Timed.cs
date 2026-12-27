@@ -155,7 +155,8 @@ public sealed partial class Gen
         var t0 = NewType(); var y = New("y"); string To() => $"assign {y} = {Value(t0, 2, c)};"; List<string> body;
         if (P(0.3)) { var on = new Vec(Pick(4, 8, 33, 65), P(0.5)); var e = Value(on, 2, K());
             // Verilator 5.050 refuses 'inside' with ? there, and gets signed values of different sizes wrong.
-            string Label() => knownFaults ? Value(on, 2, K()) : Pick(Const(on.W, on.Signed), on.Signed || known[0].Item2 is Vec { Signed: true } ? Const(on.W, on.Signed) : known[0].Item1);
+            string Label() => knownFaults ? Value(on, 2, K()) : known[0].Item2 is Vec { Signed: true } ? Const(on.W) : Pick(Const(on.W), known[0].Item1);
+            if (!knownFaults) { e = $"unsigned'({on.W}'({e}))"; on = new Vec(on.W); }
             body = [$"case ({e})", $"  {Label()}: {To()}", $"  {Const(on.W, on.Signed)}, {Label()}: begin : {New("gb")} {To()} end", $"  default: {To()}", "endcase"]; }
         else body = [$"if ({Truth()}) begin : {New("gb")}", $"  {To()}", $"end else if ({Truth()}) {To()}", $"else begin : {New("gb")}", $"  if ({Truth()}) {To()}", $"  else {To()}", "end"];
         items.Add(body); made.Add(new Sig(y, t0, c.Sources())); decl.Add($"{made[0].Decl()};");
