@@ -61,14 +61,21 @@ Publish the front end with `dotnet publish csharp/src/Vfe.Cli -c Release -o DIR`
    differ. `docs` and the comments in `csharp_packed.cmake` say what a changed probe expects.
 5. Before a merge: `ctest -E compiler_csharp_packed`, the front end's suites, and 60 designs of all kinds.
 
-**State on 2026-12-26.** Constant arrays of text, reals and records, constant queues and maps, `.name()` on what a call returns, and
-`process::self()` beside waiting blocks run. 0 of the last 100 random designs of all kinds differ. Random designs reach 52% of the generator's lines, the probes 76%.
+**State on 2026-12-26, evening.** Constant arrays, queues and maps run, also as `localparam` and static fields of classes; so do start values and keyed patterns for
+arrays of queues and maps of arrays, `sort` and `reverse` of a row, functions that return fixed arrays of reals or text, and `q.max()[0].name()`.
+Wrong results fixed on the way: `$size` and the like of a field of an object gave 0, a stream into a row (`{>>{b[1]}} = v`) wrote to other elements, and a
+nonblocking stream into an array stored at once. 0 of the last 91 random designs differ because of VeloSim. Random designs reach 52% of the generator's lines, the
+probes 76%.
+
+**How a few things work.** A row of a fixed array that a method or a stream takes is an array of its own (`read_by_method`, `row_shape`), and `ordered_row_` names the
+copy that takes the place of the row afterwards. `call_item` reads one element of what a call or a search returns. `emit_later_unpack` keeps the values of a
+nonblocking stream. An array query that can't be answered is an error (`refuse_unknown_queries`), never 0.
 
 **Legal code still refused in two-state models, next in this order.**
-- `localparam` arrays in classes, static class arrays with a start value, start values of arrays of arrays in class fields
-- keyed patterns for maps of arrays, static maps that start as a copy, `d[4] = c` for maps of two-dimensional rows, maps of arrays in structures
-- streaming into arrays of arrays, `sort` and `reverse` of a row, `q.max()[0].name()`
-- functions that return fixed arrays of reals, `return c ? '{..} : '{..}` for fixed arrays, queue arguments with fixed-array elements (VFE_SEQUENCE_FORMAL)
+- array parameters of a class, `class c #(parameter int K[2] = '{4, 5})` (VFE_UNSUPPORTED_CLASS_TEMPLATE)
+- queue arguments with fixed-array elements (VFE_SEQUENCE_FORMAL), a start value of a `rand` queue of arrays
+- `q.find_first(x) with (...)[0].field`, streams with a range (`with [0 +: 2]`) as the target of a nonblocking assignment
+- `d[4] = c` for maps of two-dimensional rows, maps of arrays in structures
 - methods with a clause on an array inside a structure or queue row of an object, products over 128 bits in clauses
 - `$urandom` inside constraints of `std::randomize`, defaults that need an earlier argument whose value calls a function
 - `alias` with different ranges or signs, `localparam m = e.size()`

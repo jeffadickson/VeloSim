@@ -154,6 +154,7 @@ int run(int argc, char** argv) {
     velosim::compiler::EmitOptions opts;
     opts.class_name = "Vt";
     opts.verilator_compat = true;
+    opts.refuse_unknown_queries = true;
     opts.enable_coroutines = true;
     opts.require_executable_timing = true;
     opts.threads = 1;

@@ -1042,6 +1042,22 @@
             return code + storage + " _fixed{}; for (size_t _i = 0; _i < _items.size() && _i < _fixed.size(); ++_i) _fixed[" +
                    (type->left > type->right ? "_fixed.size() - 1 - _i" : "_i") + "] = _items[_i]; return _fixed; }()";
         }
+        if (kind == OT::Operation && op == V::VpiAssignmentPatternOp && type->akind == 3) {
+            // A key and its value in turns, and the default last.
+            std::string code = "[&]{ " + storage + " _map; ";
+            const auto parts = lst(n, "Operands");
+            for (size_t i = 0; i < parts.size();) {
+                Node* key = parts[i++];
+                const bool rest = key->object_type() == OT::TaggedPattern;
+                if (rest ? i != parts.size() : i == parts.size()) {
+                    unsupported(n, "malformed associative assignment pattern");
+                    return storage + "{}";
+                }
+                Node* value = rest ? ref1(key, "Pattern") : parts[i++];
+                code += "_map" + (rest ? ".fallback" : "[" + subscript_key(const_cast<Arr*>(type), key) + "]") + " = " + element_value(type, value) + "; ";
+            }
+            return code + "return _map; }()";
+        }
         if (kind == OT::Operation && op == V::VpiMultiConcatOp && type->akind != 3 && has_attr(n, "vfe.pattern.repeat_one")) {
             const auto parts = lst(n, "Operands");
             if (const ConstVal count = parts.size() == 2 ? parse_const(parts[0]) : ConstVal{}; count.ok && count.v() >= 1 && count.v() <= 0x7fffffff) {
@@ -1057,6 +1073,10 @@
                 return "(" + nz(gen(parts[0], sw.w, sw.s), sw.w) + " ? " + storage + "(" + array_value(type, parts[1]) + ") : " +
                        storage + "(" + array_value(type, parts[2]) + "))";
             }
+        }
+        if (is_stream(n)) {
+            std::string body = "[&]() { " + storage + " _a{};\n";
+            if (emit_stream_to_arr(const_cast<Arr*>(type), "_a", n, body, "  ")) return body + "  return _a; }()";
         }
         if (Fn* source = resolve_any_fn_call(n); source && source->ret_akind && type->akind && type->akind <= 2 && !type->row) {
             std::string body = "[&]() { " + storage + " _a{};\n";

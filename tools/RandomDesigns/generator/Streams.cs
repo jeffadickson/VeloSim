@@ -32,7 +32,7 @@ public sealed partial class Gen
             string Data(int w) => $"{w}'({Value(new Vec(w), 1, d)})";
             string One(int w) => w == 1 ? word : $"{word} {(P(0.2) ? "signed " : "")}[{w - 1}:0]";
             // Four-state models take only packed values in a stream.
-            var kind = four ? "one" : Pick("one", "one", "fixed", "fixed", "table", "record", dynamic ? "$" : "one", dynamic ? "[]" : "fixed", dynamic && room == 0 && filled && (knownFaults || P(0.2)) ? "string" : "fixed");
+            var kind = four ? "one" : Pick("one", "one", "fixed", "fixed", "table", knownFaults || P(0.15) ? "line" : "table", "record", dynamic ? "$" : "one", dynamic ? "[]" : "fixed", dynamic && room == 0 && filled && (knownFaults || P(0.2)) ? "string" : "fixed");
             static string All(IEnumerable<string> parts) => $"{{{string.Join(", ", parts)}}}";
             int Cut(int w) { var of = Enumerable.Range(1, w).Where(x => w % x == 0 && w / x <= 12).ToList(); return r.One(of); }
             if (kind == "string")
@@ -56,6 +56,14 @@ public sealed partial class Gen
                 while (left > 0 && parts.Count < 4) { var w = parts.Count == 3 ? left : Math.Min(parts.Count == 0 && left > 1 ? left - 1 : left, Bits()); parts.Add(w); left -= w; }
                 var all = parts.Sum(); var type = New("sr"); decl.Add($"typedef struct {{{string.Join(" ", parts.Select((w, i) => $"{One(w)} f{i};"))}}} {type};");
                 return new($"{type} {name};", name, all, 0, [.. parts.Select((w, i) => $"{name}.f{i} = {Data(w)};")], [.. parts.Select((w, i) => Number($"{name}.f{i}", w))], kind, All(parts.Select((_, i) => $"{name}.f{i}")));
+            }
+            // Verilator 5.050 often fails at a row: C++ that doesn't compile, or the wrong bits.
+            if (kind == "line")   // one row of an array, whose other rows have to stay as they are
+            {
+                int w = room > 0 ? Cut(room) : Bits(), count = room > 0 ? room / w : Between(2, 6), rows = Between(2, 3), at = r.Below(rows); string row = $"{name}[{at}]", l = New("k"), z = New("m"); string Walk(string of) => $"foreach ({of}[{k}, {l}]) {Number($"{of}[{k}][{l}]", w)}";
+                List<string> order = P(0.3) ? ["begin", $"  automatic {One(w)} {z}[{rows}][{count}] = {name};", $"  {z}[{at}].{Pick("sort", "rsort", "reverse")}();", "  " + Walk(z), "end"] : [];
+                return new($"{One(w)} {name}[{rows}][{count}] = '{{default: '0}};", row, count * w, 0, [$"foreach ({name}[{k}, {l}]) {name}[{k}][{l}] = {Data(w)} ^ {w}'({k} * 3 + {l});"],
+                    [Walk(name), .. order], "line", All(Enumerable.Range(0, count).Select(i => $"{row}[{i}]")));
             }
             if (kind is "fixed" or "table")
             {
@@ -140,6 +148,12 @@ public sealed partial class Gen
             foreach (var m in made.Skip(1)) m.Src = src;
             var way = Pick("assign", "always_comb"); items.Add([$"{way} {Order($"{s}, {t}").Text} = {(P(0.4) ? Order(whole).Text : whole)};"]);
             if (P(0.6)) { var y = new Sig(New("w"), new Vec(a + b)) { Src = src }; decl.Add($"{y.Decl()};"); made.Add(y); items.Add([$"assign {y.Name} = {Order($"{t}, {s}").Text};"]); }
+        }
+        if (!four && P(0.5))   // stored at the end of the time step, so what follows still sees the old elements
+        {
+            int w = Bits(), count = Between(2, 4); string all = New("m"), one = P(knownFaults ? 0.5 : 0.9) ? "" : $"[{r.Below(2)}]"; var y = new Sig(New("r"), new Vec(w * count), Edges.P); made.Add(y);
+            decl.AddRange([$"logic [{w - 1}:0] {all}{(one == "" ? "" : "[2]")}[{count}] = '{{default: '0}};", $"{y.Decl()} = '0;"]); var v = $"{w * count}'({Value(new Vec(w * count), 2, c)})";
+            items.Add(["always @(posedge clk) begin", $"  {Order(all + one).Text} <= {(P(0.5) ? v : Order($"{{{v}}}").Text)};", $"  {y.Name} <= {{{Join(Enumerable.Range(0, count).Select(i => $"{all}{one}[{i}]"))}}};", "end"]);
         }
         foreach (var w in folds)
             items.Insert(0, [$"function automatic int {tag}_{w}(input logic [{w - 1}:0] x, input int n);", $"  for (int i = 0; i < {w}; i++) n = {{n[30:0], n[31]}} ^ {{31'd0, x[i]}};", "  return n;", "endfunction"]);
