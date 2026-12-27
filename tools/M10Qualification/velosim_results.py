@@ -112,9 +112,9 @@ def campaign_hashes(root, backend):
     elif backend == "csharp":
         files.extend(("csharp/reader", *front_end_files(root), "csharp/runtime/velosim_lv.hpp",
                       "csharp/runtime/velosim_vpi_decls.h", "csharp/runtime/velosim_verilated.hpp"))
-        # A run made before the solver existed has no such file.
-        if (root / "csharp/runtime/velosim_solver.hpp").exists():
-            files.append("csharp/runtime/velosim_solver.hpp")
+        # A run made before the solver the log or RailwayForge's part existed has no such file.
+        files.extend(name for name in ("csharp/runtime/velosim_solver.hpp", "csharp/runtime/velosim_log.hpp",
+                                      "csharp/runtime/velosim_files.hpp", "csharp/runtime/velosim_railway.hpp") if (root / name).exists())
     else:
         raise ValueError("unknown compiler backend")
     # Only VPI and SystemC drivers need these. A run without them refuses such drivers, and their absence shows in the summary.

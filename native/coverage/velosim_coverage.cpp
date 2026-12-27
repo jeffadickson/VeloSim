@@ -9,23 +9,36 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
 #include <functional>
 #include <iostream>
 #include <map>
 #include <set>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <unordered_map>
 #include <vector>
 
+#include "velosim_files.hpp"
+
 namespace {
 
 [[noreturn]] void fail(const std::string& message) {
     std::cout.flush();
-    std::cerr << "%Error: " << message << '\n';
+    vsim_log::error("%%Error: %s\n", message.c_str());
     std::exit(1);
+}
+
+// This tool can't go on without any of its files.
+std::istringstream read_file(const std::string& name, const char* kind) {
+    return vsim_log::read_file(name, {vsim_log::Level::error, std::string("Can't read ") + kind + " file: " + name})
+        .match([](std::string text) { return std::istringstream(std::move(text)); },
+               [](const vsim_log::Failure& failure) -> std::istringstream { fail(failure.text); });
+}
+void write_file(const std::string& name, const std::string& text) {
+    vsim_log::write_file(name, text, {vsim_log::Level::error, "Can't write file: " + name})
+        .switch_on([](const auto&) {}, [](const vsim_log::Failure& failure) { fail(failure.text); });
 }
 
 struct Point {
@@ -114,8 +127,7 @@ struct Input {
 class Database {
 public:
     void read(const std::string& name, const Options& options) {
-        std::ifstream in(name, std::ios::binary);
-        if (!in) fail("Can't read coverage file: " + name);
+        auto in = read_file(name, "coverage");
         auto& input = inputs.emplace_back(Input{name, {}, 0, 0});
         std::string line;
         while (std::getline(in, line)) {
@@ -138,10 +150,10 @@ public:
     }
 
     void write(const std::string& name) const {
-        std::ofstream out(name, std::ios::binary);
-        if (!out) fail("Can't write file: " + name);
+        std::ostringstream out;
         out << "# SystemC::Coverage-3\n";
         for (const auto& [key, id] : index) out << "C '" << key << "' " << points[id].count << '\n';
+        write_file(name, out.str());
     }
 
     std::vector<Point> points;
@@ -323,11 +335,9 @@ void write_fsm_point(std::ostream& out, const Point& point, const Options& optio
 }
 
 void annotate_file(const std::string& name, const LinePoints& lines, const Database& db, const Options& options) {
-    std::ifstream in(name, std::ios::binary);
-    if (!in) fail("Can't read annotation file: " + name);
+    auto in = read_file(name, "annotation");
     const auto target = (std::filesystem::path(options.annotate) / std::filesystem::path(name).filename()).string();
-    std::ofstream out(target, std::ios::binary);
-    if (!out) fail("Can't write file: " + target);
+    std::ostringstream out;
     out << "//      // verilator_coverage annotation\n";
     // The text after the last newline counts as a line, even if it is empty.
     bool more = true;
@@ -358,6 +368,7 @@ void annotate_file(const std::string& name, const LinePoints& lines, const Datab
         for (const auto id : found->second)
             if (db.points[id].fsm()) write_fsm_point(out, db.points[id], options);
     }
+    write_file(target, out.str());
 }
 
 void annotate(const Database& db, const Options& options) {
@@ -386,8 +397,7 @@ void annotate(const Database& db, const Options& options) {
 
 // The lcov tracefile format, from the geninfo manual page.
 void write_info(const Database& db, const Options& options) {
-    std::ofstream out(options.write_info, std::ios::binary);
-    if (!out) fail("Can't write file: " + options.write_info);
+    std::ostringstream out;
     out << "TN:verilator_coverage\n";
     for (const auto& [name, lines] : map_sources(db)) {
         out << "SF:" << name << '\n';
@@ -411,6 +421,7 @@ void write_info(const Database& db, const Options& options) {
         }
         out << "BRF:" << found << "\nBRH:" << hit << "\nend_of_record\n";
     }
+    write_file(options.write_info, out.str());
 }
 
 void usage() {

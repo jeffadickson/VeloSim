@@ -995,7 +995,7 @@
         sample += "      {\n";
         if (a->akind)
             sample += "        if ("+a->cpp+".size() <= "+std::to_string(s.indices.back().second)+") {\n"
-                      "          std::fputs(\"VSIM_UNSUPPORTED "+s.location+" index domain exceeds sequence size\\n\", stderr);\n"
+                      "          vsim_log::message(vsim_log::Level::error, \"VSIM_UNSUPPORTED "+s.location+" index domain exceeds sequence size\\n\");\n"
                       "          _g_top->_record_task(true,true); return false;\n        }\n";
         sample += "        uint64_t _seen=0;\n"
                   "        for (int64_t _k=0; _k<="+std::to_string(s.indices.back().second)+"; ++_k) {\n"
@@ -1271,8 +1271,8 @@
         if (search) {
             sample += "          if ("+projected_check(s, temp, false)+") break;\n"
                       "          if (_trial==1023) {\n"
-                      "            std::fputs(\"VSIM_CONSTRAINT_SEARCH_EXHAUSTED "+s.location+
-                      " indexed reduction after 1024 draws\\n\", stderr);\n"
+                      "            vsim_log::message(vsim_log::Level::error, \"VSIM_CONSTRAINT_SEARCH_EXHAUSTED "+s.location+
+                      " indexed reduction after 1024 draws\\n\");\n"
                       "            _g_top->_record_task(true, true);\n"
                       "            return false;\n          }\n        }\n";
         }

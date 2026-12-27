@@ -293,7 +293,7 @@
             locals+="      {\n        for (unsigned _trial=0;;++_trial) {\n"+sample+fixes[group]+
               "          if (true"+checks[group]+") break;\n"
               "          if (!(false"+movable+")) return false;\n"
-              "          if (_trial>=65535) { std::fprintf(stderr,\"VSIM_UNSUPPORTED %s:%u RAND_WORD_SEARCH: budget exhausted\\n\",\""+
+              "          if (_trial>=65535) { vsim_log::error(\"VSIM_UNSUPPORTED %s:%u RAND_WORD_SEARCH: budget exhausted\\n\",\""+
               cstr(call->file)+"\","+std::to_string(call->line_no)+"u); _g_top->_record_task(true,true); return false; }\n"
               "        }\n      }\n";
         }

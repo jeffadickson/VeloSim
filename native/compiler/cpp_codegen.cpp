@@ -21496,8 +21496,8 @@ protected:
         method_fork_site_=fork;
         const auto pad=ind_s(in);
         o+=pad+"_g_top->_defer_method(["+input->cpp+"] {\n";
-        o+=pad+"  if (!"+input->cpp+") { std::fputs(\"VSIM_FORK_NULL "+cstr(fork->file)+":"+
-            std::to_string(fork->line_no)+"\\n\",stderr); _g_top->_record_task(true,true); return; }\n";
+        o+=pad+"  if (!"+input->cpp+") { vsim_log::message(vsim_log::Level::error, \"VSIM_FORK_NULL "+cstr(fork->file)+":"+
+            std::to_string(fork->line_no)+"\\n\"); _g_top->_record_task(true,true); return; }\n";
         gen_stmt(body,o,in+1,false);
         o+=pad+"});\n";
         return true;
@@ -21515,7 +21515,7 @@ protected:
             "  using _ChildList = std::vector<std::pair<uint64_t, std::function<void()>>>;\n"
             "  _ChildList* _children=nullptr;\n"
             "  void _defer_method(std::function<void()> action) {\n"
-            "    if (!_children) { std::fputs(\"VSIM_FORK_FRAME no active initial parent\\n\",stderr); _record_task(true,true); return; }\n"
+            "    if (!_children) { vsim_log::message(vsim_log::Level::error, \"VSIM_FORK_FRAME no active initial parent\\n\"); _record_task(true,true); return; }\n"
             "    _children->emplace_back(vsim_rt::sv_rand(),std::move(action));\n"
             "  }\n"
             "  void _release_children() {\n"
@@ -23648,12 +23648,12 @@ protected:
             } else {
                 // The implicit first address is zero. Only discontinuities
                 // need @ markers. Unsigned successor arithmetic avoids overflow.
-                b += "  std::ofstream _o(_fn, std::ios::binary);\n  uint64_t _next = 0;\n  for (const auto& [_k, _v] : " + ac +
+                b += "  std::ostringstream _o;\n  uint64_t _next = 0;\n  for (const auto& [_k, _v] : " + ac +
                      ") {\n    const uint64_t _addr = static_cast<uint64_t>(_k);\n"
                      "    if (_addr != _next) _o << \"@\" << std::hex << _addr << std::dec << \"\\n\";\n    _next = _addr + 1;\n";
                 if (a->ew > 64) b += "    _o << vsim_rt::fmt_digits(vsim_rt::FmtArg::wide(_v.w, " + std::to_string(a->ew) + ", false), " + rad + ", false, " + nd + ") << \"\\n\";\n";
                 else b += "    _o << vsim_rt::fmt_digits(vsim_rt::FmtArg::u64(static_cast<uint64_t>(_v), " + std::to_string(a->ew) + ", false), " + rad + ", false, " + nd + ") << \"\\n\";\n";
-                b += "  }\n";
+                b += "  }\n  vsim_rt::sv_store_memory(_fn, _o.str());\n";
             }
             return b + "  return 0ULL;\n}()";
         }
@@ -24381,10 +24381,10 @@ protected:
             ind + owner + "_aborted = true; " + owner + "_finished = true; if (" + ctx + ") { " + ctx +
             "->recordError(); " + ctx + "->gotFinish(true); }\n";
         return ind + "++" + owner + "_sva_fail_count;\n" +
-               ind + "std::printf(\"[%llu] %%Error: " + cstr(fleaf) + ":" + line +
+               ind + "vsim_log::printf(\"[%llu] %%Error: " + cstr(fleaf) + ":" + line +
                      ": Assertion failed in " + cstr(format_scope()) + ": '" + akw +
                      "' failed.\\n\", static_cast<unsigned long long>(" + ctx + " ? " + ctx + "->time() : 0ULL));\n" +
-               (opts_.stop_fail ? ind + "std::printf(\"%%Error: " + cstr(ffull) + ":" + line +
+               (opts_.stop_fail ? ind + "vsim_log::printf(\"%%Error: " + cstr(ffull) + ":" + line +
                      ": Verilog $stop\\nAborting...\\n\");\n" : std::string()) +
                ind + "std::fflush(stdout);\n" + stop;
     }
@@ -24666,7 +24666,7 @@ protected:
         if (ref1(a, "Else_stmt")) gen_action(a, "Else_stmt", fail, 4);
         else {
             const auto label = a->name().empty() ? "assert" + I : a->name();
-            fail = "        std::fputs(\"VSIM_SVA_UNFINISHED " + cstr(label) + "\\n\", stderr); "
+            fail = "        vsim_log::message(vsim_log::Level::error, \"VSIM_SVA_UNFINISHED " + cstr(label) + "\\n\"); "
                    "_aborted = _finished = true; _ctx->recordError(); _ctx->gotFinish(true);\n";
         }
         const std::string clear = p + " = 0;" + (delay ? " " + line + ".fill(0);" : std::string());
@@ -24784,7 +24784,7 @@ protected:
         if (ref1(a, "Else_stmt")) gen_action(a, "Else_stmt", fail, 4);
         else {
             const auto label = a->name().empty() ? "assert" + I : a->name();
-            fail = "        std::fputs(\"VSIM_SVA_FAIL " + cstr(label) + "\\n\", stderr); "
+            fail = "        vsim_log::message(vsim_log::Level::error, \"VSIM_SVA_FAIL " + cstr(label) + "\\n\"); "
                    "_aborted = _finished = true; if (_ctx) { _ctx->recordError(); _ctx->gotFinish(true); }\n";
         }
 
@@ -27428,7 +27428,7 @@ protected:
         return code + "  bool eventsPending() const { return nextTimeSlot() != ~0ULL; }\n"
                "  uint64_t nextTimeSlot() const {\n    if (_finished) return ~0ULL;\n"
                "    uint64_t next = ~0ULL;\n" + minimum + "    return next;\n  }\n"
-               "  void _osc_error() { std::fputs(\"VSIM_OSCILLATOR_DEADLINE\\n\", stderr); "
+               "  void _osc_error() { vsim_log::message(vsim_log::Level::error, \"VSIM_OSCILLATOR_DEADLINE\\n\"); "
                "_aborted = _finished = true; _ctx->recordError(); _ctx->gotFinish(true); }\n"
                "  void _osc_tick() {\n    const auto now = _ctx->time(), due = nextTimeSlot();\n"
                "    if (now < due) return;\n    if (now > due) { _osc_error(); return; }\n" +
@@ -27493,7 +27493,7 @@ protected:
                     const auto ticks = std::to_string(stage.delay) + "ULL";
                     code += "      if (" + due + " == ~0ULL) {\n"
                             "        if (_ctx->time() >= ~0ULL - " + ticks + ") {\n"
-                            "          std::fputs(\"VSIM_WAIT_DEADLINE_OVERFLOW\\n\", stderr);\n"
+                            "          vsim_log::message(vsim_log::Level::error, \"VSIM_WAIT_DEADLINE_OVERFLOW\\n\");\n"
                             "          _record_task(true, true);\n        }\n"
                             "        " + due + " = _ctx->time() + " + ticks + ";\n      }\n"
                             "      if (_ctx->time() < " + due + ") return advanced;\n"
@@ -27844,10 +27844,10 @@ protected:
         // every timed process is exhausted. No calendar slot is consumed.
         if (waiting)
             code += "    if (_ctx->time() > _next_condition_slot()) {\n"
-                    "      std::fputs(\"VSIM_MISSED_DEADLINE\\n\", stderr); _record_task(true, true);\n    }\n"
+                    "      vsim_log::message(vsim_log::Level::error, \"VSIM_MISSED_DEADLINE\\n\"); _record_task(true, true);\n    }\n"
                     "    if (due == ~0ULL || _ctx->time() < due) { _settle_conditions(); return; }\n";
         else code += "    if (due == ~0ULL || _ctx->time() < due) return;\n";
-        code += "    if (_ctx->time() != due) { std::fputs(\"VSIM_MISSED_DEADLINE\\n\", stderr); "
+        code += "    if (_ctx->time() != due) { vsim_log::message(vsim_log::Level::error, \"VSIM_MISSED_DEADLINE\\n\"); "
                 "_aborted = _finished = true; _ctx->gotFinish(true); return; }\n";
         code += opts_.four_state ? "    snap();\n" : "    snap0();\n";
         code += "    try { _run_startup_slot();\n";
@@ -30933,7 +30933,7 @@ protected:
                     o += I + "  bool " + wok + " = false;\n";
                     o += I + "  co_await vsim_rt::vsim_wait_order(_proc, &" + top + "_coro_sched, {" + evs + "}, " + wok + ");\n";
                     o += I + "  if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
-                    o += I + "  if (!" + wok + ") { std::fputs(\"%Error: wait_order events triggered out of order\\n\", stderr); " +
+                    o += I + "  if (!" + wok + ") { vsim_log::message(vsim_log::Level::error, \"%Error: wait_order events triggered out of order\\n\"); " +
                          top + "_record_task(true, true); }\n";
                     o += I + "}\n";
                     return;
@@ -31928,7 +31928,7 @@ protected:
             for (const auto& stage : inertial_)
                 o += "    if (" + stage.name + ".due < next) next = " + stage.name + ".due;\n";
             o += "    return next;\n  }\n";
-            o += "  void _osc_error() { std::fputs(\"VSIM_OSCILLATOR_DEADLINE\\n\", stderr); "
+            o += "  void _osc_error() { vsim_log::message(vsim_log::Level::error, \"VSIM_OSCILLATOR_DEADLINE\\n\"); "
                  "_aborted = _finished = true; _ctx->recordError(); _ctx->gotFinish(true); }\n";
             o += "  void _osc_tick() {\n"
                  "    const auto now = _coro_now();\n"
@@ -31957,7 +31957,7 @@ protected:
         o += "    _coro_sched.check_dyn_triggers();\n";
         o += "  }\n";
         // Whether something is queued to run at the present time.
-        o += "  bool _coro_busy() {\n    if (!_coro_sched.busy) {\n#ifdef VELOSIM_CHECK_SETTLE\n      if (!_coro_queues_empty()) { std::fputs(\"VELOSIM_CHECK_SETTLE queue\\n\", stderr); std::abort(); }\n#endif\n"
+        o += "  bool _coro_busy() {\n    if (!_coro_sched.busy) {\n#ifdef VELOSIM_CHECK_SETTLE\n      if (!_coro_queues_empty()) { vsim_log::message(vsim_log::Level::error, \"VELOSIM_CHECK_SETTLE queue\\n\"); std::abort(); }\n#endif\n"
              "      return false;\n    }\n    return _coro_sched.busy = !_coro_queues_empty();\n  }\n"
              "  bool _coro_queues_empty() const {\n    return _coro_sched.queues_empty()";
         for (const auto& tr : coro_trigs_) o += " &&\n           _ctrig_" + std::to_string(tr.id) + ".ready_q.empty()";
@@ -33976,7 +33976,7 @@ protected:
                     continue;
                 }
                 save += "      const auto _was" + id + " = " + s->cpp + ";\n";
-                compare += "      if (!(_was" + id + " == " + s->cpp + ")) { std::fputs(\"VELOSIM_CHECK_SETTLE " + cstr(s->cpp) + "\\n\", stderr); std::abort(); }\n";
+                compare += "      if (!(_was" + id + " == " + s->cpp + ")) { vsim_log::message(vsim_log::Level::error, \"VELOSIM_CHECK_SETTLE " + cstr(s->cpp) + "\\n\"); std::abort(); }\n";
             }
         if (!table.empty()) {
             save += "      using _Self = std::remove_reference_t<decltype(*this)>;\n"
@@ -33988,7 +33988,7 @@ protected:
                     "      for (const Value& _v : _values) _was.insert(_was.end(), _bytes + _v.at, _bytes + _v.at + _v.size);\n";
             compare += "      const unsigned char* _old = _was.data();\n"
                        "      for (const Value& _v : _values) {\n"
-                       "        if (std::memcmp(_old, _bytes + _v.at, _v.size)) { std::fprintf(stderr, \"VELOSIM_CHECK_SETTLE %s\\n\", _v.name); std::abort(); }\n"
+                       "        if (std::memcmp(_old, _bytes + _v.at, _v.size)) { vsim_log::error(\"VELOSIM_CHECK_SETTLE %s\\n\", _v.name); std::abort(); }\n"
                        "        _old += _v.size;\n      }\n";
         }
         // That marks everything. The groups of clocked processes must stay as they were, to be tested themselves.
@@ -35638,6 +35638,30 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         return o;
     }
 
+    // A plain model needs no runtime, so it can't reach LogForge. It brings short forms of what it uses of velosim_log.hpp.
+    static void add_plain_log(std::string& o, size_t at) {
+        constexpr std::string_view full = "vsim_log::", plain = "vsim_plain::";
+        bool used = false;
+        for (size_t p = o.find(full); p != std::string::npos; p = o.find(full, p + plain.size())) {
+            o.replace(p, full.size(), plain);
+            used = true;
+        }
+        if (!used) return;
+        o.insert(at, R"(#ifndef VSIM_PLAIN_LOG
+#define VSIM_PLAIN_LOG
+#include <cstdio>
+namespace vsim_plain {
+enum class Level { warning, error };
+inline void message(Level, const char* text) { std::fputs(text, stderr); }
+inline void print(const char* text) { std::fputs(text, stdout); }
+template<class... A> void warning(const char* form, A... args) { std::fprintf(stderr, form, args...); }
+template<class... A> void error(const char* form, A... args) { std::fprintf(stderr, form, args...); }
+template<class... A> void printf(const char* form, A... args) { std::printf(form, args...); }
+}
+#endif
+)");
+    }
+
     std::string assemble(const std::string& cls) {
         const bool mt = parts_.size() >= 2;
         std::string o;
@@ -35678,7 +35702,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         if (any_oop_) {
             o += "  template<class H> const H& _checked_instance(const H& h, const char* file, unsigned line) {\n"
                  "    if (!h) {\n"
-                 "      std::fprintf(stderr, \"%%Error: %s:%u: Null pointer dereferenced\\nAborting...\\n\", file, line);\n"
+                 "      vsim_log::error(\"%%Error: %s:%u: Null pointer dereferenced\\nAborting...\\n\", file, line);\n"
                  "      _record_task(true, true);\n"
                  "    }\n"
                  "    return h;\n"
@@ -35960,7 +35984,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
       const M& map, uint64_t key, const char* file, unsigned line) {
     auto it = map.find(key);
     if (it != map.end()) return it->second;
-    std::fprintf(stderr, "%%Warning-VSIM_ASSOC_MISSING: %s:%u: owner=%u cell=%u\n",
+    vsim_log::warning("%%Warning-VSIM_ASSOC_MISSING: %s:%u: owner=%u cell=%u\n",
                  file, line, static_cast<unsigned>(key >> 32), static_cast<unsigned>(key & 0xffffffffULL));
     return map.fallback;
   }
@@ -36184,7 +36208,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 o += "  std::shared_ptr<" + process_type_->cpp + "> _process_self(const char* file, unsigned line) {\n"
                      "    auto _ap = vsim_rt::g_active_vproc ? vsim_rt::g_active_vproc->process_owner() : nullptr;\n"
                      "    if (!_ap) {\n      if (_initializing) return nullptr;\n"
-                     "      std::fprintf(stderr,\"VSIM_PROCESS_CONTEXT %s:%u: no active process\\n\",file,line);\n"
+                     "      vsim_log::error(\"VSIM_PROCESS_CONTEXT %s:%u: no active process\\n\",file,line);\n"
                      "      _record_task(true,true);\n"
                      "      return nullptr;\n"
                      "    }\n"
@@ -36217,7 +36241,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 }
                 o += "  std::shared_ptr<"+process_type_->cpp+"> _process_self(const char* file, unsigned line) {\n"
                      "    if (_initializing) return nullptr;\n    if (!_current || vsim_rt::active_process_rng!=&_current->_rng) {\n"
-                     "      std::fprintf(stderr,\"VSIM_PROCESS_CONTEXT %s:%u: no active initial process\\n\",file,line);\n"
+                     "      vsim_log::error(\"VSIM_PROCESS_CONTEXT %s:%u: no active initial process\\n\",file,line);\n"
                      "      _record_task(true,true);\n"
                      "    }\n"
                      "    return _current;\n  }\n";
@@ -36896,7 +36920,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 if (s->vkind || s->mixed || s->blk_process || (s->blk_initial && (s->lone_store || s->partly_driven)) || unlisted_.count(s->id) || host_writes(s))
                     changed += "      " + s->shadow + " = " + s->cpp + ";\n";
                 else if (once && s->blk_initial)
-                    equal += "      if (!(" + s->shadow + " == " + s->cpp + ")) { std::fputs(\"VELOSIM_CHECK_SETTLE shadow " + cstr(s->cpp) + "\\n\", stderr); std::abort(); }\n";
+                    equal += "      if (!(" + s->shadow + " == " + s->cpp + ")) { vsim_log::message(vsim_log::Level::error, \"VELOSIM_CHECK_SETTLE shadow " + cstr(s->cpp) + "\\n\"); std::abort(); }\n";
             }
             if (!equal.empty()) changed += "#ifdef VELOSIM_CHECK_SETTLE\n" + equal + "#endif\n";
             if (once) o += changed + "    } else {\n      _shadowed = true;\n  ";
@@ -36946,7 +36970,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 o += "    };\n"
                      "    for (const auto& _r : _all)\n"
                      "      if (std::memcmp(reinterpret_cast<const char*>(&static_cast<const NbaRegs0&>(R0)) + _r.at, reinterpret_cast<const char*>(&N0) + _r.at, _r.size)) {\n"
-                     "        std::fprintf(stderr, \"VELOSIM_CHECK_SETTLE commit %s\\n\", _r.name);\n        std::abort();\n      }\n"
+                     "        vsim_log::error(\"VELOSIM_CHECK_SETTLE commit %s\\n\", _r.name);\n        std::abort();\n      }\n"
                      "#endif\n";
             }
             for (Sig* s : P.nba_sigs)
@@ -37186,8 +37210,8 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 o += "        if (!(" + triggered + ")) break;\n"
                      "        if (!_did_snap) { " + snp + " _did_snap = true; }\n";
                 // A step that never ends is an error, as in Verilator.
-                o += "        if (++_rounds > " + std::to_string(kMostRounds) + "u) [[unlikely]] { std::fputs(\"VSIM_EDGE_NONCONVERGENCE clocks still change after " +
-                     std::to_string(kMostRounds) + " rounds in one time step\\n\", stderr); _record_task(true, true); }\n";
+                o += "        if (++_rounds > " + std::to_string(kMostRounds) + "u) [[unlikely]] { vsim_log::message(vsim_log::Level::error, \"VSIM_EDGE_NONCONVERGENCE clocks still change after " +
+                     std::to_string(kMostRounds) + " rounds in one time step\\n\"); _record_task(true, true); }\n";
                 o += arm_delays;
                 // A finish that unwinds before another ready process runs is
                 // inconclusive for the qualification host, even on a later edge.
@@ -37699,6 +37723,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             emit_wide_runtime(rt);
             o.insert(wide_insert_pos, rt);
         }
+        if (!compat() && !has_dpi_) add_plain_log(o, wide_insert_pos);
         return o;
     }
 

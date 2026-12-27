@@ -3,6 +3,8 @@
 #pragma once
 #include <map>
 
+#include "velosim_log.hpp"
+
 namespace lowering_profile {
 using Counts = std::map<std::string,size_t>;
 
@@ -15,7 +17,7 @@ inline void report(const char* stage, const Counts& counts) {
         out << '"' << key << "\":" << count;
         first=false;
     }
-    std::cerr << out.str() << "}}\n";
+    vsim_log::say(vsim_log::Level::info) << out.str() << "}}\n";
 }
 
 // The SimpleTokens CST emits kind properties only for syntax nodes.

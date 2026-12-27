@@ -90,8 +90,8 @@
                 std::string now;
                 for (size_t i = from; i < to; ++i) {
                     now += (now.empty() ? "" : " | ") + std::string("static_cast<uint64_t>(static_cast<uint8_t>(") + code[i] + "))" + (i % 64 ? " << " + std::to_string(i % 64) : "");
-                    check += "    if (static_cast<uint64_t>(static_cast<uint8_t>(" + code[i] + ")) != ((" + prev + " >> " + std::to_string(i % 64) + ") & 1ULL)) { std::fputs(\"VELOSIM_CHECK_SETTLE edge " +
-                             std::to_string(i) + "\\n\", stderr); std::abort(); }\n";
+                    check += "    if (static_cast<uint64_t>(static_cast<uint8_t>(" + code[i] + ")) != ((" + prev + " >> " + std::to_string(i % 64) + ") & 1ULL)) { vsim_log::message(vsim_log::Level::error, \"VELOSIM_CHECK_SETTLE edge " +
+                             std::to_string(i) + "\\n\"); std::abort(); }\n";
                 }
                 look += "    " + (always & mask ? std::string() : "if (_marked & " + lit(mask) + ") ") + "_now = (_now & " + lit(~mask) + ") | " + now + ";\n";
             }
