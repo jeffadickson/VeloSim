@@ -31,6 +31,8 @@ if nothing ran. To repeat one: `--first SEED --count 1`. `shrink` goes on from i
 | `Constraints.cs` | Classes with random variables and constraints that check their own draws (`--with constraints`) |
 | `Nets.cs` | Nets with several drivers, pulls and strengths that check their own value (`--with nets`), gates and primitives with tables (`--with gates`) |
 | `Patterns.cs` | Assignment patterns for structures, arrays, queues and maps in assignments, arguments, results, defaults, casts and ports (`--with patterns`) |
+| `Texts.cs` | Texts: values in all formats, read back with `$sscanf`, methods and operators of strings, queues and maps of texts (`--with texts`) |
+| `Reals.cs` | `real` and `shortreal` in queues, arrays, maps, structures and objects, and the methods that order, add and search them (`--with reals`) |
 | `Streams.cs` | Streaming operators that pack and take apart vectors, arrays, queues, structures and texts, and check their own result (`--with streams`) |
 | `Events.cs` | Named events, edges of parts of a variable, assignments with a wait inside, stopped blocks and processes (`--with events`) |
 | `Timed.cs` | Tasks that wait, clocking blocks, indexes far outside, generate conditions |
@@ -107,7 +109,8 @@ built or run. Rebuild the generator after a change to its source, and start with
 - A `force` on a signal of one instance sometimes reaches another instance of the module in Verilator 5.050. The generator forces
   only signals of the module that has one instance.
 - An element of an unpacked array pattern, `'{signed >>> n, ...}`, is shifted as unsigned by Verilator 5.050 if the elements of the
-  array are unsigned, and `'{signed / n, ...}` is divided as unsigned. A forced signal that is the index of a nonblocking store still has its old value there.
+  array are unsigned, and `'{signed / n, ...}` is divided as unsigned. The same goes for
+  fields of unpacked structures. `%d` of `$sscanf` stops at the largest 64-bit number there, and VeloSim wraps around. A forced signal that is the index of a nonblocking store still has its old value there.
 - A clocked process that reads a variable through a virtual interface in an object, and calls methods of that object, may read the new
   value of a nonblocking store of the same edge in Verilator 5.050, also with -O0. The generator reads them at the other edge,
   unless it gets `--known-faults`.
@@ -142,6 +145,15 @@ built or run. Rebuild the generator after a change to its source, and start with
 - A default of a constructor argument that reads an earlier argument stops Verilator 5.050 with an internal error.
   The generator writes one in ten of them, because VeloSim got these wrong too, and all with `--known-faults`. It also loses the values
   of more than 64 bits that a call of `super.new` needs, so most constructor arguments are narrower.
-- Verilator 5.050 prints `%p` of a row of texts or reals as its first element.
+- Verilator 5.050 prints `%p` of a row of texts or reals, or of an array of texts that a function returns, as its first element.
+- Formats and texts in Verilator 5.050, which the generator avoids except with `--known-faults`: a field such as `%-8s` also turns the
+  later fields of its format to the left; a signed cast such as `8'(an_int)` prints more digits than it has in `%h`, `%b` and `%o`,
+  and `$signed` of a cast can print bits above it in `%d`;
+  `$sscanf` returns -1 instead of the number of values read when the text ends; `atoreal` stops at an underscore; `itoa` of an
+  unsigned value over 31 bits isn't negative, although its argument is an `integer`.
+- Verilator 5.050 adds up the elements of a dynamic array or map of reals, and of any array of `shortreal`, as whole numbers, visits
+  negative keys of a map after the others, and prints `%p` of a fixed array of reals as its first element. `min` and `max` with a clause
+  compare the values as whole numbers there.
+- `s[i]` and `s.getc(i)` are a `byte`, which is signed: characters above 127 are negative in VeloSim (6.16) and positive in Verilator 5.050.
 - A method of a class inside a module sometimes sees the new value of a signal at the clock edge that stores it in Verilator 5.050.
   Print the signal before the edge: the method has to use that value.

@@ -1050,15 +1050,15 @@ inline std::string sv_real_text(const char* spec, double value) {
     return s;
 }
 // %f / %e / %g with optional field width and precision (`%6.3f`, `%.2e`, `%10g`), C printf semantics.
-inline std::string fmt_real(double dv, char sp, int width, int prec) {
+inline std::string fmt_real(double dv, char sp, int width, int prec, bool left = false, bool zeros = false) {
     if (std::isnan(dv) || std::isinf(dv)) {
-        // portable spelling (the MSVC CRT prints "-nan(ind)"): inf / -inf / nan / -nan, right-aligned in the width
+        // portable spelling (the MSVC CRT prints "-nan(ind)"): inf / -inf / nan / -nan, aligned in the width
         std::string s = std::isnan(dv) ? (std::signbit(dv) ? "-nan" : "nan") : (dv < 0 ? "-inf" : "inf");
-        if (width > static_cast<int>(s.size())) s.insert(0, static_cast<size_t>(width) - s.size(), ' ');
+        if (width > static_cast<int>(s.size())) s.insert(left ? s.size() : 0, static_cast<size_t>(width) - s.size(), ' ');
         return s;
     }
     std::string spec = "%";
-    if (width > 0) spec += std::to_string(width);
+    if (width > 0) spec += (left ? "-" : zeros ? "0" : "") + std::to_string(width);
     if (prec >= 0) spec += "." + std::to_string(prec);
     spec += sp;
     return sv_real_text(spec.c_str(), dv);
@@ -1415,7 +1415,7 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
                     append_string_field(out, a, minw && width == 0, width, left);
                     break;
                 case 'f': case 'g': case 'e': {
-                    out += fmt_real(fmt_real_operand(a), sp, width, prec);
+                    out += fmt_real(fmt_real_operand(a), sp, width, prec, left, minw);
                     break;
                 }
                 default: out += "%"; out += f[c]; break;
@@ -2563,7 +2563,7 @@ inline std::string sv_format_str(std::initializer_list<FmtArg> list, [[maybe_unu
             } else if (sp == 'v') {
                 append_strengths(out, a);
             } else if (sp == 'f' || sp == 'g' || sp == 'e') {
-                out += fmt_real(fmt_real_operand(a), sp, minw, prec);
+                out += fmt_real(fmt_real_operand(a), sp, minw, prec, left, zpad);
             } else {
                 out += std::format("{}", a.u);
             }

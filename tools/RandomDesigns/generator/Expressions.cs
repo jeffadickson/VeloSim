@@ -29,7 +29,7 @@ public sealed partial class Gen
         "wide", "signed", "arrays", "structs", "pieces", "merge", "latch", "neg", "gate", "div", "async", "partial", "inst", "func", "genfor", "params", "loops", "usel", "enum", "mem", "iface", "task", "clk2",
         "delay", "ranges", "union", "pack", "math", "hoist", "genif", "instarr", "words", "named", "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined",
         "tied", "knots", "writers", "many", "clocks", "reports", "calls", "forces", "fields", "choices", "objects", "stores", "buses",
-        "waits", "drives", "far", "decided", "rows", "scratch", "constraints", "nets", "gates", "streams", "events", "patterns",
+        "waits", "drives", "far", "decided", "rows", "scratch", "constraints", "nets", "gates", "streams", "events", "patterns", "texts", "reals",
     ];
 
     public Gen(Choices choices, BigInteger seed, double size, bool four, bool knownFaults, bool plain, string with = "")
@@ -45,7 +45,7 @@ public sealed partial class Gen
         void Without(string keys) { foreach (var k in keys.Split(' ')) style[k] = 0; }
         if (four)
         {
-            Without("neg clk2 delay rst0 assert import containers process bounds many clocks reports calls objects stores buses waits events patterns drives far rows constraints");
+            Without("neg clk2 delay rst0 assert import containers process bounds many clocks reports calls objects stores buses waits events patterns texts reals drives far rows constraints");
             // Four-state models refuse some designs with arrays, so half of the designs go without them.
             if (!seed.IsEven) Without("arrays structs union mem words math async instarr named ranges");
         }
@@ -273,7 +273,7 @@ public sealed partial class Gen
         if (q < 0.60) { var a = X(); var b = X(); return ($"({Bit(d - 2, c)} ? {a.E} : {b.E})", Math.Max(a.W, b.W), a.S && b.S); }
         if (q < 0.70)
         {
-            var ps = Times(Between(2, 4), () => X(Pick(1, 2)));
+            var ps = Times(P(0.15) ? 1 : Between(2, 4), () => X(Pick(1, 2)));
             // Loop variables and unsized numbers have a width too, so all parts are legal.
             if (ps.Sum(p => p.W) > 260) ps = ps[..1];
             return ("{" + Join(ps.Select(p => p.E)) + "}", ps.Sum(p => p.W), false);

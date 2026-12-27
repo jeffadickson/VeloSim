@@ -646,6 +646,7 @@ protected:
         // Every resizable dimension from the outside in, when there are several or when they
         // are inside fixed ones. Only a selected row of these can be used as a whole.
         std::vector<int> row_kinds;
+        std::shared_ptr<Arr> map; // The index type, when the member is an associative array: row_kinds is 3 then.
         Node* nested_rec = nullptr;
         uint32_t w = 1;
         bool sgn = false;
@@ -664,7 +665,7 @@ protected:
             if (member.seq_akind) type = (member.seq_akind == 1 ? "std::vector<" : "std::deque<") + type + ">";
         } else {
             for (auto kind = member.row_kinds.rbegin(); kind != member.row_kinds.rend(); ++kind)
-                type = (*kind == 1 ? "std::vector<" : "std::deque<") + type + ">";
+                type = *kind == 3 ? map_storage(member.map.get(), type) : (*kind == 1 ? "std::vector<" : "std::deque<") + type + ">";
         }
         for (auto bound = member.arr_dims.rbegin(); bound != member.arr_dims.rend(); ++bound)
             type = "std::array<" + type + ", " + std::to_string(std::llabs(bound->first - bound->second) + 1) + ">";
@@ -737,7 +738,7 @@ protected:
             return true;
         if (ot == OT::ArrayTypespec) {
             const int64_t at = ts->get_field_int("VpiArrayType");
-            if (at == V::VpiQueueArray || at == V::VpiDynamicArray)
+            if (at == V::VpiQueueArray || at == V::VpiDynamicArray || at == V::VpiAssocArray)
                 return true;
             if (at == 0 || at == V::VpiStaticArray)
                 return unpacked_ts_has_string(ref1(ts, "Elem_typespec"), depth + 1);
@@ -785,6 +786,15 @@ protected:
                 if ((top_at == V::VpiDynamicArray || top_at == V::VpiQueueArray) && top_et &&
                     top_et->object_type() != OT::ArrayTypespec) {
                     mf.seq_akind = (top_at == V::VpiQueueArray) ? 2 : 1;
+                    leaf_ts = top_et;
+                    mf.elem_ts = top_et;
+                    any_container_ = true;
+                } else if (const std::string& domain = mts->name(); top_at == V::VpiAssocArray && top_et && domain.starts_with("assoc_") &&
+                           domain != "assoc_class" && top_et->object_type() != OT::ArrayTypespec && lst(m, "Attributes").empty()) {
+                    mf.map = std::make_shared<Arr>();
+                    mf.map->akind = 3;
+                    bind_map_domain(mf.map.get(), m, mts, domain.substr(6));
+                    mf.row_kinds.push_back(3);
                     leaf_ts = top_et;
                     mf.elem_ts = top_et;
                     any_container_ = true;
@@ -848,7 +858,7 @@ protected:
                 } else {
                     const int64_t mw = ts_width(leaf_ts);
                     mf.w = static_cast<uint32_t>(std::clamp<int64_t>(mw <= 0 ? 1 : mw, 1, kMaxWidth));
-                    mf.sgn = (mf.arr_dims.empty() && !mf.seq_akind) ? ts_signed(m) : signed_type(leaf_ts);
+                    mf.sgn = (mf.arr_dims.empty() && !mf.seq_akind && !mf.map) ? ts_signed(m) : signed_type(leaf_ts);
                 }
             }
             // Whole-record operations that visit elements do not handle several resizable levels.
@@ -864,6 +874,7 @@ protected:
                    (mf.cls ? mf.cls->cpp : "") + ":" +
                    (mf.nested_rec && mixed_rec_defs_.contains(mf.nested_rec) ? mixed_rec_defs_.at(mf.nested_rec).cpp_name : "") + ":";
             for (const int kind : mf.row_kinds) sig += std::to_string(kind) + "r";
+            if (mf.map) sig += map_storage(mf.map.get(), "") + std::to_string(mf.map->wildcard_key ? 1 : 0);
             for (const auto& [dl, dr] : mf.arr_dims)
                 sig += std::to_string(dl) + "," + std::to_string(dr) + ";";
             sig += "|";
@@ -1521,8 +1532,9 @@ protected:
         return local_storage(a);
     }
 
-    std::string map_storage(const Arr* a) const {
-        return "VsimMap<" + map_key_type(a) + ", " + arr_elem_cpp_type(a) +
+    std::string map_storage(const Arr* a) const { return map_storage(a, arr_elem_cpp_type(a)); }
+    std::string map_storage(const Arr* a, const std::string& element) const {
+        return "VsimMap<" + map_key_type(a) + ", " + element +
                (a->key_width > 64 && a->key_signed ? ", true>" : ">");
     }
 
@@ -5501,6 +5513,7 @@ protected:
         int vkind = 0;
         bool is_shortreal = false;
         Cls* cls = nullptr;
+        Node* mixed_record = nullptr;
     };
     struct VifMemberArr {
         std::string name;
@@ -5536,7 +5549,7 @@ protected:
                 for (const auto& [nm, rf] : nit->second) {
                     if (rf.sig && !rf.sig->local && rf.sig->vkind != 6) {
                         if (lay.sig_idx.emplace(nm, lay.sigs.size()).second)
-                            lay.sigs.push_back({nm, rf.sig->w, rf.sig->sgn, rf.sig->vkind, rf.sig->is_shortreal, rf.sig->cls});
+                            lay.sigs.push_back({nm, rf.sig->w, rf.sig->sgn, rf.sig->vkind, rf.sig->is_shortreal, rf.sig->cls, rf.sig->mixed_record});
                     } else if (rf.arr && !rf.arr->function_local && !rf.arr->block_array) {
                         if (lay.arr_idx.emplace(nm, lay.arrs.size()).second)
                             lay.arrs.push_back({nm, rf.arr});
@@ -5560,7 +5573,7 @@ protected:
                     auto bit = clocking_blocks_.find(cb_node);
                     if (bit == clocking_blocks_.end()) continue;
                     if (bit->second.wake && lay.sig_idx.emplace("__cbev_" + cb_name, lay.sigs.size()).second)
-                        lay.sigs.push_back({"__cbev_" + cb_name, 1, false, 5, false, nullptr});
+                        lay.sigs.push_back({"__cbev_" + cb_name, 1, false, 5, false, nullptr, nullptr});
                     const std::map<std::string, Arr*> copies(bit->second.array_samples.begin(), bit->second.array_samples.end());
                     for (const auto& [input, copy] : copies)
                         if (const std::string key = "__cb_" + cb_name + "_" + input; lay.arr_idx.emplace(key, lay.arrs.size()).second)
@@ -5571,7 +5584,7 @@ protected:
                         if (!sp || sp->local || sp->vkind == 6) continue;
                         const std::string key = "__cb_" + cb_name + "_" + io_name;
                         if (lay.sig_idx.emplace(key, lay.sigs.size()).second)
-                            lay.sigs.push_back({key, sp->w, sp->sgn, sp->vkind, sp->is_shortreal, sp->cls});
+                            lay.sigs.push_back({key, sp->w, sp->sgn, sp->vkind, sp->is_shortreal, sp->cls, sp->mixed_record});
                     }
                 }
             }
@@ -6409,6 +6422,10 @@ protected:
             va.vkind = s0->vkind;
             va.is_shortreal = s0->is_shortreal;
             va.cls = s0->cls;
+            if (idx + 1 < elems.size() && s0->mixed_record) {
+                unsupported(hp, "member of an unpacked structure behind a virtual interface");
+                return VifAccess{};
+            }
             if (idx + 1 < elems.size()) {
                 Node* ts = unwrap_ts(ref1(s0->node, "Typespec"));
                 if (cb_input)
@@ -7357,7 +7374,7 @@ protected:
                     err("unknown struct member '" + field + "'");
                     return {};
                 }
-                if (found->is_unsupported_arr && found->row_kinds.empty()) {
+                if (found->is_unsupported_arr && (found->row_kinds.empty() || found->map)) {
                     unsupported(hp, "unpacked array member in mixed string record");
                     return {};
                 }
@@ -7668,6 +7685,13 @@ protected:
             emit_record_array_store(dst_expr, mf, rhs, rscope, o, I);
             return;
         }
+        if (mf.map) {
+            Node* const saved = std::exchange(cur_scope_, rscope ? rscope : cur_scope_);
+            Arr* const map = member_array(mf, 0);
+            if (!emit_map_value(map, rhs, dst_expr, o, I)) o += I + dst_expr + " = " + array_value(map, rhs) + ";\n";
+            cur_scope_ = saved;
+            return;
+        }
         if (mf.seq_akind != 0 || !mf.row_kinds.empty()) {
             Node* saved_sc = cur_scope_;
             if (rscope) cur_scope_ = rscope;
@@ -7893,7 +7917,9 @@ protected:
             case OT::BitSelect:
             case OT::FuncCall:
             case OT::MethodFuncCall:
-            case OT::SysFuncCall: return is_str_expr(text) ? text : nullptr;
+            case OT::SysFuncCall:
+            case OT::Constant: // a string parameter, where a packed literal has no string type
+                return is_str_expr(text) ? text : nullptr;
             default: return nullptr;
         }
     }
@@ -8301,6 +8327,7 @@ protected:
                     any_container_ = true;
                     out.ok = true; out.is_container_query = true; out.query_w = a->ew;
                     if (auto reduction=wide_map_reduction(a,ac,fn); !reduction.empty()) out.expr=std::move(reduction);
+                    else if (a->elem_is_real && (fn == "sum" || fn == "product")) out.expr = real_fold(a, ac, fn);
                     else if (fn == "pop_back") out.expr = "vsim_q_pop_back(" + ac + ")";
                     else if (fn == "pop_front") out.expr = "vsim_q_pop_front(" + ac + ")";
                     else if (fn == "sum") out.expr = "vsim_seq_sum(" + ac + ")";
@@ -9661,17 +9688,22 @@ protected:
         Arr* shape;
         std::string value;
     };
-    std::optional<RowCopy> row_copy(Node* n) {
-        const auto sub = n && n->object_type() == OT::BitSelect ? resolve_fixed_subarray(n) : std::nullopt;
-        if (!sub) return {};
-        Arr* const shape = row_shapes_.emplace_back(std::make_unique<Arr>(*sub->arr)).get();
-        shape->fixed_bounds.assign(sub->rem_bounds.begin(), sub->rem_bounds.end());
+    Arr* row_shape(const FixedSubarray& sub) {
+        Arr* const shape = row_shapes_.emplace_back(std::make_unique<Arr>(*sub.arr)).get();
+        shape->fixed_bounds.assign(sub.rem_bounds.begin(), sub.rem_bounds.end());
         shape->fixed_axes.clear();
         if (shape->fixed_bounds.size() > 1)
             for (const auto& [left, right] : shape->fixed_bounds) shape->fixed_axes.emplace_back(std::min(left, right), std::llabs(left - right) + 1);
-        shape->depth = sub->sub_depth;
-        std::tie(shape->left, shape->right) = shape->fixed_bounds.size() > 1 ? std::pair<int64_t, int64_t>{0, sub->sub_depth - 1} : shape->fixed_bounds.front();
+        shape->depth = sub.sub_depth;
+        std::tie(shape->left, shape->right) = shape->fixed_bounds.size() > 1 ? std::pair<int64_t, int64_t>{0, sub.sub_depth - 1} : shape->fixed_bounds.front();
         shape->lo = std::min(shape->left, shape->right);
+        return shape;
+    }
+
+    std::optional<RowCopy> row_copy(Node* n) {
+        const auto sub = n && n->object_type() == OT::BitSelect ? resolve_fixed_subarray(n) : std::nullopt;
+        if (!sub) return {};
+        Arr* const shape = row_shape(*sub);
         if (cur_rw_) note_subarray(cur_rw_->reads, *sub);
         const std::string pfx = "_row_" + std::to_string(next_name_++), count = std::to_string(sub->sub_depth);
         std::string code = "[&]() {\n  std::array<" + arr_elem_cpp_type(sub->arr) + ", " + count + "> _r{};\n";
@@ -9948,11 +9980,27 @@ protected:
         }
     }
 
+    // Whether an element of an array of arrays is the receiver of a method that only reads it.
+    static bool read_by_method(Node* row) {
+        Node* const call = row->parent;
+        static const std::set<std::string> methods{"sum", "product", "and", "or", "xor", "min", "max", "unique", "unique_index", "size", "find", "find_index",
+                                                   "find_first", "find_first_index", "find_last", "find_last_index"};
+        return call && (call->object_type() == OT::MethodFuncCall || call->object_type() == OT::MethodTaskCall) && ref1(call, "Prefix") == row &&
+               methods.contains(call->name());
+    }
+    std::unordered_map<Node*, Arr*> method_rows_; // the shapes of such rows, null where the array is stored by rows
+
     Arr* resolve_arr_expr(Node* n) {
         if (!n) return nullptr;
         if (n->object_type() == OT::RefObj) {
             Ref r = resolve_ref(n);
             return r.arr;
+        }
+        if (n->object_type() == OT::BitSelect && read_by_method(n)) {
+            const auto [row, added] = method_rows_.try_emplace(n, nullptr);
+            if (added)
+                if (const auto sub = resolve_fixed_subarray(n)) row->second = row_shape(*sub);
+            return row->second;
         }
         if (n->object_type() == OT::HierPath) {
             if (VifAccess va = resolve_vif_member(n); va.ok && va.proto_arr) return va.proto_arr;
@@ -10309,7 +10357,11 @@ protected:
             return "[&]{ const auto& _seq = "+value+"; return "+type+"(_seq.begin(), _seq.end()); }()";
         }
         if (const auto queue = supplied ? queue_result(arg) : std::nullopt) {
-            if (dst->elem_is_str || dst->elem_is_real || dst->elem_cls || !dst->axes.empty() || queue->width!=dst->ew)
+            const Arr* from = queue->elements;
+            const bool same = from ? from->elem_is_str==dst->elem_is_str && from->elem_is_real==dst->elem_is_real &&
+                                     from->elem_is_shortreal==dst->elem_is_shortreal && from->elem_cls==dst->elem_cls && from->elem_mixed_rec==dst->elem_mixed_rec
+                                   : !dst->elem_is_str && !dst->elem_is_real && !dst->elem_cls && !dst->elem_mixed_rec;
+            if (!same || !dst->axes.empty() || queue->width!=dst->ew)
                 return fail("incompatible element type or shape");
             return "[&]{ "+queue->code+"return "+type+"(_found.begin(), _found.end()); }()";
         }
@@ -10548,6 +10600,8 @@ protected:
             Ref r = resolve_ref(n);
             if (r.arr) return acc_arr(r.arr);
         }
+        if (n->object_type() == OT::BitSelect && resolve_arr_expr(n))
+            if (const auto row = row_copy(n)) return row->value;
         if (n->object_type() == OT::HierPath) {
             if (VifAccess va = resolve_vif_member(n); va.ok && va.proto_arr) {
                 if (cur_rw_) {
@@ -10641,6 +10695,19 @@ protected:
         return stored_backwards(a) ? array+".rbegin(), "+array+".rend()" : array+".begin(), "+array+".end()";
     }
 
+    // The number that a stored element of an array of reals holds.
+    static std::string stored_real(const Arr* a, const std::string& bits) {
+        return a->elem_is_shortreal ? "vsim_rt::sv_bits_to_shortreal(static_cast<uint32_t>(" + bits + "))" : "std::bit_cast<double>(static_cast<uint64_t>(" + bits + "))";
+    }
+
+    // The sum or product of an array of reals, stored as an element is.
+    static std::string real_fold(const Arr* a, const std::string& array, const std::string& method) {
+        const std::string type = a->elem_is_shortreal ? "float" : "double";
+        return "[&]() -> uint64_t { const auto& _array = " + array + "; " + type + " _total{}; bool _any = false; for (const auto& _x : " + from_left(a, "_array") + ") { const " + type + " _now = " +
+               stored_real(a, "vsim_seq_val(_x)") + "; _total = _any ? static_cast<" + type + ">(_total " + (method == "sum" ? "+" : "*") +
+               " _now) : _now; _any = true; } return " + (a->elem_is_shortreal ? "vsim_rt::sv_shortreal_to_bits(_total)" : "std::bit_cast<uint64_t>(_total)") + "; }()";
+    }
+
     // Capture object or wide record values before any callbacks, including when the
     // destination aliases it. Distinct keys select original handles or
     // source positions, never the projected value itself.
@@ -10695,8 +10762,26 @@ protected:
     // result until all reads finish so q=q.find(...) is safe.
     bool emit_text_locator(Arr* dst, const std::string& target, Node* call,
                            bool blocking, std::string& out, const std::string& indent) {
-        if (!call || call->object_type()!=OT::MethodFuncCall || !ref1(call,"With")) return false;
+        if (!call || call->object_type()!=OT::MethodFuncCall) return false;
         const auto method=call->name();
+        if (!ref1(call,"With")) {
+            // Whole texts: the smallest, the largest, or each once.
+            auto* texts=resolve_arr_expr(ref1(call,"Prefix"));
+            if (!texts || !texts->elem_is_str || !texts->axes.empty() || !dst->elem_is_str || !blocking || dst->bounded_queue ||
+                (method!="unique" && method!="min" && method!="max") || !lst(call,"Tf_call_args").empty()) return false;
+            if (cur_rw_) {
+                cur_rw_->reads.insert(texts->id);
+                cur_rw_->writes.insert(dst->id);
+            }
+            const std::string entry=texts->akind==3 ? "_entry.second" : "_entry";
+            out+=indent+"{ const auto& _source="+arr_expr_cpp(ref1(call,"Prefix"))+"; std::decay_t<decltype("+target+")> _found; ";
+            out+=method=="unique" ? "std::set<std::string> _seen; " : "";
+            out+="for (const auto& _entry : "+from_left(texts,"_source")+") { ";
+            if (method=="unique") out+="if (_seen.insert("+entry+").second) _found.push_back("+entry+"); ";
+            else out+="if (_found.empty()) _found.push_back("+entry+"); else if ("+entry+(method=="min" ? " < " : " > ")+"_found.front()) _found.front()="+entry+"; ";
+            out+="} "+target+"=std::move(_found); }\n";
+            return true;
+        }
         const bool index=method=="find_index" || method=="find_first_index" || method=="find_last_index";
         const bool unique=method=="unique";
         if (!index && !unique && method!="find" && method!="find_first" && method!="find_last") return false;
@@ -11193,6 +11278,8 @@ protected:
                 if (cur_rw_) cur_rw_->writes.insert(a->id);
                 return "[&]() -> uint64_t { if (auto* _row="+access.pointer(false)+") _row->clear(); return 0; }()";
             }
+            if (a->elem_is_real && (mname=="sum" || mname=="product") && args.empty())
+                return "[&]() -> uint64_t { auto* _row="+access.pointer(false)+"; return _row ? "+real_fold(a,"(*_row)",mname)+" : 0; }()";
             if (mname=="sum" && args.empty()) {
                 // Unsigned wrap followed by truncation implements modular
                 // addition even for signed elements and negative sums.
@@ -11407,6 +11494,7 @@ protected:
                 if (!a->elem_vif_def.empty()) return "(" + ac + ".push_back(" + gen_vif_expr(args[0], a->elem_vif_def) + "), 0ULL)";
                 if (a->elem_is_str) return "(" + ac + ".push_back(" + gen_str_expr(args[0]) + "), 0ULL)";
                 if (a->elem_mixed_rec) return "(" + ac + ".push_back(" + mixed_record_value(a->elem_mixed_rec, args[0]) + "), 0ULL)";
+                if (a->elem_is_real) return "(" + ac + ".push_back(" + element_value(a, args[0]) + "), 0ULL)";
                 SW av = self(args[0]);
                 uint32_t W = std::max(av.w, a->ew);
                 return "(" + ac + ".push_back(static_cast<" + arr_elem_cpp_type(a) + ">(" + fit(gen(args[0], W, av.s), W, false, a->ew) + ")), 0ULL)";
@@ -11416,6 +11504,7 @@ protected:
                 if (!a->elem_vif_def.empty()) return "(" + ac + ".push_front(" + gen_vif_expr(args[0], a->elem_vif_def) + "), 0ULL)";
                 if (a->elem_is_str) return "(" + ac + ".push_front(" + gen_str_expr(args[0]) + "), 0ULL)";
                 if (a->elem_mixed_rec) return "(" + ac + ".push_front(" + mixed_record_value(a->elem_mixed_rec, args[0]) + "), 0ULL)";
+                if (a->elem_is_real) return "(" + ac + ".push_front(" + element_value(a, args[0]) + "), 0ULL)";
                 SW av = self(args[0]);
                 uint32_t W = std::max(av.w, a->ew);
                 return "(" + ac + ".push_front(static_cast<" + arr_elem_cpp_type(a) + ">(" + fit(gen(args[0], W, av.s), W, false, a->ew) + ")), 0ULL)";
@@ -11430,6 +11519,7 @@ protected:
                 if (!a->elem_vif_def.empty()) return "(vsim_seq_insert(" + ac + ", " + as_i64(args[0]) + ", " + gen_vif_expr(args[1], a->elem_vif_def) + "), 0ULL)";
                 if (a->elem_is_str) return "(vsim_seq_insert(" + ac + ", " + as_i64(args[0]) + ", " + gen_str_expr(args[1]) + "), 0ULL)";
                 if (a->elem_mixed_rec) return "(vsim_seq_insert(" + ac + ", " + as_i64(args[0]) + ", " + mixed_record_value(a->elem_mixed_rec, args[1]) + "), 0ULL)";
+                if (a->elem_is_real) return "(vsim_seq_insert(" + ac + ", " + as_i64(args[0]) + ", " + element_value(a, args[1]) + "), 0ULL)";
                 SW av = self(args[1]);
                 uint32_t W = std::max(av.w, a->ew);
                 return "(vsim_seq_insert(" + ac + ", " + as_i64(args[0]) + ", static_cast<" + arr_elem_cpp_type(a) + ">(" + fit(gen(args[1], W, av.s), W, false, a->ew) + ")), 0ULL)";
@@ -11443,12 +11533,16 @@ protected:
                        (a->ew > 64 ? first + ".slt(" + second + ")"
                                    : "vsim_sext(" + first + ", " + width + ") < vsim_sext(" + second + ", " + width + ")") + "; }), 0ULL)";
             }
+            if (a->elem_is_real && (mname == "sort" || mname == "rsort"))
+                return "(std::sort(" + both_ends(a, ac) + ", [](const auto& _a, const auto& _b) { return " + stored_real(a, "_a") +
+                       (mname == "sort" ? " < " : " > ") + stored_real(a, "_b") + "; }), 0ULL)";
             if (mname == "sort") return "(std::sort(" + both_ends(a, ac) + "), 0ULL)";
             if (mname == "rsort") return "(std::sort(" + both_ends(a, ac) + ", " +
                 (a->ew > 64 && !a->elem_is_str && !a->elem_cls ? "[](const auto& _a, const auto& _b) { return _b < _a; }" : "std::greater<>{}") + "), 0ULL)";
             if (mname == "shuffle") return "(std::shuffle(" + ac + ".begin(), " + ac + ".end(), vsim_rt::sv_rng()), 0ULL)";
             if (mname == "unique") return "(vsim_seq_unique(" + ac + "), 0ULL)";
             if (auto reduction=wide_map_reduction(a,ac,mname); !reduction.empty()) return reduction;
+            if (a->elem_is_real && (mname == "sum" || mname == "product")) return real_fold(a, ac, mname);
             if (mname == "sum") return "vsim_seq_sum(" + ac + ")";
             if (mname == "product") return "vsim_seq_product(" + ac + ")";
             if (mname == "min") return "vsim_seq_min(" + ac + ")";
@@ -11472,16 +11566,16 @@ protected:
                 return "([&]() -> uint64_t { vsim_rt::sv_str_" + mname + "_s(" + sr + ", " + integer_argument(args[0]) + "); return 0ULL; }())";
             if (mname == "realtoa" && !args.empty())
                 return "([&]() -> uint64_t { vsim_rt::sv_str_realtoa_s(" + sr + ", std::bit_cast<uint64_t>(static_cast<double>(" + gen_real(args[0]) + "))); return 0ULL; }())";
-            if (mname == "atoi") return "static_cast<uint64_t>(vsim_rt::sv_str_atoi(" + sr + "))";
-            if (mname == "atohex") return "static_cast<uint64_t>(vsim_rt::sv_str_atohex(" + sr + "))";
-            if (mname == "atobin") return "static_cast<uint64_t>(vsim_rt::sv_str_atobin(" + sr + "))";
-            if (mname == "atooct") return "static_cast<uint64_t>(vsim_rt::sv_str_atooct(" + sr + "))";
+            if (mname == "atoi") return "static_cast<uint64_t>(static_cast<uint32_t>(vsim_rt::sv_str_atoi(" + sr + ")))";
+            if (mname == "atohex") return "static_cast<uint64_t>(static_cast<uint32_t>(vsim_rt::sv_str_atohex(" + sr + ")))";
+            if (mname == "atobin") return "static_cast<uint64_t>(static_cast<uint32_t>(vsim_rt::sv_str_atobin(" + sr + ")))";
+            if (mname == "atooct") return "static_cast<uint64_t>(static_cast<uint32_t>(vsim_rt::sv_str_atooct(" + sr + ")))";
             if (mname == "atoreal") return "vsim_rt::sv_str_atoreal(" + sr + ")";
             if (mname == "toupper") return "vsim_rt::sv_str_to_u64(vsim_rt::sv_str_toupper_s(" + sr + "))";
             if (mname == "tolower") return "vsim_rt::sv_str_to_u64(vsim_rt::sv_str_tolower_s(" + sr + "))";
             if (mname == "substr" && args.size() >= 2) return "vsim_rt::sv_str_to_u64(vsim_rt::sv_str_substr_s(" + sr + ", " + as_i64(args[0]) + ", " + as_i64(args[1]) + "))";
-            if (mname == "compare" && !args.empty()) return "static_cast<uint64_t>(vsim_rt::sv_str_compare(" + sr + ", " + gen_str_expr(args[0]) + "))";
-            if (mname == "icompare" && !args.empty()) return "static_cast<uint64_t>(vsim_rt::sv_str_icompare(" + sr + ", " + gen_str_expr(args[0]) + "))";
+            if (mname == "compare" && !args.empty()) return "static_cast<uint64_t>(static_cast<uint32_t>(vsim_rt::sv_str_compare(" + sr + ", " + gen_str_expr(args[0]) + ")))";
+            if (mname == "icompare" && !args.empty()) return "static_cast<uint64_t>(static_cast<uint32_t>(vsim_rt::sv_str_icompare(" + sr + ", " + gen_str_expr(args[0]) + ")))";
             return std::string();
         };
         if (pfx && pfx->object_type() == OT::HierPath) {
@@ -11579,7 +11673,7 @@ protected:
                 return rp.sw();
             }
             case OT::BitSelect: {
-                if (text_of_character(n)) return {8, false};
+                if (text_of_character(n)) return {8, true}; // a byte
                 if (const auto place = solved_place(n)) return *place;
                 if (MixedRecAccess ma = resolve_mixed_rec_access(n); ma.ok) {
                     if (const uint32_t bits = ma.nested_rec && !ma.is_packed_slice ? record_bits(ma.nested_rec) : 0) return {bits, false};
@@ -11590,7 +11684,7 @@ protected:
                 if (b.expr) if (auto m=fixed_member(n)) return {m->array->ew,m->array->esgn};
                 if (auto* a = sequence_row(b.expr)) return {a->ew,a->esgn};
                 if (b.arr) return {b.arr->ew, b.arr->esgn};
-                if (b.sig && b.sig->vkind == 2) return {8, false};
+                if (b.sig && b.sig->vkind == 2) return {8, true};
                 return {1, false};
             }
             case OT::PartSelect: {
@@ -11671,8 +11765,9 @@ protected:
                 if (pfx && (is_str_expr(pfx) || (pfx->object_type() == OT::RefObj && resolve_ref(pfx).sig && resolve_ref(pfx).sig->vkind == 2))) {
                     std::string m = n->name();
                     if (m == "len" || m == "atoi" || m == "atohex" || m == "atobin" || m == "atooct" ||
-                        m == "compare" || m == "icompare" || m == "getc")
+                        m == "compare" || m == "icompare")
                         return {32, true};
+                    if (m == "getc") return {8, true}; // a byte
                     if (m == "atoreal" || m == "toupper" || m == "tolower" || m == "substr")
                         return {64, false};
                 }
@@ -11973,6 +12068,35 @@ protected:
         return ma.ok && !ma.seq_akind ? ma : MixedRecAccess{};
     }
 
+    enum class RealKind { None, Short, Double };
+
+    // Whether a method of an array returns a real number: an element, or the sum or product of the elements.
+    RealKind real_array_method(const std::string& method, Node* array, Node* with, Node* call) {
+        const bool takes = method == "pop_front" || method == "pop_back";
+        if (!array || (!takes && method != "sum" && method != "product")) return RealKind::None;
+        if (with) {
+            if (takes || !bind_projection(call)) return RealKind::None;
+            return is_real_expr(with) ? RealKind::Double : RealKind::None;
+        }
+        const auto kind = [](bool real, bool is_short) { return !real ? RealKind::None : is_short ? RealKind::Short : RealKind::Double; };
+        if (const Arr* rows = sequence_row(array)) return kind(rows->elem_is_real, rows->elem_is_shortreal);
+        const size_t errors = res_.errors.size();
+        const MixedRecAccess field = resolve_mixed_rec_access(array);
+        while (res_.errors.size() > errors) { errset_.erase(res_.errors.back()); res_.errors.pop_back(); }
+        if (field.ok && field.seq_akind != 0) return kind(field.seq_mf.is_real, field.seq_mf.is_shortreal);
+        const Arr* elements = resolve_arr_expr(array);
+        return elements && !elements->row ? kind(elements->elem_is_real, elements->elem_is_shortreal) : RealKind::None;
+    }
+
+    // The same for a call, also one without parentheses, which the graph gives as a path.
+    RealKind real_array_method(Node* n) {
+        if (n->object_type() == OT::MethodFuncCall) return real_array_method(n->name(), ref1(n, "Prefix"), ref1(n, "With"), n);
+        if (n->object_type() != OT::HierPath) return RealKind::None;
+        const auto path = path_elems(n);
+        return path.size() == 2 && path[1]->object_type() == OT::RefObj && !path[1]->get_field_ref("Actual_group")
+            ? real_array_method(path[1]->name(), path[0], nullptr, n) : RealKind::None;
+    }
+
     bool is_shortreal_expr(Node* n) {
         if (!n) return false;
         switch (n->object_type()) {
@@ -11992,6 +12116,7 @@ protected:
                 return r.sig && r.sig->is_shortreal;
             }
             case OT::HierPath: {
+                if (const auto kind = real_array_method(n); kind != RealKind::None) return kind == RealKind::Short;
                 if (VifAccess va = resolve_vif_member(n); va.ok && !va.all_sigs.empty()) return va.is_shortreal;
                 const size_t nerr = res_.errors.size();
                 if (MixedRecAccess ma = resolve_mixed_record_hier(n); ma.ok) return ma.is_shortreal;
@@ -12006,6 +12131,7 @@ protected:
             }
             case OT::FuncCall:
             case OT::MethodFuncCall: {
+                if (const auto kind = real_array_method(n); kind != RealKind::None) return kind == RealKind::Short;
                 const size_t nerr = res_.errors.size();
                 Fn* f = nullptr;
                 if (n->object_type() == OT::MethodFuncCall) {
@@ -12215,6 +12341,7 @@ protected:
                 return false;
             }
             case OT::HierPath: {
+                if (real_array_method(n) != RealKind::None) return true;
                 if (VifAccess va = resolve_vif_member(n); va.ok && !va.all_sigs.empty()) return va.vkind == 1;
                 // `inst.HZ` (real parameter or real variable of another instance); probe without leaving errors
                 const size_t nerr = res_.errors.size();
@@ -12239,6 +12366,7 @@ protected:
             }
             case OT::FuncCall:
             case OT::MethodFuncCall: {
+                if (real_array_method(n) != RealKind::None) return true;
                 // probe only: an unresolved call (e.g. built-in `randomize()`) must not leave an error behind
                 const size_t nerr = res_.errors.size();
                 Fn* f = nullptr;
@@ -13151,8 +13279,8 @@ protected:
     // before replacing any destination, including the receiver itself.
     // Formatting and assignment share value selection and signed order.
     std::string extremum_scan(Node* prefix, const Arr* a, bool minimum) {
-        if (a->elem_is_real || a->elem_is_str || a->elem_cls || !a->axes.empty() || a->fixed_axes.size()>1) {
-            unsupported(prefix, "extremum requires a flat integral collection");
+        if (a->elem_cls || a->elem_mixed_rec || !a->axes.empty() || a->fixed_axes.size()>1) {
+            unsupported(prefix, "extremum requires a flat collection of numbers or texts");
             return {};
         }
         if (cur_rw_) cur_rw_->reads.insert(a->id);
@@ -13160,9 +13288,9 @@ protected:
         const std::string left = minimum ? "_value" : "_best";
         const std::string right = minimum ? "_best" : "_value";
         const auto key = [&](const std::string& value) {
-            return a->esgn ? "vsim_sext(" + value + ", " + std::to_string(a->ew) + ")" : value;
+            return a->elem_is_real ? stored_real(a, value) : a->elem_is_str ? value : a->esgn ? "vsim_sext(" + value + ", " + std::to_string(a->ew) + ")" : value;
         };
-        const auto less = a->ew > 64
+        const auto less = a->ew > 64 && !a->elem_is_str
             ? left + (a->esgn ? ".slt(" : ".ult(") + right + ")"
             : key(left) + " < " + key(right);
         return "bool _found = false; " + arr_elem_cpp_type(a) +
@@ -13173,7 +13301,11 @@ protected:
 
     // Statements that put the queue a method returns into _found, and the width of its elements. No statements if
     // the call is something else.
-    struct QueueResult { std::string code; uint32_t width = 0; };
+    struct QueueResult {
+        std::string code;
+        uint32_t width = 0;
+        Arr* elements = nullptr; // the array whose elements the queue holds, null for indexes
+    };
     std::optional<QueueResult> queue_result(Node* call) {
         static const std::set<std::string> methods{"find", "find_index", "find_first", "find_first_index", "find_last",
                                                    "find_last_index", "min", "max", "unique", "unique_index"};
@@ -13186,15 +13318,15 @@ protected:
             method = path[1]->name();
         }
         if (!source || !methods.contains(method)) return {};
-        const Arr* a = resolve_arr_expr(source);
+        Arr* a = resolve_arr_expr(source);
         if (!a) return {};
         const bool index = method.ends_with("index");
-        QueueResult result{"", index ? 32 : a->ew};
+        QueueResult result{"", index ? 32 : a->ew, index ? nullptr : a};
         const auto refuse = [&] {
             unsupported(call, "using the result of array method " + method + " directly");
             return result;
         };
-        if (a->elem_cls || a->elem_is_real || a->elem_is_str || !a->axes.empty() || a->row || (index && a->akind == 3)) return refuse();
+        if (!a->axes.empty() || a->row || (index && a->akind == 3)) return refuse();
         if (cur_rw_) cur_rw_->reads.insert(a->id);
         if (has_projection(call)) {
             result.code = "auto _found = " + projection_value(call, nullptr) + "; ";
@@ -13202,7 +13334,16 @@ protected:
         }
         result.code = "std::deque<" + (index ? std::string("uint32_t") : arr_elem_cpp_type(a)) + "> _found; ";
         if (emit_projection(call, "_found", result.code, "")) return result;
-        if (ref1(call, "With") || a->akind == 3) return refuse();
+        if (!index && ref1(call, "With") && a->elem_is_str) {
+            Arr queue = *a;
+            queue.akind = 2;
+            result.code = "std::deque<std::string> _found; { auto& _result = _found; ";
+            if (emit_text_locator(&queue, "_result", call, true, result.code, "")) {
+                result.code += "} ";
+                return result;
+            }
+        }
+        if (ref1(call, "With") || a->akind == 3 || a->elem_cls || a->elem_mixed_rec) return refuse();
         if (method == "min" || method == "max")
             result.code += "auto& _result = _found; { " + extremum_scan(source, a, method == "min") + "if (_found) _result.push_back(_best); } ";
         else if (method == "unique" || method == "unique_index")
@@ -13538,27 +13679,42 @@ protected:
                 Node* source = ref1(a, "Prefix");
                 if (Arr* array = resolve_arr_expr(source)) {
                     const auto value = array->ew > 64 ? "wide(_best.w, " : "u64(_best, ";
+                    const std::string text = array->elem_is_real || array->elem_is_str ? array_element_text(array, "_best")
+                        : "vsim_rt::pattern_hex(vsim_rt::FmtArg::" + std::string(value) + std::to_string(array->ew) + ", false))";
                     list += "vsim_rt::FmtArg::raw_str([&]() { " + extremum_scan(source, array, a->name()=="min") +
-                        "if (!_found) return std::string(\"'{}\"); return \"'{\" + vsim_rt::pattern_hex(vsim_rt::FmtArg::" +
-                        value + std::to_string(array->ew) + ", false)) + \"}\"; }())";
+                        "if (!_found) return std::string(\"'{}\"); return \"'{\" + " + text + " + \"}\"; }())";
                     continue;
                 }
             }
             if (const auto queue = queue_result(a)) {
-                list += "vsim_rt::FmtArg::raw_str([&]() { " + queue->code + "return vsim_rt::sequence_pattern(_found, " +
-                        std::to_string(queue->width) + "); }())";
+                Arr* const from = queue->elements && own_element_text(queue->elements) ? queue->elements : nullptr;
+                list += "vsim_rt::FmtArg::raw_str([&]() { " + queue->code + "return " +
+                        (from ? nested_text("_found", 1, [&](const std::string& e) { return array_element_text(from, e); })
+                              : "vsim_rt::sequence_pattern(_found, " + std::to_string(queue->width) + ")") + "; }())";
                 continue;
             }
             if (auto* outer = sequence_row(a)) {
                 list += "vsim_rt::FmtArg::raw_str([&]() { auto* _row="+bind_row(outer,a).pointer(false)+
-                        "; return _row ? vsim_rt::sequence_pattern(*_row,"+std::to_string(outer->ew)+
-                        ") : std::string(\"'{}\"); }())";
+                        "; return _row ? " + (own_element_text(outer) ? nested_text("(*_row)", 1, [&](const std::string& e) { return array_element_text(outer, e); })
+                                                                     : "vsim_rt::sequence_pattern(*_row,"+std::to_string(outer->ew)+")") +
+                        " : std::string(\"'{}\"); }())";
                 continue;
             }
             if (const auto row = row_copy(a)) {
                 if (!needs_array_text(row->shape)) row->shape->fixed_bounds = ascending_bounds(row->shape);
                 if (has_array_text(row->shape)) list += "vsim_rt::FmtArg::raw_str(" + array_text(row->shape, row->value) + ")";
                 else unsupported(a, "text of a row");
+                continue;
+            }
+            if (Fn* made = a->object_type() == OT::FuncCall || a->object_type() == OT::MethodFuncCall ? resolve_any_fn_call(a) : nullptr;
+                made && (made->fixed_result || made->sequence_result)) {
+                Arr shape = *(made->fixed_result ? made->fixed_result : made->sequence_result);
+                if (!shape.row && !needs_array_text(&shape)) shape.fixed_bounds = ascending_bounds(&shape);
+                if (!has_array_text(&shape)) {
+                    unsupported(a, "text of a function's array");
+                    return {};
+                }
+                list += "vsim_rt::FmtArg::raw_str([&]() -> std::string { const auto _made = " + gen_self(a, self(a)) + "; return " + array_text(&shape, "_made") + "; }())";
                 continue;
             }
             auto* slice = queue_slice(a);
@@ -13621,16 +13777,16 @@ protected:
                 if (ar.arr && ar.arr->akind == 3) {
                     // Keep the two types independent. A string key says nothing
                     // about the value and must not trigger scalar lowering.
-                    const Arr* map = ar.arr;
-                    if (map->key_cls || map->elem_cls) {
+                    Arr* map = ar.arr;
+                    if (map->key_cls) {
                         unsupported(a, "associative pattern with class handles");
                         return {};
                     }
                     const auto width = std::to_string(map->ew);
                     const std::string value = !map->axes.empty()
                         ? "vsim_rt::sequence_pattern(_e.second, " + width + ")"
-                        : map->elem_is_str
-                        ? "vsim_rt::pattern_string(_e.second)"
+                        : own_element_text(map)
+                        ? array_element_text(map, "_e.second")
                         : map->ew > 64
                             ? "vsim_rt::pattern_hex(vsim_rt::FmtArg::wide(_e.second.w, " + width + ", false))"
                             : "vsim_rt::pattern_hex(vsim_rt::FmtArg::u64(_e.second, " + width + ", false))";
@@ -17982,6 +18138,7 @@ protected:
                 std::string ev;
                 if (la->elem_is_str) ev = gen_str_expr(value);
                 else if (la->elem_cls) ev = gen_cls_expr(value, la->elem_cls);
+                else if (la->row || la->elem_mixed_rec || la->elem_is_real) ev = element_value(la, value);
                 else {
                     SW rs = self(value);
                     uint32_t W = std::max(la->ew, rs.w);
@@ -18880,6 +19037,24 @@ protected:
         return false;
     }
 
+    // The array of an object, or behind a virtual interface, that a later store writes. The object is kept until then.
+    struct HeldArray { std::string owner, place; };
+    HeldArray hold_array(const Arr* a, const std::string& place) const {
+        const std::string member = "->" + a->cpp;
+        if (place.ends_with(member)) return {place.substr(0, place.size() - member.size()), "_nk" + member};
+        return cur_cls_ && place == a->cpp ? HeldArray{kSelf, "_nk" + member} : HeldArray{"", place};
+    }
+    bool held_array(Node* path) {
+        return path && path->object_type() == OT::HierPath && (resolve_vif_member(path).proto_arr || resolve_cls_hier(path).field_arr);
+    }
+    // A constructor has no owner to hold yet, so its store happens at once.
+    void emit_held_store(const HeldArray& held, const std::string& store, std::string& o, const std::string& I) {
+        o += I + "  auto _store = " + store + ";\n";
+        o += I + "  " + (held.owner.empty() ? object_put() + "std::move(_store));\n"
+                                          : "if (_nk) " + object_put() + "[_nk, _store]() mutable { _store(); }); else _store();\n");
+        object_nba_ = true;
+    }
+
     // Nonblocking stores that the packed and memory queues cannot hold: strings,
     // handles, events, records with such members, class properties and whole arrays
     // of these. The destination and the value are both taken now, and commit0 does
@@ -18888,6 +19063,7 @@ protected:
         if (!lhs || !rhs || comb || opts_.four_state) return false;
         const auto kind = lhs->object_type();
         if (kind != OT::RefObj && kind != OT::HierPath && kind != OT::BitSelect) return false;
+        if (resolve_fixed_subarray(lhs)) return false; // gen_assign keeps the elements of a row
         const std::string I = ind_s(in);
         const std::string put = std::string(cur_cls_ ? "_g_top->" : "") + "_nba_put(";
         const auto finish = [&] {
@@ -18897,8 +19073,8 @@ protected:
         };
         cur_scope_ = lscope;
 
-        if (Arr* a = kind == OT::RefObj ? resolve_arr_expr(lhs) : nullptr) {
-            if (a->function_local || a->block_array || a->cpp.rfind("f_", 0) == 0 || a->constant_storage) return false;
+        if (Arr* a = kind == OT::RefObj ? resolve_arr_expr(lhs) : nullptr; a && !a->cpp.starts_with("f_")) {
+            if (a->function_local || a->block_array || a->constant_storage) return false;
             const bool words = a->akind == 0 && !a->elem_is_str && !a->elem_is_real && !a->elem_cls && !a->elem_is_event &&
                 !a->elem_mixed_rec && a->elem_vif_def.empty();
             if (words) {
@@ -18921,6 +19097,17 @@ protected:
             }
             o += I + "  auto _nv = std::move(" + dst + "); " + dst + " = std::move(_old);\n";
             o += I + "  " + put + "[_nd = &" + dst + ", _nv = std::move(_nv)]() mutable { *_nd = std::move(_nv); }); }\n";
+            return finish();
+        }
+
+        // An array of an object or behind a virtual interface, in the same way.
+        if (Arr* a = kind == OT::BitSelect ? nullptr : resolve_arr_expr(lhs); a && (kind == OT::RefObj ? cur_cls_ && a->cpp.starts_with("f_") : held_array(lhs))) {
+            const HeldArray held = hold_array(a, arr_expr_cpp(lhs));
+            o += I + "{\n" + (held.owner.empty() ? "" : I + "  auto _nk = " + held.owner + ";\n") + I + "  auto* _na = &" + held.place + ";\n" + I + "  auto _old = *_na;\n";
+            gen_assign(lhs, rhs, true, comb, o, in + 1, lscope, rscope);
+            o += I + "  auto _nv = std::move(*_na);\n" + I + "  *_na = std::move(_old);\n";
+            emit_held_store(held, "[_na, _nv = std::move(_nv)]() mutable { *_na = std::move(_nv); }", o, I);
+            o += I + "}\n";
             return finish();
         }
 
@@ -19377,15 +19564,14 @@ protected:
         // 0d. Partial sub-array store on flattened multi-D fixed array (`data[0] = '{...}`, `dst[i] <= src[j]`)
         if (auto dsub = resolve_fixed_subarray(lhs)) {
             Arr* da = dsub->arr;
-            const bool nba_ok = !opts_.four_state && !dsub->path && !da->function_local && !da->block_array &&
-                da->cpp.rfind("f_", 0) != 0 && da->cpp.find("::") == std::string::npos &&
-                !da->elem_is_str && !da->elem_is_real && !da->elem_cls;
-            if (!blocking && !nba_ok) {
+            const bool nba_ok = !dsub->path && queues_whole(da);
+            const bool later = !blocking && !nba_ok; // Kept with the other stores to objects
+            if (later && (opts_.four_state || (!dsub->path && (da->function_local || da->block_array)))) {
                 unsupported(lhs, "nonblocking fixed sub-array store");
                 cur_scope_ = save;
                 return;
             }
-            if (!blocking) schedules_whole(da);
+            if (!blocking && !later) schedules_whole(da);
             if (cur_rw_) note_subarray(cur_rw_->writes, *dsub);
             const std::string dpfx = "_fd_" + std::to_string(next_name_++);
             o += I + "{\n";
@@ -19457,6 +19643,8 @@ protected:
                             o += slot + gen_str_expr(flat_ops[ord]) + ";\n";
                         } else if (da->elem_cls) {
                             o += slot + gen_cls_expr(flat_ops[ord], da->elem_cls) + ";\n";
+                        } else if (da->elem_mixed_rec) {
+                            o += slot + mixed_record_value(da->elem_mixed_rec, flat_ops[ord]) + ";\n";
                         } else if (da->elem_is_real) {
                             o += slot + "static_cast<" + et + ">(" +
                                  real_store_expr(da->elem_is_shortreal, gen_real(flat_ops[ord])) + ");\n";
@@ -19502,6 +19690,18 @@ protected:
                 }
             };
             load_tmp(load_tmp, rhs, I + "  ");
+            if (later) {
+                const HeldArray held = hold_array(da, dst_ac);
+                if (!held.owner.empty()) o += I + "  auto _nk = " + held.owner + ";\n";
+                o += I + "  auto* _na = &" + held.place + ";\n";
+                std::string store = "[_na, _first = " + dpfx + "_base, _some = " + dpfx + "_ok, _tmp]() mutable { if (_some) { ";
+                for (int64_t ord = 0; ord < dsub->sub_depth; ++ord)
+                    store += "(*_na)[static_cast<size_t>(_first + " + std::to_string(map_fixed_ordinal_to_slot(dsub->rem_bounds, ord)) + ")] = std::move(_tmp[" + std::to_string(ord) + "]); ";
+                emit_held_store(held, store + "} }", o, I);
+                o += I + "}\n";
+                cur_scope_ = save;
+                return;
+            }
             for (int64_t ord = 0; ord < dsub->sub_depth; ++ord)
                 emit_dst_wr(map_fixed_ordinal_to_slot(dsub->rem_bounds, ord), "_tmp[" + std::to_string(ord) + "]", I + "  ");
             o += I + "}\n";
@@ -19847,7 +20047,9 @@ protected:
                         Arr* sa = resolve_arr_expr(mp);
                         if ((sa->ew>64 || la->ew>64) && la->ew!=sa->ew)
                             unsupported(rhs,"incompatible wide extremum destination");
-                        const auto selected = sa->ew>64 ? "_best" : "static_cast<" + arr_elem_cpp_type(la) + ">(" +
+                        const bool same = la->elem_is_real == sa->elem_is_real && la->elem_is_str == sa->elem_is_str && la->elem_is_shortreal == sa->elem_is_shortreal;
+                        if (!same) unsupported(rhs, "extremum into a queue of another type");
+                        const auto selected = sa->ew>64 || sa->elem_is_real || sa->elem_is_str ? "_best" : "static_cast<" + arr_elem_cpp_type(la) + ">(" +
                             (sa->esgn && sa->ew<la->ew ? "vsim_sext(_best," + std::to_string(sa->ew) + ")" :
                              "(_best & " + lit(maskv(la->ew)) + ")") + ")";
                         o += I + "{ " + extremum_scan(mp,sa,mn=="min") + ac + ".clear(); if (_found) " +
@@ -34774,8 +34976,12 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
 )RT";
     }
 
-    std::string vif_sig_cpp_ty(int vkind, uint32_t w, Cls* c, const std::string& vif_def) const {
-        if (vkind == 6) return vif_struct_name(vif_def);
+    std::string vif_sig_cpp_ty(const VifMemberSig& member) const {
+        if (member.mixed_record) return mixed_rec_defs_.at(member.mixed_record).cpp_name;
+        const int vkind = member.vkind;
+        const uint32_t w = member.w;
+        const Cls* c = member.cls;
+        if (vkind == 6) return vif_struct_name({});
         if (vkind == 5) return "vsim_rt::VEvent";
         if (vkind == 3 && c) return "std::shared_ptr<" + c->cpp + ">";
         if (vkind == 2) return "std::string";
@@ -34932,7 +35138,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             o += "    int _inst = -1;\n";
             o += "    const char* _path = \"null\";\n";
             for (const auto& ms : lay.sigs) {
-                const std::string st = vif_sig_cpp_ty(ms.vkind, ms.w, ms.cls, {});
+                const std::string st = vif_sig_cpp_ty(ms);
                 const std::string sn = sanitize(ms.name);
                 o += "    " + st + "* _m_" + sn + " = nullptr;\n";
                 o += "    " + st + "* _n_" + sn + " = nullptr;\n";
@@ -35020,7 +35226,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                         auto jt = nit->second.find(ms.name);
                         if (jt == nit->second.end() || !jt->second.sig || jt->second.sig->local || jt->second.sig->vkind == 6) continue;
                         Sig* s = jt->second.sig;
-                        if (vif_sig_cpp_ty(s->vkind, s->w, s->cls, {}) != vif_sig_cpp_ty(ms.vkind, ms.w, ms.cls, {})) continue;
+                        if (vif_sig_cpp_ty({{}, s->w, s->sgn, s->vkind, s->is_shortreal, s->cls, s->mixed_record}) != vif_sig_cpp_ty(ms)) continue;
                         const std::string sn = sanitize(ms.name);
                         o += "    " + slot + "._m_" + sn + " = &" + s->cpp + "; " + slot + "._n_" + sn + " = &" + ((s->nba && !direct_regs_.count(s->id) && !s->top_port && !s->shadow.empty()) ? s->shadow : s->cpp) + ";\n";
                         if ((timed_masks_ || s->mixed) && s->nba && !s->shadow.empty()) o += "    " + slot + "._p_" + sn + " = &_pending" + std::to_string(s->id) + ";\n";
@@ -35051,7 +35257,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                             auto lit = lay.sig_idx.find(key);
                             if (lit == lay.sig_idx.end()) continue;
                             const auto& ms = lay.sigs[lit->second];
-                            if (vif_sig_cpp_ty(sp->vkind, sp->w, sp->cls, {}) != vif_sig_cpp_ty(ms.vkind, ms.w, ms.cls, {})) continue;
+                            if (vif_sig_cpp_ty({{}, sp->w, sp->sgn, sp->vkind, sp->is_shortreal, sp->cls, sp->mixed_record}) != vif_sig_cpp_ty(ms)) continue;
                             const std::string sn = sanitize(key);
                             o += "    " + slot + "._m_" + sn + " = &" + sp->cpp + "; " + slot + "._n_" + sn + " = &" + sp->cpp + ";\n";
                         }
