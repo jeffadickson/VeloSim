@@ -159,8 +159,17 @@ written out turn by turn, so that each bit it sets can be a variable of its own.
 stored into the undivided vector, which nobody reads. So it was dropped. `written_out_` in `cpp_codegen_loops.inc` keeps the choice of the first pass. After the second pass a
 write to a divided vector that misses its pieces is now an internal error. Any choice that depends on what the first pass learned can fail the same way.
 
+**Open fault: a reset arrives late in OpenTitan.** Found in the waveforms on 2026-12-27, not fixed. At time 10,035 the clock and `rst_ni` fall together. In each reset checker of
+`u_rstmgr_aon` (`u_d0_i2c0.gen_rst_chk`, for example) `prim_rst_sync` then resets its two flops, so `leaf_chk_rst_n` falls too. The flops that it resets in `u_child_handshake`
+(`dst_fsm_cs`, `dst_ack_q`, `req_sync`) follow at 10,040 in VeloSim, at 10,035 in Verilator with and without `-O0`, which is right. So a falling edge that comes out of a flop
+reset in the same time step waits for the next evaluation. 438 values are wrong for five time units; text and cycles (102,709) agree. Seen in the model with waveforms; whether
+the fast model has it too isn't known. A plain chain of such resets works, so the small example is still missing. Start by cutting down `rstmgr_leaf_rst` with a clock and reset driven
+as in `chip_sim_tb.sv`, then look at how rounds after a commit look for new edges (`cpp_codegen_edges.inc`). The list of values, that chain and the scripts are in
+`/mnt/project-files/speed/opentitan-late-reset`. The eight other values, at time 0, are legal: Verilator with `-O0` agrees with VeloSim.
+
 **State on 2026-12-27.** Work pauses at Jeff's wish after this night. The Claude check at 1:10 AM only finds causes and reports them, and changes nothing for speed, until Jeff goes on.
-Then: XiangShan and AXI-Crossbar (both about 0.91 of Verilator's speed) and HammerBlade (0.39) are behind Verilator. NVDLA's waveforms aren't compared, because Verilator's model with
+Then: XiangShan and AXI-Crossbar (both about 0.91 of Verilator's speed) and HammerBlade (0.39) are behind Verilator. The night of December 27 ended at 3:40 AM with the
+native front end (small designs elaborate in under 0.05 s instead of 0.9). C910 got no turn. NVDLA's waveforms aren't compared, because Verilator's model with
 waveforms needs more than its 900 seconds (`LIMITS["verilate"]` in `speed.py`; 1,800 should do). `/mnt/project-files/speed/ideas.md` lists what was tried and what is open.
 
 ## The nightly and the pull request tester (thread "Set up nightly 3 AM regression")
