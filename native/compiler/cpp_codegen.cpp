@@ -32320,6 +32320,11 @@ protected:
             if ((p && word(text[p - 1])) || (end < text.size() && word(text[end]))) continue;
             const auto loaded_by = [&](std::string_view load) { return p >= load.size() && text.compare(p - load.size(), load.size(), load) == 0; };
             if (loaded_by("vsim_ard(") || loaded_by("vsim_ard_w(")) continue;
+            if (loaded_by(">(") && text.compare(end, 7, ".data()") == 0) {
+                // unchecked_load<...>(array.data() + ...) of a loop that calculates several elements at once
+                const size_t load = text.rfind("unchecked_load<", p);
+                if (load != std::string::npos && text.find_first_of("(;\n", load) == p - 1) continue;
+            }
             if (placed && text.compare(end, 3, "[_d") == 0) continue;
             if (p > 1 && end < text.size() && text[end] == ';' && text.compare(p - 2, 2, "= ") == 0) {
                 // `other = array;` reads it, unless that binds a reference that can store.
@@ -32998,7 +33003,8 @@ protected:
             "get64", "resize", "any", "Wide", "vsim_slice_shr", "vsim_sext", "vsim_shl", "vsim_shr", "vsim_sar", "vsim_ard", "vsim_bit", "vsim_rep",
             "vsim_map_rd", "rep_u64", "rep_wide", "zero", "ones", "fromw", "put_u64", "put_wide", "WideJoin", "u64", "wide", "value", "vsim_smod", "vsim_umod", "vsim_sdiv", "vsim_udiv", "vsim_par",
             "vsim_ard_w", "vsim_pick", "vsim_pick_from", "pick", "vsim_bits_back", "bit_product", "VSIM_ONE_BRANCH", "bit", "shl", "shr", "low64", "parity", "put", "sv_tri_resolve_u64", "all",
-            "part", "shift_amount", "sar", "top_bit", "popcnt", "ult", "ule", "ugt", "uge", "slt", "sle", "sgt", "sge", "udiv", "umod", "sdiv", "smod"};
+            "part", "shift_amount", "sar", "top_bit", "popcnt", "ult", "ule", "ugt", "uge", "slt", "sle", "sgt", "sge", "udiv", "umod", "sdiv", "smod",
+            "unchecked_load", "vec", "data", "reduce", "products", "put_lanes"};
         if (reaches_objects(code) || code.find("_ctx") != std::string::npos || code.find("throw") != std::string::npos || code.find("static ") != std::string::npos) return false;
         const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
         for (size_t p = code.find('('); p != std::string::npos; p = code.find('(', p + 1)) {
@@ -35003,6 +35009,16 @@ protected:
     }
 
     // ---------------- assembly ----------------
+    // The text of velosim_simd.hpp.
+    static std::string own_simd() {
+        static constexpr unsigned char text[] = {
+#include "velosim_simd_data.inc"
+        };
+        std::string s(reinterpret_cast<const char*>(text), sizeof text);
+        s.erase(s.find("#pragma once\n"), std::string_view("#pragma once\n").size());
+        return s;
+    }
+
     static void emit_wide_runtime(std::string& o) {
         o += R"RT(
 #if !defined(VSIM_UNROLL)
@@ -35066,24 +35082,10 @@ template <unsigned Bits> struct Wide {
   static constexpr unsigned VW = Blocks ? ((Words + 3u) / 4u) * 4u : Words;
   static constexpr uint64_t Top = (Bits % 64u == 0u) ? ~0ULL : ((1ULL << (Bits % 64u)) - 1ULL);
   alignas(Blocks ? 32 : 16) uint64_t w[VW] = {};
-#if defined(__clang__)
-  typedef uint64_t Block __attribute__((vector_size(32), may_alias));
-  static bool any_bit(const Block& b) { return __builtin_reduce_or(b) != 0; }
-  static Block& block(uint64_t* p) { return *reinterpret_cast<Block*>(p); }
-  static const Block& block(const uint64_t* p) { return *reinterpret_cast<const Block*>(p); }
-#else
-  struct Block {
-    uint64_t w[4];
-    friend Block operator&(const Block& a, const Block& b) { return {{a.w[0] & b.w[0], a.w[1] & b.w[1], a.w[2] & b.w[2], a.w[3] & b.w[3]}}; }
-    friend Block operator|(const Block& a, const Block& b) { return {{a.w[0] | b.w[0], a.w[1] | b.w[1], a.w[2] | b.w[2], a.w[3] | b.w[3]}}; }
-    friend Block operator^(const Block& a, const Block& b) { return {{a.w[0] ^ b.w[0], a.w[1] ^ b.w[1], a.w[2] ^ b.w[2], a.w[3] ^ b.w[3]}}; }
-    Block& operator|=(const Block& b) { return *this = *this | b; }
-  };
-  struct BlockAt { uint64_t* p; void operator=(const Block& b) { for (unsigned i = 0; i < 4; ++i) p[i] = b.w[i]; } };
-  static bool any_bit(const Block& b) { return (b.w[0] | b.w[1] | b.w[2] | b.w[3]) != 0; }
-  static BlockAt block(uint64_t* p) { return {p}; }
-  static Block block(const uint64_t* p) { return {{p[0], p[1], p[2], p[3]}}; }
-#endif
+  using Block = vsim_simd::vec<uint64_t, 4>;
+  static bool any_bit(const Block& b) { return vsim_simd::reduce(b, std::bit_or<>{}) != 0; }
+  Block block(unsigned i) const { return vsim_simd::unchecked_load<Block>(w + i, 4); }
+  void block(unsigned i, const Block& b) { vsim_simd::unchecked_store(b, w + i, 4); }
   constexpr void norm() { w[Words - 1] &= Top; }
   static Wide zero() { return Wide(); }
   static Wide ones() { Wide r; for (unsigned i = 0; i < Words; ++i) r.w[i] = ~0ULL; r.norm(); return r; }
@@ -35138,27 +35140,27 @@ template <unsigned Bits> struct Wide {
     }
   }
   friend Wide operator&(const Wide& a, const Wide& b) { Wide r;
-    if constexpr (Words > 16u) { for (unsigned i = 0; i < VW; i += 4) block(r.w + i) = block(a.w + i) & block(b.w + i); }
+    if constexpr (Words > 16u) { for (unsigned i = 0; i < VW; i += 4) r.block(i, a.block(i) & b.block(i)); }
     else { for (unsigned i = 0; i < Words; ++i) r.w[i] = a.w[i] & b.w[i]; }
     return r; }
   friend Wide operator|(const Wide& a, const Wide& b) { Wide r;
-    if constexpr (Words > 16u) { for (unsigned i = 0; i < VW; i += 4) block(r.w + i) = block(a.w + i) | block(b.w + i); }
+    if constexpr (Words > 16u) { for (unsigned i = 0; i < VW; i += 4) r.block(i, a.block(i) | b.block(i)); }
     else { for (unsigned i = 0; i < Words; ++i) r.w[i] = a.w[i] | b.w[i]; }
     return r; }
   friend Wide operator^(const Wide& a, const Wide& b) { Wide r;
-    if constexpr (Words > 16u) { for (unsigned i = 0; i < VW; i += 4) block(r.w + i) = block(a.w + i) ^ block(b.w + i); }
+    if constexpr (Words > 16u) { for (unsigned i = 0; i < VW; i += 4) r.block(i, a.block(i) ^ b.block(i)); }
     else { for (unsigned i = 0; i < Words; ++i) r.w[i] = a.w[i] ^ b.w[i]; }
     return r; }
   friend Wide operator~(const Wide& a) { Wide r; for (unsigned i = 0; i < Words; ++i) r.w[i] = ~a.w[i]; r.norm(); return r; }
   friend bool operator==(const Wide& a, const Wide& b) {
-    if constexpr (Blocks) { Block d{}; for (unsigned i = 0; i < VW; i += 4) d |= block(a.w + i) ^ block(b.w + i); return !any_bit(d); }
+    if constexpr (Blocks) { Block d{}; for (unsigned i = 0; i < VW; i += 4) d |= a.block(i) ^ b.block(i); return !any_bit(d); }
     else { uint64_t d = 0; for (unsigned i = 0; i < Words; ++i) d |= a.w[i] ^ b.w[i]; return d == 0; }
   }
   friend bool operator<(const Wide& a, const Wide& b) { return a.ult(b); }
   // The value whose unsigned order is the signed order of this one.
   Wide ordered() const { Wide r = *this; r.w[(Bits - 1u) / 64u] ^= 1ULL << ((Bits - 1u) % 64u); return r; }
   bool any() const {
-    if constexpr (Blocks) { Block d{}; for (unsigned i = 0; i < VW; i += 4) d |= block(w + i); return any_bit(d); }
+    if constexpr (Blocks) { Block d{}; for (unsigned i = 0; i < VW; i += 4) d |= block(i); return any_bit(d); }
     else { uint64_t d = 0; for (unsigned i = 0; i < Words; ++i) d |= w[i]; return d != 0; }
   }
   bool all() const { return *this == ones(); }
@@ -35657,7 +35659,10 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         o += "static inline constexpr int64_t vsim_sext_c(uint64_t v, unsigned w) { return (w == 0u || w >= 64u) ? static_cast<int64_t>(v) : static_cast<int64_t>(v << (64u - w)) >> (64u - w); }\n";
         o += "struct Nba { uint32_t idx; uint64_t mask; uint64_t val; };\n" + nba_types();
         o += "}\n";
-        if (any_wide_) emit_wide_runtime(o);
+        if (any_wide_) {
+            if (!compat() && !has_dpi_) o += own_simd(); // Such a model is a single file without the runtime headers.
+            emit_wide_runtime(o);
+        }
         const size_t wide_insert_pos = o.size();
         o += "\n";
         if (has_dpi_ || !opts_.dpi_header_filename.empty()) {
@@ -37688,7 +37693,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         }
         // Wide constants/temporaries can appear without any wide signal; emit the runtime on demand.
         if (!any_wide_ && (o.find("vsim_rt::Wide<") != std::string::npos || o.find("vsim_rt::wide_const<") != std::string::npos || o.find("vsim_rt::WideJoin<") != std::string::npos)) {
-            std::string rt;
+            std::string rt = compat() || has_dpi_ ? "" : own_simd();
             emit_wide_runtime(rt);
             o.insert(wide_insert_pos, rt);
         }

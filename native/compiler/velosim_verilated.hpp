@@ -56,13 +56,7 @@
 #include <coroutine>
 #endif
 
-#if defined(__AVX2__)
-#include <immintrin.h>
-#elif defined(__SSE2__) || defined(_M_X64)
-#include <emmintrin.h>
-#elif defined(__ARM_NEON) && defined(__aarch64__)
-#include <arm_neon.h>
-#endif
+#include "velosim_simd.hpp"
 
 #if defined(__clang__)
 // SystemVerilog rounds the result of every operator on reals. Without this, a processor that can multiply and add in one step
@@ -3823,37 +3817,8 @@ template<size_t Bytes, size_t... Counts> constexpr std::array<RegisterBlocks, (B
 
 // One bit for each of 64 bytes that differ.
 inline uint64_t differing_bytes(const unsigned char* a, const unsigned char* b) {
-#if defined(__AVX2__)
-    const auto half = [&](size_t at) {
-        const __m256i x = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + at)), y = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b + at));
-        return static_cast<uint64_t>(static_cast<uint32_t>(~_mm256_movemask_epi8(_mm256_cmpeq_epi8(x, y))));
-    };
-    return half(0) | half(32) << 32;
-#elif defined(__SSE2__) || defined(_M_X64)
-    const auto quarter = [&](size_t at) {
-        const __m128i x = _mm_loadu_si128(reinterpret_cast<const __m128i*>(a + at)), y = _mm_loadu_si128(reinterpret_cast<const __m128i*>(b + at));
-        return static_cast<uint64_t>(_mm_movemask_epi8(_mm_cmpeq_epi8(x, y)));
-    };
-    return ~(quarter(0) | quarter(16) << 16 | quarter(32) << 32 | quarter(48) << 48);
-#elif defined(__ARM_NEON) && defined(__aarch64__)
-    // NEON has no instruction that collects one bit per byte. Each byte keeps the bit of its place, and adding neighbors
-    // three times brings 64 of them together.
-    const uint8x16_t place = vreinterpretq_u8_u64(vdupq_n_u64(0x8040201008040201ULL));
-    const auto quarter = [&](size_t at) { return vandq_u8(vmvnq_u8(vceqq_u8(vld1q_u8(a + at), vld1q_u8(b + at))), place); };
-    const uint8x16_t low = vpaddq_u8(quarter(0), quarter(16)), high = vpaddq_u8(quarter(32), quarter(48));
-    const uint8x16_t bits = vpaddq_u8(low, high);
-    return vgetq_lane_u64(vreinterpretq_u64_u8(vpaddq_u8(bits, bits)), 0);
-#else
-    uint64_t bits = 0;
-    for (size_t at = 0; at < 64; at += 8) {
-        uint64_t x, y;
-        std::memcpy(&x, a + at, 8);
-        std::memcpy(&y, b + at, 8);
-        if (x == y) continue;
-        for (size_t i = 0; i < 8; ++i) bits |= static_cast<uint64_t>(a[at + i] != b[at + i]) << (at + i);
-    }
-    return bits;
-#endif
+    using Bytes = vsim_simd::vec<unsigned char, 64>;
+    return ~(vsim_simd::unchecked_load<Bytes>(a, 64) == vsim_simd::unchecked_load<Bytes>(b, 64)).to_ullong();
 }
 
 // The same for the end of a struct. Apart, because a compiler keeps less in registers around the loop over all blocks with it.

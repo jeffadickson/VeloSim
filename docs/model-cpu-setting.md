@@ -67,8 +67,66 @@ Larger gains need loops that the compiler can vectorize in the first place, whic
 - An array that a clock rewrites largely, such as a delay line, gets a second array for its nonblocking assignments. The commit copies the range
   that was written. Memories with a write or two per clock keep the queue of updates.
 
+- A loop that calculates (`sum += a[i] * b[i]`, or `state[i] <= state[i+1] + x * c[i]`) is written with vector types, eight elements at a time, or
+  sixteen for bytes. See the next section. Loops that only move elements, or use operators without such a form, stay plain loops.
+
 ## std::simd
 
-Not used in the generated models. Clang 19 with libstdc++ 13 has only `<experimental/simd>`. libc++ lists `std::simd` without a status, and
-libstdc++ gained `<simd>` in GCC 16. The release notes of Visual Studio's build tools 14.52 don't mention it, so expect Clang on Windows, which uses the
-Microsoft library, to lack it. `native/rtl/runtime.h` uses it when present. In the model code the place it could serve is the `Wide` type in `cpp_codegen.cpp`.
+Generated models use the names and meaning of C++26's `std::simd` for vectors, through `native/compiler/velosim_simd.hpp`: comparing registers for changes, `Wide`
+values, and loops over arrays (`Lanes` and what follows it in `cpp_codegen_loops.inc`). `vsim_simd` is `std::simd` itself where the library has it. Elsewhere the header
+defines the few parts that models need, with the vector types of Clang and GCC, or plain arrays.
+
+As of December 27, 2026 the library has it only in GCC 16 on x86-64 (libstdc++'s `<simd>` needs SSE2 and C++26's expansion statements):
+
+| | std::simd |
+|---|---|
+| GCC 16.2, x86-64, also MSYS2 on Windows | yes |
+| GCC 16.2, ARM | no |
+| Clang 19 and 23 with libstdc++ 16 | no, they lack expansion statements |
+| Clang with libc++ (Apple) | no |
+| Clang or cl with Microsoft's library | no |
+
+`VELOSIM_OWN_SIMD` selects our version with GCC 16 too. The probe `vectorloops` gives the same checksum as Verilator with either, with Clang 19 and 23, GCC 13 and 16, AVX2,
+and on emulated ARM. `products` multiplies 16-bit factors in lanes of 64 bits from SSE4.1 on, because `vpmuldq` is faster than `vpmulld`.
+
+Speed against the code before (medians of 21 to 25 paired runs, one thread, Clang 19):
+
+| Design | portable | x86-64-v3 |
+|---|---|---|
+| FIR-direct | 1.17 | 1.00 |
+| FIR-bank | 1.05 | 1.07 |
+| FFT-parallel (from the loop hint below) | 1.28 | 1.31 |
+| 21 other designs | 0.98 to 1.02 | not measured |
+
+Two copies of one program differ by up to 2.5% here. Sixteen lanes of 32 bits were slower than eight. GCC 16 isn't the better compiler for models: on ten designs it ran
+at 0.53 (ChaCha20) to 1.31 (SHA256) of Clang 19's speed, at 0.80 for VeeR EH1. Clang 23 was at 0.98 to 1.07.
+
+A text pass that looks for stores (`stores_array`) has to know `unchecked_load<...>(array.data() + ...)` as a load. It didn't at first, the delay lines went back to queues, and
+FIR-bank took 16 times as long.
+
+## Loop hints
+
+Measured again on December 27, 2026 on the 24 usual designs. 12 of them have loops of the design left in the model, and so has OpenTitan (402). C910 and XiangShan have none.
+
+- No hint, `unroll(full)` everywhere, and `vectorize(enable) interleave(enable)` give the same program for CVFPU, Ethernet10G, FIR-bank, Ibex, NoC-8x8 and biRISC-V.
+- `vectorize(enable)` was never faster. It ran FIR-direct at 0.63 of the speed: Clang vectorizes the loop by itself, and in a better way.
+- `unroll(full)` on all loops: FIR-direct 1.03, all others equal within the noise.
+- The hint that models had, for loops over parts of vectors with up to 64 turns, cost FFT-parallel a quarter of its speed (two loops with 64 turns). It now stops at 16 turns, where it saves
+  up to 2% of the instructions of VeeR EH1. `Wide` keeps its hints.
+
+## Other parts of C++26
+
+What could serve the generated code, besides `std::simd`. Checked with Clang 19 and 23 and GCC 16.
+
+| Feature | Use | State |
+|---|---|---|
+| `#embed` | The tool could embed its runtime headers without CMake's conversion | Clang 19, GCC 15 |
+| `static_assert` with a computed message, `= delete("reason")` | Clearer errors when a model meets the wrong runtime | Clang 19 |
+| `_` as a name that isn't used, pack indexing | Shorter generated and runtime code | Clang 19, GCC 14 and 15 |
+| Loops without end are defined (P2809) | A design's `forever` can't be removed by the compiler | Clang 19, GCC 14 |
+| Uninitialized locals are "erroneous", no longer undefined (P2795) | Safer, but GCC 16 fills local arrays with zeros under `-std=c++26`. No cost on ChaCha20 and FIR-bank. `[[indeterminate]]` stops it for an array that is written first; Clang 23 ignores that with a warning | GCC 16 |
+| `std::inplace_vector` | Update queues with a fixed limit, without heap memory | libstdc++ 16 only |
+| `std::function_ref` | Callbacks of the runtime without a copy or heap memory | libstdc++ 16 only for now |
+| Contracts, reflection | Reflection could list signals for VPI and saved states. The generator already writes those lists | not in Clang |
+
+Saturating arithmetic, `std::hive` and `std::execution` solve nothing that models have.

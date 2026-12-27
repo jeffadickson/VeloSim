@@ -44,6 +44,9 @@ namespace {
 const unsigned char kRuntimeHpp[] = {
 #include "velosim_verilated_data.inc"
     0x00};
+const unsigned char kSimdHpp[] = {
+#include "velosim_simd_data.inc"
+    0x00};
 const unsigned char kLvHpp[] = {
 #include "velosim_lv_data.inc"
     0x00};
@@ -775,6 +778,7 @@ int run(int argc, char** argv) {
             if (stats_file) write_text(dir / (cls + "__stats.txt"), velosim::compiler::stats_report(r));
             write_text(dir / (cls + ".hpp"), "#pragma once\n#include \"" + cls + ".h\"\n");
             write_text(dir / "velosim_verilated.hpp", std::string(reinterpret_cast<const char*>(kRuntimeHpp), sizeof(kRuntimeHpp) - 1));
+            write_text(dir / "velosim_simd.hpp", std::string(reinterpret_cast<const char*>(kSimdHpp), sizeof(kSimdHpp) - 1)); // Included by the runtime header.
             if (four_state) write_text(dir / "velosim_lv.hpp", std::string(reinterpret_cast<const char*>(kLvHpp), sizeof(kLvHpp) - 1));
             if (r.header_source.find("#include \"velosim_solver.hpp\"") != std::string::npos)
                 write_text(dir / "velosim_solver.hpp", std::string(reinterpret_cast<const char*>(kSolverHpp), sizeof(kSolverHpp) - 1));

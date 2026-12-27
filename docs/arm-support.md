@@ -5,7 +5,8 @@ VeloSim and the models it generates are meant to build with Clang on x86-64 and 
 ## Rules for processor-specific code
 
 - Generated code contains no processor-specific instructions of its own. It calls small functions of the runtime.
-- Inside those functions, prefer plain C++, `unsigned __int128` and Clang's vector types (`__attribute__((vector_size(16)))`). One source
+- Inside those functions, prefer plain C++, `unsigned __int128` and the vectors of `velosim_simd.hpp`, which has the names of `std::simd`. No library
+  has `std::simd` for ARM yet, so there the header's own version is used. One source
   then becomes SSE2, AVX2 or NEON. Clang turns `lo >> s | hi << 1 << (63 - s)` into `shrd` on x86-64. ARM has a double-width shift
   (`extr`) for fixed amounts only; for others Clang emits five simple instructions.
 - Use intrinsics only where a measurement shows a gain, with a plain version below. `tests/native/processor_tests.cpp` compares each of

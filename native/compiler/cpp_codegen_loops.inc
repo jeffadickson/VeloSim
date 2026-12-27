@@ -589,6 +589,141 @@
         return true;
     }
 
+    // ---- Loops as vectors ----
+    // `for (...) state[i] <= state[i+1] + x * c[i];` and `for (...) sum += line[i] * c[i];` calculate several elements at
+    // once in the vectors of velosim_simd.hpp, which are std::simd where a compiler has it. That leaves nothing for the
+    // compiler to guess. Lanes hold values cut to their size, so only operators whose low bits follow from the low
+    // bits of the operands fit. Any other loop stays as it is, and so does one that only moves elements.
+    struct Lanes {
+        int bits = 0, count = 0;
+        std::string of(const std::string& type) const { return "vsim_simd::vec<" + type + ", " + std::to_string(count) + ">"; }
+        std::string type() const { return "uint" + std::to_string(bits) + "_t"; }
+    };
+    static int storage_bits(uint32_t w) { return w <= 8 ? 8 : w <= 16 ? 16 : w <= 32 ? 32 : 64; }
+
+    // The elements that the turns of the innermost loop select one after the other.
+    std::optional<std::string> element_lanes(Node* n, const Lanes& lanes, const std::string& to, int to_bits, bool sign) {
+        if (n->object_type() != OT::BitSelect) return std::nullopt;
+        const Node* group = ref1(n, "Actual_group");
+        const Ref b = base_of(n);
+        const Arr* a = b.arr;
+        if (!a || a->ew > 64 || (group && group->object_type() == OT::HierPath)) return std::nullopt;
+        const std::string stored = "uint" + std::to_string(storage_bits(a->ew)) + "_t";
+        const auto offset = certain_offset(a, ref1(n, "VpiIndex"));
+        if (!offset || arr_elem_cpp_type(a) != stored || self(n).w != a->ew) return std::nullopt;
+        const auto by = offset->factors.find(innermost_);
+        if (by == offset->factors.end() || by->second != 1) return std::nullopt;
+        std::string text = "vsim_simd::unchecked_load<" + lanes.of(stored) + ">(" + selected_storage(n, b.arr) + ".data() + " + affine_text(*offset) + ", " + std::to_string(lanes.count) + ")";
+        const int from = storage_bits(a->ew);
+        if (sign && static_cast<int>(a->ew) < to_bits) {
+            if (static_cast<int>(a->ew) != from) return std::nullopt; // The sign isn't at the top of the lane.
+            text = lanes.of(stored.substr(1)) + "(" + text + ")";
+        }
+        return from == to_bits && to[0] == 'u' ? text : lanes.of(to) + "(" + text + ")";
+    }
+
+    // The value of an expression in lanes. Bits above `w` may be anything.
+    std::optional<std::string> lane_value(Node* n, uint32_t w, bool sign, const Lanes& lanes, const std::string& index, bool& calculates, int depth = 0) {
+        if (!n || depth > 8 || is_real_expr(n)) return std::nullopt;
+        if (const std::string one = gen(n, w, sign); !names(one, index)) {
+            if (one.find("[&]") != std::string::npos) return std::nullopt;
+            return lanes.of(lanes.type()) + "(static_cast<" + lanes.type() + ">(" + one + "))";
+        }
+        if (auto elements = element_lanes(n, lanes, lanes.type(), lanes.bits, sign)) return elements;
+        if (n->object_type() != OT::Operation) return std::nullopt;
+        const auto parts = lst(n, "Operands");
+        const int64_t op = n->get_field_int("VpiOpType");
+        // A cast that keeps all bits that count: a wider or equal type with the same sign.
+        if (op == V::VpiCastOp) {
+            const SW to = self(n), from = parts.size() == 1 ? self(parts[0]) : SW{};
+            if (!from.w || to.s != from.s || to.w < std::min<uint32_t>(w, static_cast<uint32_t>(lanes.bits)) || (from.w < w && from.s != sign)) return std::nullopt;
+            return lane_value(parts[0], std::max(from.w, to.w), from.s, lanes, index, calculates, depth + 1);
+        }
+        const auto part = [&](size_t i) { return lane_value(parts[i], w, sign, lanes, index, calculates, depth + 1); };
+        calculates = true;
+        if (parts.size() == 1 && (op == V::VpiBitNegOp || op == V::VpiMinusOp)) {
+            const auto value = part(0);
+            return value ? std::optional((op == V::VpiBitNegOp ? "(~" : "(-") + *value + ")") : std::nullopt;
+        }
+        const char* sign_of = op == V::VpiAddOp ? " + " : op == V::VpiSubOp ? " - " : op == V::VpiMultOp ? " * " :
+            op == V::VpiBitAndOp ? " & " : op == V::VpiBitOrOp ? " | " : op == V::VpiBitXorOp ? " ^ " : nullptr;
+        if (!sign_of || parts.size() != 2) return std::nullopt;
+        if (op == V::VpiMultOp && lanes.bits == 64) {
+            const std::string type = sign ? "int16_t" : "uint16_t";
+            const auto narrow = [&](Node* side) -> std::optional<std::string> {
+                while (side && side->object_type() == OT::Operation && side->get_field_int("VpiOpType") == V::VpiCastOp) { // to a wider type
+                    const auto of = lst(side, "Operands");
+                    if (of.size() != 1 || is_real_expr(side) || self(side).s != self(of[0]).s || self(side).w < self(of[0]).w) return std::nullopt;
+                    side = of[0];
+                }
+                if (!side || side->object_type() == OT::Operation || is_real_expr(side) || !self(side).w || self(side).w > 16 || self(side).s != sign) return std::nullopt;
+                if (const std::string one = gen(side, 16, sign); !names(one, index))
+                    return one.find("[&]") == std::string::npos ? std::optional(lanes.of(type) + "(static_cast<" + type + ">(" + one + "))") : std::nullopt;
+                return element_lanes(side, lanes, type, 16, sign);
+            };
+            const auto left = narrow(parts[0]), right = left ? narrow(parts[1]) : left;
+            if (right) return "vsim_rt::products<" + lanes.of("uint64_t") + ">(" + *left + ", " + *right + ")";
+        }
+        const auto left = part(0), right = left ? part(1) : left;
+        return right ? std::optional("(" + *left + sign_of + *right + ")") : std::nullopt;
+    }
+
+    bool may_use_lanes(const CountedLoop& loop, uint64_t turns) const {
+        return turns >= 8 && (loop.step == 1 || loop.step == -1) && (compat() || has_dpi_); // Others have no runtime headers.
+    }
+
+    // The statement of a loop that adds up `sum`, or nothing. `rest` is the first turn left for a plain loop.
+    std::string sum_lanes(const Accumulation& sum, const CountedLoop& loop, uint64_t turns, const std::string& index, const std::string& total, uint32_t w, int in, int64_t& rest) {
+        if (!may_use_lanes(loop, turns)) return {};
+        const Lanes lanes{w <= 32 ? 32 : 64, 8};
+        bool calculates = false;
+        const auto value = lane_value(sum.value, sum.context.w, sum.context.s, lanes, index, calculates);
+        if (!value) return {};
+        const int64_t first = std::min(loop.first, loop.last);
+        rest = first + static_cast<int64_t>(turns / 8 * 8);
+        const std::string I = ind_s(in), all = "_lanes" + std::to_string(next_tmp_++);
+        return I + lanes.of(lanes.type()) + " " + all + "(" + lanes.type() + "{0});\n" +
+            I + "for (int32_t " + index + " = " + std::to_string(first) + "; " + index + " < " + std::to_string(rest) + "; " + index + " += 8) " + all + " += " + *value + ";\n" +
+            I + total + " += vsim_simd::reduce(" + all + ");\n";
+    }
+
+    // The same for a loop that stores whole elements at the end of the time step. Such a turn reads nothing that another
+    // one writes, so the last vector may repeat some of them.
+    std::string store_lanes(Node* body, const CountedLoop& loop, uint64_t turns, const std::string& index, int in) {
+        Node* s = only_statement(body);
+        if (!s || !may_use_lanes(loop, turns) || s->object_type() != OT::Assignment || s->get_field_bool("VpiBlocking")) return {};
+        const int64_t op = s->get_field_int("VpiOpType");
+        Node *target = ref1(s, "Lhs"), *source = ref1(s, "Rhs");
+        if ((op != 0 && op != V::VpiAssignmentOp) || !source || !target || target->object_type() != OT::BitSelect || is_real_expr(source)) return {};
+        const Arr* a = base_of(target).arr;
+        const auto offset = a && a->ew <= 64 ? certain_offset(a, ref1(target, "VpiIndex")) : std::nullopt;
+        if (!offset) return {};
+        const auto by = offset->factors.find(loop.index);
+        if (by == offset->factors.end() || by->second != 1) return {};
+        const int bits = storage_bits(a->ew);
+        const Lanes lanes{bits, bits == 8 && turns >= 16 ? 16 : 8};
+        const SW type = self(source);
+        bool calculates = false;
+        auto value = lane_value(source, std::max(type.w, a->ew), type.s, lanes, index, calculates);
+        if (!value || !calculates) return {};
+        if (static_cast<int>(a->ew) != bits) value = "(" + *value + " & " + lanes.of(lanes.type()) + "(" + lanes.type() + "{" + lit(maskv(a->ew)) + "}))";
+        const int64_t first = std::min(loop.first, loop.last), last = std::max(loop.first, loop.last), n = lanes.count;
+        const int64_t whole = first + (static_cast<int64_t>(turns) / n - 1) * n; // where the last vector starts that repeats nothing
+        const std::string next = whole + n - 1 == last ? index + " += " + std::to_string(n)
+            : index + " = " + index + " == " + std::to_string(whole) + " ? " + std::to_string(last - n + 1) + " : " + index + " + " + std::to_string(n);
+        return ind_s(in) + "for (int32_t " + index + " = " + std::to_string(first) + "; " + index + " <= " + std::to_string(last) + "; " + next + ") q_" + a->cpp +
+            ".put_lanes(" + affine_text(*offset) + ", " + *value + ");\n";
+    }
+    std::string vector_form(Node* s, const CountedLoop& loop, uint64_t turns, const std::string& index, int in) {
+        Node* const scope = std::exchange(cur_scope_, s); // as gen_loop_body sets it
+        std::string text = store_lanes(ref1(s, "VpiStmt"), loop, turns, index, in);
+        cur_scope_ = scope;
+        return text;
+    }
+
+    // The hint saves up to 2% of the instructions of loops with few turns. Of two loops with 64 turns, a checksum and a
+    // random number, it made code that runs FFT-parallel 1.3 times slower.
+    static constexpr uint64_t kUnrolledTurns = 16;
     static constexpr size_t kUnrolledSize = 256 * 1024; // Characters of code that a loop may turn into
     bool selects_record_ = false;                       // the current loop selects bits of a wide wire at a position it calculates
     size_t unrolled_size_ = 0;                          // of the unrolled loops within the current one
@@ -747,8 +882,13 @@
         } else if (!value.empty()) {
             Sig* to = resolve_ref(sum->target).sig;
             const std::string total = "_sum" + std::to_string(next_tmp_++), type = to->w <= 32 ? "uint32_t" : "uint64_t";
-            o += I + "{\n" + I + "  " + type + " " + total + " = static_cast<" + type + ">(" + rd(to) + ");\n" + I + "  " + head;
-            o += I + "    " + total + " += static_cast<" + type + ">(" + low_bits(value, maskv(to->w)) + ");\n" + I + "  }\n";
+            int64_t rest = 0;
+            Node* const scope = std::exchange(cur_scope_, s);
+            const std::string lanes = sum_lanes(*sum, *loop, turns, index, total, to->w, in + 1, rest);
+            cur_scope_ = scope;
+            o += I + "{\n" + I + "  " + type + " " + total + " = static_cast<" + type + ">(" + rd(to) + ");\n" + lanes;
+            if (!lanes.empty()) head = "for (int32_t " + index + " = " + std::to_string(rest) + "; " + index + " <= " + std::to_string(std::max(loop->first, loop->last)) + "; " + index + " += 1) {\n";
+            if (lanes.empty() || turns % 8) o += I + "  " + head + I + "    " + total + " += static_cast<" + type + ">(" + low_bits(value, maskv(to->w)) + ");\n" + I + "  }\n";
             emit_store(parse_lv(sum->target), and_mask("static_cast<uint64_t>(" + total + ")", to->w), false, comb, o, in + 1);
             o += I + "}\n";
         } else {
@@ -762,11 +902,11 @@
             gen_loop_body(s, [&](Node* statement) { gen_stmt(statement, text, in + 1, comb); });
             if (search) loop_exits_.erase(search->hit);
             const size_t size = (text.size() + unrolled_size_) * turns;
-            const bool unroll = turns > 1 && turns <= 64 && size <= kUnrolledSize && gains_from_unrolling(text, index);
+            const bool unroll = turns > 1 && turns <= kUnrolledTurns && size <= kUnrolledSize && gains_from_unrolling(text, index);
             // Once written out, a loop stays so in the next pass: split_buses() counts on it, although a wire that turned
             // out to be a register no longer shows as one here.
             const std::pair<const Node*, const Sig*> place{s, loop->index};
-            if (!search && (written_out_.contains(place) || (unroll && comb && selects_record_ && turns <= 16 && may_drop_wires()))) {
+            if (!search && (written_out_.contains(place) || (unroll && comb && selects_record_ && may_drop_wires()))) {
                 written_out_.insert(place);
                 // Written out, every turn uses parts of a record or a wide bus at constant positions. See split_buses().
                 *cur_rw_ = before;
@@ -782,6 +922,7 @@
                 }
                 o += text;
             }
+            else if (const std::string lanes = search || stores.size() != 1 ? "" : vector_form(s, *loop, turns, index, in); !lanes.empty()) o += lanes;
             else o += I + (unroll ? "VSIM_UNROLL " : "") + head + text + I + "}\n";
             unrolled_size_ = outer_size + (unroll ? size : unrolled_size_);
             selects_record_ |= outer_selects;
@@ -815,6 +956,7 @@ private:
 template <uint64_t Mask, class Queue = std::vector<Nba>> struct NbaQueue : Queue {
   using Queue::Queue;
   void put(int64_t i, uint64_t v) { this->push_back({static_cast<uint32_t>(i), Mask, v}); }
+  template <class V> void put_lanes(int64_t i, const V& v) { for (int n = 0; n < V::size(); ++n) put(i + n, v[n]); }
   void wrote(int64_t, int64_t) {}
   template <class From> void assign(const From& from) {
     for (uint32_t i = 0; i < from.size(); ++i) put(i, static_cast<uint64_t>(from[i]));
@@ -841,6 +983,7 @@ template <class T, size_t N, bool Whole> struct NbaCopy {
   std::array<T, N> next{};
   uint32_t first = N, end = 0;
   void put(int64_t i, uint64_t v) { next[static_cast<size_t>(i)] = static_cast<T>(v); }
+  template <class V> void put_lanes(int64_t i, const V& v) { unchecked_store(v, next.data() + i, V::size()); }
   void wrote(int64_t low, int64_t high) {
     first = std::min(first, static_cast<uint32_t>(low));
     end = std::max(end, static_cast<uint32_t>(high) + 1);

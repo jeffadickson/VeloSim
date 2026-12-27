@@ -215,3 +215,22 @@ Only comments of jeffadickson count. Comments that a cloud session posts are alt
 - Read the night of December 27. Check in `history.txt` that every step has its line, and whether the proofs' full table got done by 6:20. It took 50 minutes on
   a busy PC. If it never gets done, move it to a time of its own.
 - `/test drivers` hasn't been tried on a pull request yet.
+
+## Vector types and loop hints (thread "Speed up models with vector instructions")
+
+Jeff asked on 2026-12-27 for C++26 in the emitted code, above all `std::simd` types "so that we know what it's doing", and for loop hints to be measured again.
+The switch of the models to `-std=c++26` is the work of the thread "Use LogForge and RailwayForge across VeloSim". Models compile as C++20 and as C++26 here.
+
+**What there is.** `native/compiler/velosim_simd.hpp` has the names of `std::simd` as `vsim_simd`: the real one with GCC 16 on x86-64, otherwise a small version of our own, because
+Clang, Apple's and Microsoft's libraries and every ARM compiler lack it. Users: `differing_bytes` in `velosim_verilated.hpp`, `Wide::Block`, and "Loops as vectors" in
+`cpp_codegen_loops.inc`, which writes loops that calculate over arrays eight elements at a time. Models without the runtime headers get the header pasted in (`own_simd`).
+When a library gets `std::simd`, only the test at the top of the header has to change: then compare speed, because the header's own version was tuned (`products`).
+
+**Numbers and the list of other C++26 features** are in docs/model-cpu-setting.md. Clang stays the compiler for models. The unroll hint is for loops of up to 16 turns only.
+
+**To check a change here:** probes `vectorloops` (checksum from Verilator 5.050), `countedloops`, `partloops`, `widework`. Build the model of `vectorloops` also with GCC 16 `-std=c++26`,
+`-march=x86-64-v3`, `-fsanitize=address,undefined` and for ARM (`clang++ --target=aarch64-linux-gnu -static`, run with `qemu-aarch64`). GCC 16 and Clang 23 come from conda-forge where apt.llvm.org is
+blocked. Then time all designs of `/mnt/project-files/speed/designs` in turns, not only those with loops: the first version was right and made FIR-bank 16 times slower, because `stores_array`
+took a vector load for a store and the delay lines lost their second array.
+
+**Open ideas, none started.** Loops with `if` as a choice (`select`), loops over fields of records, comparisons that count hits, and OpenTitan's 402 loops, none of which has such a form yet.

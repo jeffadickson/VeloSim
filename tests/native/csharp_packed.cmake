@@ -2547,6 +2547,18 @@ off: 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0 cover 0
     if(model MATCHES "__AVX2__|_mm256" OR NOT model MATCHES "int32_t _i[0-9]+ = 0; _i[0-9]+ <= 3;")
       message(FATAL_ERROR "Wide vectors use x86 instructions, or a loop over fields is no longer a plain one")
     endif()
+  elseif(probe STREQUAL "vectorloops")
+    if(NOT rc STREQUAL "0" OR NOT out STREQUAL "LANES 5e12d42a" OR NOT err STREQUAL "")
+      message(FATAL_ERROR "A loop that calculates several elements at once is wrong ${rc} ${out} ${err}")
+    endif()
+    file(READ "${dir}/Vt.h" model)
+    string(REGEX MATCHALL "[.]put_lanes[(][(]" stores "${model}")
+    string(REGEX MATCHALL "_lanes[0-9]+ [+]= " sums "${model}")
+    list(LENGTH stores stores)
+    list(LENGTH sums sums)
+    if(stores LESS 30 OR sums LESS 48 OR NOT model MATCHES "vsim_rt::products<" OR NOT model MATCHES "NbaCopy<uint16_t, 65, true>")
+      message(FATAL_ERROR "Loops over arrays no longer use vectors: ${stores} stores, ${sums} sums")
+    endif()
   elseif(probe STREQUAL "copyread")
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "self 7 1
 self 8 7 seen 3

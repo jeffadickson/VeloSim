@@ -110,7 +110,7 @@ set(registered_probes
   delayedassigns delayedclock
   elementparts elementparts_4state
   changewatch clockedges earlywrites tiedoff tiedasserts tiedforce tiedwrites tiedexport tiedvpi tiedroot tiedsaved tiedtrace tied_4state
-  countedloops widework
+  countedloops widework vectorloops
   sharedcopies
   foldedwires
   latetarget
