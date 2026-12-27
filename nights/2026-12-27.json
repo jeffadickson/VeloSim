@@ -1817,6 +1817,118 @@
      "2069: bool eventsPending() const { return nextTimeSlot() != ~0ULL; }": 1.5,
      "403: for (size_t n = 0; n < m.sums.size(); ++n) sum = static_cast<T>(sum ^ m.sums[n][v.w[n / 16u] >> (n % 16u * 4u) & 15u]);": 1.4
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.2,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.04,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 1614,
+    "only_velosim": 1388,
+    "only_verilator": 810,
+    "bytes": 12940756
+   }
+  },
+  "ModExp": {
+   "program": "1,024-bit exponentiations",
+   "started": "00:29",
+   "build": {
+    "velosim": {
+     "elaborate": 0.0,
+     "generate": 0.0,
+     "compile": 1.1
+    },
+    "verilator": {
+     "verilate": 0.1,
+     "compile": 7.9
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 24626
+   },
+   "speed": {
+    "velosim": {
+     "rate": 11395982.629439386,
+     "slowest": 11323311.539726486,
+     "fastest": 11428765.015425064,
+     "cycles": 48545188,
+     "seconds": 4.26,
+     "start": 0.001,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 2954743.0616944223,
+     "slowest": 2852063.8968841825,
+     "fastest": 2989733.7117378274,
+     "cycles": 13262967,
+     "seconds": 4.489,
+     "start": 0.001,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.19,
+    "windows_before": 38.0,
+    "windows_between": [
+     16.0,
+     24.0,
+     37.0,
+     18.0
+    ],
+    "others": 0.05,
+    "windows_after": 23.0
+   },
+   "hot": {
+    "samples": 1067,
+    "functions": {
+     "eval_p0": 34.1,
+     "_settle_plain0": 18.7,
+     "void Vt::_seq_group0_0<false>": 16.6,
+     "add_carry": 8.5,
+     "_settle_after": 5.1,
+     "int exercise<Vt>": 3.0,
+     "_osc_tick": 2.9,
+     "put_wide<1024U>": 2.4,
+     "vsim_rt::SettleTimer::step": 2.4,
+     "seq1": 1.7
+    },
+    "lines": {
+     "913: commit0();": 16.2,
+     "687: s26_plus_b = (R0.s25_acc + (((R0.s28_shift).bit(static_cast<int64_t>(static_cast<int32_t>(static_cast<uint32_t>(0x0ULL)))) != 0) ? vsim_rt::Wide<1026>::zero().put_wide(0, R0.s9_b).put_u64(1024, 2, 0x0ULL) : vsim_rt::Wide<1026>::zero()));": 10.7,
+     "688: s27_plus_n = (s26_plus_b + (((s26_plus_b).bit(static_cast<int64_t>(static_cast<int32_t>(static_cast<uint32_t>(0x0ULL)))) != 0) ? vsim_rt::Wide<1026>::zero().put_wide(0, s5_n).put_u64(1024, 2, 0x0ULL) : vsim_rt::Wide<1026>::zero()));": 9.4,
+     "290: for (unsigned i = 0; i + ws < Words; ++i) { uint64_t v = w[i + ws] >> bs; if (bs && i + ws + 1 < Words) v |= w[i + ws + 1] << (64 - bs); r.w[i] = v; } return r; }": 7.3,
+     "689: s23_p = ((static_cast<uint64_t>((R0.s25_acc).uge(vsim_rt::Wide<1026>::zero().put_wide(0, s5_n).put_u64(1024, 2, 0x0ULL))) != 0) ? ((R0.s25_acc - vsim_rt::Wide<1026>::zero().put_wide(0, s5_n).put_u64(1024, 2, 0x0ULL))).resize<1024>(false) : ": 4.8,
+     "937: R0.s28_shift = (_o28).shr(0x1ULL);": 2.9,
+     "936: R0.s25_acc = (s27_plus_n).shr(0x1ULL);": 2.4,
+     "686: if (_moved & 0x1ULL) {": 1.8,
+     "907: if (t2) { _startup_peer_pending = false; try { seq4(); } catch (const ModelExit&) { if (_finished) throw; } }": 1.7,
+     "885: void eval_p0() {": 1.7
+    }
    }
   }
  },
