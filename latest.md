@@ -27,13 +27,14 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | RV32I | Fibonacci loop | 4.58M | 7.91M | 1.73x faster (uncertain) | +32% | skipped | same |
 | Ethernet10G | random packets, two clocks | 1.56M | 2.76M | 1.77x faster (uncertain) | +169% | skipped | same |
 | FIR-bank | 32 taps, 16 channels | 2.83M | 5.31M | 1.88x faster (uncertain) | +149% | skipped | same |
-| Caliptra | sha3 | 989 | 1.9K | 1.95x faster (uncertain) | first time | skipped | not compared |
+| Caliptra | sha3 | 989 | 1.9K | 1.95x faster (uncertain) | first time | skipped | same |
 | AES | encrypts and decrypts blocks | 3.07M | 6.67M | 2.17x faster (uncertain) | +98% | skipped | same |
 | ChaCha20 | key stream blocks | 4.55M | 11.14M | 2.45x faster (uncertain) | +145% | skipped | same |
 | SDRAM | random bursts | 3.85M | 9.52M | 2.47x faster (uncertain) | +166% | skipped | same |
 | SHA256 | hashes blocks | 4.90M | 12.95M | 2.64x faster (uncertain) | +123% | skipped | same |
 | ModExp | 1,024-bit exponentiations | 2.95M | 11.40M | 3.86x faster (uncertain) | +26% | skipped | same |
 | FIR-direct | 64 taps, 1 channel | 4.12M | 17.28M | 4.20x faster (uncertain) | +133% | skipped | same |
+| NVDLA | conv | 1.4K | 8.9K | 6.51x faster (uncertain) | +0% | skipped | not compared |
 
 ## Slower than the last time
 
@@ -89,6 +90,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - XuanTie-E906 (98.6 MB): wavetools same in 5.92 s, WaveForge same in 1.96 s. Values written twice at one time: VeloSim 0, Verilator 0
 - XuanTie-C906 (17.5 MB): wavetools same in 1.58 s, WaveForge same in 0.58 s. Values written twice at one time: VeloSim 0, Verilator 0
 - Vortex (26.1 MB): wavetools same in 0.46 s, WaveForge same in 0.19 s. Values written twice at one time: VeloSim 0, Verilator 0
+- Caliptra (103.5 MB): wavetools same in 6.59 s, WaveForge same in 2.15 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -208,6 +210,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.8%, line `336: w[wi] = (w[wi] & ~(m << off)) | (v << off);`
   - 0.8%, line `1622761: for (int _it = 0; _run[227] | _run[228] | _run[229] | _run[230] | _run[231] | _run[232] | _run[233] |`
   - 0.6%, line `43: [[gnu::always_inline]] void push_back(T&& w) { word_ |= bit_; std::vector<T>::push_back(std::move(w)); }`
+- **NVDLA**: `_settle_after` 15% (was 15%), `std::vector<unsigned int, std::allocator<unsigned int> >::_M_fill_assign` 7% (was 8%), `vsim_rt::differing_bytes` 6% (was 7%), `list_changes<true, Vt::NbaRegs0>` 5% (was 4%), `eval_p0` 4% (was 2%)
+  - 1.6%, line `2634177: s33230_r0_dout_tmp.set_u64(_t708362, 1, ((((R0.s33229_collision_ff).bit(vsim_sext(static_cast<uint64_`
+  - 1.1%, line `248: friend Wide operator~(const Wide& a) { Wide r; for (unsigned i = 0; i < Words; ++i) r.w[i] = ~a.w[i]; r.n`
+  - 0.7%, line `2641049: s334081_r0_dout_tmp.set_u64(_t784427, 1, ((((R0.s334080_collision_ff).bit(vsim_sext(static_cast<uint6`
 
 ## Uncertain timings
 
@@ -240,5 +246,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - XuanTie-C906: Windows was 24% busy before the runs, Windows was 20% busy after the runs, Windows was up to 36% busy between the runs
 - Vortex: Windows was 32% busy before the runs, Windows was 22% busy after the runs, Windows was up to 55% busy between the runs
 - Caliptra: Windows was 25% busy before the runs, Windows was 21% busy after the runs, Windows was up to 34% busy between the runs
+- NVDLA: Windows was 27% busy before the runs, Windows was 25% busy after the runs, Windows was up to 30% busy between the runs, VeloSim's runs went from 8.1K to 9.5K
 
 The run was still going when this was written.
