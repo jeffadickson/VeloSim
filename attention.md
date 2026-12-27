@@ -18,10 +18,10 @@
   - Functions: `_settle_after` 8%, `eval_p0` 5%, `_settle_part245` 2%
   - 0.5%, line `363818: for (int _it = 0; _run[244] | _run[245] | _run[246] | _run[247] | _run[248] | _run[249] | _run[250] | `
   - 0.4%, line `55880: }`
-- **XiangShan** behind Verilator since 2026-12-25, last run 2026-12-26: 0.72 of Verilator's speed
-  - Functions: `mark_readers<unsigned int, 195392UL, 67258UL, 23144UL>` 9%, `void vsim_rt::commit_groups<true, Vt::NbaRegs0, 1128ul, 67258ul, 23144ul>` 4%, `vsim_rt::differing_bytes` 4%
-  - 0.2%, line `1288543: if (((static_cast<uint64_t>(_now32840_) & static_cast<uint64_t>(static_cast<uint64_t>(_now32839_) == `
-  - 0.2%, line `1538563: _now255319_ = static_cast<uint8_t>((static_cast<uint64_t>((static_cast<uint64_t>(_now255466_) != 0)) `
+- **XiangShan** behind Verilator since 2026-12-25, last run 2026-12-27: 0.91 of Verilator's speed
+  - Functions: `mark_readers<unsigned int, 195392UL, 67258UL, 23140UL>` 10%, `vsim_rt::differing_bytes` 5%, `void vsim_rt::commit_groups<true, Vt::NbaRegs0, 1130ul, 67258ul, 23140ul>` 4%
+  - 0.4%, line `1377547: _now83475_ = vsim_rt::WideJoin<4096>().u64(0, 64, (static_cast<uint64_t>(s79265_data_next_0) | (stati`
+  - 0.2%, line `1538741: _now255702_ = static_cast<uint64_t>((static_cast<uint64_t>(((((static_cast<uint64_t>(R0.s58634_output`
 
 ## Merges between the good run of 2026-12-25 and that of 2026-12-26: HummingbirdV2-E203, XuanTie-E906
 
