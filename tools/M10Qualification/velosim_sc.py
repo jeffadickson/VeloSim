@@ -98,8 +98,8 @@ def cmake_project(sources, includes, defines, libraries, flags=()):
     """A CMake project that builds the program Vt from the generated model."""
     def quoted(items):
         return " ".join('"' + str(item).replace("\\", "/").replace('"', '\\"') + '"' for item in items)
-    return (f"cmake_minimum_required(VERSION 3.13)\nproject(velosim_model LANGUAGES CXX)\nfind_package(Threads REQUIRED)\n"
-            f"add_executable(Vt {quoted(sources)})\ntarget_compile_features(Vt PRIVATE cxx_std_20)\n"
+    return (f"cmake_minimum_required(VERSION 3.25)\nproject(velosim_model LANGUAGES CXX)\nfind_package(Threads REQUIRED)\n"
+            f"add_executable(Vt {quoted(sources)})\nset_target_properties(Vt PROPERTIES CXX_STANDARD 26 CXX_STANDARD_REQUIRED ON)\n"
             f"target_include_directories(Vt PRIVATE {quoted(includes)})\ntarget_compile_options(Vt PRIVATE {quoted([*flags, *defines])})\n"
             f"target_link_libraries(Vt PRIVATE {quoted(libraries)} Threads::Threads)\n")
 
@@ -173,7 +173,7 @@ def compile(test, p):  # pylint: disable=redefined-builtin
                f"-DVM_COVERAGE={int(request.coverage)}", "-DVM_SC=1", "-D" + test.name.upper(), *request.defines]
     if request.vpi:
         defines.append("-DVELOSIM_VPI_OBJECTS")
-    compiler = ["env", "TMPDIR=" + str(out.resolve()), "clang++-19", "-std=c++20", "-O2", *velosim_vpi.cpu_flags(), "-pthread",
+    compiler = ["env", "TMPDIR=" + str(out.resolve()), "clang++-19", "-std=c++26", "-O2", *velosim_vpi.cpu_flags(), "-pthread",
                 *("-I" + str(d) for d in includes if str(d) != "/usr/include"), *defines]
     if module_only:
         unit = out / "module.cpp"

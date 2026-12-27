@@ -1,7 +1,7 @@
 // velosim_verilated.hpp - Verilator-compatible runtime for velosim_cc models.
 // Provides VerilatedContext / Verilated / VerilatedVpi / VerilatedVcdC, an IEEE 1364/1800 VPI subset that reads and
 // writes live model memory (arbitrary widths), and a zero-overhead "fast" C ABI (velosim_fast_*).
-// Self-contained C++20; works with Clang, GCC and MSVC. Do not edit: emitted by velosim_cc.
+// Self-contained C++26; works with Clang, GCC and MSVC. Do not edit: emitted by velosim_cc.
 #pragma once
 // Also by name: velosim_build precompiles a copy of this file.
 #ifndef VELOSIM_VERILATED_HPP

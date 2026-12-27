@@ -222,3 +222,24 @@ an interface signal, which depends on a variable that a C function writes. Veril
 - Look at `news.md` after each night. The next one should show the fix for BlackParrot in the midnight run too.
 - `/test drivers` hasn't been tried on a pull request yet.
 - The scripts of the nightly and the tester are only on the PC. Jeff may want them in a repository.
+
+## C++26, LogForge and RailwayForge (cloud thread "Use LogForge and RailwayForge across VeloSim")
+
+Goal (Jeff, 2026-12-27): the front end and the emitted code send their messages through LogForge and use RailwayForge where something can fail. RailwayForge's C++ headers
+need C++26, so Jeff decided to move the emitted code to C++26. Vector types (`std::simd`) and other C++26 features in models, and loop hints, belong to the thread
+"Speed up models with vector instructions".
+
+**Step 1, the language switch (this commit).** Everything that compiles a model says `-std=c++26`: `main.cpp` (`velosim_cc --build`), the probes, the adapter in
+`tools/M10Qualification`, the speed run, Hunter, the random designs and the proofs. What only compiles Verilator's models stays at C++20, as Verilator itself asks for. The
+old SDK of `src/VeloSim.Core` and its tests are unchanged. The compilers that work are in `docs/model-build-time.md` under Compilers: Clang 19 or GCC 14.
+- Hunter's models with g++ need `g++-14` or newer. Without one Hunter builds those designs with Clang. Jeff's PC has g++ 13 as far as known: `sudo apt install g++-14`
+  in WSL brings the g++ models back. It also makes Clang use the C++ library of GCC 14, which is untested in the nightly.
+- To check a change of compiler settings, build the same `Vt.h` twice and compare `objdump -d` without addresses. For C++20 against C++26 it is equal on 15 designs.
+
+**Step 2, LogForge.** Written, compiles, not tested or merged. Copies of both changes: `logforge-wip/` in the project's files. Design:
+- `velosim_log.hpp` is small and knows nothing of LogForge. `velosim_messages.cpp` connects it to LogForge when it is linked in, which `velosim_build` does by itself.
+  Text goes to stderr and stdout exactly as before, directly and in order. `VELOSIM_LOG=<file>` or `tcp://host:port` also writes every message and printed line as JSON.
+- Printing costs the same with LogForge linked. With `VELOSIM_LOG` set, a line costs about 10 microseconds more.
+- `deferred_async` of LogForge loses records when its ring is full, so it isn't used.
+
+**Step 3, RailwayForge** (`ports/cpp26`) for the paths of the emitted code and the generator that can fail, not in the simulation loop.

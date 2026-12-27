@@ -32,7 +32,7 @@ public class EvidenceTests
         var oracle = new Contract("positive", "PASS\n", "", 0, "fixture");
         Phase P(string name) => new(name, name switch {
             "generate" => [compiler, "--cc", "--top", "top", "--threads", "1", "--Mdir", "gen", "input.sv"],
-            "compile" => [cxx, "-std=c++20", "-O3", "-fvectorize", "-fslp-vectorize", "-pthread", "-Igen", "-c", "driver.cpp", "-o", "model.o"],
+            "compile" => [cxx, "-std=c++26", "-O3", "-fvectorize", "-fslp-vectorize", "-pthread", "-Igen", "-c", "driver.cpp", "-o", "model.o"],
             "link" => [cxx, "-pthread", "model.o", "-o", "model"],
             _ => [Path.Combine(dir, "model")]
         }, 1, 0, false, name + ".stdout", name + ".stderr", Files.Hash(Path.Combine(dir, name + ".stdout")), Files.Hash(Path.Combine(dir, name + ".stderr")));

@@ -236,7 +236,7 @@ def compile(test, p):  # pylint: disable=redefined-builtin
     test.step("generate", 300, generate, test.compile_log_filename)
     write_headers(out, prefix)
 
-    common = ["env", "TMPDIR=" + str(out.resolve()), "clang++-19", "-std=c++20", "-O2", *cpu_flags(), "-pthread", "-I" + str(out),
+    common = ["env", "TMPDIR=" + str(out.resolve()), "clang++-19", "-std=c++26", "-O2", *cpu_flags(), "-pthread", "-I" + str(out),
               "-I" + os.environ["VELOSIM_CSHARP_RUNTIME"], "-DVERILATOR=1", "-DVELOSIM_VPI_OBJECTS",
               "-DVM_PREFIX=" + prefix, f"-DVM_PREFIX_INCLUDE=<{prefix}.h>",
               f"-DVM_PREFIX_ROOT_INCLUDE=<{prefix}___024root.h>", "-DTEST_OBJ_DIR=" + str(test.obj_dir),

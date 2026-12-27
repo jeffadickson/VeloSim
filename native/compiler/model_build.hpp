@@ -18,7 +18,7 @@ struct BuildOptions {
 };
 
 /// Does what `command` does: a complete clang++ call that compiles and links the model, for example
-/// `clang++ -std=c++20 -O3 -Iobj host.cpp -o model`. Runs the command itself if the model can't be divided,
+/// `clang++ -std=c++26 -O3 -Iobj host.cpp -o model`. Runs the command itself if the model can't be divided,
 /// if the compiler isn't Clang, or if any part of the divided build fails. Returns the exit status.
 int build_model(const std::vector<std::string>& command, const BuildOptions& options);
 

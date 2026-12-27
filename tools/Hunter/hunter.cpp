@@ -295,6 +295,7 @@ static const Model BASE{"model", {}, {"-O0"}, "checked"};
 static const Model& model(const string& name) { return *std::find_if(MODELS.begin(), MODELS.end(), [&](auto& m) { return m.name == name; }); }
 
 static Args velosim_headers, vector_headers, verilator_parts;
+static string gxx;   // a g++ that knows C++26, which models are written in: version 14 or newer. Empty if there is none
 static string velosim_functions, verilator_functions;   // the C functions that designs import   // compiled once, at the start
 static fs::path runtime() { return source / "native/compiler"; }
 static Args operator+(Args a, const Args& b) { a.insert(a.end(), b.begin(), b.end()); return a; }
@@ -316,14 +317,16 @@ static void prepare() {
     const auto headers = [&](const string& name, const string& text, const Args& flags) -> Args {
         write(f / (name + ".h"), text);
         const string pch = f / (name + ".pch"), object = f / (name + ".o");
-        must(Args{cxx, "-std=c++20", "-pthread", "-w"} + flags + Args{"-x", "c++-header", "-Xclang", "-fmodules-codegen", "-fpch-instantiate-templates", f / (name + ".h"), "-o", pch}, f);
+        must(Args{cxx, name == "verilator" ? "-std=c++20" : "-std=c++26", "-pthread", "-w"} + flags + Args{"-x", "c++-header", "-Xclang", "-fmodules-codegen", "-fpch-instantiate-templates", f / (name + ".h"), "-o", pch}, f);
         must(Args{cxx, "-pthread", "-w", flags[0], "-c", pch, "-o", object}, f);
         return {"-include-pch", pch, object};
     };
+    for (const char* x : {"g++-16", "g++-15", "g++-14", "g++"})
+        if (gxx.empty() && !sh({x, "-std=c++26", "-fsyntax-only", "-x", "c++", "/dev/null"}, f, 60).code) gxx = x;
     std::thread base([&] { velosim_headers = headers("velosim", "#include \"velosim_verilated.hpp\"\n", {"-O0", include}); });
     // Without a separate object, because the optimizer needs to see the bodies.
     write(f / "vector.h", "#include \"velosim_verilated.hpp\"\n");
-    std::thread vector([&] { must({cxx, "-std=c++20", "-O3", "-march=native", "-pthread", "-w", include, "-x", "c++-header", "-fpch-instantiate-templates", f / "vector.h", "-o", f / "vector.pch"}, f); });
+    std::thread vector([&] { must({cxx, "-std=c++26", "-O3", "-march=native", "-pthread", "-w", include, "-x", "c++-header", "-fpch-instantiate-templates", f / "vector.h", "-o", f / "vector.pch"}, f); });
     vector_headers = {"-include-pch", f / "vector.pch"};
 
     Args flags{"-O0"};
@@ -338,7 +341,7 @@ static void prepare() {
     }
     // Each simulator has its own svdpi.h. Compiling this with every design would take longer than the design.
     velosim_functions = f / "velosim_functions.o", verilator_functions = f / "verilator_functions.o";
-    must({cxx, "-std=c++20", "-O3", "-w", include, "-c", tools / "c_functions.cpp", "-o", velosim_functions}, f);
+    must({cxx, "-std=c++26", "-O3", "-w", include, "-c", tools / "c_functions.cpp", "-o", velosim_functions}, f);
     must(Args{cxx, "-std=c++20", "-w"} + flags + Args{"-c", tools / "c_functions.cpp", "-o", verilator_functions}, f);
     base.join(), vector.join();
     for (auto& t : parts) t.join();
@@ -378,7 +381,7 @@ static Outcome velosim(const fs::path& folder, const Model& m, bool outside_cloc
     Args defines{"-DVS_TIMING_LOOP=1", "-DVS_SIM_TIME=1100ULL", "-DVS_MULT=1ULL"};
     if (!outside_clock) defines.push_back("-DVS_SELF_DRIVEN=1");
     const bool gcc = m.name == "gcc";
-    r = sh(Args{gcc ? "g++" : cxx, "-std=c++20"} + m.flags + Args{"-pthread", "-w", "-I.", "-I" + runtime().string()} + (gcc ? Args{} : m.flags[0] == "-O0" ? velosim_headers : vector_headers) + defines +
+    r = sh(Args{gcc ? gxx : cxx, "-std=c++26"} + m.flags + Args{"-pthread", "-w", "-I.", "-I" + runtime().string()} + (gcc ? Args{} : m.flags[0] == "-O0" ? velosim_headers : vector_headers) + defines +
            Args{source / "tools/M10Qualification/upstream_host.cpp"} + (imports(folder) ? Args{velosim_functions} : Args{}) + Args{"-fuse-ld=gold", "-o", "model"}, sub, 600);
     if (r.code) return fail(r.code == TIMEOUT ? "C++ takes too long" : "bad C++", r.text());
     return run_model(sub, m.settle);
@@ -450,7 +453,7 @@ static Plan plan(long seed) {
     const long r = seed % 10;
     if (r == 0) return {true, "four", 0.3};
     if (r == 1) return {false, "share", 0.9};   // small designs rarely have equal instances
-    if (r == 4 && seed / 10 % 3 == 0) return {false, "gcc", 0.3};
+    if (r == 4 && seed / 10 % 3 == 0) return {false, gxx.empty() ? "vector" : "gcc", 0.3};
     if (r == 2 || (r == 9 && seed / 10 % 2)) return {false, "vector", 0.3};   // as users build models. It takes ten times as long as a quick build
     if (r == 3 || r == 7) return {false, "check", 0.3, true};
     return {false, own[(seed / 20 + r) % 6], 0.3};

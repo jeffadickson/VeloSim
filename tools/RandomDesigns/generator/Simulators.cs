@@ -23,7 +23,7 @@ public sealed record Model(string[] Options, string[] Flags, string Settle);
 ///     VFE        the front end, .../vfe-cs or .../vfe-cs.dll
 ///     READER     the generator of VeloSim, .../velosim_csharp_uhdm
 ///     VERILATOR  Verilator 5.050, .../bin/verilator (only for comparisons with Verilator)
-///     CXX        clang++ with C++20, by default clang++-19
+///     CXX        clang++ with C++26, by default clang++-19
 ///     DOTNET     the .NET 11 program, by default dotnet
 ///     VELOSIM_SOURCE  the VeloSim checkout with the headers, by default the one that holds this program
 ///     WORK       a folder for scratch files and compiled headers, by default a folder in the system's temporary folder
@@ -87,6 +87,9 @@ public sealed partial class Simulators
         }
     }
 
+    /// <summary>A g++ that knows C++26, which models are written in: version 14 or newer.</summary>
+    static readonly Lazy<string> Gxx = new(() => new[] { "g++-16", "g++-15", "g++-14" }.FirstOrDefault(x => (Environment.GetEnvironmentVariable("PATH") ?? "").Split(':').Any(p => File.Exists(Path.Combine(p, x)))) ?? "g++");
+
     static void Must(Ran r, string what) { if (r.Code != 0) throw new Failed($"compiling {what} failed:\n{r.Text[Math.Max(0, r.Text.Length - 2000)..]}"); }
 
     /// <summary>Compiles headers once for all models, which saves most of a small model's build time. Returns compiler arguments.</summary>
@@ -97,7 +100,7 @@ public sealed partial class Simulators
         Once(Path.Combine(folder, "ready"), () =>
         {
             File.WriteAllText(h, text);
-            Must(Sh([Cxx, "-std=c++20", "-O0", "-pthread", "-w", .. flags, "-x", "c++-header", "-Xclang", "-fmodules-codegen", "-fpch-instantiate-templates", h, "-o", pch], folder, 600), $"{name} headers");
+            Must(Sh([Cxx, name == "verilator" ? "-std=c++20" : "-std=c++26", "-O0", "-pthread", "-w", .. flags, "-x", "c++-header", "-Xclang", "-fmodules-codegen", "-fpch-instantiate-templates", h, "-o", pch], folder, 600), $"{name} headers");
             Must(Sh([Cxx, "-O0", "-pthread", "-w", "-c", pch, "-o", o], folder, 600), $"{name} headers");
         });
         return ["-include-pch", pch, o];
@@ -121,7 +124,7 @@ public sealed partial class Simulators
         var r = Sh([Reader, "../s.uhdm", "Vt.h", "--settle-reads", "--no-assert-case", .. own, .. m.Options], sub, 60);
         if (r.Code != 0) return (r.Code < 0 || r.Crashed ? "generator crashed" : "generator refused", r.Text);
         string[] defines = outsideClock ? Clocked : [.. Clocked, "-DVS_SELF_DRIVEN=1"], headers = m.Flags[0] != "-O0" ? [] : CompiledHeader("velosim", "#include \"velosim_verilated.hpp\"\n", [$"-I{Runtime}"]);
-        r = Sh([name == "gcc" ? "g++" : Cxx, "-std=c++20", .. m.Flags, "-pthread", "-w", "-I.", $"-I{Runtime}", .. headers, .. defines, Path.Combine(Source, "tools/M10Qualification/upstream_host.cpp"), .. Imported(folder), "-fuse-ld=gold", "-o", "model"], sub, 300);
+        r = Sh([name == "gcc" ? Gxx.Value : Cxx, "-std=c++26", .. m.Flags, "-pthread", "-w", "-I.", $"-I{Runtime}", .. headers, .. defines, Path.Combine(Source, "tools/M10Qualification/upstream_host.cpp"), .. Imported(folder), "-fuse-ld=gold", "-o", "model"], sub, 300);
         if (r.Code != 0) return ("bad C++", r.Text);
         r = RunModel(sub, m.Settle);
         return r.Code == 0 ? ("ok", r.Text) : (r.Code == Ran.Late ? "model hangs" : r.Crashed ? "model crashed" : "model failed", r.Text[Math.Max(0, r.Text.Length - 3000)..]);

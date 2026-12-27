@@ -159,7 +159,7 @@ def observe(row, root, destination):
     for fixture in set(re.findall(r'"(t/[\w.-]+\.mem)"', "\n".join(f.read_text() for f in files))):
         if (root / fixture).is_file():
             shutil.copyfile(root / fixture, local / fixture)
-    run(["env", "TMPDIR=" + str(local), "clang++-19", "-std=c++20",
+    run(["env", "TMPDIR=" + str(local), "clang++-19", "-std=c++26",
          "-O0", "-pthread", "-fprofile-instr-generate", "-fcoverage-mapping",
          "-I" + str(model), *includes, *function_flags, *defines, str(root / "upstream_host.cpp"), "-o", "probe"],
         local, 900, "build.log")
