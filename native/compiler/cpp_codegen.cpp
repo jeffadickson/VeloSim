@@ -38396,6 +38396,9 @@ EmitResult Gen::run() {
         proven_cases_.clear();
         for (auto& a : arrs_) a->forget_stores();
         gen_all();
+        for (const auto& it : items_)
+            for (int id : it->rw.writes)
+                if (buses_.contains(id)) err("internal error: a write to a split bus misses its pieces");
     }
     if (needs_scheduler()) return std::move(res_);
     // A net written by a process or a task is not left floating.

@@ -134,6 +134,35 @@ row or slice as a value, `solved_list` a set of a constraint, `member_values` a 
 
 Four-state models refuse classes, queues, maps, dynamic arrays, delays, waits and forks. Jeff put that on hold on 2026-12-26: don't start it.
 
+## The midnight speed run (thread "Build the nightly speed benchmark")
+
+Goal, in Jeff's words: beat Verilator core for core, one thread, two-state, on programs that run long enough.
+
+**What runs.** The scheduled task `VeloSim-Speed-Midnight` on Optiplex7090 runs `tools/SpeedBench/speed.py` in WSL, folder `/home/jeffd/velosim-speed`, from 12:00 AM and
+ends by 3:45 AM Los Angeles. It fetches both mains and runs the copy of `speed.py` that it finds there, so a change to it only needs a merge. It may push to the branch
+`speed-results` and nowhere else. The README beside the script describes the options and designs. The front end is published, so the run uses the native `vfe-cs`.
+
+**Reading a night** (branch `speed-results`): `attention.md` lists wrong results, failures, slowdowns, waveforms that differ and designs behind Verilator, with hot spots and the
+merges since the last good night; `latest.md` has every number, `nights/` the older ones. `/mnt/project-files/speed/nightly-tools/to-look-at.py` (the project's shared
+folder) prints only entries that `looked-at.txt` there doesn't answer yet. Add a line there for each one you deal with.
+
+**Waveforms.** Both wavediffs compare them. If they differ, Verilator is built again with `-O0`, because its optimizer changes values that nobody reads. What is still different and
+legal is named signal by signal in `tools/SpeedBench/known_waves.yaml`. Never list a whole design there. Caliptra's test bench tosses a coin, so it gets seed 50 (`SEEDS`).
+
+**Compare the plain model too.** A model with waveforms, saved state or readable signals keeps variables that the fast model folds away or divides, so it can be right while the fast
+one is wrong. BlackParrot was wrong that way from December 25 to 27, and neither the waveforms nor `compare_state.py` showed it. Always compare the printed output and the number of cycles
+of the plain build with Verilator's as well. To find the place, build with `-DVELOSIM_CHECK_SETTLE`: its table names every stored value, so a dump per cycle
+can be compared with the waveform of the traced model.
+
+**The fault of BlackParrot** (probe `loopregisters`). All logic is generated twice, and `split_buses()` divides vectors between the passes. A loop that selects from a wide wire is
+written out turn by turn, so that each bit it sets can be a variable of its own. In the second pass that wire was known to be a register, the loop was no longer written out, and
+stored into the undivided vector, which nobody reads. So it was dropped. `written_out_` in `cpp_codegen_loops.inc` keeps the choice of the first pass. After the second pass a
+write to a divided vector that misses its pieces is now an internal error. Any choice that depends on what the first pass learned can fail the same way.
+
+**State on 2026-12-27.** Work pauses at Jeff's wish after this night. The Claude check at 1:10 AM only finds causes and reports them, and changes nothing for speed, until Jeff goes on.
+Then: XiangShan and AXI-Crossbar (both about 0.91 of Verilator's speed) and HammerBlade (0.39) are behind Verilator. NVDLA's waveforms aren't compared, because Verilator's model with
+waveforms needs more than its 900 seconds (`LIMITS["verilate"]` in `speed.py`; 1,800 should do). `/mnt/project-files/speed/ideas.md` lists what was tried and what is open.
+
 ## The nightly and the pull request tester (thread "Set up nightly 3 AM regression")
 
 Both run on Jeff's PC, Optiplex7090. Their scripts are only there and not in this repository, so back up the two `scripts` folders and the two
