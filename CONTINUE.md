@@ -134,6 +134,8 @@ row or slice as a value, `solved_list` a set of a constraint, `member_values` a 
 
 Four-state models refuse classes, queues, maps, dynamic arrays, delays, waits and forks. Jeff put that on hold on 2026-12-26: don't start it.
 
+Fixed since then: a chain of more than eight registers in one time step (OpenTitan's late reset, see the midnight speed run below). No wrong result is open.
+
 ## The midnight speed run (thread "Build the nightly speed benchmark")
 
 Goal, in Jeff's words: beat Verilator core for core, one thread, two-state, on programs that run long enough.
@@ -159,13 +161,13 @@ written out turn by turn, so that each bit it sets can be a variable of its own.
 stored into the undivided vector, which nobody reads. So it was dropped. `written_out_` in `cpp_codegen_loops.inc` keeps the choice of the first pass. After the second pass a
 write to a divided vector that misses its pieces is now an internal error. Any choice that depends on what the first pass learned can fail the same way.
 
-**Open fault: a reset arrives late in OpenTitan.** Found in the waveforms on 2026-12-27, not fixed. At time 10,035 the clock and `rst_ni` fall together. In each reset checker of
-`u_rstmgr_aon` (`u_d0_i2c0.gen_rst_chk`, for example) `prim_rst_sync` then resets its two flops, so `leaf_chk_rst_n` falls too. The flops that it resets in `u_child_handshake`
-(`dst_fsm_cs`, `dst_ack_q`, `req_sync`) follow at 10,040 in VeloSim, at 10,035 in Verilator with and without `-O0`, which is right. So a falling edge that comes out of a flop
-reset in the same time step waits for the next evaluation. 438 values are wrong for five time units; text and cycles (102,709) agree. Seen in the model with waveforms; whether
-the fast model has it too isn't known. A plain chain of such resets works, so the small example is still missing. Start by cutting down `rstmgr_leaf_rst` with a clock and reset driven
-as in `chip_sim_tb.sv`, then look at how rounds after a commit look for new edges (`cpp_codegen_edges.inc`). The list of values, that chain and the scripts are in
-`/mnt/project-files/speed/opentitan-late-reset`. The eight other values, at time 0, are legal: Verilator with `-O0` agrees with VeloSim.
+**Fixed on 2026-12-27: a reset arrived late in OpenTitan.** At time 10,035 the clock and `rst_ni` fall together, and the reset goes from flop to flop within that time step. The
+flops at its end (`dst_fsm_cs`, `dst_ack_q` in `u_rstmgr_aon.u_d0_i2c0.gen_rst_chk`, for example) followed at 10,040: 438 values were wrong for five time units, the text wasn't.
+Cause: `eval_p0` stopped after eight rounds of clock edges in one time step and left the rest to the next evaluation, without a message. OpenTitan needs nine. Models with and without
+waveforms had it. Now it goes on until nothing changes, and stops with `VSIM_EDGE_NONCONVERGENCE` after 10,000 rounds (`kMostRounds`), Verilator's limit. Probe `longresets`
+(40 flops in a row, and ripple counters). Checked on OpenTitan at `-O0` for those flops of one block; the next midnight run compares all its waveforms, and should list only the
+eight legal values at time 0. If a design now stops with that message, its clocks really never settle, or it needs a look at why.
+When counting instructions to compare two versions, set `VELOSIM_SETTLE=plain` and then `checked`: otherwise each run picks one by measuring time, which looked like 10% here.
 
 **State on 2026-12-27.** Work pauses at Jeff's wish after this night. The Claude check at 1:10 AM only finds causes and reports them, and changes nothing for speed, until Jeff goes on.
 Then: XiangShan and AXI-Crossbar (both about 0.91 of Verilator's speed) and HammerBlade (0.39) are behind Verilator. The night of December 27 ended at 3:40 AM with the

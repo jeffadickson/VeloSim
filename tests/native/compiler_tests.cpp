@@ -5372,7 +5372,7 @@ static void wave244_regressions() {
         top->add_list_ref("Process", alw2);
 
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        const auto pos_act = r.header_source.find("for (int _act = 0; _act < 8; ++_act)");
+        const auto pos_act = r.header_source.find("\n      for (;;) {"); // The inner loop
         const auto pos_cmt = r.header_source.find("commit0();", pos_act == std::string::npos ? 0 : pos_act);
         CHECK(r.ok() && contains(r.header_source, "_did_snap") &&
               pos_act != std::string::npos && pos_cmt != std::string::npos && pos_act < pos_cmt,
@@ -8562,7 +8562,7 @@ static void wave264_regressions() {
         top->add_list_ref("Process", alw);
         des->add_list_ref("TopModules", top);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
-        CHECK(r.ok() && contains(r.header_source, "for (int _nba") && contains(r.header_source, "for (int _act"),
+        CHECK(r.ok() && contains(r.header_source, "\n    for (;;) {") && contains(r.header_source, "\n      for (;;) {"),
               "W264-2: clocked always emits nested Active-before-NBA loop");
     });
     // W264-3 is simulated by csharp_objectprint.sv.

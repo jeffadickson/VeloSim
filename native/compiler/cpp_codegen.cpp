@@ -32132,6 +32132,7 @@ protected:
     std::string settle_note_;  // Why not
     mutable std::unordered_multimap<std::string, const Fn*> fns_by_name_; // For reached_code
     mutable size_t fns_listed_ = 0;
+    static constexpr unsigned kMostRounds = 10000; // Of clock edges in one time step. Verilator has the same limit.
     static constexpr uint8_t kStarted = 4;     // TOUCH_STARTED
     std::vector<uint8_t> coro_touches_;        // VTouch of each launched process
     std::vector<std::set<int>> coro_stores_;   // What the processes with TOUCH_STARTED store at once
@@ -37009,12 +37010,10 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             if (!P.edge_code.empty() || !P.chg_code.empty()) {
                 // IEEE 1800-2023 §4.4: settle blocking writes and blocking-derived
                 // edges in the Active region before committing queued NBAs.
-                // A chain of distinct wait continuations can legitimately
-                // consume more than eight rounds in a single simulation tick.
-                if (wait_processes_) o += "    unsigned _rounds = 0;\n";
+                // Resets and divided clocks can go through any number of registers in one time step.
+                o += "    unsigned _rounds = 0;\n";
                 if (commits_early()) o += "    bool _launched = _coro_nba_pending; // By a process that suspends\n    int _left = 0;\n";
-                o += wait_processes_ ? "    for (;;) {\n"
-                                     : "    for (int _nba = 0; _nba < 8; ++_nba) {\n";
+                o += "    for (;;) {\n";
                 if (startup_edges_) {
                     // Even without a blocking edge the slot may have queued
                     // NBAs. Commit once, then sample any NBA-generated edge.
@@ -37023,8 +37022,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     o += "      bool _did_snap = false;\n";
                     if (commits_early()) o += "      bool _quiet = false;\n";
                 }
-                o += wait_processes_ ? "      for (;;) {\n"
-                                     : "      for (int _act = 0; _act < 8; ++_act) {\n";
+                o += "      for (;;) {\n";
                 if (!watches_.empty()) o += "        const bool _hit_any = _look_at_watches();\n";
                 const auto compared = compared_changes(P);
                 // With thousands of clocks one function takes a compiler very long, so their values and what they
@@ -37187,9 +37185,9 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 const std::string snp = (use_coro_ && coro_has_nba_ && k == 0) ? "if (!_coro_nba_pending) snap0();" : ("snap" + K + "();");
                 o += "        if (!(" + triggered + ")) break;\n"
                      "        if (!_did_snap) { " + snp + " _did_snap = true; }\n";
-                if (wait_processes_)
-                    o += "        if (++_rounds > " + std::to_string(P.seq.size() + 8) +
-                         "u) { std::fputs(\"VSIM_EDGE_NONCONVERGENCE\\n\", stderr); _record_task(true, true); }\n";
+                // A step that never ends is an error, as in Verilator.
+                o += "        if (++_rounds > " + std::to_string(kMostRounds) + "u) [[unlikely]] { std::fputs(\"VSIM_EDGE_NONCONVERGENCE clocks still change after " +
+                     std::to_string(kMostRounds) + " rounds in one time step\\n\", stderr); _record_task(true, true); }\n";
                 o += arm_delays;
                 // A finish that unwinds before another ready process runs is
                 // inconclusive for the qualification host, even on a later edge.
@@ -37535,7 +37533,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     o += std::string("      if (!_did_snap) break;\n      _left = 2;\n      if (") + (stores.empty() ? "" : "_quiet || ") + "_coro_quiet()) {\n        _coro_nba_pending = false;\n"
                          "        if (_launched) _due |= " + lit(process_causes_) + ";\n        _launched = false;\n"
                          "        commit0();\n" + (keeps_shadows() ? "" : "        snap0();\n") + "        _settle();\n" + late_tick("        ") + "        if (!_coro_quiet()) break;\n" +
-                         (sva_tick_.empty() || !late_tick("").empty() ? "" : "        _sva_tick();\n        if (_finished) break;\n") + "        if (_nba < 7) _left = 1;\n        continue;\n      }\n";
+                         (sva_tick_.empty() || !late_tick("").empty() ? "" : "        _sva_tick();\n        if (_finished) break;\n") + "        _left = 1;\n        continue;\n      }\n";
                 }
                 const std::string cmt = (use_coro_ && coro_has_nba_ && k == 0) ? "if (!_coro_nba_pending) commit0();"
                     : (k == 0 && opts_.early_disable && !sva_disable_.empty() ? "_sva_disable(); " : "") + ("commit" + K + "();");
