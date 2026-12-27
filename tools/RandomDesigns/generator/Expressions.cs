@@ -268,6 +268,8 @@ public sealed partial class Gen
             var a = X(); var op = Pick("<<", ">>", ">>>", "<<<", ">>>"); string b;
             if (P(0.4)) b = r.Below(a.W + 2).ToString();
             else { var x = X(2); b = P(0.7) && x.W > 5 ? $"5'({x.E})" : x.E; }
+            // Verilator 5.050 loses bits when something narrower reads a shift to the right of rows. Braces around the rows prevent that.
+            if (op[0] == '>' && !a.S && !knownFaults && c.Sigs.Any(s => s.T is Pk && a.E.Contains(s.Name))) a.E = $"{{{a.E}}}";
             return ($"({a.E} {op} {b})", a.W, a.S);
         }
         if (q < 0.60) { var a = X(); var b = X(); return ($"({Bit(d - 2, c)} ? {a.E} : {b.E})", Math.Max(a.W, b.W), a.S && b.S); }

@@ -53,6 +53,8 @@ public sealed partial class Gen
             // The delay ends 4 time units after an edge. Events end at a falling edge, and then the store is one that others read later.
             var stays = kind is "queue" or "map" or "object" or "text"; var blocking = stays || P(0.5); var count = Between(2, 3); var width = New("d");
             var wait = Pick("#4", "#4", "#14", $"#({width})", "#(2 + 2)", "@(negedge clk)", "@(posedge clk or negedge clk)", knownFaults ? $"repeat ({count}) @(negedge clk)" : "@(negedge clk)", knownFaults ? $"repeat ({width} - 2) @(negedge clk)" : "#4");
+            // Verilator 5.050 loses a value that still waits when the next one is stored, and the next edge comes after 10.
+            if (!blocking && !knownFaults && wait == "#14") wait = "#4";
             if (wait.Contains(width)) decl.Add($"int {width} = 4;");
             // An index is read before the wait, like the value.
             Start([], [$"@(posedge clk);", $"{place} {(blocking ? "=" : "<=")} {wait} {Get(idle)};", .. P(0.3) ? [$"if ({Bit(2, At(Edges.T | Edges.n))}) @(posedge clk);"] : new List<string>()], Pick("forever", "forever", $"repeat ({Between(10, 50)})"));
