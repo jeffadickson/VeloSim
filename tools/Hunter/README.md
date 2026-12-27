@@ -20,7 +20,7 @@ sign-in (`-Uninstall` undoes that). Without the window, `touch OUT/stop` stops H
 
 ## On another PC
 
-Copy `setup.cmd`, `setup.ps1` and `setup.sh` into one folder on a Windows PC and double-click `setup.cmd`. It shows what Hunter needs and what is
+[OTHER-PC.md](OTHER-PC.md) has the steps. In short: copy `setup.cmd`, `setup.ps1` and `setup.sh` into one folder on a Windows PC and double-click `setup.cmd`. It shows what Hunter needs and what is
 missing, asks once, and then installs it: WSL, Git for Windows (for the GitHub sign-in), and an Ubuntu 24.04 of Hunter's own with the
 compilers, .NET, Verilator 5.050 and slang. It says what needs administrator rights. After the installation of WSL Windows must restart; run it again
 then. `setup.cmd -Check` only looks. On Linux (Ubuntu 24.04) run `setup.sh`. To remove all of it, stop Hunter, then `hunter.ps1 -Uninstall` and `wsl --unregister Hunter`.

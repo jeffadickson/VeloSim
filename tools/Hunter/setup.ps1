@@ -90,7 +90,11 @@ if (-not (Get-Helper)) {
 }
 if (-not (Test-Distro)) {
     '== Ubuntu 24.04'
-    wsl.exe --install Ubuntu-24.04 --name $Distro --no-launch
+    foreach ($wait in 15, 60, 180, 0) {   # the list of distributions comes from GitHub, which is sometimes busy
+        wsl.exe --install Ubuntu-24.04 --name $Distro --no-launch
+        if ((Test-Distro) -or -not $wait) { break }
+        "Once more in $wait seconds."; Start-Sleep $wait
+    }
     if (-not (Test-Distro)) { Stop-Here 'Ubuntu could not be installed. Run setup again to try once more.' }
 }
 if ((wsl.exe -d $Distro -e id -u) -eq '0') {   # a user of its own, without a password. Whoever uses this Windows account can be root in WSL anyway
