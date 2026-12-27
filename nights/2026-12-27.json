@@ -3698,6 +3698,123 @@
      "203656: if ((vsim_bit((vsim_slice_shr(static_cast<uint64_t>(s16785_we_dec), static_cast<int64_t>(static_cast<int64_t>((static_cast<uint64_t>(s16788_j) * 0x20ULL)))) & 0xffffffffULL), (int64_t{_i96183})) != 0)) {": 0.3,
      "188623: const uint64_t _levels = static_cast<uint64_t>(c0) | static_cast<uint64_t>(c1) << 1 | static_cast<uint64_t>(c2) << 2 | static_cast<uint64_t>(c3) << 3 | static_cast<uint64_t>(c4) << 4 | static_cast<uint64_t>(c5) << 5 | static_cast<uint64_t>(": 0.3
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.99,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.43,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 40665,
+    "only_velosim": 6660,
+    "only_verilator": 261,
+    "bytes": 24467961
+   }
+  },
+  "OpenTitan": {
+   "program": "cmark",
+   "started": "02:55",
+   "build": {
+    "velosim": {
+     "elaborate": 22.5,
+     "generate": 137.2,
+     "compile": 262.7
+    },
+    "verilator": {
+     "verilate": 69.7,
+     "compile": 126.0
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    163,
+    74,
+    74,
+    74
+   ],
+   "check": {
+    "cycles": 102709
+   },
+   "speed": {
+    "velosim": {
+     "rate": 23775.09076669578,
+     "slowest": 22639.462738675265,
+     "fastest": 24145.180193833534,
+     "cycles": 116542,
+     "seconds": 4.902,
+     "start": 0.929,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 10020.935738945805,
+     "slowest": 9978.617817740147,
+     "fastest": 10219.458789725846,
+     "cycles": 50000,
+     "seconds": 4.99,
+     "start": 0.033,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.54,
+    "windows_before": 25.0,
+    "windows_between": [
+     15.0,
+     18.0,
+     28.0,
+     24.0
+    ],
+    "others": 0.04,
+    "windows_after": 19.0
+   },
+   "hot": {
+    "samples": 1487,
+    "functions": {
+     "_settle_part566": 10.8,
+     "_settle_part567": 10.5,
+     "library (library)": 8.5,
+     "_settle_after": 5.7,
+     "_settle_part581": 2.8,
+     "_settle_part570": 2.6,
+     "std::_Hashtable<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const, vsim_rt::DpiScope*>, std::allocator<std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const, vsim_rt::DpiScope*> >, std::__detail::_Select1st, std::equal_to<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >, std::hash<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >, std::__detail::_Mod_range_hashing, std::__detail::_Default_ranged_hash, std::__detail::_Prime_rehash_policy, std::__detail::_Hashtable_traits<true, false, true> >::find": 2.5,
+     "_settle_part569": 2.4,
+     "_settle_part572": 2.0,
+     "_settle_part580": 1.9
+    },
+    "lines": {
+     "333: w[wi] = (w[wi] & ~(m << off)) | (v << off);": 0.6,
+     "1231853: { const uint64_t _new = -static_cast<uint64_t>((!(_was380967 == s316680_tl_d_i_1) | !(_was380968 == s316680_tl_d_i_2) | !(_was380969 == s316680_tl_d_i_16) | !(_was380970 == s316680_tl_d_i_48) | !(_was380971 == s316680_tl_d_i_49) | !(_was380": 0.4,
+     "464259: s240693_state_update = fn548_bivium_update_state(s240693_state_update);": 0.3,
+     "1228394: const auto _t992000 = vsim_rt::Wide<66>::zero().put_u64(0, 1, ((static_cast<uint64_t>(s312269_gnt_o) >> 1) & 1ULL)).put_u64(1, 1, static_cast<uint64_t>(static_cast<uint64_t>(s312145_tl_h_o_1))).put_u64(2, 14, static_cast<uint64_t>(static_ca": 0.3,
+     "40: [[gnu::always_inline]] void push_back(T&& w) { word_ |= bit_; std::vector<T>::push_back(std::move(w)); }": 0.3,
+     "1240348: { const uint64_t _new = -static_cast<uint64_t>((!(_was374786 == s312987_tl_d_o_1) | !(_was374787 == s312987_tl_d_o_24) | !(_was374788 == s312987_tl_d_o_56) | !(_was374789 == s312987_tl_d_o_60) | !(_was374790 == s312987_tl_d_o_92) | !(_was37": 0.3,
+     "74147: lv575_b = static_cast<uint64_t>(fn561_aes_mul_gf2p2(((vsim_slice_shr(static_cast<uint64_t>(a0), static_cast<int64_t>(2)) & 0x3ULL) ^ (vsim_slice_shr(static_cast<uint64_t>(a0), static_cast<int64_t>(0)) & 0x3ULL)), ((vsim_slice_shr(static_cas": 0.3,
+     "72844: lv300_data_o = static_cast<uint64_t>((static_cast<uint64_t>(lv300_data_o) & ~_t721098) | (((static_cast<uint64_t>(static_cast<uint64_t>(vsim_par((static_cast<uint64_t>(lv300_data_o) & 0x1f7bb56d5525488ULL)))) >> _t721099) << _t721100) & _t7": 0.3,
+     "1229975: { const uint64_t _new = -static_cast<uint64_t>((!(_was369938 == s310190_tl_d_i_1) | !(_was369939 == s310190_tl_d_i_2) | !(_was369940 == s310190_tl_d_i_16) | !(_was369941 == s310190_tl_d_i_48) | !(_was369942 == s310190_tl_d_i_49) | !(_was369": 0.3,
+     "1229977: { const uint64_t _new = -static_cast<uint64_t>((!(_was380283 == s316356_tl_d_i_1) | !(_was380284 == s316356_tl_d_i_2) | !(_was380285 == s316356_tl_d_i_16) | !(_was380286 == s316356_tl_d_i_48) | !(_was380287 == s316356_tl_d_i_49) | !(_was380": 0.3
+    }
    }
   }
  },
