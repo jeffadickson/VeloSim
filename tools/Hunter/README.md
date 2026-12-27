@@ -14,7 +14,7 @@ tools/Hunter/hunter.sh --count 100   # this many
 has run for three hours, during the day. A newer `hunter.sh` counts only after a stop and a new start. A stop loses nothing: the next start goes on with the next seed.
 
 `hunter.ps1` is a window for Windows that starts Hunter if it does not run and shows what it does, with keys to pause, resume and stop.
-Closing it leaves Hunter running. `hunter.sh` copies it to `OUT`, and `powershell -File J:\dev\hunter\hunter.ps1 -Install` makes both start at
+Closing it leaves Hunter running. It closes itself when a newer window opens and when Hunter was stopped. `hunter.sh` copies it to `OUT`, and `powershell -File J:\dev\hunter\hunter.ps1 -Install` makes both start at
 sign-in (`-Uninstall` undoes that). Without the window, `touch OUT/stop` stops Hunter, and everything stands still while `OUT/pause` exists.
 
 - `findings.md` has the new failures with seed and small example, and is the only file to read. `status.txt` has the counts.

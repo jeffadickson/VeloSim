@@ -1,5 +1,6 @@
 <#
-Starts Hunter if it does not run, and shows its status. Closing the window leaves Hunter running.
+Starts Hunter if it does not run, and shows its status. Closing the window leaves Hunter running. Only one window stays open: it closes when a newer one
+opens, and when Hunter was stopped.
 
     powershell -File hunter.ps1              # start and show
     powershell -File hunter.ps1 -NoStart     # only show
@@ -8,7 +9,7 @@ Starts Hunter if it does not run, and shows its status. Closing the window leave
     powershell -File hunter.ps1 -Watch       # no window: hunter.sh runs this to learn whether somebody uses the PC
 
 hunter.sh copies this file to its folder of results, and this script reads and writes only there: status.json (hunter.cpp, every two
-seconds), phase.txt and alive (hunter.sh), pause and stop (this script). ASCII only, because Windows PowerShell 5.1 reads it.
+seconds), phase.txt and alive (hunter.sh), pause, stop and window.txt (this script). ASCII only, because Windows PowerShell 5.1 reads it.
 #>
 param([switch]$NoStart, [switch]$Install, [switch]$Uninstall, [switch]$Once, [switch]$Watch, [string]$Out = $PSScriptRoot,
       [string]$Distro = 'Ubuntu-24.04', [string]$Command = 'exec ~/velosim-random/src/VeloSim/tools/Hunter/hunter.sh')
@@ -121,7 +122,7 @@ function Format-Status($r) {
         "  VeloSim $($d.velosim)"
     } else { '  No counts yet.' }
     '  ' + $c.dim + ($bar * 66) + $c.off
-    if ($script:asked) { "  $($c.yellow)Stop Hunter until the next sign-in? Press Y to stop, any other key to go on.$($c.off)" }
+    if ($script:asked) { "  $($c.yellow)Stop Hunter until the next sign-in, and close this window? Press Y to stop, any other key to go on.$($c.off)" }
     elseif ($r.alive) { "  P pause   R resume   S stop   F failures   Q close this window" }
     else { "  N start   F failures   Q close this window" }
     "  $($c.dim)$(if ($script:message) { $script:message } else { 'Hunter goes on when you close this window.' })$($c.off)"
@@ -134,6 +135,9 @@ if ($Once) { Format-Status (Get-Status); exit }
 $Host.UI.RawUI.WindowTitle = 'Hunter'
 $shown = ''
 $next = [datetime]::MinValue
+$ran = $false   # whether Hunter ran while this window was open
+# The newest window writes its number here, and the others close themselves then. Ending them from outside would leave their tabs open.
+try { [IO.File]::WriteAllText((Join-Path $Out 'window.txt'), [string]$PID) } catch { }
 [Console]::CursorVisible = $false
 Clear-Host
 try {
@@ -159,6 +163,9 @@ try {
         if ((Get-Date) -ge $next) {
             $next = (Get-Date).AddSeconds(1)
             $r = Get-Status
+            if ($r.alive) { $ran = $true }
+            if ((Read-Text 'window.txt') -notin '', [string]$PID) { exit }
+            if ($ran -and (Read-Text 'phase.txt') -eq 'stopped') { exit }
             $lines = @(Format-Status $r)
             $size = "$([Console]::WindowWidth)x$([Console]::WindowHeight)"
             $text = ($lines | Select-Object -First ([Math]::Max(1, [Console]::WindowHeight - 1)) | ForEach-Object { "$_$e[K" }) -join "`r`n"
