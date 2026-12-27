@@ -75,7 +75,11 @@ New at night: class parameters that are arrays, reals or wide, arguments that ar
 and dynamic arrays (`q = M[1]`), slices of rows read and stored, and whole arrays, rows and slices as sets in constraints. Wrong results fixed on the way:
 `x inside {K}` in a constraint ignored the values of an array outside the object, a slice of a row read bits of one element, an argument `int m[string][2]` read 0,
 and real constants made of those of packages were 0. The random designs have these too (`Rows.cs`, `Tables.cs`, `Reals.cs`, `Constraints.cs`).
-Open: seed 920020 with `--with rows,reals,tables,constraints` at `--size 0.3` differs from Verilator in one number, not judged yet.
+99 of the last 100 designs of all kinds agree or fail in Verilator. The other, seed 920020 with `--with rows,reals,tables,constraints --size 0.3`, is a race that
+the generator wrote: `#34` in a task ends at time 39, when the test bench prints. Both orders are legal. `Timed.cs` should avoid delays that end at a print.
+
+**Stopped here on 2026-12-26 at night, at Jeff's wish.** Everything above is merged and nothing is half done. Go on with that race in the generator, then with the list of
+refused code below from the top. A new kind of legal code gets a probe and, if Verilator can run it, a place in the random designs.
 
 **How a few things work.** A row of a fixed array that a method or a stream takes is an array of its own (`read_by_method`, `row_shape`), and `ordered_row_` names the
 copy that takes the place of the row afterwards. `call_item` reads one element of what a call or a search returns. `emit_later_unpack` keeps the values of a
