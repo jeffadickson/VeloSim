@@ -126,7 +126,7 @@ std::string due_again(int item) const { return "  void _due_again" + std::to_str
 std::string report_call(int item, const std::string& call) const {
     const std::string due = report_bit(item, "& ");
     return "if (" + std::string(two_versions_ ? "!_checks || " : "") + "(" + due + ")) { " + report_bit(item, "&= ~") + "; " + call + " }"
-           "\n#ifdef VELOSIM_CHECK_SETTLE\n          else { " + call + " if (" + due + ") { std::fputs(\"VELOSIM_CHECK_SETTLE report\\n\", stderr); std::abort(); } }\n#endif\n         ";
+           "\n#ifdef VELOSIM_CHECK_SETTLE\n          else { " + call + " if (" + due + ") { vsim_log::message(vsim_log::Level::error, \"VELOSIM_CHECK_SETTLE report\\n\"); std::abort(); } }\n#endif\n         ";
 }
 
 // What the process reads when it runs. Its clock, which moves at each edge, only starts it.
@@ -349,7 +349,7 @@ std::string clocked_proof(int group, const std::string& call) const {
         if (const auto s = proof_sigs_.find(w); s != proof_sigs_.end() && !stored_at_once_.count(w)) {
             const std::string old = "_old" + std::to_string(w);
             save += "const auto " + old + " = " + s->second->shadow + "; ";
-            compare += " if (!(" + old + " == " + s->second->shadow + ")) { std::fputs(\"VELOSIM_CHECK_SETTLE " + cstr(s->second->cpp) + "\\n\", stderr); std::abort(); }";
+            compare += " if (!(" + old + " == " + s->second->shadow + ")) { vsim_log::message(vsim_log::Level::error, \"VELOSIM_CHECK_SETTLE " + cstr(s->second->cpp) + "\\n\"); std::abort(); }";
         }
     if (compare.empty()) return {}; // It stores to memories only
     // In a function of its own, because the time to compile the copies of all groups in one grows with their square.

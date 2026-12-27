@@ -10,6 +10,9 @@
 #include <string_view>
 #include <vector>
 
+#include "velosim_files.hpp"
+#include "velosim_log.hpp"
+
 namespace vsim_rt {
 
 // Keeps a sample of up to 256 steps, spread over the whole run however long it is. At its end it writes a text file, to
@@ -87,11 +90,13 @@ private:
         const std::string path = name && *name ? name : "velosim.groups";
         // Under another name first, so that a run that is stopped leaves no half of a file
         const std::string part = path + ".part";
-        std::FILE* const file = std::fopen(part.c_str(), "wb");
-        const bool written = file && std::fwrite(text.data(), 1, text.size(), file) == text.size();
-        const bool closed = file && std::fclose(file) == 0;
-        std::remove(written && closed ? path.c_str() : part.c_str()); // Windows doesn't rename over a file
-        if (!written || !closed || std::rename(part.c_str(), path.c_str()) != 0) std::fprintf(stderr, "velosim: can't write %s\n", path.c_str());
+        const vsim_log::Failure failure{vsim_log::Level::error, "velosim: can't write " + path + "\n"};
+        vsim_log::report(vsim_log::write_file(part, text, failure)
+            .tap_error([&](const auto&) { std::remove(part.c_str()); })
+            .bind([&](const auto&) {
+                std::remove(path.c_str()); // Windows doesn't rename over a file
+                return std::rename(part.c_str(), path.c_str()) == 0 ? vsim_log::done() : vsim_log::Done::err(failure);
+            }));
     }
 };
 

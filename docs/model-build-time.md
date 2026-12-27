@@ -27,7 +27,7 @@ Models and their runtime are C++26 since December 27, 2026, so a program that in
 | Clang on Windows, x86-64 and ARM | 19 or newer | compiled only, with Clang and MinGW libraries from Zig 0.17.1 |
 | Clang on a Mac | Apple's Clang of Xcode 16.3 or newer, or LLVM 19 | compiled only, with Clang and libc++ from Zig 0.17.1 |
 
-Clang 18 still builds today's models, but RailwayForge's C++26 headers need 19, and models are going to use them.
+Models contain a small part of RailwayForge (`velosim_railway.hpp`), changed in two places so that Clang 18 and GCC 14 take it; RailwayForge's own headers need Clang 19.
 
 The change made no simulation faster or slower: for 15 benchmark designs, Clang 19 makes the same instructions from C++20 and C++26. Reading the runtime takes 0.4 to
 1.5 s longer, because C++26 makes the standard headers larger. A divided build does that once for all models.

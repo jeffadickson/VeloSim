@@ -19,6 +19,8 @@
 #include <utility>
 #include <vector>
 
+#include "velosim_log.hpp"
+
 namespace vsim_solve {
 
 // A literal is twice the variable number, plus one when negated. Variable 0 is always true.
@@ -336,11 +338,14 @@ public:
             };
             make(&a, std::move(v), 32);
             hard(kTrue, less(constant(0, 32), value(static_cast<int>(vars_.size()) - 1), true, true));
-            hard(kTrue, less(value(static_cast<int>(vars_.size()) - 1), constant(1u << 20, 32), true, true));
+            if (moderate_ == kTrue) moderate_ = sat_.fresh();
+            hard(moderate_, less(value(static_cast<int>(vars_.size()) - 1), constant(kMostElements, 32), true, true));
             vars_.back().touched = false;
         }
     }
     bool sizing() const { return sizing_; }
+    static constexpr uint32_t kMostElements = 1u << 20;
+    bool too_long() const { return too_long_; } // Only an array with more elements than that would do
     bool has_arrays() const { return std::any_of(vars_.begin(), vars_.end(), [](const Var& v) { return v.size; }); }
     // Each object takes part once, even when several handles or a cycle reach it.
     bool visit(const void* object) { return visited_.insert(object).second; }
@@ -609,7 +614,14 @@ public:
 
     bool solve() {
         std::vector<Lit> fixed;
-        if (!sat_.solve(fixed)) return false;
+        if (moderate_ != kTrue) fixed.push_back(moderate_);
+        if (!sat_.solve(fixed)) {
+            if (moderate_ != kTrue && !sat_.gave_up()) {
+                fixed.clear();
+                too_long_ = sat_.solve(fixed);
+            }
+            return false;
+        }
         const auto keep = [&](Lit l) {
             if (l == kTrue) return true;
             if (l == kFalse) return false;
@@ -712,6 +724,8 @@ private:
 
     std::mt19937_64& rng_;
     bool sizing_;
+    Lit moderate_ = kTrue; // Limits the arrays to kMostElements
+    bool too_long_ = false;
     Sat sat_;
     std::deque<Var> vars_;
     std::unordered_map<const void*, int> at_;
@@ -924,7 +938,8 @@ template <class Fields, class Rules> int draw(std::mt19937_64& rng, Fields field
     std::vector<std::function<void()>> undo;
     const auto fail = [&](const Solver& s) {
         for (size_t i = undo.size(); i-- > 0;) undo[i]();
-        if (s.gave_up()) std::fputs("%Warning: randomize() stopped: the constraints are too hard to solve\n", stderr);
+        if (s.gave_up()) vsim_log::message(vsim_log::Level::warning, "%Warning: randomize() stopped: the constraints are too hard to solve\n");
+        if (s.too_long()) vsim_log::warning("%%Warning: randomize() failed: the constraints need an array of more than %u elements\n", Solver::kMostElements);
         return 0;
     };
     const auto pass = [&](bool sizing) {
@@ -934,7 +949,7 @@ template <class Fields, class Rules> int draw(std::mt19937_64& rng, Fields field
         try {
             rules(s);
         } catch (const NullHandle& at) {
-            std::fprintf(stderr, "%%Warning: %s:%d: randomize() failed: a constraint uses a null handle\n", at.file, at.line);
+            vsim_log::warning("%%Warning: %s:%d: randomize() failed: a constraint uses a null handle\n", at.file, at.line);
             return fail(s);
         }
         if (!s.solve()) return fail(s);

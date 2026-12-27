@@ -3,6 +3,7 @@
 #include "cpp_codegen.hpp"
 #include "deep_stack.hpp"
 #include "stats_report.hpp"
+#include "velosim_log.hpp"
 #include "vfe/uhdm/uhdm_graph.hpp"
 #include <algorithm>
 #include <charconv>
@@ -13,6 +14,9 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+using vsim_log::Level;
+using vsim_log::say;
 
 namespace {
 
@@ -46,7 +50,7 @@ bool parse_timescale_arg(std::string_view spec, int& unit_exp, int& prec_exp) {
 }
 
 int usage() {
-    std::cerr << "usage: velosim_csharp_uhdm graph.uhdm fresh-output.h "
+    say(Level::info) << "usage: velosim_csharp_uhdm graph.uhdm fresh-output.h "
                  "[--no-inline prefix existing-class-dir] [--public-flat-rw] [--four-state] "
                  "[--split-initial basename existing-dir] [--trace] [--no-timing] [--timescale spec] "
                  "[--timescale-override spec] [--no-assert-case] [--no-fold-wires] [--skip-clocked] [--share-code characters] [--learn-groups] [--groups file] [--random-groups number] [--x-assign mode] [--x-initial mode] [--autoflush] [--settle-reads] [--early-disable-iff] [--self-driven] "
@@ -140,7 +144,7 @@ std::string time_literal_conflict(const vfe::uhdm::UhdmNode* top, const velosim:
 bool write_new(const std::filesystem::path& path, const std::string& text) {
     std::ofstream out(path, std::ios::binary | std::ios::noreplace);
     if (!out) {
-        std::cerr << "VSIM_OUTPUT_REQUIRES_NEW_FILE " << path.string() << '\n';
+        say(Level::error) << "VSIM_OUTPUT_REQUIRES_NEW_FILE " << path.string() << '\n';
         return false;
     }
     out << text;
@@ -242,7 +246,7 @@ int run(int argc, char** argv) {
         } else if (arg == "--metacomments" || arg == "--vpi-rules") {
             if (i + 1 >= argc) return usage();
             if (!read_vpi_records(argv[i + 1], opts)) {
-                std::cerr << "VSIM_INVALID_VPI_RECORDS " << argv[i + 1] << '\n';
+                say(Level::error) << "VSIM_INVALID_VPI_RECORDS " << argv[i + 1] << '\n';
                 return 3;
             }
             i += 2;
@@ -317,7 +321,7 @@ int run(int argc, char** argv) {
             if (i + 1 >= argc) return usage();
             std::ifstream in(argv[i + 1], std::ios::binary);
             opts.groups.assign(std::istreambuf_iterator<char>(in), {});
-            if (opts.groups.empty()) std::cerr << "velosim: usual groups, because " << argv[i + 1] << " can't be read or is empty\n";
+            if (opts.groups.empty()) say(Level::warning) << "velosim: usual groups, because " << argv[i + 1] << " can't be read or is empty\n";
             i += 2;
         } else if (arg == "--random-groups") { // For tests
             if (i + 1 >= argc) return usage();
@@ -399,29 +403,29 @@ int run(int argc, char** argv) {
             !db.designs().front()->get_field_bool("VpiElaborated") ||
             (db.designs().front()->get_field_list("TopModules").empty() &&
              db.designs().front()->get_field_list("AllClasses").empty())) {
-            std::cerr << "VSIM_INVALID_INPUT_GRAPH expected one elaborated design with at least one top and no errors\n";
+            say(Level::error) << "VSIM_INVALID_INPUT_GRAPH expected one elaborated design with at least one top and no errors\n";
             return 3;
         }
         if (const auto tops = db.designs().front()->get_field_list("TopModules"); !tops.empty())
             if (const auto conflict = time_literal_conflict(tops.front(), opts); !conflict.empty()) {
                 if (seen_timescale || seen_timescale_override) {
-                    std::cerr << conflict << '\n';
+                    say(Level::error) << conflict << '\n';
                     return 3;
                 }
                 // The caller asked for no scale, so follow the front end's.
                 opts.time_unit_exponent = -12;
                 opts.time_precision_exponent = -12;
             }
-        std::cerr << "classes=" << db.get_factory(UhdmObjectType::ClassDefn).size()
+        say(Level::info) << "classes=" << db.get_factory(UhdmObjectType::ClassDefn).size()
                   << " calls=" << db.get_factory(UhdmObjectType::MethodFuncCall).size()
                   << " tasks=" << db.get_factory(UhdmObjectType::MethodTaskCall).size() << '\n';
         auto model = velosim::compiler::emit_cpp26_model(db, opts);
-        for (const auto& e : model.errors) std::cerr << e << '\n';
+        for (const auto& e : model.errors) say(Level::error) << e << '\n';
         if (!model.ok()) return 4;
         if (seen_dpi_hdr) {
             std::ofstream dpih(dpi_hdr_path, std::ios::binary | std::ios::noreplace);
             if (!dpih) {
-                std::cerr << "VSIM_OUTPUT_REQUIRES_NEW_FILE " << dpi_hdr_path << '\n';
+                say(Level::error) << "VSIM_OUTPUT_REQUIRES_NEW_FILE " << dpi_hdr_path << '\n';
                 return 5;
             }
             dpih << (model.dpi_header_source.empty() ? std::string("#pragma once\n#include \"svdpi.h\"\n") : model.dpi_header_source);
@@ -434,7 +438,7 @@ int run(int argc, char** argv) {
             auto path = std::filesystem::path(startup_dir) / opts.initial_source_filename;
             std::ofstream part(path, std::ios::binary | std::ios::noreplace);
             if (!part) {
-                std::cerr << "VSIM_OUTPUT_REQUIRES_NEW_FILE " << path << '\n';
+                say(Level::error) << "VSIM_OUTPUT_REQUIRES_NEW_FILE " << path << '\n';
                 return 5;
             }
             part << model.initial_source;
@@ -447,7 +451,7 @@ int run(int argc, char** argv) {
                 auto path = std::filesystem::path(split_dir) / file.filename;
                 std::ofstream part(path, std::ios::binary | std::ios::noreplace);
                 if (!part) {
-                    std::cerr << "VSIM_OUTPUT_REQUIRES_NEW_FILE " << path << '\n';
+                    say(Level::error) << "VSIM_OUTPUT_REQUIRES_NEW_FILE " << path << '\n';
                     return 5;
                 }
                 part << file.source;
@@ -455,11 +459,12 @@ int run(int argc, char** argv) {
                 if (!part) return 5;
             }
         }
-        std::cerr << velosim::compiler::loop_warnings(model);
+        say(Level::warning) << velosim::compiler::loop_warnings(model);
         if (const auto& stats = model.stats; stats.groups_pieces || !stats.groups_unused.empty()) {
-            std::cerr << "velosim: " << (stats.groups_unused.empty() ? "learned groups" : "usual groups, because " + stats.groups_unused);
-            if (stats.groups_pieces) std::cerr << ", " << stats.groups_known << " of " << stats.groups_pieces << " pieces known";
-            std::cerr << '\n';
+            say report(stats.groups_unused.empty() ? Level::info : Level::warning);
+            report << "velosim: " << (stats.groups_unused.empty() ? "learned groups" : "usual groups, because " + stats.groups_unused);
+            if (stats.groups_pieces) report << ", " << stats.groups_known << " of " << stats.groups_pieces << " pieces known";
+            report << '\n';
         }
         if (!write_new(argv[2], model.header_source)) return 5;
         if (!systemc_path.empty() && !write_new(systemc_path, model.systemc_source)) return 5;
@@ -475,7 +480,7 @@ int run(int argc, char** argv) {
         }
         return 0;
     } catch (const std::exception& e) {
-        std::cerr << e.what() << '\n';
+        say(Level::error) << e.what() << '\n';
         return 6;
     }
 }

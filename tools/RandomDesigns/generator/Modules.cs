@@ -188,7 +188,7 @@ public sealed partial class Gen
                     items.Add([$"{(four || plain ? "always_comb" : $"always @({two[0].Name})")} {s.Name} = {Value(s.T, 2, new Ctx(two))};"]); sigs.Add(s); continue;
                 }
             }
-            if (delay == "" && (top || knownFaults) && On("objects", 0.25)) { sigs.AddRange(Objects(sigs, decl, items)); continue; }
+            if (delay == "" && (top || knownFaults) && On("objects", 0.25)) { var of = Objects(sigs, decl, items); sigs.AddRange(of); m.Late |= of.Any(s => (s.Src & Edges.T) != 0); continue; }
             if (delay == "" && On("stores", 0.35)) { sigs.AddRange(P(0.5) ? Queue(sigs, decl, items) : Map(sigs, decl, items)); continue; }
             if (delay == "" && On("rows", 0.3)) { sigs.AddRange(Rows(sigs, decl, items)); continue; }
             if (On("nets", 0.12)) { sigs.AddRange(Nets(sigs, decl, items)); continue; }
@@ -201,7 +201,7 @@ public sealed partial class Gen
             if (delay == "" && On("texts", 0.15)) { sigs.AddRange(Texts(sigs, decl, items)); continue; }
             if (delay == "" && On("reals", 0.12)) { sigs.AddRange(Reals(sigs, decl, items)); continue; }
             if (delay == "" && On("tables", 0.12)) { sigs.AddRange(Tables(sigs, decl, items)); continue; }
-            if (delay == "" && On("buses", 0.3)) { sigs.AddRange(Buses(sigs, decl, items)); m.Low = true; continue; }   // the clock goes on through a port of the interface, which is an edge at time 0
+            if (delay == "" && On("buses", 0.3)) { var of = Buses(sigs, decl, items); sigs.AddRange(of); m.Late |= of.Any(s => (s.Src & Edges.T) != 0); m.Low = true; continue; }   // the clock goes on through a port of the interface, which is an edge at time 0
             if (delay == "" && On("waits", 0.25)) { sigs.AddRange(Waiting(sigs, decl, items)); continue; }
             if (delay == "" && On("drives", 0.25)) { sigs.AddRange(Drives(sigs, decl, items)); continue; }
             if (delay == "" && On("far", 0.25)) { sigs.AddRange(Far(sigs, decl, items)); continue; }

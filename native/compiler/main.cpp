@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <cerrno>
 #include <future>
 #include <iostream>
 #include <memory>
@@ -24,6 +25,7 @@
 #include "deep_stack.hpp"
 #include "model_build.hpp"
 #include "stats_report.hpp"
+#include "velosim_log.hpp"
 #include "vfe/diagnostics/diagnostics.hpp"
 #include "vfe/numeric/time.hpp"
 #include "vfe/parsing/lexer_facts.hpp"
@@ -40,12 +42,24 @@ using namespace vfe::uhdm;
 
 namespace {
 
+using vsim_log::Level;
+using vsim_log::say;
+
 // Runtime header (native/compiler/velosim_verilated.hpp) embedded at configure time.
 const unsigned char kRuntimeHpp[] = {
 #include "velosim_verilated_data.inc"
     0x00};
 const unsigned char kSimdHpp[] = {
 #include "velosim_simd_data.inc"
+    0x00};
+const unsigned char kLogHpp[] = {
+#include "velosim_log_data.inc"
+    0x00};
+const unsigned char kFilesHpp[] = {
+#include "velosim_files_data.inc"
+    0x00};
+const unsigned char kRailwayHpp[] = {
+#include "velosim_railway_data.inc"
     0x00};
 const unsigned char kLvHpp[] = {
 #include "velosim_lv_data.inc"
@@ -106,7 +120,7 @@ bool parse_param(std::string_view spec, std::unordered_map<std::string, int64_t>
 }
 
 void usage() {
-    std::cerr << "Usage: velosim_cc [options] <file.sv>... [main.cpp...]\n"
+    say(Level::info) << "Usage: velosim_cc [options] <file.sv>... [main.cpp...]\n"
                  "  -y <dir> | -v <file> | +libext+.v+.sv   Search libraries for missing modules\n"
                  "  --top <module> | --top-module <module>   Top module\n"
                  "  -I <dir> | +incdir+<dir>  -D <m[=v]> | +define+<m[=v]>  -U <m>\n"
@@ -187,14 +201,14 @@ std::vector<std::string> split_args(const std::string& text) {
 }
 
 bool expand_args(const std::vector<std::string>& in, std::vector<std::string>& out, int depth = 0) {
-    if (depth > 16) { std::cerr << "error: file list nesting too deep\n"; return false; }
+    if (depth > 16) { say(Level::error) << "error: file list nesting too deep\n"; return false; }
     for (size_t i = 0; i < in.size(); ++i) {
         const std::string& a = in[i];
         if (a == "-f" || a == "-F") {
-            if (i + 1 >= in.size()) { std::cerr << "error: " << a << " requires a file\n"; return false; }
+            if (i + 1 >= in.size()) { say(Level::error) << "error: " << a << " requires a file\n"; return false; }
             const fs::path p = in[++i];
             std::ifstream f(p, std::ios::binary);
-            if (!f) { std::cerr << "error: cannot read file list " << p.string() << "\n"; return false; }
+            if (!f) { say(Level::error) << "error: cannot read file list " << p.string() << "\n"; return false; }
             std::stringstream ss;
             ss << f.rdbuf();
             std::vector<std::string> sub = split_args(ss.str());
@@ -404,8 +418,8 @@ struct LibraryDeck {
             auto sm = std::make_shared<SourceManager>();
             for (const auto& d : incs) sm->add_user_directory(d);
             auto tree = SyntaxTree::from_file(path.string(), sm, options);
-            if (!tree) { std::cerr << "error: cannot read library " << path << "\n"; return nullptr; }
-            if (!tree->diagnostics().empty()) std::cerr << tree->format_diagnostics();
+            if (!tree) { say(Level::error) << "error: cannot read library " << path << "\n"; return nullptr; }
+            if (!tree->diagnostics().empty()) say(Level::error) << tree->format_diagnostics();
             if (tree->diagnostics().has_errors()) return nullptr;
             auto names = library_names(*tree);
             return &units.emplace(key, Unit{std::move(*tree), std::move(names)}).first->second;
@@ -445,12 +459,12 @@ struct LibraryDeck {
                     if (!unit) return false;
                     if (!unit->names.contains(name)) {
                         if (!entry.directory) continue;
-                        std::cerr << "error: library " << path << " does not define " << name << "\n";
+                        say(Level::error) << "error: library " << path << " does not define " << name << "\n";
                         return false;
                     }
                     for (const auto& def : unit->names) {
                         if (!known.insert(def).second) {
-                            std::cerr << "error: duplicate library definition " << def << " in " << path << "\n";
+                            say(Level::error) << "error: duplicate library definition " << def << " in " << path << "\n";
                             return false;
                         }
                     }
@@ -496,7 +510,7 @@ int run(int argc, char** argv) {
     LanguageVersion lang = LanguageVersion::V1800_2017;
     auto need = [&](size_t& i, const char* opt) -> std::string {
         if (++i >= args.size()) {
-            std::cerr << "error: " << opt << " requires an argument\n";
+            say(Level::error) << "error: " << opt << " requires an argument\n";
             std::exit(2);
         }
         return args[i];
@@ -529,13 +543,13 @@ int run(int argc, char** argv) {
         else if (a == "-U") undefs.push_back(need(i, "-U"));
         else if (a.rfind("-U", 0) == 0) undefs.push_back(a.substr(2));
         else if (a == "-G" || a == "--param" || a == "-P" || a == "-pvalue") {
-            if (!parse_param(need(i, a.c_str()), params)) { std::cerr << "error: expected NAME=VAL\n"; return 2; }
+            if (!parse_param(need(i, a.c_str()), params)) { say(Level::error) << "error: expected NAME=VAL\n"; return 2; }
         } else if (a.rfind("--param=", 0) == 0) {
-            if (!parse_param(val_of("--param="), params)) { std::cerr << "error: expected NAME=VAL\n"; return 2; }
+            if (!parse_param(val_of("--param="), params)) { say(Level::error) << "error: expected NAME=VAL\n"; return 2; }
         } else if (a.rfind("-pvalue+", 0) == 0) {
-            if (!parse_param(val_of("-pvalue+"), params)) { std::cerr << "error: expected NAME=VAL\n"; return 2; }
+            if (!parse_param(val_of("-pvalue+"), params)) { say(Level::error) << "error: expected NAME=VAL\n"; return 2; }
         } else if (a.rfind("-G", 0) == 0 || a.rfind("-P", 0) == 0) {
-            if (!parse_param(a.substr(2), params)) { std::cerr << "error: expected NAME=VAL\n"; return 2; }
+            if (!parse_param(a.substr(2), params)) { say(Level::error) << "error: expected NAME=VAL\n"; return 2; }
         }
         else if (a == "--out") out_dir = need(i, "--out");
         else if (a.rfind("--out=", 0) == 0) out_dir = val_of("--out=");
@@ -576,17 +590,17 @@ int run(int argc, char** argv) {
             const std::string v = need(i, a.c_str());
             auto lv = LexerFacts::parse_language_version(v);
             if (lv) lang = *lv;
-            else if (a == "--std") { std::cerr << "error: unsupported --std\n"; return 2; }
+            else if (a == "--std") { say(Level::error) << "error: unsupported --std\n"; return 2; }
         }
         else if (a == "--timescale" || a.starts_with("--timescale=")) {
             fallback_scale = parse_timescale(a == "--timescale" ? need(i, "--timescale") : val_of("--timescale="));
             if (!fallback_scale) {
-                std::cerr << "error: invalid --timescale, expected unit/precision such as 1ns/1ps\n";
+                say(Level::error) << "error: invalid --timescale, expected unit/precision such as 1ns/1ps\n";
                 return 2;
             }
         }
         else if (a == "--timescale-override" || a.starts_with("--timescale-override=")) {
-            std::cerr << "VSIM_UNSUPPORTED " << a << " use a source timescale directive\n";
+            say(Level::error) << "VSIM_UNSUPPORTED " << a << " use a source timescale directive\n";
             return 2;
         }
         else if (a == "--x-assign" || a == "--x-initial" || a == "--x-initial-edge" ||
@@ -595,7 +609,7 @@ int run(int argc, char** argv) {
         else if (a == "-y" || a == "-v") libraries.entries.push_back({a == "-y", need(i, a.c_str())});
         else if (a.starts_with("+libext+")) {
             if (!libraries.add_extensions(a.substr(8))) {
-                std::cerr << "error: invalid library extension " << a << "\n";
+                say(Level::error) << "error: invalid library extension " << a << "\n";
                 return 2;
             }
         }
@@ -609,7 +623,7 @@ int run(int argc, char** argv) {
         else if (a == "--coverage" ||
                  a == "--no-std" || a == "--lint-only" || a == "--no-skip") {}
         else if (a.size() > 1 && a[0] == '-' && (a[1] == 'W' || a.rfind("--W", 0) == 0)) {}
-        else if (a.size() > 1 && a[0] == '-') { std::cerr << "velosim_cc: ignoring unsupported option " << a << "\n"; }
+        else if (a.size() > 1 && a[0] == '-') { say(Level::warning) << "velosim_cc: ignoring unsupported option " << a << "\n"; }
         else if (ends_with_any(a, {".cpp", ".cc", ".cxx", ".c"})) cpp_files.push_back(a);
         else if (ends_with_any(a, {".sv", ".v", ".svh", ".vh", ".vlib"})) hdl_files.push_back(a);
         else if (ends_with_any(a, {".vlt", ".h", ".hpp"})) {}
@@ -622,7 +636,7 @@ int run(int argc, char** argv) {
     const bool compat = cc || exe || build || vpi || trace || vcompat_flag || four_state || !mdir.empty();
     if (!mdir.empty()) out_dir = mdir;
     if (generated_main && stb) {
-        std::cerr << "error: generated main conflicts with SharpTestBench main\n";
+        say(Level::error) << "error: generated main conflicts with SharpTestBench main\n";
         return 2;
     }
     if (generated_main && out_dir.empty()) out_dir = "obj_dir";
@@ -648,11 +662,11 @@ int run(int argc, char** argv) {
         std::vector<SourceBuffer> bufs;
         for (const auto& f : files) {
             auto b = sm->read_source(f);
-            if (!b) { std::cerr << "error: " << f << ": could not read file\n"; return 1; }
+            if (!b) { say(Level::error) << "error: " << f << ": could not read file\n"; return 1; }
             bufs.push_back(*b);
         }
         SyntaxTree t = SyntaxTree::from_buffers(bufs, sm, options);
-        if (!t.diagnostics().empty()) std::cerr << t.format_diagnostics();
+        if (!t.diagnostics().empty()) say(Level::error) << t.format_diagnostics();
         errors = errors || t.diagnostics().has_errors();
         trees.push_back(std::move(t));
     } else {
@@ -677,8 +691,8 @@ int run(int argc, char** argv) {
         }
         for (size_t k = 0; k < files.size(); ++k) {
             auto& t = done[k].tree;
-            if (!t) { std::cerr << "error: " << files[k] << ": could not read file\n"; return 1; }
-            if (!t->diagnostics().empty()) std::cerr << t->format_diagnostics();
+            if (!t) { say(Level::error) << "error: " << files[k] << ": could not read file\n"; return 1; }
+            if (!t->diagnostics().empty()) say(Level::error) << t->format_diagnostics();
             errors = errors || t->diagnostics().has_errors();
             trees.push_back(std::move(*t));
         }
@@ -695,7 +709,7 @@ int run(int argc, char** argv) {
     eo.checked_multidim_indices = true;
     auto elab = UhdmElaborator::elaborate(ptrs, eo);
     if (!libraries.resolve(trees, options, incs, eo, elab)) return 1;
-    for (const auto& e : elab.errors) std::cerr << "elaboration error: " << e << "\n";
+    for (const auto& e : elab.errors) say(Level::error) << "elaboration error: " << e << "\n";
     if (!elab.ok()) return 1;
     if (profile_lowering) lowering_profile::graph(elab.database);
     // The native model represents one root. Silently emitting TopModules[0]
@@ -705,9 +719,10 @@ int run(int argc, char** argv) {
         if (!designs.empty()) {
             const auto roots = designs.front()->get_field_list("TopModules");
             if (roots.size() > 1) {
-                std::cerr << "VSIM_AMBIGUOUS_TOP: specify --top to choose one of";
-                for (const auto* root : roots) std::cerr << " " << root->name();
-                std::cerr << "\n";
+                say report(Level::error);
+                report << "VSIM_AMBIGUOUS_TOP: specify --top to choose one of";
+                for (const auto* root : roots) report << " " << root->name();
+                report << "\n";
                 return 1;
             }
         }
@@ -726,13 +741,13 @@ int run(int argc, char** argv) {
     eopt.keep_unread = keep_unread;
     eopt.assertions = assertions;
     if (!assertions && four_state) {
-        std::cerr << "VSIM_UNSUPPORTED --no-assert with four-state emission\n";
+        say(Level::error) << "VSIM_UNSUPPORTED --no-assert with four-state emission\n";
         return 2;
     }
     // The parser records the preprocessor default separately from explicit
     // module declarations. Do not guess a conversion across conflicting units.
     if (four_state && fallback_scale) {
-        std::cerr << "VSIM_UNSUPPORTED --timescale with four-state emission\n";
+        say(Level::error) << "VSIM_UNSUPPORTED --timescale with four-state emission\n";
         return 2;
     }
     // Selecting an API or the STB product identity alone does not change
@@ -756,7 +771,7 @@ int run(int argc, char** argv) {
     if (generated_main) eopt.scope_root.clear();
     if (vcompat_flag) eopt.vpi_product = "Verilator (VeloSim)";
     auto r = velosim::compiler::emit_cpp26_model(elab.database, eopt);
-    for (const auto& e : r.errors) std::cerr << "codegen error: " << e << "\n";
+    for (const auto& e : r.errors) say(Level::error) << "codegen error: " << e << "\n";
     if (!r.ok()) return 1;
     auto t3 = clk::now();
 
@@ -764,9 +779,9 @@ int run(int argc, char** argv) {
     std::string include_dir;
     if (stb) {
         // The SharpTestBench driver is compiled together with the model; it expects the Verilator-style "Vtop" class.
-        if (r.class_name != "Vtop") std::cerr << "velosim_cc: note: --sharptestbench expects --prefix Vtop (class is " << r.class_name << ")\n";
+        if (r.class_name != "Vtop") say(Level::info) << "velosim_cc: note: --sharptestbench expects --prefix Vtop (class is " << r.class_name << ")\n";
     }
-    std::cerr << velosim::compiler::loop_warnings(r);
+    say(Level::warning) << velosim::compiler::loop_warnings(r);
     try {
         if (compat) {
             fs::path dir = out_dir.empty() ? fs::path(".") : fs::path(out_dir);
@@ -777,6 +792,9 @@ int run(int argc, char** argv) {
             write_text(dir / (cls + ".h"), guarded(r.header_source, cls));
             if (stats_file) write_text(dir / (cls + "__stats.txt"), velosim::compiler::stats_report(r));
             write_text(dir / (cls + ".hpp"), "#pragma once\n#include \"" + cls + ".h\"\n");
+            write_text(dir / "velosim_log.hpp", std::string(reinterpret_cast<const char*>(kLogHpp), sizeof(kLogHpp) - 1));
+            write_text(dir / "velosim_files.hpp", std::string(reinterpret_cast<const char*>(kFilesHpp), sizeof(kFilesHpp) - 1));
+            write_text(dir / "velosim_railway.hpp", std::string(reinterpret_cast<const char*>(kRailwayHpp), sizeof(kRailwayHpp) - 1));
             write_text(dir / "velosim_verilated.hpp", std::string(reinterpret_cast<const char*>(kRuntimeHpp), sizeof(kRuntimeHpp) - 1));
             write_text(dir / "velosim_simd.hpp", std::string(reinterpret_cast<const char*>(kSimdHpp), sizeof(kSimdHpp) - 1)); // Included by the runtime header.
             if (four_state) write_text(dir / "velosim_lv.hpp", std::string(reinterpret_cast<const char*>(kLvHpp), sizeof(kLvHpp) - 1));
@@ -805,16 +823,16 @@ int run(int argc, char** argv) {
                     + (trace ?
                     "    if (const char* path = context.dumpPath()) {\n"
                     "      if (!trace.isOpen()) trace.open(path);\n"
-                    "      if (!trace.isOpen()) { std::perror(path); context.recordError(); break; }\n"
+                    "      if (!trace.isOpen()) { vsim_log::error(\"%s: %s\\n\", path, std::strerror(errno)); context.recordError(); break; }\n"
                     "      trace.dump(context.time());\n"
                     "    }\n" : "") +
                     "    if (context.gotFinish() || !model.eventsPending()) break;\n"
                     "    const auto next = model.nextTimeSlot();\n"
-                    "    if (next <= context.time()) { std::fputs(\"VSIM_INVALID_DEADLINE\\n\", stderr); return 2; }\n"
+                    "    if (next <= context.time()) { vsim_log::message(vsim_log::Level::error, \"VSIM_INVALID_DEADLINE\\n\"); return 2; }\n"
                     "    context.time(next);\n"
                     "  }\n"
                     "  model.final();\n"
-                    + (trace ? "  if (!trace.closeChecked()) { std::fputs(\"VSIM_TRACE_WRITE_FAILED\\n\", stderr); context.recordError(); }\n" : "") +
+                    + (trace ? "  if (!trace.closeChecked()) { vsim_log::message(vsim_log::Level::error, \"VSIM_TRACE_WRITE_FAILED\\n\"); context.recordError(); }\n" : "") +
                     "  return (model._aborted || context.gotError()) ? 1 : 0;\n"
                     "}\n");
                 cpp_files.push_back(path.string());
@@ -831,13 +849,13 @@ int run(int argc, char** argv) {
             result_path = path.string();
         }
     } catch (const std::exception& e) {
-        std::cerr << "error: " << e.what() << "\n";
+        say(Level::error) << "error: " << e.what() << "\n";
         return 1;
     }
     auto t4 = clk::now();
     if (stats) {
         const auto& s = r.stats;
-        std::cerr << "velosim_cc: parse " << ms(t0, t1) << " ms, elaborate " << ms(t1, t2) << " ms, codegen " << ms(t2, t3) << " ms, write "
+        say(Level::info) << "velosim_cc: parse " << ms(t0, t1) << " ms, elaborate " << ms(t1, t2) << " ms, codegen " << ms(t2, t3) << " ms, write "
                   << ms(t3, t4) << " ms\n"
                   << "  class=" << r.class_name << " modules=" << s.modules << " ports=" << s.ports << " signals=" << s.signals
                   << " arrays=" << s.arrays << " functions=" << s.functions << " cont_assigns=" << s.cont_assigns
@@ -848,12 +866,12 @@ int run(int argc, char** argv) {
 
     if (exe || build) {
         if (cpp_files.empty()) {
-            std::cerr << "error: --exe/--build requires at least one C++ source (your main)\n";
+            say(Level::error) << "error: --exe/--build requires at least one C++ source (your main)\n";
             return 2;
         }
         const std::string cxx = find_cxx();
         if (cxx.empty()) {
-            std::cerr << "error: no C++ compiler found (set VELOSIM_CXX or put clang++/g++/cl on PATH)\n";
+            say(Level::error) << "error: no C++ compiler found (set VELOSIM_CXX or put clang++/g++/cl on PATH)\n";
             return 1;
         }
 #if defined(_WIN32)
@@ -864,13 +882,13 @@ int run(int argc, char** argv) {
         if (exe_out.empty()) exe_out = (fs::path(include_dir) / (r.class_name + exe_ext)).string();
         BuildOutput staged;
         if (!staged.reserve(exe_out)) {
-            std::cerr << "VSIM_BUILD_OUTPUT cannot stage executable for " << exe_out << "\n";
+            say(Level::error) << "VSIM_BUILD_OUTPUT cannot stage executable for " << exe_out << "\n";
             return 1;
         }
         const bool is_cl = [&] { std::string l = fs::path(cxx).stem().string(); std::transform(l.begin(), l.end(), l.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); }); return l == "cl"; }();
         const auto cpu_flag = cpu_option(cpu, is_cl);
         if (!cpu_flag) {
-            std::cerr << "error: unsupported --cpu '" << cpu << "' (use native, portable or a CPU name the C++ compiler knows)\n";
+            say(Level::error) << "error: unsupported --cpu '" << cpu << "' (use native, portable or a CPU name the C++ compiler knows)\n";
             return 2;
         }
         std::string cmd = quote(cxx);
@@ -891,7 +909,7 @@ int run(int argc, char** argv) {
             for (const auto& s : cpp_files) cmd += " " + quote(s);
             cmd += " -o " + quote(staged.file.string()) + cflags + ldflags;
         }
-        std::cerr << "velosim_cc: building " << exe_out << "\n";
+        say(Level::info) << "velosim_cc: building " << exe_out << "\n";
 #if defined(_WIN32)
         cmd = "\"" + cmd + "\"";
 #endif
@@ -912,16 +930,16 @@ int run(int argc, char** argv) {
             build_options.model = result_path;
             rc = velosim::compiler::build_model(args, build_options);
         }
-        if (rc != 0) { std::cerr << "error: C++ build failed (exit " << rc << "). Models are C++26: use Clang 19 or GCC 14, or newer\n"; return 1; }
+        if (rc != 0) { say(Level::error) << "error: C++ build failed (exit " << rc << "). Models are C++26: use Clang 19 or GCC 14, or newer\n"; return 1; }
         std::error_code ec;
         if (!fs::is_regular_file(fs::symlink_status(staged.file, ec)) || ec ||
             fs::file_size(staged.file, ec) == 0 || ec) {
-            std::cerr << "VSIM_BUILD_OUTPUT no fresh executable for " << exe_out << "\n";
+            say(Level::error) << "VSIM_BUILD_OUTPUT no fresh executable for " << exe_out << "\n";
             return 1;
         }
         fs::rename(staged.file, exe_out, ec);
         if (ec) {
-            std::cerr << "VSIM_BUILD_OUTPUT cannot publish " << exe_out << ": " << ec.message() << "\n";
+            say(Level::error) << "VSIM_BUILD_OUTPUT cannot publish " << exe_out << ": " << ec.message() << "\n";
             return 1;
         }
         std::cout << exe_out << "\n";

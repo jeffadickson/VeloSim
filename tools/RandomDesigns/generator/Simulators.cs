@@ -95,12 +95,13 @@ public sealed partial class Simulators
     /// <summary>Compiles headers once for all models, which saves most of a small model's build time. Returns compiler arguments.</summary>
     string[] CompiledHeader(string name, string text, string[] flags)
     {
-        var state = string.Join("\n", [text, Cxx, "C#", .. flags, .. new DirectoryInfo(Runtime).GetFiles("*.h*").OrderBy(f => f.Name, StringComparer.Ordinal).Select(f => $"{f.Name} {f.LastWriteTimeUtc.Ticks} {f.Length}")]);
+        var std = name == "verilator" ? "-std=c++20" : "-std=c++26";
+        var state = string.Join("\n", [text, Cxx, std, "C#", .. flags, .. new DirectoryInfo(Runtime).GetFiles("*.h*").OrderBy(f => f.Name, StringComparer.Ordinal).Select(f => $"{f.Name} {f.LastWriteTimeUtc.Ticks} {f.Length}")]);
         var folder = Path.Combine(Work, $"{name}-{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(state)))[..12]}"); string pch = Path.Combine(folder, "all.pch"), o = Path.Combine(folder, "all.o"), h = Path.Combine(folder, "all.h");
         Once(Path.Combine(folder, "ready"), () =>
         {
             File.WriteAllText(h, text);
-            Must(Sh([Cxx, name == "verilator" ? "-std=c++20" : "-std=c++26", "-O0", "-pthread", "-w", .. flags, "-x", "c++-header", "-Xclang", "-fmodules-codegen", "-fpch-instantiate-templates", h, "-o", pch], folder, 600), $"{name} headers");
+            Must(Sh([Cxx, std, "-O0", "-pthread", "-w", .. flags, "-x", "c++-header", "-Xclang", "-fmodules-codegen", "-fpch-instantiate-templates", h, "-o", pch], folder, 600), $"{name} headers");
             Must(Sh([Cxx, "-O0", "-pthread", "-w", "-c", pch, "-o", o], folder, 600), $"{name} headers");
         });
         return ["-include-pch", pch, o];

@@ -45,6 +45,17 @@ using V = UhdmVpi;
 
 constexpr uint32_t kMaxWidth = 1u << 20;
 
+// For a walk that would miss something if it stopped early: a variable that is read, the width of a member. The limit
+// is far deeper than any design and still far from the end of the stack. Reaching it is an error at the end of the
+// run. A walk that only gives up an optimization has a limit of its own, and says "can't tell" there.
+constexpr int64_t kDeepestCode = 20000;
+inline thread_local bool g_too_deep = false;
+inline bool too_deep(int64_t depth) {
+    if (depth <= kDeepestCode) return false;
+    g_too_deep = true;
+    return true;
+}
+
 struct Cls;
 
 struct Sig {
@@ -728,7 +739,7 @@ protected:
     }
 
     static bool unpacked_ts_has_string(Node* ts, int depth = 0) {
-        if (depth > 32) return false;
+        if (too_deep(depth)) return false;
         ts = unwrap_ts(ts);
         if (!ts) return false;
         const auto ot = ts->object_type();
@@ -763,7 +774,7 @@ protected:
 
     std::string ensure_mixed_record_type(Node* ts, int depth = 0) {
         ts = unwrap_ts(ts);
-        if (!ts || depth > 32) return {};
+        if (!ts || too_deep(depth)) return {};
         if (auto it = mixed_rec_defs_.find(ts); it != mixed_rec_defs_.end()) return it->second.cpp_name;
         MixedRecDef def;
         std::unordered_set<std::string> used_fields;
@@ -934,6 +945,12 @@ protected:
     struct ForceSliceExpr { Sig* target = nullptr; std::string lo; uint32_t w = 1; Node* rhs = nullptr; Node* rscope = nullptr; Fn* fn = nullptr; };
     std::map<int, ForceSliceExpr> force_slice_exprs_;
     std::map<int, std::vector<int>> force_slice_ids_by_sig_;
+    // The same for an element of an array, or a field of a structure whose fields are stored one by one.
+    struct ForcePlace { Arr* arr = nullptr; std::string place, lo; uint32_t element = 1, w = 1; Node* rhs = nullptr; Node* rscope = nullptr; Fn* fn = nullptr; Node* real = nullptr; };
+    std::map<int, ForcePlace> force_places_;
+    std::set<int> place_force_clears_; // The arrays whose elements a force or release may take from a live force
+    bool force_follows_parts() const { return !force_slice_exprs_.empty() || !force_places_.empty(); }
+    std::set<int> part_forced_; // The signals of which a force or release names some bits
     std::set<int> slice_force_clears_; // The signals whose parts a force or release may take from a live force
     std::unordered_map<const Node*, int> force_stmt_ids_;
     bool any_mixed_force_ = false;
@@ -1021,7 +1038,7 @@ protected:
             return type == OT::BitSelect || type == OT::PartSelect || type == OT::IndexedPartSelect || type == OT::VarSelect;
         };
         Node* path = lhs;
-        for (int depth = 0; path && is_select(path) && depth < 16; ++depth) {
+        for (int depth = 0; path && is_select(path) && !too_deep(depth); ++depth) {
             Node* const actual = ref1(path, "Actual_group");
             path = actual && (actual->object_type() == OT::HierPath || is_select(actual)) ? actual : ref1(path, "VpiParent");
         }
@@ -4215,7 +4232,7 @@ protected:
 
     // Find the variable that a reference or an assignment target selects from.
     Node* selected_variable(Node* e, unsigned depth = 0) const {
-        if (!e || depth > 64) return nullptr;
+        if (!e || too_deep(depth)) return nullptr;
         if (e->object_type() == OT::HierPath) {
             const auto elems = lst(e, "Path_elems");
             return elems.empty() ? nullptr : selected_variable(elems.front(), depth + 1);
@@ -4253,7 +4270,7 @@ protected:
     }
 
     void collect_variables_read(Node* e, std::unordered_set<Node*>& reads, unsigned depth = 0) const {
-        if (!e || depth > 64) return;
+        if (!e || too_deep(depth)) return;
         if (Node* var = selected_variable(e)) reads.insert(var);
         for (const char* f : {"Lhs", "Rhs", "Prefix", "VpiIndex", "VpiCondition", "Left_range", "Right_range",
                               "VpiBaseExpr", "Expr"})
@@ -4319,7 +4336,7 @@ protected:
 
     // A text that is equal for expressions that select the same thing.
     static std::string place_text(Node* e, unsigned depth = 0) {
-        if (!e || depth > 32) return "?";
+        if (!e || too_deep(depth)) return "?";
         std::string text;
         const auto add = [&](Node* part) { text += "," + place_text(part, depth + 1); };
         switch (e->object_type()) {
@@ -4528,7 +4545,7 @@ protected:
     }
 
     bool carries_own_value(Node* s, Carried& seen, unsigned depth = 0) {
-        if (!s || depth > 64) return false;
+        if (!s || too_deep(depth)) return false;
         const auto starts_afresh = [&](Node* var) {
             if (!seen.subroutine || keeps_value(var, seen.subroutine)) return false;
             for (const Node* n = var; n; n = n->parent)
@@ -4895,7 +4912,7 @@ protected:
                 it->body = ref1(st, "Stmt");
             } else if (edges.empty() && (it->iff || waits_for_value(cond) || [&]() {
                 auto needs_seq = [&](auto&& self_n, Node* cur, unsigned depth = 0) -> bool {
-                    if (!cur || depth > 64) return false;
+                    if (!cur || too_deep(depth)) return false;
                     switch (cur->object_type()) {
                         case OT::Assignment:
                             return !cur->get_field_bool("VpiBlocking");
@@ -5008,7 +5025,7 @@ protected:
             std::vector<Node*> stmts(own.begin(), own.end());
             bool has_call = false;
             auto scan_calls = [&](auto&& self_c, Node* n, int depth = 0) -> void {
-                if (!n || has_call || depth > 32) return;
+                if (!n || has_call || too_deep(depth)) return;
                 const auto ot = n->object_type();
                 if (ot == OT::TaskCall || ot == OT::MethodTaskCall || ot == OT::MethodFuncCall ||
                     (ot == OT::FuncCall && !computes_only(ref1(n, "Function")))) {
@@ -5703,12 +5720,13 @@ protected:
                 idx = 2;
             }
             for (Node* p = cur_scope_; p && !sc; p = p->parent) {
-                if (tail_name(p->name()) == nm0) { sc = p; idx = 1; break; }
+                // An instance inside hides the scope around it with the same name.
                 auto cit = child_scopes_.find(p);
                 if (cit != child_scopes_.end()) {
                     auto jt = cit->second.find(nm0);
                     if (jt != cit->second.end()) { sc = jt->second; idx = 1; break; }
                 }
+                if (tail_name(p->name()) == nm0) { sc = p; idx = 1; break; }
             }
             if (!sc && top_node_) {
                 if (nm0 == tail_name(top_node_->name())) {
@@ -5793,10 +5811,10 @@ protected:
                 idx = 2;
             }
             for (Node* p = cur_scope_; p && !sc; p = p->parent) {
-                if (tail_name(p->name()) == nm0) { sc = p; break; }
                 if (auto cit = child_scopes_.find(p); cit != child_scopes_.end()) {
                     if (auto jt = cit->second.find(nm0); jt != cit->second.end()) { sc = jt->second; break; }
                 }
+                if (tail_name(p->name()) == nm0) { sc = p; break; }
             }
             if (!sc && top_node_) {
                 if (nm0 == tail_name(top_node_->name())) sc = top_node_;
@@ -6304,6 +6322,7 @@ protected:
         } else {
             out += pad + dst + " = " + (va.w > 64 ? v : ("static_cast<" + stype(va.w) + ">(" + v + ")")) + ";" + (pad.empty() ? " " : "\n");
         }
+        out += hold_viewed(va.all_sigs, pad);
         return true;
     }
 
@@ -6807,7 +6826,7 @@ protected:
 
     int64_t ts_width(Node* ts, int depth = 0) {
         ts = unwrap_ts(ts);
-        if (!ts || depth > 12) return 1;
+        if (!ts || too_deep(depth)) return 1;
         switch (ts->object_type()) {
             case OT::ByteTypespec: return 8;
             case OT::ShortIntTypespec: return 16;
@@ -8074,7 +8093,7 @@ protected:
     // True if a struct/union typespec contains a string member at any depth (no bit-level layout).
     bool ts_has_string(Node* ts, int depth = 0) {
         ts = unwrap_ts(ts);
-        if (!ts || depth > 16) return false;
+        if (!ts || too_deep(depth)) return false;
         if (ts->object_type() == OT::StringTypespec) return true;
         if (ts->object_type() != OT::StructTypespec && ts->object_type() != OT::UnionTypespec) return false;
         for (Node* m : lst(ts, "Members"))
@@ -12019,7 +12038,7 @@ protected:
 
     // The variable that a selection takes its bits from.
     Sig* variable_of(Node* n) {
-        for (int depth = 0; n && depth < 16; ++depth) {
+        for (int depth = 0; n && !too_deep(depth); ++depth) {
             const Ref base = base_of(n);
             if (base.arr) return nullptr;
             if (base.sig || base.expr == n) return base.sig;
@@ -16020,7 +16039,7 @@ protected:
 
     // An item with X or Z digits, such as 8'h1?, or a part of a parameter that has some.
     bool holds_unknown(Node* e, int depth = 0) {
-        if (!e || depth > 64) return false;
+        if (!e || too_deep(depth)) return false;
         if (const ConstVal k = item_const(e); k.ok) return const_has_xz(k);
         switch (e->object_type()) {
             case OT::BitSelect: case OT::PartSelect: case OT::IndexedPartSelect: {
@@ -17106,7 +17125,7 @@ protected:
     // variable and not its sample.
     std::unordered_set<const Node*> stored_names_;
     void note_stored(Node* n, unsigned depth = 0) {
-        if (!n || depth > 16 || clocking_blocks_.empty()) return;
+        if (!n || too_deep(depth) || clocking_blocks_.empty()) return;
         switch (n->object_type()) {
             case OT::HierPath:
                 for (Node* e : path_elems(n)) stored_names_.insert(e);
@@ -17430,7 +17449,7 @@ protected:
     }
 
     void note_force_sources(Node* rhs, int depth = 0) {
-        if (!rhs || depth > 64) return;
+        if (!rhs || too_deep(depth)) return;
         const OT kind = rhs->object_type();
         if (kind == OT::RefObj || kind == OT::BitSelect || kind == OT::PartSelect || kind == OT::IndexedPartSelect) {
             const Ref r = kind == OT::RefObj ? resolve_ref(rhs) : base_of(rhs);
@@ -17448,7 +17467,7 @@ protected:
         while (subroutine && subroutine->object_type() != OT::Task && subroutine->object_type() != OT::Function) subroutine = subroutine->parent;
         if (!subroutine) return true;
         const auto named_by = [&](Node* n) {
-            for (int depth = 0; n && depth < 64; ++depth) {
+            for (int depth = 0; n && !too_deep(depth); ++depth) {
                 if (n == variable) return true;
                 n = n->object_type() == OT::HierPath && !lst(n, "Path_elems").empty() ? lst(n, "Path_elems").front() : ref1(n, "Actual_group");
             }
@@ -18404,7 +18423,7 @@ protected:
 
     bool emit_mixed_record_stream_pack(const std::string& expr, Node* ts, const std::string& bs,
                                        std::string& o, const std::string& I, int depth = 0) {
-        if (depth > 32) return false;
+        if (too_deep(depth)) return false;
         ts = unwrap_ts(ts);
         auto dit = mixed_rec_defs_.find(ts);
         if (dit == mixed_rec_defs_.end()) return false;
@@ -18474,7 +18493,7 @@ protected:
     uint64_t record_fixed_bits(Node* ts, int depth = 0) {
         const auto it = mixed_rec_defs_.find(unwrap_ts(ts));
         uint64_t bits = 0;
-        if (depth <= 32 && it != mixed_rec_defs_.end())
+        if (!too_deep(depth) && it != mixed_rec_defs_.end())
             for (const auto& mf : it->second.members) bits += member_fixed_bits(mf, depth);
         return bits;
     }
@@ -18504,7 +18523,7 @@ protected:
 
     bool emit_mixed_record_stream_unpack(const std::string& expr, Node* ts, const std::string& bs,
                                          const std::string& pos, std::string& o, const std::string& I, int depth = 0) {
-        if (depth > 32) return false;
+        if (too_deep(depth)) return false;
         ts = unwrap_ts(ts);
         auto dit = mixed_rec_defs_.find(ts);
         if (dit == mixed_rec_defs_.end()) return false;
@@ -19705,6 +19724,7 @@ protected:
                     std::string v = fit(gen(rhs, W, rs.s), W, false, va.w);
                     o += I + dst + " = " + (va.w > 64 ? v : ("static_cast<" + stype(va.w) + ">(" + v + ")")) + ";\n";
                 }
+                if (blocking) o += hold_viewed(va.all_sigs, I);
                 cur_scope_ = save;
                 return;
             }
@@ -21232,7 +21252,7 @@ protected:
     Node* cur_root_stmt_ = nullptr;
 
     static bool contains_disable_of(Node* root, Node* target, unsigned depth = 0) {
-        if (!root || !target || depth > 128) return false;
+        if (!root || !target || too_deep(depth)) return false;
         switch (root->object_type()) {
             case OT::Disable: {
                 auto* ref = ref1(root, "VpiExpr");
@@ -21270,7 +21290,7 @@ protected:
     }
 
     static bool stmt_contains_node(Node* root, Node* target, unsigned depth = 0) {
-        if (!root || !target || depth > 128) return false;
+        if (!root || !target || too_deep(depth)) return false;
         if (root == target) return true;
         switch (root->object_type()) {
             case OT::Begin:
@@ -21305,7 +21325,7 @@ protected:
     }
 
     bool has_async_fork_impl(Node* root, std::unordered_set<const Node*>& visited, unsigned depth = 0) {
-        if (!root || depth > 128) return false;
+        if (!root || too_deep(depth)) return false;
         switch (root->object_type()) {
             case OT::ForkStmt:
             case OT::NamedFork:
@@ -21496,8 +21516,8 @@ protected:
         method_fork_site_=fork;
         const auto pad=ind_s(in);
         o+=pad+"_g_top->_defer_method(["+input->cpp+"] {\n";
-        o+=pad+"  if (!"+input->cpp+") { std::fputs(\"VSIM_FORK_NULL "+cstr(fork->file)+":"+
-            std::to_string(fork->line_no)+"\\n\",stderr); _g_top->_record_task(true,true); return; }\n";
+        o+=pad+"  if (!"+input->cpp+") { vsim_log::message(vsim_log::Level::error, \"VSIM_FORK_NULL "+cstr(fork->file)+":"+
+            std::to_string(fork->line_no)+"\\n\"); _g_top->_record_task(true,true); return; }\n";
         gen_stmt(body,o,in+1,false);
         o+=pad+"});\n";
         return true;
@@ -21515,7 +21535,7 @@ protected:
             "  using _ChildList = std::vector<std::pair<uint64_t, std::function<void()>>>;\n"
             "  _ChildList* _children=nullptr;\n"
             "  void _defer_method(std::function<void()> action) {\n"
-            "    if (!_children) { std::fputs(\"VSIM_FORK_FRAME no active initial parent\\n\",stderr); _record_task(true,true); return; }\n"
+            "    if (!_children) { vsim_log::message(vsim_log::Level::error, \"VSIM_FORK_FRAME no active initial parent\\n\"); _record_task(true,true); return; }\n"
             "    _children->emplace_back(vsim_rt::sv_rand(),std::move(action));\n"
             "  }\n"
             "  void _release_children() {\n"
@@ -21570,7 +21590,7 @@ protected:
         walk_coro_ast(body, [&](Node* s) {
             const OT type = s->object_type();
             if (type == OT::EventStmt || (in_task && type == OT::SysTaskCall)) found = true;
-            else if (type == OT::TaskCall && !found && depth < 16)
+            else if (type == OT::TaskCall && !found && !too_deep(depth))
                 if (Node* task = called_subroutine(s)) found = has_visible_effect(ref1(task, "Stmt"), true, depth + 1);
         });
         return found;
@@ -21646,6 +21666,37 @@ protected:
     // Blocks whose effects are seen outside wait for the end of startup, so the logic settles once more then.
     std::string wake_visible() const { return skips_settle_ && !sense_ids_.empty() ? "    _changed = ~0ULL;\n" : ""; }
 
+    // The fields of objects that a process reads, as values that can be compared. Nothing if it uses objects in other ways.
+    std::optional<std::set<std::string>> fields_read(const Item& it) const {
+        std::set<std::string> fields;
+        const std::string code = reached_code(it.code);
+        constexpr std::string_view call = "_checked_instance(";
+        const auto word_end = [&](size_t at) {
+            while (at < code.size() && (std::isalnum(static_cast<unsigned char>(code[at])) || code[at] == '_')) ++at;
+            return at;
+        };
+        for (size_t p = code.find(call); p != std::string::npos; p = code.find(call, p + 1)) {
+            const size_t begin = p + call.size(), end = word_end(begin), close = code.find(")->", end);
+            const std::string handle = code.substr(begin, end - begin);
+            if (code.compare(end, 3, ", \"") != 0 || close == std::string::npos || code.compare(close + 3, 2, "f_") != 0) return {};
+            const std::string field = code.substr(close + 3, word_end(close + 3) - close - 3);
+            const auto object = std::ranges::find_if(sigs_, [&](const auto& s) { return s->cls && !s->local && s->cpp == handle; });
+            if (object == sigs_.end() || !plain_field(*(*object)->cls, field)) return {};
+            fields.insert("(" + handle + " ? std::optional(" + handle + "->" + field + ") : std::nullopt)");
+        }
+        return fields;
+    }
+    static bool plain_field(const Cls& c, const std::string& name) {
+        for (const Cls* at = &c; at; at = at->base) {
+            for (const Sig* s : at->fields)
+                if (s->cpp == name) return !s->mixed_record && s->vkind >= 0 && s->vkind <= 2;
+            for (const Arr* a : at->arr_fields)
+                if (a->cpp == name)
+                    return a->akind == 0 && a->depth <= 1024 && !a->elem_cls && !a->elem_is_event && !a->elem_mixed_rec && a->elem_vif_def.empty();
+        }
+        return false;
+    }
+
     // Compares what the whole process reads with what it read when it last ran.
     std::string sense_members() const {
         std::string o;
@@ -21673,6 +21724,7 @@ protected:
                     ++known;
                     // Triggering an event is not reading a value.
                     if (s->local || s->vkind == 5 || (writes.contains(s->id) && !shared(s->id))) continue;
+                    if (s->cpp.starts_with("f_")) continue;
                     comparable = comparable && !s->mixed_record && (s->vkind == 0 || s->vkind == 1 || s->vkind == 2);
                     values.push_back(s->cpp);
                     own.push_back(writes.contains(s->id));
@@ -21681,11 +21733,22 @@ protected:
                 if (reads.contains(a->id)) {
                     ++known;
                     if (writes.contains(a->id) && !shared(a->id)) continue;
+                    if (a->cpp.starts_with("f_")) continue; // One in each object, compared below
                     comparable = comparable && a->akind == 0 && a->depth <= 1024 && !a->elem_cls && !a->elem_is_event &&
                                  !a->elem_mixed_rec && a->elem_vif_def.empty() && !a->function_local && !a->block_array;
                     values.push_back(a->cpp);
                     own.push_back(writes.contains(a->id));
                 }
+            for (const auto& peer : items_) {
+                if (classes_.empty() || (peer != owned && (owned->grp < 0 || peer->grp != owned->grp))) continue;
+                const auto fields = fields_read(*peer);
+                if (!fields) comparable = false;
+                else if (!fields->empty()) {
+                    comparable = comparable || reads.empty();
+                    values.insert(values.end(), fields->begin(), fields->end());
+                    own.resize(values.size());
+                }
+            }
             const std::string id = std::to_string(found->second);
             o += "  bool _ran" + id + " = false;\n";
             if (std::ranges::any_of(qual_reports_, [&](const QualReport& q) { return q.sense == static_cast<int>(found->second); }))
@@ -22023,10 +22086,40 @@ protected:
         outer->writes.merge(own.writes);
     }
 
+    // Whether a statement can store to a field of a structure whose fields are stored one by one.
+    bool may_store_field(Node* s) {
+        switch (s->object_type()) {
+            case OT::Assignment: {
+                if (!s->get_field_bool("VpiBlocking")) return false;
+                Node* const target = ref1(s, "Lhs");
+                if (!target) return false;
+                if (target->object_type() == OT::Operation || target->object_type() == OT::HierPath) return true;
+                const Ref root = target->object_type() == OT::RefObj ? resolve_ref(target) : base_of(target);
+                return !root.sig && !root.arr ? true : root.sig ? root.sig->mixed_record != nullptr : root.arr->elem_mixed_rec != nullptr;
+            }
+            case OT::FuncCall: case OT::TaskCall: case OT::MethodFuncCall: case OT::MethodTaskCall: case OT::SysFuncCall: case OT::Operation:
+                return true;
+            default: return false;
+        }
+    }
+    // A store through a virtual interface can reach any of these signals. Their forced bits stay.
+    std::string hold_viewed(const std::vector<Sig*>& signals, const std::string& I) const {
+        std::string o;
+        const std::string P = cur_cls_ ? "_g_top->" : "";
+        for (const Sig* s : signals)
+            if (s->forced && !s->vkind) {
+                const std::string id = std::to_string(s->id), at = P + s->cpp;
+                o += s->w > 64 ? I + "vsim_rt::hold_forced(" + at + ", " + P + "fz" + id + ", " + P + "fv" + id + ");\n"
+                               : I + at + " = static_cast<" + stype(s->w) + ">((static_cast<uint64_t>(" + at + ") & ~" + P + "fz" + id + ") | (" + P + "fv" + id + " & " + P + "fz" + id + "));\n";
+            }
+        return o;
+    }
+
     void gen_stmt(Node* s, std::string& o, int in, bool comb) {
         if (cur_item_ && cur_item_->left_out.contains(s)) return;
         const auto generate = [&](std::string& out) {
             cov_statement(s, out, in, [&] { gen_plain_stmt(s, out, in, comb); });
+            if (any_mixed_force_ && may_store_field(s)) out += ind_s(in) + (cur_cls_ ? "_g_top->" : "") + "_hold_fields();\n";
         };
         if (comb) generate(o);
         else gen_settled(s, o, in, generate);
@@ -23299,6 +23392,9 @@ protected:
                 // A later force or release of some of the same bits ends an earlier live force of a part.
                 auto clear_slice_forces = [&](const LV& part) {
                     slice_force_clears_.insert(part.sig->id);
+                    if (part.slice && part.w < part.sig->w) part_forced_.insert(part.sig->id);
+                    else if (part.slice && (force_links_.contains(part.sig->id) || force_exprs_.contains(part.sig->id)))
+                        o += I + P + "_force_from" + std::to_string(part.sig->id) + " = -1;\n";
                     o += I + P + "_sf_clear" + std::to_string(part.sig->id) + "(" + (part.slice ? part.lo : "0") + ", " +
                          std::to_string(part.slice ? part.w : part.sig->w) + ");\n";
                 };
@@ -23313,6 +23409,15 @@ protected:
                     clear_slice_forces(part);
                     const uint32_t width = part.slice ? part.w : part.sig->w;
                     o += I + P + "_sfact_" + std::to_string(eid) + " = " + (width <= 64 ? lit(maskv(width)) : "~" + stype(width) + "{}") + "; " + P + "_sf_live = true;\n";
+                };
+                Node* const real_field = !lv.concat && !lv.mixed_lval.empty() && is_real_expr(l) ? l : nullptr; // It holds the bits of a real
+                int place = 0; // The entry of `force_places_` that this statement starts
+                // A force or release of `bits` of an element ends what earlier forces do with them.
+                const auto take_place = [&](const LV& part, const std::string& at, const std::string& bits) {
+                    if (part.arr) place_force_clears_.insert(part.arr->id);
+                    std::string text = P + (part.arr ? "_unfollow" + std::to_string(part.arr->id) : std::string("_unfollow_field")) + "(" + at + ", " + bits + ");";
+                    if (place) text += " " + P + "_sfact_" + std::to_string(place) + " = " + bits + "; " + P + "_sf_live = true;";
+                    return text + "\n";
                 };
                 // Without a variable in it, the value is the one the statement reads, as with a constant.
                 const bool fixed_value = rhs && !force_reads_state(rhs);
@@ -23351,6 +23456,24 @@ protected:
                     if (!isf || fixed_value) clear_slice_forces(lv);
                     else if (!cur_cls_ && !force_rhs_has_local(rhs, 0)) force_live_part(lv);
                     else unsupported_live_force_ = s;
+                } else if (isf && !lv.concat && !fixed_value) {
+                    if (cur_cls_ || !rhs || force_rhs_has_local(rhs, 0) || (lv.slice && !constant_index(lv.lo))) unsupported_live_force_ = s;
+                    else {
+                        int& eid = force_stmt_ids_[s];
+                        if (!eid) eid = next_force_expr_id_++;
+                        if (lv.sig) {
+                            force_exprs_[lv.sig->id][eid] = {lv.sig, rhs, cur_scope_, cur_fn_};
+                            o += I + "_force_from" + std::to_string(lv.sig->id) + " = " + std::to_string(eid) + ";\n";
+                        } else {
+                            const uint32_t element = lv.arr ? lv.arr->ew : lv.mixed_field_w ? lv.mixed_field_w : lv.w;
+                            force_places_[eid] = {lv.arr, lv.arr ? "(" + lv.idx + ") - (" + std::to_string(lv.arr->lo) + "LL)" : lv.mixed_lval,
+                                                  lv.slice ? lv.lo : "0", element, lv.w, rhs, cur_scope_, cur_fn_, real_field};
+                            place = eid;
+                        }
+                        note_force_sources(rhs);
+                    }
+                } else if (isf && !lv.concat && lv.sig) {
+                    if (force_exprs_.contains(lv.sig->id)) o += I + P + "_force_from" + std::to_string(lv.sig->id) + " = -1;\n";
                 } else if (isf && lv.concat) {
                     if (!fixed_value) unsupported_live_force_ = s;
                     else {
@@ -23381,6 +23504,7 @@ protected:
                         o += I + "    " + acc_arr(fa) + "[" + fi + "] = _rfv;\n";
                         o += I + "    " + P + "_afm_" + std::to_string(fa->id) + "[" + fi + "] = 1;\n";
                         o += I + "    " + P + "_afv_" + std::to_string(fa->id) + "[" + fi + "] = static_cast<double>(_rfv);\n";
+                        o += I + "    " + take_place(lv, fi, "1ULL");
                         o += I + "  }\n" + I + "}\n";
                         o += I + P + "_force_set = true;\n";
                         return;
@@ -23389,7 +23513,7 @@ protected:
                         if (x->sig && input_force(x->sig)) o += I + P + input_base(x->sig) + " = " + input_unforced(x->sig, P) + ";\n";
                     const bool real_target = !lv.concat && !lv.slice && lv.sig && lv.sig->vkind == 1;
                     in_force_ = true;
-                    emit_store(lv, real_target ? real_store_expr(lv.sig->is_shortreal, gen_real(rhs)) : force_value(rhs, lv.w), false, false, o, in);
+                    emit_store(lv, real_target || real_field ? real_store_expr(real_field ? is_shortreal_expr(l) : lv.sig->is_shortreal, gen_real(rhs)) : force_value(rhs, lv.w), false, false, o, in);
                     in_force_ = false;
                 }
                 bool settle_needed = false;
@@ -23444,7 +23568,7 @@ protected:
                         const std::string afm = P + "_afm_" + std::to_string(fa->id) + "[" + fi + "]";
                         const std::string afv = P + "_afv_" + std::to_string(fa->id) + "[" + fi + "]";
                         if (fa->elem_is_real) {
-                            o += I + "    " + afm + " = 0;\n";
+                            o += I + "    " + afm + " = 0;\n" + I + "    " + take_place(*x, fi, "1ULL");
                         } else if (fa->ew > 64) {
                             const size_t nw = (fa->ew + 63) / 64;
                             const std::string wm = tmp();
@@ -23468,11 +23592,13 @@ protected:
                                     o += I + "    " + afm + ".w[" + ws + "] &= ~" + wm + ".w[" + ws + "];\n";
                                 }
                             }
+                            o += I + "    " + take_place(*x, fi, wm);
                         } else {
                             std::string m = lit(maskv(fa->ew));
                             if (x->slice) m = "((" + lit(maskv(x->w)) + " << (" + x->lo + ")) & " + lit(maskv(fa->ew)) + ")";
                             o += I + "    " + afm + (isf ? " |= " + m : " &= ~" + m) + ";\n";
                             if (isf) o += I + "    " + afv + " = (" + afv + " & ~" + m + ") | (static_cast<uint64_t>(" + acc_arr(fa) + "[" + fi + "]) & " + m + ");\n";
+                            o += I + "    " + take_place(*x, fi, m);
                         }
                         o += I + "  }\n" + I + "}\n";
                     } else if (!x->mixed_lval.empty()) {
@@ -23485,10 +23611,12 @@ protected:
                         o += I + "{ const void* " + kt + " = static_cast<const void*>(&(" + x->mixed_lval + "));\n";
                         if (isf) {
                             o += I + "  " + P + "_mrfz_[" + kt + "] |= " + m + ";\n";
+                            o += I + "  " + P + "_mrfput_[" + kt + "] = &vsim_rt::put_forced<std::remove_reference_t<decltype(" + x->mixed_lval + ")>>;\n";
                             o += I + "  " + P + "_mrfv_[" + kt + "] = (" + P + "_mrfv_[" + kt + "] & ~" + m + ") | (static_cast<uint64_t>(" + x->mixed_lval + ") & " + m + ");\n";
                         } else {
                             o += I + "  if (auto _mit = " + P + "_mrfz_.find(" + kt + "); _mit != " + P + "_mrfz_.end()) { _mit->second &= ~" + m + "; if (!_mit->second) " + P + "_mrfz_.erase(_mit); }\n";
                         }
+                        o += I + "  " + take_place(*x, kt, m);
                         o += I + "}\n";
                     }
                 }
@@ -23648,12 +23776,12 @@ protected:
             } else {
                 // The implicit first address is zero. Only discontinuities
                 // need @ markers. Unsigned successor arithmetic avoids overflow.
-                b += "  std::ofstream _o(_fn, std::ios::binary);\n  uint64_t _next = 0;\n  for (const auto& [_k, _v] : " + ac +
+                b += "  std::ostringstream _o;\n  uint64_t _next = 0;\n  for (const auto& [_k, _v] : " + ac +
                      ") {\n    const uint64_t _addr = static_cast<uint64_t>(_k);\n"
                      "    if (_addr != _next) _o << \"@\" << std::hex << _addr << std::dec << \"\\n\";\n    _next = _addr + 1;\n";
                 if (a->ew > 64) b += "    _o << vsim_rt::fmt_digits(vsim_rt::FmtArg::wide(_v.w, " + std::to_string(a->ew) + ", false), " + rad + ", false, " + nd + ") << \"\\n\";\n";
                 else b += "    _o << vsim_rt::fmt_digits(vsim_rt::FmtArg::u64(static_cast<uint64_t>(_v), " + std::to_string(a->ew) + ", false), " + rad + ", false, " + nd + ") << \"\\n\";\n";
-                b += "  }\n";
+                b += "  }\n  vsim_rt::sv_store_memory(_fn, _o.str());\n";
             }
             return b + "  return 0ULL;\n}()";
         }
@@ -24381,10 +24509,10 @@ protected:
             ind + owner + "_aborted = true; " + owner + "_finished = true; if (" + ctx + ") { " + ctx +
             "->recordError(); " + ctx + "->gotFinish(true); }\n";
         return ind + "++" + owner + "_sva_fail_count;\n" +
-               ind + "std::printf(\"[%llu] %%Error: " + cstr(fleaf) + ":" + line +
+               ind + "vsim_log::printf(\"[%llu] %%Error: " + cstr(fleaf) + ":" + line +
                      ": Assertion failed in " + cstr(format_scope()) + ": '" + akw +
                      "' failed.\\n\", static_cast<unsigned long long>(" + ctx + " ? " + ctx + "->time() : 0ULL));\n" +
-               (opts_.stop_fail ? ind + "std::printf(\"%%Error: " + cstr(ffull) + ":" + line +
+               (opts_.stop_fail ? ind + "vsim_log::printf(\"%%Error: " + cstr(ffull) + ":" + line +
                      ": Verilog $stop\\nAborting...\\n\");\n" : std::string()) +
                ind + "std::fflush(stdout);\n" + stop;
     }
@@ -24466,7 +24594,7 @@ protected:
         }
     }
     static bool expr_has_future_gclk(Node* n, int depth = 0) {
-        if (!n || depth > 64) return false;
+        if (!n || too_deep(depth)) return false;
         if (n->object_type() == OT::SysFuncCall && n->name() == "$future_gclk") return true;
         for (Node* ch : lst(n, "Operands")) if (expr_has_future_gclk(ch, depth + 1)) return true;
         for (Node* ch : lst(n, "Tf_call_args")) if (expr_has_future_gclk(ch, depth + 1)) return true;
@@ -24475,7 +24603,7 @@ protected:
         return false;
     }
     static bool sva_has_unbounded(Node* n, int depth = 0) {
-        if (!n || depth > 64) return false;
+        if (!n || too_deep(depth)) return false;
         if (n->object_type() == OT::Constant && n->get_field_string("VpiValue") == "STRING:$") return true;
         for (Node* ch : lst(n, "Operands")) if (sva_has_unbounded(ch, depth + 1)) return true;
         for (const char* f : {"Left_expr", "Right_expr"}) if (sva_has_unbounded(ref1(n, f), depth + 1)) return true;
@@ -24666,7 +24794,7 @@ protected:
         if (ref1(a, "Else_stmt")) gen_action(a, "Else_stmt", fail, 4);
         else {
             const auto label = a->name().empty() ? "assert" + I : a->name();
-            fail = "        std::fputs(\"VSIM_SVA_UNFINISHED " + cstr(label) + "\\n\", stderr); "
+            fail = "        vsim_log::message(vsim_log::Level::error, \"VSIM_SVA_UNFINISHED " + cstr(label) + "\\n\"); "
                    "_aborted = _finished = true; _ctx->recordError(); _ctx->gotFinish(true);\n";
         }
         const std::string clear = p + " = 0;" + (delay ? " " + line + ".fill(0);" : std::string());
@@ -24784,7 +24912,7 @@ protected:
         if (ref1(a, "Else_stmt")) gen_action(a, "Else_stmt", fail, 4);
         else {
             const auto label = a->name().empty() ? "assert" + I : a->name();
-            fail = "        std::fputs(\"VSIM_SVA_FAIL " + cstr(label) + "\\n\", stderr); "
+            fail = "        vsim_log::message(vsim_log::Level::error, \"VSIM_SVA_FAIL " + cstr(label) + "\\n\"); "
                    "_aborted = _finished = true; if (_ctx) { _ctx->recordError(); _ctx->gotFinish(true); }\n";
         }
 
@@ -24934,7 +25062,7 @@ protected:
                 // Found once: a port between a clock and its assertions may have been dropped since, as nothing reads it.
                 const std::pair<Node*, Node*> from{e, sc};
                 if (const auto known = sva_clock_sources_.find(from); known != sva_clock_sources_.end()) return known->second;
-                for (int hop = 0; hop < 16 && e && e->object_type() == OT::RefObj; ++hop) {
+                for (int hop = 0; !too_deep(hop) && e && e->object_type() == OT::RefObj; ++hop) {
                     Node* saved = cur_scope_;
                     cur_scope_ = sc;
                     Ref r = resolve_ref(e);
@@ -26699,6 +26827,11 @@ protected:
         cur_scope_ = save_sc;
     }
 
+    // Whether any of these variables is a structure whose fields are stored one by one, or an array of them.
+    bool drives_field(const auto& written) const {
+        return std::any_of(sigs_.begin(), sigs_.end(), [&](const auto& s) { return s->mixed_record && written.contains(s->id); }) ||
+               std::any_of(arrs_.begin(), arrs_.end(), [&](const auto& a) { return a->elem_mixed_rec && written.contains(a->id); });
+    }
     void gen_item(Item& it) {
         forget_places();
         settle_item_ = it.k == IK::Initial && !settle_outputs_.empty() &&
@@ -26863,6 +26996,7 @@ protected:
                           "    }\n";
             }
         }
+        if (any_mixed_force_ && (it.k == IK::Cont || it.k == IK::Bind) && drives_field(it.rw.writes)) it.code += "    _hold_fields();\n";
         restore_root();
         cur_item_ = nullptr;
         cur_rw_ = nullptr;
@@ -27030,8 +27164,8 @@ protected:
         }
         if (unsupported_live_force_)
             unsupported(unsupported_live_force_, "live force requires a whole integral target and literal or equal-width variable");
-        if (has_delay_ || !force_links_.empty() || !force_exprs_.empty() || !force_slice_exprs_.empty()) {
-            if ((!force_links_.empty() || !force_exprs_.empty() || !force_slice_exprs_.empty()) && opts_.threads != 1)
+        if (has_delay_ || !force_links_.empty() || !force_exprs_.empty() || force_follows_parts()) {
+            if ((!force_links_.empty() || !force_exprs_.empty() || force_follows_parts()) && opts_.threads != 1)
                 unsupported(top_node_, "live force across worker partitions");
             // Discovery and final emission both visit this block.
             force_order_.clear();
@@ -27428,7 +27562,7 @@ protected:
         return code + "  bool eventsPending() const { return nextTimeSlot() != ~0ULL; }\n"
                "  uint64_t nextTimeSlot() const {\n    if (_finished) return ~0ULL;\n"
                "    uint64_t next = ~0ULL;\n" + minimum + "    return next;\n  }\n"
-               "  void _osc_error() { std::fputs(\"VSIM_OSCILLATOR_DEADLINE\\n\", stderr); "
+               "  void _osc_error() { vsim_log::message(vsim_log::Level::error, \"VSIM_OSCILLATOR_DEADLINE\\n\"); "
                "_aborted = _finished = true; _ctx->recordError(); _ctx->gotFinish(true); }\n"
                "  void _osc_tick() {\n    const auto now = _ctx->time(), due = nextTimeSlot();\n"
                "    if (now < due) return;\n    if (now > due) { _osc_error(); return; }\n" +
@@ -27493,7 +27627,7 @@ protected:
                     const auto ticks = std::to_string(stage.delay) + "ULL";
                     code += "      if (" + due + " == ~0ULL) {\n"
                             "        if (_ctx->time() >= ~0ULL - " + ticks + ") {\n"
-                            "          std::fputs(\"VSIM_WAIT_DEADLINE_OVERFLOW\\n\", stderr);\n"
+                            "          vsim_log::message(vsim_log::Level::error, \"VSIM_WAIT_DEADLINE_OVERFLOW\\n\");\n"
                             "          _record_task(true, true);\n        }\n"
                             "        " + due + " = _ctx->time() + " + ticks + ";\n      }\n"
                             "      if (_ctx->time() < " + due + ") return advanced;\n"
@@ -27844,10 +27978,10 @@ protected:
         // every timed process is exhausted. No calendar slot is consumed.
         if (waiting)
             code += "    if (_ctx->time() > _next_condition_slot()) {\n"
-                    "      std::fputs(\"VSIM_MISSED_DEADLINE\\n\", stderr); _record_task(true, true);\n    }\n"
+                    "      vsim_log::message(vsim_log::Level::error, \"VSIM_MISSED_DEADLINE\\n\"); _record_task(true, true);\n    }\n"
                     "    if (due == ~0ULL || _ctx->time() < due) { _settle_conditions(); return; }\n";
         else code += "    if (due == ~0ULL || _ctx->time() < due) return;\n";
-        code += "    if (_ctx->time() != due) { std::fputs(\"VSIM_MISSED_DEADLINE\\n\", stderr); "
+        code += "    if (_ctx->time() != due) { vsim_log::message(vsim_log::Level::error, \"VSIM_MISSED_DEADLINE\\n\"); "
                 "_aborted = _finished = true; _ctx->gotFinish(true); return; }\n";
         code += opts_.four_state ? "    snap();\n" : "    snap0();\n";
         code += "    try { _run_startup_slot();\n";
@@ -27956,7 +28090,7 @@ protected:
     // ---- Phase D: C++20 coroutine lowering (two-state single-thread compat) ----
     template<class FnCb>
     void walk_coro_ast(Node* s, FnCb&& cb, unsigned depth = 0) const {
-        if (!s || depth > 256) return;
+        if (!s || too_deep(depth)) return;
         cb(s);
         switch (s->object_type()) {
             case OT::Begin:
@@ -28970,7 +29104,7 @@ protected:
 
     // Whether an expression names something that only the running process or subroutine can see.
     bool reads_local(Node* e, unsigned depth = 0) {
-        if (!e || depth > 64) return false;
+        if (!e || too_deep(depth)) return false;
         if (e->object_type() == OT::RefObj) {
             const Ref r = resolve_ref(e);
             return (r.sig && (r.sig->local || r.sig->cpp.find("->") != std::string::npos)) || (r.arr && (r.arr->function_local || r.arr->block_array));
@@ -29016,7 +29150,7 @@ protected:
             if (is_select(e)) {
                 bool fixed = true;
                 Node* base = e;
-                for (int depth = 0; base && is_select(base) && depth < 32; ++depth) {
+                for (int depth = 0; base && is_select(base) && !too_deep(depth); ++depth) {
                     for (const char* f : {"VpiIndex", "Base_expr"})
                         if (Node* index = ref1(base, f)) {
                             fixed &= parse_const(index).ok;
@@ -30933,7 +31067,7 @@ protected:
                     o += I + "  bool " + wok + " = false;\n";
                     o += I + "  co_await vsim_rt::vsim_wait_order(_proc, &" + top + "_coro_sched, {" + evs + "}, " + wok + ");\n";
                     o += I + "  if (_proc->state == vsim_rt::VProc::KILLED || " + top + "_finished) co_return;\n";
-                    o += I + "  if (!" + wok + ") { std::fputs(\"%Error: wait_order events triggered out of order\\n\", stderr); " +
+                    o += I + "  if (!" + wok + ") { vsim_log::message(vsim_log::Level::error, \"%Error: wait_order events triggered out of order\\n\"); " +
                          top + "_record_task(true, true); }\n";
                     o += I + "}\n";
                     return;
@@ -31928,7 +32062,7 @@ protected:
             for (const auto& stage : inertial_)
                 o += "    if (" + stage.name + ".due < next) next = " + stage.name + ".due;\n";
             o += "    return next;\n  }\n";
-            o += "  void _osc_error() { std::fputs(\"VSIM_OSCILLATOR_DEADLINE\\n\", stderr); "
+            o += "  void _osc_error() { vsim_log::message(vsim_log::Level::error, \"VSIM_OSCILLATOR_DEADLINE\\n\"); "
                  "_aborted = _finished = true; _ctx->recordError(); _ctx->gotFinish(true); }\n";
             o += "  void _osc_tick() {\n"
                  "    const auto now = _coro_now();\n"
@@ -31957,7 +32091,7 @@ protected:
         o += "    _coro_sched.check_dyn_triggers();\n";
         o += "  }\n";
         // Whether something is queued to run at the present time.
-        o += "  bool _coro_busy() {\n    if (!_coro_sched.busy) {\n#ifdef VELOSIM_CHECK_SETTLE\n      if (!_coro_queues_empty()) { std::fputs(\"VELOSIM_CHECK_SETTLE queue\\n\", stderr); std::abort(); }\n#endif\n"
+        o += "  bool _coro_busy() {\n    if (!_coro_sched.busy) {\n#ifdef VELOSIM_CHECK_SETTLE\n      if (!_coro_queues_empty()) { vsim_log::message(vsim_log::Level::error, \"VELOSIM_CHECK_SETTLE queue\\n\"); std::abort(); }\n#endif\n"
              "      return false;\n    }\n    return _coro_sched.busy = !_coro_queues_empty();\n  }\n"
              "  bool _coro_queues_empty() const {\n    return _coro_sched.queues_empty()";
         for (const auto& tr : coro_trigs_) o += " &&\n           _ctrig_" + std::to_string(tr.id) + ".ready_q.empty()";
@@ -31978,9 +32112,9 @@ protected:
         // A step of nothing but clocks has run eval_p0() already and continues here with what that returned.
         o += commits_early() ? "  void _coro_settle(int _ran = -1) {\n" : "  void _coro_settle() {\n";
         if (any_oop_) o += "    _Owner _own(this);\n";
-        o += "    for (unsigned _it = 0; _it < 1000000u && !_finished; ++_it) {\n";
+        o += "    for (unsigned _it = 0; !_finished; ++_it) {\n      if (_it == " + std::to_string(kMostSteps) + "u) " + never_settles("processes and variables", kMostSteps) + "\n";
         o += "      bool _zero_or_wait = false;\n";
-        o += "      for (unsigned _act = 0; _act < 1000000u && !_finished; ++_act) {\n";
+        o += "      for (unsigned _act = 0; !_finished; ++_act) {\n        if (_act == " + std::to_string(kMostSteps) + "u) " + never_settles("processes and variables", kMostSteps) + "\n";
         o += "        bool _s = false;\n";
         if (commits_early()) o += "        if (_ran < 0) {\n";
         o += "        if (" + woken + "_coro_sched.resume_deferred()) _s = true;\n";
@@ -32132,7 +32266,14 @@ protected:
     std::string settle_note_;  // Why not
     mutable std::unordered_multimap<std::string, const Fn*> fns_by_name_; // For reached_code
     mutable size_t fns_listed_ = 0;
-    static constexpr unsigned kMostRounds = 10000; // Of clock edges in one time step. Verilator has the same limit.
+    // Of clock edges in one time step, and of passes over logic that feeds itself. Verilator has the same limit.
+    static constexpr unsigned kMostRounds = 10000;
+    static constexpr unsigned kMostSteps = 1000000; // Of processes that wake each other in one time step
+
+    // Ends the model with an error where a limit is reached. No limit may end quietly: what follows would be wrong.
+    static std::string never_settles(const std::string& what, unsigned limit) {
+        return "_never_settles(\"" + what + "\", " + std::to_string(limit) + "u);";
+    }
     static constexpr uint8_t kStarted = 4;     // TOUCH_STARTED
     std::vector<uint8_t> coro_touches_;        // VTouch of each launched process
     std::vector<std::set<int>> coro_stores_;   // What the processes with TOUCH_STARTED store at once
@@ -32517,7 +32658,7 @@ protected:
         for (const auto& [target, exprs] : force_exprs_) targets.insert(target);
         std::string o;
         for (int target : targets) o += (o.empty() ? "" : " || ") + ("_force_from" + std::to_string(target) + " != -1");
-        if (!force_slice_exprs_.empty()) o += (o.empty() ? "" : " || ") + std::string("_sf_live");
+        if (force_follows_parts()) o += (o.empty() ? "" : " || ") + std::string("_sf_live");
         return o;
     }
 
@@ -33557,6 +33698,8 @@ protected:
         std::string o = "    const uint64_t _fired = _due;\n    _due = 0;\n";
         o += "    if constexpr (!_checks) {\n      _changed |= _fired;\n    } else {\n    _woken = true;\n";
         if (two_versions_) o.replace(o.find("if constexpr"), 12, "if");
+        // Stores to fields and objects happen in this commit too. They wake what their processes wake.
+        if (object_nba_) o += "    if (!_nba_objs.empty()) _changed |= _fired;\n";
         if (!tested.empty()) {
             std::string list, marks;
             size_t count = 0, first = 0;
@@ -33931,6 +34074,18 @@ protected:
                 const size_t last = static_cast<size_t>(repeats[n]);
                 // All bits are set at the start, also those without a cell. A value may have to cross every item once.
                 std::string calls, any, clear;
+                // What only one cell uses doesn't last from one pass to the next.
+                std::unordered_map<int, std::set<int>> users;
+                for (int i : parts_[0].comb)
+                    for (int id : items_[static_cast<size_t>(i)]->rw.reads) users[id].insert(cell_of_.at(i));
+                std::set<int> written;
+                for (size_t c = 0; c < blocks.size(); ++c)
+                    if (const auto word = static_cast<size_t>(cell_bit_[c].first); word >= n && word <= last)
+                        for (int i : blocks[c].items)
+                            if (opened_.contains(i))
+                                for (int id : items_[static_cast<size_t>(i)]->rw.writes)
+                                    if (const auto& cells = users[id]; cells.size() > 1 || (cells.size() == 1 && !cells.contains(static_cast<int>(c)))) written.insert(id);
+                const std::string values = "_run" + (written.empty() ? std::string() : ", " + loop_values(written));
                 for (; n <= last; ++n) {
                     const std::string at = "_run[" + std::to_string(n) + "]";
                     o += used[n] == ~uint64_t{0} ? std::string() : "    " + at + " &= " + lit(used[n]) + ";\n";
@@ -33939,7 +34094,10 @@ protected:
                     clear += " " + at + " = 0;";
                 }
                 n = last;
-                o += "    for (int _it = 0; " + any + "; ++_it) {\n      if (_it > " + std::to_string(std::max<size_t>(32, opened_.size())) + ") {" + clear + " break; }\n" + calls + "    }\n";
+                // A default before the real value counts as a change, so after some passes values and marks are compared.
+                o += "    for (int _it = 0; " + any + "; ++_it) {\n" + keeps_values(std::max<size_t>(32, opened_.size()), values) + calls +
+                     "      if (" + kept_all(values) + ") {" + clear + " break; }\n      if (_it == " + std::to_string(kMostRounds) +
+                     ") [[unlikely]] " + never_settles("the values of logic that feeds itself", kMostRounds) + "\n    }\n";
                 continue;
             }
             o += "    if (_run[" + N + "]) " + "_settle_part" + N + "();\n";
@@ -33964,7 +34122,8 @@ protected:
             o += "    if (_force_set" + std::string(live.empty() ? "" : " || _live_moved") + ") {\n      _force_set = false;\n" +
                  (live.empty() ? "" : "      _live_moved = false;\n") + "      _moved |= " + cause + ";\n    }\n    if (_moved || _woken" + covered + ") _settle_after(_moved);\n";
             if (!live.empty())
-                o += "    for (int _pass = 0; _live && _pass < 32; ++_pass) {\n      _apply_live_forces();\n      if (!_live_moved) break;\n"
+                o += "    for (unsigned _pass = 0; _live; ++_pass) {\n      _apply_live_forces();\n      if (!_live_moved) break;\n"
+                     "      if (_pass == " + std::to_string(kMostRounds) + "u) " + never_settles("forced values", kMostRounds) + "\n"
                      "      _live_moved = false;\n      _settle_after(" + cause + ");\n    }\n";
         } else o += "    if (_moved || _woken" + covered + ") _settle_after(_moved);\n";
         // Build with this defined to prove that skipped logic would have changed nothing.
@@ -33982,7 +34141,7 @@ protected:
                     continue;
                 }
                 save += "      const auto _was" + id + " = " + s->cpp + ";\n";
-                compare += "      if (!(_was" + id + " == " + s->cpp + ")) { std::fputs(\"VELOSIM_CHECK_SETTLE " + cstr(s->cpp) + "\\n\", stderr); std::abort(); }\n";
+                compare += "      if (!(_was" + id + " == " + s->cpp + ")) { vsim_log::message(vsim_log::Level::error, \"VELOSIM_CHECK_SETTLE " + cstr(s->cpp) + "\\n\"); std::abort(); }\n";
             }
         if (!table.empty()) {
             save += "      using _Self = std::remove_reference_t<decltype(*this)>;\n"
@@ -33994,7 +34153,7 @@ protected:
                     "      for (const Value& _v : _values) _was.insert(_was.end(), _bytes + _v.at, _bytes + _v.at + _v.size);\n";
             compare += "      const unsigned char* _old = _was.data();\n"
                        "      for (const Value& _v : _values) {\n"
-                       "        if (std::memcmp(_old, _bytes + _v.at, _v.size)) { std::fprintf(stderr, \"VELOSIM_CHECK_SETTLE %s\\n\", _v.name); std::abort(); }\n"
+                       "        if (std::memcmp(_old, _bytes + _v.at, _v.size)) { vsim_log::error(\"VELOSIM_CHECK_SETTLE %s\\n\", _v.name); std::abort(); }\n"
                        "        _old += _v.size;\n      }\n";
         }
         // That marks everything. The groups of clocked processes must stay as they were, to be tested themselves.
@@ -34644,6 +34803,19 @@ protected:
 
     std::unordered_map<int, std::set<int>> feeds_; // which items each one has to run before
 
+    // Whether logic depends on an object, or on a handle, that its reads don't list. What only prints stays as it is where
+    // nothing tells when it should do so again.
+    bool reads_unlisted(const Item& it) const {
+        if (classes_.empty()) return false;
+        if (it.rw.writes.empty()) {
+            const auto fields = fields_read(it);
+            return fields && !fields->empty();
+        }
+        const std::string code = reached_code(it.code);
+        if (code.find("_checked_instance(") != std::string::npos) return true;
+        return std::ranges::any_of(sigs_, [&](const auto& s) { return s->cls && !s->local && !it.rw.writes.contains(s->id) && names(code, s->cpp); });
+    }
+
     void topo_order() {
         std::vector<int> comb;
         std::unordered_map<int, int> wcount;
@@ -34657,7 +34829,7 @@ protected:
                 for (int w : it.rw.writes)
                     if (wcount[w] > 1) sole = false;
                 if (it.implicit_list && sole && wakes_itself_only(it)) it.code.clear();
-                it.is_static = (it.rw.reads.empty() && sole) || it.code.empty();
+                it.is_static = (it.rw.reads.empty() && sole && !reads_unlisted(it)) || it.code.empty();
                 if (it.is_static) res_.stats.static_items++;
                 else comb.push_back(static_cast<int>(i));
             }
@@ -35388,6 +35560,25 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             a.depth > 0 && static_cast<uint64_t>(a.depth) <= max_bits / std::max<uint32_t>(a.ew, 1);
     }
 
+    // What these ids name, for vsim_rt::keep_values.
+    std::string loop_values(const std::set<int>& ids) const {
+        std::string o;
+        for (const auto& sig : sigs_)
+            if (ids.contains(sig->id)) o += (o.empty() ? "" : ", ") + sig->cpp;
+        for (const auto& a : arrs_)
+            if (ids.contains(a->id) && !lasts_one_call(*a) && !a->is_row && !a->static_prop) o += (o.empty() ? "" : ", ") + a->cpp;
+        return o;
+    }
+
+    // From pass `from` on, keeps the values that a pass of a settle loop starts with.
+    static std::string keeps_values(size_t from, const std::string& values) {
+        return "    const auto _kept = _it < " + std::to_string(from) + " ? nullptr : vsim_rt::out_of_line([&] { return vsim_rt::keep_values(" + values + "); });\n";
+    }
+    // Whether a pass left the values as it found them. Few passes get here, so both stay out of the loop's own code.
+    static std::string kept_all(const std::string& values) {
+        return "_kept && vsim_rt::out_of_line([&] { return _kept->same(" + values + "); })";
+    }
+
     std::string vif_arr_cpp_storage(const Arr* a) const {
         if (!a) return "";
         if (a->akind == 1) return "std::vector<" + arr_elem_cpp_type(a) + ">";
@@ -35640,6 +35831,30 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         return o;
     }
 
+    // A plain model needs no runtime, so it can't reach LogForge. It brings short forms of what it uses of velosim_log.hpp.
+    static void add_plain_log(std::string& o, size_t at) {
+        constexpr std::string_view full = "vsim_log::", plain = "vsim_plain::";
+        bool used = false;
+        for (size_t p = o.find(full); p != std::string::npos; p = o.find(full, p + plain.size())) {
+            o.replace(p, full.size(), plain);
+            used = true;
+        }
+        if (!used) return;
+        o.insert(at, R"(#ifndef VSIM_PLAIN_LOG
+#define VSIM_PLAIN_LOG
+#include <cstdio>
+namespace vsim_plain {
+enum class Level { warning, error };
+inline void message(Level, const char* text) { std::fputs(text, stderr); }
+inline void print(const char* text) { std::fputs(text, stdout); }
+template<class... A> void warning(const char* form, A... args) { std::fprintf(stderr, form, args...); }
+template<class... A> void error(const char* form, A... args) { std::fprintf(stderr, form, args...); }
+template<class... A> void printf(const char* form, A... args) { std::printf(form, args...); }
+}
+#endif
+)");
+    }
+
     std::string assemble(const std::string& cls) {
         const bool mt = parts_.size() >= 2;
         std::string o;
@@ -35683,7 +35898,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         if (any_oop_) {
             o += "  template<class H> const H& _checked_instance(const H& h, const char* file, unsigned line) {\n"
                  "    if (!h) {\n"
-                 "      std::fprintf(stderr, \"%%Error: %s:%u: Null pointer dereferenced\\nAborting...\\n\", file, line);\n"
+                 "      vsim_log::error(\"%%Error: %s:%u: Null pointer dereferenced\\nAborting...\\n\", file, line);\n"
                  "      _record_task(true, true);\n"
                  "    }\n"
                  "    return h;\n"
@@ -35965,7 +36180,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
       const M& map, uint64_t key, const char* file, unsigned line) {
     auto it = map.find(key);
     if (it != map.end()) return it->second;
-    std::fprintf(stderr, "%%Warning-VSIM_ASSOC_MISSING: %s:%u: owner=%u cell=%u\n",
+    vsim_log::warning("%%Warning-VSIM_ASSOC_MISSING: %s:%u: owner=%u cell=%u\n",
                  file, line, static_cast<unsigned>(key >> 32), static_cast<unsigned>(key & 0xffffffffULL));
     return map.fallback;
   }
@@ -36189,7 +36404,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 o += "  std::shared_ptr<" + process_type_->cpp + "> _process_self(const char* file, unsigned line) {\n"
                      "    auto _ap = vsim_rt::g_active_vproc ? vsim_rt::g_active_vproc->process_owner() : nullptr;\n"
                      "    if (!_ap) {\n      if (_initializing) return nullptr;\n"
-                     "      std::fprintf(stderr,\"VSIM_PROCESS_CONTEXT %s:%u: no active process\\n\",file,line);\n"
+                     "      vsim_log::error(\"VSIM_PROCESS_CONTEXT %s:%u: no active process\\n\",file,line);\n"
                      "      _record_task(true,true);\n"
                      "      return nullptr;\n"
                      "    }\n"
@@ -36222,7 +36437,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 }
                 o += "  std::shared_ptr<"+process_type_->cpp+"> _process_self(const char* file, unsigned line) {\n"
                      "    if (_initializing) return nullptr;\n    if (!_current || vsim_rt::active_process_rng!=&_current->_rng) {\n"
-                     "      std::fprintf(stderr,\"VSIM_PROCESS_CONTEXT %s:%u: no active initial process\\n\",file,line);\n"
+                     "      vsim_log::error(\"VSIM_PROCESS_CONTEXT %s:%u: no active initial process\\n\",file,line);\n"
                      "      _record_task(true,true);\n"
                      "    }\n"
                      "    return _current;\n  }\n";
@@ -36291,7 +36506,9 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             if (s->forced && input_force(s.get())) o += "  " + stype(s->w) + " " + input_base(s.get()) + "{};\n";
         o += host_storage();
         if (any_mixed_force_)
-            o += "  std::unordered_map<const void*, uint64_t> _mrfz_, _mrfv_;\n";
+            o += "  std::unordered_map<const void*, uint64_t> _mrfz_, _mrfv_; // Forced bits of fields, and their values\n"
+                 "  std::unordered_map<const void*, void (*)(const void*, uint64_t, uint64_t)> _mrfput_;\n"
+                 "  void _hold_fields() {\n    for (const auto& [_at, _bits] : _mrfz_) _mrfput_[_at](_at, _bits, _mrfv_[_at]);\n  }\n";
         std::vector<size_t> registers_at; // Which ones need a shadow is not known yet
         for (size_t k = 0; k < parts_.size(); ++k) {
             registers_at.push_back(o.size());
@@ -36331,14 +36548,35 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             for (const auto& [target, emap] : force_exprs_) force_targets.insert(target);
             for (int target : force_targets)
                 o += "  int _force_from" + std::to_string(target) + " = -1;\n";
-            if (!force_slice_exprs_.empty()) o += "  bool _sf_live = false; // Whether one of the next may be true\n";
+            if (force_follows_parts()) o += "  bool _sf_live = false; // Whether one of the next may be true\n";
             for (const auto& [eid, fse] : force_slice_exprs_) {
                 o += "  " + (fse.w <= 64 ? std::string("uint64_t") : stype(fse.w)) + " _sfact_" + std::to_string(eid) + "{};\n"; // The bits that still follow it
             }
+            for (const auto& [eid, follower] : force_places_)
+                o += "  " + (follower.element <= 64 ? std::string("uint64_t") : ty(follower.element)) + " _sfact_" + std::to_string(eid) + "{};\n";
+            const auto unfollow = [&](const std::string& name, const std::string& at, const std::string& bits, const Arr* arr) {
+                o += "  void " + name + "([[maybe_unused]] " + at + " _at, [[maybe_unused]] const " + bits + "& _bits) {";
+                std::string text;
+                for (const auto& [eid, follower] : force_places_)
+                    if (follower.arr == arr) {
+                        const std::string live = "_sfact_" + std::to_string(eid);
+                        text += "    if (_at == " + (arr ? follower.place : "static_cast<const void*>(&(" + follower.place + "))") + ") " + live + " = " + live + " & ~_bits;\n";
+                    }
+                o += (text.empty() ? "" : "\n    if (!_sf_live) return;\n" + text + "  ") + "}\n";
+            };
+            for (const auto& a : arrs_)
+                if (place_force_clears_.contains(a->id)) unfollow("_unfollow" + std::to_string(a->id), "int64_t", a->ew <= 64 ? "uint64_t" : ty(a->ew), a.get());
+            if (any_mixed_force_) unfollow("_unfollow_field", "const void*", "uint64_t", nullptr);
             // One function per signal, because a design may have thousands of these statements. It covers the
             // live forces of statements generated later too.
             for (int target : slice_force_clears_) {
+                // A force of the whole signal starts to follow with all its bits, and loses those that a later statement names.
+                const bool parts = part_forced_.contains(target) && force_targets.contains(target);
+                const auto found = std::ranges::find_if(sigs_, [&](const auto& s) { return s->id == target; });
+                const std::string width = std::to_string((*found)->w), follows = "_follows" + std::to_string(target);
+                if (parts) o += "  uint64_t " + follows + " = ~0ULL;\n";
                 o += "  void _sf_clear" + std::to_string(target) + "([[maybe_unused]] int64_t _lo, [[maybe_unused]] int64_t _w) {";
+                if (parts) o += "\n    if (_w == " + width + ") " + follows + " = ~0ULL;\n    else vsim_rt::drop_bits(" + follows + ", " + width + ", _lo, _w);\n  ";
                 if (const auto ids = force_slice_ids_by_sig_.find(target); ids != force_slice_ids_by_sig_.end()) {
                     o += "\n    if (!_sf_live) return;\n";
                     for (int eid : ids->second) {
@@ -36404,6 +36642,9 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         o += " _finished = true;";
         if (compat()) o += " _ctx->gotFinish(true);";
         o += " throw ModelExit{}; }\n  }\n";
+        o += "  [[noreturn]] void _never_settles(const char* _what, unsigned _limit) {\n"
+             "    vsim_log::error(\"VSIM_NONCONVERGENCE %s still change after %u rounds in one time step\\n\", _what, _limit);\n"
+             "    _record_task(true, true);\n    throw ModelExit{};\n  }\n";
         if ((wait_processes_ || delayed_edges_) && !has_delay_) o += "  bool _startup_peer_pending = false;\n";
         for (int i = 0; i < wait_processes_; ++i)
             o += "  uint64_t _wait_pc" + std::to_string(i) + " = ~0ULL, _wait_n" + std::to_string(i) +
@@ -36510,17 +36751,23 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             const auto force_moved = [](const std::string& target, const std::string& value) {
                 return "const auto _new = " + value + "; if (!(" + target + " == _new)) { " + target + " = _new; _live_moved = true; }";
             };
+            // Bits that a later force or release took keep their own value.
+            const auto still_followed = [&](const Sig& target, const std::string& value) {
+                const std::string follows = "_follows" + std::to_string(target.id);
+                if (!part_forced_.contains(target.id)) return value;
+                return "(static_cast<uint64_t>(" + value + ") & " + follows + ") | (static_cast<uint64_t>(" + target.cpp + ") & ~" + follows + ")";
+            };
             if (!force_links_.empty()) {
                 for (int target : force_order_) {
                     const auto& links = force_links_.at(target);
                     const auto tid = std::to_string(target);
                     for (const auto& [id, link] : links) {
                         live_forces_code += "    if (_force_from" + tid + " == " + std::to_string(id) + ") { fv" + tid +
-                             " = " + link.second->cpp + "; " + force_moved(link.first->cpp, "static_cast<" + stype(link.first->w) + ">(fv" + tid + ")") + " }\n";
+                             " = " + still_followed(*link.first, link.second->cpp) + "; " + force_moved(link.first->cpp, "static_cast<" + stype(link.first->w) + ">(fv" + tid + ")") + " }\n";
                     }
                 }
             }
-            if ((!force_exprs_.empty() || !force_slice_exprs_.empty()) && k == 0) {
+            if ((!force_exprs_.empty() || force_follows_parts()) && k == 0) {
                 Node* saved_sc = cur_scope_;
                 Fn* saved_fn = cur_fn_;
                 Cls* saved_cls = cur_cls_;
@@ -36532,12 +36779,18 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     for (const auto& [eid, fe] : emap) {
                         cur_scope_ = fe.rscope;
                         cur_fn_ = fe.fn;
+                        if (fe.target->vkind) {
+                            const std::string value = fe.target->vkind == 1 ? real_store_expr(fe.target->is_shortreal, gen_real(fe.rhs)) : gen_str_expr(fe.rhs);
+                            live_exprs_code += "    if (_force_from" + tid + " == " + std::to_string(eid) + ") { const auto _new = static_cast<std::remove_cvref_t<decltype(" + fe.target->cpp + ")>>(" + value + "); if (!vsim_rt::same(" + fe.target->cpp + ", _new)) { " +
+                                 fe.target->cpp + " = _new; _live_moved = true; } }\n";
+                            continue;
+                        }
                         const std::string val = force_value(fe.rhs, fe.target->w);
                         live_exprs_code += "    if (_force_from" + tid + " == " + std::to_string(eid) + ") { fv" + tid +
-                             " = " + val + "; " + force_moved(fe.target->cpp, "static_cast<" + stype(fe.target->w) + ">(fv" + tid + ")") + " }\n";
+                             " = " + still_followed(*fe.target, val) + "; " + force_moved(fe.target->cpp, "static_cast<" + stype(fe.target->w) + ">(fv" + tid + ")") + " }\n";
                     }
                 }
-                if (!force_slice_exprs_.empty()) live_exprs_code += "    if (_sf_live) { bool _any = false;\n";
+                if (force_follows_parts()) live_exprs_code += "    if (_sf_live) { bool _any = false;\n";
                 for (const auto& [eid, fse] : force_slice_exprs_) {
                     cur_scope_ = fse.rscope;
                     cur_fn_ = fse.fn;
@@ -36559,7 +36812,35 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                          " = (fv" + tid + " & ~_fm) | _sv; " +
                          force_moved(seen, "static_cast<" + stype(fse.target->w) + ">((static_cast<uint64_t>(" + seen + ") & ~_fm) | _sv)") + " }\n";
                 }
-                if (!force_slice_exprs_.empty()) live_exprs_code += "    _sf_live = _any; }\n";
+                for (const auto& [eid, follower] : force_places_) {
+                    cur_scope_ = follower.rscope;
+                    cur_fn_ = follower.fn;
+                    const std::string live = "_sfact_" + std::to_string(eid);
+                    std::string at = follower.place, held; // What is forced, and the value that later stores keep
+                    live_exprs_code += "    if (" + nz(live, follower.element) + ") { _any = true; ";
+                    if (follower.arr) {
+                        const std::string i = "[static_cast<size_t>(" + follower.place + ")]";
+                        at = acc_arr(follower.arr) + i;
+                        held = "_afv_" + std::to_string(follower.arr->id) + i;
+                    } else held = "_mrfv_[&(" + at + ")]";
+                    live_exprs_code += "auto& _at = " + at + "; using _Type = std::remove_reference_t<decltype(_at)>; ";
+                    if (follower.arr && follower.arr->elem_is_real) {
+                        live_exprs_code += "const auto _new = static_cast<_Type>(" + real_store_expr(follower.arr->elem_is_shortreal, gen_real(follower.rhs)) + "); " + held +
+                             " = static_cast<double>(_new); if (!vsim_rt::same(_at, _new)) { _at = _new; _live_moved = true; } }\n";
+                        continue;
+                    }
+                    const std::string value = follower.real ? real_store_expr(is_shortreal_expr(follower.real), gen_real(follower.rhs)) : force_value(follower.rhs, follower.w);
+                    if (follower.element <= 64) {
+                        live_exprs_code += "const uint64_t _val = (static_cast<uint64_t>(" + value + ") << (" + follower.lo + ")) & " + live + "; const auto _new = static_cast<_Type>((static_cast<uint64_t>(_at) & ~" +
+                             live + ") | _val); ";
+                    } else {
+                        const std::string wide = ty(follower.element);
+                        live_exprs_code += wide + " _val{}; _val" + (follower.w <= 64 ? ".set_u64(" + follower.lo + ", " + std::to_string(follower.w) + ", " : ".set_wide(" + follower.lo + ", ") + value +
+                             "); _val = _val & " + live + "; const _Type _new = (_at & ~" + live + ") | _val; ";
+                    }
+                    live_exprs_code += "auto& _held = " + held + "; _held = (_held & ~" + live + ") | _val; if (!(_at == _new)) { _at = _new; _live_moved = true; } }\n";
+                }
+                if (force_follows_parts()) live_exprs_code += "    _sf_live = _any; }\n";
                 cur_fn_ = saved_fn;
                 cur_scope_ = saved_sc;
                 cur_cls_ = saved_cls;
@@ -36577,10 +36858,14 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             const bool whole = cyclic_ && cov_active_;
             // What a force follows may depend on logic, also on what the force drives.
             const bool again = follows && !whole;
-            if (again) o += "    for (int _pass = 0; _pass < 32; ++_pass) {\n    _live_moved = false;\n";
+            if (again) o += "    for (unsigned _pass = 0;; ++_pass) {\n    if (_pass == " + std::to_string(kMostRounds) + "u) " + never_settles("forced values", kMostRounds) + "\n    _live_moved = false;\n";
+            std::string whole_values;
             const std::string settled_forces = again ? "    _apply_live_forces();\n    if (!_live_moved) break;\n    }\n" : "";
             if (whole) {
-                o += "    for (int _it = 0; _it < 32; ++_it) {\n    _chg" + K + " = false;\n";
+                std::set<int> written;
+                for (int i : parts_[k].comb) written.insert(items_[static_cast<size_t>(i)]->rw.writes.begin(), items_[static_cast<size_t>(i)]->rw.writes.end());
+                whole_values = loop_values(written);
+                o += "    for (int _it = 0;; ++_it) {\n" + keeps_values(32, whole_values) + "    _chg" + K + " = false;\n";
                 if (!live_forces_code.empty()) o += live_forces_code;
             }
             // Keep the settle loop in the caller. Large straight-line bodies
@@ -36654,25 +36939,27 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 size_t compared = 0;
                 for (const auto& a : arrs_)
                     if (lasts_one_call(*a)) compared += written.count(a->id);
-                auto compare = [&](int id, const std::string& cpp) {
+                auto compare = [&](int id, const std::string& cpp, bool real) {
                     ++compared;
                     const std::string old = "_old" + std::to_string(id);
                     save += "    const auto " + old + " = " + cpp + ";\n";
-                    same += (same.empty() ? "" : " && ") + ("(" + old + " == " + cpp + ")");
+                    same += (same.empty() ? "" : " && ") + (real ? "vsim_rt::same(" + old + ", " + cpp + ")" : "(" + old + " == " + cpp + ")");
                 };
                 for (const auto& sig : sigs_)
-                    if (written.count(sig->id)) compare(sig->id, sig->cpp);
+                    if (written.count(sig->id)) compare(sig->id, sig->cpp, sig->vkind == 1);
                 for (const auto& a : arrs_)
-                    if (written.count(a->id) && cheap_to_compare(*a)) compare(a->id, a->cpp);
+                    if (written.count(a->id) && cheap_to_compare(*a)) compare(a->id, a->cpp, a->elem_is_real);
                 if (compared != written.size()) {
                     if (value_loops_.contains(loop)) throw std::logic_error("a settle loop writes more than it was generated for");
                     // Memories and objects keep the change flag their writes set.
-                    save = "    _chg" + K + " = false;\n";
-                    same = "!_chg" + K;
+                    // A default before the real value sets it on every pass, so after some passes the values are compared.
+                    const std::string values = loop_values(written);
+                    save = keeps_values(std::max<size_t>(32, items + 1), values) + "    _chg" + K + " = false;\n";
+                    same = "!_chg" + K + " || (" + kept_all(values) + ")";
                 }
-                // A value may have to cross every item of the loop, one item per pass.
-                const std::string limit = std::to_string(std::max<size_t>(32, items + 1));
-                bodies.push_back("    for (int _it = 0; _it < " + limit + "; ++_it) {\n" + save + text + "    if (" + same + ") break;\n    }\n" + follow(written));
+                // Each pass takes a value at least one step on, which can be one bit of a vector.
+                bodies.push_back("    for (int _it = 0;; ++_it) {\n" + save + text + "    if (" + same + ") break;\n    if (_it == " + std::to_string(kMostRounds) +
+                                 ") [[unlikely]] " + never_settles("the values of logic that feeds itself", kMostRounds) + "\n    }\n" + follow(written));
             }
             auto body = [&](size_t j) -> const std::string& { return bodies[j]; };
             size_t total = 0;
@@ -36702,7 +36989,8 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             } else {
                 for (size_t n = 0; n < ends.size(); ++n) o += "    " + helper(n) + ";\n";
             }
-            if (whole) o += "    _vcov_cause = 0;\n    if (!_chg" + K + ") break;\n    }\n";
+            if (whole) o += "    _vcov_cause = 0;\n    if (!_chg" + K + " || (" + kept_all(whole_values) + ")) break;\n    if (_it == " + std::to_string(kMostRounds) +
+                            ") [[unlikely]] " + never_settles("the values of logic that feeds itself", kMostRounds) + "\n    }\n";
             o += settled_forces;
             if (cov_active_) o += "    _vcov_cause = 0;\n    _vcov_on = 1;\n    if (!_vcov_hold && !_vcov_quiet) _vcov_toggles();\n";
             o += "  }\n";
@@ -36901,7 +37189,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 if (s->vkind || s->mixed || s->blk_process || (s->blk_initial && (s->lone_store || s->partly_driven)) || unlisted_.count(s->id) || host_writes(s))
                     changed += "      " + s->shadow + " = " + s->cpp + ";\n";
                 else if (once && s->blk_initial)
-                    equal += "      if (!(" + s->shadow + " == " + s->cpp + ")) { std::fputs(\"VELOSIM_CHECK_SETTLE shadow " + cstr(s->cpp) + "\\n\", stderr); std::abort(); }\n";
+                    equal += "      if (!(" + s->shadow + " == " + s->cpp + ")) { vsim_log::message(vsim_log::Level::error, \"VELOSIM_CHECK_SETTLE shadow " + cstr(s->cpp) + "\\n\"); std::abort(); }\n";
             }
             if (!equal.empty()) changed += "#ifdef VELOSIM_CHECK_SETTLE\n" + equal + "#endif\n";
             if (once) o += changed + "    } else {\n      _shadowed = true;\n  ";
@@ -36951,7 +37239,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 o += "    };\n"
                      "    for (const auto& _r : _all)\n"
                      "      if (std::memcmp(reinterpret_cast<const char*>(&static_cast<const NbaRegs0&>(R0)) + _r.at, reinterpret_cast<const char*>(&N0) + _r.at, _r.size)) {\n"
-                     "        std::fprintf(stderr, \"VELOSIM_CHECK_SETTLE commit %s\\n\", _r.name);\n        std::abort();\n      }\n"
+                     "        vsim_log::error(\"VELOSIM_CHECK_SETTLE commit %s\\n\", _r.name);\n        std::abort();\n      }\n"
                      "#endif\n";
             }
             for (Sig* s : P.nba_sigs)
@@ -37191,8 +37479,8 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 o += "        if (!(" + triggered + ")) break;\n"
                      "        if (!_did_snap) { " + snp + " _did_snap = true; }\n";
                 // A step that never ends is an error, as in Verilator.
-                o += "        if (++_rounds > " + std::to_string(kMostRounds) + "u) [[unlikely]] { std::fputs(\"VSIM_EDGE_NONCONVERGENCE clocks still change after " +
-                     std::to_string(kMostRounds) + " rounds in one time step\\n\", stderr); _record_task(true, true); }\n";
+                o += "        if (++_rounds > " + std::to_string(kMostRounds) + "u) [[unlikely]] { vsim_log::message(vsim_log::Level::error, \"VSIM_EDGE_NONCONVERGENCE clocks still change after " +
+                     std::to_string(kMostRounds) + " rounds in one time step\\n\"); _record_task(true, true); }\n";
                 o += arm_delays;
                 // A finish that unwinds before another ready process runs is
                 // inconclusive for the qualification host, even on a later edge.
@@ -37610,7 +37898,8 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 o += std::string(still ? "if (_moved || !_coro_sched.dyn_trigs.empty()) " : "") + "_coro_check_triggers();\n"
                      "      if (!_finished) { " + std::string(coro_has_nba_ ? "snap0(); " : "") + "_coro_sched.resume_timed(_now); _coro_settle(); }\n" + (clocks ? "      }\n" : "")
                      + (commits_early() ? "" : "      if (!_finished) eval_p0();\n") +
-                     "      if (!_finished) { for (unsigned _dl = 0; _dl < 1000000u && !_finished; ++_dl) {\n"
+                     "      if (!_finished) { for (unsigned _dl = 0; !_finished; ++_dl) {\n        if (_dl == " + std::to_string(kMostSteps) + "u) " +
+                     never_settles("processes and variables", kMostSteps) + "\n"
                      "        if (" + wake + "_coro_sched.has_timed_at(_now)) { _coro_sched.resume_timed(_now); _coro_settle(); continue; }\n"
                      "        if (!_coro_busy()) break;\n"
                      "        if (" + (wake.empty() ? "_coro_sched.has_active() || _coro_sched.has_zero()" : "(!_finishing && (_coro_sched.has_active() || _coro_sched.has_zero()))") +
@@ -37704,6 +37993,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             emit_wide_runtime(rt);
             o.insert(wide_insert_pos, rt);
         }
+        if (!compat() && !has_dpi_) add_plain_log(o, wide_insert_pos);
         return o;
     }
 
@@ -38473,7 +38763,7 @@ EmitResult Gen::run() {
 
 #include "cpp_codegen_4state.inc"
 
-EmitResult generate_model(const UhdmDatabase& db, const EmitOptions& opts) {
+EmitResult attempt_model(const UhdmDatabase& db, const EmitOptions& opts) {
     if (opts.four_state) {
         if (!opts.inline_processes) {
             EmitResult r;
@@ -38542,6 +38832,13 @@ EmitResult generate_model(const UhdmDatabase& db, const EmitOptions& opts) {
         if (limited) timing = true;
         else if (!more) return result;
     }
+}
+
+EmitResult generate_model(const UhdmDatabase& db, const EmitOptions& opts) {
+    g_too_deep = false;
+    EmitResult result = attempt_model(db, opts);
+    if (g_too_deep) result.errors.push_back("VSIM_UNSUPPORTED code nested more than " + std::to_string(kDeepestCode) + " levels deep");
+    return result;
 }
 
 } // namespace

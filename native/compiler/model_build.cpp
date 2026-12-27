@@ -2,6 +2,7 @@
 #include "model_build.hpp"
 
 #include "cpp_pieces.hpp"
+#include "velosim_log.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -13,8 +14,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <iostream>
+#include <future>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <thread>
@@ -36,6 +38,20 @@ namespace {
 
 namespace fs = std::filesystem;
 using Args = std::vector<std::string>;
+using vsim_log::Level;
+using vsim_log::say;
+
+// What connects a model to LogForge, embedded at configure time. The command of the caller doesn't need to know about it.
+const unsigned char kMessagesCpp[] = {
+#include "velosim_messages_data.inc"
+    0x00};
+const unsigned char kLogHpp[] = {
+#include "velosim_log_data.inc"
+    0x00};
+const unsigned char kLogForgeHpp[] = {
+#include "logforge_data.inc"
+    0x00};
+template <size_t N> std::string embedded(const unsigned char (&bytes)[N]) { return {reinterpret_cast<const char*>(bytes), N - 1}; }
 
 // One compiler per this many tokens of moved code. Every file costs the time to read the header again.
 constexpr size_t kTokensPerFile = 60'000, kLargestFile = 250'000;
@@ -252,8 +268,17 @@ public:
         if (!jobs) jobs = std::max(1u, std::thread::hardware_concurrency());
     }
 
+    // Runs the command as it is, only with the object that connects the model to LogForge.
+    int run_undivided(Args args) {
+        folder = cache_root();
+        fs::create_directories(folder);
+        if (const fs::path object = messages_object(); !object.empty()) args.push_back(object.string());
+        return run(args);
+    }
+
     int run_all() {
         divide();
+        messages = std::async(std::launch::async, [this] { return messages_object(); });
         prepare_runtime();
         plan();
         compile();
@@ -282,6 +307,7 @@ private:
     std::vector<Job> work;
     std::vector<fs::path> objects;
     std::string runtime_key;
+    std::future<fs::path> messages;
     std::mutex printing;
 
     void report(const std::string& what, std::chrono::steady_clock::time_point since) {
@@ -290,7 +316,7 @@ private:
         char time[32];
         std::snprintf(time, sizeof time, "%7.2f s  ", s);
         const std::lock_guard lock(printing);
-        std::cerr << "velosim_build: " << time << what << std::endl;
+        say(Level::info) << "velosim_build: " << time << what << "\n";
     }
 
     void divide() {
@@ -447,6 +473,52 @@ private:
         }
     }
 
+    // velosim_messages.cpp as an object, compiled once per compiler and options. Empty if it can't be compiled. Then
+    // messages look the same, but don't go through LogForge.
+    fs::path messages_object() {
+        try {
+            const auto start = std::chrono::steady_clock::now();
+            Args flags;
+            for (size_t i = 0; i < command.flags.size(); ++i) {
+                const std::string& f = command.flags[i];
+                if (f == "-I" || f == "-iquote" || f == "-isystem" || f == "-include" || f == "-D" || f == "-U") { ++i; continue; }
+                if (f.rfind("-I", 0) == 0 || f.rfind("-D", 0) == 0 || f.rfind("-U", 0) == 0 || f.rfind("-O", 0) == 0 || f.rfind("-W", 0) == 0 ||
+                    f == "-fno-exceptions" || f == "-fno-rtti") continue;
+                flags.push_back(f);
+            }
+            if (std::none_of(flags.begin(), flags.end(), [](const std::string& f) { return f.rfind("-std=", 0) == 0; })) flags.push_back("-std=c++26");
+            flags.insert(flags.end(), {"-O1", "-w"});
+            const std::vector<std::pair<const char*, std::string>> sources{
+                {"velosim_messages.cpp", embedded(kMessagesCpp)}, {"velosim_log.hpp", embedded(kLogHpp)}, {"logforge.hpp", embedded(kLogForgeHpp)}};
+            const fs::path root = cache_root();
+            fs::create_directories(root);
+            Hash hash;
+            hash.add(kCacheVersion);
+            for (const auto& [name, text] : sources) hash.add(text);
+            for (const std::string& f : flags) hash.add(f);
+            hash.add(compiler_identity(root, flags, "messages.log"));
+            const fs::path own = root / hash.hex(), object = own / "messages.o";
+            std::error_code ignored;
+            if (fs::exists(object)) {
+                fs::last_write_time(object, fs::file_time_type::clock::now(), ignored);  // In use
+                return object;
+            }
+            fs::create_directories(own);
+            for (const auto& [name, text] : sources) place(own / name, text);
+            const fs::path part = temporary(object);
+            Args args{command.compiler};
+            args.insert(args.end(), flags.begin(), flags.end());
+            args.insert(args.end(), {"-c", (own / "velosim_messages.cpp").string(), "-o", part.string()});
+            if (run(args, own / "messages.log") != 0) fail("see " + (own / "messages.log").string());
+            publish(part, object);
+            report("compile the connection to LogForge (once per compiler and options)", start);
+            return object;
+        } catch (const std::exception& e) {
+            say(Level::warning) << "velosim_build: the model's messages don't go through LogForge, " << e.what() << "\n";
+            return {};
+        }
+    }
+
     // Tries every setting once per compiler, on an empty file.
     Args known_tuning(const Args& base, const std::string& name, std::initializer_list<const char*> settings) {
         const fs::path list = cache / (name + ".txt");
@@ -475,13 +547,13 @@ private:
     }
 
     // What the compiler is and which processor it compiles for, also with -march=native.
-    std::string compiler_identity(const fs::path& root, const Args& flags) {
+    std::string compiler_identity(const fs::path& root, const Args& flags, const char* log_name = "compiler.log") {
         const fs::path empty = root / "empty.cpp";
         place(empty, "");
         Args args{command.compiler};
         args.insert(args.end(), flags.begin(), flags.end());
         args.insert(args.end(), {"-###", "-c", empty.string(), "-o", "empty.o"});
-        const fs::path log = folder / "compiler.log";
+        const fs::path log = folder / log_name;
         if (run(args, log) != 0) fail("the compiler doesn't answer, see " + log.string());
         std::string text = read(log);
         for (const std::string option : {"-fdebug-compilation-dir=", "-fcoverage-compilation-dir="})
@@ -515,7 +587,8 @@ private:
         for (const auto& entry : fs::directory_iterator(root, ec)) {
             const std::string name = entry.path().filename().string();
             if (name.size() != 32 || name.find_first_not_of("0123456789abcdef") != name.npos) continue;
-            const auto used = fs::last_write_time(entry.path() / "runtime.hpp", ec);
+            auto used = fs::last_write_time(entry.path() / "runtime.hpp", ec);
+            if (ec) used = fs::last_write_time(entry.path() / "messages.o", ec);
             if (!ec && fs::file_time_type::clock::now() - used > std::chrono::hours(14 * 24)) fs::remove_all(entry.path(), ec);
         }
     }
@@ -655,7 +728,7 @@ private:
         worker();
         for (std::thread& t : threads) t.join();
         if (failed) fail("can't compile " + first_failure);
-        for (const fs::path& log : logs) std::cerr << read(log);  // Warnings
+        for (const fs::path& log : logs) say(Level::warning) << read(log);  // Warnings
     }
 
     int link() {
@@ -664,11 +737,12 @@ private:
         args.insert(args.end(), command.flags.begin(), command.flags.end());
         // Libraries stay behind everything that needs them.
         for (const fs::path& object : objects) args.push_back(object.string());
+        if (const fs::path object = messages.get(); !object.empty()) args.push_back(object.string());
         args.insert(args.end(), command.rest.begin(), command.rest.end());
         args.insert(args.end(), {"-o", command.output});
         const fs::path log = folder / "link.log";
         if (run(args, log) != 0) fail("can't link, see " + log.string());
-        std::cerr << read(log);
+        say(Level::warning) << read(log);
         report("link", start);
         return 0;
     }
@@ -720,10 +794,16 @@ int build_model(const std::vector<std::string>& command, const BuildOptions& opt
             return Build(args, opt).run_all();
         } catch (const std::exception& e) {
             // The plain command is always right. It also gives the messages for a real mistake in the sources.
-            std::cerr << "velosim_build: building as one file, " << e.what() << std::endl;
+            say(Level::warning) << "velosim_build: building as one file, " << e.what() << "\n";
         }
     }
-    return run(args);
+    std::optional<Build> build;
+    try {
+        build.emplace(args, opt);
+    } catch (const std::exception&) {
+        return run(args);  // The command does something else than building a program with Clang.
+    }
+    return build->run_undivided(args);
 }
 
 } // namespace velosim::compiler
