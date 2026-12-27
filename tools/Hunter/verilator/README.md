@@ -62,7 +62,7 @@ model runs, 2 internal errors, 2 times C++ that doesn't compile and 1 refusal of
 | 54 | `(a << s) << r` becomes one shift by `s + r`, and that sum is cut to the bits of `s` and `r` | wrong result | no | `54_shift_of_shift.sv` |
 | 55 | `5'(rows >> n)` with a packed array of rows takes only the lowest 5 bits of `rows` into the shift | wrong result | yes | `55_cast_shifted_rows.sv` |
 | 56 | `(~x) >> n` and `(~x) / n` in 32 bits are calculated as signed if `x` is an element or member of up to 16 bits | wrong result | yes | `56_inverted_element.sv` |
-| 57 | A negative number of 8 or 40 bits that is shifted by a constant of 32 or more, `r >>> 9'd232`, becomes 0 instead of -1 | wrong result | only with it | `57_long_constant_shift.sv` |
+| 57 | A negative number of up to 31 bits that is shifted by a constant of 32 or more, `r >>> 32`, becomes 0 instead of -1. So does one of 40 bits with `9'd232` | wrong result | yes | `57_long_constant_shift.sv` |
 
 Not counted:
 
