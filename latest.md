@@ -13,7 +13,8 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | FFT-stream | 1024 points, 1 sample per clock | 3.67M | 6.15M | 1.67x faster (uncertain) | +166% | skipped | same |
 | RV32I | Fibonacci loop | 4.58M | 7.91M | 1.73x faster (uncertain) | +32% | skipped | same |
 | FIR-bank | 32 taps, 16 channels | 2.83M | 5.31M | 1.88x faster (uncertain) | +149% | skipped | same |
-| AES | encrypts and decrypts blocks | 3.07M | 6.67M | 2.17x faster (uncertain) | +98% | skipped | not compared |
+| AES | encrypts and decrypts blocks | 3.07M | 6.67M | 2.17x faster (uncertain) | +98% | skipped | same |
+| SHA256 | hashes blocks | 4.90M | 12.95M | 2.64x faster (uncertain) | +123% | skipped | not compared |
 | FIR-direct | 64 taps, 1 channel | 4.12M | 17.28M | 4.20x faster (uncertain) | +133% | skipped | same |
 
 ## Slower than the last time
@@ -33,6 +34,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - Servant (1.6 MB): wavetools same in 0.09 s, WaveForge same in 0.02 s. Values written twice at one time: VeloSim 0, Verilator 0
 - VeeR-EH1 (26.1 MB): wavetools same in 1.01 s, WaveForge same in 0.33 s. Values written twice at one time: VeloSim 0, Verilator 0
 - XuanTie-E902 (59.8 MB): wavetools same in 1.49 s, WaveForge same in 0.50 s. Values written twice at one time: VeloSim 0, Verilator 0
+- AES (4.8 MB): wavetools same in 0.07 s, WaveForge same in 0.02 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -76,6 +78,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 10.3%, line `3417: vsim_rt::copy_registers<NbaRegs0>(R0, N0);`
   - 5.5%, line `3453: if (t2) { _seq_group0_0(); }`
   - 2.3%, line `3178: _choose_version();`
+- **SHA256**: `eval_p0` 29% (was 28%), `_settle_plain0` 23% (was 24%), `commit0` 22% (was 20%), `_settle_after` 8% (was 6%), `seq1` 4% (was 4%)
+  - 14.6%, line `2388: vsim_rt::copy_registers<NbaRegs0>(R0, N0);`
+  - 4.7%, line `2185: _choose_version();`
+  - 3.3%, line `80: bool empty() const { return first >= end; }`
 
 ## Uncertain timings
 
@@ -89,5 +95,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - VeeR-EH1: Windows was 21% busy before the runs, Windows was 18% busy after the runs, Windows was up to 41% busy between the runs
 - XuanTie-E902: Windows was 18% busy before the runs, Windows was 28% busy after the runs, Windows was up to 35% busy between the runs
 - AES: Windows was 25% busy before the runs, Windows was 22% busy after the runs, Windows was up to 40% busy between the runs
+- SHA256: Windows was 29% busy before the runs, Windows was 33% busy after the runs, Windows was up to 26% busy between the runs
 
 The run was still going when this was written.
