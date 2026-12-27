@@ -440,7 +440,7 @@
             copies = std::move(kept);
         };
         const auto copied = [&](Node* n, uint32_t lo, uint32_t w, const Bits& to, auto&& again, unsigned level = 0) -> void {
-            if (!w || level > 64) return;
+            if (!w || too_deep(level)) return;
             if (const auto from = fixed_bits(n, cur_scope_)) {
                 if (lo < from->w) copies.push_back({{to.sig, to.lo, std::min(w, from->w - lo)}, {from->sig, from->lo + lo, std::min(w, from->w - lo)}});
                 return;

@@ -73,7 +73,7 @@
         if (kind != OT::AssertStmt && kind != OT::Assume) return false;
         Node* p = ref1(a, "VpiProperty");
         bool clocked = ref1(a, "Clocking_event") != nullptr; // One without a clock is an error
-        for (int depth = 0; p && depth < 16; ++depth) {
+        for (int depth = 0; p && !too_deep(depth); ++depth) {
             if (p->object_type() != OT::PropertySpec && p->object_type() != OT::ClockedProperty) break;
             clocked |= ref1(p, "VpiClockingEvent") != nullptr;
             if (!only_a_value(ref1(p, "VpiDisableCondition"))) return false;

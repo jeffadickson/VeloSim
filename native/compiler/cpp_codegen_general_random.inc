@@ -310,7 +310,7 @@
 
     // Whether the value can change during the draw. Anything else is an ordinary expression.
     bool may_be_random(Node* n, unsigned depth=0) {
-        if (!n || depth>256) return false;
+        if (!n || too_deep(depth)) return false;
         switch (n->object_type()) {
             case OT::Constant: return false;
             case OT::RefObj: case OT::HierPath: case OT::BitSelect: case OT::PartSelect: case OT::IndexedPartSelect: {
@@ -675,7 +675,7 @@
 
     // Elements exist only once the sizes are known.
     bool reads_element(Node* n, unsigned depth=0) {
-        if (!n || depth>256) return false;
+        if (!n || too_deep(depth)) return false;
         const auto kind=n->object_type();
         if (kind==OT::RefObj || kind==OT::HierPath || kind==OT::BitSelect) {
             const auto p=random_place(n);
@@ -826,7 +826,7 @@
     // The enumerated members of a structure. Members of a union share their bits, so they stay plain bits.
     void enum_leaves(Node* type, uint32_t low, std::vector<EnumLeaf>& out, unsigned depth=0) {
         type=unwrap_ts(type);
-        if (!type || depth>64) return;
+        if (!type || too_deep(depth)) return;
         if (type->object_type()==OT::EnumTypespec) {
             EnumLeaf leaf{low,static_cast<uint32_t>(std::max<int64_t>(ts_width(type),1)),{}};
             for (auto* label:lst(type,"Enum_consts")) if (auto k=enum_number(label,leaf.w,false)) leaf.names.push_back(static_cast<uint64_t>(*k));

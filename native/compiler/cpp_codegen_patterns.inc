@@ -5,7 +5,7 @@
     // reads the words at `_bits`; `_at` is the position just above the bits still to be read.
     bool flat_pattern(Node* type, std::string& code, int depth = 0) {
         type = unwrap_ts(type);
-        if (!type || depth > 32) return false;
+        if (!type || too_deep(depth)) return false;
         const auto kind = type->object_type();
         if (kind == OT::StructTypespec && !type->get_field_bool("VpiPacked")) {
             const auto members = lst(type, "Members");
@@ -101,7 +101,7 @@
     }
 
     std::string mixed_record_format_body(const std::string& value, Node* type, int depth = 0) {
-        const auto found = depth > 32 ? mixed_rec_defs_.end() : mixed_rec_defs_.find(unwrap_ts(type));
+        const auto found = too_deep(depth) ? mixed_rec_defs_.end() : mixed_rec_defs_.find(unwrap_ts(type));
         if (found == mixed_rec_defs_.end()) return "std::string(\"'{}\")";
         const auto members = found->second.members;
         std::string code = "std::string(\"'{\")";
