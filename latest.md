@@ -14,7 +14,8 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | RV32I | Fibonacci loop | 4.58M | 7.91M | 1.73x faster (uncertain) | +32% | skipped | same |
 | FIR-bank | 32 taps, 16 channels | 2.83M | 5.31M | 1.88x faster (uncertain) | +149% | skipped | same |
 | AES | encrypts and decrypts blocks | 3.07M | 6.67M | 2.17x faster (uncertain) | +98% | skipped | same |
-| SHA256 | hashes blocks | 4.90M | 12.95M | 2.64x faster (uncertain) | +123% | skipped | not compared |
+| ChaCha20 | key stream blocks | 4.55M | 11.14M | 2.45x faster (uncertain) | +145% | skipped | not compared |
+| SHA256 | hashes blocks | 4.90M | 12.95M | 2.64x faster (uncertain) | +123% | skipped | same |
 | FIR-direct | 64 taps, 1 channel | 4.12M | 17.28M | 4.20x faster (uncertain) | +133% | skipped | same |
 
 ## Slower than the last time
@@ -35,6 +36,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - VeeR-EH1 (26.1 MB): wavetools same in 1.01 s, WaveForge same in 0.33 s. Values written twice at one time: VeloSim 0, Verilator 0
 - XuanTie-E902 (59.8 MB): wavetools same in 1.49 s, WaveForge same in 0.50 s. Values written twice at one time: VeloSim 0, Verilator 0
 - AES (4.8 MB): wavetools same in 0.07 s, WaveForge same in 0.02 s. Values written twice at one time: VeloSim 0, Verilator 0
+- SHA256 (7.7 MB): wavetools same in 0.13 s, WaveForge same in 0.02 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -82,6 +84,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 14.6%, line `2388: vsim_rt::copy_registers<NbaRegs0>(R0, N0);`
   - 4.7%, line `2185: _choose_version();`
   - 3.3%, line `80: bool empty() const { return first >= end; }`
+- **ChaCha20**: `_settle_plain0` 38% (was 37%), `eval_p0` 31% (was 30%), `_settle_after` 6% (was 6%), `commit0` 4% (was 4%), `void Vt::_seq_group0_0<false>` 4% (was 5%)
+  - 20.5%, line `3231: commit0();`
+  - 3.6%, line `3017: _choose_version();`
+  - 2.2%, line `2206: s112_block_state = vsim_rt::Wide<512>::zero().put_u64(0, 32, static_cast<uint64_t>(a111_lsb_block_state[`
 
 ## Uncertain timings
 
@@ -96,5 +102,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - XuanTie-E902: Windows was 18% busy before the runs, Windows was 28% busy after the runs, Windows was up to 35% busy between the runs
 - AES: Windows was 25% busy before the runs, Windows was 22% busy after the runs, Windows was up to 40% busy between the runs
 - SHA256: Windows was 29% busy before the runs, Windows was 33% busy after the runs, Windows was up to 26% busy between the runs
+- ChaCha20: Windows was 21% busy before the runs, Windows was 23% busy after the runs, Windows was up to 31% busy between the runs
 
 The run was still going when this was written.

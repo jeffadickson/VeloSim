@@ -1257,6 +1257,118 @@
      "2392: void eval_p0() {": 1.7,
      "2400: const bool t0 = _wait_pc0 == 0ULL && ((!c0 && _wait_last0));": 1.6
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.13,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.02,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 155,
+    "only_velosim": 3,
+    "only_verilator": 0,
+    "bytes": 7736042
+   }
+  },
+  "ChaCha20": {
+   "program": "key stream blocks",
+   "started": "00:22",
+   "build": {
+    "velosim": {
+     "elaborate": 0.0,
+     "generate": 0.0,
+     "compile": 1.1
+    },
+    "verilator": {
+     "verilate": 0.1,
+     "compile": 7.6
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 12504
+   },
+   "speed": {
+    "velosim": {
+     "rate": 11144419.79457924,
+     "slowest": 10967291.313026395,
+     "fastest": 11216377.75618311,
+     "cycles": 41136873,
+     "seconds": 3.691,
+     "start": 0.001,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 4551072.228980642,
+     "slowest": 4542469.08386434,
+     "fastest": 4594099.73594345,
+     "cycles": 19543360,
+     "seconds": 4.294,
+     "start": 0.002,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.1,
+    "windows_before": 21.0,
+    "windows_between": [
+     27.0,
+     19.0,
+     31.0,
+     28.0
+    ],
+    "others": 0.04,
+    "windows_after": 23.0
+   },
+   "hot": {
+    "samples": 926,
+    "functions": {
+     "_settle_plain0": 37.9,
+     "eval_p0": 31.2,
+     "_settle_after": 6.3,
+     "commit0": 4.4,
+     "void Vt::_seq_group0_0<false>": 3.7,
+     "int exercise<Vt>": 2.9,
+     "seq1": 2.8,
+     "_osc_tick": 2.6,
+     "_choose_version": 2.5,
+     "vsim_rt::SettleTimer::step": 2.5
+    },
+    "lines": {
+     "3231: commit0();": 20.5,
+     "3017: _choose_version();": 3.6,
+     "2206: s112_block_state = vsim_rt::Wide<512>::zero().put_u64(0, 32, static_cast<uint64_t>(a111_lsb_block_state[int64_t{15}])).put_u64(32, 32, static_cast<uint64_t>(a111_lsb_block_state[int64_t{14}])).put_u64(64, 32, static_cast<uint64_t>(a111_lsb_": 2.2,
+     "3208: const bool t0 = _wait_pc0 == 0ULL && ((!c0 && _wait_last0));": 1.8,
+     "3210: const bool t1 = (c0 && !prev_e0_0);": 1.6,
+     "3027: }": 1.6,
+     "3234: }": 1.5,
+     "3202: if (pin_changed0()) { _changed |= 0x1000000000000000ULL; _settle(); }": 1.2,
+     "3213: if (!(t0 || t1 || t2)) break;": 1.1,
+     "3011: void _settle_after(const uint64_t _moved) {": 1.0
+    }
    }
   }
  },
