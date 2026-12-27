@@ -40,10 +40,11 @@ Without a solver every constraint seems broken.
 - Not judged yet: 2200040131 and what else is in `pending/`, and what Hunter adds. After a merge try each with
   `generator shrink FILE --against verilator --class` first: "same" means that it is gone. "nothing" means that the shrinker rejects the design, and says why.
   Until now it rejected each design with a function that sets its result bit by bit, so those were never made small.
-- Open faults of VeloSim, handed to the coordinator on 2026-12-27 with small examples, all refusals: 1000008337 (a slice of a row of a constant array, `T[1][3:4]`),
-  1000008987 (a cast pattern with indexes for an array of arrays), 1000005838 again (a `localparam` structure with an unpacked array of packed rows), and an
-  undeclared net in brackets at a port, `m u((K));`, which has no design of its own. Later that day 1000011118 joined them: one bit such as `v[2]`
-  at a port of an array of instances, `m x[0:1](v[2]);`.
+- The seven finds of 2026-12-27 are fixed in the front end, with their neighbors, each with a probe: 1000008337 and 1000005838 (`constparts`: `T[1][3:4]`, a
+  `localparam` structure with an unpacked array of packed rows), 1000012272 (`constparts` too: `T[i][1:2]` gave a wrong value without a word), 1000008987 and
+  1000012401 (`typedrows`: a cast pattern with indexes or repetition for an array of arrays), undeclared nets
+  inside an expression at a port (`innernets`: `m u((K));`), and 1000011118 (`instancelanes`: `m x[0:1](v[2]);`). What is left of them is listed in the front end's
+  CONTINUE.md.
 - The four of 2026-12-26 are fixed, each with a probe: 1000008167 (`queuedrecords`: `push_back` of a pattern for an unpacked array of packed
   structs lost the width of a member), 1000008257 (`enumrows`: `%p` of a row of an array of an enumeration), 1000008262 (`propertypaths`: `t.dut.u.b[0].f2` in a named
   property) and 1000005838 (`packedmembers`: a `localparam` structure whose packed-array member gets a pattern of its own). Hunter closes them itself when they are gone.
