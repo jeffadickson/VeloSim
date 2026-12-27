@@ -27,8 +27,9 @@ Without a solver every constraint seems broken.
 **State on 2026-12-26.**
 - Hunter on another PC (Jeff asked for it on 2026-12-27; that PC has Windows with WSL): `setup.cmd`, `setup.ps1` and `setup.sh` install it, `sync.sh` carries the
   finds, and `ROOT/settings` holds what differs between machines. See the README of `tools/Hunter`. The exchange was tried with two pretend machines and a local
-  repository, and the setup only with `-Check`. Both steps that remain wait for Jeff's yes: the setup from scratch in a new WSL distribution, and the first push
-  to the branch `hunter-results`. After that yes, `~/velosim-random/settings` on Jeff's PC needs `: "${MACHINE:=Optiplex7090}"` and `: "${SYNC:=home}"`.
+  repository. On 2026-12-27 the
+  setup installed everything in a new WSL distribution on Jeff's PC, in 15 minutes. The steps for Jeff are in `tools/Hunter/OTHER-PC.md`, with what was not tried. Jeff allowed the
+  branch `hunter-results`, and it exists. `~/velosim-random/settings` on Jeff's PC makes it the one that collects (`SYNC=home`). A find sent over GitHub has not been tried yet.
 - Judged on 2026-12-27 after the move to 35b43c79: nothing is open. 1000013147 was fault 34. 1000012536 and 1000012905 were a race in the design (a task's delay of
   34 ends when a testbench with a period of 13 prints), 1000013132 was a design that is far too large, and the small example of 1000008167 had a rule that is wrong by
   itself. The generator, the shrinker and `hunter.cpp` are changed for these. Models with `g++-14` and with Clang, both C++26 and -O3, were tried by hand and print the same.
