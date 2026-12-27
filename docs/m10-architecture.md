@@ -527,9 +527,8 @@ calendar. A process starts disarmed and samples the new signal after its
 prefix or preceding continuation. Its program counter selects the only
 stage allowed to consume a sample. Sampling all ready flags before
 dispatch prevents one transition from releasing consecutive stages.
-A chain can cross several processes in one tick. Models with waits
-reserve a settling round per sequential item plus eight rounds and report
-VSIM_EDGE_NONCONVERGENCE on exhaustion.
+A chain can cross any number of processes and registers in one tick. After
+10,000 rounds of edges the model reports VSIM_EDGE_NONCONVERGENCE and stops.
 
 The existing detached-child queue now permits task calls and a literal
 false do/while wrapper. The ordinary statement generator checks the task
