@@ -1,6 +1,6 @@
 # Faults of Verilator 5.050
 
-**45 different faults**, each shown by a small program here that slang takes as legal: 38 wrong results, 2 crashes or endless waits while a
+**46 different faults**, each shown by a small program here that slang takes as legal: 39 wrong results, 2 crashes or endless waits while a
 model runs, 2 internal errors, 2 times C++ that doesn't compile and 1 refusal of legal code. VeloSim gives the right result for all of them.
 `check.sh VERILATOR` runs them all and prints those that a version of Verilator still gets wrong.
 
@@ -51,6 +51,7 @@ model runs, 2 internal errors, 2 times C++ that doesn't compile and 1 refusal of
 | 43 | A calculated argument of `super.new` with over 64 bits | bad C++ | yes | `43_super_new_wide.sv` |
 | 44 | `'{default: ...}` for a structure with an array in it | bad C++ | yes | `44_default_nested_struct.sv` |
 | 45 | `'{default: '{default: C}}` for arrays of packed arrays of an enumeration | refusal | yes | `45_default_enum_array.sv` |
+| 46 | `a <= b` for whole unpacked arrays does nothing in an `initial` block, and after a wait in any block | wrong result | yes | `46_nba_whole_array.sv` |
 
 Not counted:
 

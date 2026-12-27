@@ -69,7 +69,8 @@ public sealed partial class Gen
             var edge = last == Edges.P ? "@(posedge clk);" : "@(negedge clk);"; var late = new Ctx(Settled(sigs, last == Edges.P ? Edges.p : Edges.n), locals: own);
             // The last wait of the task isn't known here, so the results go to a variable first.
             items.Add([$"initial begin : {New("pr")}", $"  static {new Sig(z, ot).Decl()} = {Init(ot)};", $"  static {io.Decl()} {y} = {Init(io)};", $"  {Pick("forever", "while (1)", $"repeat ({Between(5, 30)})")} begin", $"    {wait}", $"    {call}{z}, {y});",
-                .. direct ? new[] { "    @(posedge clk); #4;", $"    {s.Name} {Pick("=", "<=")} {z};" } : [$"    {edge}", .. Statements([s], "<=", late, 2).In(4)], "  end", "end"]);
+                // Verilator 5.050 loses a nonblocking store of a whole array variable in a block that waits.
+                .. direct ? new[] { "    @(posedge clk); #4;", $"    {s.Name} {(s.T.Packed() || knownFaults ? Pick("=", "<=") : "=")} {z};" } : [$"    {edge}", .. Statements([s], "<=", late, 2).In(4)], "  end", "end"]);
         }
         return [.. made, .. made.Where(s => !s.T.Packed()).ToList().Select(s => Folded(s, decl, items))];
     }
