@@ -125,19 +125,21 @@ public sealed partial class Gen
     /// <summary>Objects that live as long as the module. One clocked block, or a method that waits, uses them and writes registers.</summary>
     List<Sig> Objects(List<Sig> sigs, List<string> decl, List<List<string>> items)
     {
-        var ins = sigs.Where(s => s.Kind == "in" && !s.T.Param()).ToList(); var f = Classes(true, P(0.4) ? ins : []); decl.AddRange(f.Lines);
+        // In Verilator 5.050 a method that is called at an edge may read what others store at that edge, so methods that read signals run between the edges.
+        var ins = sigs.Where(s => s.Kind == "in" && !s.T.Param()).ToList(); var outside = P(0.4) && ins.Count > 0; var slow = outside && !knownFaults; var at = slow ? Edges.T : Edges.P; var wait = slow ? " #4;" : "";
+        var f = Classes(true, outside ? slow ? Settled(ins, Edges.T) : ins : []); decl.AddRange(f.Lines);
         var hs = Times(Between(1, 3), () => (Name: New("h"), Kind: r.One(f.Kinds))); decl.AddRange(hs.Select(h => $"{h.Kind.Name} {h.Name};"));
-        List<Sig> made = Times(Between(1, 3), () => new Sig(New("r"), f.Ret, Edges.P)); decl.AddRange(made.Select(s => $"{s.Decl()} = {Init(s.T)};"));
-        var c = Early(sigs); c.Locals = FieldsOf(hs); var root = f.Root; List<string> body = [];
+        List<Sig> made = Times(Between(1, 3), () => new Sig(New("r"), f.Ret, at)); decl.AddRange(made.Select(s => $"{s.Decl()} = {Init(s.T)};"));
+        var c = slow ? new Ctx(Settled(sigs, Edges.T)) : Early(sigs); c.Locals = FieldsOf(hs); var root = f.Root; List<string> body = [];
         for (var left = Between(1, 4); left > 0; left--) { var u = Use(f, hs, c); body.AddRange(P(0.6) ? [$"if ({Bit(2, c)}) begin", .. u.In(), "end"] : u); }
         foreach (var s in made) body.Add($"{(P(0.3) ? $"if ({Bit(1, c)}) " : "")}{s.Name} <= {(P(0.7) ? $"{r.One(hs).Name}.get({Value(f.Arg, 2, c)})" : Value(s.T, 2, c))};");
         if (root.Counts)
         {
-            var n = new Sig(New("r"), INT, Edges.P); made.Add(n); decl.Add($"int {n.Name} = 0;"); body.Add($"{n.Name} <= {(knownFaults && P(0.3) ? $"{root.Name}::made" : Pick($"{root.Name}::total()", $"{r.One(hs).Name}.number"))};");
+            var n = new Sig(New("r"), INT, at); made.Add(n); decl.Add($"int {n.Name} = 0;"); body.Add($"{n.Name} <= {(knownFaults && P(0.3) ? $"{root.Name}::made" : Pick($"{root.Name}::total()", $"{r.One(hs).Name}.number"))};");
         }
         var start = hs.Select(h => $"{h.Name} = {Construct(h.Kind, new Ctx([]))};").ToList();
-        if (P(0.5)) items.Add(["initial begin", .. start.In(), "  forever begin", "    @(posedge clk);", .. body.In(4), "  end", "end"]);
-        else items.Add(["always @(posedge clk) begin", $"  if ({hs[0].Name} == null) begin", .. start.In(4), "  end", .. body.In(), "end"]);
+        if (P(0.5)) items.Add(["initial begin", .. start.In(), "  forever begin", $"    @(posedge clk);{wait}", .. body.In(4), "  end", "end"]);
+        else items.Add([$"always @(posedge clk) begin{wait}", $"  if ({hs[0].Name} == null) begin", .. start.In(4), "  end", .. body.In(), "end"]);
         return made;
     }
 
