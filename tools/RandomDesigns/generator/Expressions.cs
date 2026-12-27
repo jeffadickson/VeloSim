@@ -24,7 +24,7 @@ public sealed partial class Gen
         new("c_long", [LONG, INT], LONG), new("c_parity", [BITS(70)], new Vec(1, word: "bit")), new("c_next", [BITS(100)], null, BITS(100)), new("c_not", [BITS(40, "logic")], null, BITS(40, "logic")),
     ];
 
-    static readonly string[] Styles =
+    internal static readonly string[] Styles =
     [
         "wide", "signed", "arrays", "structs", "pieces", "merge", "latch", "neg", "gate", "div", "async", "partial", "inst", "func", "genfor", "params", "loops", "usel", "enum", "mem", "iface", "task", "clk2",
         "delay", "ranges", "union", "pack", "math", "hoist", "genif", "instarr", "words", "named", "hier", "derived", "rst0", "syncreset", "assert", "import", "text", "containers", "process", "bounds", "joined",

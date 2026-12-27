@@ -33,6 +33,7 @@ Without a solver every constraint seems broken.
   try them with `generator shrink FILE --against verilator --class` first.
 - No small example yet: Verilator gives a random enumeration a value it doesn't have (seed 2200090005, `--with only,constraints`).
 - Not seen live yet: the pause at 11:40 PM.
+- (This commit has its code, see tools/RandomDesigns/explore.md. The next one takes it out.)
 - Smart fuzzer. A first form kept designs that reached new branches of VeloSim's generator, counted with `-fsanitize-coverage=inline-8bit-counters`, and
   varied their choices or text. With 3 threads each and one run per case, plain random designs did better: 74,028 against 71,957 branches in 12 minutes from
   nothing, and 1,699 against 1,315 new ones in 20 minutes from a full collection. The guided designs take longer; per design both were about equal in the
