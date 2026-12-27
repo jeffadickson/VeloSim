@@ -38,6 +38,7 @@ public sealed partial class Shrinker(Simulators sim, string partner)
     const string Signal = "\"RP SIG %m %0t %h\"";
     HashSet<string> usual = [];   // warnings that the first design has too, which then say nothing
     bool slang;   // slang judges what is legal, because Verilator itself refuses the first design
+    bool slangToo;   // slang takes the first design as legal, so it has to take the result too
 
     static bool Is(string text, string pattern, RegexOptions o = 0) => Regex.IsMatch(text, pattern, o);
     static bool Starts(string text, string pattern) => Regex.IsMatch(text, $@"\A(?:{pattern})");
@@ -88,6 +89,7 @@ public sealed partial class Shrinker(Simulators sim, string partner)
     {
         slang = false; (var code, usual) = In(src, Lint);
         if (code != 0) { slang = In(src, LegalBySlang); usual = []; }
+        slangToo = code == 0 && In(src, LegalBySlang);
     }
 
     T In<T>(string src, Func<string, T> what)
@@ -105,10 +107,11 @@ public sealed partial class Shrinker(Simulators sim, string partner)
     {
         var (code, warnings) = Lint(folder);
         if (code != 0 || strict && warnings.Except(usual).Any()) return null;
-        if (front) return sim.Elaborate(folder) is { } f ? $"velosim {f.Kind}" : "same";
+        if (front) return sim.Elaborate(folder) is not { } f ? "same" : slangToo && !LegalBySlang(folder) ? null : $"velosim {f.Kind}";
         foreach (var (name, kind, detail) in sim.Compare(folder, partner))
         {
             if (kind == "same") continue;
+            if (slangToo && !LegalBySlang(folder)) return null;   // Verilator takes some that are not legal. Asked last, because most designs don't get here.
             // A process that never ran leaves a 0, which is another fault than a wrong number. Small designs slip from one to the other easily.
             var values = strict && src.Contains(Signal) ? Regex.Match(detail, @"(\w+) for (\w+)") : Match.Empty;
             var zeros = values.Success ? string.Concat(new[] { 1, 2 }.Select(k => values.Groups[k].Value.Trim('0') == "" ? " 0" : " 1")) : "";

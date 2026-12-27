@@ -25,8 +25,12 @@ A new fault of Verilator gets a program and a line in `tools/Hunter/verilator`, 
 Without a solver every constraint seems broken.
 
 **State on 2026-12-26.**
-- Not judged yet: 1000003645, 1000003851, 1000003881 and 2200040131, about 30 failures in `pending/`, and 1000003594, which VeloSim no longer refuses but
-  where it differs from Verilator.
+- Shrinker, repaired: the comparison dropped lines that begin with nine blanks from Verilator's output only, so `$display(0)` looked like a difference, and
+  slang judged only designs that Verilator refuses. Now slang also has to take each result, if it takes the first design. Copy all of
+  `tools/RandomDesigns` to run the generator elsewhere, not only its program, because it looks for `c_functions.cpp` beside it.
+- 1000003594 was Verilator's fault number 46 in `tools/Hunter/verilator`. The generator still writes such a store in about one design of 600.
+- Not judged yet: 1000003645, 1000003851, 1000003881 and 2200040131, and about 30 failures in `pending/`. Those that Hunter shrank before the repair below may be illegal or no fault at all:
+  try them with `generator shrink FILE --against verilator --class` first.
 - No small example yet: Verilator gives a random enumeration a value it doesn't have (seed 2200090005, `--with only,constraints`).
 - Not seen live yet: the pause at 11:40 PM.
 - Smart fuzzer. A first form kept designs that reached new branches of VeloSim's generator, counted with `-fsanitize-coverage=inline-8bit-counters`, and

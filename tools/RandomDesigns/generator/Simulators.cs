@@ -138,6 +138,18 @@ public sealed partial class Simulators
         return [.. flags, .. headers, .. parts.Select(x => Path.Combine(folder, x + ".o"))];
     }
 
+    /// <summary>What a design printed, without warnings and the indented lines that belong to them. A design prints indented lines too, as in $display(0).</summary>
+    static string WithoutWarnings(string text, string warning, Func<string, bool> other)
+    {
+        var within = false; List<string> kept = [];
+        foreach (var l in text.Split('\n'))
+        {
+            within = l.StartsWith(warning) || within && l.StartsWith("         ");
+            if (!within && !other(l)) kept.Add(l);
+        }
+        return string.Join("\n", kept);
+    }
+
     /// <summary>Builds and runs t.sv with Verilator.</summary>
     public (string Kind, string Text) RunVerilator(string folder, params string[] options)
     {
@@ -155,7 +167,7 @@ public sealed partial class Simulators
         if (r.Text.Contains("Unable to communicate with SAT solver")) return ("Verilator has no constraint solver (install z3)", r.Text);
         if (r.Text.Contains("RULE")) return ("Verilator broke a constraint", r.Text);
         // Verilator 5.050 gets some constant functions wrong, so the lines about them count only for VeloSim. A failed randomize() gives warnings.
-        return (r.Code == 0 ? "ok" : "Verilator's model failed", string.Join("\n", r.Text.Split('\n').Where(l => !l.StartsWith("- ") && !l.StartsWith("CONST") && !l.StartsWith("%Warning") && !l.StartsWith("         "))));
+        return (r.Code == 0 ? "ok" : "Verilator's model failed", WithoutWarnings(r.Text, "%Warning", l => l.StartsWith("- ") || l.StartsWith("CONST")));
     }
 
     /// <summary>Builds and runs t.sv with Icarus, which reads only designs of generator --plain and small examples.</summary>
@@ -165,7 +177,7 @@ public sealed partial class Simulators
         var r = Sh(["iverilog", "-g2012", "-s", "t", "-o", "icarus.vvp", "t.sv"], folder, 60);
         if (r.Code != 0) return ("Icarus can't read it", r.Text);
         r = Sh(["vvp", "-n", "icarus.vvp"], folder, 60);
-        return (r.Code == 0 ? "ok" : "Icarus failed", string.Join("\n", r.Text.Split('\n').Where(l => !l.StartsWith("CONST") && !l.StartsWith("WARNING:") && !l.StartsWith("         ") && !l.Contains("$finish called at"))));
+        return (r.Code == 0 ? "ok" : "Icarus failed", WithoutWarnings(r.Text, "WARNING:", l => l.StartsWith("CONST") || l.Contains("$finish called at")));
     }
 
     /// <summary>The lines to compare. Those with RP come from blocks that may run in any order at the same time.</summary>
