@@ -1,10 +1,10 @@
 # To look at after the speed run 2026-12-27
 
-7 open. The run is still going.
+7 open. The run is finished.
 
 - **BlackParrot** wrong result since 2026-12-26, last run 2026-12-27: check: 5420 cycles, Verilator 5481
 - **NVDLA** waveforms differ since 2026-12-26, last run 2026-12-27: verilate: stopped after 900 s
-- **OpenTitan** waveforms differ since 2026-12-26, last run 2026-12-26: 0 chip_sim_tb.u_dut.top_earlgrey.spi_device_passthrough_req [12:0] 0010100000001 != 0010100000000
+- **OpenTitan** waveforms differ since 2026-12-26, last run 2026-12-27: 0 chip_sim_tb.u_dut.top_earlgrey.spi_device_passthrough_req [12:0] 0010100000001 != 0010100000000 (not compared with Verilator -O0: compile: no time left tonight)
 - **XiangShan** waveforms differ since 2026-12-25, last run 2026-12-25: 0 tb.top.l_soc.misc.debugModule.debug.dmOuter.dmiBypass.bar.bypass_reg 0 != 1
 - **AXI-Crossbar** behind Verilator since 2026-12-25, last run 2026-12-27: 0.91 of Verilator's speed
   - Functions: `eval_p0` 9%, `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 6%, `_settle_part27` 5%
