@@ -112,7 +112,7 @@ public sealed partial class Gen
             }
             else
             {
-                // Taken apart: the targets take all bits or leave some on the right.
+                // Taken apart: the targets take all bits or leave some on the right. Only a variable may have more bits than they take, not another stream.
                 var take = P(0.7) ? bits : Math.Max(1, bits - Between(1, 9)); List<Flow> to = []; var left = take; var one = dynamic;
                 while (left > 0 && to.Count < 4)
                 {
@@ -121,10 +121,12 @@ public sealed partial class Gen
                 }
                 foreach (var f in to) { head.Add(f.Decl); if (f.Step > 0 && P(0.5)) body.AddRange(f.Fill); }
                 string value;
-                if (P(0.5)) value = stream;
+                if (P(0.5) && take == bits) value = stream;
                 else { var v = New("m"); head.Add($"logic [{bits - 1}:0] {v};"); body.Add($"{v} = {stream};"); value = v; }
-                var (target, wanted, other) = Order(Join(to.Select(f => f.Name)), turned, bits); body.Add($"{target} = {value};"); foreach (var f in to) body.AddRange(f.Walk);
+                var (target, wanted, other) = Order(Join(to.Select(f => f.Name)), turned, bits);
                 // Which bits a `<<` leaves out is read in two ways, see README.md.
+                if (take != bits && other && !knownFaults) (target, wanted, other) = ($"{{>>{{{Join(to.Select(f => f.Name))}}}}}", turned, false);
+                body.Add($"{target} = {value};"); foreach (var f in to) body.AddRange(f.Walk);
                 if (take == bits || !other) Rule($"{{{Join(to.Select(f => f.Flat))}}}", take == bits ? wanted : $"{bits}'({wanted}) >> {bits - take}", 0);
             }
             return ["begin", .. head.Select(h => "  automatic " + h), .. body.In(), "end"];

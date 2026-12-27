@@ -45,11 +45,18 @@ public sealed partial class Shrinker(Simulators sim, string partner)
     static IEnumerable<string> All(string text, string pattern, int group = 0, RegexOptions o = 0) => Regex.Matches(text, pattern, o).Select(m => m.Groups[group].Value);
     static string Text(string[] ls, int first, int last) => string.Join("\n", ls[first..(last + 1)]);
 
+    /// <summary>Whether a function never says what its result is: no return, and nothing is stored in its name.</summary>
+    static bool NoResult(string function)
+    {
+        var head = function.TrimStart().Split('\n')[0]; var name = Regex.Match(head, @"(\w+)\s*[(;]").Groups[1].Value;
+        return !function.Contains("return") && !Is(head, @"\bvoid\b|\bnew\b *[(;]") && !Is(function, $@"(?m)^(?!\s*function\b).*\b{name}\b[^=;]*[^=!<>;]?=[^=]");
+    }
+
     /// <summary>Whether every variable of a combinational block starts with an assignment to all of it, and no read comes before.</summary>
     static bool Sound(string src)
     {
         const RegexOptions SM = RegexOptions.Singleline | RegexOptions.Multiline;
-        if (All(src, @"^\s*function.*?endfunction", 0, SM).Any(f => !f.Contains("return") && !Is(f.Split('\n')[0], @"\bvoid\b|\bnew\b *[(;]"))) return false;
+        if (All(src, @"^\s*function.*?endfunction", 0, SM).Any(NoResult)) return false;
         foreach (Match m in Regex.Matches(src, @"^  (always_comb|always @\(?\*\)?|always @\([^()]*\)) begin\n(.*?)^  end$", SM))
         {
             var head = m.Groups[1].Value;
@@ -83,6 +90,9 @@ public sealed partial class Shrinker(Simulators sim, string partner)
         if (Environment.GetEnvironmentVariable("SLANG") is not { Length: > 0 } program) return false;
         return Simulators.Sh(["sh", "-c", "exec \"$0\" --single-unit --top t -Wnone --error-limit=0 - < t.sv", program], folder, 60, false).Code == 0;
     }
+
+    /// <summary>Why a design has no class: what the answer "nothing" means.</summary>
+    public string WhyNothing(string src) => !In(src, LegalBySlang) ? "nothing: slang doesn't take it as legal, or can't be run" : !Sound(src) ? "nothing: it reads a variable before a combinational block sets it" : "nothing";
 
     /// <summary>Learns from the first design who judges the others, and which warnings say nothing.</summary>
     void Begin(string src)
