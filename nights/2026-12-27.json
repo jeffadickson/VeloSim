@@ -3424,9 +3424,41 @@
      "4952373: if (_hit[102] & 0xffffffffffffffffULL) { _due |= 0x400000000000000ULL; }": 0.2,
      "4404055: if (_run[1175]) _settle_part1175();": 0.2
     }
+   },
+   "waves": {
+    "equal": false,
+    "first": "verilate: stopped after 900 s"
    }
+  },
+  "BlackParrot": {
+   "program": "cmark",
+   "started": "02:42",
+   "build": {
+    "velosim": {
+     "elaborate": 7.0,
+     "generate": 31.1,
+     "compile": 55.4
+    },
+    "verilator": {
+     "verilate": 17.7,
+     "compile": 25.1
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    43,
+    37,
+    21,
+    18
+   ],
+   "failure": "check: 5420 cycles, Verilator 5481"
   }
  },
  "not_run": [],
- "notes": []
+ "notes": [
+  "NVDLA waveforms: verilate: stopped after 900 s"
+ ]
 }

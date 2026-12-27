@@ -2,8 +2,8 @@
 
 7 open. The run is still going.
 
-- **BlackParrot** wrong result since 2026-12-26, last run 2026-12-26: check: 5420 cycles, Verilator 5481
-- **NVDLA** waveforms differ since 2026-12-26, last run 2026-12-26: verilate: stopped after 900 s
+- **BlackParrot** wrong result since 2026-12-26, last run 2026-12-27: check: 5420 cycles, Verilator 5481
+- **NVDLA** waveforms differ since 2026-12-26, last run 2026-12-27: verilate: stopped after 900 s
 - **OpenTitan** waveforms differ since 2026-12-26, last run 2026-12-26: 0 chip_sim_tb.u_dut.top_earlgrey.spi_device_passthrough_req [12:0] 0010100000001 != 0010100000000
 - **XiangShan** waveforms differ since 2026-12-25, last run 2026-12-25: 0 tb.top.l_soc.misc.debugModule.debug.dmOuter.dmiBypass.bar.bypass_reg 0 != 1
 - **AXI-Crossbar** behind Verilator since 2026-12-25, last run 2026-12-27: 0.91 of Verilator's speed

@@ -34,7 +34,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | SHA256 | hashes blocks | 4.90M | 12.95M | 2.64x faster (uncertain) | +123% | skipped | same |
 | ModExp | 1,024-bit exponentiations | 2.95M | 11.40M | 3.86x faster (uncertain) | +26% | skipped | same |
 | FIR-direct | 64 taps, 1 channel | 4.12M | 17.28M | 4.20x faster (uncertain) | +133% | skipped | same |
-| NVDLA | conv | 1.4K | 8.9K | 6.51x faster (uncertain) | +0% | skipped | not compared |
+| NVDLA | conv | 1.4K | 8.9K | 6.51x faster (uncertain) | +0% | skipped | differ |
 
 ## Slower than the last time
 
@@ -60,6 +60,14 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.4%, line `73681: if (_run[15]) _settle_part15();`
   - 0.4%, line `80441: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x40ULL)) != 0)) { try { seq736(); } catch (const ModelExit&) { if (_finished) throw; } }`
   - 0.4%, line `80443: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x100ULL)) != 0)) { try { seq739(); } catch (const ModelExit&) { if (_finished) throw; } }`
+
+## Notes
+
+- NVDLA waveforms: verilate: stopped after 900 s
+
+## Failures
+
+- **BlackParrot**: check: 5420 cycles, Verilator 5481
 
 ## Waveform tools
 
