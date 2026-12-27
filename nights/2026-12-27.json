@@ -1929,6 +1929,118 @@
      "907: if (t2) { _startup_peer_pending = false; try { seq4(); } catch (const ModelExit&) { if (_finished) throw; } }": 1.7,
      "885: void eval_p0() {": 1.7
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.16,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.02,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 32,
+    "only_velosim": 4,
+    "only_verilator": 0,
+    "bytes": 20728106
+   }
+  },
+  "NoC-8x8": {
+   "program": "random flits through 64 routers",
+   "started": "00:30",
+   "build": {
+    "velosim": {
+     "elaborate": 0.4,
+     "generate": 1.3,
+     "compile": 10.9
+    },
+    "verilator": {
+     "verilate": 3.4,
+     "compile": 23.9
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 1028
+   },
+   "speed": {
+    "velosim": {
+     "rate": 66946.91036718799,
+     "slowest": 66081.06391604764,
+     "fastest": 67779.0729451921,
+     "cycles": 303818,
+     "seconds": 4.538,
+     "start": 0.002,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 49335.61751642992,
+     "slowest": 49109.28175325286,
+     "fastest": 49855.074601887376,
+     "cycles": 216276,
+     "seconds": 4.384,
+     "start": 0.002,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.19,
+    "windows_before": 39.0,
+    "windows_between": [
+     20.0,
+     32.0,
+     27.0,
+     24.0
+    ],
+    "others": 0.03,
+    "windows_after": 14.0
+   },
+   "hot": {
+    "samples": 1129,
+    "functions": {
+     "_shared0": 27.6,
+     "_settle_plain0": 20.0,
+     "commit0": 12.8,
+     "_clocked14": 1.2,
+     "library (library)": 1.2,
+     "_clocked54": 1.1,
+     "_clocked55": 1.0,
+     "_clocked27": 0.9,
+     "_clocked20": 0.8,
+     "_clocked51": 0.8
+    },
+    "lines": {
+     "40: [[gnu::always_inline]] void push_back(T&& w) { word_ |= bit_; std::vector<T>::push_back(std::move(w)); }": 2.1,
+     "23634: v17 = static_cast<uint64_t>(((((vsim_slice_shr(static_cast<uint64_t>(v1), static_cast<int64_t>(vsim_sext((static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(3), 32)) * static_cast<uint64_t>(vsim_sext(0x3ULL, 32))), 64))) & 0x7ULL)) == 4U": 0.6,
+     "23708: v18 = static_cast<uint64_t>(((((vsim_slice_shr(static_cast<uint64_t>(v1), static_cast<int64_t>(vsim_sext((static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(4), 32)) * static_cast<uint64_t>(vsim_sext(0x3ULL, 32))), 64))) & 0x7ULL)) == 4U": 0.4,
+     "23486: v15 = static_cast<uint64_t>(((((vsim_slice_shr(static_cast<uint64_t>(v1), static_cast<int64_t>(vsim_sext((static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(1), 32)) * static_cast<uint64_t>(vsim_sext(0x3ULL, 32))), 64))) & 0x7ULL)) == 4U": 0.4,
+     "98705: N0.s3991_last = static_cast<uint16_t>((static_cast<uint64_t>(N0.s3991_last) & ~_t66688) | (((static_cast<uint64_t>((vsim_slice_shr(static_cast<uint64_t>(s3992_grant), static_cast<int64_t>((int64_t{_i66681} * 3))) & 0x7ULL)) >> _t66689) << _": 0.4,
+     "84324: for (const Nba& w : q_a502_mem) a502_mem[w.idx] = static_cast<uint64_t>((static_cast<uint64_t>(a502_mem[w.idx]) & ~w.mask) | w.val);": 0.3,
+     "96302: N0.s3217_last = static_cast<uint16_t>((static_cast<uint64_t>(N0.s3217_last) & ~_t63367) | (((static_cast<uint64_t>((vsim_slice_shr(static_cast<uint64_t>(s3218_grant), static_cast<int64_t>((int64_t{_i63360} * 3))) & 0x7ULL)) >> _t63368) << _": 0.3,
+     "88826: N0.s809_last = static_cast<uint16_t>((static_cast<uint64_t>(N0.s809_last) & ~_t53035) | (((static_cast<uint64_t>((vsim_slice_shr(static_cast<uint64_t>(s810_grant), static_cast<int64_t>((int64_t{_i53028} * 3))) & 0x7ULL)) >> _t53036) << _t53": 0.3,
+     "98972: N0.s4077_last = static_cast<uint16_t>((static_cast<uint64_t>(N0.s4077_last) & ~_t67057) | (((static_cast<uint64_t>((vsim_slice_shr(static_cast<uint64_t>(s4078_grant), static_cast<int64_t>((int64_t{_i67050} * 3))) & 0x7ULL)) >> _t67058) << _": 0.3,
+     "84705: for (const Nba& w : q_a1598_mem) a1598_mem[w.idx] = static_cast<uint64_t>((static_cast<uint64_t>(a1598_mem[w.idx]) & ~w.mask) | w.val);": 0.3
+    }
    }
   }
  },
