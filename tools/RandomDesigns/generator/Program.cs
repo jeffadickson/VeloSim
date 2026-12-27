@@ -66,7 +66,7 @@ int Run()
         case ["shrink", var file]:
         {
             var jobs = Number("--jobs", 4); var limit = Number("--limit", 100); var only = Flag("--class"); Done(); var shrinker = new Shrinker(new(), against);
-            if (only) Console.WriteLine(shrinker.ClassOf(File.ReadAllText(file)) ?? "nothing"); else shrinker.Shrink(file, jobs, limit);
+            if (only) { var src = File.ReadAllText(file); Console.WriteLine(shrinker.ClassOf(src) ?? shrinker.WhyNothing(src)); } else shrinker.Shrink(file, jobs, limit);
             return 0;
         }
         case ["vary", var file, var s]: Done(); Console.Write(Variation.Of(File.ReadAllText(file), Seed(s))); return 0;

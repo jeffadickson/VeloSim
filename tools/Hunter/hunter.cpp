@@ -83,6 +83,16 @@ static void write(const fs::path& p, std::string_view text) {   // whole or not 
     fs::rename(part, p, e);
     if (e) { std::ofstream f(p, std::ios::binary); f << text; fs::remove(part, e); }
 }
+// Moves a folder of the results. Windows refuses that for a moment while one of its programs, such as a virus scanner, has a file in it open.
+static void move_folder(const fs::path& from, const fs::path& to) {
+    std::error_code e;
+    for (int i = 0; i < 20; ++i) {
+        fs::rename(from, to, e);
+        if (!e || !fs::exists(from)) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    }
+    if (e) throw fs::filesystem_error("cannot move", from, to, e);
+}
 // What a folder holds, or as much of it as could be read. A directory_iterator throws when a folder goes away while it is read, as the folders of
 // programs in /proc do all the time.
 static vector<fs::directory_entry> entries(const fs::path& folder) {
@@ -687,7 +697,7 @@ static void status(const string& doing, long this_run) {
       << counts["VERILATOR"] << " differ because of a fault in Verilator\n" << counts["icarus agrees"] + counts["icarus differs"] << " compared with Icarus too: " << counts["icarus agrees"] << " agree, " << counts["icarus differs"] << " differ. It can't read "
       << counts["icarus refuses"] << " more\n" << counts["repeat"] << " repeats of a reported failure\n"
       << counts["reruns"] << " reruns of earlier failures, and " << counts["unsound variations"] << " variations of them left out as unsound\n"
-      << counts["unsteady"] << " failed once but not when tried again\n"
+      << counts["unsteady"] << " failed once but not when tried again, " << counts["illegal"] << " different but illegal\n"
       << folders("pending") << " waiting for the shrinker\n" << folders("new") << " new failures, in findings.md\n";
     s << "\nDesigns that VeloSim gets wrong, per thousand:\n";
     const auto known = versions();
@@ -922,7 +932,7 @@ static bool shrink_one(int lane) {
     const string own = std::to_string(lane);
     const fs::path folder = work / ("shrink" + own);
     auto a = read_about(kept);
-    if (!a) { fs::rename(kept, out / "done" / kept.filename()); return true; }
+    if (!a) { move_folder(kept, out / "done" / kept.filename()); return true; }
     const string design = read(kept / "t.sv"), version = a->version;
     fs::remove_all(folder);
     fs::create_directories(folder);
@@ -945,7 +955,7 @@ static bool shrink_one(int lane) {
         if (std::none_of(found.begin(), found.end(), [](auto& f) { return f.group == "VELOSIM" || f.group == "CHECK"; })) {
             Log::info("gone", {{"seed", int64_t(a->seed)}, {"partner", a->f.partner}, {"kind", a->f.kind}, {"velosim", commit}});
             forget(kept);
-            fs::rename(kept, out / "done" / kept.filename());
+            move_folder(kept, out / "done" / kept.filename());
             return true;
         }
     }
@@ -994,7 +1004,7 @@ static bool shrink_one(int lane) {
     }
     write(kept / "about.txt", about_text(*a));
     { std::lock_guard l(books); count_fault(design, version, false); }
-    fs::rename(kept, out / "new" / kept.filename());
+    move_folder(kept, out / "new" / kept.filename());
     Log::warn("new failure", {{"seed", int64_t(a->seed)}, {"group", a->f.group}, {"partner", a->f.partner}, {"kind", a->f.kind}, {"detail", a->f.detail}});
     write_log(kept.filename(), a->f.partner + ": " + a->f.kind + ", " + a->f.detail, fault_name(a->f.group), "open", "");
     write_findings();
@@ -1107,10 +1117,19 @@ static void one(long seed) {
         for (auto& f : found) if (f.partner != "icarus" && (f.group == "VERILATOR" || f.group == "REFUSED" || f.group == "unsteady")) groups.insert(f.group);
         for (auto& g : groups) ++counts[g];
     }
+    string law;   // what slang says of the design, asked only when something is wrong
     for (auto& f : found) {
         if (f.group == "VERILATOR") drop(seed, f, "judged");
         if (f.group == "LOOK") drop(seed, f, has(f.detail, "Verilator refuses") ? "only Icarus to compare with" : "Icarus is alone");
         if (f.group != "VELOSIM" && f.group != "CHECK") continue;
+        // Two simulators may do different things with an illegal design. A crash of VeloSim, or two of its models that disagree, still count.
+        const bool other = f.kind == "DIFFERENT" && (f.partner == "verilator" || f.partner == "icarus");
+        if (other && law.empty()) law = by_slang(folder);
+        if (other && law == "illegal") {
+            { std::lock_guard l(books); ++counts["illegal"]; }
+            drop(seed, f, "slang says that the design is illegal");
+            continue;
+        }
         if (const auto* from = varied(seed); from && (is_open(*from) || !fs::exists(*from))) {
             { std::lock_guard l(books); ++counts["repeat"]; count_fault(made.out, commit, true); }
             drop(seed, f, "a variation of the open failure " + case_name(*from));
@@ -1132,7 +1151,7 @@ static void one(long seed) {
         write(kept.string() + ".part/about.txt", about_text({seed, f}));
         std::error_code e;
         fs::remove_all(kept, e);
-        fs::rename(kept.string() + ".part", kept);
+        move_folder(kept.string() + ".part", kept);
     }
     std::error_code e;
     fs::remove_all(folder, e);
@@ -1228,6 +1247,10 @@ int main(int argc, char** argv) {
     if (tools.empty()) tools = source / "tools/RandomDesigns";
     if (pause && night()) return 75;
     for (const char* d : {"new", "pending", "done"}) fs::create_directories(out / d);
+    for (auto& p : entries(out / "pending")) {   // stored whole, but its last step failed. about.txt is written last
+        std::error_code e;
+        if (p.path().extension() == ".part" && fs::exists(p.path() / "about.txt")) fs::rename(p.path(), out / "pending" / p.path().stem(), e);
+    }
     fs::remove_all(work / "designs");
     fs::create_directories(work / "designs");
     for (auto& p : entries(work)) if (p.path().filename().string().starts_with("shrink")) fs::remove_all(p.path());   // left when a shrinker was stopped

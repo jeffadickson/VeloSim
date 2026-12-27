@@ -34,10 +34,19 @@ Without a solver every constraint seems broken.
   `tools/RandomDesigns` to run the generator elsewhere, not only its program, because it looks for `c_functions.cpp` beside it.
 - 1000003594 was Verilator's fault number 46 in `tools/Hunter/verilator`. The generator still writes such a store in about one design of 600.
 - Judged on 2026-12-26, see `log.tsv`: all that Hunter had made small by 8:45 PM. They are faults of Verilator (numbers 11, 13, 24, 26, 36, 46 and the new 47
-  and 48), gone with the VeloSim of that evening (1000004872, 1000005331, 1000005443, 1000005890, 1000005988), or a race that the generator wrote
-  (1000005192, 1000006005, 1000006111: a counter with `=` in `Timed.cs`, now `<=`). No fault of VeloSim is open.
+  and 48), a race that the generator wrote (1000005192, 1000006005, 1000006111, 1000006722, 1000006886: a counter with `=` in `Timed.cs`, now `<=`), or streams that
+  leave out bits, which is illegal or can be read in two ways (1000005331, 1000005443, 1000005890, 1000005988, 1000008007; `Streams.cs` no longer writes them).
+  I had called these cured, because `--class` said "nothing". No fault of VeloSim is open.
 - Not judged yet: 2200040131 and what else is in `pending/`, and what Hunter adds. After a merge try each with
-  `generator shrink FILE --against verilator --class` first: "nothing" means that it is gone.
+  `generator shrink FILE --against verilator --class` first: "same" means that it is gone. "nothing" means that the shrinker rejects the design, and says why.
+  Until now it rejected each design with a function that sets its result bit by bit, so those were never made small.
+- A small example can show another fault than the design did. 1000006438 did: it differed only in a line that Verilator still printed after `$finish` in the
+  same time step, and its small example showed number 49. The generator now ends a run with `#1 $finish`. If in doubt,
+  change the small example's cause in `t.sv` and see if the difference stays.
+- About one design of 20 is illegal for slang (a clocked block that calls a task which waits, `unique case` without a match in a constant function, a few casts).
+  Hunter no longer reports a difference from Verilator or Icarus for those, and counts them in its status as "different but illegal".
+- Windows sometimes refuses to move a folder of the results for a moment. That lost four finds. `move_folder` tries for 5 seconds, and a start picks up what is left
+  as `pending/*.part`.
 - The generator no longer writes primitives that toggle at an edge (number 48), except with `--known-faults`.
 - Hunter ended with 134 (an abort) at 1:22 PM and 4:11 PM. The reason isn't known: WSL keeps only ten dumps. Now `crash.txt` in the results and
   `hunter-errors.log` in `ROOT` get it. The clock and the search for merges had no guard against exceptions, and have one now. After a crash a search for merges
