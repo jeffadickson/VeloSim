@@ -14,6 +14,23 @@
             !a->elem_cls && !a->elem_is_str && !a->elem_is_real && a->ew && a->ew<=32);
     }
 
+    static bool scanned_sequence(const Arr* a) {
+        return a && (membership_source(a) || (a->elem_is_str && a->axes.empty() && (a->akind == 1 || a->akind == 2)));
+    }
+
+    // An array or a row in the set of an inside expression, and the C++ value whose elements are compared.
+    std::pair<Arr*, std::string> member_values(Node* item) {
+        if (const auto row = row_copy(item)) return {row->shape, row->value};
+        Arr* const a = resolve_arr_expr(item);
+        if (!a) return {};
+        if (a->akind > 2 || !a->axes.empty() || a->row || a->elem_cls || a->elem_mixed_rec || !a->elem_vif_def.empty()) {
+            unsupported(item, "INSIDE_SEQUENCE: expected an array of numbers or strings");
+            return {};
+        }
+        if (cur_rw_) cur_rw_->reads.insert(a->id);
+        return {a, arr_expr_cpp(item)};
+    }
+
     bool bound_draw_path(Node* path) {
         if (!path) return false;
         auto* root=path;

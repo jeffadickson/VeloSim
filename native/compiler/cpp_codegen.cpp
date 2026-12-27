@@ -10964,6 +10964,15 @@ protected:
         return ts && ts->object_type()==OT::EnumTypespec ? ts : nullptr;
     }
 
+    // What a call of a function of the design, or a pop from a queue, returns. Null for other calls.
+    Node* returned_type(Node* call) {
+        if (call->object_type()!=OT::FuncCall && call->object_type()!=OT::MethodFuncCall) return nullptr;
+        if (const Fn* const f=resolve_any_fn_call(call)) return f->ret && f->ret->node && !f->ret_str ? unwrap_ts(ref1(f->ret->node,"Typespec")) : nullptr;
+        if (call->name()!="pop_front" && call->name()!="pop_back") return nullptr;
+        const Arr* const queue=ref1(call,"Prefix") ? resolve_arr_expr(ref1(call,"Prefix")) : nullptr;
+        return queue && queue->axes.empty() ? unwrap_ts(queue->ets) : nullptr;
+    }
+
     // A selected field or navigation result is a value, not necessarily
     // a signal. Bind the receiver's declaration, never an equal-width enum
     // or an associative container with a similarly named method.
@@ -10978,14 +10987,16 @@ protected:
             const std::string mn=call->name();
             if (mn!="name" && mn!="num" && mn!="first" && mn!="last" && mn!="next" && mn!="prev") return nullptr;
             return enum_member_type(p);
-        } else if (p->object_type()!=OT::MethodFuncCall &&
+        } else if (p->object_type()!=OT::MethodFuncCall && p->object_type()!=OT::FuncCall && p->object_type()!=OT::Constant &&
                    !(p->object_type()==OT::PartSelect && p->get_field_bool("VpiStructMember"))) {
             return nullptr;
         }
         auto* ts=unwrap_ts(ref1(p,"Typespec"));
         // first, last, next and prev return the enumeration of their own receiver.
         if (!ts && p->object_type()==OT::MethodFuncCall &&
-            (p->name()=="next" || p->name()=="prev" || p->name()=="first" || p->name()=="last")) return enum_receiver(p);
+            (p->name()=="next" || p->name()=="prev" || p->name()=="first" || p->name()=="last"))
+            if (Node* const own=enum_receiver(p)) return own;
+        if (!ts) ts=returned_type(p);
         return ts && ts->object_type()==OT::EnumTypespec ? ts : nullptr;
     }
 
@@ -12321,7 +12332,7 @@ protected:
         switch (n->object_type()) {
             case OT::BitSelect: {
                 const auto base = base_of(n);
-                if (base.arr) return base.arr->elem_is_real;
+                if (base.arr) return base.arr->elem_is_real && !resolve_fixed_subarray(n);
                 return base.expr && record_element(n).is_real;
             }
             case OT::PartSelect: {
@@ -13647,9 +13658,23 @@ protected:
                     continue;
                 }
             }
+            // A choice between two arrays prints the chosen one.
+            if (a->object_type() == OT::Operation && a->get_field_int("VpiOpType") == V::VpiConditionOp) {
+                const auto& choice = lst(a, "Operands");
+                if (choice.size() == 3 && resolve_arr_expr(choice[1]) && resolve_arr_expr(choice[2])) {
+                    const SW test = self(choice[0]);
+                    list += "(" + nz(gen(choice[0], test.w, test.s), test.w) + " ? " + gen_fmt_list(std::span<Node* const>(&choice[1], 1), 0) +
+                            " : " + gen_fmt_list(std::span<Node* const>(&choice[2], 1), 0) + ")";
+                    continue;
+                }
+            }
             if (a->object_type() == OT::Constant) {
                 if (auto literal=enum_literal_format(a); !literal.empty()) {
                     list+=literal;
+                    continue;
+                }
+                if (auto record=flat_record_format(a); !record.empty()) {
+                    list+=record;
                     continue;
                 }
                 std::string v = a->get_field_string("VpiValue");
@@ -16465,18 +16490,20 @@ protected:
                 return "static_cast<uint64_t>((" + gen_event_expr(op(0)) + ").triggered(" + now + "))";
             }
             case V::VpiInsideOp: {
-                if (ops.size() == 2 && op(1) && resolve_arr_expr(op(1)))
+                if (ops.size() == 2 && op(1) && scanned_sequence(resolve_arr_expr(op(1))))
                     return sequence_membership(n, op(0), op(1));
                 if (ops.empty() || !op(0)) return "0ULL";
-                if (is_str_expr(op(0))) {
+                // A quoted literal is text beside an array of texts, and bits beside numbers.
+                const bool quoted = op(0)->object_type() == OT::Constant && op(0)->get_field_string("VpiValue").starts_with("STRING:") &&
+                    std::ranges::any_of(ops.begin() + 1, ops.end(), [&](Node* item) { const Arr* a = resolve_arr_expr(item); return a && a->elem_is_str; });
+                if (quoted || is_str_expr(op(0))) {
                     std::string code = "[&]() -> uint64_t {\n  const std::string _sub = " + gen_str_expr(op(0)) + ";\n";
                     for (size_t i = 1; i < ops.size(); ++i) {
                         Node* it = ops[i];
                         if (!it) continue;
-                        if (Arr* seq = resolve_arr_expr(it)) {
-                            if (seq->elem_is_str && seq->axes.empty() && (seq->akind == 1 || seq->akind == 2)) {
-                                if (cur_rw_) cur_rw_->reads.insert(seq->id);
-                                code += "  for (const auto& _item : " + arr_expr_cpp(it) + ") if (_item == _sub) return 1ULL;\n";
+                        if (const auto [seq, values] = member_values(it); seq) {
+                            if (seq->elem_is_str) {
+                                code += "  for (const auto& _item : " + values + ") if (_item == _sub) return 1ULL;\n";
                                 continue;
                             }
                             unsupported(n, "INSIDE_SEQUENCE: expected compatible string operands");
@@ -16499,6 +16526,13 @@ protected:
                             else if (!lo && hi) code += "  if (_sub <= " + gen_real(hi) + ") return 1ULL;\n";
                             else code += "  { const double _lo = " + gen_real(lo) + "; const double _hi = " + gen_real(hi) +
                                          "; if (_sub >= _lo && _sub <= _hi) return 1ULL; }\n";
+                        } else if (const auto [seq, values] = member_values(it); seq) {
+                            if (!seq->elem_is_real) {
+                                unsupported(n, "INSIDE_SEQUENCE: expected real operands");
+                                return "0ULL";
+                            }
+                            code += "  for (const auto& _item : " + values + ") if (" + (seq->elem_is_shortreal ? "vsim_rt::sv_bits_to_shortreal(_item)" : "std::bit_cast<double>(static_cast<uint64_t>(_item))") +
+                                    " == _sub) return 1ULL;\n";
                         } else {
                             code += "  if (_sub == (" + gen_real(it) + ")) return 1ULL;\n";
                         }
@@ -16544,18 +16578,17 @@ protected:
                         else if (lo && !hi) code += "  if (" + emit_bound(lo, true) + ") return 1ULL;\n";
                         else if (!lo && hi) code += "  if (" + emit_bound(hi, false) + ") return 1ULL;\n";
                         else code += "  if (" + emit_bound(lo, true) + " && " + emit_bound(hi, false) + ") return 1ULL;\n";
-                    } else if (Arr* seq = resolve_arr_expr(it)) {
-                        if (!membership_source(seq)) {
+                    } else if (const auto [seq, values] = member_values(it); seq) {
+                        if (seq->elem_is_str || seq->elem_is_real || opts_.four_state || !seq->ew) {
                             unsupported(n, "INSIDE_SEQUENCE: expected compatible integral or string operands");
                             return "0ULL";
                         }
-                        if (cur_rw_) cur_rw_->reads.insert(seq->id);
                         const uint32_t Wc = std::max(Wsub, seq->ew);
                         const bool Sc = sa.s && seq->esgn;
                         if (Wc > 64) any_wide_ = true;
                         const std::string sx = subject(Wc, Sc);
-                        const std::string item_bits = fit(and_mask("static_cast<uint64_t>(_item)", seq->ew), seq->ew, Sc, Wc);
-                        code += "  for (const auto& _item : " + arr_expr_cpp(it) + ") if (" + sx + " == " + item_bits + ") return 1ULL;\n";
+                        const std::string item_bits = fit(seq->ew > 64 ? "_item" : and_mask("static_cast<uint64_t>(_item)", seq->ew), seq->ew, Sc, Wc);
+                        code += "  for (const auto& _item : " + values + ") if (" + sx + " == " + item_bits + ") return 1ULL;\n";
                     } else {
                         SW si = self(it);
                         const uint32_t Wc = std::max(Wsub, si.w);
@@ -18089,8 +18122,21 @@ protected:
                             "; _nv.insert(_nv.end(), _part.begin(), _part.end()); }\n";
                         continue;
                     }
+                    // A fixed array adds its elements from left to right.
+                    const auto row = row_copy(op);
+                    if (Arr* src = row ? row->shape : resolve_arr_expr(op); src && src->akind == 0 && src->fixed_axes.size() < 2 && src->axes.empty() &&
+                        !src->row && src->elem_vif_def.empty() && src->elem_cls == la->elem_cls && src->elem_is_str == la->elem_is_str &&
+                        src->elem_is_real == la->elem_is_real && src->elem_is_shortreal == la->elem_is_shortreal &&
+                        src->elem_mixed_rec == la->elem_mixed_rec && src->ew == la->ew && src->esgn == la->esgn) {
+                        if (cur_rw_ && !row) cur_rw_->reads.insert(src->id);
+                        const std::string index = stored_backwards(src) ? std::to_string(src->depth - 1) + "u - _i" : "_i";
+                        o += I + "  { const auto& _src = " + (row ? row->value : arr_expr_cpp(op)) + "; for (size_t _i = 0; _i < " +
+                             std::to_string(src->depth) + "u; ++_i) _nv.push_back(_src[" + index + "]); }\n";
+                        continue;
+                    }
                     if (Arr* src = resolve_arr_expr(op)) {
                         if ((src->akind != 1 && src->akind != 2) ||
+                            src->elem_is_real != la->elem_is_real || src->elem_is_shortreal != la->elem_is_shortreal ||
                             src->elem_cls != la->elem_cls || src->elem_is_str != la->elem_is_str ||
                             src->elem_mixed_rec != la->elem_mixed_rec ||
                             src->ew != la->ew || src->esgn != la->esgn) {
@@ -26506,14 +26552,14 @@ protected:
                 always_processes_.insert(key);
                 it.code = "    {\n"
                           "      if (!_always_vproc_" + key + ") _always_vproc_" + key + " = vsim_rt::VProc::spawn(nullptr, &_coro_sched);\n"
-                          "      if (_always_vproc_" + key + "->state != vsim_rt::VProc::KILLED) {\n"
-                          "        vsim_rt::VProcActiveGuard _ag(_always_vproc_" + key + ");\n" +
+                          "      if (_always_vproc_" + key + "->can_run()) {\n"
+                          "        vsim_rt::VAlwaysGuard _ag(_always_vproc_" + key + ");\n" +
                           it.code +
                           "      }\n"
                           "    }\n";
             } else {
                 const std::string always_enter = compat()
-                    ? ("      if (_always_proc_" + key + "->_state != static_cast<uint64_t>(vsim_rt::VProc::KILLED)) _always_proc_" + key + "->_state = static_cast<uint64_t>(vsim_rt::VProc::RUNNING);\n")
+                    ? ("      _always_proc_" + key + "->_state = static_cast<uint64_t>(vsim_rt::VProc::RUNNING);\n")
                     : "";
                 const std::string always_exit = compat()
                     ? "if (slot && slot->_state == static_cast<uint64_t>(vsim_rt::VProc::RUNNING)) slot->_state = static_cast<uint64_t>(vsim_rt::VProc::WAITING); "
@@ -26523,7 +26569,7 @@ protected:
                           "        _always_proc_" + key + " = std::make_shared<" + process_type_->cpp + ">();\n"
                           "        _always_proc_" + key + "->_rng.seed(vsim_rt::sv_rand());\n"
                           "      }\n"
-                          "      if (" + std::string(compat() ? ("_always_proc_" + key + "->_state != static_cast<uint64_t>(vsim_rt::VProc::KILLED)") : "true") + ") {\n"
+                          "      if (" + std::string(compat() ? ("_always_proc_" + key + "->_state != static_cast<uint64_t>(vsim_rt::VProc::KILLED) && _always_proc_" + key + "->_state != static_cast<uint64_t>(vsim_rt::VProc::SUSPENDED)") : "true") + ") {\n"
                           "        struct _ARestore { decltype(_current)& slot; decltype(_current) parent;\n"
                           "          ~_ARestore() { " + always_exit + "slot = parent; } } _ar{_current, _current};\n"
                           "        _current = _always_proc_" + key + ";\n" +
@@ -28318,6 +28364,12 @@ protected:
         }
 
         if (!clocking_input_samples_.empty()) trigger = true;
+        // process::self() needs real processes as soon as one of them can wait.
+        if (!trigger && process_type_ && !opts_.four_state && opts_.threads == 1 &&
+            std::ranges::any_of(db_.get_factory(OT::SysFuncCall), [](Node* n) { return n && n->name() == "vfe.process.self"; }))
+            trigger = has_delay_ || std::ranges::any_of(items_, [&](const auto& item) {
+                return item->k == IK::Initial && stmt_has_any_timing_or_fork(item->body);
+            });
         if (!trigger) {
             for (const Fn* cf : coro_fns_) for (Sig* p : cf->params) if (p) p->is_scalar_ref = false;
             coro_fns_.clear();
@@ -32084,8 +32136,8 @@ protected:
             std::string_view line = std::string_view(code).substr(at, end - at);
             at = end;
             line.remove_prefix(std::min(line.find_first_not_of(' '), line.size()));
-            if (line.starts_with("if (!_always_vproc_") || line.starts_with("vsim_rt::VProcActiveGuard _ag(_always_vproc_")) continue;
-            if (line.starts_with("if (_always_vproc_")) out += "if (true) {\n"; // Not killed
+            if (line.starts_with("if (!_always_vproc_") || line.starts_with("vsim_rt::VAlwaysGuard _ag(_always_vproc_")) continue;
+            if (line.starts_with("if (_always_vproc_")) out += "if (true) {\n"; // Neither killed nor suspended
             else out += line;
         }
         return out;

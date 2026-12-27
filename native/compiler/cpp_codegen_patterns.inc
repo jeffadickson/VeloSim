@@ -185,6 +185,7 @@
         switch (value->object_type()) {
             case OT::RefObj:
                 if (Ref r = resolve_ref(value); r.sig && r.sig->node) return ref1(r.sig->node, "Typespec");
+                if (Node* const named = ref1(value, "Actual_group"); named && named->object_type() == OT::Parameter) return ref1(named, "Typespec");
                 return nullptr;
             case OT::BitSelect:
                 if (MixedRecAccess ma = resolve_mixed_rec_access(value); ma.ok) return ma.is_packed_slice ? nullptr : ma.leaf_ts;
@@ -208,6 +209,7 @@
                 return type;
             }
             case OT::PartSelect:
+            case OT::Constant: // A record parameter, folded to its bits
                 return ref1(value, "Typespec");
             default:
                 return nullptr;

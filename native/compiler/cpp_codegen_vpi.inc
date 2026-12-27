@@ -587,9 +587,14 @@
                 if (aliased_ports_.contains(p)) aliased.insert(p->name());
             }
             std::string& o = contents[i];
+            // A constant array of texts is a parameter to an application, although the model keeps it in a variable.
+            std::unordered_set<std::string> constants;
+            for (Node* pa : lst(sm.node, "Param_assigns"))
+                if (Node* p = ref1(pa, "Lhs")) constants.insert(p->name());
             for (const char* list : {"Variables", "Nets"})
                 for (Node* n : lst(sm.node, list)) {
                     if (n->name().empty() || aliased.contains(n->name())) continue;
+                    if (n->get_field_bool("VpiConstantVariable") && constants.contains(n->name())) continue;
                     if (const auto it = sig_by_node_.find(n); top && it != sig_by_node_.end() && ports.contains(n->name()) && !it->second->mixed_record)
                         if (const std::string alias = verilated_name(n->name()); alias != it->second->cpp && port_names.insert(alias).second)
                             port_aliases += "  decltype(" + it->second->cpp + ")& " + alias + " = " + it->second->cpp + ";\n";

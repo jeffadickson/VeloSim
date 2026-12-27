@@ -4034,6 +4034,7 @@ struct VProc : std::enable_shared_from_this<VProc> {
     explicit VProc(uint64_t seed = process_seed(0)) : rng(seed) {}
 
     bool is_dead() const { return state == KILLED || state == FINISHED; }
+    bool can_run() const { return state != KILLED && state != SUSPENDED; }
 
     bool has_live_descendant() const {
         for (const auto& c : children) {
@@ -4180,6 +4181,13 @@ struct VProcActiveGuard {
         active = std::move(prev);
         active_process_rng = prev_rng;
     }
+};
+
+// One run of an always block. Between two runs its process waits for the next event.
+struct VAlwaysGuard : VProcActiveGuard {
+    VProc& process;
+    explicit VAlwaysGuard(const std::shared_ptr<VProc>& cur) noexcept : VProcActiveGuard(cur), process(*cur) { process.state = VProc::RUNNING; }
+    ~VAlwaysGuard() { if (process.state == VProc::RUNNING) process.state = VProc::WAITING; }
 };
 
 // The reference that a wait stores. A process that waits by plain pointer is about to return to

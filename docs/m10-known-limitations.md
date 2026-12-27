@@ -881,7 +881,7 @@ Up to 16 dense bits or single-field mandatory one-hot values up to 64 bits. No a
 
 ### QUAL-198 | Process identity, stream ownership and shallow copies
 
-Immediate initial blocks with explicit process handles only. Timed self lookups and calls from inactive contexts fail. No general process scheduler, cross-tool stream equivalence or fork RNG qualification.
+Two-state models only. `process::self()` works in every procedure, also beside or in processes that wait. Calls from inactive contexts fail. No cross-tool stream equivalence or fork RNG qualification.
 
 ### QUAL-199 | Seed writeback and model-driven binary schedules
 
