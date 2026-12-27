@@ -159,7 +159,7 @@ Probes: `longsettles`, `dividedsettles`, `neversettles_*`, `laterwidths`.
 
 **Forces (2026-12-27).** A force of an array element, a real, a text or a field of a structure follows its expression now (`force_places_`, `force_exprs_`), as whole variables and parts of them did.
 Stores with `=` to a forced field, and through a virtual interface to a forced signal, went past the force: `_hold_fields` and `hold_viewed` put the forced bits back. Probes `forcedplaces` and
-`forcedfields`. Verilator 5.050 writes over the neighbors of forced fields, so don't trust it there. An instance with the name of the module instance around it (`b.b`) printed its path
+`forcedfields`. A force of some bits after a force of the whole signal was lost, too (`_followsN`, probe `forcedbits`). Verilator 5.050 writes over the neighbors of forced fields, so don't trust it there. An instance with the name of the module instance around it (`b.b`) printed its path
 instead of its signal (`resolve_concrete_iface`, probe `innernames`).
 
 **Logic that reads objects (2026-12-27).** Two faults, found while testing the forces. A store with `<=` to a field, or behind a handle, woke nobody in the version that skips unchanged

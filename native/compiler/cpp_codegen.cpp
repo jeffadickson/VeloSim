@@ -950,6 +950,7 @@ protected:
     std::map<int, ForcePlace> force_places_;
     std::set<int> place_force_clears_; // The arrays whose elements a force or release may take from a live force
     bool force_follows_parts() const { return !force_slice_exprs_.empty() || !force_places_.empty(); }
+    std::set<int> part_forced_; // The signals of which a force or release names some bits
     std::set<int> slice_force_clears_; // The signals whose parts a force or release may take from a live force
     std::unordered_map<const Node*, int> force_stmt_ids_;
     bool any_mixed_force_ = false;
@@ -23391,6 +23392,9 @@ protected:
                 // A later force or release of some of the same bits ends an earlier live force of a part.
                 auto clear_slice_forces = [&](const LV& part) {
                     slice_force_clears_.insert(part.sig->id);
+                    if (part.slice && part.w < part.sig->w) part_forced_.insert(part.sig->id);
+                    else if (part.slice && (force_links_.contains(part.sig->id) || force_exprs_.contains(part.sig->id)))
+                        o += I + P + "_force_from" + std::to_string(part.sig->id) + " = -1;\n";
                     o += I + P + "_sf_clear" + std::to_string(part.sig->id) + "(" + (part.slice ? part.lo : "0") + ", " +
                          std::to_string(part.slice ? part.w : part.sig->w) + ");\n";
                 };
@@ -36533,7 +36537,13 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             // One function per signal, because a design may have thousands of these statements. It covers the
             // live forces of statements generated later too.
             for (int target : slice_force_clears_) {
+                // A force of the whole signal starts to follow with all its bits, and loses those that a later statement names.
+                const bool parts = part_forced_.contains(target) && force_targets.contains(target);
+                const auto found = std::ranges::find_if(sigs_, [&](const auto& s) { return s->id == target; });
+                const std::string width = std::to_string((*found)->w), follows = "_follows" + std::to_string(target);
+                if (parts) o += "  uint64_t " + follows + " = ~0ULL;\n";
                 o += "  void _sf_clear" + std::to_string(target) + "([[maybe_unused]] int64_t _lo, [[maybe_unused]] int64_t _w) {";
+                if (parts) o += "\n    if (_w == " + width + ") " + follows + " = ~0ULL;\n    else vsim_rt::drop_bits(" + follows + ", " + width + ", _lo, _w);\n  ";
                 if (const auto ids = force_slice_ids_by_sig_.find(target); ids != force_slice_ids_by_sig_.end()) {
                     o += "\n    if (!_sf_live) return;\n";
                     for (int eid : ids->second) {
@@ -36708,13 +36718,19 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
             const auto force_moved = [](const std::string& target, const std::string& value) {
                 return "const auto _new = " + value + "; if (!(" + target + " == _new)) { " + target + " = _new; _live_moved = true; }";
             };
+            // Bits that a later force or release took keep their own value.
+            const auto still_followed = [&](const Sig& target, const std::string& value) {
+                const std::string follows = "_follows" + std::to_string(target.id);
+                if (!part_forced_.contains(target.id)) return value;
+                return "(static_cast<uint64_t>(" + value + ") & " + follows + ") | (static_cast<uint64_t>(" + target.cpp + ") & ~" + follows + ")";
+            };
             if (!force_links_.empty()) {
                 for (int target : force_order_) {
                     const auto& links = force_links_.at(target);
                     const auto tid = std::to_string(target);
                     for (const auto& [id, link] : links) {
                         live_forces_code += "    if (_force_from" + tid + " == " + std::to_string(id) + ") { fv" + tid +
-                             " = " + link.second->cpp + "; " + force_moved(link.first->cpp, "static_cast<" + stype(link.first->w) + ">(fv" + tid + ")") + " }\n";
+                             " = " + still_followed(*link.first, link.second->cpp) + "; " + force_moved(link.first->cpp, "static_cast<" + stype(link.first->w) + ">(fv" + tid + ")") + " }\n";
                     }
                 }
             }
@@ -36738,7 +36754,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                         }
                         const std::string val = force_value(fe.rhs, fe.target->w);
                         live_exprs_code += "    if (_force_from" + tid + " == " + std::to_string(eid) + ") { fv" + tid +
-                             " = " + val + "; " + force_moved(fe.target->cpp, "static_cast<" + stype(fe.target->w) + ">(fv" + tid + ")") + " }\n";
+                             " = " + still_followed(*fe.target, val) + "; " + force_moved(fe.target->cpp, "static_cast<" + stype(fe.target->w) + ">(fv" + tid + ")") + " }\n";
                     }
                 }
                 if (force_follows_parts()) live_exprs_code += "    if (_sf_live) { bool _any = false;\n";
