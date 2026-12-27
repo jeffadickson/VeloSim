@@ -40,10 +40,11 @@ Without a solver every constraint seems broken.
 - Not judged yet: 2200040131 and what else is in `pending/`, and what Hunter adds. After a merge try each with
   `generator shrink FILE --against verilator --class` first: "same" means that it is gone. "nothing" means that the shrinker rejects the design, and says why.
   Until now it rejected each design with a function that sets its result bit by bit, so those were never made small.
-- Open faults of VeloSim, handed to the coordinator on 2026-12-27 with small examples, all refusals: 1000008337 (a slice of a row of a constant array, `T[1][3:4]`),
-  1000008987 (a cast pattern with indexes for an array of arrays), 1000005838 again (a `localparam` structure with an unpacked array of packed rows), and an
-  undeclared net in brackets at a port, `m u((K));`, which has no design of its own. Later that day 1000011118 joined them: one bit such as `v[2]`
-  at a port of an array of instances, `m x[0:1](v[2]);`.
+- The seven finds of 2026-12-27 are fixed in the front end, with their neighbors, each with a probe: 1000008337 and 1000005838 (`constparts`: `T[1][3:4]`, a
+  `localparam` structure with an unpacked array of packed rows), 1000012272 (`constparts` too: `T[i][1:2]` gave a wrong value without a word), 1000008987 and
+  1000012401 (`typedrows`: a cast pattern with indexes or repetition for an array of arrays), undeclared nets
+  inside an expression at a port (`innernets`: `m u((K));`), and 1000011118 (`instancelanes`: `m x[0:1](v[2]);`). What is left of them is listed in the front end's
+  CONTINUE.md.
 - The four of 2026-12-26 are fixed, each with a probe: 1000008167 (`queuedrecords`: `push_back` of a pattern for an unpacked array of packed
   structs lost the width of a member), 1000008257 (`enumrows`: `%p` of a row of an array of an enumeration), 1000008262 (`propertypaths`: `t.dut.u.b[0].f2` in a named
   property) and 1000005838 (`packedmembers`: a `localparam` structure whose packed-array member gets a pattern of its own). Hunter closes them itself when they are gone.
@@ -52,6 +53,8 @@ Without a solver every constraint seems broken.
   The generator wrote 34 (a nonblocking store with `#14`, longer than the period) until 2026-12-27, seen once as 1000010987.
   55 (`5'(rows >> n)` for a packed array of rows) was known, and has a program now. The generator puts braces around the rows, which prevents it.
   Stores through a virtual interface now happen 4 after the edge, because others see them too early in Verilator (13, seen as 1000011111).
+  56 (`(~x) >> n` with a small element `x`) is new, and the generator still writes it. So is 57 (`r >>> 9'd232` of a negative number, wrong only with -O0). It no longer writes 17 for tables, 26 for classes in a module (methods
+  that read signals run 4 after the edge), and what was left of 51.
 - A small example can show another fault than the design did. 1000006438 did: it differed only in a line that Verilator still printed after `$finish` in the
   same time step, and its small example showed number 49. The generator now ends a run with `#1 $finish`. If in doubt,
   change the small example's cause in `t.sv` and see if the difference stays.
@@ -150,8 +153,35 @@ Sixteen other things at a clock edge were compared with Verilator in the same de
 that store, `assign`/`deassign`, `randomize`, `kill`, assertion actions, clocking blocks, and forces of parts, elements and ports. Only releases had the fault. Events and
 mailboxes differ from Verilator by the order of two blocks, which is free. Exported C functions and four-state models have not got it either. Not tried: VPI callbacks.
 
-**Open wrong result.** `force arr[1] = n` keeps the first value instead of following `n` (10.6.2), for elements of unpacked arrays only. Whole variables and parts of them
-follow. See `force_live_part` and the array branch after it in `cpp_codegen.cpp`.
+**Limits that ended silently (2026-12-27).** Jeff asked for each of them to report an error. Method: every depth limit of the generator was made switchable and lowered, one
+at a time, over 3,843 designs. 46 of 104 could lose something without a word, the others only give up an optimization or refuse. Now:
+- Walks over the design go `kDeepestCode` (20,000) levels down and then refuse (`too_deep`). A new walk that would *miss* something at its limit has to use it too.
+- Loops of the running model end after `kMostRounds` (10,000) with `VSIM_NONCONVERGENCE` and exit code 1 (`never_settles`). Logic that feeds itself stopped after 32 passes, forces that
+  follow each other after 32, a time step after 1,000,000. A default that a pass writes before the real value counts as a change, so after the old limit the values of
+  two passes are compared as well (`keeps_values`, `vsim_rt::keep_values`).
+- Front end: a vector whose range can't be calculated was one bit wide (`VFE_UNRESOLVED_RANGE` now), and `let`, sequences and properties stopped after 16 levels (`VFE_EXPANSION_DEPTH`).
+- Left as they are, all with a message: the solver's budget, `$past` over 1,048,576 steps, constant functions over 500,000 steps, constant expressions over 256 levels, fields over 65,536 bits.
+- Constraints that need an array of more than 1,048,576 elements: `randomize()` still returns 0, and a warning on stderr now says why (`velosim_solver.hpp`, `too_long_`).
+- `keep_values` takes one argument per value, over a thousand in a large loop. Nothing in it may nest by that number (Clang stops at 256 nested folds), and it is only
+  called through `vsim_rt::out_of_line`: inside the loop's function it cost the AXI crossbar 16% more instructions. No probe shows such a cost, so build the AXI crossbar
+  of the benchmark designs and count its instructions after a change to settle loops.
+Probes: `longsettles`, `manysettles`, `dividedsettles`, `neversettles_*`, `laterwidths`.
+
+**Forces (2026-12-27).** A force of an array element, a real, a text or a field of a structure follows its expression now (`force_places_`, `force_exprs_`), as whole variables and parts of them did.
+Stores with `=` to a forced field, and through a virtual interface to a forced signal, went past the force: `_hold_fields` and `hold_viewed` put the forced bits back. Probes `forcedplaces` and
+`forcedfields`. A force of some bits after a force of the whole signal was lost, too (`_followsN`, probe `forcedbits`). Verilator 5.050 writes over the neighbors of forced fields, so don't trust it there. An instance with the name of the module instance around it (`b.b`) printed its path
+instead of its signal (`resolve_concrete_iface`, probe `innernames`).
+
+**Logic that reads objects (2026-12-27).** Two faults, found while testing the forces. A store with `<=` to a field, or behind a handle, woke nobody in the version that skips unchanged
+logic (`wake_registers` marks what fired if `_nba_objs` isn't empty). Logic that read nothing but fields of objects counted as constant, because its reads list no scalar fields
+(`reads_unlisted`). A block that prints compares the fields it reads (`fields_read`), so a message comes once per change; Verilator prints it on every pass. A block that only prints
+and reaches a field through a second handle (`c.b.v`) or a method still runs only at the start. Probes `fieldwakes`, `objectlogic`.
+
+**Open differences.**
+- `release` of a variable that `always_comb` drives: VeloSim shows the driven value at once. By 10.6.2 it keeps the forced value until the block runs again, as in Verilator.
+- An array that one `always_comb` block shifts after an earlier store to it (`k[0] = a; for (...) k[n] = k[n-1]`, downwards) settles to the end in VeloSim, while the standard keeps old values.
+- Refused with an error: a force of a field over 64 bits (`unsupported force/release target`), a force with a list as target or in a class that follows variables, `let` in constant
+  expressions, `localparam` with 5,000 elements by replication, a field `int a[70000]` in a structure.
 
 ## The midnight speed run (thread "Build the nightly speed benchmark")
 
