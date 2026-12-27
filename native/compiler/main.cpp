@@ -878,7 +878,7 @@ int run(int argc, char** argv) {
             cmd += " /Fe:" + quote(staged.file.string()) + " /Fo:" + quote(include_dir + "/");
             cmd += cflags + ldflags;
         } else {
-            cmd += " -std=c++20 -O" + std::to_string(opt_level) + *cpu_flag + " -w";
+            cmd += " -std=c++26 -O" + std::to_string(opt_level) + *cpu_flag + " -w";
             if (trace) cmd += " -DVM_TRACE=1";
 #if !defined(_WIN32)
             cmd += " -pthread";
@@ -896,7 +896,7 @@ int run(int argc, char** argv) {
         if (is_cl || !more) {
             rc = std::system(cmd.c_str());
         } else {
-            std::vector<std::string> args{cxx, "-std=c++20", "-O" + std::to_string(opt_level), "-w"};
+            std::vector<std::string> args{cxx, "-std=c++26", "-O" + std::to_string(opt_level), "-w"};
             if (trace) args.push_back("-DVM_TRACE=1");
 #if !defined(_WIN32)
             args.push_back("-pthread");
@@ -908,7 +908,7 @@ int run(int argc, char** argv) {
             build_options.model = result_path;
             rc = velosim::compiler::build_model(args, build_options);
         }
-        if (rc != 0) { std::cerr << "error: C++ build failed (exit " << rc << ")\n"; return 1; }
+        if (rc != 0) { std::cerr << "error: C++ build failed (exit " << rc << "). Models are C++26: use Clang 19 or GCC 14, or newer\n"; return 1; }
         std::error_code ec;
         if (!fs::is_regular_file(fs::symlink_status(staged.file, ec)) || ec ||
             fs::file_size(staged.file, ec) == 0 || ec) {

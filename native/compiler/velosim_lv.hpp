@@ -1,6 +1,6 @@
 // velosim_lv.hpp - IEEE 1800 four-state (0/1/X/Z) value type for velosim_cc --4state models.
 // Lv<W> stores two planes (a = value/X, b = unknown/Z): 0=(0,0) 1=(1,0) Z=(0,1) X=(1,1). Any width, one code path.
-// Self-contained C++20. Do not edit: emitted by velosim_cc.
+// Self-contained C++26. Do not edit: emitted by velosim_cc.
 #pragma once
 // Also by name: velosim_build precompiles a copy of this file.
 #ifndef VELOSIM_LV_HPP

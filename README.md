@@ -39,7 +39,7 @@ Early research prototype. C++20 kernels execute restricted four-state processes;
 
 [Tests before a merge](docs/pull-request-tests.md) lists what has to pass, and how to have a pull request tested.
 
-Run in Linux or WSL with the released .NET 11 SDK, CMake, Ninja, and a C++20 compiler:
+Run in Linux or WSL with the released .NET 11 SDK, CMake, Ninja, and a C++26 compiler ([which versions](docs/model-build-time.md#compilers)):
 
 ```sh
 make test JOBS=4

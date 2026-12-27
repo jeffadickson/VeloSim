@@ -94,7 +94,7 @@ inline std::string build_json(const EmitResult& model, const EmitOptions& option
         << ",\n    \"header\": " << json_string(files.header)
         << ",\n    \"fragments\": " << list(files.fragments)
         << ",\n    \"runtime_headers\": " << list({"velosim_verilated.hpp", "velosim_vpi_decls.h", "svdpi.h"}) << "\n  },\n"
-        << "  \"options\": {\n    \"language\": \"c++20\",\n    \"threads\": " << options.threads
+        << "  \"options\": {\n    \"language\": \"c++26\",\n    \"threads\": " << options.threads
         << ",\n    \"use_timing\": " << flag(options.allow_delays)
         << ",\n    \"four_state\": " << flag(options.four_state)
         << ",\n    \"trace_vcd\": " << flag(options.emit_trace) << "\n  }\n}\n";

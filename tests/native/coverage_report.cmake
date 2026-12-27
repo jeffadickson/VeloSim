@@ -34,7 +34,7 @@ endif()
 run(${front_end} --no-skip-identical --uhdm design.uhdm coverage_report.sv)
 run("${READER}" design.uhdm Vt.h --coverage-line --coverage-toggle --coverage-user --coverage-expr --coverage-fsm
   --coverage-rules "${CMAKE_CURRENT_LIST_DIR}/coverage_report.vlt")
-run("${CXX}" -std=c++20 -O1 -pthread "-I${work}" "-I${RUNTIME}" "${CMAKE_CURRENT_LIST_DIR}/coverage_report.cpp" -o model)
+run("${CXX}" -std=c++26 -O1 -pthread "-I${work}" "-I${RUNTIME}" "${CMAKE_CURRENT_LIST_DIR}/coverage_report.cpp" -o model)
 run("${work}/model" merged.dat 0)
 run("${work}/model" apart.dat 1)
 

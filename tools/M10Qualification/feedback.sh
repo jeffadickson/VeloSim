@@ -14,7 +14,7 @@ test -x "$cc" && test -d "$inc" && test -d "$(dirname "$out")" || exit 2
 mkdir "$out"
 cd "$out"
 cp "$here/$design.cpp" "$here/$design.sv" .
-flags=(-std=c++20 -O3 -fvectorize -fslp-vectorize -pthread)
+flags=(-O3 -fvectorize -fslp-vectorize -pthread)
 measure() {
     local stage=$1
     shift
@@ -23,8 +23,8 @@ measure() {
 echo 'stage,seconds,max_rss_kib' > costs.csv
 measure generate-vsim "$cc" --cc --threads 1 --top top --Mdir vsim --print-stats "$design.sv" 2>vsim.log
 measure generate-reference verilator --cc --threads 1 --top-module top --Mdir ref "$design.sv"
-measure build-vsim clang++-19 "${flags[@]}" -Ivsim "$design.cpp" -o model
-measure build-reference clang++-19 "${flags[@]}" -Iref -I"$inc" -I"$inc/vltstd" "$design.cpp" ref/*.cpp "$inc"/verilated{,_threads}.cpp -o reference
+measure build-vsim clang++-19 -std=c++26 "${flags[@]}" -Ivsim "$design.cpp" -o model
+measure build-reference clang++-19 -std=c++20 "${flags[@]}" -Iref -I"$inc" -I"$inc/vltstd" "$design.cpp" ref/*.cpp "$inc"/verilated{,_threads}.cpp -o reference
 echo 'model,cycles,checksum,seconds' > throughput.csv
 for iteration in 1 2 3 4 5; do
     for model in model reference; do

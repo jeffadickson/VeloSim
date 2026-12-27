@@ -146,7 +146,7 @@ internal static class Upstream
                 if (!await Step("generate", cc, ["--cc", .. (release ? new[] { "--verilator-compat" } : []),
                     "--threads", "1", "--top", "t", "--Mdir", "gen", "input.v"], 30))
                     return "generation-failure";
-                if (!await Step("compile", cxx, ["-std=c++20", "-O3", "-fvectorize", "-fslp-vectorize",
+                if (!await Step("compile", cxx, ["-std=c++26", "-O3", "-fvectorize", "-fslp-vectorize",
                     "-pthread", "-Igen", "-c", Path.GetFullPath(host), "-o", "model.o"], 90)) return "compile-failure";
                 if (!await Step("link", cxx, ["-pthread", "model.o", "-o", "model"], 30)) return "link-failure";
                 if (!await Step("execute", Path.Combine(dir, "model"), [], 5)) return "execution-failure";
