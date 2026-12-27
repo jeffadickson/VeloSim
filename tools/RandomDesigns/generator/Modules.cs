@@ -331,7 +331,7 @@ public sealed partial class Gen
             var kw = Pick("always_ff", "always_ff", "always");
             List<string> rst = [.. grp.Select(x => $"{x.Name} <= {delay}{(rst0 ? start[x.Name] : Init(x.T))};")];
             var reset = On("async", 0.7) && dom != 'D';
-            if (grp.Count == 1 && !reset && s.T is Several or St && grp.Count == 1 && !reset && On("pieces", 0.5))   // each block writes its own piece
+            if (grp.Count == 1 && !reset && s.T is Several { N: <= 40 } or St && grp.Count == 1 && !reset && On("pieces", 0.5))   // each block writes its own piece. A block for each of 256 elements, in nine instances, gave 13 MB of C++
             {
                 List<(string Name, Ty Type)> ps = s.T is Several a ? [.. Enumerable.Range(0, a.N).Select(i => ($"{s.Name}[{a.At(i)}]", a.E))] : [.. ((St)s.T).Fields.Select(f => ($"{s.Name}.{f.Name}", f.Type))];
                 if (s.T is Several t && P(0.5))

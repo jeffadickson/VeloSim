@@ -168,7 +168,7 @@ public sealed partial class Gen
                 var f = New("tw");
                 return [[$"task automatic {f}(input {t} a);", "  @(posedge clk);", "  #4;", $"  {s.Name} = a;", "endtask"], [head, .. loc, $"  {loop} begin", "    @(negedge clk);", $"    {f}({At(Edges.n)});", "  end", "end"]];
             case "clocked" or "caller":   // a clocked block that calls a task which waits longer than a cycle, so it misses the edges in between
-                string g = New("tw"), kept = k == "clocked" ? s.Name : New("tv"); var held = P(0.5) ? $"repeat ({Between(1, 3)}) @(posedge clk);" : $"#{Between(1, 3)}4;"; var call = $"{g}({At(Edges.p)});";
+                string g = New("tw"), kept = k == "clocked" ? s.Name : New("tv"); var held = P(0.5) ? $"repeat ({Between(1, 3)}) @(posedge clk);" : $"#{Between(1, 2)}4;"; /* #34 ends when a testbench with a period of 13 prints */ var call = $"{g}({At(Edges.p)});";
                 List<string> own = [.. k == "clocked" ? new string[0] : [$"{t} {kept} = {Init(s.T)};"], $"task automatic {g}(input {t} a);", $"  {held}", .. held[0] == '#' ? new string[0] : ["  #4;"], $"  {kept} = a;", "endtask"];
                 if (k == "clocked") return [own, [$"always @(posedge clk) {call}"]];
                 own.AddRange(["always @(posedge clk) begin", $"  {call}", "  @(negedge clk);", $"  {s.Name} <= {(P(0.5) ? kept : Value(s.T, 2, new Ctx(sigs.Where(x => (x.Src & Edges.n) == 0), locals: [(kept, s.T)])))};", "end"]);
