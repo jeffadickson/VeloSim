@@ -1,6 +1,6 @@
 # Faults of Verilator 5.050
 
-**52 different faults**, each shown by a small program here that slang takes as legal: 45 wrong results, 2 crashes or endless waits while a
+**55 different faults**, each shown by a small program here that slang takes as legal: 48 wrong results, 2 crashes or endless waits while a
 model runs, 2 internal errors, 2 times C++ that doesn't compile and 1 refusal of legal code. VeloSim gives the right result for all of them.
 `check.sh VERILATOR` runs them all and prints those that a version of Verilator still gets wrong.
 
@@ -18,7 +18,7 @@ model runs, 2 internal errors, 2 times C++ that doesn't compile and 1 refusal of
 | 10 | `force` on a signal of one instance also reaches another instance of the module | wrong result | only there | `10_force_other_instance.sv` |
 | 11 | `'{a >>> 1, a / n}` with signed values is calculated as unsigned if the array's elements are unsigned | wrong result | yes | `11_pattern_signed_ops.sv` |
 | 12 | A nonblocking store uses the old value of an index that is forced, and so does a continuous read of an array | wrong result | yes | `12_forced_index.sv` |
-| 13 | A clocked block that reads through a virtual interface sees what another block stores at the same edge | wrong result | yes | `13_vif_new_value2.sv` |
+| 13 | A clocked block that reads through a virtual interface sees what another block stores at the same edge, and others see what it stores through one | wrong result | yes | `13_vif_new_value2.sv` |
 | 14 | `{p.x, p.y} = {p.y, p.x}` on variables of an interface gives both the same value | wrong result | yes | `14_swap_interface.sv` |
 | 15 | Associative arrays put negative keys after the positive ones | wrong result | yes | `15_negative_keys.sv` |
 | 16 | Slices of an empty queue, or with an index outside, crash the program | crash | yes | `16_empty_slice.sv` |
@@ -58,6 +58,9 @@ model runs, 2 internal errors, 2 times C++ that doesn't compile and 1 refusal of
 | 50 | `min` and `max` with an expression, such as `q.min with (item * item)`, round the elements of a `real` queue before they calculate | wrong result | yes | `50_real_min_with.sv` |
 | 51 | A `case` that picks a generate block takes a wrong branch if a signed constant is compared with items of other sizes | wrong result | yes | `51_generate_case_signed.sv` |
 | 52 | `$sscanf` with `%d` doesn't extend the sign of a negative number in a variable of more than 64 bits | wrong result | yes | `52_sscanf_wide_signed.sv` |
+| 53 | `find`, `find_first` and `find_last` search an array such as `[2:0]` from its lowest index, not from the left | wrong result | yes | `53_find_descending.sv` |
+| 54 | `(a << s) << r` becomes one shift by `s + r`, and that sum is cut to the bits of `s` and `r` | wrong result | no | `54_shift_of_shift.sv` |
+| 55 | `5'(rows >> n)` with a packed array of rows takes only the lowest 5 bits of `rows` into the shift | wrong result | yes | `55_cast_shifted_rows.sv` |
 
 Not counted:
 
