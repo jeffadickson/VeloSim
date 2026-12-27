@@ -40,10 +40,13 @@ Without a solver every constraint seems broken.
 - Not judged yet: 2200040131 and what else is in `pending/`, and what Hunter adds. After a merge try each with
   `generator shrink FILE --against verilator --class` first: "same" means that it is gone. "nothing" means that the shrinker rejects the design, and says why.
   Until now it rejected each design with a function that sets its result bit by bit, so those were never made small.
-- No fault of VeloSim is open. The four of 2026-12-26 are fixed, each with a probe: 1000008167 (`queuedrecords`: `push_back` of a pattern for an unpacked array of packed
+- Open faults of VeloSim, handed to the coordinator on 2026-12-27 with small examples, all refusals: 1000008337 (a slice of a row of a constant array, `T[1][3:4]`),
+  1000008987 (a cast pattern with indexes for an array of arrays), 1000005838 again (a `localparam` structure with an unpacked array of packed rows), and an
+  undeclared net in brackets at a port, `m u((K));`, which has no design of its own.
+- The four of 2026-12-26 are fixed, each with a probe: 1000008167 (`queuedrecords`: `push_back` of a pattern for an unpacked array of packed
   structs lost the width of a member), 1000008257 (`enumrows`: `%p` of a row of an array of an enumeration), 1000008262 (`propertypaths`: `t.dut.u.b[0].f2` in a named
   property) and 1000005838 (`packedmembers`: a `localparam` structure whose packed-array member gets a pattern of its own). Hunter closes them itself when they are gone.
-- New faults of Verilator: 49 and 50 (`min with` rounds the elements of a `real` queue; the generator no longer writes it).
+- New faults of Verilator: 49, 50 (`min with` rounds the elements of a `real` queue; the generator no longer writes it), 51 and 52 (avoided too).
 - A small example can show another fault than the design did. 1000006438 did: it differed only in a line that Verilator still printed after `$finish` in the
   same time step, and its small example showed number 49. The generator now ends a run with `#1 $finish`. If in doubt,
   change the small example's cause in `t.sv` and see if the difference stays.
@@ -134,7 +137,16 @@ row or slice as a value, `solved_list` a set of a constraint, `member_values` a 
 
 Four-state models refuse classes, queues, maps, dynamic arrays, delays, waits and forks. Jeff put that on hold on 2026-12-26: don't start it.
 
-Fixed since then: a chain of more than eight registers in one time step (OpenTitan's late reset, see the midnight speed run below). No wrong result is open.
+Fixed since then: a chain of more than eight registers in one time step (OpenTitan's late reset, see the midnight speed run below). 
+A `release` in a clocked block settles the logic at once (`_force_settle`), which used up the marks of the clock edge (`_changed`), so what a later block of the same edge
+stored with `=` reached nobody. The 4 AM run of 2026-12-27 found it (seed 72500052, only its two builds of VeloSim differed, because Verilator refuses its tristate net). Now
+the marks are set again after the blocks, if one of them does more than compute (`settles_between`). Probe `releasededges`.
+Sixteen other things at a clock edge were compared with Verilator in the same design: `fork`, events, mailboxes, methods through virtual interfaces, tasks that wait, functions
+that store, `assign`/`deassign`, `randomize`, `kill`, assertion actions, clocking blocks, and forces of parts, elements and ports. Only releases had the fault. Events and
+mailboxes differ from Verilator by the order of two blocks, which is free. Exported C functions and four-state models have not got it either. Not tried: VPI callbacks.
+
+**Open wrong result.** `force arr[1] = n` keeps the first value instead of following `n` (10.6.2), for elements of unpacked arrays only. Whole variables and parts of them
+follow. See `force_live_part` and the array branch after it in `cpp_codegen.cpp`.
 
 ## The midnight speed run (thread "Build the nightly speed benchmark")
 
@@ -208,13 +220,20 @@ signs in to Windows. `status.txt` there says what it is doing, and `results` has
 Only comments of jeffadickson count. Comments that a cloud session posts are altered on the way and don't work. For those, stop the tester, run
 `prtest.py --once "VeloSim#12 with velosim-frontend#34 windows"` in WSL, which posts nothing, and start the task again. Hunter stands aside while it runs.
 
-**State on 2026-12-26, evening.** The night of December 26 had no new failure (VeloSim c8a28db, front end ab5645b). `proofs.py`, `native_program.py` and
-`news.py` were tried by hand, and run in the chain for the first time on December 27.
+**Refused random designs.** The line of the random designs says who refused how many, and `random/refused.txt` of that night has each reason. On December 27 all 61 were
+Verilator's: 29 refused, 10 with C++ that doesn't compile, 18 without a constraint solver and 4 with a broken constraint. The step has `z3` on its path since then. The four that
+could have been illegal code are legal: slang takes them, the casts are explicit, and the array has as many elements as the overridden size.
+
+**State on 2026-12-27, morning.** The first night with the whole chain ran on time, with VeloSim 6b4e2aa and front end b5d79d4. The proofs' full table took 19 minutes.
+All steps were clean except for one random design, seed 72500052, which VeloSim 17ba699 still gets wrong. The model's two versions of its settled logic differ:
+`VELOSIM_SETTLE=plain` against `checked`, and `-DVELOSIM_CHECK_SETTLE` stops at `s35_oh`. In the small example only the cycle of a `release` is wrong, for an output that reads
+an interface signal, which depends on a variable that a C function writes. Verilator refuses the design. It went to the thread "Find wrong results with random designs". Repeat it with
+`generator nightly --first 72500052 --count 1`. Work pauses here at Jeff's wish; the nightly goes on by itself.
 
 **Next.**
-- Read the night of December 27. Check in `history.txt` that every step has its line, and whether the proofs' full table got done by 6:20. It took 50 minutes on
-  a busy PC. If it never gets done, move it to a time of its own.
+- Look at `news.md` after each night. The next one should show the fix for BlackParrot in the midnight run too.
 - `/test drivers` hasn't been tried on a pull request yet.
+- The scripts of the nightly and the tester are only on the PC. Jeff may want them in a repository.
 
 ## Vector types and loop hints (thread "Speed up models with vector instructions")
 

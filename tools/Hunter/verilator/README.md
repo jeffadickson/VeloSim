@@ -1,6 +1,6 @@
 # Faults of Verilator 5.050
 
-**50 different faults**, each shown by a small program here that slang takes as legal: 43 wrong results, 2 crashes or endless waits while a
+**52 different faults**, each shown by a small program here that slang takes as legal: 45 wrong results, 2 crashes or endless waits while a
 model runs, 2 internal errors, 2 times C++ that doesn't compile and 1 refusal of legal code. VeloSim gives the right result for all of them.
 `check.sh VERILATOR` runs them all and prints those that a version of Verilator still gets wrong.
 
@@ -56,6 +56,8 @@ model runs, 2 internal errors, 2 times C++ that doesn't compile and 1 refusal of
 | 48 | A `primitive` that turns 0 to 1 and 1 to 0 at the same edge gives its new value late or never | wrong result | yes | `48_primitive_toggles.sv` |
 | 49 | `a <= b` right after a `wait fork` that has nothing to wait for comes too late, at the next time at which something runs | wrong result | yes | `49_wait_fork_nba.sv` |
 | 50 | `min` and `max` with an expression, such as `q.min with (item * item)`, round the elements of a `real` queue before they calculate | wrong result | yes | `50_real_min_with.sv` |
+| 51 | A `case` that picks a generate block takes a wrong branch if a signed constant is compared with items of other sizes | wrong result | yes | `51_generate_case_signed.sv` |
+| 52 | `$sscanf` with `%d` doesn't extend the sign of a negative number in a variable of more than 64 bits | wrong result | yes | `52_sscanf_wide_signed.sv` |
 
 Not counted:
 

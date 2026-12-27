@@ -37250,6 +37250,12 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     const auto [word, due, changed] = at;
                     o += "        if (_hit[" + std::to_string(word) + "] & " + lit(bits) + ") { _due |= " + lit(due) + ";" + (changed ? " _changed |= " + lit(changed) + ";" : std::string()) + " }\n";
                 }
+                // A release, or a task that starts, lets the logic settle between two processes and uses up the marks.
+                // What the processes after it store at once must still be seen.
+                const bool settles_between = skips_settle_ && std::any_of(run.begin(), run.end(), [&](const auto& ready) {
+                    return !only_computes(reached_code(items_[static_cast<size_t>(ready.item)]->code));
+                });
+                if (settles_between) o += "        const uint64_t _marked = _changed;\n";
                 // Without delays the later peers follow from the triggers, for those processes that may finish.
                 std::unordered_map<int, std::string> pending;
                 if (wait_processes_ && !counts) {
@@ -37506,6 +37512,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                 finish_near();
                 divide();
                 joined_seqs += divided;
+                if (settles_between) o += "        _changed |= _marked;\n";
                 if (!pending.empty()) o += "        _startup_peer_pending = false;\n";
                 if (calendar) o += "        if (slot_due) { _startup_peer_pending = false; _run_startup_slot(); }\n";
                 // Values between two regions of one step are not worth counting.

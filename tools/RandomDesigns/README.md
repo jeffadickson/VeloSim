@@ -19,7 +19,7 @@ $G shrink found/s17.sv                                       # a shorter design 
 
 Without arguments it lists all commands and partners. The same seed and options always give the same design (`--plain`: one that
 Icarus 12 can probably read). `compare` exits with 1 if a design differs. `nightly` prints each finding with its seed as VELOSIM
-(certain), VERILATOR (certain) or CHECK, counts refused designs, writes `summary.txt`, and exits with 1 for VELOSIM or CHECK and with 2
+(certain), VERILATOR (certain) or CHECK, counts refused designs by who refused them, writes `summary.txt` and, with the reasons, `refused.txt`, and exits with 1 for VELOSIM or CHECK and with 2
 if nothing ran. To repeat one: `--first SEED --count 1`. `shrink` goes on from its last result.
 
 | File | Use |
