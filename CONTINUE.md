@@ -159,7 +159,10 @@ at a time, over 3,843 designs. 46 of 104 could lose something without a word, th
 - Front end: a vector whose range can't be calculated was one bit wide (`VFE_UNRESOLVED_RANGE` now), and `let`, sequences and properties stopped after 16 levels (`VFE_EXPANSION_DEPTH`).
 - Left as they are, all with a message: the solver's budget, `$past` over 1,048,576 steps, constant functions over 500,000 steps, constant expressions over 256 levels, fields over 65,536 bits.
 - Constraints that need an array of more than 1,048,576 elements: `randomize()` still returns 0, and a warning on stderr now says why (`velosim_solver.hpp`, `too_long_`).
-Probes: `longsettles`, `dividedsettles`, `neversettles_*`, `laterwidths`.
+- `keep_values` takes one argument per value, over a thousand in a large loop. Nothing in it may nest by that number (Clang stops at 256 nested folds), and it is only
+  called through `vsim_rt::out_of_line`: inside the loop's function it cost the AXI crossbar 16% more instructions. No probe shows such a cost, so build the AXI crossbar
+  of the benchmark designs and count its instructions after a change to settle loops.
+Probes: `longsettles`, `manysettles`, `dividedsettles`, `neversettles_*`, `laterwidths`.
 
 **Forces (2026-12-27).** A force of an array element, a real, a text or a field of a structure follows its expression now (`force_places_`, `force_exprs_`), as whole variables and parts of them did.
 Stores with `=` to a forced field, and through a virtual interface to a forced signal, went past the force: `_hold_fields` and `hold_viewed` put the forced bits back. Probes `forcedplaces` and
