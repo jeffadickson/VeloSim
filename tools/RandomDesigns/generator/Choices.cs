@@ -13,15 +13,11 @@ public sealed class Choices
     int next = Size;
     readonly IReadOnlyList<BigInteger>? replay;
     int at;
-    readonly bool goesOn;
 
     /// <summary>What was chosen so far.</summary>
     public List<BigInteger> Made { get; } = [];
 
     public Choices(IReadOnlyList<BigInteger> replay) => this.replay = replay;
-
-    /// <summary>Replays a list, and goes on with random choices when it ends. A choice that is too large counts modulo what is possible.</summary>
-    public Choices(IReadOnlyList<BigInteger> replay, BigInteger seed) : this(seed) { this.replay = replay; goesOn = true; }
 
     public Choices(BigInteger seed)
     {
@@ -63,9 +59,9 @@ public sealed class Choices
 
     BigInteger Keep(BigInteger limit, Func<BigInteger> make)
     {
-        var v = replay is null || (goesOn && at >= replay.Count) ? make() : at < replay.Count ? replay[at] : 0;
+        var v = replay is null ? make() : at < replay.Count ? replay[at] : 0;
         at++;
-        if (v >= limit) v = goesOn ? v % limit : 0;
+        if (v >= limit) v = 0;
         Made.Add(v);
         return v;
     }
@@ -118,7 +114,7 @@ public sealed class Choices
         {
             int j;
             // A replayed list may give the same number for ever, so a used one moves on to the next free one then.
-            do j = Below(of.Count); while (used.Contains(j) && (replay is null || (goesOn && at >= replay.Count)));
+            do j = Below(of.Count); while (used.Contains(j) && replay is null);
             while (!used.Add(j)) j = (j + 1) % of.Count;
             result.Add(of[j]);
         }

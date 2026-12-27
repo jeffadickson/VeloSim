@@ -17,10 +17,6 @@ const string Help = """
         VeloSim's generator these seeds, or the designs in FOLDER, reach. --each: how many lines each design adds. --beside: only what
         the run in that folder reached and this one didn't
 
-    generator explore SEED [--minutes 10] [--out explored] [--jobs 4] [--size 0.3] [--how vary]     keeps designs that reach new code of VeloSim's
-        generator, and varies these. --how blind: only new random designs, for comparison. --how mix: new ones, with more of the kinds and
-        sizes that lately gave most for their time
-
     --with: kinds of code that each design should have, such as objects,buses. With "only" in front it has no others.
     --against: verilator, verilator-O0 (without its optimizer), icarus, trace (records waveforms), save (can save its state), nofold (keeps
     every wire), share (equal instances share their code), check (stops when skipped logic would have changed something), groups and
@@ -85,11 +81,6 @@ int Run()
                 _ => throw new Failed("reached FROM TO, or reached FOLDER"),
             };
             Reached.Count(new(), designs, four, jobs, to, each, beside); return 0;
-        }
-        case ["explore", var s]:
-        {
-            var minutes = Number("--minutes", 10.0); var jobs = Number("--jobs", 4); var size = Number("--size", 0.3); var to = Text("--out", "explored"); var how = Text("--how", "vary"); Done();
-            Explore.Run(new(), Seed(s), minutes, jobs, size, to, how); return 0;
         }
         case ["blame", var folder]:
         {

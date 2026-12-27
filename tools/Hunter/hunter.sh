@@ -1,6 +1,7 @@
 #!/bin/bash
 # Keeps Hunter (hunter.cpp) going: fetches and builds the newest main of VeloSim and its front end, runs random designs until
-# the timed runs of the night begin, and starts again at 7:00 AM with what was merged since.
+# the timed runs of the night begin, and starts again at 7:00 AM with what was merged since. After three hours (RENEW, in seconds) it also takes
+# what was merged during the day.
 #
 #     hunter.sh [options for Hunter, such as --jobs 4]
 #
@@ -16,6 +17,7 @@ ROOT=${ROOT:-$HOME/velosim-random}; OUT=${OUT:-/mnt/j/dev/hunter}
 SLANG_HOME=${SLANG_HOME:-/mnt/j/dev/veloformal/.tools/oss-cad-suite}
 SRC=$ROOT/src; RAILWAY=13cd00e3342683d21f19229c272b2dfc9bebfd7d   # as in the nightly
 LOGFORGE=2fc016cfefff9ecd18ca97f0fa24ecbd75aabfa9
+RENEW=${RENEW:-10800}
 mkdir -p "$SRC" "$ROOT/work" "$OUT"
 exec 9> "$ROOT/lock"; flock -n 9 || { echo "it runs already"; exit 1; }
 renice -n 19 $$ > /dev/null
@@ -47,6 +49,13 @@ fetch() {   # the network has a time limit, because the router sometimes gives a
         timeout 120 git -C "$SRC/$r" fetch -q origin main || return 1
     done
     for r in VeloSim velosim-frontend; do git -C "$SRC/$r" checkout -q --detach FETCH_HEAD || return 1; done
+}
+
+newer() {   # whether main has something that wasn't built or tried yet, and is the same as ten minutes ago, because changes often come in pairs
+    local r now=""
+    for r in VeloSim velosim-frontend; do now+=$(timeout 60 git -C "$SRC/$r" ls-remote origin refs/heads/main 2> /dev/null | cut -f1)" "; done
+    local same=0; [ "$now" = "$seen" ] && same=1; seen=$now
+    [ ${#now} = 82 ] && [ $same = 1 ] && [ "$now" != "$(heads | tr '\n' ' ')" ] && [ "$now" != "$(cat "$ROOT/tried" 2> /dev/null)" ]
 }
 
 projects() {   # the testbenches of Jeff's other repositories, one file each. Those left out need files or arguments that their own scripts make
@@ -86,6 +95,7 @@ while ! stopped; do
     if busy; then phase paused; sleep 2; continue; fi
     phase fetching
     fetch || say "could not fetch the newest sources; going on with the ones here"
+    heads | tr '\n' ' ' > "$ROOT/tried"   # if they don't build, newer() waits for others
     if [ "$(heads)" != "$(cat "$ROOT/built" 2> /dev/null)" ]; then
         say "building $(heads | cut -c1-8 | xargs)"
         phase "building $(heads | cut -c1-8 | head -1)"
@@ -124,10 +134,18 @@ while ! stopped; do
     say "running"
     phase running
     "$ROOT/hunter" --source "$SRC/VeloSim" --tools "$TOOLS" --out "$OUT" --work "$ROOT/work" "$@" 9>&- &
-    runner=$!
-    while kill -0 $runner 2> /dev/null; do stopped && kill -TERM $runner; sleep 2; done
+    runner=$!; seen=""; asked=$SECONDS; since=$SECONDS; renew=""
+    while kill -0 $runner 2> /dev/null; do
+        stopped && kill -TERM $runner
+        if [ -z "$renew" ] && [ $((SECONDS - since)) -ge $((RENEW - 600)) ] && [ $((SECONDS - asked)) -ge $((RENEW < 600 ? RENEW : 600)) ] && ! busy; then
+            asked=$SECONDS
+            newer && [ $((SECONDS - since)) -ge $RENEW ] && { renew=1; say "main has something newer"; kill -TERM $runner; }
+        fi
+        sleep 2
+    done
     wait $runner; code=$?
     say "Hunter ended with $code"
+    [ -n "$renew" ] && ! stopped && { failures=0; continue; }
     [ $code = 75 ] && { failures=0; continue; }
     [ $code = 0 ] && break
     failures=$((failures + 1)); [ $failures -ge 3 ] && { say "it failed three times"; phase failed; exit 1; }
