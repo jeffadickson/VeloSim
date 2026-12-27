@@ -36,10 +36,14 @@ Without a solver every constraint seems broken.
 - Judged on 2026-12-26, see `log.tsv`: all that Hunter had made small by 8:45 PM. They are faults of Verilator (numbers 11, 13, 24, 26, 36, 46 and the new 47
   and 48), a race that the generator wrote (1000005192, 1000006005, 1000006111, 1000006722, 1000006886: a counter with `=` in `Timed.cs`, now `<=`), or streams that
   leave out bits, which is illegal or can be read in two ways (1000005331, 1000005443, 1000005890, 1000005988, 1000008007; `Streams.cs` no longer writes them).
-  I had called these cured, because `--class` said "nothing". No fault of VeloSim is open.
+  I had called these cured, because `--class` said "nothing".
 - Not judged yet: 2200040131 and what else is in `pending/`, and what Hunter adds. After a merge try each with
   `generator shrink FILE --against verilator --class` first: "same" means that it is gone. "nothing" means that the shrinker rejects the design, and says why.
   Until now it rejected each design with a function that sets its result bit by bit, so those were never made small.
+- Open faults of VeloSim, handed to the coordinator on 2026-12-26 with small examples: 1000008167 (wrong value: `push_back` of a pattern for an unpacked array of
+  packed structs loses the width of a member), 1000008257 (`%p` of a row of an array of an enumeration is refused), 1000008262 (`t.dut.u.b[0].f2` in a
+  named property is refused) and 1000005838 (a `localparam` structure whose packed-array member gets a pattern of its own is refused). Hunter closes them itself when they are gone.
+- New faults of Verilator: 49 and 50 (`min with` rounds the elements of a `real` queue; the generator no longer writes it).
 - A small example can show another fault than the design did. 1000006438 did: it differed only in a line that Verilator still printed after `$finish` in the
   same time step, and its small example showed number 49. The generator now ends a run with `#1 $finish`. If in doubt,
   change the small example's cause in `t.sv` and see if the difference stays.
