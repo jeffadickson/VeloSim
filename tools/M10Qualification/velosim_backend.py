@@ -1578,7 +1578,7 @@ def install(namespace):
                     # synthesize a run verdict or reuse a previous executable.
                     unit = out / "lint.cpp"
                     unit.write_text('#include "Vt.h"\n', encoding="utf-8")
-                    self.step("lint", 900, ["clang++-19", "-std=c++20", "-fsyntax-only",
+                    self.step("lint", 900, ["clang++-19", "-std=c++26", "-fsyntax-only",
                               "-pthread", *runtime, str(unit)], str(out / "lint.log"))
                     return
             else:
@@ -1594,7 +1594,7 @@ def install(namespace):
                 (out / "verilated.h").write_text('#pragma once\n#include "velosim_verilated.hpp"\n', encoding="utf-8")
             for di, dsrc in enumerate(dpi_sources):
                 dobj = str(out / f"dpi_{di}.o")
-                cc = ["clang-19", "-O3"] if dsrc.endswith(".c") else ["clang++-19", "-std=c++20", "-O3"]
+                cc = ["clang-19", "-O3"] if dsrc.endswith(".c") else ["clang++-19", "-std=c++26", "-O3"]
                 self.step("dpi", 900, ["env", "TMPDIR=" + str(out.resolve()), *cc, "-c",
                           "-DVERILATOR", dpi_name, "-I" + str(out), *runtime, dsrc, "-o", dobj], str(out / f"dpi_{di}.log"))
                 dpi_objs.append(dobj)
@@ -1607,7 +1607,7 @@ def install(namespace):
             # A shared /tmp made temporary-object failures hard to attribute.
             # Keep compiler scratch files inside this invocation's fresh build.
             native = (900, ["env", "TMPDIR=" + str(out.resolve()),
-                      "clang++-19", "-std=c++20", "-O3", "-fvectorize",
+                      "clang++-19", "-std=c++26", "-O3", "-fvectorize",
                       "-fslp-vectorize", *(velosim_vpi.cpu_flags() if velosim_vpi else []), "-pthread", "-I" + str(out), *runtime, *dpi_defs, *coverage_defs,
                       f"-DVS_TIMING_LOOP={int((timed and not no_timing_opt) or self_driven)}", f"-DVS_SELF_DRIVEN={int(self_driven)}",
                       f"-DVS_SIM_TIME={limit}ULL",

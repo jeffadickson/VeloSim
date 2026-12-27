@@ -566,7 +566,7 @@ foreach(probe IN LISTS selected_probes)
   endif()
   # The model repeats every settling that it would skip and stops if a value differs.
   list(APPEND native_flags -DVELOSIM_CHECK_SETTLE)
-  execute_process(COMMAND "${CXX}" -std=c++20 -O3 -pthread ${native_flags} "-I${dir}" "-I${RUNTIME}"
+  execute_process(COMMAND "${CXX}" -std=c++26 -O3 -pthread ${native_flags} "-I${dir}" "-I${RUNTIME}"
     ${probe_host} ${probe_c_source} -o "${dir}/probe" TIMEOUT 360 COMMAND_ERROR_IS_FATAL ANY)
   # Probes that write or read files need isolated working storage for each invocation.
   set(probe_work "${CMAKE_CURRENT_BINARY_DIR}")
@@ -609,7 +609,7 @@ foreach(probe IN LISTS selected_probes)
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "GRAPH_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Object graph or dispatch failure ${rc} ${out} ${err}")
     endif()
-    execute_process(COMMAND "${CXX}" -std=c++20 -O3 -pthread "-I${dir}" "-I${RUNTIME}"
+    execute_process(COMMAND "${CXX}" -std=c++26 -O3 -pthread "-I${dir}" "-I${RUNTIME}"
       "${CMAKE_CURRENT_LIST_DIR}/csharp_graph_oracle.cpp" -o "${dir}/oracle"
       TIMEOUT 360 COMMAND_ERROR_IS_FATAL ANY)
     execute_process(COMMAND "${dir}/oracle" TIMEOUT 120 COMMAND_ERROR_IS_FATAL ANY)
@@ -764,7 +764,7 @@ foreach(probe IN LISTS selected_probes)
         message(FATAL_ERROR "Invalid reset option accepted or simulated ${arg}")
       endif()
     endforeach()
-    execute_process(COMMAND "${CXX}" -std=c++20 -O3 -pthread "-I${RUNTIME}"
+    execute_process(COMMAND "${CXX}" -std=c++26 -O3 -pthread "-I${RUNTIME}"
       "${CMAKE_CURRENT_LIST_DIR}/csharp_reset_oracle.cpp" -o "${dir}/oracle"
       TIMEOUT 360 COMMAND_ERROR_IS_FATAL ANY)
     execute_process(COMMAND "${dir}/oracle" TIMEOUT 120 COMMAND_ERROR_IS_FATAL ANY)
@@ -828,7 +828,7 @@ foreach(probe IN LISTS selected_probes)
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "CHAIN_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Ordered draw or frozen field mismatch ${rc} ${out} ${err}")
     endif()
-    execute_process(COMMAND "${CXX}" -std=c++20 -O3 -pthread "-I${dir}" "-I${RUNTIME}"
+    execute_process(COMMAND "${CXX}" -std=c++26 -O3 -pthread "-I${dir}" "-I${RUNTIME}"
       "${CMAKE_CURRENT_LIST_DIR}/csharp_chain_oracle.cpp" -o "${dir}/oracle"
       TIMEOUT 360 COMMAND_ERROR_IS_FATAL ANY)
     execute_process(COMMAND "${dir}/oracle" TIMEOUT 120 COMMAND_ERROR_IS_FATAL ANY)
@@ -856,7 +856,7 @@ foreach(probe IN LISTS selected_probes)
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "OBJECT_PINS_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Object pin priority mismatch ${rc} ${out} ${err}")
     endif()
-    execute_process(COMMAND "${CXX}" -std=c++20 -O3 -pthread "-I${dir}" "-I${RUNTIME}"
+    execute_process(COMMAND "${CXX}" -std=c++26 -O3 -pthread "-I${dir}" "-I${RUNTIME}"
       "${CMAKE_CURRENT_LIST_DIR}/csharp_pins_oracle.cpp" -o "${dir}/oracle"
       TIMEOUT 360 COMMAND_ERROR_IS_FATAL ANY)
     execute_process(COMMAND "${dir}/oracle" TIMEOUT 120 COMMAND_ERROR_IS_FATAL ANY)
@@ -912,7 +912,7 @@ foreach(probe IN LISTS selected_probes)
     endif()
     # Independently enumerate legal tuples on small signed domains.
     get_filename_component(src "${HOST}" DIRECTORY)
-    execute_process(COMMAND "${CXX}" -std=c++20 -O3 -pthread "-I${RUNTIME}"
+    execute_process(COMMAND "${CXX}" -std=c++26 -O3 -pthread "-I${RUNTIME}"
       "${src}/csharp_equal_oracle.cpp" -o "${dir}/oracle" TIMEOUT 360 COMMAND_ERROR_IS_FATAL ANY)
     execute_process(COMMAND "${dir}/oracle" OUTPUT_VARIABLE summary
       OUTPUT_STRIP_TRAILING_WHITESPACE TIMEOUT 120 COMMAND_ERROR_IS_FATAL ANY)
@@ -1109,7 +1109,7 @@ foreach(probe IN LISTS selected_probes)
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "ROW_STATE_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Unexpected mixed row/state draw ${rc} ${out} ${err}")
     endif()
-    execute_process(COMMAND "${CXX}" -std=c++20 -O3 -pthread "-I${dir}" "-I${RUNTIME}"
+    execute_process(COMMAND "${CXX}" -std=c++26 -O3 -pthread "-I${dir}" "-I${RUNTIME}"
       "${CMAKE_CURRENT_LIST_DIR}/csharp_rowstate_oracle.cpp" -o "${dir}/oracle"
       TIMEOUT 360 COMMAND_ERROR_IS_FATAL ANY)
     execute_process(COMMAND "${dir}/oracle" TIMEOUT 120 COMMAND_ERROR_IS_FATAL ANY)
@@ -1121,7 +1121,7 @@ foreach(probe IN LISTS selected_probes)
     if(NOT rc STREQUAL "0" OR NOT out STREQUAL "LIVE_STATE_OK" OR NOT err STREQUAL "")
       message(FATAL_ERROR "Unexpected recursive receiver result ${rc} ${out} ${err}")
     endif()
-    execute_process(COMMAND "${CXX}" -std=c++20 -O3 -pthread "-I${dir}" "-I${RUNTIME}"
+    execute_process(COMMAND "${CXX}" -std=c++26 -O3 -pthread "-I${dir}" "-I${RUNTIME}"
       "${CMAKE_CURRENT_LIST_DIR}/csharp_livestate_oracle.cpp" -o "${dir}/oracle"
       TIMEOUT 360 COMMAND_ERROR_IS_FATAL ANY)
     execute_process(COMMAND "${dir}/oracle" TIMEOUT 120 COMMAND_ERROR_IS_FATAL ANY)
@@ -3367,7 +3367,7 @@ held 300 broken 300 passes 185383 fails 617 seen 921 898")
       if(model STREQUAL usual OR (kind STREQUAL "use" AND NOT said MATCHES "learned groups, 99 of 99 pieces known"))
         message(FATAL_ERROR "The ${kind} model has the usual groups: ${said}")
       endif()
-      execute_process(COMMAND "${CXX}" -std=c++20 -O0 -DVELOSIM_CHECK_SETTLE -pthread "-I${dir}/${kind}" "-I${RUNTIME}" "${HOST}" -o "${dir}/${kind}/model"
+      execute_process(COMMAND "${CXX}" -std=c++26 -O0 -DVELOSIM_CHECK_SETTLE -pthread "-I${dir}/${kind}" "-I${RUNTIME}" "${HOST}" -o "${dir}/${kind}/model"
         TIMEOUT 360 COMMAND_ERROR_IS_FATAL ANY)
       execute_process(COMMAND "${CMAKE_COMMAND}" -E env "VELOSIM_GROUPS=${dir}/learned.groups" "${dir}/${kind}/model"
         RESULT_VARIABLE other_rc OUTPUT_VARIABLE other_out ERROR_VARIABLE other_err TIMEOUT 120)

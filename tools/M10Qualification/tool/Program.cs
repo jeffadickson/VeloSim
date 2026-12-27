@@ -206,7 +206,7 @@ internal static class Runner
             if (buildOk)
             {
                 // Compile and link are separate: neither phase can reuse an artifact from another attempt.
-                var cp = await Processes.Run("compile", cxx, ["-std=c++20", "-O3", "-fvectorize", "-fslp-vectorize", "-pthread", "-Igen", "-c", "driver.cpp", "-o", "model.o"], dir);
+                var cp = await Processes.Run("compile", cxx, ["-std=c++26", "-O3", "-fvectorize", "-fslp-vectorize", "-pthread", "-Igen", "-c", "driver.cpp", "-o", "model.o"], dir);
                 phases.Add(cp); buildOk = cp.ExitCode == 0 && !cp.Timeout && File.Exists(Path.Combine(dir, "model.o"));
             }
             if (buildOk)
@@ -323,7 +323,7 @@ internal static class Evidence
                 a.Phases.SkipLast(1).Any(x => x.ExitCode != 0 || x.Timeout)) throw new InvalidDataException("Invalid phase sequence");
             var expectedCommands = new Dictionary<string, string[]>(StringComparer.Ordinal) {
                 ["generate"] = ["--cc", "--top", "top", "--threads", "1", "--Mdir", "gen", .. (p.Mode == "4state" ? new[] { "--4state" } : []), .. (p.Flags ?? []), "input.sv"],
-                ["compile"] = ["-std=c++20", "-O3", "-fvectorize", "-fslp-vectorize", "-pthread", "-Igen", "-c", "driver.cpp", "-o", "model.o"],
+                ["compile"] = ["-std=c++26", "-O3", "-fvectorize", "-fslp-vectorize", "-pthread", "-Igen", "-c", "driver.cpp", "-o", "model.o"],
                 ["link"] = ["-pthread", "model.o", "-o", "model"],
                 ["execute"] = []
             };
