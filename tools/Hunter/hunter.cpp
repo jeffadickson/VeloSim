@@ -8,6 +8,8 @@
 //
 // DIR gets:
 //     findings.md      the new failures, each with its seed and small example. Nothing else needs reading
+//     hunter-log.md    every finding since the start in one line, with whose fault it was and what became of it, and Verilator's faults
+//     log.tsv          the same lines, to be edited by hand
 //     status.txt       the counts, twice a minute
 //     status.json      the same for the status window (hunter.ps1), every two seconds
 //     pause            while this file exists, everything stands still
@@ -70,7 +72,7 @@ static std::atomic<bool> giving_up{false};  // stop at once, without a result
 static std::atomic<long> slept{0};          // seconds that it was asleep, which count for no time limit
 struct GivenUp {};
 static fs::path source, tools, out, work;
-static string vfe, reader, verilator_program, cxx = "clang++-19", dotnet = "dotnet", slang;   // slang: may be missing
+static string vfe, reader, verilator_program, cxx = "clang++-19", dotnet = "dotnet", slang, wavediff;   // the last two may be missing
 
 static string env_or(const char* name, string other) { const char* v = getenv(name); return v && *v ? v : other; }
 static string read(const fs::path& p) { std::ifstream f(p, std::ios::binary); return {std::istreambuf_iterator<char>(f), {}}; }
@@ -373,7 +375,7 @@ static string plain_output(const string& text) {
     std::istringstream s(text);
     bool message = false;
     for (string l; std::getline(s, l);) {
-        message = l.starts_with("- ") || l.starts_with("-Info: ") || (l.starts_with("[") && has(l, "] %Fatal: ")) || l.starts_with("WARNING:") || has(l, "$finish called at") || (message && l.starts_with("         "));
+        message = l.starts_with("- ") || l.starts_with("-Info: ") || (l.starts_with("[") && has(l, "] %Fatal: ")) || l.starts_with("WARNING:") || has(l, "$finish called at") || l.starts_with("%Warning") || l.starts_with(" ... Tried: ") || (message && l.starts_with("         "));
         if (!message && !l.starts_with("CONST")) r += l + "\n";
     }
     return r;
@@ -394,6 +396,7 @@ static Outcome verilator(const fs::path& folder, const Args& options = {}) {
     r = sh(Args{cxx, "-std=c++20", "-pthread", "-w"} + verilator_parts + Args{"-I.", "all.cpp"} + (imports(folder) ? Args{verilator_functions} : Args{}) + Args{"-fuse-ld=gold", "-o", "model"}, sub, 300);
     if (r.code) return fail("Verilator's C++ is bad", r.text());
     r = sh({"verilator/model"}, folder, 60);
+    if (has(r.text(), "Unable to communicate with SAT solver")) return fail("no constraint solver", "Verilator's model needs one. See VERILATOR_SOLVER in README.md");
     return r.code ? fail("Verilator's model failed", r.text()) : ok(plain_output(r.text()));
 }
 
@@ -442,14 +445,19 @@ static void find_cases() {
     std::error_code e;
     for (auto& f : fs::directory_iterator(tools / "../Hunter/cases", e)) if (f.path().extension() == ".sv") cases.push_back(f.path());
     for (const char* d : {"new", "done"})
-        for (auto& f : fs::directory_iterator(out / d, e)) if (fs::exists(f.path() / "small.sv") && fs::file_size(f.path() / "small.sv") < 200'000) cases.push_back(f.path() / "small.sv");
+        for (auto& f : fs::directory_iterator(out / d, e)) {
+            // An open failure that couldn't be shrunk is rerun whole, or nothing would ever close it.
+            const fs::path small = f.path() / "small.sv", file = fs::exists(small) || d != string("new") ? small : f.path() / "t.sv";
+            if (fs::exists(file) && fs::file_size(file) < 200'000) cases.push_back(file);
+        }
     std::sort(cases.begin(), cases.end());
     for (auto& f : fs::directory_iterator(work / "projects", e)) if (f.path().extension() == ".sv") projects.push_back(f.path());
     std::sort(projects.begin(), projects.end());
 }
-static string case_name(const fs::path& f) { return f.filename() == "small.sv" ? f.parent_path().filename().string() : f.stem().string(); }
+static bool in_folder(const fs::path& f) { return f.filename() == "small.sv" || f.filename() == "t.sv"; }   // of its own, as in new/ and done/
+static string case_name(const fs::path& f) { return in_folder(f) ? f.parent_path().filename().string() : f.stem().string(); }
 static fs::path right_output(fs::path f) { return f.replace_extension(".out"); }   // only for designs that Verilator gets wrong
-static bool is_open(const fs::path& f) { return f.filename() == "small.sv" && f.parent_path().parent_path().filename() == "new"; }
+static bool is_open(const fs::path& f) { return in_folder(f) && f.parent_path().parent_path().filename() == "new"; }
 static const fs::path* varied(long seed) { return seed % 10 == 9 && !cases.empty() ? &cases[size_t(seed / 10) % cases.size()] : nullptr; }
 
 // The C# program in tools/RandomDesigns/generator: the generator, the shrinker and the search for the guilty merge.
@@ -744,6 +752,7 @@ static std::optional<About> read_about(const fs::path& folder) {
     return a;
 }
 
+static void write_log_page();
 static void write_findings() {
     static std::mutex alone;
     std::lock_guard l(alone);
@@ -774,6 +783,73 @@ static void write_findings() {
     }
     text = "# Hunter: new failures of VeloSim\n\n" + (shown ? "VELOSIM: VeloSim's fault. CHECK: not clear whose fault. When one is dealt with, move its folder from new/ to done/.\n\n" + text : "None.\n");
     if (text != read(out / "findings.md")) write(out / "findings.md", text);   // its time says when something was new
+    write_log_page();
+}
+
+// The lasting log. log.tsv has a line for each finding: day, design, what went wrong, whose fault, state, and the change that ended it, with
+// tabs between. It may be edited by hand. hunter-log.md is made from it, with the totals and the list of Verilator's faults.
+static std::mutex log_book;
+static vector<vector<string>> logged() {
+    vector<vector<string>> rows;
+    std::ifstream f(out / "log.tsv");
+    for (string l; std::getline(f, l);) {
+        if (l.ends_with('\r')) l.pop_back();
+        if (l.empty()) continue;
+        vector<string> row;
+        std::istringstream s(l);
+        for (string c; std::getline(s, c, '\t');) row.push_back(c);
+        row.resize(6);
+        rows.push_back(row);
+    }
+    return rows;
+}
+static string fault_name(const string& group) { return group == "VELOSIM" ? "VeloSim" : group == "VERILATOR" ? "Verilator" : "not known yet"; }
+// Adds a finding, or changes the state of the open one with this name.
+static void write_log(const string& name, const string& what, const string& whose, const string& state, const string& change) {
+    std::lock_guard l(log_book);
+    auto rows = logged();
+    const auto at = std::find_if(rows.rbegin(), rows.rend(), [&](auto& r) { return r[1] == name && r[4] == "open"; });
+    if (at != rows.rend()) {
+        if (!what.empty()) return;
+        (*at)[4] = state;
+        if ((*at)[5].empty()) (*at)[5] = change;
+    } else if (what.empty()) return;
+    else rows.push_back({now("%Y-%m-%d"), name, what, whose, state, change});
+    string text;
+    for (auto& r : rows) for (int i = 0; i < 6; ++i) {
+        string c = r[i];
+        std::replace_if(c.begin(), c.end(), [](char x) { return x == '\t' || x == '\n' || x == '\r'; }, ' ');
+        text += c + (i < 5 ? "\t" : "\n");
+    }
+    write(out / "log.tsv", text);
+}
+static void write_log_page() {
+    std::lock_guard l(log_book);
+    auto rows = logged();
+    std::stable_sort(rows.begin(), rows.end(), [](auto& a, auto& b) { return a[0] < b[0]; });
+    std::map<string, std::map<string, int>> totals;
+    std::set<string> states;
+    for (auto& r : rows) ++totals[r[3]][r[4]], states.insert(r[4]);
+    string text = "# Hunter's log\n\nWhat the random designs found, newest first. Hunter adds new findings itself.\n\n| Whose fault | all |", line = "|---|---|";
+    for (auto& s : states) text += " " + s + " |", line += "---|";
+    text += "\n" + line + "\n";
+    for (auto& [whose, n] : totals) {
+        int all = 0;
+        string cells;
+        for (auto& s : states) { const auto k = n.find(s); cells += " " + std::to_string(k == n.end() ? 0 : k->second) + " |"; all += k == n.end() ? 0 : k->second; }
+        text += "| " + whose + " | " + std::to_string(all) + " |" + cells + "\n";
+    }
+    text += "\n| Day | Design | What went wrong | Whose fault | State | Ended by |\n|---|---|---|---|---|---|\n";
+    for (auto r = rows.rbegin(); r != rows.rend(); ++r) {
+        for (auto& c : *r) {
+            string cell;
+            for (const char x : c) cell += x == '|' ? string("\\|") : string(1, x);
+            text += "| " + cell + " ";
+        }
+        text += "|\n";
+    }
+    if (const string faults = read(source / "tools/Hunter/verilator/README.md"); !faults.empty()) text += "\n" + faults;
+    if (text != read(out / "hunter-log.md")) write(out / "hunter-log.md", text);
 }
 
 // Forgets what a failure looked like once it is gone, so that the same one in another design is new and no repeat.
@@ -788,13 +864,55 @@ static void forget(const fs::path& folder) {
     write(out / "seen.txt", text);
 }
 
+// The first signals that go wrong in a small example, from recordings of both sides: WaveForge's `wavediff --first`. "" if that gives none.
+static string first_wrong(const string& design, const string& partner, const fs::path& f) {
+    const size_t at = design.rfind("\nmodule t;");
+    const bool other = partner == "verilator", known = other || std::any_of(MODELS.begin(), MODELS.end(), [&](auto& m) { return m.name == partner; });
+    if (wavediff.empty() || at == design.npos || !known) return "";
+    fs::remove_all(f);
+    fs::create_directories(f);
+    write(f / "t.sv", string(design).insert(at + 10, " initial begin $dumpfile(\"dump.vcd\"); $dumpvars; end"));
+    const auto recorded = [&](Model m, const char* name) {   // partly is enough: a model may have crashed
+        m.name = name, m.options.push_back("--trace"), m.flags.push_back("-DVS_TRACE=1");
+        (void)velosim(f, m, partner == "four");
+        return fs::exists(f / name / "dump.vcd");
+    };
+    if (elaborate(f).is_err() || !recorded(BASE, "usual")) return "";
+    if (other) {
+        fs::create_directories(f / "other");
+        if (sh(Args{verilator_program, "--cc", "--main", "--exe", "--timing", "--trace-vcd", "-Wno-fatal", "-Wno-lint", "-Wno-style", "--no-assert-case", "--prefix", "Vt", "--top-module", "t",
+                    "--Mdir", "v", "--x-assign", "0", "--x-initial", "0", "-O0", "--build", "-j", "4", "-CFLAGS", "-O0", "t.sv"} + (imports(f) ? Args{verilator_functions} : Args{}), f, 600).code) return "";
+        sh({"../v/Vt"}, f / "other", 60);
+        if (!fs::exists(f / "other" / "dump.vcd")) return "";
+    } else if (!recorded(model(partner), "other")) return "";
+    const auto r = other ? sh({wavediff, "--first", "5", "usual/dump.vcd", "other/dump.vcd"}, f, 60) : sh({wavediff, "--first", "5", "other/dump.vcd", "usual/dump.vcd"}, f, 60);
+    std::error_code e;
+    fs::remove_all(f, e);
+    if (r.code != 1) return "";
+    string text = "The first wrong signals, " + (other ? string("VeloSim's value != Verilator's") : "the value with " + partner + " != the usual one") + ":\n\n```text\n";
+    std::istringstream s(r.out);
+    int n = 0;
+    for (string l; std::getline(s, l);) if (++n != 2) text += (l.size() > 300 ? l.substr(0, 300) + " ..." : l) + "\n";   // line 2 only counts signals
+    return text + "```\n";
+}
+
 // Shrinks one waiting failure, judges the small design again, and reports it unless it is known. False if none waits.
-static bool shrink_one() {
+// Several of these run at once when many wait and nobody uses the PC. lane: which of them.
+static bool shrink_one(int lane) {
+    static std::mutex choice;
+    static std::set<fs::path> taken;
     vector<fs::path> all;
-    for (auto& p : fs::directory_iterator(out / "pending")) if (p.is_directory()) all.push_back(p.path());
-    if (all.empty()) return false;
-    std::sort(all.begin(), all.end());
-    const fs::path kept = *std::min_element(all.begin(), all.end()), folder = work / "shrink";
+    fs::path kept;
+    {
+        std::lock_guard l(choice);
+        for (auto& p : fs::directory_iterator(out / "pending")) if (p.is_directory() && p.path().extension() != ".part" && !taken.contains(p.path())) all.push_back(p.path());
+        if (all.empty() || (lane && (processors <= 6 || all.size() < 2))) return false;
+        kept = *std::min_element(all.begin(), all.end());
+        taken.insert(kept);
+    }
+    struct Free { std::mutex& m; std::set<fs::path>& s; const fs::path& p; ~Free() { std::lock_guard l(m); s.erase(p); } } free_at_the_end{choice, taken, kept};
+    const string own = std::to_string(lane);
+    const fs::path folder = work / ("shrink" + own);
     auto a = read_about(kept);
     if (!a) { fs::rename(kept, out / "done" / kept.filename()); return true; }
     const string design = read(kept / "t.sv"), version = a->version;
@@ -811,7 +929,7 @@ static bool shrink_one() {
     if (a->f.partner != "icarus" && a->f.partner != "verilator" && a->f.partner != "velosim" && a->f.partner != "plain") p.partner = a->f.partner;
     bool small = !r.code && fs::exists(folder / "big.min.sv");
     if (!small && !slow) {   // a newer VeloSim may have fixed it while it waited
-        const fs::path again = work / "small";
+        const fs::path again = work / ("small" + own);
         fs::remove_all(again);
         fs::create_directories(again);
         fs::copy_file(kept / "t.sv", again / "t.sv");
@@ -824,7 +942,7 @@ static bool shrink_one() {
         }
     }
     if (small) {
-        const fs::path again = work / "small";
+        const fs::path again = work / ("small" + own);
         fs::remove_all(again);
         fs::create_directories(again);
         fs::copy_file(folder / "big.min.sv", again / "t.sv");
@@ -863,12 +981,14 @@ static bool shrink_one() {
             return true;
         }
         write(kept / "small.sv", text);
-        if (const size_t at = r.out.rfind("first wrong: "); at != r.out.npos) write(kept / "first.txt", "First wrong, in modules by name: " + r.out.substr(at + 13, r.out.find('\n', at) - at - 13) + "\n");
+        if (const string first = a->f.kind == "DIFFERENT" ? first_wrong(text, a->f.partner, work / ("wave" + own)) : ""; !first.empty()) write(kept / "first.txt", first);
+        else if (const size_t at = r.out.rfind("first wrong: "); at != r.out.npos) write(kept / "first.txt", "First wrong, in modules by name: " + r.out.substr(at + 13, r.out.find('\n', at) - at - 13) + "\n");
     }
     write(kept / "about.txt", about_text(*a));
     { std::lock_guard l(books); count_fault(design, version, false); }
     fs::rename(kept, out / "new" / kept.filename());
     Log::warn("new failure", {{"seed", int64_t(a->seed)}, {"group", a->f.group}, {"partner", a->f.partner}, {"kind", a->f.kind}, {"detail", a->f.detail}});
+    write_log(kept.filename(), a->f.partner + ": " + a->f.kind + ", " + a->f.detail, fault_name(a->f.group), "open", "");
     write_findings();
     return true;
 }
@@ -917,6 +1037,7 @@ static void again(const fs::path& file) {
         if (const fs::path open = out / "new" / ("again-" + name); fs::exists(open)) fs::rename(open, out / "done" / ("again-" + name), e);
         if (is_open(file)) {
             Log::info("fixed", {{"case", name}, {"velosim", commit}});
+            write_log(name, "", "", "fixed", "gone with VeloSim " + commit);
             forget(file.parent_path());
             fs::rename(file.parent_path(), out / "done" / name, e);
         }
@@ -1090,7 +1211,7 @@ int main(int argc, char** argv) {
         else { fprintf(stderr, "unknown option %s\n", a.c_str()); return 2; }
     }
     vfe = env_or("VFE", ""), reader = env_or("READER", ""), verilator_program = env_or("VERILATOR", "verilator");
-    cxx = env_or("CXX", cxx), dotnet = env_or("DOTNET", dotnet), slang = env_or("SLANG", "");
+    cxx = env_or("CXX", cxx), dotnet = env_or("DOTNET", dotnet), slang = env_or("SLANG", ""), wavediff = env_or("WAVEDIFF", "");
     if (source.empty() || out.empty() || work.empty() || !fs::exists(vfe) || !fs::exists(reader)) {
         fprintf(stderr, "set --source, --out and --work, and VFE, READER and VERILATOR in the environment\n");
         return 2;
@@ -1101,6 +1222,7 @@ int main(int argc, char** argv) {
     for (const char* d : {"new", "pending", "done"}) fs::create_directories(out / d);
     fs::remove_all(work / "designs");
     fs::create_directories(work / "designs");
+    for (auto& p : fs::directory_iterator(work)) if (p.path().filename().string().starts_with("shrink")) fs::remove_all(p.path());   // left when a shrinker was stopped
     setenv("WORK", work.c_str(), 1);
     // Low priority, and only as many processors as jobs, whatever the compilers and .NET start. The rest stay free for the PC's user.
     setpriority(PRIO_PROCESS, 0, 19);
@@ -1219,10 +1341,11 @@ int main(int argc, char** argv) {
             ++ended;
         }
     });
-    std::thread shrinker([&] {
+    vector<std::thread> shrinkers;
+    for (int lane = 0; lane < 3; ++lane) shrinkers.emplace_back([&, lane] {
         while (!stopping) {
             bool did = false;
-            try { did = !asleep && shrink_one(); }
+            try { did = !asleep && shrink_one(lane); }
             catch (const GivenUp&) { break; }
             catch (const std::exception& e) { Log::error("the shrinker failed", e.what()); std::this_thread::sleep_for(std::chrono::seconds(20)); }
             if (!did && last) break;
@@ -1252,7 +1375,7 @@ int main(int argc, char** argv) {
     });
     for (auto& t : pool) t.join();
     last = true;
-    shrinker.join();
+    for (auto& t : shrinkers) t.join();
     blamer.join();
     return finish();
 }

@@ -17,10 +17,16 @@ Closing it leaves Hunter running. `hunter.sh` copies it to `OUT`, and `powershel
 sign-in (`-Uninstall` undoes that). Without the window, `touch OUT/stop` stops Hunter, and everything stands still while `OUT/pause` exists.
 
 - `findings.md` has the new failures with seed and small example, and is the only file to read. `status.txt` has the counts.
-- A failure is tried twice, then shrunk. Where VeloSim and Verilator differ, Verilator without its optimizer and Icarus decide, if they can.
+- A failure is tried twice, then shrunk. Up to three are shrunk at once when several wait and nobody uses the PC. Where VeloSim and Verilator differ, Verilator without its optimizer and Icarus decide, if they can.
   Icarus 12 can read hardly any other design (no unpacked structures, no `inside`), so there it mostly helps with the small examples.
 - A difference that these two put on Verilator is only counted. So is a repeat: the same message or the same small example, apart from numbers.
   `log/` lists every one with its seed and the reason, so a wrong decision can be found.
+- `hunter-log.md` is the lasting log: one line for each finding, with whose fault it was, what became of it and the change that ended it.
+  Hunter makes it from `log.tsv`, adds its new findings there and marks those that a newer VeloSim no longer has. Correct `log.tsv` by hand
+  when it becomes clear whose fault something is. Faults of Verilator have a list and an example each in `verilator/`.
+  `verilator/check.sh VERILATOR` tells which of them a version of Verilator still has.
+- Verilator's models need a solver for constraints: z3 in the path, or its command in `VERILATOR_SOLVER`. `hunter.sh` uses the z3.exe of the
+  OSS CAD Suite if there is none. Without one, designs with constraints count as refused by Verilator.
 - To silence a fault that Verilator is known to have, add a line to `known.txt`: `verilator`, a tab, a regular expression for the small
   example, a tab, the reason. When a failure is dealt with, move its folder from `new/` to `done/`.
 - Two of ten designs are plain (`generator --plain`), so that Icarus can run about two thirds of them. It is compared even where VeloSim and Verilator
@@ -42,6 +48,8 @@ sign-in (`-Uninstall` undoes that). Without the window, `touch OUT/stop` stops H
   the faults that nobody had seen yet. After 20,000 designs the counts of the kinds are halved, so that a fault that is gone is forgotten.
 - The front end is built as a native program too, and Hunter uses that one. For a small design it takes 0.2 s of a processor, and the usual build 3.4 s,
   nearly all of it to start .NET and compile the front end. What it writes is the same byte for byte.
+- `first.txt` in a failure's folder, and `findings.md`, name the first signals that go wrong and when, from recordings of the small example on both
+  sides. WaveForge's `wavediff --first` compares them. It has to be in `ROOT/wavediff`, with its `libwf_cpp.so`. Without it only the modules are named.
 - `since.txt` in a failure's folder, and `findings.md`, say which merge brought it. `generator blame` builds older pairs of VeloSim and the front end for
   that, back to 120 merges, and keeps the builds in `ROOT/versions`.
 - It runs at the lowest priority with six designs at once (`--jobs`), and with as many as there are processors (`--most`) when nobody has touched

@@ -109,6 +109,13 @@ while ! stopped; do
     export VFE=$SRC/velosim-frontend/csharp/src/Vfe.Cli/bin/Release/net11.0/vfe-cs.dll READER VELOSIM_SOURCE=$SRC/VeloSim BLAME_ROOT=$ROOT
     [ -x "$ROOT/build/front/vfe-cs" ] && VFE=$ROOT/build/front/vfe-cs   # the same program, but it starts at once
     READER=$(find "$ROOT/build" -name velosim_csharp_uhdm -type f | head -1)
+    [ -x "$ROOT/wavediff/wavediff" ] && export WAVEDIFF=$ROOT/wavediff/wavediff   # names the first wrong signals. It needs GCC 16, so it is not built here
+    # Verilator's models ask a solver for random values with constraints. A Windows program ends its lines in a way they can't read.
+    if [ -z "${VERILATOR_SOLVER:-}" ] && ! command -v z3 > /dev/null; then
+        Z3=/mnt/j/dev/veloformal/.tools/oss-cad-suite
+        printf '#!/bin/sh\nPATH=%s/lib:$PATH WSLENV=PATH/l %s/bin/z3.exe "$@" | sed -u "s/\\r$//"\n' "$Z3" "$Z3" > "$ROOT/z3"
+        chmod +x "$ROOT/z3"; "$ROOT/z3" --version > /dev/null 2>&1 && [ -x "$Z3/bin/z3.exe" ] && export VERILATOR_SOLVER="$ROOT/z3 --in"
+    fi
     # slang sorts refused designs into legal and illegal ones. A Windows program will do, and none too.
     if [ -z "${SLANG:-}" ] && [ -x "$SLANG_HOME/bin/slang.exe" ]; then
         printf '#!/bin/sh\nPATH=%s/bin:%s/lib:$PATH WSLENV=PATH/l exec %s/bin/slang.exe "$@"\n' "$SLANG_HOME" "$SLANG_HOME" "$SLANG_HOME" > "$ROOT/slang"
