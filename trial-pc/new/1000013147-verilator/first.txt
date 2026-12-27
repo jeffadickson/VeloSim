@@ -1,6 +1,0 @@
-The first wrong signals, VeloSim's value != Verilator's:
-
-```text
-result=different first=45 together=1 unit=1ps
-45 t.dut.r23 [31:0] 32'h00000018 != 32'h00000019 was 32'h0000000c
-```
