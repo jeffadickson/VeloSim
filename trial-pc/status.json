@@ -1,12 +1,12 @@
 {
-"state": "starting",
+"state": "running",
 "machine": "trial-pc",
 "velosim": "67bee5d7 of 2026-12-27 14:40",
-"latest": "",
+"latest": "1000013147-verilator",
 "short_of": "",
 "processors": 6,
 "making_room": 0,
-"idle": 7,
+"idle": 31,
 "total": 0,
 "today": 0,
 "this_run": 0,
@@ -16,7 +16,7 @@
 "verilator": 0,
 "repeats": 0,
 "unsteady": 0,
-"reruns": 0,
+"reruns": 39,
 "refused_verilator": 0,
 "refused_four": 0,
 "refused_velosim": 0,
@@ -25,6 +25,6 @@
 "icarus_agrees": 0,
 "icarus_differs": 0,
 "pending": 0,
-"new": 0,
+"new": 1,
 "done": 0
 }

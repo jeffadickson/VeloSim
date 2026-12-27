@@ -1,0 +1,8 @@
+1000013147
+CHECK
+verilator
+DIFFERENT
+line 0 field 4: 0000011f for 0000013f (Icarus can't read it)
+/home/jeffd/.dotnet/dotnet tools/RandomDesigns/generator/bin/Release/net11.0/generator.dll 1000013147 --size 0.3 --plain
+9e33238b of 2026-12-27 10:23
+2026-12-27 12:02
