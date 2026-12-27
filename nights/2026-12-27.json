@@ -2492,6 +2492,98 @@
      "1630952: if (((static_cast<uint64_t>(R0.s256395_need_free_1) & static_cast<uint64_t>(static_cast<uint64_t>(_now283406_) == 0x0ULL)) != 0)) {": 0.2
     }
    }
+  },
+  "HummingbirdV2-E203": {
+   "program": "cmark",
+   "started": "00:45",
+   "build": {
+    "velosim": {
+     "elaborate": 1.6,
+     "generate": 7.7,
+     "compile": 10.0
+    },
+    "verilator": {
+     "verilate": 4.4,
+     "compile": 13.2
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    13,
+    13,
+    13,
+    13,
+    8,
+    7,
+    7,
+    7,
+    7
+   ],
+   "check": {
+    "cycles": 5080
+   },
+   "speed": {
+    "velosim": {
+     "rate": 709280.2224302777,
+     "slowest": 704794.9455489521,
+     "fastest": 717784.6066210174,
+     "cycles": 2500000,
+     "seconds": 3.525,
+     "start": 0.002,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 525979.384132843,
+     "slowest": 521050.54627981375,
+     "fastest": 529035.4773307239,
+     "cycles": 2500000,
+     "seconds": 4.753,
+     "start": 0.003,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.56,
+    "windows_before": 27.0,
+    "windows_between": [
+     14.0,
+     21.0,
+     21.0,
+     13.0
+    ],
+    "others": 0.03,
+    "windows_after": 22.0
+   },
+   "hot": {
+    "samples": 875,
+    "functions": {
+     "_settle_part35": 9.3,
+     "_settle_part38": 8.2,
+     "_settle_part39": 7.7,
+     "_settle_part37": 7.1,
+     "_settle_part32": 6.6,
+     "_settle_part40": 5.0,
+     "_dispatch0_0": 4.7,
+     "void vsim_rt::commit_groups<false, Vt::NbaRegs0, 136ul, 1200ul, 993ul>": 4.6,
+     "_settle_part36": 4.2,
+     "_settle_after": 3.5
+    },
+    "lines": {
+     "112953: { const auto _t82357 = (((vsim_rt::rep_u64<85>(static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>((static_cast<uint64_t>(s4183_alu_op) & static_cast<uint64_t>(s3443_dec_rdwen))))), 1, 85) & vsim_rt::Wide<85>::zero().put_u64(0, ": 1.0,
+     "13704: if (_sva_edge0_ && _ctx->assertions().enabled(1u)) {": 0.7,
+     "13977: _coro_sched.call_after(_coro_now(), 2ULL, [](void* m) { static_cast<_Self*>(m)->_clock_1(); }, this, _clock_1_touches);": 0.6,
+     "114869: { const uint64_t _new = -static_cast<uint64_t>((!(_was7468 == s7468_clk_out)) != 0); _run[41] |= _new & 0x10000ULL; }": 0.5,
+     "13844: _settle();": 0.5,
+     "121044: _settle();": 0.5,
+     "27091: if (_t114073 == 0) {": 0.5,
+     "140586: if (!_finishing && _coro_sched.has_timed_at(_now)) { _coro_sched.resume_timed(_now); _coro_settle(); continue; }": 0.5,
+     "13661: if (_sva_edge0_ && _ctx->assertions().enabled(1u)) {": 0.3,
+     "140422: if ((((_rose0[0] & 0x400000000000ULL) | (_fell0[0] & 0x1000000000000ULL)) != 0)) {": 0.3
+    }
+   }
   }
  },
  "not_run": [],
