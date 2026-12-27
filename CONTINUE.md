@@ -310,7 +310,8 @@ Models are compiled as C++26 since pull request 277.
 
 **What there is.** `native/compiler/velosim_simd.hpp` has the names of `std::simd` as `vsim_simd`: the real one with GCC 16 on x86-64, otherwise a small version of our own, because
 Clang, Apple's and Microsoft's libraries and every ARM compiler lack it. Users: `differing_bytes` in `velosim_verilated.hpp`, `Wide::Block`, and "Loops as vectors" in
-`cpp_codegen_loops.inc`, which writes loops that calculate over arrays eight elements at a time. Models without the runtime headers get the header pasted in (`own_simd`).
+`cpp_codegen_loops.inc`, which writes loops that calculate over arrays eight elements at a time. Models without the runtime headers get the header pasted in (`own_simd`). A checkout on Windows has CRLF line ends in embedded files,
+so drop `\r` before searching such a text; `own_simd` is the only place that searches one. To try it on Linux, add the CRs to the header and run `compiler_codegen`.
 When a library gets `std::simd`, only the test at the top of the header has to change: then compare speed, because the header's own version was tuned (`products`).
 
 **Numbers and the list of other C++26 features** are in docs/model-cpu-setting.md. Clang stays the compiler for models. The unroll hint is only for loops that select bits at a place

@@ -35187,6 +35187,7 @@ protected:
 #include "velosim_simd_data.inc"
         };
         std::string s(reinterpret_cast<const char*>(text), sizeof text);
+        std::erase(s, '\r'); // from a checkout on Windows
         s.erase(s.find("#pragma once\n"), std::string_view("#pragma once\n").size());
         return s;
     }
