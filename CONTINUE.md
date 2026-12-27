@@ -309,3 +309,24 @@ old SDK of `src/VeloSim.Core` and its tests are unchanged. The compilers that wo
 
 Checked in the cloud: quick tests, contracts, 18 UVM test benches, all 728 probes. Next: the native Windows run on Jeff's PC for steps 2 and 3, then the merge, and ask Jeff about
 the LogForge changes above.
+
+## Vector types and loop hints (thread "Speed up models with vector instructions")
+
+Jeff asked on 2026-12-27 for C++26 in the emitted code, above all `std::simd` types "so that we know what it's doing", and for loop hints to be measured again.
+Models are compiled as C++26 since pull request 277.
+
+**What there is.** `native/compiler/velosim_simd.hpp` has the names of `std::simd` as `vsim_simd`: the real one with GCC 16 on x86-64, otherwise a small version of our own, because
+Clang, Apple's and Microsoft's libraries and every ARM compiler lack it. Users: `differing_bytes` in `velosim_verilated.hpp`, `Wide::Block`, and "Loops as vectors" in
+`cpp_codegen_loops.inc`, which writes loops that calculate over arrays eight elements at a time. Models without the runtime headers get the header pasted in (`own_simd`). A checkout on Windows has CRLF line ends in embedded files,
+so drop `\r` before searching such a text; `own_simd` is the only place that searches one. To try it on Linux, add the CRs to the header and run `compiler_codegen`.
+When a library gets `std::simd`, only the test at the top of the header has to change: then compare speed, because the header's own version was tuned (`products`).
+
+**Numbers and the list of other C++26 features** are in docs/model-cpu-setting.md. Clang stays the compiler for models. The unroll hint is only for loops that select bits at a place
+that depends on the counter (`gains_from_unrolling`).
+
+**To check a change here:** probes `vectorloops` (checksum from Verilator 5.050), `countedloops`, `partloops`, `widework`. Build the model of `vectorloops` also with GCC 16 `-std=c++26`,
+`-march=x86-64-v3`, `-fsanitize=address,undefined` and for ARM (`clang++ --target=aarch64-linux-gnu -static`, run with `qemu-aarch64`). GCC 16 and Clang 23 come from conda-forge where apt.llvm.org is
+blocked. Then time all designs of `/mnt/project-files/speed/designs` in turns, not only those with loops: the first version was right and made FIR-bank 16 times slower, because `stores_array`
+took a vector load for a store and the delay lines lost their second array.
+
+**Open ideas, none started.** Loops with `if` as a choice (`select`), loops over fields of records, comparisons that count hits. Of OpenTitan's 402 loops none has a vector form yet, and of Caliptra's 21,893 only twelve.

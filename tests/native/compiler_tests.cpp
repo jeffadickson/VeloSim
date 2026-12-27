@@ -122,7 +122,7 @@ void wide_signals_and_structs() {
     CHECK(r.ok(), "wide signals, packed structs and package functions emit");
     CHECK(r.stats.wide_signals >= 3, "wide signals counted");
     CHECK(contains(r.header_source, "vsim_rt::Wide<"), "Wide runtime used");
-    CHECK(contains(r.header_source, "vector_size(32)"), "wide values use the compiler's vector types");
+    CHECK(contains(r.header_source, "vsim_simd::vec<uint64_t, 4>"), "wide values use the compiler's vector types");
     CHECK(!contains(r.header_source, "_mm256") && !contains(r.header_source, "immintrin"), "wide values need no x86 instructions");
 }
 

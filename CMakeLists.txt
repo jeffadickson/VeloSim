@@ -196,7 +196,7 @@ if(VELOSIM_BUILD_COMPILER)
     "${CMAKE_BINARY_DIR}/generated/velosim_verilated_data.inc.tmp" "${CMAKE_BINARY_DIR}/generated/velosim_verilated_data.inc")
   # velosim_build and velosim_cc carry what connects a model to LogForge, and what it uses of RailwayForge.
   foreach(_vs_file IN ITEMS native/compiler/velosim_log.hpp native/compiler/velosim_messages.cpp external/LogForge/logforge.hpp
-      native/compiler/velosim_files.hpp native/compiler/velosim_railway.hpp)
+      native/compiler/velosim_files.hpp native/compiler/velosim_railway.hpp native/compiler/velosim_simd.hpp)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${_vs_file}")
     get_filename_component(_vs_name "${_vs_file}" NAME_WE)
     file(READ "${_vs_file}" _vs_hex HEX)
