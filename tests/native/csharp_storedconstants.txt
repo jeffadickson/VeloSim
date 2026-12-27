@@ -1,0 +1,29 @@
+leaf red 0.500000 1
+leaf green -2.000000 2
+leaf blue 0.500000 3
+yes
+leaf nine 7.500000 9
+leaf seven 1.250000 10
+leaf b 1.000000 20
+a 1.000000
+b 2.000000
+leaf y 2.500000 30
+x 2.500000
+y 3.000000
+leaf blue 1.000000 40
+red 1.000000
+blue 2.000000
+leaf z -0.500000 50
+z -0.500000
+z -0.500000
+leaf lo 0.500000 60
+hi 0.500000
+lo -2.000000
+green hi lo blue c
+red green blue a b c d 3 green 8 11111111
+-2.000000 -1.500000 3.000000 blue
+red blue 1 5
+9 nine 9.500000 seven 0.900000
+one 1.250000 one
+zero
+red-green

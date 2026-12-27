@@ -1,0 +1,7 @@
+// Arrays of texts, real numbers and wide values, and rows of arrays, in the set of an inside expression (IEEE 1800-2023 11.4.13).
+module t; string S[3] = '{"red", "green", "blue"}, s = "green", Q[$] = '{"x", "y"}; localparam string C[2] = '{"on", "off"}; real R[0:2] = '{1.5, 2, -3}, x = 2; shortreal F[$] = '{0.5, 4}; int T[2][3] = '{'{1,2,3},'{4,5,6}}, i = 1, k = 5, m = 0; logic [99:0] W[2:0] = '{100'h123456789abcdef01234567, 2, '1}, w = '1; logic signed [6:0] n = -3; byte B[2] = '{-3, 9}; byte unsigned U[2] = '{8'hfd, 9}; bit [2:0] N[2] = '{3, 5};
+ typedef enum {X, Y, Z} e; localparam e E[2] = '{Z, X}; e v = Y; int calls = 0; function automatic int next(); calls++; return calls + 3; endfunction
+ initial begin $display(s inside {S}, s inside {"red", S}, s inside {"red", C}, S[i] inside {S[0], C, S}, "off" inside {C}, "of" inside {C}, C[i] inside {Q, C}, s inside {Q});
+ $display(x inside {R}, x inside {1.0, F}, x inside {F, R}, 0.5 inside {F}, x inside {[2.5:3], R[0]}); $display(k inside {T}, k inside {T[0]}, k inside {T[i]}, k inside {9, T[i]}, k inside {T[0], T[i-1]}, 11 inside {N}, 5 inside {N});
+ $display(w inside {W}, w inside {1, W}, w[95:0] inside {W}, 2 inside {W}, 64'h2 inside {[5:6], W}); $display(n inside {B}, n inside {U}, n inside {0, B}, n inside {0, U}, v inside {E}, v inside {Y, E}, Z inside {E});
+ $display(next() inside {1, T[i]}, next() inside {7, T[0]}, calls); if (s inside {S, Q}) m++; case (k) inside 1, 2: m += 10; [5:9]: m += 100; endcase $display(m); $finish; end endmodule

@@ -641,6 +641,8 @@
             }
             case OT::BitSelect: {
                 indices(n);
+                // A row of an array with several fixed dimensions isn't one element of it.
+                if (resolve_fixed_subarray(n)) return n;
                 crosses_nested_ = false;
                 if (Place place = accepted_place(n, use); place.ok() && (!nested_only_ || crosses_nested_)) {
                     changed = true;

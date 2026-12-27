@@ -1,0 +1,9 @@
+B C RED BLUE M|B 4 5|<C>
+1101
+11
+A B 3 6 B C
+'{a:'h7, b:'h3} '{a:'h7, b:'h3} 1
+labelled
+'{a:'h5, b:'h6} 5 BLUE BLUE 6
+'{a:'h7, b:'h3} 7 GREEN GREEN 3
+'{a:'h1, b:'h1} 1 RED RED 1

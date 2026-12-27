@@ -33,6 +33,7 @@ if nothing ran. To repeat one: `--first SEED --count 1`. `shrink` goes on from i
 | `Patterns.cs` | Assignment patterns for structures, arrays, queues and maps in assignments, arguments, results, defaults, casts and ports (`--with patterns`) |
 | `Texts.cs` | Texts: values in all formats, read back with `$sscanf`, methods and operators of strings, queues and maps of texts (`--with texts`) |
 | `Reals.cs` | `real` and `shortreal` in queues, arrays, maps, structures and objects, and the methods that order, add and search them (`--with reals`) |
+| `Tables.cs` | Constant arrays of numbers, texts, reals and enumerations: read by an index, as a whole, in generate blocks and as module parameters (`--with tables`) |
 | `Streams.cs` | Streaming operators that pack and take apart vectors, arrays, queues, structures and texts, and check their own result (`--with streams`) |
 | `Events.cs` | Named events, edges of parts of a variable, assignments with a wait inside, stopped blocks and processes (`--with events`) |
 | `Timed.cs` | Tasks that wait, clocking blocks, indexes far outside, generate conditions |
@@ -157,3 +158,7 @@ built or run. Rebuild the generator after a change to its source, and start with
 - `s[i]` and `s.getc(i)` are a `byte`, which is signed: characters above 127 are negative in VeloSim (6.16) and positive in Verilator 5.050.
 - A method of a class inside a module sometimes sees the new value of a signal at the clock edge that stores it in Verilator 5.050.
   Print the signal before the edge: the method has to use that value.
+- Verilator 5.050 stops with an internal error on `localparam string S = $sformatf("%p", call_or_label)`, on `%p` of what `find()` or `max()`
+  returns, and prints only the first element of `%p` of constant arrays of texts or reals. It can't assign a fixed array to a queue as one item of a
+  list (`q = {q, array}`), nor use `inside` with an array of wide elements. `%h` of `{>>{array}}` prints nothing.
+  `%p` of `q.pop_front()` can pop twice. `process::suspend()` is not supported.

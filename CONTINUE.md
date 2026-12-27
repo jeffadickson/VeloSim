@@ -35,3 +35,42 @@ Without a solver every constraint seems broken.
   second case. It is not in Hunter. Its code is in `~/velosim-random/fuzzer` until it is on a branch.
 - Next: two cheaper forms, at least three runs each, judged by new branches an hour and by faults an hour. One gives more weight to the kinds and sizes of designs that
   lately reached new branches. The other prefers small designs. If neither wins, write down why and stop.
+
+## Wrong results and legal code that is refused (cloud thread "Find wrong results with random designs")
+
+Goal: VeloSim gives the result that IEEE 1800-2023 demands, and runs all legal code. Wrong results come first. The front end part is in
+velosim-frontend's CONTINUE.md. Most fixes need both repositories: merge the front end first, then VeloSim right after, never half a pair when the
+midnight or the 4 AM run (Los Angeles) starts.
+
+**Where things are.** The generator of C++ models is `native/compiler/cpp_codegen.cpp` with its `.inc` parts, the runtime is `velosim_verilated.hpp`. Text
+formats: `gen_fmt_list` and `cpp_codegen_patterns.inc`. Processes and coroutines: `detect_coro_mode`, `VProc`, `VAlwaysGuard`. The kinds of code that random
+designs contain are in `tools/RandomDesigns/generator`, one file per kind, listed in its README together with Verilator's known faults.
+
+**Set up.** clang-19, ninja, cmake, z3 and Verilator 5.050 (built from source), .NET as in `global.json` of the front end.
+Configure with `-DVELOSIM_BUILD_COMPILER=ON -DVFE_ENABLE_NATIVE_SIMD=OFF -DCMAKE_CXX_FLAGS=-march=x86-64-v3`; -O0 builds the reader in seconds.
+Publish the front end with `dotnet publish csharp/src/Vfe.Cli -c Release -o DIR`. One design by hand:
+`vfe-cs --single-unit --uhdm s.uhdm t.sv`, then `velosim_csharp_uhdm s.uhdm Vt.h --settle-reads`, then compile with `tests/native/csharp_host.cpp`.
+
+**Method.**
+1. Write a small design for one feature, or run `generator compare FROM TO --with only,KIND --size 0.3`. Compare with Verilator, also at -O0, and work out
+   the right value from the standard. Verilator is often wrong.
+2. Fix the cause for every case of its kind, not only for the example.
+3. Add a probe: `tests/native/csharp_NAME.sv` and `.txt`, NAME in `csharp_registry.cmake` and in the long list of text probes in `csharp_packed.cmake`.
+   It has to end with `$finish`. Run it with `-DVELOSIM_CSHARP_PROBES=NAME`.
+4. Generate models with the old and the new version for all of Verilator's `test_regress/t` and all probes, compare the `Vt.h` files, and run those that
+   differ. `docs` and the comments in `csharp_packed.cmake` say what a changed probe expects.
+5. Before a merge: `ctest -E compiler_csharp_packed`, the front end's suites, and 60 designs of all kinds.
+
+**State on 2026-12-26.** Constant arrays of text, reals and records, constant queues and maps, `.name()` on what a call returns, and
+`process::self()` beside waiting blocks run. 0 of the last 100 random designs of all kinds differ. Random designs reach 52% of the generator's lines, the probes 76%.
+
+**Legal code still refused in two-state models, next in this order.**
+- `localparam` arrays in classes, static class arrays with a start value, start values of arrays of arrays in class fields
+- keyed patterns for maps of arrays, static maps that start as a copy, `d[4] = c` for maps of two-dimensional rows, maps of arrays in structures
+- streaming into arrays of arrays, `sort` and `reverse` of a row, `q.max()[0].name()`
+- functions that return fixed arrays of reals, `return c ? '{..} : '{..}` for fixed arrays, queue arguments with fixed-array elements (VFE_SEQUENCE_FORMAL)
+- methods with a clause on an array inside a structure or queue row of an object, products over 128 bits in clauses
+- `$urandom` inside constraints of `std::randomize`, defaults that need an earlier argument whose value calls a function
+- `alias` with different ranges or signs, `localparam m = e.size()`
+
+Four-state models refuse classes, queues, maps, dynamic arrays, delays, waits and forks. Jeff put that on hold on 2026-12-26: don't start it.
