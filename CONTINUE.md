@@ -134,7 +134,16 @@ row or slice as a value, `solved_list` a set of a constraint, `member_values` a 
 
 Four-state models refuse classes, queues, maps, dynamic arrays, delays, waits and forks. Jeff put that on hold on 2026-12-26: don't start it.
 
-Fixed since then: a chain of more than eight registers in one time step (OpenTitan's late reset, see the midnight speed run below). No wrong result is open.
+Fixed since then: a chain of more than eight registers in one time step (OpenTitan's late reset, see the midnight speed run below). 
+A `release` in a clocked block settles the logic at once (`_force_settle`), which used up the marks of the clock edge (`_changed`), so what a later block of the same edge
+stored with `=` reached nobody. The 4 AM run of 2026-12-27 found it (seed 72500052, only its two builds of VeloSim differed, because Verilator refuses its tristate net). Now
+the marks are set again after the blocks, if one of them does more than compute (`settles_between`). Probe `releasededges`.
+Sixteen other things at a clock edge were compared with Verilator in the same design: `fork`, events, mailboxes, methods through virtual interfaces, tasks that wait, functions
+that store, `assign`/`deassign`, `randomize`, `kill`, assertion actions, clocking blocks, and forces of parts, elements and ports. Only releases had the fault. Events and
+mailboxes differ from Verilator by the order of two blocks, which is free. Exported C functions and four-state models have not got it either. Not tried: VPI callbacks.
+
+**Open wrong result.** `force arr[1] = n` keeps the first value instead of following `n` (10.6.2), for elements of unpacked arrays only. Whole variables and parts of them
+follow. See `force_live_part` and the array branch after it in `cpp_codegen.cpp`.
 
 ## The midnight speed run (thread "Build the nightly speed benchmark")
 
