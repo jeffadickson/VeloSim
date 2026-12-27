@@ -18,7 +18,7 @@ model runs, 2 internal errors, 2 times C++ that doesn't compile and 1 refusal of
 | 10 | `force` on a signal of one instance also reaches another instance of the module | wrong result | only there | `10_force_other_instance.sv` |
 | 11 | `'{a >>> 1, a / n}` with signed values is calculated as unsigned if the array's elements are unsigned | wrong result | yes | `11_pattern_signed_ops.sv` |
 | 12 | A nonblocking store uses the old value of an index that is forced, and so does a continuous read of an array | wrong result | yes | `12_forced_index.sv` |
-| 13 | A clocked block that reads through a virtual interface sees what another block stores at the same edge | wrong result | yes | `13_vif_new_value2.sv` |
+| 13 | A clocked block that reads through a virtual interface sees what another block stores at the same edge, and others see what it stores through one | wrong result | yes | `13_vif_new_value2.sv` |
 | 14 | `{p.x, p.y} = {p.y, p.x}` on variables of an interface gives both the same value | wrong result | yes | `14_swap_interface.sv` |
 | 15 | Associative arrays put negative keys after the positive ones | wrong result | yes | `15_negative_keys.sv` |
 | 16 | Slices of an empty queue, or with an index outside, crash the program | crash | yes | `16_empty_slice.sv` |

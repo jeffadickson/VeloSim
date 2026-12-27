@@ -253,7 +253,9 @@ public sealed partial class Gen
         var pick = b + (n == 0 ? "" : $"[{r.Below(n)}]"); made.Add(new Sig($"{pick}.d", dt, Edges.P)); made.Add(new Sig($"{pick}.back", at, src));
         if (virt)   // a class or a block that reaches the interface through a handle
         {
-            string vi = New("vi"), h = New("dr"); var same = knownFaults; var s = new Sig(New("r"), dt, same ? Edges.P : Edges.N); decl.Add($"{s.Decl()} = {Init(dt)};"); made.Add(s); made.Add(new Sig($"{pick}.mark", vt, Edges.P)); var type = $"virtual {bi}{(pw == "" ? "" : pw)}"; var early = Early(sigs);
+            string vi = New("vi"), h = New("dr"); var same = knownFaults; var s = new Sig(New("r"), dt, same ? Edges.P : Edges.N); decl.Add($"{s.Decl()} = {Init(dt)};"); made.Add(s); made.Add(new Sig($"{pick}.mark", vt, same ? Edges.P : Edges.T)); var type = $"virtual {bi}{(pw == "" ? "" : pw)}";
+            // Verilator 5.050 also shows others at the same edge what is stored through a handle, so that happens between the edges.
+            var early = same ? Early(sigs) : new Ctx(Settled(sigs, Edges.T)); var between = same ? "" : "#4; ";
             // Verilator 5.050 sometimes reads what the sender stores at the same edge, so the handle reads it at the other edge.
             void Load(string handle, string when) { if (!same) items.Add([$"always @(negedge clk) {when}{s.Name} <= {handle}.d;"]); }
             if (P(0.5))
@@ -266,10 +268,10 @@ public sealed partial class Gen
                 {
                     // Verilator 5.050 sometimes reads the value here that a nonblocking store of the same edge gives.
                     s.Src = w.Src = Edges.N;
-                    items.Add(["always @(posedge clk) begin", mark, "end", "always @(negedge clk) begin", get, $"  {w.Name} <= {vi}.mix({Value(at, 2, new Ctx(Settled(sigs, Edges.n)))});", "end"]);
+                    items.Add([$"always @(posedge clk) begin {between}", mark, "end", "always @(negedge clk) begin", get, $"  {w.Name} <= {vi}.mix({Value(at, 2, new Ctx(Settled(sigs, Edges.n)))});", "end"]);
                 }
             }
-            else { decl.Add($"{type} {vi} = {pick};"); items.Add(["always @(posedge clk) begin", $"  if ({Bit(2, early)}) {vi}.mark <= {Value(vt, 2, early)};", .. same ? new[] { $"  if ({vi}.go) {s.Name} <= {vi}.d;" } : [], "end"]); Load(vi, $"if ({vi}.go) "); }
+            else { decl.Add($"{type} {vi} = {pick};"); items.Add([$"always @(posedge clk) begin {between}", $"  if ({Bit(2, early)}) {vi}.mark <= {Value(vt, 2, early)};", .. same ? new[] { $"  if ({vi}.go) {s.Name} <= {vi}.d;" } : [], "end"]); Load(vi, $"if ({vi}.go) "); }
         }
         return [.. made, .. made.Where(s => !s.T.Packed()).ToList().Select(s => Folded(s, decl, items))];
     }
