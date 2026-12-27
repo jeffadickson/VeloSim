@@ -592,6 +592,7 @@
     static constexpr size_t kUnrolledSize = 256 * 1024; // Characters of code that a loop may turn into
     bool selects_record_ = false;                       // the current loop selects bits of a wide wire at a position it calculates
     size_t unrolled_size_ = 0;                          // of the unrolled loops within the current one
+    std::set<std::pair<const Node*, const Sig*>> written_out_; // loops generated turn by turn, with the counter of their instance
 
     // Whether a loop body reads or writes parts of a vector at places that depend on the index. Such a part needs
     // range checks, masks and shifts, and a wide vector a word address too. Once the index is a constant, they are gone.
@@ -762,7 +763,11 @@
             if (search) loop_exits_.erase(search->hit);
             const size_t size = (text.size() + unrolled_size_) * turns;
             const bool unroll = turns > 1 && turns <= 64 && size <= kUnrolledSize && gains_from_unrolling(text, index);
-            if (unroll && !search && comb && selects_record_ && turns <= 16 && may_drop_wires()) {
+            // Once written out, a loop stays so in the next pass: split_buses() counts on it, although a wire that turned
+            // out to be a register no longer shows as one here.
+            const std::pair<const Node*, const Sig*> place{s, loop->index};
+            if (!search && (written_out_.contains(place) || (unroll && comb && selects_record_ && turns <= 16 && may_drop_wires()))) {
+                written_out_.insert(place);
                 // Written out, every turn uses parts of a record or a wide bus at constant positions. See split_buses().
                 *cur_rw_ = before;
                 for (; newly_indexed_.size() > indexed; newly_indexed_.pop_back()) indexed_.erase(newly_indexed_.back());
