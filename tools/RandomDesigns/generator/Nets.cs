@@ -174,7 +174,9 @@ public sealed partial class Gen
         string on = edge ? rising ? Pick("r", "(01)") : Pick("f", "(10)") : rising ? "1" : "0", any = string.Join(" ", ins.Select(_ => "?"));
         // The clock is x for a moment in four-state models.
         string[] off = !edge ? [rising ? "0" : "1", "x"] : rising ? [Pick("f", "(10)"), "(x0)", "(x1)", "(0x)", "(1x)"] : [Pick("r", "(01)"), "(x0)", "(x1)", "(0x)", "(1x)"];
-        foreach (var row in Rows(m + 1)) rows.Add($"{on} {string.Join(" ", row[..^1])} : {row[^1]} : {(edge || row[^1] is not ("0" or "1") ? Pick("0", "1", "-") : Pick(row[^1], "-"))};");
+        // Verilator 5.050 gives a wrong output when an edge turns 0 to 1 and 1 to 0 for the same inputs, so rows for one state lead to one value only.
+        var only = Pick("0", "1");
+        foreach (var row in Rows(m + 1)) rows.Add($"{on} {string.Join(" ", row[..^1])} : {row[^1]} : {(row[^1] is not ("0" or "1") || edge && knownFaults ? Pick("0", "1", "-") : Pick(edge ? only : row[^1], "-"))};");
         rows.AddRange(off.Select(x => $"{x} {any} : ? : -;"));
         if (edge) for (var i = 0; i < m; i++) rows.Add($"? {string.Join(" ", ins.Select((_, j) => j == i ? "*" : "?"))} : ? : -;");
         r.Shuffle(rows); var first = Pick("0", "1");

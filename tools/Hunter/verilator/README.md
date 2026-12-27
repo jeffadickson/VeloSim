@@ -1,6 +1,6 @@
 # Faults of Verilator 5.050
 
-**46 different faults**, each shown by a small program here that slang takes as legal: 39 wrong results, 2 crashes or endless waits while a
+**48 different faults**, each shown by a small program here that slang takes as legal: 41 wrong results, 2 crashes or endless waits while a
 model runs, 2 internal errors, 2 times C++ that doesn't compile and 1 refusal of legal code. VeloSim gives the right result for all of them.
 `check.sh VERILATOR` runs them all and prints those that a version of Verilator still gets wrong.
 
@@ -31,7 +31,7 @@ model runs, 2 internal errors, 2 times C++ that doesn't compile and 1 refusal of
 | 23 | An assertion `a ##1 b \|-> (c \|\| d)` never fails | wrong result | yes | `23_implication_or.sv` |
 | 24 | A method of a class inside a module reads the signals of another instance of the module | wrong result | yes | `24_class_in_module_instance.sv` |
 | 25 | `%p` of an array of texts prints only the first one | wrong result | yes | `25_print_rows_of_text.sv` |
-| 26 | A method called at a clock edge sees the value that another block stores at that edge | wrong result | no | `26_class_method_new_value.sv` |
+| 26 | A method called at a clock edge sees the value that another block stores at that edge | wrong result | in some designs | `26_class_method_new_value.sv` |
 | 27 | `'{default: {b, a}}` for an array of packed structures fills whole structures instead of each field | wrong result | yes | `27_default_concat.sv` |
 | 28 | `always @(s.f)` also runs when another field of `s` changes | wrong result | yes | `28_event_on_field_comb.sv` |
 | 29 | `s.getc(0) > m` compares as unsigned with a negative `m` | wrong result | yes | `29_getc_sign.sv` |
@@ -52,6 +52,8 @@ model runs, 2 internal errors, 2 times C++ that doesn't compile and 1 refusal of
 | 44 | `'{default: ...}` for a structure with an array in it | bad C++ | yes | `44_default_nested_struct.sv` |
 | 45 | `'{default: '{default: C}}` for arrays of packed arrays of an enumeration | refusal | yes | `45_default_enum_array.sv` |
 | 46 | `a <= b` for whole unpacked arrays does nothing in an `initial` block, and after a wait in any block | wrong result | yes | `46_nba_whole_array.sv` |
+| 47 | `case` takes a signed item such as `4'shf` for negative, though an unsigned expression makes the comparison unsigned | wrong result | yes | `47_case_signed_item.sv` |
+| 48 | A `primitive` that turns 0 to 1 and 1 to 0 at the same edge gives its new value late or never | wrong result | yes | `48_primitive_toggles.sv` |
 
 Not counted:
 

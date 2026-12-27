@@ -83,6 +83,14 @@ static void write(const fs::path& p, std::string_view text) {   // whole or not 
     fs::rename(part, p, e);
     if (e) { std::ofstream f(p, std::ios::binary); f << text; fs::remove(part, e); }
 }
+// What a folder holds, or as much of it as could be read. A directory_iterator throws when a folder goes away while it is read, as the folders of
+// programs in /proc do all the time.
+static vector<fs::directory_entry> entries(const fs::path& folder) {
+    vector<fs::directory_entry> all;
+    std::error_code e;
+    for (fs::directory_iterator i(folder, e), end; !e && i != end; i.increment(e)) all.push_back(*i);
+    return all;
+}
 static bool has(std::string_view text, std::string_view part) { return text.find(part) != text.npos; }
 
 // ---------------------------------------------------------------- programs
@@ -107,7 +115,7 @@ static int suspend_all() {
     for (int pass = 0; pass < 20; ++pass) {
         std::unordered_map<pid_t, vector<std::pair<pid_t, char>>> children;
         std::error_code e;
-        for (auto& p : fs::directory_iterator("/proc", e)) {
+        for (auto& p : entries("/proc")) {
             const pid_t pid = atoi(p.path().filename().c_str());
             if (pid <= 0) continue;
             std::ifstream f(p.path() / "stat");
@@ -134,7 +142,7 @@ static int suspend_all() {
 static void signal_all(pid_t first, int number, bool itself = true) {
     std::unordered_map<pid_t, vector<pid_t>> children;
     std::error_code e;
-    for (auto& p : fs::directory_iterator("/proc", e)) {
+    for (auto& p : entries("/proc")) {
         const pid_t pid = atoi(p.path().filename().c_str());
         if (pid <= 0) continue;
         std::ifstream f(p.path() / "stat");
@@ -388,7 +396,7 @@ static Outcome verilator(const fs::path& folder, const Args& options = {}) {
                      "--top-module", "t", "--Mdir", "verilator", "--x-assign", "0", "--x-initial", "0"} + options + Args{"t.sv"}, folder, 120);
     if (r.code) return fail("Verilator refused", r.text());
     vector<string> parts;
-    for (auto& p : fs::directory_iterator(sub)) if (p.path().extension() == ".cpp" && p.path().filename() != "Vt__ALL.cpp") parts.push_back(p.path().filename());
+    for (auto& p : entries(sub)) if (p.path().extension() == ".cpp" && p.path().filename() != "Vt__ALL.cpp") parts.push_back(p.path().filename());
     std::sort(parts.begin(), parts.end());
     string all;
     for (auto& p : parts) all += "#include \"" + p + "\"\n";
@@ -443,15 +451,15 @@ static vector<fs::path> cases, projects;   // projects: testbenches of Jeff's ot
 static bool is_project(const fs::path& f) { return std::find(projects.begin(), projects.end(), f) != projects.end(); }
 static void find_cases() {
     std::error_code e;
-    for (auto& f : fs::directory_iterator(tools / "../Hunter/cases", e)) if (f.path().extension() == ".sv") cases.push_back(f.path());
+    for (auto& f : entries(tools / "../Hunter/cases")) if (f.path().extension() == ".sv") cases.push_back(f.path());
     for (const char* d : {"new", "done"})
-        for (auto& f : fs::directory_iterator(out / d, e)) {
+        for (auto& f : entries(out / d)) {
             // An open failure that couldn't be shrunk is rerun whole, or nothing would ever close it.
             const fs::path small = f.path() / "small.sv", file = fs::exists(small) || d != string("new") ? small : f.path() / "t.sv";
             if (fs::exists(file) && fs::file_size(file) < 200'000) cases.push_back(file);
         }
     std::sort(cases.begin(), cases.end());
-    for (auto& f : fs::directory_iterator(work / "projects", e)) if (f.path().extension() == ".sv") projects.push_back(f.path());
+    for (auto& f : entries(work / "projects")) if (f.path().extension() == ".sv") projects.push_back(f.path());
     std::sort(projects.begin(), projects.end());
 }
 static bool in_folder(const fs::path& f) { return f.filename() == "small.sv" || f.filename() == "t.sv"; }   // of its own, as in new/ and done/
@@ -581,7 +589,7 @@ static bool repeats(const string& s) {   // and remembers it
     append(out / "seen.txt", s);
     return false;
 }
-static size_t folders(const char* name) { size_t n = 0; std::error_code e; for (auto& p : fs::directory_iterator(out / name, e)) n += p.is_directory(); return n; }
+static size_t folders(const char* name) { size_t n = 0; std::error_code e; for (auto& p : entries(out / name)) n += p.is_directory(); return n; }
 
 // Who refuses a design and why, for this VeloSim. The keys in counts: "who: ...", "why: ...", and "eg: ..." with the last seed of a reason.
 static string reason(const string& text) {   // without place, names and numbers
@@ -708,7 +716,7 @@ static void live_status(const string& state, long this_run, double rate) {
     string latest;
     fs::file_time_type newest{};
     std::error_code e;
-    for (auto& p : fs::directory_iterator(out / "new", e))
+    for (auto& p : entries(out / "new"))
         if (const auto t = p.last_write_time(e); !e && (latest.empty() || t > newest)) newest = t, latest = p.path().filename();
     std::lock_guard l(books);
     std::ostringstream s;
@@ -758,7 +766,7 @@ static void write_findings() {
     std::lock_guard l(alone);
     constexpr int SHOWN = 5, LINES = 60;   // of one kind, and of one example
     vector<fs::path> all;
-    for (auto& p : fs::directory_iterator(out / "new")) if (p.is_directory()) all.push_back(p.path());
+    for (auto& p : entries(out / "new")) if (p.is_directory()) all.push_back(p.path());
     std::sort(all.begin(), all.end());
     std::map<string, int> kinds;
     string text;
@@ -905,7 +913,7 @@ static bool shrink_one(int lane) {
     fs::path kept;
     {
         std::lock_guard l(choice);
-        for (auto& p : fs::directory_iterator(out / "pending")) if (p.is_directory() && p.path().extension() != ".part" && !taken.contains(p.path())) all.push_back(p.path());
+        for (auto& p : entries(out / "pending")) if (p.is_directory() && p.path().extension() != ".part" && !taken.contains(p.path())) all.push_back(p.path());
         if (all.empty() || (lane && (processors <= 6 || all.size() < 2))) return false;
         kept = *std::min_element(all.begin(), all.end());
         taken.insert(kept);
@@ -955,7 +963,7 @@ static bool shrink_one(int lane) {
             fs::create_directories(out / "dropped");
             fs::copy_file(again / "t.sv", out / "dropped" / (std::to_string(a->seed) + ".sv"), fs::copy_options::overwrite_existing);
             vector<fs::path> old;
-            for (auto& d : fs::directory_iterator(out / "dropped")) old.push_back(d.path());
+            for (auto& d : entries(out / "dropped")) old.push_back(d.path());
             std::sort(old.begin(), old.end());
             for (size_t i = 0; i + 200 < old.size(); ++i) fs::remove(old[i]);   // the newest 200 are enough to check on
             fs::remove_all(kept);
@@ -1002,7 +1010,7 @@ static bool sound(const fs::path& folder) {
 
 static void only_the_design(const fs::path& folder) {   // for another try, because the generator overwrites nothing
     vector<fs::path> rest;
-    for (auto& s : fs::directory_iterator(folder)) if (s.path().filename() != "t.sv" && s.path().filename() != "right.txt") rest.push_back(s.path());
+    for (auto& s : entries(folder)) if (s.path().filename() != "t.sv" && s.path().filename() != "right.txt") rest.push_back(s.path());
     for (auto& s : rest) fs::remove_all(s);
 }
 
@@ -1159,7 +1167,7 @@ static void use_processors(int n) {
     for (int i = 0; i < n; ++i) CPU_SET(i, &cpus);
     std::multimap<long, long> children;
     std::error_code e;
-    for (auto& p : fs::directory_iterator("/proc", e)) {
+    for (auto& p : entries("/proc")) {
         const string name = p.path().filename();
         if (!isdigit(static_cast<unsigned char>(name[0]))) continue;
         const string s = read(p.path() / "stat");
@@ -1168,7 +1176,7 @@ static void use_processors(int n) {
     vector<long> all{long(getpid())};
     for (size_t i = 0; i < all.size(); ++i) {
         std::error_code gone;
-        for (auto& t : fs::directory_iterator("/proc/" + std::to_string(all[i]) + "/task", gone)) sched_setaffinity(pid_t(atol(t.path().filename().c_str())), sizeof cpus, &cpus);
+        for (auto& t : entries("/proc/" + std::to_string(all[i]) + "/task")) sched_setaffinity(pid_t(atol(t.path().filename().c_str())), sizeof cpus, &cpus);
         for (auto [a, b] = children.equal_range(all[i]); a != b; ++a) all.push_back(a->second);
     }
 }
@@ -1222,12 +1230,21 @@ int main(int argc, char** argv) {
     for (const char* d : {"new", "pending", "done"}) fs::create_directories(out / d);
     fs::remove_all(work / "designs");
     fs::create_directories(work / "designs");
-    for (auto& p : fs::directory_iterator(work)) if (p.path().filename().string().starts_with("shrink")) fs::remove_all(p.path());   // left when a shrinker was stopped
+    for (auto& p : entries(work)) if (p.path().filename().string().starts_with("shrink")) fs::remove_all(p.path());   // left when a shrinker was stopped
     setenv("WORK", work.c_str(), 1);
     // Low priority, and only as many processors as jobs, whatever the compilers and .NET start. The rest stay free for the PC's user.
     setpriority(PRIO_PROCESS, 0, 19);
     use_processors(jobs);
     processors = jobs;
+    std::set_terminate([] {   // hunter.sh starts it again. The reason would be lost, because nobody sees what it prints
+        string why = "no exception";
+        try { if (std::current_exception()) std::rethrow_exception(std::current_exception()); }
+        catch (const GivenUp&) { why = "GivenUp"; }
+        catch (const std::exception& e) { why = e.what(); }
+        catch (...) { why = "an unknown exception"; }
+        std::ofstream(out / "crash.txt", std::ios::app) << "pid " << getpid() << ": " << why << "\n";
+        abort();
+    });
     signal(SIGTERM, [](int) { stopping = true; });
     signal(SIGINT, [](int) { stopping = true; });
     commit = sh({"git", "log", "-1", "--format=%h of %cd", "--date=format:%Y-%m-%d %H:%M"}, source, 20).out;
@@ -1257,7 +1274,7 @@ int main(int argc, char** argv) {
         std::optional<Clock::time_point> told;   // when it was told to stop
         const fs::path common = env_or("HUNTER_PAUSE", "/mnt/j/dev/hunter/pause");
         std::deque<long> recent;   // designs that had ended, for the speed of the last five minutes
-        for (int tick = 0; !finished; ++tick) {
+        for (int tick = 0; !finished; ++tick) try {
             if (pause && night()) paused = true, stopping = true;
             const bool pr = pause && pull_request_test(), timed = pause && timed_run(), held = fs::exists(out / "pause") || (pause && fs::exists(common));
             making_room = pr;
@@ -1296,7 +1313,7 @@ int main(int argc, char** argv) {
             live_status(stopping ? "stopping" : awake ? "pausing" : rest ? (held ? "paused" : "waiting") : !ready ? "starting" : "running", ended, recent.size() > 1 ? double(recent.back() - recent.front()) * 30 / double(recent.size() - 1) : 0);
             if (tick % 15 == 0 && ready) { status(!rest ? "Running." : held ? "Paused." : timed ? "Waiting: a timed run has the processor." : "Waiting: a pull request is being tested.", ended); save_state(); }
             std::this_thread::sleep_for(std::chrono::seconds(2));
-        }
+        } catch (const std::exception& e) { Log::error("the clock failed", e.what()); std::this_thread::sleep_for(std::chrono::seconds(2)); }
     });
     const auto finish = [&] {
         finished = true;
@@ -1328,7 +1345,8 @@ int main(int argc, char** argv) {
                 try { again(reruns[i]); }
                 catch (const GivenUp&) { break; }
                 catch (const std::exception& e) { Log::error("a rerun failed", e.what(), {{"case", case_name(reruns[i])}}); }
-                if (++cases_done == reruns.size()) write(work / "cases-ran-on", commit), write_findings();
+                try { if (++cases_done == reruns.size()) write(work / "cases-ran-on", commit), write_findings(); }
+                catch (const std::exception& e) { Log::error("the findings could not be written", e.what()); }
                 continue;
             }
             if (count && started++ >= count) break;
@@ -1356,8 +1374,8 @@ int main(int argc, char** argv) {
     std::thread blamer([&] {
         const fs::path root = env_or("BLAME_ROOT", "");
         while (!stopping && !root.empty() && !count) {
-            std::error_code e;
-            for (auto& p : fs::directory_iterator(out / "new", e)) {
+            try {
+            for (auto& p : entries(out / "new")) {
                 const auto a = read_about(p.path());
                 if (stopping || !a || fs::exists(p.path() / "since.txt")) continue;
                 const string partner = a->f.partner == "verilator" || a->f.partner == "velosim" || a->f.partner == "right output" ? "verilator-O0" : a->f.partner == "plain" ? "nofold" : a->f.partner;
@@ -1370,6 +1388,7 @@ int main(int argc, char** argv) {
                 write_findings();
                 break;   // the folder may have changed
             }
+            } catch (const std::exception& e) { Log::error("the search for a merge failed", e.what()); }
             for (int i = 0; i < 30 && !stopping; ++i) std::this_thread::sleep_for(std::chrono::seconds(1));
         }
     });
