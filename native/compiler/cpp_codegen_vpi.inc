@@ -314,7 +314,7 @@
         VpiRanges out;
         ts = unwrap_ts(ts);
         const VpiRanges flat = width > 1 ? VpiRanges{{static_cast<int64_t>(width) - 1, 0}} : VpiRanges{};
-        if (!ts || nesting > 16) return flat;
+        if (!ts || too_deep(nesting)) return flat;
         switch (ts->object_type()) {
             case OT::EnumTypespec: {
                 Node* base = ref1(ts, "Base_typespec");
@@ -355,7 +355,7 @@
         ts = unwrap_ts(ts);
         if (ts) if (auto it = vpi_types_.find(ts); it != vpi_types_.end()) return it->second;
         const OT ot = ts ? ts->object_type() : OT::LogicTypespec;
-        if (!vpi_unpacked_record(ts) || nesting > 16) {
+        if (!vpi_unpacked_record(ts) || too_deep(nesting)) {
             const char* kind = ot == OT::RealTypespec ? "Real" : ot == OT::ShortRealTypespec ? "ShortReal" : "Vector";
             const std::string t = vpi_new_type(kind, width, sgn, is_bit || ot == OT::BitTypespec,
                                                kind[0] == 'V' ? vpi_packed(ts, width) : VpiRanges{}, o);
@@ -402,7 +402,7 @@
     std::string vpi_record_type(Node* ts, const std::string& at, std::string& o, int nesting = 0) {
         const std::string t = vpi_new_type("Struct", 0, false, false, {}, o);
         const auto def = mixed_rec_defs_.find(unwrap_ts(ts));
-        if (def == mixed_rec_defs_.end() || nesting > 16) return t;
+        if (def == mixed_rec_defs_.end() || too_deep(nesting)) return t;
         for (const auto& mf : def->second.members) {
             if (mf.seq_akind || mf.cls || mf.is_unsupported_arr) continue;
             const std::string first = at + "." + mf.cpp_field;
@@ -618,7 +618,7 @@
         for (size_t i = count; i-- > 0;)
             if (visible[i] && scope_meta_[i].parent >= 0) visible[static_cast<size_t>(scope_meta_[i].parent)] = 1;
         std::string o = port_aliases + "  void _register_vpi_objects(const char* name) {\n    vsim_vpi::keep_exports();\n    auto& d = vsim_vpi::Design::instance();\n";
-        o += "    d.begin(_ctx, this, name, " + vpi_text(opts_.vpi_product) + ", " + (any_force_ ? "[this] { _force_settle(); }" : "nullptr") +
+        o += "    d.begin(_ctx, this, name, " + vpi_text(opts_.vpi_product) + ", " + (any_force_ ? "[this] { try { _force_settle(); } catch (const ModelExit&) {} }" : "nullptr") +
              ");\n";
         // Types used by several scopes are declared once, before the first scope that needs them.
         for (size_t i = 0; i < count; ++i) {

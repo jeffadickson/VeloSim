@@ -102,7 +102,7 @@ void note_net_writes(const RW& rw, bool driver) {
 
 // The model signal read by a reference, a select or a hierarchical path.
 Sig* z_base(Node* n) {
-    for (int depth = 0; n && depth < 16; ++depth) {
+    for (int depth = 0; n && !too_deep(depth); ++depth) {
         switch (n->object_type()) {
             case OT::RefObj:
                 return n->name() == "this" || n->name() == "super" ? nullptr : resolve_ref(n).sig;
@@ -144,7 +144,7 @@ static bool const_has_x(const ConstVal& k) {
 // adds a public <port>__en member, which the host sets when it drives the pin.
 Sig* undriven_input(Sig* s) const {
     if (!z_literal_compare_ || !compat()) return nullptr;
-    for (int depth = 0; s && depth < 64; ++depth) {
+    for (int depth = 0; s && !too_deep(depth); ++depth) {
         if (s->top_port) return s->dir == 1 ? s : nullptr;
         auto it = port_source_.find(s);
         s = it == port_source_.end() ? nullptr : it->second;
@@ -166,7 +166,7 @@ Sig* input_plane(Sig* s) {
 
 // Whether any bit of an expression can be high impedance.
 bool may_float(Node* n, int depth = 0) {
-    if (!n || depth > 64) return false;
+    if (!n || too_deep(depth)) return false;
     switch (n->object_type()) {
         case OT::Constant: return const_has_z(parse_const(n));
         case OT::RefObj:
@@ -343,7 +343,7 @@ bool const_target(Node* e, NetTarget& t) {
 
 // Unpacked arrays have their own storage and are not resolved here.
 bool array_target(Node* e) {
-    for (int depth = 0; e && depth < 16; ++depth) {
+    for (int depth = 0; e && !too_deep(depth); ++depth) {
         if (resolve_arr_expr(e)) return true;
         const auto type = e->object_type();
         if (type == OT::HierPath) return resolve_path(e, true).kind == RK::ArrElemSlice;
@@ -422,7 +422,7 @@ static std::vector<Node*> floating_operands(Node* n) {
 std::unordered_set<std::string> compared_names() {
     std::unordered_set<std::string> names;
     const auto add = [&](Node* n, auto&& again, int depth = 0) -> void {
-        if (!n || depth > 64) return;
+        if (!n || too_deep(depth)) return;
         if (n->object_type() == OT::Operation) {
             for (Node* part : floating_operands(n)) again(part, again, depth + 1);
             return;
@@ -489,7 +489,7 @@ void drop_planes(const std::vector<Sig*>& order, std::unordered_map<Sig*, std::v
         for (const NetDriver& d : drivers[s]) {
             cur_scope_ = d.scope;
             const auto sources = [&](Node* n, auto&& again, int depth = 0) -> void {
-                if (!n || depth > 64) return;
+                if (!n || too_deep(depth)) return;
                 if (n->object_type() == OT::Operation) {
                     for (Node* part : floating_operands(n)) again(part, again, depth + 1);
                 } else if (Sig* from = quietly([&] { return z_base(n); })) need(from);

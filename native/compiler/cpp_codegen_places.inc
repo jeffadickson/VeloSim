@@ -439,7 +439,7 @@
     // bits, because the structure around it needs that. Zero for any other.
     uint32_t record_bits(Node* record, int depth = 0) const {
         const auto found = mixed_rec_defs_.find(unwrap_ts(record));
-        if (depth > 32 || found == mixed_rec_defs_.end()) return 0;
+        if (too_deep(depth) || found == mixed_rec_defs_.end()) return 0;
         int64_t total = 0;
         for (const auto& member : found->second.members) {
             if (member.is_unsupported_arr || member.cls || member.is_str || member.is_real || member.seq_akind) return 0;

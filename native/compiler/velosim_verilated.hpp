@@ -3682,6 +3682,50 @@ template<class T> inline void copy_registers(T& to, const T& from) {
     to = from;
 }
 
+// Whether two values are the same, where a NaN equals itself. Logic that feeds itself has settled when a pass leaves
+// the same values behind.
+template<class T> struct Elements { static constexpr bool value = false; };
+template<class U, size_t N> struct Elements<std::array<U, N>> { static constexpr bool value = true; using type = U; };
+template<class U, class A> struct Elements<std::vector<U, A>> { static constexpr bool value = true; using type = U; };
+template<class T> constexpr bool can_compare() {
+    if constexpr (Elements<T>::value) return can_compare<typename Elements<T>::type>();
+    else return std::is_copy_constructible_v<T> && requires(const T& a) { static_cast<bool>(a == a); };
+}
+template<class T> inline bool same(const T& a, const T& b) {
+    if constexpr (Elements<T>::value) return std::ranges::equal(a, b, [](const auto& x, const auto& y) { return same(x, y); });
+    else if constexpr (std::is_floating_point_v<T>) return a == b || (a != a && b != b);
+    else return static_cast<bool>(a == b);
+}
+
+// A copy of these values. Those that can't be compared, such as structures with objects, are left out. A design may
+// have thousands, so nothing here nests by their number, as std::tuple and fold expressions do.
+template<class U> using KeptCopy = std::conditional_t<can_compare<U>(), U, std::monostate>;
+template<size_t Index, class U> struct KeptValue {
+    KeptCopy<U> was;
+    explicit KeptValue(const U& value) : was(copy(value)) {}
+    static KeptCopy<U> copy(const U& value) {
+        if constexpr (can_compare<U>()) return value;
+        else return {};
+    }
+    bool same(const U& now) const {
+        if constexpr (can_compare<U>()) return vsim_rt::same(was, now);
+        else return true;
+    }
+};
+template<class Indexes, class... T> class KeptValues;
+template<size_t... Index, class... T> class KeptValues<std::index_sequence<Index...>, T...> : KeptValue<Index, T>... {
+public:
+    explicit KeptValues(const T&... values) : KeptValue<Index, T>(values)... {}
+    bool same(const T&... now) const {
+        const bool equal[] = {true, static_cast<const KeptValue<Index, T>&>(*this).same(now)...};
+        return std::ranges::find(equal, false) == std::end(equal);
+    }
+};
+template<class... T> inline auto keep_values(const T&... values) { return std::make_unique<KeptValues<std::index_sequence_for<T...>, T...>>(values...); }
+
+// Runs code that is rarely needed, without a trace of it in the function around it.
+template<class Code> [[gnu::noinline, gnu::cold]] auto out_of_line(const Code& code) { return code(); }
+
 // A clock for short times, in ticks of any length.
 inline uint64_t cpu_ticks() {
 #if defined(__x86_64__) && !defined(_MSC_VER)
@@ -3760,6 +3804,12 @@ public:
         return checks_;
     }
 };
+
+// Puts the forced bits back into a field that something may have stored to.
+template<class T> inline void put_forced(const void* field, uint64_t bits, uint64_t value) {
+    T& at = *static_cast<T*>(const_cast<void*>(field));
+    at = static_cast<T>((static_cast<uint64_t>(at) & ~bits) | (value & bits));
+}
 
 // Puts the forced bits back into the words of a wide variable that a store of `count` bits at `lo` has reached.
 template<class T> inline void hold_forced(T& value, const T& mask, const T& forced, int64_t lo = 0, int64_t count = static_cast<int64_t>(sizeof(T) * 8)) {
