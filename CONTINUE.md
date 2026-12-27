@@ -48,6 +48,8 @@ Without a solver every constraint seems broken.
   property) and 1000005838 (`packedmembers`: a `localparam` structure whose packed-array member gets a pattern of its own). Hunter closes them itself when they are gone.
 - New faults of Verilator: 49, 50 (`min with` rounds the elements of a `real` queue; the generator no longer writes it), 51, 52 and 53 (avoided too), and 54 (two shifts in a row by narrow variable
   amounts). The generator still writes 54, seen once in about 14,000 designs, because VeloSim should be tested with narrow amounts. It is right with -O0.
+  The generator wrote 34 (a nonblocking store with `#14`, longer than the period) until 2026-12-27, seen once as 1000010987.
+  55 (`5'(rows >> n)` for a packed array of rows) was known, and has a program now. The generator puts braces around the rows, which prevents it.
 - A small example can show another fault than the design did. 1000006438 did: it differed only in a line that Verilator still printed after `$finish` in the
   same time step, and its small example showed number 49. The generator now ends a run with `#1 $finish`. If in doubt,
   change the small example's cause in `t.sv` and see if the difference stays.
