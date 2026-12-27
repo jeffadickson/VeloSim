@@ -162,3 +162,6 @@ built or run. Rebuild the generator after a change to its source, and start with
   returns, and prints only the first element of `%p` of constant arrays of texts or reals. It can't assign a fixed array to a queue as one item of a
   list (`q = {q, array}`), nor use `inside` with an array of wide elements. `%h` of `{>>{array}}` prints nothing.
   `%p` of `q.pop_front()` can pop twice. `process::suspend()` is not supported.
+- `$size` and `$right` of a queue inside a structure, and of a map in an object, give 0 in Verilator 5.050.
+- Verilator 5.050 fails at many streams into or from a row of an array (C++ that doesn't compile, or wrong bits), and walks the array that
+  a function of `real` elements returns in the wrong order. The generator writes few such rows, except with `--known-faults`.
