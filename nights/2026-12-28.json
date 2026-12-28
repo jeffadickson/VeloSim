@@ -1929,6 +1929,118 @@
      "885: const bool t0 = _wait_pc0 == 0ULL && ((!c0 && _wait_last0));": 1.9,
      "878: void eval_p0() {": 1.8
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.17,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.03,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 32,
+    "only_velosim": 4,
+    "only_verilator": 0,
+    "bytes": 20728106
+   }
+  },
+  "NoC-8x8": {
+   "program": "random flits through 64 routers",
+   "started": "00:30",
+   "build": {
+    "velosim": {
+     "elaborate": 0.5,
+     "generate": 1.4,
+     "compile": 11.8
+    },
+    "verilator": {
+     "verilate": 3.4,
+     "compile": 23.9
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 1028
+   },
+   "speed": {
+    "velosim": {
+     "rate": 65905.16448091001,
+     "slowest": 65102.47992691456,
+     "fastest": 66396.7028378323,
+     "cycles": 299727,
+     "seconds": 4.548,
+     "start": 0.002,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 49234.889302156036,
+     "slowest": 48282.302862851655,
+     "fastest": 49469.44628150995,
+     "cycles": 209070,
+     "seconds": 4.246,
+     "start": 0.003,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.43,
+    "windows_before": 18.0,
+    "windows_between": [
+     40.0,
+     18.0,
+     22.0,
+     30.0
+    ],
+    "others": 0.04,
+    "windows_after": 29.0
+   },
+   "hot": {
+    "samples": 1129,
+    "functions": {
+     "_shared0": 28.3,
+     "_settle_plain0": 19.2,
+     "commit0": 12.2,
+     "_clocked29": 1.2,
+     "_clocked41": 1.0,
+     "_clocked46": 1.0,
+     "_clocked15": 1.0,
+     "_clocked11": 0.9,
+     "_clocked62": 0.9,
+     "_clocked49": 0.9
+    },
+    "lines": {
+     "40: [[gnu::always_inline]] void push_back(T&& w) { word_ |= bit_; std::vector<T>::push_back(std::move(w)); }": 2.1,
+     "23703: v18 = static_cast<uint64_t>(((((vsim_slice_shr(static_cast<uint64_t>(v1), static_cast<int64_t>(vsim_sext((static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(4), 32)) * static_cast<uint64_t>(vsim_sext(0x3ULL, 32))), 64))) & 0x7ULL)) == 4U": 0.7,
+     "23629: v17 = static_cast<uint64_t>(((((vsim_slice_shr(static_cast<uint64_t>(v1), static_cast<int64_t>(vsim_sext((static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(3), 32)) * static_cast<uint64_t>(vsim_sext(0x3ULL, 32))), 64))) & 0x7ULL)) == 4U": 0.4,
+     "99439: void _clocked49() {": 0.4,
+     "23407: v7 = static_cast<uint64_t>(((((vsim_slice_shr(static_cast<uint64_t>(v1), static_cast<int64_t>(vsim_sext((static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(0), 32)) * static_cast<uint64_t>(vsim_sext(0x3ULL, 32))), 64))) & 0x7ULL)) == 4UL": 0.4,
+     "99772: N0.s4335_last = static_cast<uint16_t>((static_cast<uint64_t>(N0.s4335_last) & ~_t68164) | (((static_cast<uint64_t>((vsim_slice_shr(static_cast<uint64_t>(s4336_grant), static_cast<int64_t>((int64_t{_i68157} * 3))) & 0x7ULL)) >> _t68165) << _": 0.3,
+     "93030: }": 0.3,
+     "4644: _coro_sched.call_after(_coro_now(), 5ULL, [](void* m) { static_cast<_Self*>(m)->_clock_0(); }, this, _clock_0_touches);": 0.3,
+     "84589: if (_stores & 0x100ULL) {": 0.2,
+     "74781: const auto _t68295 = (vsim_ard_w(a5_out, static_cast<int64_t>(0x33ULL), 0)).extract_u64(176, 44);": 0.2
+    }
    }
   }
  },
