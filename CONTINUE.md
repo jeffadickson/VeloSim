@@ -54,7 +54,7 @@ Without a solver every constraint seems broken.
   and 48), a race that the generator wrote (1000005192, 1000006005, 1000006111, 1000006722, 1000006886: a counter with `=` in `Timed.cs`, now `<=`), or streams that
   leave out bits, which is illegal or can be read in two ways (1000005331, 1000005443, 1000005890, 1000005988, 1000008007; `Streams.cs` no longer writes them).
   I had called these cured, because `--class` said "nothing".
-- Not judged yet: 2200040131 and what else is in `pending/`, and what Hunter adds. After a merge try each with
+- After a merge try each with
   `generator shrink FILE --against verilator --class` first: "same" means that it is gone. "nothing" means that the shrinker rejects the design, and says why.
   Until now it rejected each design with a function that sets its result bit by bit, so those were never made small.
 - The seven finds of 2026-12-27 are fixed in the front end, with their neighbors, each with a probe: 1000008337 and 1000005838 (`constparts`: `T[1][3:4]`, a
@@ -78,7 +78,8 @@ Without a solver every constraint seems broken.
   1000019682, VeloSim's `==?` with constants, is fixed (front end PR 142, VeloSim PR 304). Of the finds after it none is VeloSim's: 1000024461 (fault 55), 2200060177 (63),
   1000024812 (58, a `pulldown`, which the generator now avoids) and 1000024966 (67, a clocking output that arrives too early). Nothing skips 67 yet; if it comes often, add it to `known.txt`.
 - Since 2026-12-28 a rerun closes an open difference from Icarus only when Icarus agrees. Before, 1000023917 and 1000038813 were closed though they are still there; both are open again.
-  Jeff asked for a break in judging: finds since the morning of 2026-12-28 are in `new/`, not judged.
+- The eleven finds up to the afternoon of 2026-12-28 are judged, on main 3b494f03. Four were VeloSim's and are fixed, each with a probe: 1000033111 (`portsigns`), 1000026771 (`nesteddefaults`,
+  Verilator has this fault too), 1000030083 (`arrayconstants`) and 1000029882 (`inheritedarrays`). 1000025292, 1000027114, 1000027501, 1000028002 and 1000035434 are Verilator's faults, 1000023917 and 1000038813 Icarus's.
 - VeloSim and Verilator print 4'd5 with `%-6b` as `101`, Icarus as `0101`. The standard leaves room, so this isn't counted.
   It no longer writes 17 for tables, 26 for classes in a module (methods that read signals run 4 after the edge), and what was left of 51.
 - A small example can show another fault than the design did. 1000006438 did: it differed only in a line that Verilator still printed after `$finish` in the
@@ -253,6 +254,12 @@ c's t_t, although the single import goes first. It also calls some functions of 
 in parentheses, and `s == s_t'{a:1, b:4}` with items of other sizes. Fixed in the front end alone; probes `parenpatterns` and `patterncompare`, which need a front end from that day or newer.
 The other two designs of that run are Verilator's faults: 72600111 (its build with -O0 agrees with VeloSim) and 72600224 (a weak driver, `assign (weak0, weak1) n = en ? d : 'z`, gives nothing at
 time 0 beside a supply driver that is off: with en = 1 and d = 094 it shows n = 000, and `=== 1'bz`).
+
+**Arrays of objects in logic that feeds itself (2026-12-28, Hunter's 1000029882).** `assign w = f(x);` where `f` reads and writes an array of an object became a settle loop that compared the object's
+`f_f11` in the model: C++ that doesn't compile. `Arr::in_object` marks such arrays, and `outside_model` keeps them out of the comparison, as an object's other properties always were. Static
+ones belong to the model and stay in. Probe `inheritedarrays`. A `$display` in such a function prints several times before time 0 is settled, where Verilator prints once; that was so before.
+Probes for faults of the front end alone, fixed the same day (see its CONTINUE.md): `portsigns`, `nesteddefaults`, `arrayconstants`. They need a front end from that afternoon or newer. Verilator 5.050 gives a
+nested structure the default as a whole and refuses a structure type as key, so those lines of the last two were worked out by hand.
 
 **Open differences.**
 - `release` of a variable that `always_comb` drives: VeloSim shows the driven value at once. By 10.6.2 it keeps the forced value until the block runs again, as in Verilator.
