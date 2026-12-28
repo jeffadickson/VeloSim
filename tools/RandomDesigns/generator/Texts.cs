@@ -67,7 +67,7 @@ public sealed partial class Gen
                     List<string> parts = []; var radix = Pick("", "", "h", "b", "o");
                     for (var left = Between(1, 5); left > 0; left--)
                     {
-                        if (P(0.3)) { var (f, v) = Format(d, 2); parts.Add(Call(f, v)); }
+                        if (P(0.3)) { var (f, v) = Format(d, 2); parts.Add(Call(knownFaults ? f : f.Replace("%-", "%"), v)); }   // the minus sign stays for the values without a format too
                         else parts.Add(Pick(Number(Bits(), d, radix == ""), Number(Bits(), d, radix == ""), $"\"{Word()}\"", RealOf(d), Text(d), "$time"));
                     }
                     if (P(0.6)) body.Add($"$swrite{radix}({s}, {Join(parts)});");
