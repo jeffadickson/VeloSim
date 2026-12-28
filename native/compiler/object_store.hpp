@@ -3,11 +3,17 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
+#include <string_view>
 
 namespace velosim::compiler {
 
-/// A folder of objects, each under the key of everything it was made from. Several programs can use it at once: an entry
+/// The folder for everything that later builds can use again: VELOSIM_CACHE, or the usual place of the system. Throws
+/// std::runtime_error if there is none.
+std::filesystem::path cache_root();
+
+/// A folder of compiled objects and generated models, each under the key of everything it was made from. Several programs can use it at once: an entry
 /// appears complete or not at all, and it is checked before use. Trouble with the folder is never an error, only a miss.
 class ObjectStore {
 public:
@@ -15,8 +21,14 @@ public:
     /// Keeps about `limit` bytes. 0: finds and keeps nothing.
     ObjectStore(std::filesystem::path folder, uintmax_t limit);
 
+    /// The store in the cache folder, with the limit of VELOSIM_CACHE_SIZE. Without such a folder it keeps nothing.
+    static ObjectStore of_user();
+
     explicit operator bool() const { return limit_ != 0; }
-    /// Writes the object with this key to `to`. False if there is none. Removes a damaged one.
+    /// The entry with this key, if there is one. Removes a damaged one.
+    std::optional<std::string> get(const std::string& key) const noexcept;
+    void put(const std::string& key, std::string_view object) const noexcept;
+    /// Writes the object with this key to `to`. False if there is none.
     bool fetch(const std::string& key, const std::filesystem::path& to) const noexcept;
     /// Keeps a copy of the object `from`.
     void store(const std::string& key, const std::filesystem::path& from) const noexcept;
