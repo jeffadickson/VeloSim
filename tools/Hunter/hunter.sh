@@ -169,6 +169,12 @@ while ! stopped; do
         printf '#!/bin/sh\nPATH=%s/bin:%s/lib:$PATH WSLENV=PATH/l exec %s/bin/slang.exe "$@"\n' "$SLANG_HOME" "$SLANG_HOME" "$SLANG_HOME" > "$ROOT/slang"
         chmod +x "$ROOT/slang"; "$ROOT/slang" --version > /dev/null 2>&1 && export SLANG=$ROOT/slang
     fi
+    # Arcilator gives one more opinion on hardware. Without it all else works. ARCILATOR=no leaves it out.
+    unset CIRCT
+    if [ "${ARCILATOR:-yes}" = yes ]; then
+        ROOT=$ROOT bash "$SRC/VeloSim/tools/Hunter/setup.sh" arcilator > "$ROOT/arcilator.log" 2>&1 9>&- || say "no Arcilator, see $ROOT/arcilator.log"
+        CIRCT=$(ls -d "$ROOT"/programs/circt-*/bin 2> /dev/null | grep -v '[.]new/' | tail -1); [ -n "$CIRCT" ] && export CIRCT || unset CIRCT
+    fi
     unset GPU; gpu_program
     say "running"
     phase running
