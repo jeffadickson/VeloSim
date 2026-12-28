@@ -358,8 +358,9 @@ private:
         const auto is = [&](std::string_view s) { return name.starts_with("@llvm." + std::string(s)); };
         if (is("lifetime.") || is("assume") || is("dbg.") || is("experimental.noalias") || is("prefetch") || is("invariant.")) return in.result >= 0 ? Scalars{{0u}} : Scalars{};
         if (is("expect") || is("threadlocal.address") || is("launder.") || is("strip.")) return args[0];
-        if (is("memset")) { fill(args[0][0][0], args[1][0][0], low(args[2][0])); return {}; }
-        if (is("memcpy") || is("memmove")) { move(args[0][0][0], args[1][0][0], low(args[2][0])); return {}; }
+        named_ = (is("memset") || is("memcpy") || is("memmove")) && names_words(in, is("memset"));
+        if (is("memset")) { fill(args[0][0][0], args[1][0][0], low(args[2][0])); named_ = false; return {}; }
+        if (is("memcpy") || is("memmove")) { move(args[0][0][0], args[1][0][0], low(args[2][0])); named_ = false; return {}; }
         std::vector<const Type*> from;
         if (in.args.empty()) throw Halt{Stop::Unsupported, name};
         flatten(*in.args[0].type, from);
@@ -508,6 +509,11 @@ void resize(Memory& memory, uint32_t stack_bytes, bool keep_heap) {
     memory.stack = end;
     memory.bytes.resize(end);
     memory.bytes.resize(end + (stack_bytes + 15) / 16 * 16, 0);
+}
+
+bool names_words(const Inst& in, bool set) {
+    const auto known = [&](size_t i) { return in.args[i].local < 0 && !in.args[i].scalars[0].empty(); };
+    return known(0) && (set ? in.args[1].local < 0 : known(1)) && known(2) && in.args[2].scalars[0][0] <= 256 && in.args[0].scalars[0][0] % 4 == 0 && (set || in.args[1].scalars[0][0] % 4 == 0);
 }
 
 Stop interpret(const Module& m, Memory& memory, const std::string& function, std::span<const uint32_t> arguments, std::string* why, Profile* profile) {

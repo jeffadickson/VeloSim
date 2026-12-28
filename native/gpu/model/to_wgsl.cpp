@@ -1062,6 +1062,21 @@ private:
         if (is("memset") || is("memcpy") || is("memmove")) {
             const bool set_ = is("memset"), aligned = in.args[0].align >= 4 && (set_ || in.args[1].align >= 4) && in.args[2].local < 0;
             const uint32_t n = in.args[2].local < 0 ? in.args[2].scalars[0][0] : 0;
+            if (names_words(in, set_)) {
+                const uint32_t to = in.args[0].scalars[0][0], from = in.args[1].scalars[0].empty() ? 0 : in.args[1].scalars[0][0];
+                std::vector<std::string> words;
+                for (uint32_t i = 0; i < n; i += 4) {
+                    if (set_) { words.push_back(num((from & 255) * 0x01010101u)); continue; }
+                    words.push_back("t" + std::to_string(temps_++));
+                    line("let " + words.back() + " = " + load_part("mb", num(from + i), 4, 4) + ";");
+                }
+                for (uint32_t i = 0; i < n; i += 4) {
+                    const uint32_t mask = n - i < 4 ? ~0u >> (32 - 8 * (n - i)) : ~0u;
+                    const std::string at = known_word(to + i);
+                    line(at + " = " + (mask == ~0u ? words[i / 4] : "(" + at + " & " + num(~mask) + ") | (" + words[i / 4] + " & " + num(mask) + ")") + ";");
+                }
+                return true;
+            }
             if (aligned && n % 4 == 0 && n <= 64 && (!set_ || in.args[1].local < 0)) {
                 const std::string at = read1(in.args[0]);
                 std::vector<std::string> words;

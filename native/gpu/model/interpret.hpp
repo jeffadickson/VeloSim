@@ -43,6 +43,9 @@ struct Profile { std::vector<uint32_t> named, reached; };
 /// Calls a function whose arguments are 32-bit numbers. Returns why it stopped, and writes that into the memory.
 Stop interpret(const Module& m, Memory& memory, const std::string& function, std::span<const uint32_t> arguments, std::string* why = nullptr, Profile* profile = nullptr);
 
+/// Whether a memset, memcpy or memmove is short and its addresses are known, so that the shader can name each word.
+bool names_words(const Inst& in, bool set);
+
 /// Functions of the C and C++ runtime that both have.
 enum class Known { No, New, Delete, Copy, Move, Fill, Compare, Length, Zero, One, Nothing, Throw, Text };
 Known known_function(const std::string& name);

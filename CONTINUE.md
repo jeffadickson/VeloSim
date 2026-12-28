@@ -393,7 +393,7 @@ each file does. `velosim_csharp_uhdm --gpu-test` writes the test program. Withou
    to find them, takes only words whose address every instruction names, and stops an instance (`Stop::Register`) if another address leads to one. The test has to be
    compiled with `-O3 -fno-vectorize -fno-slp-vectorize -fno-unroll-loops -mllvm -inline-threshold=1000000`, or the model's functions get its address as an argument. In the
    cloud all results stay right (cpu seed 5, 256 instances, 2000 cycles). A cycle of that design needs 173 reads and 116 writes, 157 and 115 with everything in line; the
-   64 busiest words are 55% of them, of which 44 points of 100 can be kept at the moment. If the GPU then doesn't at least match twelve threads, Hunter stays without it.
+   64 busiest words take 63% of all uses out of the memory, 128 words 84%. More are possible, but a GPU has only so many registers. If the GPU then doesn't at least match twelve threads, Hunter stays without it.
    Next kinds: cache against a plain memory, queues, dividers.
 3. Ideas: `real` in software; big helper functions once in the shader instead of at each call; coroutines as state machines.
 
