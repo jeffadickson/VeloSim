@@ -146,7 +146,7 @@ struct EmitOptions {
     bool gpu_test = false;
     /// Its clocks, resets ("~" in front: active low), inputs that keep the seed, outputs that report a failure, and one that counts checks.
     /// Clocks and resets are found by their usual names if none are given.
-    std::vector<std::string> gpu_clocks, gpu_resets, gpu_seeds, gpu_fails, gpu_counts;
+    std::vector<std::string> gpu_clocks, gpu_resets, gpu_seeds, gpu_fails, gpu_counts, gpu_keeps;
 };
 
 /// Combinational logic that feeds itself, so that one pass over it may not be enough.
