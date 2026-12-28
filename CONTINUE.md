@@ -400,7 +400,8 @@ each file does. `velosim_csharp_uhdm --gpu-test` writes the test program. Withou
    64 busiest words take 63% of all uses out of the memory, 128 words 84%. More are possible, but a GPU has only so many registers. 
    Measured on the PC on 2026-12-27, 1024 copies, million cycles a second: seed 5 from 12.1 to 17.4, seed 1 from 14.6 to 29.2 with 64 registers. Twelve threads do about 37 (one
    thread 3.6, times 10.3 as measured for `simple`), and they get a third slower while the GPU runs. So the GPU doesn't replace the processor on such designs, and Hunter doesn't use
-   it until Jeff decides. More than 64 registers are refused: with 112 seed 5 was wrong in 1016 of 1024 copies on Intel's driver without an error, and right on the software GPU.
+   it unless somebody turns it on. Jeff decided that on 2026-12-27: `on_the_gpu()` in `hunter.cpp` runs one design after another while `OUT/gpu` exists (G in the status window),
+   and `gpu_program()` in `hunter.sh` builds the Windows program with the files in `J:\dev\hunter\gpu-program`. The README of `tools/Hunter` says how it behaves. More than 64 registers are refused: with 112 seed 5 was wrong in 1016 of 1024 copies on Intel's driver without an error, and right on the software GPU.
    A quicker GPU of its own, with its own memory, would change this; so would designs with little state (the state machine ran at 209).
    Next kinds: cache against a plain memory, queues, dividers.
 3. Ideas: `real` in software; big helper functions once in the shader instead of at each call; coroutines as state machines.

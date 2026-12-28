@@ -21,6 +21,17 @@ has run for three hours, during the day. A newer `hunter.sh` takes over then too
 Closing it leaves Hunter running. It closes itself when a newer window opens and when Hunter was stopped. `hunter.sh` copies it to `OUT`, and `powershell -File J:\dev\hunter\hunter.ps1 -Install` makes both start at
 sign-in (`-Uninstall` undoes that). Without the window, `touch OUT/stop` stops Hunter, and everything stands still while `OUT/pause` exists.
 
+### The GPU
+
+Hunter can also run hardware that checks itself on this PC's GPU, a thousand copies of a design at once (`generator gpu`, see ../RandomDesigns/README.md). This is **off**
+until somebody turns it on: press **G** in the status window, or make the file `OUT/gpu`. G again, or removing the file, turns it off at once. It is off again after the next sign-in.
+
+- On an Intel UHD Graphics 630 it slows everything else down by about a third and does less than the processor could in that time, so it is for trying other things, not for speed.
+- It pauses with everything else. The program is a Windows program that can't be suspended, so it ends then, and the design starts again later.
+- A failure is in `new/SEED-gpu`, with the design in `gpu.sv` and the command in `command.txt`. At most three of each kind are kept: "fails only on the GPU" (native/gpu or the
+  driver) and "fails on the processor too" (VeloSim or the design). With each newer VeloSim they are tried again while the GPU is on, and closed when they are gone.
+- It needs wgpu-native in `GPU_HOME` (`OUT/gpu-program`: `include/webgpu`, `lib/wgpu_native.lib`, `bin/wgpu_native.dll`) and LLVM for Windows (`GPU_CLANG`). hunter.sh builds the program there.
+
 ## On another PC
 
 [OTHER-PC.md](OTHER-PC.md) has the steps. In short: copy `setup.cmd`, `setup.ps1` and `setup.sh` into one folder on a Windows PC and double-click `setup.cmd`. It shows what Hunter needs and what is

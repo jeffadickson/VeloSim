@@ -9,7 +9,7 @@ opens, and when Hunter was stopped.
     powershell -File hunter.ps1 -Watch       # no window: hunter.sh runs this to learn whether somebody uses the PC
 
 hunter.sh copies this file to its folder of results, and this script reads and writes only there: status.json (hunter.cpp, every two
-seconds), phase.txt and alive (hunter.sh), pause, stop and window.txt (this script). ASCII only, because Windows PowerShell 5.1 reads it.
+seconds), phase.txt and alive (hunter.sh), pause, stop, gpu and window.txt (this script). ASCII only, because Windows PowerShell 5.1 reads it.
 #>
 param([switch]$NoStart, [switch]$Install, [switch]$Uninstall, [switch]$Once, [switch]$Watch, [string]$Out = $PSScriptRoot,
       [string]$Distro = '', [string]$Command = 'exec ~/velosim-random/src/VeloSim/tools/Hunter/hunter.sh')
@@ -111,6 +111,7 @@ function Format-Status($r) {
         & $line 'Repeats' $d.repeats 'of a failure that is reported'
         & $line 'Compared with Icarus' ($d.icarus_agrees + $d.icarus_differs) "$($d.icarus_differs) differ"
         & $line 'Being shrunk' $d.pending
+        if ($d.gpu -or $d.gpu_designs) { & $line 'On the GPU' $d.gpu_designs "$($d.gpu_wrong) wrong. $(if ($d.gpu) { "On: $(if ($d.gpu_doing) { $d.gpu_doing } else { 'starting' })" } else { 'Off' })" }
         if ($d.faults_of) {
             $per = { param($n, $of) '{0:N1}' -f (1000 * $n / $of) }
             $before = if ($d.faults_before_of) { ", before $(& $per $d.faults_before $d.faults_before_of)" } else { '' }
@@ -124,7 +125,7 @@ function Format-Status($r) {
     } else { '  No counts yet.' }
     '  ' + $c.dim + ($bar * 66) + $c.off
     if ($script:asked) { "  $($c.yellow)Stop Hunter until the next sign-in, and close this window? Press Y to stop, any other key to go on.$($c.off)" }
-    elseif ($r.alive) { "  P pause   R resume   S stop   F failures   Q close this window" }
+    elseif ($r.alive) { "  P pause  R resume  S stop  G GPU $(if (Test-File 'gpu') { 'off' } else { 'on' })  F failures  Q close" }
     else { "  N start   F failures   Q close this window" }
     "  $($c.dim)$(if ($script:message) { $script:message } else { 'Hunter goes on when you close this window.' })$($c.off)"
 }
@@ -156,6 +157,7 @@ try {
                 'P' { if ($alive) { Set-Mark 'pause' $true; $script:message = 'Told Hunter to pause.' } }
                 'R' { if ($alive) { Set-Mark 'pause' $false; $script:message = 'Resumed.' } }
                 'S' { if ($alive) { $script:asked = Get-Date } }
+                'G' { if ($alive) { $on = -not (Test-File 'gpu'); Set-Mark 'gpu' $on; $script:message = if ($on) { 'The GPU is on. Everything else gets slower.' } else { 'The GPU is off.' } } }
                 'N' { if (-not $alive) { Start-Hunter; $script:message = 'Starting Hunter.' } }
                 'F' { Start-Process notepad.exe (Join-Path $Out 'findings.md') }
                 'Q' { exit }
