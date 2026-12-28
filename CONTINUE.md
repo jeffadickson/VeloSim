@@ -308,13 +308,15 @@ old SDK of `src/VeloSim.Core` and its tests are unchanged. The compilers that wo
 - To check a change of compiler settings, build the same `Vt.h` twice and compare `objdump -d` without addresses. For C++20 against C++26 it is equal on 15 designs.
 
 **Step 2, LogForge (this commit).** `docs/messages.md` says how it works, what `VELOSIM_LOG` does and what it costs. The front end's part is in velosim-frontend's CONTINUE.md.
-- LogForge is copied unchanged at commit fb58828 into `external/LogForge` (C++) and, in the front end, `csharp/external/LogForge.StaticLogger`.
+- LogForge is copied unchanged into `external/LogForge` (C++, commit cbd7559) and, in the front end, `csharp/external/LogForge.StaticLogger` (see its README for the commit).
 - New text for the user goes through `vsim_log` in the runtime, in generated code and in the tools, never straight to `std::cerr` or `stderr`.
 - Nothing in `velosim_log.hpp` may be inlined into model logic: inlined, it cost up to 0.6% more instructions per cycle.
-- LogForge's `deferred_async` loses the text of records when its ring is full, so it isn't used. Its queue drops the oldest records when it is full, so `record()` waits for it.
-- LogForge makes a record inside the call that reports it (4 to 8 microseconds: a copy of its settings, the time as text, the JSON text, and a lock that its writing thread
-  also takes for every record). So `Printed` in `velosim_messages.cpp` has a queue and a thread of its own. Three small changes to LogForge made the same records in a third of the time:
-  `logforge-wip/logforge-faster.patch` in the project's files, an experiment that needs LogForge's own tests and Jeff's yes.
+- Since LogForge PR 2 (cbd7559), its own thread makes the JSON text, and `WhenFull::Wait` loses nothing. A sink in the calling thread (`SinkThread::Caller`) makes the call build the
+  whole record again, so with `VELOSIM_LOG` there is none, and `message()` prints itself.
+- `Printed` in `velosim_messages.cpp` keeps its queue and thread in front of LogForge: without them the simulation of a program that prints 2 million lines takes 1.7 to 2.2 s
+  instead of 0.4 to 0.5. LogForge's queue stays at 65,536 records here, so that a crash, which leaves it 0.3 s, still gets them written.
+- PR 290 was tested on Jeff's PC on 2026-12-27, Linux and native Windows: 1,829 tests, all 750 probes, 10 runs with 2 million lines in order. Next: take LogForge's 1304ab9 (its PR 3).
+  Until then a model on Windows with `VELOSIM_LOG=tcp://...` and no viewer running ends late, because every record tries to connect for 2 s.
 
 **Step 3, RailwayForge (this commit).** What reads or writes a file in a model's runtime or in `velosim_coverage` gives a `vsim_log::Result<T>` (`velosim_files.hpp`): `$readmem`,
 `$writemem`, coverage data and learned groups. Nothing in the simulation loop uses it.
