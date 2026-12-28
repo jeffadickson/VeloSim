@@ -14,7 +14,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | Ibex | sorting, CRC, matrices, primes | 2.21M | 2.82M | 1.28x faster (uncertain) | -3% | skipped | same |
 | XuanTie-C910 | cmark | 5.0K | 6.6K | 1.31x faster (uncertain) | +2% | skipped | same |
 | NoC-8x8 | random flits through 64 routers | 49.2K | 65.9K | 1.34x faster (uncertain) | -2% | skipped | same |
-| Vortex | sgemm | 84.9K | 115.4K | 1.36x faster (uncertain) | +1% | skipped | not compared |
+| Vortex | sgemm | 84.9K | 115.4K | 1.36x faster (uncertain) | +1% | skipped | same |
 | VeeR-EH1 | cmark | 187.9K | 255.5K | 1.36x faster (uncertain) | -1% | skipped | same |
 | FFT-parallel | 64 points, 1 block per clock | 502.2K | 693.5K | 1.38x faster (uncertain) | -3% | skipped | same |
 | XuanTie-E902 | cmark | 342.3K | 475.2K | 1.39x faster (uncertain) | -2% | skipped | same as Verilator -O0 |
@@ -58,6 +58,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.4%, line `80443: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x100ULL)) != 0)) { try { seq739(); } catch (const ModelExit&) { if (_finished) throw; } }`
   - 0.4%, line `80451: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x10000ULL)) != 0)) { try { seq751(); } catch (const ModelExit&) { if (_finished) throw; } }`
 
+## Failures
+
+- **Caliptra**: elaborate: elaboration error: VFE_UNRESOLVED_RANGE /home/jeffd/velosim-speed/src/rtlmeter/designs/Caliptra/src/caliptra-rtl/axi_dma_req_if.sv:29 the range of a vector isn't constant, or takes too long to calculate
+
 ## Waveform tools
 
 - FIR-direct (1.1 MB): wavetools same in 0.03 s, WaveForge same in 0.01 s. Values written twice at one time: VeloSim 0, Verilator 0
@@ -87,6 +91,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - VeeR-EH2 (152.3 MB): wavetools same in 6.36 s, WaveForge same in 1.90 s. Values written twice at one time: VeloSim 0, Verilator 0
 - XuanTie-E906 (98.6 MB): wavetools same in 5.87 s, WaveForge same in 1.88 s. Values written twice at one time: VeloSim 0, Verilator 0
 - XuanTie-C906 (17.5 MB): wavetools same in 1.61 s, WaveForge same in 0.58 s. Values written twice at one time: VeloSim 0, Verilator 0
+- Vortex (26.1 MB): wavetools same in 0.51 s, WaveForge same in 0.19 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 

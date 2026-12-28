@@ -3306,7 +3306,43 @@
      "174752: N0.s9361_inp_pipe_valid_q = static_cast<uint8_t>((static_cast<uint64_t>(N0.s9361_inp_pipe_valid_q) & ~_t121650) | (((static_cast<uint64_t>(((static_cast<uint64_t>(s7613_reset_o) != 0) ? 0x0ULL : ((static_cast<uint64_t>(static_cast<uint64_t>": 0.3,
      "60693: { const auto _t114136 = (s4270_data_out);": 0.2
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.51,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.19,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 14104,
+    "only_velosim": 18107,
+    "only_verilator": 1180,
+    "bytes": 26084131
    }
+  },
+  "Caliptra": {
+   "program": "sha3",
+   "started": "01:16",
+   "build": {},
+   "failure": "elaborate: elaboration error: VFE_UNRESOLVED_RANGE /home/jeffd/velosim-speed/src/rtlmeter/designs/Caliptra/src/caliptra-rtl/axi_dma_req_if.sv:29 the range of a vector isn't constant, or takes too long to calculate"
   }
  },
  "not_run": [],
