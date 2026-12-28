@@ -3424,9 +3424,21 @@
      "486339: template <class T, size_t N> static inline T vsim_ard_w(const std::array<T, N>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo); return k < N ? a[k] : T{}; }": 0.2,
      "2640585: s313690_r0_dout_tmp.set_u64(_t769979, 1, ((((R0.s313689_collision_ff).bit(vsim_sext(static_cast<uint64_t>(s313687_a), 32)) | ((static_cast<uint64_t>(static_cast<uint64_t>(R0.s313647_ra_lat) == static_cast<uint64_t>(R0.s313644_wa_lat)) & sta": 0.2
     }
+   },
+   "waves": {
+    "equal": false,
+    "first": "verilate: stopped after 900 s"
    }
+  },
+  "BlackParrot": {
+   "program": "cmark",
+   "started": "02:18",
+   "build": {},
+   "failure": "elaborate: elaboration error: VFE_UNRESOLVED_RANGE /home/jeffd/velosim-speed/src/rtlmeter/designs/BlackParrot/src/bp/bp_processor.sv:228 the range of a vector isn't constant, or takes too long to calculate"
   }
  },
  "not_run": [],
- "notes": []
+ "notes": [
+  "NVDLA waveforms: verilate: stopped after 900 s"
+ ]
 }

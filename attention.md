@@ -1,12 +1,13 @@
 # To look at after the speed run 2026-12-28
 
-8 open. The run is still going.
+9 open. The run is still going.
 
 - **BlackParrot** wrong result since 2026-12-26, last run 2026-12-27: check: 5420 cycles, Verilator 5481
-- **NVDLA** waveforms differ since 2026-12-26, last run 2026-12-27: verilate: stopped after 900 s
+- **NVDLA** waveforms differ since 2026-12-26, last run 2026-12-28: verilate: stopped after 900 s
 - **OpenTitan** waveforms differ since 2026-12-26, last run 2026-12-27: 0 chip_sim_tb.u_dut.top_earlgrey.spi_device_passthrough_req [12:0] 0010100000001 != 0010100000000 (not compared with Verilator -O0: compile: no time left tonight)
 - **XiangShan** waveforms differ since 2026-12-25, last run 2026-12-25: 0 tb.top.l_soc.misc.debugModule.debug.dmOuter.dmiBypass.bar.bypass_reg 0 != 1
 - **Caliptra** failed since 2026-12-28, last run 2026-12-28: elaborate: elaboration error: VFE_UNRESOLVED_RANGE /home/jeffd/velosim-speed/src/rtlmeter/designs/Caliptra/src/caliptra-rtl/axi_dma_req_if.sv:29 the range of a vector isn't constant, or takes too long to calculate
+- **BlackParrot** failed since 2026-12-28, last run 2026-12-28: elaborate: elaboration error: VFE_UNRESOLVED_RANGE /home/jeffd/velosim-speed/src/rtlmeter/designs/BlackParrot/src/bp/bp_processor.sv:228 the range of a vector isn't constant, or takes too long to calculate
 - **AXI-Crossbar** behind Verilator since 2026-12-25, last run 2026-12-28: 0.91 of Verilator's speed
   - Functions: `eval_p0` 10%, `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 7%, `_settle_part27` 4%
   - 0.6%, line `80439: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x10ULL)) != 0)) { try { seq733(); } catch (const ModelExit&)`
@@ -20,7 +21,7 @@
   - 0.3%, line `1377546: _now83475_ = vsim_rt::WideJoin<4096>().u64(0, 64, (static_cast<uint64_t>(s79265_data_next_0) | (stati`
   - 0.2%, line `1288588: if (((static_cast<uint64_t>(_now32840_) & static_cast<uint64_t>(static_cast<uint64_t>(_now32839_) == `
 
-## Merges between the good run of 2026-12-27 and that of 2026-12-28: Caliptra
+## Merges between the good run of 2026-12-27 and that of 2026-12-28: Caliptra, BlackParrot
 
 - VeloSim 0eb17aa3 #303: Hunter: four more faults of Verilator
 - VeloSim b4585115 #302: velosim-gpu-model: keep the busiest words in registers

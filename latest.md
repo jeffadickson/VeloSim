@@ -34,7 +34,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | SHA256 | hashes blocks | 4.85M | 12.55M | 2.58x faster (uncertain) | -3% | skipped | same |
 | ModExp | 1,024-bit exponentiations | 2.83M | 11.25M | 3.98x faster (uncertain) | -1% | skipped | same |
 | FIR-direct | 64 taps, 1 channel | 4.08M | 18.76M | 4.60x faster (uncertain) | +9% | skipped | same |
-| NVDLA | conv | 1.3K | 9.2K | 7.10x faster (uncertain) | +4% | skipped | not compared |
+| NVDLA | conv | 1.3K | 9.2K | 7.10x faster (uncertain) | +4% | skipped | differ |
 
 ## Slower than the last time
 
@@ -59,9 +59,14 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.4%, line `80443: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x100ULL)) != 0)) { try { seq739(); } catch (const ModelExit&) { if (_finished) throw; } }`
   - 0.4%, line `80451: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x10000ULL)) != 0)) { try { seq751(); } catch (const ModelExit&) { if (_finished) throw; } }`
 
+## Notes
+
+- NVDLA waveforms: verilate: stopped after 900 s
+
 ## Failures
 
 - **Caliptra**: elaborate: elaboration error: VFE_UNRESOLVED_RANGE /home/jeffd/velosim-speed/src/rtlmeter/designs/Caliptra/src/caliptra-rtl/axi_dma_req_if.sv:29 the range of a vector isn't constant, or takes too long to calculate
+- **BlackParrot**: elaborate: elaboration error: VFE_UNRESOLVED_RANGE /home/jeffd/velosim-speed/src/rtlmeter/designs/BlackParrot/src/bp/bp_processor.sv:228 the range of a vector isn't constant, or takes too long to calculate
 
 ## Waveform tools
 
