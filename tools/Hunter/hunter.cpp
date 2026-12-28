@@ -539,6 +539,8 @@ static vector<Finding> judge(const fs::path& folder, const Plan& p, bool small =
             else if (found[0].group == "CHECK" || both_fatal) found[0].group = "REFUSED";   // neither accepts it
         } else if (third.is_ok()) {
             if (const auto d = first_difference(base.value(), third.value()); d.empty()) found.push_back({"ICARUS", "icarus", "agrees", ""});
+            // The design checks itself. If only Icarus breaks one of its rules, such as the value of a net with several drivers, the fault is there.
+            else if (has(third.value(), "RULE") && !has(base.value(), "RULE")) found.push_back({"REFUSED", "icarus", "Icarus breaks a rule", d});
             else if (has(third.value(), "x") || has(third.value(), "X")) found.push_back({"REFUSED", "icarus", "Icarus gives an x", d});
             else found.push_back({"CHECK", "icarus", "DIFFERENT", d + " (Verilator refuses it)"});
         } else found.push_back({"REFUSED", "icarus", third.error().kind, brief(third.error().text)});
@@ -575,6 +577,7 @@ static vector<Finding> judge(const fs::path& folder, const Plan& p, bool small =
         const Outcome third = icarus(folder);
         if (third.is_err()) found.push_back({"REFUSED", "icarus", third.error().kind, brief(third.error().text)});
         else if (const auto d = first_difference(base.value(), third.value()); d.empty()) found.push_back({"ICARUS", "icarus", "agrees", ""});
+        else if (has(third.value(), "RULE") && !has(base.value(), "RULE")) found.push_back({"REFUSED", "icarus", "Icarus breaks a rule", d});
         else if (has(third.value(), "x") || has(third.value(), "X")) found.push_back({"REFUSED", "icarus", "Icarus gives an x", d});
         else found.push_back({"CHECK", "icarus", "DIFFERENT", d + " (Verilator agrees with VeloSim)"});   // a new fault of Icarus, or both are wrong
         return found;

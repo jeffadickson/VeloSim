@@ -39,7 +39,8 @@ Without a solver every constraint seems broken.
   A new kind is a method in `Hardware` that writes the design with `Line` and the answers with `Fill`, takes each size with `Size`, and has a case in `Text` and in `Kinds`. Try it with
   Icarus first, then `compare` with all partners. `network` with `LINKS=1` works in VeloSim since 2026-12-28 (probe `laterblocks`).
 - Designs where only Icarus disagrees are reported since 2026-12-27. The 174 logged before were tried again: 155 agree without the known faults of Icarus, 2 more are
-  its faults too, 10 can't be read in the new words, and 7 couldn't be judged. None is VeloSim's fault. If a new fault of Icarus turns up, let `AroundFaults` in `Simulators.cs`
+  its faults too, 10 can't be read in the new words, and 7 couldn't be judged. None is VeloSim's fault.
+  Nets with several drivers get a wrong value in Icarus (1000021767, 1000022317, 1000022423). The designs notice it themselves with `RULE`, and Hunter doesn't report it. If a new fault of Icarus turns up, let `AroundFaults` in `Simulators.cs`
   write it in other words, or add a line with `icarus` to `known.txt` of Hunter's output folder, and list it in the README of `tools/RandomDesigns`.
 - Jeff asked for a break in the evening of 2026-12-26, except for Hunter ("keep up with hunter"): look at new finds at most once an hour, and hand
   VeloSim's faults with a small design to the coordinator. No large new features. Nothing wakes Claude by itself when Hunter finds something.
