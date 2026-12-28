@@ -1,6 +1,6 @@
 # Faults of Verilator 5.050
 
-**58 different faults**, each shown by a small program here that slang takes as legal: 51 wrong results, 2 crashes or endless waits while a
+**59 different faults**, each shown by a small program here that slang takes as legal: 52 wrong results, 2 crashes or endless waits while a
 model runs, 2 internal errors, 2 times C++ that doesn't compile and 1 refusal of legal code. VeloSim gives the right result for all of them.
 `check.sh VERILATOR` runs them all and prints those that a version of Verilator still gets wrong.
 
@@ -64,6 +64,7 @@ model runs, 2 internal errors, 2 times C++ that doesn't compile and 1 refusal of
 | 56 | `(~x) >> n` and `(~x) / n` in 32 bits are calculated as signed if `x` is an element or member of up to 16 bits | wrong result | yes | `56_inverted_element.sv` |
 | 57 | A negative number of up to 31 bits that is shifted by a constant of 32 or more, `r >>> 32`, becomes 0 instead of -1. So does one of 40 bits with `9'd232` | wrong result | yes | `57_long_constant_shift.sv` |
 | 58 | A bit of a `tri0` net that nothing drives is 0, but `net === 1'bz` says that it floats | wrong result | yes | `58_tri0_floats.sv` |
+| 59 | A 0 in a wire that is only a copy of another signal counts as floating in `wire === 1'bz` | wrong result | yes | `59_copied_zero_floats.sv` |
 
 Not counted:
 

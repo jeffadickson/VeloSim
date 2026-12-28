@@ -91,8 +91,8 @@ public sealed partial class Gen
         }
         items.Add(["always_comb begin", .. body.In(), "end"]);
 
-        // Floating bits are only compared with z, never used.
-        var from = n; if (P(0.3)) { from = New("n"); decl.Add($"wire {(w == 1 ? "" : t.Bounds(w) + " ")}{from};"); items.Add([$"assign {from} = {n};"]); }
+        // Floating bits are only compared with z, never used. For Verilator 5.050 each 0 floats in a wire that is only a copy.
+        var from = n; if (P(0.3) && knownFaults) { from = New("n"); decl.Add($"wire {(w == 1 ? "" : t.Bounds(w) + " ")}{from};"); items.Add([$"assign {from} = {n};"]); }
         Sig y = new(New("y"), new Vec(w, P(0.3)), c.Sources()), f = new(New("f"), new Vec(w), c.Sources()); decl.AddRange([$"{y.Decl()};", $"{f.Decl()};"]);
         items.Add([$"assign {y.Name} = {from} & {d};"]); var j = New("i"); var bit = w == 1 ? from : $"{from}[{Each(0, j)}]"; var whole = "";
         if (kind == "tri0" && !knownFaults) items.Add([$"assign {f.Name} = '0;"]);   // always driven. For Verilator 5.050 its bits float
