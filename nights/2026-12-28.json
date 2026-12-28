@@ -2492,6 +2492,88 @@
      "242122: if (((((~static_cast<uint64_t>(s350090_o_reset)) & 0x1ULL) & ((~(((~static_cast<uint64_t>(s12656_winner_0)) & 0x1ULL) | ((~static_cast<uint64_t>(s12657_winner_1)) & 0x1ULL))) & 0x1ULL)) != 0)) {": 0.1
     }
    }
+  },
+  "XuanTie-C910": {
+   "program": "cmark",
+   "started": "00:51",
+   "build": {
+    "velosim": {
+     "elaborate": 28.3,
+     "generate": 97.5,
+     "compile": 179.1
+    },
+    "verilator": {
+     "verilate": 89.6,
+     "compile": 338.5
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 4470
+   },
+   "speed": {
+    "velosim": {
+     "rate": 6583.57232798146,
+     "slowest": 6452.7494197365095,
+     "fastest": 6766.3402719446285,
+     "cycles": 50000,
+     "seconds": 7.595,
+     "start": 0.031,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 5031.300969709786,
+     "slowest": 4558.011310173687,
+     "fastest": 5065.334686771538,
+     "cycles": 12086,
+     "seconds": 2.402,
+     "start": 0.145,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 3.04,
+    "windows_before": 31.0,
+    "windows_between": [
+     23.0,
+     19.0,
+     16.0,
+     30.0
+    ],
+    "others": 0.03,
+    "windows_after": 34.0
+   },
+   "hot": {
+    "samples": 1864,
+    "functions": {
+     "_settle_after": 5.3,
+     "void vsim_rt::commit_groups<true, Vt::NbaRegs0, 1725ul, 20391ul, 27628ul>": 2.8,
+     "_dispatch0_0": 2.5,
+     "mark_readers<unsigned short, 63808UL, 20391UL, 27628UL>": 2.4,
+     "commit0": 2.3,
+     "list_changes<true, Vt::NbaRegs0>": 1.8,
+     "to_ullong": 1.4,
+     "void vsim_rt::mark_changed<true, Vt::NbaRegs0, 20391ul, 27628ul>": 0.8,
+     "_settle_part268": 0.8,
+     "library (library)": 0.6
+    },
+    "lines": {
+     "40: [[gnu::always_inline]] void push_back(T&& w) { word_ |= bit_; std::vector<T>::push_back(std::move(w)); }": 0.5,
+     "1825206: if ((static_cast<uint64_t>(!(static_cast<uint64_t>(s2_rst_b) != 0)) != 0)) {": 0.1,
+     "1703563: if ((static_cast<uint64_t>(!(static_cast<uint64_t>(s191146_idu_rst_b) != 0)) != 0)) {": 0.1,
+     "1553696: if (_stores & 0x80ULL) {": 0.1,
+     "1650613: _now97920_ = static_cast<uint8_t>(static_cast<uint64_t>((static_cast<uint64_t>(static_cast<uint64_t>(s97150_ereg29_wb_vld)) != 0)));": 0.1,
+     "1345440: s22740_amo_inst0_data.set_wide(_t799651, (vsim_rt::Wide<178>::zero().put_u64(0, 32, static_cast<uint64_t>(static_cast<uint64_t>(s22734_amo_amoload_inst_data_0))).put_u64(32, 1, static_cast<uint64_t>(static_cast<uint64_t>(s22734_amo_amoload_": 0.1,
+     "890158: s49022_lch_rdy_aiq1_create1_src_match = static_cast<uint8_t>(((static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint64_t>(s49187_dis_inst3_src_match))) & 0x7ULL)));": 0.1,
+     "1587570: if ((static_cast<uint64_t>(!(static_cast<uint64_t>(s191146_idu_rst_b) != 0)) != 0)) {": 0.1,
+     "1655671: if ((static_cast<uint64_t>(!(static_cast<uint64_t>(s191146_idu_rst_b) != 0)) != 0)) {": 0.1,
+     "667695: v0 = static_cast<uint8_t>(((static_cast<uint64_t>(((((p1).bit(static_cast<int64_t>(static_cast<int32_t>(static_cast<uint32_t>(0x0ULL)))) * 0x7fULL) & 0x0ULL) | (((p1).bit(static_cast<int64_t>(static_cast<int32_t>(static_cast<uint32_t>(0x1UL": 0.1
+    }
+   }
   }
  },
  "not_run": [],

@@ -10,6 +10,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | Servant | cmark | 2.79M | 3.21M | 1.15x faster (uncertain) | +3% | skipped | same |
 | CVFPU | random double and single precision operations | 844.8K | 1.06M | 1.26x faster (uncertain) | -1% | skipped | same |
 | Ibex | sorting, CRC, matrices, primes | 2.21M | 2.82M | 1.28x faster (uncertain) | -3% | skipped | same |
+| XuanTie-C910 | cmark | 5.0K | 6.6K | 1.31x faster (uncertain) | +2% | skipped | not compared |
 | NoC-8x8 | random flits through 64 routers | 49.2K | 65.9K | 1.34x faster (uncertain) | -2% | skipped | same |
 | VeeR-EH1 | cmark | 187.9K | 255.5K | 1.36x faster (uncertain) | -1% | skipped | same |
 | FFT-parallel | 64 points, 1 block per clock | 502.2K | 693.5K | 1.38x faster (uncertain) | -3% | skipped | same |
@@ -30,6 +31,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 
 ## Slower than the last time
 
+- **XuanTie-C910**: 1.31 of Verilator's speed, 1.50 the last time
 - **XiangShan**: 0.80 of Verilator's speed, 0.91 the last time
 
 ## Where VeloSim is behind, worst first
@@ -163,6 +165,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.3%, line `1377546: _now83475_ = vsim_rt::WideJoin<4096>().u64(0, 64, (static_cast<uint64_t>(s79265_data_next_0) | (stati`
   - 0.2%, line `1288588: if (((static_cast<uint64_t>(_now32840_) & static_cast<uint64_t>(static_cast<uint64_t>(_now32839_) == `
   - 0.2%, line `600372: if ((static_cast<uint64_t>(s256258__GEN_6) != 0)) {`
+- **XuanTie-C910**: `_settle_after` 5% (was 6%), `void vsim_rt::commit_groups<true, Vt::NbaRegs0, 1725ul, 20391ul, 27628ul>` 3% (was 1%), `_dispatch0_0` 2% (was 2%), `mark_readers<unsigned short, 63808UL, 20391UL, 27628UL>` 2% (was 4%), `commit0` 2% (was 2%)
+  - 0.5%, line `40: [[gnu::always_inline]] void push_back(T&& w) { word_ |= bit_; std::vector<T>::push_back(std::move(w)); }`
+  - 0.1%, line `1825206: if ((static_cast<uint64_t>(!(static_cast<uint64_t>(s2_rst_b) != 0)) != 0)) {`
+  - 0.1%, line `1703563: if ((static_cast<uint64_t>(!(static_cast<uint64_t>(s191146_idu_rst_b) != 0)) != 0)) {`
 
 ## Uncertain timings
 
@@ -188,5 +194,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - biRISC-V: Windows was 27% busy before the runs, Windows was 27% busy after the runs, Windows was up to 41% busy between the runs
 - Ibex: Windows was 16% busy before the runs, Windows was 19% busy after the runs, Windows was up to 33% busy between the runs
 - XiangShan: Windows was 26% busy before the runs, Windows was 24% busy after the runs, Windows was up to 41% busy between the runs, VeloSim's runs went from 3.2K to 4.0K, Verilator's runs went from 4.1K to 4.9K
+- XuanTie-C910: Windows was 31% busy before the runs, Windows was 34% busy after the runs, Windows was up to 30% busy between the runs
 
 The run was still going when this was written.
