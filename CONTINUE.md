@@ -34,11 +34,11 @@ Without a solver every constraint seems broken.
 - Judged on 2026-12-27 after the move to 35b43c79: nothing is open. 1000013147 was fault 34. 1000012536 and 1000012905 were a race in the design (a task's delay of
   34 ends when a testbench with a period of 13 prints), 1000013132 was a design that is far too large, and the small example of 1000008167 had a rule that is wrong by
   itself. The generator, the shrinker and `hunter.cpp` are changed for these. Models with `g++-14` and with Clang, both C++26 and -O3, were tried by hand and print the same.
-- Working hardware (Jeff asked for it on 2026-12-27): `Hardware.cs`, `Processor.cs` and `Storage.cs` in `tools/RandomDesigns/generator` make state machines, serial ports, processors,
-  transforms, queues and caches of random sizes with testbenches that know the right answers. Two of ten designs of Hunter are such hardware (`hardware` in `hunter.cpp`).
-  Jeff said yes to these further kinds, in this order: arbiters, crossbars and networks; round trips (error correction, encryption, compression); math units; whole small
-  chips. A new kind is a method in `Hardware` that writes the design with `Line` and the answers with `Fill`, takes each size with `Size`, and has a case in `Text` and in `Kinds`. Try it with
-  Icarus first, then `compare` with all partners. Also wanted: judge the designs where only Icarus disagrees (`LOOK` in Hunter's log), group them by cause, and let Hunter skip known causes.
+- Working hardware (Jeff asked for it on 2026-12-27): `Hardware.cs`, `Processor.cs`, `Storage.cs`, `Traffic.cs`, `Codes.cs`, `Numbers.cs` and `Chip.cs` in `tools/RandomDesigns/generator` make all kinds
+  that Jeff said yes to, with random sizes and testbenches that know the right answers. The README of `tools/RandomDesigns` lists them. Two of ten designs of Hunter are such hardware (`hardware` in `hunter.cpp`).
+  A new kind is a method in `Hardware` that writes the design with `Line` and the answers with `Fill`, takes each size with `Size`, and has a case in `Text` and in `Kinds`. Try it with
+  Icarus first, then `compare` with all partners. VeloSim refuses `network` with `LINKS=1`: `row[y+1].col[x].w`, a name in a later block of the outer of two generate loops. The coordinator has the small example.
+  Also wanted: judge the designs where only Icarus disagrees (`LOOK` in Hunter's log), group them by cause, and let Hunter skip known causes.
 - Jeff asked for a break in the evening of 2026-12-26, except for Hunter ("keep up with hunter"): look at new finds at most once an hour, and hand
   VeloSim's faults with a small design to the coordinator. No large new features. Nothing wakes Claude by itself when Hunter finds something.
 - Status windows of earlier runs stayed open. `hunter.ps1` now writes its number to `window.txt`, and older windows see that and close. They close
