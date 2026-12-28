@@ -1,2 +1,4 @@
 verilator	\b1'\([^;]*\) *- *\([^;]*>= *[^;]*>> *[0-9]	Verilator 5.050 calculates (1'(a) - (b >= c)) >> n with too few or too many bits
 verilator	\(-\([^;]*[<>=!]=? [^;]*\)+ *>>>? *[0-9]	Verilator 5.050 calculates (-(a <= b)) >> n with too many bits
+verilator	cb\.v\[(?![^;]*& *3\])[^;]*<= *1	Verilator 5.050 sets another bit when a clocking output is driven outside (fault 60)
+verilator	always @\(r\[[0-9:]+\][^;]*v = r;	Verilator 5.050 runs always @(part of r) v = r for other bits of r too (fault 61)
