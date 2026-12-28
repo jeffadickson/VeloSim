@@ -115,7 +115,8 @@ $G 7 --with hardware:cpu --gpu > gpu.sv           # only the design. The usual d
 - Up to five failing copies of a design are repeated on the processor, and six good ones to see that the GPU calculates right. Each failure has a line: the seed, the
   kind, `fails on both` (VeloSim or the design) or `fails only on the GPU` (native/gpu or the driver), the first wrong cycle, and what both gave.
 - 1024 copies for 300000 cycles each, because more copies are slower on a small GPU: `--instances` and `--cycles` change that. On an Intel UHD Graphics 630 these designs run
-  12 to 20 million cycles a second with 1000 to 2000 copies, 4 to 5 with 4096 and 3 to 4 with 16384, which is no more than one thread of the processor.
+  17 to 29 million cycles a second with 1024 copies, 7 to 21 with 2048, and without registers 3 to 4 with 16384, which is no more than one thread of the processor. Twelve busy
+  threads together do about 37 (estimated from one thread).
 - A copy that never checked anything is a failure too.
 - `--out` gets a folder for each failure, named after the seed: the design, the generated C++, the commands, the VeloSim commit and both results.
 - `--mistake` leaves out one path of the pipeline, to see that it is found: about 110 of 128 copies do within 1000 cycles.

@@ -25,7 +25,7 @@ MODEL.ll is a test program that velosim_csharp_uhdm --gpu-test wrote, compiled w
   --seed N         the first instance gets this seed, the next one the next (1)
   --step N         cycles per call of the GPU; 0: about a third of a second each (0)
   --backend NAME   vulkan, dx12 or metal (the best one)
-  --registers N    keep up to this many words of an instance's memory, the ones used most, in registers (0)
+  --registers N    keep up to this many words of an instance's memory, the ones used most, in registers (0, at most 64)
   --heap N         bytes for what one instance allocates (8192)
   --copies N       how often a function can call itself (2)
   --size-limit N   largest shader in bytes, with every call in line as drivers do it (1000000)
@@ -96,6 +96,7 @@ int run(int argc, char** argv) {
         else if (a.starts_with("-") || !file.empty()) throw std::runtime_error("unknown option " + a);
         else file = a;
     }
+    if (registers > 64) throw std::runtime_error("--registers takes at most 64: Intel's driver gives wrong results without an error with 112 (native/gpu/README.md)");
     if (file.empty() || !instances) { std::cerr << kUsage; return 2; }
 
     std::ifstream in(file, std::ios::binary);

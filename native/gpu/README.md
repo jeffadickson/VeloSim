@@ -94,6 +94,8 @@ What to know before relying on it:
 - **`--registers N`** keeps the N busiest words of an instance's memory in registers during a call. A run of 1000 cycles in the interpreter finds them. Only words
   whose address is known in advance count, so compile the shader's IR with `-O3 -mllvm -inline-threshold=1000000` as well, or the functions of the model get its address as an
   argument. If some instance reaches such a word in another way, all of them run again without registers (`again_without_registers 1`).
+  On the Intel UHD Graphics 630 64 registers make the self-checking processors 1.4 and 2 times as fast. With 112, one of them gave wrong results there without any error, though the
+  same shader is right on the software GPU, so 64 is the limit. Always compare a few instances with the processor, as `generator gpu` does.
 - Windows resets a GPU that is busy for two seconds, so each call is kept to about a third of a second.
 
 | File | What it does |
