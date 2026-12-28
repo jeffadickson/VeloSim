@@ -37,7 +37,7 @@ if nothing ran. To repeat one: `--first SEED --count 1`. `shrink` goes on from i
 | `Streams.cs` | Streaming operators that pack and take apart vectors, arrays, queues, structures and texts, and check their own result (`--with streams`) |
 | `Events.cs` | Named events, edges of parts of a variable, assignments with a wait inside, stopped blocks and processes (`--with events`) |
 | `Timed.cs` | Tasks that wait, clocking blocks, indexes far outside, generate conditions |
-| `Gpu.cs`, `GpuRuns.cs` | The same without a testbench, for thousands of copies on a GPU, see below |
+| `Gpu.cs`, `GpuRuns.cs` | The same without a testbench, for a thousand copies on a GPU, see below |
 | `Hardware.cs`, `Processor.cs`, `Storage.cs`, `Traffic.cs`, `Codes.cs`, `Numbers.cs`, `Chip.cs` | Working hardware of random sizes that checks its own answers (`--with hardware`), see below |
 | `Choices.cs` | All random choices |
 | `Simulators.cs` | Builds and runs the models. Its first lines list the environment variables |
@@ -100,7 +100,7 @@ The first line of a design has its kind and sizes. `shrink` makes it again with 
 
 ## Hardware on a GPU
 
-`gpu` tests hardware that checks itself on a GPU: thousands of copies of one design at the same time, each with random programs of its own. So far there is
+`gpu` tests hardware that checks itself on a GPU: about a thousand copies of one design at the same time, each with random programs of its own. So far there is
 `hardware:cpu`: the simple processor beside the one with a pipeline, which must agree on the place and result of each instruction. A copy takes a new program after
 64 instructions.
 
@@ -114,6 +114,8 @@ $G 7 --with hardware:cpu --gpu > gpu.sv           # only the design. The usual d
   time was up. The last line is `GPU_RESULT PASS|FAIL|INCOMPLETE` with counts.
 - Up to five failing copies of a design are repeated on the processor, and six good ones to see that the GPU calculates right. Each failure has a line: the seed, the
   kind, `fails on both` (VeloSim or the design) or `fails only on the GPU` (native/gpu or the driver), the first wrong cycle, and what both gave.
+- 1024 copies for 300000 cycles each, because more copies are slower on a small GPU: `--instances` and `--cycles` change that. On an Intel UHD Graphics 630 these designs run
+  12 to 20 million cycles a second with 1000 to 2000 copies, 4 to 5 with 4096 and 3 to 4 with 16384, which is no more than one thread of the processor.
 - A copy that never checked anything is a failure too.
 - `--out` gets a folder for each failure, named after the seed: the design, the generated C++, the commands, the VeloSim commit and both results.
 - `--mistake` leaves out one path of the pipeline, to see that it is found: about 110 of 128 copies do within 1000 cycles.

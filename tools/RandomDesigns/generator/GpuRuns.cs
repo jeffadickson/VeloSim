@@ -4,7 +4,7 @@ using System.Globalization;
 namespace RandomDesigns;
 
 /// <summary>
-/// Runs hardware that checks itself on a GPU, thousands of copies of each design with random programs of their own, and repeats what fails on the processor.
+/// Runs hardware that checks itself on a GPU, about a thousand copies of each design with random programs of their own, and repeats what fails on the processor.
 /// Needs VFE, READER and GPU in the environment: the last is velosim-gpu-model (native/gpu/README.md), also a Windows program when this runs in WSL.
 /// </summary>
 public sealed class GpuRuns(Simulators sim, string kind, string keep, double minutes, int instances, int cycles, string backend, bool mistake)
@@ -53,10 +53,22 @@ public sealed class GpuRuns(Simulators sim, string kind, string keep, double min
             }
             catch (TimeUp) { late = true; }
             catch (Exception e) { broken++; Console.WriteLine($"{seed} {kind} couldn't run: {e.Message}"); Keep(seed, e.Message); }
-            finally { try { Directory.Delete(folder, true); } catch (IOException) { } }
+            finally { Remove(folder); }
         }
         Console.WriteLine($"GPU_RESULT {(wrong > 0 ? "FAIL" : late || broken > 0 ? "INCOMPLETE" : "PASS")} {right} designs right, {wrong} wrong, {broken} couldn't run{(late ? ", then the time was up" : "")}; {instances} copies of each for {cycles} cycles, {checks} checks, {clock.Elapsed.TotalSeconds:F0} s");
         return wrong > 0 ? 1 : late || broken > 0 ? 2 : 0;
+    }
+
+    /// <summary>Windows holds the files of a GPU program that was just stopped for a moment longer, also when this runs in WSL.</summary>
+    static void Remove(string folder)
+    {
+        for (var i = 0; i < 20; i++)
+        {
+            try { Directory.Delete(folder, true); return; }
+            catch (DirectoryNotFoundException) { return; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Thread.Sleep(250); }
+        }
+        Console.Error.WriteLine($"generator: {folder} couldn't be removed");
     }
 
     (bool Bad, ulong Checks) One(long seed)
@@ -95,7 +107,14 @@ public sealed class GpuRuns(Simulators sim, string kind, string keep, double min
     {
         var to = Path.Combine(keep, $"{seed}"); Directory.CreateDirectory(to);
         foreach (var name in new[] { "t.sv", "test.cpp", "Vt.h", "gpu.txt", "both.txt" }) if (Path.Combine(folder, name) is var from && File.Exists(from)) File.Copy(from, Path.Combine(to, name), true);
-        string commit; try { commit = Simulators.Sh(["git", "-C", sim.Source, "describe", "--always", "--dirty", "--abbrev=40"], folder, 20, false).Text.Trim(); } catch (System.ComponentModel.Win32Exception) { commit = "unknown"; }
+        // Only the generator's folder is searched for changes: the whole repository takes minutes on a Windows drive under WSL.
+        string commit;
+        try
+        {
+            commit = Simulators.Sh(["git", "-C", sim.Source, "rev-parse", "HEAD"], folder, 20, false) is { Code: 0 } r ? r.Text.Trim() : "unknown";
+            if (Simulators.Sh(["git", "-C", sim.Source, "diff", "--quiet", "HEAD", "--", "native/compiler"], folder, 20, false).Code == 1) commit += " with changes in native/compiler";
+        }
+        catch (System.ComponentModel.Win32Exception) { commit = "unknown"; }
         File.WriteAllLines(Path.Combine(to, "about.txt"), [$"design {seed} {kind}{(mistake ? " with a planted mistake" : "")}", $"VeloSim {commit}", .. why == null ? Array.Empty<string>() : [$"couldn't run: {why}"], "", .. commands]);
     }
 }

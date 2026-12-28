@@ -14,7 +14,7 @@ const string Help = """
     generator own REPOSITORY FOLDER [--skip REGEX]                              one file for each testbench of a repository
     generator icarus FOLDER     what Icarus says about FOLDER/t.sv, in words that go around its known faults (left there as icarus.sv)
     generator SEED --with hardware:cpu --gpu > gpu.sv                           the same hardware with a module that checks itself instead of a testbench
-    generator gpu FROM TO [--with hardware:cpu] [--minutes 10] [--instances 16384] [--cycles 20000] [--backend vulkan] [--out random-gpu] [--mistake]
+    generator gpu FROM TO [--with hardware:cpu] [--minutes 10] [--instances 1024] [--cycles 300000] [--backend vulkan] [--out random-gpu] [--mistake]
         runs these on the GPU and repeats failures on the processor. Ends with 0 (right), 1 (failures) or 2 (couldn't run, or time up)
     generator blame FOLDER --root ROOT [--against PARTNER] [--back 120] [--jobs 3]     which merge brought Hunter's failure in FOLDER
     generator reached FROM TO | FOLDER [--out reached] [--jobs 4] [--size 0.3] [--four] [--with KINDS] [--each] [--beside FOLDER]     which lines of
@@ -94,7 +94,7 @@ int Run()
         }
         case ["gpu", var a, var b]:
         {
-            var minutes = Number("--minutes", 10.0); int instances = Number("--instances", 16384), cycles = Number("--cycles", 20000); string with = Text("--with", "hardware:cpu"), keep = Text("--out", "random-gpu"), backend = Text("--backend", ""); var mistake = Flag("--mistake"); Done();
+            var minutes = Number("--minutes", 10.0); int instances = Number("--instances", 1024), cycles = Number("--cycles", 300000); string with = Text("--with", "hardware:cpu"), keep = Text("--out", "random-gpu"), backend = Text("--backend", ""); var mistake = Flag("--mistake"); Done();
             return new GpuRuns(new(), with, keep, minutes, instances, cycles, backend, mistake).Designs(Seed(a), Seed(b));
         }
         case ["blame", var folder]:
