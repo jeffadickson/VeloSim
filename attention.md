@@ -6,10 +6,10 @@
 - **NVDLA** waveforms differ since 2026-12-26, last run 2026-12-27: verilate: stopped after 900 s
 - **OpenTitan** waveforms differ since 2026-12-26, last run 2026-12-27: 0 chip_sim_tb.u_dut.top_earlgrey.spi_device_passthrough_req [12:0] 0010100000001 != 0010100000000 (not compared with Verilator -O0: compile: no time left tonight)
 - **XiangShan** waveforms differ since 2026-12-25, last run 2026-12-25: 0 tb.top.l_soc.misc.debugModule.debug.dmOuter.dmiBypass.bar.bypass_reg 0 != 1
-- **AXI-Crossbar** behind Verilator since 2026-12-25, last run 2026-12-27: 0.91 of Verilator's speed
-  - Functions: `eval_p0` 9%, `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 6%, `_settle_part27` 5%
-  - 0.5%, line `79931: bool _launched = _coro_nba_pending; // By a process that suspends`
-  - 0.5%, line `80445: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x400ULL)) != 0)) { try { seq742(); } catch (const ModelExit&`
+- **AXI-Crossbar** behind Verilator since 2026-12-25, last run 2026-12-28: 0.91 of Verilator's speed
+  - Functions: `eval_p0` 10%, `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 7%, `_settle_part27` 4%
+  - 0.6%, line `80439: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x10ULL)) != 0)) { try { seq733(); } catch (const ModelExit&)`
+  - 0.5%, line `79929: bool _launched = _coro_nba_pending; // By a process that suspends`
 - **HammerBlade** behind Verilator since 2026-12-26, last run 2026-12-27: 0.39 of Verilator's speed
   - Functions: `_settle_after` 8%, `eval_p0` 4%, `_settle_part245` 3%
   - 0.4%, line `33642: }`
