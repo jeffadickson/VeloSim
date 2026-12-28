@@ -16,7 +16,7 @@ Without any setting nothing looks different. Messages go to stderr, and `$displa
 Each line is a JSON record with time, level, logger and text. The logger is `velosim` for messages and `design` for what the design prints, which also has the
 simulated time as `SimTime`. A line with `%Error`, `%Warning` or `%Fatal` gets that level. The front end adds the code, file, line and column of a message.
 
-The simulation only copies what it prints to a queue. A thread of low priority makes the records, and LogForge's own thread writes them. Nothing is dropped: with more than 128 MB
+The simulation only copies what it prints to a queue. A thread of low priority turns that into records, and LogForge's own thread makes and writes the JSON. Nothing is dropped: with more than 128 MB
 waiting, the simulation makes records itself. At the end, also after `$fatal` or a crash, the program writes what is left before it exits.
 After a crash that takes at most 10 seconds. If the program is killed from outside, what still waits is missing.
 
@@ -25,8 +25,7 @@ After a crash that takes at most 10 seconds. If the program is killed from outsi
 Measured on 2026-12-27 with Clang 19 in the cloud.
 
 - Without `VELOSIM_LOG`, FIR-bank and PicoRV32 execute as many instructions per clock cycle as before, and 3 million `$display` lines take 1.4 s as before.
-- With it, the simulation isn't held up: a program that prints 2 million lines finished its loop in 0.3 s. The records take LogForge about 8 microseconds each on a
-  busy machine, so writing the file went on for another 16 s, partly after the end of the simulation.
+- With it, the simulation isn't held up: a program that prints 2 million lines finished its loop in about 0.5 s, and its file was complete 2.8 to 3.1 s after the start.
 
 ## For developers
 
