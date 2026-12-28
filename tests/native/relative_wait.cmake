@@ -22,7 +22,7 @@ module t;
   end
 endmodule
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --binary --timing --top t --Mdir "${root}/model"
+execute_process(COMMAND "${CC_MODEL}" --calendar --binary --timing --top t --Mdir "${root}/model"
   "${root}/relative.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 150)
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "relative build ${rc} ${err}")
@@ -73,7 +73,7 @@ int main() {
     }
 }
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --cc --exe --build --top t --prefix Vtimer
+execute_process(COMMAND "${CC_MODEL}" --calendar --cc --exe --build --top t --prefix Vtimer
   --verilator-compat --timing --timescale 1ns/1ns --Mdir "${root}/timer"
   "${root}/timer.sv" "${root}/timer.cpp" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 150)
 if(NOT rc STREQUAL "0")

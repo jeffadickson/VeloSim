@@ -21,7 +21,7 @@ module t;
   end
 endmodule
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --binary --top t --timing --Mdir "${root}/model"
+execute_process(COMMAND "${CC_MODEL}" --calendar --binary --top t --timing --Mdir "${root}/model"
   "${root}/calendar.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 150)
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "calendar build ${rc} ${err}")
@@ -43,7 +43,7 @@ module t;
   initial #3 $display("%0d %0d", $time, a);
 endmodule
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --binary --top t --timing --Mdir "${root}/simple"
+execute_process(COMMAND "${CC_MODEL}" --calendar --binary --top t --timing --Mdir "${root}/simple"
   "${root}/simple.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 150)
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "simple clock build ${rc} ${err}")
@@ -100,7 +100,7 @@ int main() {
     return fresh.gotFinish() && fresh.gotError() && !missed.eventsPending() ? 0 : 3;
 }
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --cc --exe --build --top t --prefix Vapi
+execute_process(COMMAND "${CC_MODEL}" --calendar --cc --exe --build --top t --prefix Vapi
   --verilator-compat --timing --Mdir "${root}/api" "${root}/api.sv" "${root}/api.cpp"
   RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 150)
 if(NOT rc STREQUAL "0")
@@ -113,7 +113,7 @@ endif()
 
 # A blocking clock transition must sample pre-NBA data. An NBA clock
 # samples committed data. Both transitions share the same native model.
-execute_process(COMMAND "${CC_MODEL}" --binary --top t --timing --verilator-compat
+execute_process(COMMAND "${CC_MODEL}" --calendar --binary --top t --timing --verilator-compat
   --Mdir "${root}/finite" "${CMAKE_CURRENT_LIST_DIR}/finite_edges.sv"
   RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 120)
 if(NOT rc STREQUAL "0")
@@ -133,7 +133,7 @@ module t(input bit clk);
   always @(posedge clk) b<=a;
 endmodule
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --cc --timing --verilator-compat --top t
+execute_process(COMMAND "${CC_MODEL}" --calendar --cc --timing --verilator-compat --top t
   --Mdir "${root}/external" "${root}/external.sv"
   RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 30)
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*external.sv:.*external-only edge")

@@ -18,7 +18,7 @@ module t;
   end
 endmodule
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --binary --timing --top t --Mdir "${root}/model"
+execute_process(COMMAND "${CC_MODEL}" --calendar --binary --timing --top t --Mdir "${root}/model"
   "${root}/fork.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 150)
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "fork build ${rc} ${err}")
@@ -31,7 +31,7 @@ endif()
 # Never interpret a different barrier or dynamic control as a plain join.
 function(reject name body)
   file(WRITE "${root}/${name}.sv" "module t; bit a; initial begin ${body} end endmodule\n")
-  execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --timing --top t
+  execute_process(COMMAND "${CC_MODEL}" --calendar --cc --verilator-compat --timing --top t
     --Mdir "${root}/${name}" "${root}/${name}.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
   if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*${name}.sv:" OR EXISTS "${root}/${name}/Vt.h")
     message(FATAL_ERROR "missed ${name} ${rc} ${err}")
@@ -61,7 +61,7 @@ module t;
   end
 endmodule
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --binary --timing --top t --Mdir "${root}/detach"
+execute_process(COMMAND "${CC_MODEL}" --calendar --binary --timing --top t --Mdir "${root}/detach"
   "${root}/detach.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 150)
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "detached build ${rc} ${err}")
@@ -94,7 +94,7 @@ foreach(i RANGE 1 32)
   string(APPEND expected "${now} ${i} ${i}\n")
 endforeach()
 file(WRITE "${root}/barriers.sv" "${source}#1 $finish; end endmodule\n")
-execute_process(COMMAND "${CC_MODEL}" --binary --timing --top t --Mdir "${root}/barriers"
+execute_process(COMMAND "${CC_MODEL}" --calendar --binary --timing --top t --Mdir "${root}/barriers"
   "${root}/barriers.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 150)
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "barriers build ${rc} ${err}")
@@ -127,7 +127,7 @@ module t;
  end
 endmodule
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --binary --timing --top t --Mdir "${root}/calls"
+execute_process(COMMAND "${CC_MODEL}" --calendar --binary --timing --top t --Mdir "${root}/calls"
   "${root}/calls.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 300)
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "task build ${rc} ${err}")
@@ -146,7 +146,7 @@ foreach(name IN ITEMS recursive parameterized)
     set(call "run(1)")
   endif()
   file(WRITE "${root}/${name}.sv" "module t; ${decl} initial ${call}; endmodule\n")
-  execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --timing --top t
+  execute_process(COMMAND "${CC_MODEL}" --calendar --cc --verilator-compat --timing --top t
     --Mdir "${root}/${name}" "${root}/${name}.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 60)
   if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED" OR EXISTS "${root}/${name}/Vt.h")
     message(FATAL_ERROR "missed ${name} ${rc} ${err}")
