@@ -144,9 +144,9 @@ struct EmitOptions {
     /// The model then has only the version of its logic that goes by the clocks: a GPU runs many instances in step, and they
     /// rarely have the same things to skip.
     bool gpu_test = false;
-    /// Its clocks, resets ("~" in front: active low), inputs that keep the seed, and outputs that report a failure.
+    /// Its clocks, resets ("~" in front: active low), inputs that keep the seed, outputs that report a failure, and one that counts checks.
     /// Clocks and resets are found by their usual names if none are given.
-    std::vector<std::string> gpu_clocks, gpu_resets, gpu_seeds, gpu_fails;
+    std::vector<std::string> gpu_clocks, gpu_resets, gpu_seeds, gpu_fails, gpu_counts;
 };
 
 /// Combinational logic that feeds itself, so that one pass over it may not be enough.

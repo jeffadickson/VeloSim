@@ -49,6 +49,7 @@ public sealed partial class Hardware
         int xlen = Size("XLEN", 8, 12, 16, 16, 24, 32, 32, 48, 64), regs = 1 << Size("REGBITS", 2, 3, 4, 5), opbits = Size("OPCODE", 4, 5, 6, 7, 8), imm = Size("IMM", 6, 7, 8, 10, 12, 16), ramw = Size("RAMBITS", 3, 4, 5, 6, 8, 10);
         int beats = 1 << Size("BEATBITS", 0, 0, 1, 2), wait = Size("WAIT", 0, 0, 1, 2, 3), build = Size("BUILD", 0, 1, 1, 2, 2), zero = Size("ZERO", 0, 1), async = Size("ASYNC", 0, 1), length = Size("LENGTH", Range(1, 200));
         int bus = xlen / beats, rb = Log2(regs), iw = opbits + 3 * rb + imm;
+        if (gpu) { Codes(opbits); Parts(async); Simple(async); Pipeline(async); CpuOnGpu(xlen, rb, imm, ramw, wait, zero, async); return; }
         Codes(opbits); var p = Program(length, regs, imm, zero); var pw = Log2(p.Count + 1);
 
         ulong mulk = body.Next() | 1, addk = body.Next();

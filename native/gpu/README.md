@@ -79,8 +79,8 @@ cmp gpu.txt processor.txt
 `--gpu-test` writes a program that gives every input port a random value in each cycle. The first clock has a period of 20 time units, all
 others half its speed. Clocks and resets are found by their usual names; otherwise name them with `--gpu-clock a,b` and `--gpu-reset ~a,b`
 (`~`: active low). `--gpu-seed` names inputs that keep the seed, such as one that chooses a random program, and `--gpu-fail` outputs that report a
-failure. Each line of the results has the seed, whether the simulation ended by itself, a hash of all outputs after every cycle in two numbers, the cycles, and the
-first cycle after which a failure was reported, counted from 1, or 0. The model has no waveforms and only the plain version of its logic.
+failure. `--gpu-count` names an output that counts checks, so that a test that never checked anything doesn't look good. Each line of the results has the seed, whether the simulation ended by itself, a hash of all outputs after every cycle in two numbers, the cycles, and the
+first cycle after which a failure was reported, counted from 1, or 0, and the last count of checks. The model has no waveforms and only the plain version of its logic.
 
 What to know before relying on it:
 

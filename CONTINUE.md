@@ -377,8 +377,9 @@ each file does. `velosim_csharp_uhdm --gpu-test` writes the test program. Withou
    results. The table is in `native/gpu/README.md`. All twelve threads together were not measured, so whether the GPU beats the whole processor is open; it adds to it.
    The program was built with Clang on Windows: `clang++ -std=c++20 -O2 -DVELOSIM_GPU_HAS_WGPU=1 -I prefix/include native/gpu/model/*.cpp` and an import library made from
    the DLL's exports. Files: `J:\dev\velosim-gpu-try` and `~/velosim-gpu-try` in WSL. Jeff allowed the download of wgpu-native there.
-2. Then tests of one design by the thousand: Hunter's hardware needs a top module that checks itself in every cycle and takes its program from the seed, such as the simple
-   processor beside the one with a pipeline. `tools/Hunter` and `tools/RandomDesigns` belong to the thread "Build Hunter, the random design tester": agree with it first.
+2. Done in the cloud: `generator gpu` (tools/RandomDesigns, `Gpu.cs` and `GpuRuns.cs`) tests the simple processor against the pipeline with random programs, repeats failures on
+   the processor and saves them; a planted mistake (`--mistake`) is found. Hunter's thread agreed to this split and connects it to `hunter.cpp` itself, with Hunter's pause and
+   locks. Before that, try it on the PC from WSL with the Windows program as `GPU`. Next kinds: cache against a plain memory, queues, dividers.
 3. Ideas: `real` in software; big helper functions once in the shader instead of at each call; coroutines as state machines.
 
 **Trying it in the cloud.** `export VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json`; wgpu-native from the PyPI wheel wgpu 0.19.3 (`wgpu/resources`, library renamed to

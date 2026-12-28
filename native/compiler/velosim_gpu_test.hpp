@@ -144,7 +144,7 @@ struct Hash {
 
 // What the test found, for the last complete cycle:
 // 0, 1 a hash of all outputs after every cycle; 2 complete cycles; 3 the number of the first cycle after which a port named with
-// --gpu-fail was set, counted from 1, or 0; 7 set if the simulation ended by itself.
+// --gpu-fail was set, counted from 1, or 0; 4 the port named with --gpu-count; 7 set if the simulation ended by itself.
 extern "C" {
 uint32_t gpu_result[8];
 alignas(64) unsigned char gpu_context[sizeof(VerilatedContext)];
@@ -185,6 +185,7 @@ void gpu_run(uint32_t instance, uint32_t first, uint32_t count, uint32_t seed) {
         }
         until(start + 13);
         Ports::sample(m, hash);
+        const uint32_t checks = Ports::count(m);
         const bool failed = Ports::failed(m, vsim_gpu::Any{});
         Ports::clock(m, 0, false);
         m.eval();
@@ -195,6 +196,7 @@ void gpu_run(uint32_t instance, uint32_t first, uint32_t count, uint32_t seed) {
         gpu_result[0] = hash.a;
         gpu_result[1] = hash.b;
         gpu_result[2] = cycle + 1;
+        gpu_result[4] = checks;
         if (failed && !gpu_result[3]) gpu_result[3] = cycle + 1;
     }
 }

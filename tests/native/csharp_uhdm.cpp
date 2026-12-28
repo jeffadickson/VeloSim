@@ -55,7 +55,7 @@ int usage() {
                  "[--no-inline prefix existing-class-dir] [--public-flat-rw] [--four-state] "
                  "[--split-initial basename existing-dir] [--trace] [--no-timing] [--timescale spec] "
                  "[--timescale-override spec] [--no-assert-case] [--no-fold-wires] [--skip-clocked] [--share-code characters] [--learn-groups] [--groups file] [--random-groups number] [--x-assign mode] [--x-initial mode] [--autoflush] [--settle-reads] [--early-disable-iff] [--self-driven] "
-                 "[--gpu-test file] [--gpu-clock names] [--gpu-reset names] [--gpu-seed names] [--gpu-fail names] [--systemc class file] [--pins-bv width] [--pins-sc-uint] [--pins-sc-uint-bool] [--pins-sc-biguint] [--pins-uint8] "
+                 "[--gpu-test file] [--gpu-clock names] [--gpu-reset names] [--gpu-seed names] [--gpu-fail names] [--gpu-count name] [--systemc class file] [--pins-bv width] [--pins-sc-uint] [--pins-sc-uint-bool] [--pins-sc-biguint] [--pins-uint8] "
                  "[--vpi product] [--metacomments file] [--vpi-rules file] [--public-depth levels] [--public-params] [--public-ignore] "
                  "[--savable] [--save-state] [--root-access] [--model-name name] [--stats file] [--make-json file] "
                  "[--coverage-{line,toggle,user,expr,fsm,underscore}] [--trace-coverage] [--coverage-keep-modules] "
@@ -199,9 +199,9 @@ int run(int argc, char** argv) {
             opts.gpu_test = true;
             gpu_path = argv[i + 1];
             i += 2;
-        } else if (arg == "--gpu-clock" || arg == "--gpu-reset" || arg == "--gpu-seed" || arg == "--gpu-fail") {
+        } else if (arg == "--gpu-clock" || arg == "--gpu-reset" || arg == "--gpu-seed" || arg == "--gpu-fail" || arg == "--gpu-count") {
             if (i + 1 >= argc) return usage();
-            auto& names = arg == "--gpu-clock" ? opts.gpu_clocks : arg == "--gpu-reset" ? opts.gpu_resets : arg == "--gpu-seed" ? opts.gpu_seeds : opts.gpu_fails;
+            auto& names = arg == "--gpu-clock" ? opts.gpu_clocks : arg == "--gpu-reset" ? opts.gpu_resets : arg == "--gpu-seed" ? opts.gpu_seeds : arg == "--gpu-fail" ? opts.gpu_fails : opts.gpu_counts;
             std::stringstream list(argv[i + 1]);
             for (std::string name; std::getline(list, name, ',');) if (!name.empty()) names.push_back(name);
             if (names.empty()) return usage();

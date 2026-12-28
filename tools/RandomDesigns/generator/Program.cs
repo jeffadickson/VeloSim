@@ -13,6 +13,9 @@ const string Help = """
     generator vary FILE SEED                                                    a variation of a small design
     generator own REPOSITORY FOLDER [--skip REGEX]                              one file for each testbench of a repository
     generator icarus FOLDER     what Icarus says about FOLDER/t.sv, in words that go around its known faults (left there as icarus.sv)
+    generator SEED --with hardware:cpu --gpu > gpu.sv                           the same hardware with a module that checks itself instead of a testbench
+    generator gpu FROM TO [--with hardware:cpu] [--minutes 10] [--instances 16384] [--cycles 20000] [--backend vulkan] [--out random-gpu] [--mistake]
+        runs these on the GPU and repeats failures on the processor. Ends with 0 (right), 1 (failures) or 2 (couldn't run, or time up)
     generator blame FOLDER --root ROOT [--against PARTNER] [--back 120] [--jobs 3]     which merge brought Hunter's failure in FOLDER
     generator reached FROM TO | FOLDER [--out reached] [--jobs 4] [--size 0.3] [--four] [--with KINDS] [--each] [--beside FOLDER]     which lines of
         VeloSim's generator these seeds, or the designs in FOLDER, reach. --each: how many lines each design adds. --beside: only what
@@ -24,7 +27,7 @@ const string Help = """
     groups2 (the same with made-up groups of logic), O3, vector (O3 with this processor's instructions), gcc, four (four-state, alone).
     """;
 
-Dictionary<string, string> named = []; List<string> plain = []; string[] flags = ["--four", "--plain", "--known-faults", "--class", "--each"];
+Dictionary<string, string> named = []; List<string> plain = []; string[] flags = ["--four", "--plain", "--known-faults", "--class", "--each", "--gpu", "--mistake"];
 for (var i = 0; i < args.Length; i++)
     if (!args[i].StartsWith("--")) plain.Add(args[i]);
     else if (flags.Contains(args[i])) named[args[i]] = "";
@@ -45,7 +48,8 @@ int Run()
     {
         case [var s] when BigInteger.TryParse(s, out var seed):
         {
-            var size = Number("--size", 1.0); bool four = Flag("--four"), known = Flag("--known-faults"), easy = Flag("--plain"); var count = Number("--count", 0); string to = Text("--to", ""), with = Text("--with", ""); Done();
+            var size = Number("--size", 1.0); bool four = Flag("--four"), known = Flag("--known-faults"), easy = Flag("--plain"); var count = Number("--count", 0); string to = Text("--to", ""), with = Text("--with", ""); var gpu = Flag("--gpu"); Done();
+            if (gpu) { Console.Write(Hardware.MakeGpu((long)seed, with)); return 0; }
             if (count == 0) { using var o = Console.OpenStandardOutput(); o.Write(System.Text.Encoding.UTF8.GetBytes(Gen.Make(seed, size, four, known, easy, with))); return 0; }
             if (to == "") throw new Failed("--count needs --to FOLDER");
             Directory.CreateDirectory(to);
@@ -87,6 +91,11 @@ int Run()
                 _ => throw new Failed("reached FROM TO, or reached FOLDER"),
             };
             Reached.Count(new(), designs, four, jobs, to, each, beside); return 0;
+        }
+        case ["gpu", var a, var b]:
+        {
+            var minutes = Number("--minutes", 10.0); int instances = Number("--instances", 16384), cycles = Number("--cycles", 20000); string with = Text("--with", "hardware:cpu"), keep = Text("--out", "random-gpu"), backend = Text("--backend", ""); var mistake = Flag("--mistake"); Done();
+            return new GpuRuns(new(), with, keep, minutes, instances, cycles, backend, mistake).Designs(Seed(a), Seed(b));
         }
         case ["blame", var folder]:
         {
