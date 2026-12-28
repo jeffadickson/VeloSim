@@ -5,6 +5,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 
 | Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Unchanged logic | Waveforms |
 |---|---|---|---|---|---|---|---|
+| HammerBlade | amoadd | 129.0K | 50.6K | 2.5x slower (uncertain) | +1% | skipped | not compared |
 | XiangShan | cmark | 4.8K | 3.8K | 1.2x slower (uncertain) | -17% | skipped | not compared |
 | AXI-Crossbar | random bursts, 8 masters, 8 memories | 292.2K | 265.0K | 1.1x slower (uncertain) | -2% | skipped | same |
 | XuanTie-E906 | cmark | 126.7K | 134.0K | 1.06x faster (uncertain) | -7% | skipped | same as Verilator -O0 |
@@ -44,6 +45,13 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 
 ## Where VeloSim is behind, worst first
 
+- **HammerBlade**, 0.39 of Verilator's speed. Functions: `_settle_after` 8%, `eval_p0` 4%, `_settle_part244` 2%
+  - 0.8%, line `363818: for (int _it = 0; _run[244] | _run[245] | _run[246] | _run[247] | _run[248] | _run[249] | _run[250] | _run[251] | _run[252] | _run[253] | _run[254] | _run[255] | _run[256] | _run[257] | _run[258] | _run[259] | _run[260] | _run[261] | _run[2`
+  - 0.4%, line `363962: if (_live) _apply_live_forces();`
+  - 0.3%, line `54956: ++_sva_pass_count;`
+  - 0.3%, line `54596: ++_sva_pass_count;`
+  - 0.3%, line `363494: if (_moved & 0x8000000000000000ULL) { _run[243] |= 0x400ULL; _run[244] |= 0x5dULL; _run[245] |= 0x7ULL; _run[328] |= 0x80ULL; _run[330] |= 0x108ULL; _run[333] |= 0x108ULL; _run[336] |= 0x108ULL; _run[339] |= 0x8ULL; _run[340] |= 0x1000ULL; `
+  - 0.3%, line `56130: }`
 - **XiangShan**, 0.80 of Verilator's speed. Functions: `void vsim_rt::commit_groups<true, Vt::NbaRegs0, 1130ul, 67258ul, 23140ul>` 11%, `mark_readers<unsigned int, 195392UL, 67258UL, 23140UL>` 3%, `to_ullong` 3%
   - 0.3%, line `1377546: _now83475_ = vsim_rt::WideJoin<4096>().u64(0, 64, (static_cast<uint64_t>(s79265_data_next_0) | (static_cast<uint64_t>(s79266_data_next_1) << 1) | (static_cast<uint64_t>(s79267_data_next_2) << 2) | (static_cast<uint64_t>(s79268_data_next_3) `
   - 0.2%, line `1288588: if (((static_cast<uint64_t>(_now32840_) & static_cast<uint64_t>(static_cast<uint64_t>(_now32839_) == 0x0ULL)) != 0)) {`
@@ -221,6 +229,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 1.7%, line `213: uint64_t bit(int64_t i) const { return (i >= 0 && i < static_cast<int64_t>(Bits)) ? ((w[i >> 6] >> (i & 6`
   - 1.5%, line `2634172: s33230_r0_dout_tmp.set_u64(_t708362, 1, ((((R0.s33229_collision_ff).bit(vsim_sext(static_cast<uint64_`
   - 0.8%, line `2641044: s334081_r0_dout_tmp.set_u64(_t784427, 1, ((((R0.s334080_collision_ff).bit(vsim_sext(static_cast<uint6`
+- **HammerBlade**: `_settle_after` 8% (was 8%), `eval_p0` 4% (was 4%), `_settle_part244` 2% (was 2%), `_settle_part245` 2% (was 3%), `library (library)` 2% (was 1%)
+  - 0.8%, line `363818: for (int _it = 0; _run[244] | _run[245] | _run[246] | _run[247] | _run[248] | _run[249] | _run[250] | `
+  - 0.4%, line `363962: if (_live) _apply_live_forces();`
+  - 0.3%, line `54956: ++_sva_pass_count;`
 
 ## Uncertain timings
 
@@ -254,5 +266,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - XuanTie-C906: Windows was 42% busy before the runs, Windows was 26% busy after the runs, Windows was up to 26% busy between the runs
 - Vortex: Windows was 21% busy before the runs, Windows was 18% busy after the runs, Windows was up to 45% busy between the runs
 - NVDLA: Windows was 26% busy before the runs, Windows was 27% busy after the runs, Windows was up to 44% busy between the runs
+- HammerBlade: Windows was 29% busy before the runs, Windows was 19% busy after the runs, Windows was up to 29% busy between the runs
 
 The run was still going when this was written.

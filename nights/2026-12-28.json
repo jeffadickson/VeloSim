@@ -3435,6 +3435,96 @@
    "started": "02:18",
    "build": {},
    "failure": "elaborate: elaboration error: VFE_UNRESOLVED_RANGE /home/jeffd/velosim-speed/src/rtlmeter/designs/BlackParrot/src/bp/bp_processor.sv:228 the range of a vector isn't constant, or takes too long to calculate"
+  },
+  "HammerBlade": {
+   "program": "amoadd",
+   "started": "02:20",
+   "build": {
+    "velosim": {
+     "elaborate": 4.5,
+     "generate": 19.1,
+     "compile": 44.5
+    },
+    "verilator": {
+     "verilate": 8.0,
+     "compile": 22.3
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    50,
+    50,
+    50,
+    50,
+    16,
+    16,
+    11
+   ],
+   "check": {
+    "cycles": 1182
+   },
+   "speed": {
+    "velosim": {
+     "rate": 50613.13321228468,
+     "slowest": 45562.02638155559,
+     "fastest": 50965.6649943342,
+     "cycles": 226232,
+     "seconds": 4.47,
+     "start": 0.029,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 129047.06170106174,
+     "slowest": 126621.97845776762,
+     "fastest": 129559.24589752218,
+     "cycles": 579838,
+     "seconds": 4.493,
+     "start": 0.09,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.0,
+    "windows_before": 29.0,
+    "windows_between": [
+     28.0,
+     27.0,
+     19.0,
+     29.0
+    ],
+    "others": 0.03,
+    "windows_after": 19.0
+   },
+   "hot": {
+    "samples": 1134,
+    "functions": {
+     "_settle_after": 8.3,
+     "eval_p0": 4.2,
+     "_settle_part244": 2.1,
+     "_settle_part245": 1.9,
+     "library (library)": 1.5,
+     "_settle_part341": 1.4,
+     "void vsim_rt::mark_changed<false, Vt::NbaRegs0, 1287ul, 1792ul>": 1.2,
+     "_settle_part345": 1.2,
+     "_settle_part76": 1.1,
+     "commit0": 1.0
+    },
+    "lines": {
+     "363818: for (int _it = 0; _run[244] | _run[245] | _run[246] | _run[247] | _run[248] | _run[249] | _run[250] | _run[251] | _run[252] | _run[253] | _run[254] | _run[255] | _run[256] | _run[257] | _run[258] | _run[259] | _run[260] | _run[261] | _run[2": 0.8,
+     "363962: if (_live) _apply_live_forces();": 0.4,
+     "54956: ++_sva_pass_count;": 0.3,
+     "54596: ++_sva_pass_count;": 0.3,
+     "363494: if (_moved & 0x8000000000000000ULL) { _run[243] |= 0x400ULL; _run[244] |= 0x5dULL; _run[245] |= 0x7ULL; _run[328] |= 0x80ULL; _run[330] |= 0x108ULL; _run[333] |= 0x108ULL; _run[336] |= 0x108ULL; _run[339] |= 0x8ULL; _run[340] |= 0x1000ULL; ": 0.3,
+     "56130: }": 0.3,
+     "46377: }": 0.3,
+     "48477: }": 0.3,
+     "380081: const bool t15 = (((_rose & 0x400ULL)) != 0);": 0.3,
+     "33753: }": 0.3
+    }
+   }
   }
  },
  "not_run": [],
