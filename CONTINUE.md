@@ -415,7 +415,12 @@ each file does. `velosim_csharp_uhdm --gpu-test` writes the test program. Withou
    and `gpu_program()` in `hunter.sh` builds the Windows program with the files in `J:\dev\hunter\gpu-program`. The README of `tools/Hunter` says how it behaves. More than 64 registers are refused: with 112 seed 5 was wrong in 1016 of 1024 copies on Intel's driver without an error, and right on the software GPU.
    A quicker GPU of its own, with its own memory, would change this; so would designs with little state (the state machine ran at 209).
    Next kinds: cache against a plain memory, queues, dividers.
-3. Ideas: `real` in software; big helper functions once in the shader instead of at each call; coroutines as state machines.
+3. Trial of 2026-12-28 (Jeff: "ah so now we need a verilog based test executive"): `native/gpu/executive`, described in `native/gpu/README.md`, with the test `gpu_executive`. The
+   queue between two clocks of seed 3 (`hardware:fifo`) can't run on the GPU with its usual testbench (the tool stops at "a loop with two entries" in a coroutine). With the
+   executive all 1024 copies equal the processor on the software GPU, 880 find the planted mistake within 5000 steps, and a failing seed fails at the same time in an ordinary
+   simulation and in Icarus. Software GPU: 1024 copies 37, 2048 copies 39 million steps a second; one processor thread does 18. Not measured on the PC's GPU yet.
+   Ask Jeff before making more of it (more designs, `generator gpu --with hardware:fifo`, delays as state machines).
+4. Ideas: `real` in software; big helper functions once in the shader instead of at each call; coroutines as state machines.
 
 **Trying it in the cloud.** `export VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json`; wgpu-native from the PyPI wheel wgpu 0.19.3 (`wgpu/resources`, library renamed to
 `libwgpu_native.so`, headers in `include/webgpu`); configure with `-DVELOSIM_BUILD_GPU=ON -DVELOSIM_GPU_WITH_WGPU=ON -DVELOSIM_WGPU_PREFIX=...`. llvmpipe needs 3 GB for

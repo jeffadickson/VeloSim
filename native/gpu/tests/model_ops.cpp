@@ -130,5 +130,6 @@ struct Ports {
     template <class Hash> static void sample(const Model& m, Hash& h) { h.add(m.sum); }
     template <class Any> static bool failed(const Model& m, Any) { return (m.sum & 1023) == 5; }
     static uint32_t count(const Model& m) { return m.a; }
+    static uint32_t keep(const Model&, unsigned n) { return n; }
 };
 #include "velosim_gpu_test.hpp"

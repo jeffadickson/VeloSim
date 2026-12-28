@@ -345,7 +345,7 @@ public:
                 after += "  " + at + " = " + r + ";\n";
             }
             all += "fn place(a: u32) -> u32 {\n  let w = a >> 2u; let k = w - " + num(low) + ";\n  if (k < " + num(n) + ") { if (((con[" + num(out_.constants.size() / 4) +
-                   " + (k >> 5u)] >> (k & 31u)) & 1u) != 0u) { halt(" + num(static_cast<uint32_t>(Stop::Register)) + ", 0u); } }\n  return w * P.n + tid;\n}\n";
+                   " + (k >> 5u)] >> (k & 31u)) & 1u) != 0u) { halt(" + num(static_cast<uint32_t>(Stop::Register)) + ", a); } }\n  return w * P.n + tid;\n}\n";
             out_.constants.insert(out_.constants.end(), bits.begin(), bits.end());
         }
         for (const unsigned n : wide_) all += wide_helpers(n);
@@ -632,6 +632,14 @@ private:
     std::string load_part(const std::string& space, const std::string& at, unsigned bytes, unsigned align) {
         if (std::isdigit(static_cast<unsigned char>(at[0])) && bytes < 3)
             if (const uint64_t a = std::stoull(at); a < kConstantBase && a % 4 + bytes <= 4) return "((" + known_word(a) + " >> " + num(a % 4 * 8) + ") & " + num(bytes == 1 ? 255 : 65535) + ")";
+        // Across two words, or a word whose alignment the compiler didn't say.
+        if (std::isdigit(static_cast<unsigned char>(at[0])) && bytes != 3 && bytes > 1)
+            if (const uint64_t a = std::stoull(at); a < kConstantBase) {
+                if (bytes == 4 && a % 4 == 0) return known_word(a);
+                std::string all = load_part(space, at, 1, 1);
+                for (unsigned i = 1; i < bytes; ++i) all += " | (" + load_part(space, address(at, i), 1, 1) + " << " + num(i * 8) + ")";
+                return "(" + all + ")";
+            }
         if (bytes == 4) {
             if (align >= 4 && std::isdigit(static_cast<unsigned char>(at[0]))) {
                 const uint64_t a = std::stoull(at);
@@ -693,9 +701,12 @@ private:
                 const unsigned n = std::min(4u, bytes - i);
                 const bool known = std::isdigit(static_cast<unsigned char>(at[0]));
                 const uint64_t a = known ? std::stoull(at) : 0;
-                if (n == 4 && align >= 4 && known) line(known_word(a) + " = " + word(i / 4) + ";");
-                else if (known && n < 3 && a % 4 + n <= 4) {
-                    const uint32_t mask = n == 1 ? 255 : 65535;
+                if (n == 4 && a % 4 == 0 && known) line(known_word(a) + " = " + word(i / 4) + ";");
+                else if (known && a % 4 + n > 4) {
+                    for (unsigned k = 0; k < n; ++k)
+                        line(known_word(a + k) + " = (" + known_word(a + k) + " & " + num(~(255u << ((a + k) % 4 * 8))) + ") | (((" + word(i / 4) + " >> " + num(k * 8) + ") & 255u) << " + num((a + k) % 4 * 8) + ");");
+                } else if (known) {
+                    const uint32_t mask = ~0u >> (32 - 8 * n);
                     line(known_word(a) + " = (" + known_word(a) + " & " + num(~(mask << (a % 4 * 8))) + ") | ((" + word(i / 4) + " & " + num(mask) + ") << " + num(a % 4 * 8) + ");");
                 }
                 else if (n == 4) line(std::string("s_32") + (align >= 4 ? "(" : "x(") + at + ", " + word(i / 4) + ");");

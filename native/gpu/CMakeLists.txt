@@ -79,7 +79,12 @@ if(BUILD_TESTING)
         -DREADER=$<TARGET_FILE:velosim_csharp_uhdm> -DRUNTIME=${CMAKE_CURRENT_SOURCE_DIR}/../compiler
         -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/model_design.sv -DOUT=${CMAKE_CURRENT_BINARY_DIR}/model_design
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/model_design.cmake")
-      set_tests_properties(gpu_model_design PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED")
+      add_test(NAME gpu_executive COMMAND "${CMAKE_COMMAND}" -DCXX=${CMAKE_CXX_COMPILER} -DTOOL=$<TARGET_FILE:velosim-gpu-model>
+        -DREADER=$<TARGET_FILE:velosim_csharp_uhdm> -DRUNTIME=${CMAKE_CURRENT_SOURCE_DIR}/../compiler
+        -DHOST=${CMAKE_CURRENT_SOURCE_DIR}/../../tests/native/csharp_host.cpp
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/executive -DOUT=${CMAKE_CURRENT_BINARY_DIR}/executive
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/executive.cmake")
+      set_tests_properties(gpu_model_design gpu_executive PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED")
     endif()
   endif()
 endif()

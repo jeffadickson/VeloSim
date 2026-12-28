@@ -56,11 +56,15 @@ std::string stop_text(uint32_t stop, uint32_t detail, const std::vector<std::str
     return "stopped for reason " + std::to_string(stop);
 }
 
-/// The words that a short run uses most, if only instructions that name them do.
-std::vector<uint32_t> busiest(const ir::Module& m, ir::Memory memory, uint32_t seed, uint32_t most) {
+/// The words that short runs use most, if only instructions that name them do.
+std::vector<uint32_t> busiest(const ir::Module& m, const ir::Memory& memory, uint32_t seed, uint32_t most) {
     ir::Profile p;
-    const uint32_t args[] = {0, 0, 1000, seed};
-    ir::interpret(m, memory, "@gpu_run", args, nullptr, &p);
+    // Several instances, because one alone rarely shows every address that a calculated one can lead to.
+    for (uint32_t t = 0; t < 4; ++t) {
+        ir::Memory one = memory;
+        const uint32_t args[] = {t, 0, 250, seed};
+        ir::interpret(m, one, "@gpu_run", args, nullptr, &p);
+    }
     p.reached.resize(p.named.size());
     std::vector<uint32_t> words;
     for (uint32_t w = 0; w < p.named.size(); ++w) if (p.named[w] && !p.reached[w]) words.push_back(w);
@@ -164,7 +168,8 @@ int run(int argc, char** argv) {
                       << "\nlongest_call_seconds " << longest << "\ncycles_per_second " << static_cast<double>(instances) * cycles / (t2 - t1) << "\n";
             // The short run doesn't show every address. An instance that met a register is worth nothing, so all run again without them.
             if (in_registers.empty() || std::ranges::find(state.begin(), state.begin() + instances, static_cast<uint32_t>(ir::Stop::Register)) == state.begin() + instances) break;
-            std::cout << "again_without_registers 1\n";
+            const auto met = std::ranges::find(state.begin(), state.begin() + instances, static_cast<uint32_t>(ir::Stop::Register)) - state.begin();
+            std::cout << "again_without_registers 1\nregister_address " << state[instances + static_cast<size_t>(met)] << "\n";
             in_registers.clear();
         }
     }
