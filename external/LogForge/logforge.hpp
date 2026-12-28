@@ -5,7 +5,9 @@
 
 #ifndef _WIN32
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netdb.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #else
@@ -23,6 +25,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -404,6 +407,39 @@ inline bool parse_host_port(const std::string& ep, std::string& host, std::strin
     return true;
 }
 
+// connect() with a limit of three seconds.
+inline bool connect_socket(SocketHandle sock, const sockaddr* address, int length) {
+#ifdef _WIN32
+    u_long nonblocking = 1;
+    ioctlsocket(sock, FIONBIO, &nonblocking);
+    bool connected = connect(sock, address, length) == 0;
+    if (!connected && WSAGetLastError() == WSAEWOULDBLOCK) {
+        fd_set done, failed;
+        FD_ZERO(&done);
+        FD_ZERO(&failed);
+        FD_SET(sock, &done);
+        FD_SET(sock, &failed);
+        timeval limit{};
+        limit.tv_sec = 3;
+        connected = select(0, nullptr, &done, &failed, &limit) > 0 && FD_ISSET(sock, &done);
+    }
+    nonblocking = 0;
+    ioctlsocket(sock, FIONBIO, &nonblocking);
+#else
+    const int flags = fcntl(sock, F_GETFL, 0);
+    fcntl(sock, F_SETFL, flags | O_NONBLOCK);
+    bool connected = connect(sock, address, static_cast<socklen_t>(length)) == 0;
+    if (!connected && errno == EINPROGRESS) {
+        pollfd waiting{sock, POLLOUT, 0};
+        int error = 0;
+        socklen_t size = sizeof(error);
+        connected = poll(&waiting, 1, 3000) == 1 && getsockopt(sock, SOL_SOCKET, SO_ERROR, &error, &size) == 0 && error == 0;
+    }
+    fcntl(sock, F_SETFL, flags);
+#endif
+    return connected;
+}
+
 inline SocketHandle connect_tcp(const std::string& ep) {
     ensure_wsa();
     std::string host, port;
@@ -417,13 +453,27 @@ inline SocketHandle connect_tcp(const std::string& ep) {
     for (addrinfo* p = res; p != nullptr; p = p->ai_next) {
         sock = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
         if (sock == kInvalidSocket) continue;
-        if (connect(sock, p->ai_addr, static_cast<int>(p->ai_addrlen)) == 0) break;
+        if (connect_socket(sock, p->ai_addr, static_cast<int>(p->ai_addrlen))) break;
         close_socket(sock);
         sock = kInvalidSocket;
     }
     freeaddrinfo(res);
     return sock;
 }
+
+// Leaves a viewer alone for a while after a failed attempt that took long. Windows needs two seconds to report a refused
+// connection, and one attempt per record would hold up the file and the shutdown.
+class ConnectPause {
+public:
+    using Clock = std::chrono::steady_clock;
+    bool is_over() const { return Clock::now() >= until_; }
+    void attempt_failed(Clock::time_point started_at) {
+        const auto now = Clock::now();
+        if (now - started_at >= std::chrono::milliseconds(100)) until_ = now + std::chrono::seconds(5);
+    }
+private:
+    Clock::time_point until_{};
+};
 
 // Keeps a removed sink from being called again. A sink may remove itself, so its own thread can lock it twice.
 struct SinkGate {
@@ -1258,8 +1308,10 @@ private:
             std::string payload = line + "\n";
             bool delivered = false;
             for (int attempt = 0; attempt < 2; ++attempt) {
-                if (tcp_sock_ == kInvalidSocket) {
+                if (tcp_sock_ == kInvalidSocket && tcp_pause_.is_over()) {
+                    const auto started_at = ConnectPause::Clock::now();
                     tcp_sock_ = connect_tcp(*cfg_.tcp_endpoint);
+                    if (tcp_sock_ == kInvalidSocket) tcp_pause_.attempt_failed(started_at);
                 }
                 if (tcp_sock_ != kInvalidSocket) {
                     size_t sent = 0;
@@ -1363,6 +1415,7 @@ private:
     bool in_flight_ = false;
     std::thread worker_;
     SocketHandle tcp_sock_ = kInvalidSocket;
+    ConnectPause tcp_pause_;
     std::ofstream file_stream_;
     std::vector<char> file_buf_;
     bool file_dirty_ = false;
