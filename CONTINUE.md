@@ -70,6 +70,9 @@ Without a solver every constraint seems broken.
   55 (`5'(rows >> n)` for a packed array of rows) was known, and has a program now. The generator puts braces around the rows, which prevents it.
   Stores through a virtual interface now happen 4 after the edge, because others see them too early in Verilator (13, seen as 1000011111).
   56 (`(~x) >> n` with a small element `x`) is new, and the generator still writes it. 57 (`r >>> 32` of a negative number of up to 31 bits; seen as 1000013375) is wrong with and without optimization, and no longer written. 58 (undriven bits of `tri0` count as `z`; 1000014895) and 59 (a 0 in a copied wire counts as `z`) aren't written either.
+  60 to 62 are from the evening of 2026-12-27 (1000016429, 1000017209, 1000015811). Hunter's `known.txt` skips 60 and 61, and the generator still writes 62.
+- Open faults of VeloSim that Hunter found on 2026-12-27, handed to the coordinator with small examples: 1000018395 (`logic [79:0] y [2][3]` read through a virtual interface gives 0; a member
+  of such a structure gives C++ that doesn't compile) and 1000017041 (`y[0] = '{f0:1, f1:'1}` with a map `y` that is an argument sets one bit of `f1`).
   It no longer writes 17 for tables, 26 for classes in a module (methods that read signals run 4 after the edge), and what was left of 51.
 - A small example can show another fault than the design did. 1000006438 did: it differed only in a line that Verilator still printed after `$finish` in the
   same time step, and its small example showed number 49. The generator now ends a run with `#1 $finish`. If in doubt,
