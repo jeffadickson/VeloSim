@@ -3524,6 +3524,160 @@
      "380081: const bool t15 = (((_rose & 0x400ULL)) != 0);": 0.3,
      "33753: }": 0.3
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 1.4,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.63,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 42129,
+    "only_velosim": 34694,
+    "only_verilator": 244,
+    "bytes": 82573786
+   }
+  },
+  "OpenPiton": {
+   "program": "dhry",
+   "started": "02:23",
+   "build": {
+    "velosim": {
+     "elaborate": 3.4,
+     "generate": 20.4,
+     "compile": 32.7
+    },
+    "verilator": {
+     "verilate": 10.3,
+     "compile": 29.8
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    612,
+    507,
+    79,
+    79,
+    43,
+    29,
+    27,
+    18,
+    12,
+    9,
+    5,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "check": {
+    "cycles": 4753
+   },
+   "speed": {
+    "velosim": {
+     "rate": 93730.49331767632,
+     "slowest": 92415.97802246496,
+     "fastest": 95223.11590229553,
+     "cycles": 417138,
+     "seconds": 4.45,
+     "start": 0.063,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 79484.59087958369,
+     "slowest": 77753.06824100204,
+     "fastest": 80329.54035828095,
+     "cycles": 359491,
+     "seconds": 4.523,
+     "start": 0.003,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.25,
+    "windows_before": 34.0,
+    "windows_between": [
+     28.0,
+     21.0,
+     25.0,
+     32.0
+    ],
+    "others": 0.03,
+    "windows_after": 26.0
+   },
+   "hot": {
+    "samples": 1126,
+    "functions": {
+     "_settle_part91": 6.3,
+     "_settle_after": 6.1,
+     "commit0": 4.8,
+     "_settle_part92": 4.2,
+     "library (library)": 4.2,
+     "mark_readers<unsigned short, 8832UL, 2041UL, 2187UL>": 3.2,
+     "eval_p0": 3.0,
+     "vsim_rt::Wide<364u> vsim_rt::Wide<2912u>::extract<364u>": 2.9,
+     "_settle_part77": 2.8,
+     "void vsim_rt::commit_groups<false, Vt::NbaRegs0, 110ul, 2041ul, 2187ul>": 2.2
+    },
+    "lines": {
+     "205952: q_a12073_btb_q.push_back({static_cast<uint32_t>(_k), _src[_sk]});": 1.4,
+     "40: [[gnu::always_inline]] void push_back(T&& w) { word_ |= bit_; std::vector<T>::push_back(std::move(w)); }": 0.7,
+     "191019: for (const Nba& w : q_a12089_bht_q) a12089_bht_q[w.idx] = static_cast<uint8_t>((static_cast<uint64_t>(a12089_bht_q[w.idx]) & ~w.mask) | w.val);": 0.6,
+     "164936: for (int _it = 0; _run[71] | _run[72] | _run[73] | _run[74] | _run[75] | _run[76] | _run[77] | _run[78] | _run[79] | _run[80] | _run[81] | _run[82] | _run[83] | _run[84] | _run[85] | _run[86] | _run[87] | _run[88] | _run[89] | _run[90] | _r": 0.6,
+     "191013: { const uint64_t _new = -static_cast<uint64_t>((vsim_rt::stores_change(q_a12073_btb_q, a12073_btb_q)) != 0); _run[22] |= _new & 0x100ULL; _run[36] |= _new & 0x2ULL; }": 0.5,
+     "154100: s12471_rs3_fwd_req = static_cast<uint16_t>((static_cast<uint64_t>(s12471_rs3_fwd_req) & ~_t96477) | (((static_cast<uint64_t>((((static_cast<uint64_t>(((R0.s12454_mem_q).extract<364>(static_cast<int64_t>(static_cast<int32_t>(static_cast<uint": 0.4,
+     "90706: if (!(static_cast<uint64_t>(static_cast<uint64_t>(s12482_i) < (vsim_shl(1ULL, vsim_sext(0x6ULL, 32)) & 0xffffffffULL)) != 0)) break;": 0.4,
+     "164911: _run[72] &= 0x7ffULL;": 0.4,
+     "154110: s12471_rs3_fwd_req = static_cast<uint16_t>((static_cast<uint64_t>(s12471_rs3_fwd_req) & ~_t96492) | (((static_cast<uint64_t>((((static_cast<uint64_t>(((R0.s12454_mem_q).extract<364>(static_cast<int64_t>(static_cast<int32_t>(static_cast<uint": 0.4,
+     "155522: { const uint64_t _new = -static_cast<uint64_t>((!(_was12766 == s12455_mem_n) | !(_was12768 == s12457_issue_en)) != 0); _run[102] |= _new & 0x200000000000ULL; }": 0.4
+    }
    }
   }
  },
