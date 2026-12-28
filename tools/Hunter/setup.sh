@@ -4,6 +4,7 @@
 #     setup.sh            Linux: shows what is missing, asks once, installs it and says how to start Hunter
 #     setup.sh check      only shows it: "ok" or "MISSING", what, and what it is for. Ends with 1 if something is missing
 #     setup.sh root       installs the packages of Ubuntu. As root
+#     setup.sh arcilator  installs only Arcilator. hunter.sh does this by itself
 #     setup.sh user       installs the rest in the home folder, writes ROOT/settings and fetches VeloSim. Not as root
 #
 # MACHINE is the name on every find (the host's name). OUT gets the results. SYNC is yes to send them to GitHub, or file.
@@ -12,9 +13,10 @@ ROOT=${ROOT:-$HOME/velosim-random}
 DOTNET_VERSION=11.0.100
 VERILATOR_COMMIT=848d926ebd4addacacd294dc84e35d9d4ae8078c   # v5.050, as on Jeff's PC. Another version has other faults
 SLANG_VERSION=v12.1 SLANG_SUM=8a6930d28b12f40ec64e511186f4064ec52d518bd40ed520db8843ae57877d1f
+CIRCT_VERSION=1.166.1 CIRCT_SUM=77f9c4e77a8d2b1d4b1437bece7960684272487ca23186660f5fbc313348a7d0
 PACKAGES=(clang clang-19 g++ g++-14 cmake ninja-build make git curl ca-certificates iverilog z3 perl python3 autoconf flex bison help2man libfl-dev zlib1g-dev libicu74 util-linux procps)
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 GIT_TERMINAL_PROMPT=${GIT_TERMINAL_PROMPT:-1}
-VERILATOR_AT=$ROOT/programs/verilator-5.050 SLANG_AT=$ROOT/programs/slang-$SLANG_VERSION
+VERILATOR_AT=$ROOT/programs/verilator-5.050 SLANG_AT=$ROOT/programs/slang-$SLANG_VERSION CIRCT_AT=$ROOT/programs/circt-$CIRCT_VERSION
 
 installed() { dpkg-query -W -f '${Status}' "$1" 2> /dev/null | grep -q "ok installed"; }
 missing_packages() { local p; for p in "${PACKAGES[@]}"; do installed "$p" || echo "$p"; done; }
@@ -28,6 +30,7 @@ check() {
     [ -d "$HOME/.dotnet/sdk/$DOTNET_VERSION" ]; line $? ".NET $DOTNET_VERSION" "for the front end and the generator"
     [ -x "$VERILATOR_AT/bin/verilator" ]; line $? "Verilator 5.050" "to compare with. Built from its source, about 10 minutes"
     "$SLANG_AT/slang" --version > /dev/null 2>&1; line $? "slang $SLANG_VERSION" "tells legal designs from illegal ones"
+    "$CIRCT_AT/bin/arcilator" --version > /dev/null 2>&1; line $? "Arcilator $CIRCT_VERSION" "one more simulator to compare hardware with"
     [ -d "$ROOT/src/VeloSim/.git" ] && [ -s "$ROOT/settings" ]; line $? "VeloSim" "from GitHub, with your sign-in"
     return $bad
 }
@@ -62,6 +65,19 @@ slang() {
     at=$(find "$SLANG_AT.new" -type f -name slang | head -1); [ -n "$at" ] || return 1
     ln -s "${at#"$SLANG_AT.new"/}" "$SLANG_AT.new/slang" 2> /dev/null; chmod +x "$at"; mv "$SLANG_AT.new" "$SLANG_AT"; rm "$f"
 }
+arcilator() {   # from a release of CIRCT, 475 MB. It needs z3's library, which gets a place beside its own, so that nobody has to be root
+    "$CIRCT_AT/bin/arcilator" --version > /dev/null 2>&1 && return 0
+    echo "== Arcilator $CIRCT_VERSION"
+    local f=$ROOT/programs/circt.tar.gz new=$CIRCT_AT.new
+    mkdir -p "$ROOT/programs"
+    fetch https://github.com/llvm/circt/releases/download/firtool-$CIRCT_VERSION/circt-full-shared-linux-x64.tar.gz "$f" && echo "$CIRCT_SUM  $f" | sha256sum -c --quiet || return 1
+    rm -rf "$CIRCT_AT" "$new"; mkdir -p "$new/z3" && tar -xzf "$f" -C "$new" --strip-components=1 || return 1
+    if ! "$new/bin/arcilator" --version > /dev/null 2>&1; then
+        (cd "$new/z3" && apt-get download -q libz3-4 && dpkg -x libz3-4*.deb . && cp usr/lib/*/libz3.so.4 ../lib/) > "$ROOT/programs/circt.log" 2>&1
+        "$new/bin/arcilator" --version > /dev/null 2>> "$ROOT/programs/circt.log" || { tail -3 "$ROOT/programs/circt.log"; return 1; }
+    fi
+    mv "$new" "$CIRCT_AT"; rm -rf "$f" "$CIRCT_AT/z3"
+}
 sources() {
     local r
     mkdir -p "$ROOT/src"
@@ -93,12 +109,14 @@ X
 user() {
     [ "$(id -u)" != 0 ] || { echo "not as root"; return 1; }
     mkdir -p "$ROOT/programs"
+    arcilator || echo "Going on without Arcilator."
     dotnet && slang && sources && verilator && settings
 }
 
 case ${1:-all} in
 check) check ;;
 root) root ;;
+arcilator) arcilator ;;
 user) user ;;
 all)
     echo "Hunter needs:"; check && { echo "Nothing is missing. Start it with $ROOT/src/VeloSim/tools/Hunter/hunter.sh"; exit 0; }
@@ -108,5 +126,5 @@ all)
     git ls-remote -q https://github.com/jeffadickson/VeloSim.git HEAD > /dev/null || { echo "Sign in to GitHub for git first, for example with 'gh auth login', and run this again."; exit 1; }
     user || { echo "It did not finish. Run it again to go on."; exit 1; }
     bad=0; check && echo "Start Hunter with $ROOT/src/VeloSim/tools/Hunter/hunter.sh" ;;
-*) echo "check, root, user or nothing"; exit 2 ;;
+*) echo "check, root, user, arcilator or nothing"; exit 2 ;;
 esac

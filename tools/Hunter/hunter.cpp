@@ -3,8 +3,9 @@
 //     hunter --source VeloSim --out DIR --work DIR [--tools DIR] [--jobs 6] [--most N] [--count N] [--first SEED] [--begin SEED] [--nights] [--no-pause]
 //
 // Each design runs on VeloSim and Verilator and on one more kind of VeloSim model (see plan()). A difference is judged by
-// Verilator without its optimizer and by Icarus, then shrunk by the generator program and judged again. Known faults and repeats are
-// only counted. hunter.sh builds this program and sets VFE, READER and VERILATOR as Simulators.cs does.
+// Verilator without its optimizer and by Icarus, then shrunk by the generator program and judged again. Hardware that knows its right answers
+// is compared with Arcilator too. Known faults and repeats are only counted. hunter.sh builds this program and sets VFE, READER, VERILATOR and
+// CIRCT (without it no Arcilator) as Simulators.cs does.
 //
 // --begin is the first seed of a machine that has tested nothing yet, so that no two machines test the same designs. --nights: run at night too.
 //
@@ -446,7 +447,7 @@ static string by_slang(const fs::path& folder) {
 
 // ---------------------------------------------------------------- judging
 
-struct Plan { bool four; string partner; double size; bool plain = false; };   // plain: a design that Icarus can read
+struct Plan { bool four; string partner; double size; bool plain = false, arcilator = false; };   // plain: a design that Icarus can read. arcilator: compare with it in any case
 // One of five designs is working hardware that knows its right answers: a processor, a transform or a state machine (Hardware.cs).
 static bool hardware(long seed) { return seed % 10 == 5 || seed % 10 == 8; }
 static Plan plan(long seed) {
@@ -495,6 +496,16 @@ static Outcome icarus(const fs::path& folder) {
     return fail(r.out.starts_with("Icarus ") && line != r.out.npos ? r.out.substr(0, line) : "Icarus failed", r.text());
 }
 
+// The generator program replays each module of the testbench in Arcilator, with the inputs that VeloSim recorded. Its first line is the result.
+static Outcome arcilator(const fs::path& folder) {
+    const auto r = sh(csharp() + Args{"arcilator", "."}, folder, 400);
+    const size_t line = r.out.find('\n');
+    const string kind = r.out.substr(0, line), rest = line == r.out.npos ? "" : r.out.substr(line + 1);
+    if (kind == "same") return ok("");
+    if (kind == "different") return ok(rest.substr(0, rest.find('\n')));
+    return fail(has(kind, "Arcilator") ? kind : "Arcilator failed", kind + " / " + rest);
+}
+
 static Args generator(long seed) {
     if (const auto* f = varied(seed)) return csharp() + Args{"vary", *f, std::to_string(seed)};
     if (hardware(seed)) return csharp() + Args{std::to_string(seed), "--with", "hardware"};
@@ -504,6 +515,7 @@ static Args generator(long seed) {
 
 struct Finding { string group, partner, kind, detail; };   // group: VELOSIM, CHECK, VERILATOR or REFUSED, as in Runs.cs
 
+static const bool with_arcilator = !env_or("CIRCT", "").empty();
 // small: a shrunk example, which was made with Verilator without its optimizer.
 static vector<Finding> judge(const fs::path& folder, const Plan& p, bool small = false) {
     static const std::set<string> certain{"front end crashed", "generator crashed", "bad C++", "model crashed", "model failed", "DIFFERENT"};
@@ -575,6 +587,13 @@ static vector<Finding> judge(const fs::path& folder, const Plan& p, bool small =
                     found.push_back({"VERILATOR", "verilator", "DIFFERENT", d + " (Verilator with its optimizer agrees with VeloSim)"});
                     return found;
                 }
+        // It takes little but hardware, and shares no code with the others.
+        if (p.arcilator || (!small && with_arcilator && read(folder / "t.sv").starts_with("// hardware "))) {
+            const Outcome fourth = arcilator(folder);
+            if (fourth.is_err()) found.push_back({"REFUSED", "arcilator", fourth.error().kind, brief(fourth.error().text)});
+            else if (fourth.value().empty()) found.push_back({"ARCILATOR", "arcilator", "agrees", ""});
+            else found.push_back({"CHECK", "arcilator", "DIFFERENT", fourth.value() + " (Verilator agrees with VeloSim)"});
+        }
         // Both may be wrong. An x is no difference, because the others have two states only.
         if (!p.plain) return found;
         const Outcome third = icarus(folder);
@@ -721,7 +740,8 @@ static void status(const string& doing, long this_run) {
     s << counts["designs"] << " designs so far, " << this_run << " since this start (" << rate << " a minute)\n"
       << counts["agree"] << " agree\n" << counts["REFUSED"] << " not accepted by Verilator or by the four-state model\n"
       << counts["VERILATOR"] << " differ because of a fault in Verilator\n" << counts["icarus agrees"] + counts["icarus differs"] << " compared with Icarus too: " << counts["icarus agrees"] << " agree, " << counts["icarus differs"] << " differ. It can't read "
-      << counts["icarus refuses"] << " more\n" << counts["repeat"] << " repeats of a reported failure\n"
+      << counts["icarus refuses"] << " more\n" << counts["arcilator agrees"] + counts["arcilator differs"] << " compared with Arcilator too: " << counts["arcilator agrees"] << " agree, " << counts["arcilator differs"] << " differ. It can't run "
+      << counts["arcilator refuses"] << " more\n" << counts["repeat"] << " repeats of a reported failure\n"
       << counts["reruns"] << " reruns of earlier failures, and " << counts["unsound variations"] << " variations of them left out as unsound\n"
       << counts["unsteady"] << " failed once but not when tried again, " << counts["illegal"] << " different but illegal\n"
       << folders("pending") << " waiting for the shrinker\n" << folders("new") << " new failures, in findings.md\n";
@@ -778,6 +798,7 @@ static void live_status(const string& state, long this_run, double rate) {
     }
     number("gpu", gpu_on()), number("gpu_designs", double(counts["gpu designs"])), number("gpu_wrong", double(counts["gpu wrong"])), number("gpu_unable", double(counts["gpu unable"])), text("gpu_doing", gpu_doing.load());
     number("icarus_agrees", double(counts["icarus agrees"])), number("icarus_differs", double(counts["icarus differs"]));
+    number("arcilator_agrees", double(counts["arcilator agrees"])), number("arcilator_differs", double(counts["arcilator differs"]));
     number("pending", double(folders("pending"))), number("new", double(folders("new"))), number("done", double(folders("done")));
     s << "\n}\n";
     write(out / "status.json", s.str());
@@ -975,7 +996,8 @@ static bool shrink_one(int lane) {
     const auto r = slow ? Result{} : sh(csharp() + Args{"shrink", "big.sv", "--against", partner, "--jobs", std::to_string(processors > 6 ? 8 : 4), "--limit", "1200"}, folder, 1800, false, {}, true);
     if (r.code == STOPPED) return true;   // it starts again after the pause
     Plan p = plan(a->seed);
-    if (a->f.partner != "icarus" && a->f.partner != "verilator" && a->f.partner != "velosim" && a->f.partner != "plain") p.partner = a->f.partner;
+    if (a->f.partner == "arcilator") p.arcilator = true;
+    else if (a->f.partner != "icarus" && a->f.partner != "verilator" && a->f.partner != "velosim" && a->f.partner != "plain") p.partner = a->f.partner;
     bool small = !r.code && fs::exists(folder / "big.min.sv");
     if (!small && !slow) {   // a newer VeloSim may have fixed it while it waited
         const fs::path again = work / ("small" + own);
@@ -1167,10 +1189,11 @@ static void one(long seed) {
         count_design(made.code ? "" : made.out);
         if (const long day = atol(now("%Y%m%d").c_str()); counts["day"] != day) counts["day"] = day, counts["today"] = 0;
         ++counts["today"];
-        counts["agree"] += std::all_of(found.begin(), found.end(), [](auto& f) { return f.partner == "icarus" && f.kind != "DIFFERENT"; });
+        counts["agree"] += std::all_of(found.begin(), found.end(), [](auto& f) { return (f.partner == "icarus" || f.partner == "arcilator") && f.kind != "DIFFERENT"; });
         std::set<string> groups;
-        for (auto& f : found) if (f.partner == "icarus") ++counts[f.group == "ICARUS" ? "icarus agrees" : f.kind == "DIFFERENT" ? "icarus differs" : "icarus refuses"];
-        for (auto& f : found) if (f.partner != "icarus" && (f.group == "VERILATOR" || f.group == "REFUSED" || f.group == "unsteady")) groups.insert(f.group);
+        for (auto& f : found)
+            if (f.partner == "icarus" || f.partner == "arcilator") ++counts[f.partner + (f.kind == "agrees" ? " agrees" : f.kind == "DIFFERENT" ? " differs" : " refuses")];
+        for (auto& f : found) if (f.partner != "icarus" && f.partner != "arcilator" && (f.group == "VERILATOR" || f.group == "REFUSED" || f.group == "unsteady")) groups.insert(f.group);
         for (auto& g : groups) ++counts[g];
     }
     string law;   // what slang says of the design, asked only when something is wrong
@@ -1178,7 +1201,7 @@ static void one(long seed) {
         if (f.group == "VERILATOR") drop(seed, f, "judged");
         if (f.group != "VELOSIM" && f.group != "CHECK") continue;
         // Two simulators may do different things with an illegal design. A crash of VeloSim, or two of its models that disagree, still count.
-        const bool other = f.kind == "DIFFERENT" && (f.partner == "verilator" || f.partner == "icarus");
+        const bool other = f.kind == "DIFFERENT" && (f.partner == "verilator" || f.partner == "icarus" || f.partner == "arcilator");
         if (other && law.empty()) law = by_slang(folder);
         if (other && law == "illegal") {
             { std::lock_guard l(books); ++counts["illegal"]; }

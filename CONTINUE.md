@@ -264,8 +264,12 @@ Jeff asked for it on 2026-12-28: a trial of Arcilator, CIRCT's simulator, as one
 issue 310. How it works, how to install it and what it can't check: "Arcilator as one more opinion" in the README of `tools/RandomDesigns`. The code is
 `Arcilator.cs` there, C# like the rest. Nothing of Arcilator is copied into VeloSim.
 
-- Nothing uses it unless `--against` names `arcilator` and `CIRCT` is set. Hunter doesn't use it, and Jeff's PC doesn't have it. That waits for a word from Jeff.
-  To add it: unpack the shared build for Linux in WSL, `apt install libz3-4`, set `CIRCT` in `hunter.sh`, and give it the hardware designs only.
+- Hunter uses it on its hardware designs since 2026-12-28 (Jeff: "Do both"), where VeloSim and Verilator agree: `arcilator` and `judge` in `hunter.cpp`. `hunter.sh`
+  calls `setup.sh arcilator` at every start, which downloads the release into `ROOT/programs/circt-VERSION` when it isn't there and checks its checksum, and sets
+  `CIRCT`. No administrator rights: z3's library comes from Ubuntu's package and goes into the release's own `lib`. For a newer release change `CIRCT_VERSION` and
+  `CIRCT_SUM` in `setup.sh`. Otherwise nothing uses Arcilator unless `--against` names it and `CIRCT` is set.
+- To test that part, plant a fault: a folder with links to the programs of the release, but `circt-opt` a script that calls the real one and then, when `-o` names
+  `*.again.mlir`, turns `icmp uge` into `icmp ugt` and `icmp ult` into `icmp ule` with sed. With `CIRCT` set to it, `hunter --count 30 --first 6000000` finds 6000015.
 - To judge a difference: `generator arcilator FOLDER` names the output, the module and the time. Work out the right value from the standard and the testbench, ask
   Verilator and Icarus. Every difference so far was a fault of Arcilator, of CIRCT, or of the first versions of this tool, and none was VeloSim's.
 - To see a fault of the rewriting: `FOLDER/arcilator/MODULE.mlir` is what CIRCT made of the design, `.one`, `.two`, `.three` and `.again.mlir` are the steps after it.
@@ -281,7 +285,8 @@ issue 310. How it works, how to install it and what it can't check: "Arcilator a
   but for the last line, which Icarus doesn't print after `$finish`. Verilator 5.050 prints other values for this design; why wasn't looked at.
   What remains: a wait still costs about 50 ns per clock cycle, which small designs feel (RV32I, FIR-direct: about twice the time of an `always` clock).
 - The speed trial: `/mnt/project-files/arcilator/speed` of the project (the designs, `build.sh`, `clk.sh`, `time2.sh`).
-- Not tried: native Windows, Mac, `shrink --against arcilator`, designs with imported C functions.
+- `shrink --against arcilator` works, but one try takes seconds, so an example gets small only with a long `--limit`.
+- Not tried: native Windows, Mac, designs with imported C functions.
 - Ideas that weren't started: running more designs by rewriting vectors whose parts depend on each other, and Arcilator's own waveforms for internal signals.
 
 ## The midnight speed run (thread "Build the nightly speed benchmark")
