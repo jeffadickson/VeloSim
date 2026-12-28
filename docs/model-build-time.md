@@ -49,7 +49,7 @@ Profiles of a divided build show the lines of the single header as well, because
 |---|---|
 | `-j N`, `VELOSIM_JOBS` | Compilers to run at once. Default: one per processor |
 | `--times`, `VELOSIM_BUILD_TIMES=1` | Print the time of each step |
-| `VELOSIM_CACHE_SIZE` | Limit for the reused objects, for example `500M` or `20G`. Default `5G`. Those unused for longest go first. `0`: none are used or kept |
+| `VELOSIM_CACHE_SIZE` | Limit for reused objects and generated models, for example `500M` or `20G`. Default `5G`. Those unused for longest go first. `0`: none are used or kept |
 | `VELOSIM_CACHE` | Folder for the compiled runtime and the reused objects. Default `~/.cache/velosim`, on Windows `%LOCALAPPDATA%\velosim\cache`. Runtimes unused for two weeks are removed. The folder can be deleted at any time |
 
 The parts are kept in `<model>.pieces` beside the model, with the messages of the compiler. A part that didn't change is
@@ -83,8 +83,17 @@ Entries are checked when they are read, and a damaged one is compiled again. Bui
 (2026-12-28, 4 processors in the cloud, Clang 19, `-O3`, C++ only.) A new signal changes the numbers in the names of the others and the layout of the class, so
 nearly everything is compiled again.
 
-Not reused: the elaborated design, the generated header, and models that are compiled as one file or with another compiler than Clang.
-`VELOSIM_CACHE_SIZE=0` switches it off. The tests, the test adapter and the speed run do that, because they have to compile for real.
+Not reused: the elaborated design, and models that are compiled as one file or with another compiler than Clang.
+`VELOSIM_CACHE_SIZE=0` switches it off, and the reuse of generated models too. The tests, the test adapter and the speed run do that, because they have to compile for real.
+
+## Reusing the generated C++
+
+`velosim_csharp_uhdm` keeps the C++ of designs whose `.uhdm` file has at least 2 MB, in the same folder and under the same limit. If nothing changed, it writes that
+file again and repeats its messages. For XuanTie C910 that takes 2.6 s instead of 78, and a model takes up 150 MB of the cache.
+
+The key is a digest of the whole design file, all options in their order, the content of the files they name (`--groups`, `--metacomments`, `--vpi-rules`), and the generator's
+own program file. Nothing is kept if one of them changes while the generator runs. With options that write further files or read the sources of the design (`--coverage-*`,
+`--systemc`, `--stats`, `--make-json`, `--dpi-hdr`, `--split-initial`, `--no-inline`, `--gpu-*`), it always generates. `velosim_cc` does so too.
 
 It needs Clang. With another compiler, or if a part can't be compiled, `velosim_build` says so and runs the original
 command.

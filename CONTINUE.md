@@ -115,8 +115,11 @@ User guide: `docs/model-build-time.md`, section "Reusing objects of other builds
   (`reuse_of` switches the cache off for those it knows), a new kind of include in the generated header. When in doubt, compile.
 - The key contains the preprocessed text of the model's preprocessor lines (`outline` in `<model>.pieces`), which shows changes in all headers. It costs 0.2 s per build.
 - `balance` in `cpp_pieces.cpp` rounds the sizes of functions, so that a small change doesn't send others to different files.
-- Tests: `compiler_object_store`, `compiler_object_cache`. All other tests, the adapter and the speed run set `VELOSIM_CACHE_SIZE=0`.
-- Not done, in the order of their use: keeping the generator's output (keyed by the `.uhdm` file, the options and the generator); names and a class layout that stay the same when a signal is
+- `native/compiler/generator_cache.*` keeps what `velosim_csharp_uhdm` (`tests/native/csharp_uhdm.cpp`) generates from designs of 2 MB or more. An option that isn't in one of its three lists switches
+  it off. Add an option there only if the model depends on nothing but the option, its value and the file it names, and if it writes no other file. Messages of the generator must go
+  through `tell`, or they are missing when a kept model is used.
+- Tests: `compiler_object_store` (also the generator's key), `compiler_object_cache`. All other tests, the adapter and the speed run set `VELOSIM_CACHE_SIZE=0`.
+- Not done, in the order of their use: names and a class layout that stay the same when a signal is
   added (today that compiles nearly everything again); moving code with `$display` texts out of the class, so that changing a text compiles one part.
 
 ## Wrong results and legal code that is refused (cloud thread "Find wrong results with random designs")

@@ -2,10 +2,12 @@
 #include "object_store.hpp"
 
 #include "sha256.hpp"
+#include "velosim_log.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <fstream>
 #include <optional>
 #include <random>
@@ -50,43 +52,82 @@ fs::path temporary(const fs::path& path) {
 
 } // namespace
 
+fs::path cache_root() {
+    const auto environment = [](const char* name) {
+        const char* value = std::getenv(name);
+        return std::string(value ? value : "");
+    };
+    if (const std::string set = environment("VELOSIM_CACHE"); !set.empty()) return set;
+#if defined(_WIN32)
+    if (const std::string local = environment("LOCALAPPDATA"); !local.empty()) return fs::path(local) / "velosim" / "cache";
+#else
+    if (const std::string cache = environment("XDG_CACHE_HOME"); !cache.empty()) return fs::path(cache) / "velosim";
+    if (const std::string home = environment("HOME"); !home.empty()) return fs::path(home) / ".cache" / "velosim";
+#endif
+    throw std::runtime_error("no folder for the cache, set VELOSIM_CACHE");
+}
+
 ObjectStore::ObjectStore(fs::path folder, uintmax_t limit) : folder_(std::move(folder)), limit_(limit) {}
 
-bool ObjectStore::fetch(const std::string& key, const fs::path& to) const noexcept {
-    if (!limit_) return false;
+ObjectStore ObjectStore::of_user() {
+    uintmax_t limit = uintmax_t{5} << 30;
+    if (const char* set = std::getenv("VELOSIM_CACHE_SIZE"); set && *set) {
+        try {
+            limit = parse_size(set);
+        } catch (const std::invalid_argument&) {
+            vsim_log::say(vsim_log::Level::warning) << "velosim: VELOSIM_CACHE_SIZE isn't a size such as 500M or 5G, using 5G\n";
+        }
+    }
+    try {
+        return ObjectStore(cache_root() / "objects", limit);
+    } catch (const std::runtime_error&) {
+        return {};
+    }
+}
+
+std::optional<std::string> ObjectStore::get(const std::string& key) const noexcept {
+    if (!limit_) return {};
     try {
         const fs::path from = entry(key);
-        const std::optional<std::string> text = read(from);
-        if (!text) return false;
+        std::optional<std::string> text = read(from);
+        if (!text) return {};
         std::error_code ignored;
         const size_t end = text->find('\n');
         const std::string_view object = end == text->npos ? std::string_view{} : std::string_view(*text).substr(end + 1);
         if (object.empty() || text->compare(0, end + 1, head(key, object)) != 0) {
             fs::remove(from, ignored);
-            return false;
+            return {};
         }
-        if (!write(to, object, {})) return false;
         fs::last_write_time(from, fs::file_time_type::clock::now(), ignored);  // In use
-        return true;
+        text->erase(0, end + 1);
+        return text;
     } catch (const std::exception&) {
-        return false;
+        return {};
     }
+}
+
+void ObjectStore::put(const std::string& key, std::string_view object) const noexcept {
+    if (!limit_ || object.empty()) return;
+    fs::path part;
+    std::error_code ignored;
+    try {
+        const fs::path to = entry(key);
+        fs::create_directories(to.parent_path());
+        part = temporary(to);
+        if (write(part, head(key, object), object)) fs::rename(part, to);  // Replaces an entry that another build made.
+    } catch (const std::exception&) {
+    }
+    if (!part.empty()) fs::remove(part, ignored);
+}
+
+bool ObjectStore::fetch(const std::string& key, const fs::path& to) const noexcept {
+    const std::optional<std::string> object = get(key);
+    return object && write(to, *object, {});
 }
 
 void ObjectStore::store(const std::string& key, const fs::path& from) const noexcept {
     if (!limit_) return;
-    fs::path part;
-    std::error_code ignored;
-    try {
-        const std::optional<std::string> object = read(from);
-        if (!object || object->empty()) return;
-        const fs::path to = entry(key);
-        fs::create_directories(to.parent_path());
-        part = temporary(to);
-        if (write(part, head(key, *object), *object)) fs::rename(part, to);  // Replaces an entry that another build made.
-    } catch (const std::exception&) {
-    }
-    if (!part.empty()) fs::remove(part, ignored);
+    if (const std::optional<std::string> object = read(from)) put(key, *object);
 }
 
 void ObjectStore::trim(uintmax_t stored) const noexcept {

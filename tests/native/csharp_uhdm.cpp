@@ -2,6 +2,7 @@
 // No source parser or elaborator fallback is linked into the call path.
 #include "cpp_codegen.hpp"
 #include "deep_stack.hpp"
+#include "generator_cache.hpp"
 #include "stats_report.hpp"
 #include "velosim_log.hpp"
 #include "vfe/uhdm/uhdm_graph.hpp"
@@ -156,6 +157,17 @@ bool write_new(const std::filesystem::path& path, const std::string& text) {
 int run(int argc, char** argv) {
     using namespace vfe::uhdm;
     if (argc < 3) return usage();
+    const velosim::compiler::GeneratorCache cache({argv + 1, argv + argc}, velosim::compiler::ObjectStore::of_user());
+    if (const auto earlier = cache.find()) {
+        for (const auto& [level, text] : earlier->messages) say(level) << text;
+        return write_new(argv[2], earlier->model) ? 0 : 5;
+    }
+    velosim::compiler::GeneratorCache::Generated generated;
+    const auto tell = [&](Level level, const std::string& text) {
+        if (text.empty()) return;
+        say(level) << text;
+        generated.messages.emplace_back(level, text);
+    };
     velosim::compiler::EmitOptions opts;
     opts.class_name = "Vt";
     opts.verilator_compat = true;
@@ -334,7 +346,7 @@ int run(int argc, char** argv) {
             if (i + 1 >= argc) return usage();
             std::ifstream in(argv[i + 1], std::ios::binary);
             opts.groups.assign(std::istreambuf_iterator<char>(in), {});
-            if (opts.groups.empty()) say(Level::warning) << "velosim: usual groups, because " << argv[i + 1] << " can't be read or is empty\n";
+            if (opts.groups.empty()) say(Level::warning) << "velosim: usual groups, because " << argv[i + 1] << " can't be read or is empty\n";  // Then nothing is kept.
             i += 2;
         } else if (arg == "--random-groups") { // For tests
             if (i + 1 >= argc) return usage();
@@ -430,9 +442,9 @@ int run(int argc, char** argv) {
                 opts.time_unit_exponent = -12;
                 opts.time_precision_exponent = -12;
             }
-        say(Level::info) << "classes=" << db.get_factory(UhdmObjectType::ClassDefn).size()
-                  << " calls=" << db.get_factory(UhdmObjectType::MethodFuncCall).size()
-                  << " tasks=" << db.get_factory(UhdmObjectType::MethodTaskCall).size() << '\n';
+        tell(Level::info, "classes=" + std::to_string(db.get_factory(UhdmObjectType::ClassDefn).size()) +
+                              " calls=" + std::to_string(db.get_factory(UhdmObjectType::MethodFuncCall).size()) +
+                              " tasks=" + std::to_string(db.get_factory(UhdmObjectType::MethodTaskCall).size()) + "\n");
         auto model = velosim::compiler::emit_cpp26_model(db, opts);
         for (const auto& e : model.errors) say(Level::error) << e << '\n';
         if (!model.ok()) return 4;
@@ -473,12 +485,13 @@ int run(int argc, char** argv) {
                 if (!part) return 5;
             }
         }
-        say(Level::warning) << velosim::compiler::loop_warnings(model);
+        tell(Level::warning, velosim::compiler::loop_warnings(model));
         if (const auto& stats = model.stats; stats.groups_pieces || !stats.groups_unused.empty()) {
-            say report(stats.groups_unused.empty() ? Level::info : Level::warning);
+            std::ostringstream report;
             report << "velosim: " << (stats.groups_unused.empty() ? "learned groups" : "usual groups, because " + stats.groups_unused);
             if (stats.groups_pieces) report << ", " << stats.groups_known << " of " << stats.groups_pieces << " pieces known";
             report << '\n';
+            tell(stats.groups_unused.empty() ? Level::info : Level::warning, report.str());
         }
         if (!write_new(argv[2], model.header_source)) return 5;
         if (!systemc_path.empty() && !write_new(systemc_path, model.systemc_source)) return 5;
@@ -493,6 +506,8 @@ int run(int argc, char** argv) {
                     files.fragments.push_back((std::filesystem::path(split_dir) / file.filename).string());
             if (!write_new(json_path, velosim::compiler::build_json(model, opts, files))) return 5;
         }
+        generated.model = std::move(model.header_source);
+        cache.keep(generated);
         return 0;
     } catch (const std::exception& e) {
         say(Level::error) << e.what() << '\n';
