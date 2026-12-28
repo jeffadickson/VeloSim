@@ -9,7 +9,7 @@ namespace RandomDesigns;
 /// the machine, the program or the transform itself. A wrong answer prints a line with RULE, so a fault shows even where all simulators agree.
 ///
 ///     generator SEED --with hardware                        any kind
-///     generator SEED --with hardware:cpu                    this kind: fsm, long (a state machine with very many states), uart, cpu, fft, fifo or cache
+///     generator SEED --with hardware:cpu                    this kind: one of Kinds
 ///     generator SEED --with hardware:cpu:XLEN=8,BUS=8       with these sizes, and the others as the seed has them
 ///
 /// The first line of a design has its seed, kind and sizes, so it can be made again with smaller ones (Smaller). Icarus can read all of them.
@@ -17,7 +17,7 @@ namespace RandomDesigns;
 public sealed partial class Hardware
 {
     public const string Mark = "// hardware ";
-    static readonly string[] Kinds = ["fsm", "long", "uart", "cpu", "cpu", "cpu", "fft", "fifo", "fifo", "cache", "cache"];
+    static readonly string[] Kinds = ["fsm", "long", "uart", "cpu", "cpu", "cpu", "fft", "fifo", "fifo", "cache", "cache", "arbiter", "crossbar", "network", "repair", "cipher", "packer", "checksum", "multiplier", "divider", "float", "float", "chip", "chip", "chip"];
 
     /// <summary>Random numbers. Each part of a design has its own, so that another size changes nothing else than it must.</summary>
     sealed class Dice(ulong state)
@@ -62,7 +62,9 @@ public sealed partial class Hardware
 
     string Text()
     {
-        switch (kind) { case "fsm": Fsm(false); break; case "long": Fsm(true); break; case "uart": Uart(); break; case "cpu": Cpu(); break; case "fft": Fft(); break; case "fifo": Fifo(); break; case "cache": Cache(); break; default: throw new Failed($"no kind of hardware: {kind}"); }
+        switch (kind) { case "fsm": Fsm(false); break; case "long": Fsm(true); break; case "uart": Uart(); break; case "cpu": Cpu(); break; case "fft": Fft(); break; case "fifo": Fifo(); break; case "cache": Cache(); break; case "arbiter": Arbiter(); break; case "crossbar": Crossbar(); break; case "network": Network(); break;
+            case "multiplier": Multiplier(); break; case "divider": Divider(); break; case "float": Float(); break; case "repair": Repair(); break; case "cipher": Cipher(); break; case "packer": Packer(); break; case "checksum": Checksum(); break; case "chip": Chip(); break;
+            default: throw new Failed($"no kind of hardware: {kind}"); }
         foreach (var n in sizes.Keys) if (used.All(u => u.Name != n)) throw new Failed($"{kind} has no size {n}");
         return $"{Mark}{seed} {kind} {string.Join(" ", used.Select(u => $"{u.Name}={u.Value}"))}\n{o}";
     }
