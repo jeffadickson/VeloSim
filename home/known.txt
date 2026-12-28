@@ -3,4 +3,4 @@ verilator	\(-\([^;]*[<>=!]=? [^;]*\)+ *>>>? *[0-9]	Verilator 5.050 calculates (-
 verilator	cb\.v\[(?![^;]*& *3\])[^;]*<= *1	Verilator 5.050 sets another bit when a clocking output is driven outside (fault 60)
 verilator	always @\(r\[[0-9:]+\][^;]*v = r;	Verilator 5.050 runs always @(part of r) v = r for other bits of r too (fault 61)
 verilator	\b(\w+) = '\{[^;]*\b\1\[	Verilator 5.050 reads elements that the same pattern has already changed (fault 64)
-verilator	\{<< *(byte|[0-9]+)? *\{\w+\}\} *<?= 	Verilator 5.050 takes the wrong bits of a wider stream (fault 63)
+verilator	\{<< *(byte|[0-9]+)? *\{ *\w+(, *\w+)*\}\} *<?= 	Verilator 5.050 takes the wrong bits of a wider stream (fault 63)
