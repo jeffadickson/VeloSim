@@ -2830,6 +2830,118 @@
      "11681: _coro_sched.call_after(_coro_now(), 5ULL, [](void* m) { static_cast<_Self*>(m)->_clock_3(); }, this, _clock_3_touches);": 0.4,
      "106111: _now31688_ = static_cast<uint32_t>((static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>(((static_cast<uint64_t>(((((((((((~static_cast<uint64_t>(_now29396_)) & 0x1ULL) & static_cast<uint64_t>(s29500_exc_or_": 0.3
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 3.06,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.76,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 55506,
+    "only_velosim": 3180,
+    "only_verilator": 821,
+    "bytes": 62181781
+   }
+  },
+  "VeeR-EH2": {
+   "program": "cmark",
+   "started": "01:04",
+   "build": {
+    "velosim": {
+     "elaborate": 4.8,
+     "generate": 12.5,
+     "compile": 24.0
+    },
+    "verilator": {
+     "verilate": 15.3,
+     "compile": 40.5
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 2325
+   },
+   "speed": {
+    "velosim": {
+     "rate": 81232.34009564178,
+     "slowest": 80374.26999004975,
+     "fastest": 82507.21531659244,
+     "cycles": 397338,
+     "seconds": 4.891,
+     "start": 0.023,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 53468.435450368685,
+     "slowest": 53155.23381494973,
+     "fastest": 53798.17056069528,
+     "cycles": 235173,
+     "seconds": 4.398,
+     "start": 0.062,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.99,
+    "windows_before": 16.0,
+    "windows_between": [
+     16.0,
+     29.0,
+     19.0,
+     27.0
+    ],
+    "others": 0.03,
+    "windows_after": 24.0
+   },
+   "hot": {
+    "samples": 1244,
+    "functions": {
+     "_settle_part77": 6.6,
+     "_settle_part79": 4.3,
+     "eval_p0": 4.0,
+     "mark_readers<unsigned short, 9728UL, 4227UL, 4427UL>": 3.3,
+     "void vsim_rt::commit_groups<false, Vt::NbaRegs0, 594ul, 4227ul, 4427ul>": 2.6,
+     "_settle_after": 2.6,
+     "_settle_part85": 2.3,
+     "_settle_part78": 1.7,
+     "operator": 1.7,
+     "_settle_part29": 1.7
+    },
+    "lines": {
+     "321: w[wi] = (w[wi] & ~(m << off)) | (v << off);": 0.6,
+     "135306: s39627_csr_rddata_d = static_cast<uint32_t>(((static_cast<uint64_t>(((((s39226_tlu_csr_pkt_d).extract_u64(69, 1) * 0xffffffffULL) & (static_cast<uint64_t>(0x0ULL) | (0x0ULL << 1) | (static_cast<uint64_t>(static_cast<uint64_t>(0x0ULL)) << 4)": 0.6,
+     "131834: s44328_gpr_in.set_u64(_t54249, 32, (((((vsim_bit(static_cast<uint64_t>(s44329_w0v), (((int64_t{_i54228})) - static_cast<int64_t>(1))) * 0xffffffffULL) & static_cast<uint64_t>(static_cast<uint64_t>(s36943_dec_i0_wdata_wb))) | ((vsim_bit(stat": 0.6,
+     "131761: s43791_w3v = static_cast<uint32_t>((static_cast<uint64_t>(s43791_w3v) & ~_t54190) | (((static_cast<uint64_t>(((static_cast<uint64_t>(s45393_valid_out) & static_cast<uint64_t>(static_cast<uint64_t>(s37413_div_tid) == static_cast<uint64_t>(0x": 0.5,
+     "131764: s43787_gpr_in.set_u64(_t54194, 32, (((((vsim_bit(static_cast<uint64_t>(s43788_w0v), (((int64_t{_i54173})) - static_cast<int64_t>(1))) * 0xffffffffULL) & static_cast<uint64_t>(static_cast<uint64_t>(s36943_dec_i0_wdata_wb))) | ((vsim_bit(stat": 0.5,
+     "204217: N0.s73490_memdata = static_cast<uint64_t>((static_cast<uint64_t>(vsim_map_rd(a73489_mem, static_cast<uint64_t>(static_cast<uint64_t>(_now73618_)))) | (static_cast<uint64_t>(vsim_map_rd(a73489_mem, static_cast<uint64_t>(((static_cast<uint64_": 0.4,
+     "131734: s43788_w0v = static_cast<uint32_t>((static_cast<uint64_t>(s43788_w0v) & ~_t54175) | (((static_cast<uint64_t>(((static_cast<uint64_t>(s36941_dec_i0_wen_wb) & static_cast<uint64_t>(static_cast<uint64_t>(s36942_dec_i0_tid_wb) == static_cast<ui": 0.4,
+     "542: else return std::less<K>{}(x, y);": 0.3,
+     "131804: s44329_w0v = static_cast<uint32_t>((static_cast<uint64_t>(s44329_w0v) & ~_t54230) | (((static_cast<uint64_t>(((static_cast<uint64_t>(s36941_dec_i0_wen_wb) & static_cast<uint64_t>(static_cast<uint64_t>(s36942_dec_i0_tid_wb) == static_cast<ui": 0.3,
+     "135371: s44323_rd1 = static_cast<uint32_t>(((static_cast<uint64_t>((static_cast<uint64_t>(static_cast<uint64_t>(s44323_rd1)) | ((((static_cast<uint64_t>(s36917_dec_i0_rs2_en_d) & static_cast<uint64_t>(static_cast<uint64_t>(s44844_i0_sel_i0_t1) == s": 0.3
+    }
    }
   }
  },
