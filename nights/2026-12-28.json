@@ -1705,6 +1705,118 @@
      "1474: }": 1.2,
      "1429: void eval_p0() {": 1.1
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.06,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.01,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 323,
+    "only_velosim": 3,
+    "only_verilator": 2,
+    "bytes": 222450
+   }
+  },
+  "Ethernet10G": {
+   "program": "random packets, two clocks",
+   "started": "00:27",
+   "build": {
+    "velosim": {
+     "elaborate": 6.7,
+     "generate": 0.2,
+     "compile": 4.5
+    },
+    "verilator": {
+     "verilate": 39.5,
+     "compile": 44.8
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 25200
+   },
+   "speed": {
+    "velosim": {
+     "rate": 2696256.264633149,
+     "slowest": 2663568.6860434823,
+     "fastest": 2762173.812528296,
+     "cycles": 11469982,
+     "seconds": 4.254,
+     "start": 0.002,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 1541564.581256094,
+     "slowest": 1529488.15375588,
+     "fastest": 1565491.9061937013,
+     "cycles": 6996044,
+     "seconds": 4.538,
+     "start": 0.027,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.0,
+    "windows_before": 26.0,
+    "windows_between": [
+     28.0,
+     34.0,
+     27.0,
+     21.0
+    ],
+    "others": 0.04,
+    "windows_after": 26.0
+   },
+   "hot": {
+    "samples": 1041,
+    "functions": {
+     "_settle_plain0": 18.0,
+     "eval_p0": 16.3,
+     "commit0": 11.0,
+     "eval": 10.6,
+     "void Vt::_seq_group0_0<false>": 4.4,
+     "seq2": 4.0,
+     "seq0": 3.7,
+     "int exercise<Vt>": 3.6,
+     "call_after": 3.0,
+     "vsim_rt::VTimedCalls::find_first": 2.9
+    },
+    "lines": {
+     "5564: vsim_rt::copy_registers<NbaRegs0>(R0, N0);": 4.8,
+     "2245: _coro_sched.call_after(_coro_now(), 25000ULL, [](void* m) { static_cast<_Self*>(m)->_clock_0(); }, this, _clock_0_touches);": 3.1,
+     "391: for (size_t n = 0; n < m.sums.size(); ++n) sum = static_cast<T>(sum ^ m.sums[n][v.w[n / 16u] >> (n % 16u * 4u) & 15u]);": 2.5,
+     "5633: const bool _wait = _held || !_coro_quiet();": 2.3,
+     "5565: if (!q_a408_crc_state_reg.empty()) {": 2.2,
+     "2254: _coro_sched.call_after(_coro_now(), 32000ULL, [](void* m) { static_cast<_Self*>(m)->_clock_1(); }, this, _clock_1_touches);": 2.1,
+     "2063: uint64_t nextTimeSlot() const { return _finished ? ~0ULL : _coro_sched.next_time(_coro_now()); }": 1.7,
+     "5665: _settle();": 1.6,
+     "6275: if (!_finishing && _coro_sched.has_timed_at(_now)) { _coro_sched.resume_timed(_now); _coro_settle(); continue; }": 1.6,
+     "5596: bool _launched = _coro_nba_pending; // By a process that suspends": 1.3
+    }
    }
   }
  },
