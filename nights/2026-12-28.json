@@ -2155,6 +2155,118 @@
      "80441: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x40ULL)) != 0)) { try { seq736(); } catch (const ModelExit&) { if (_finished) throw; } }": 0.4,
      "73673: if (_run[12]) _settle_part12();": 0.3
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 2.42,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.81,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 14234,
+    "only_velosim": 2705,
+    "only_verilator": 4,
+    "bytes": 325885476
+   }
+  },
+  "biRISC-V": {
+   "program": "sorting, CRC, matrices, primes",
+   "started": "00:33",
+   "build": {
+    "velosim": {
+     "elaborate": 0.2,
+     "generate": 0.2,
+     "compile": 3.2
+    },
+    "verilator": {
+     "verilate": 0.5,
+     "compile": 9.7
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 7224465
+   },
+   "speed": {
+    "velosim": {
+     "rate": 1759748.5695049802,
+     "slowest": 1737597.5993770678,
+     "fastest": 1798697.0044040196,
+     "cycles": 7506790,
+     "seconds": 4.266,
+     "start": 0.008,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 1121916.796875174,
+     "slowest": 1049151.9202369673,
+     "fastest": 1146258.8020559892,
+     "cycles": 5039105,
+     "seconds": 4.492,
+     "start": 0.013,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.6,
+    "windows_before": 27.0,
+    "windows_between": [
+     41.0,
+     26.0,
+     17.0,
+     32.0
+    ],
+    "others": 0.04,
+    "windows_after": 27.0
+   },
+   "hot": {
+    "samples": 1062,
+    "functions": {
+     "_settle_plain0": 37.1,
+     "commit0": 11.4,
+     "eval_p0": 7.1,
+     "void Vt::_seq_group0_1<false>": 5.3,
+     "_seq_group0_167": 4.8,
+     "void Vt::_seq_group0_83<false>": 4.5,
+     "_seq_group0_168": 4.1,
+     "seq77": 4.0,
+     "_settle_after": 2.5,
+     "void Vt::_seq_group0_170<false>": 2.4
+    },
+    "lines": {
+     "11512: vsim_rt::copy_registers<NbaRegs0>(R0, N0);": 3.5,
+     "82: bool empty() const { return first >= end; }": 1.3,
+     "8544: s1066_invalid_w = static_cast<uint8_t>(static_cast<uint64_t>((static_cast<uint64_t>(s1022_valid1_o) != 0) && (((~static_cast<uint64_t>((static_cast<uint64_t>((static_cast<uint64_t>(s1024_data1_out_o) & 0x707fULL) == 0x7013ULL) != 0) || (sta": 1.1,
+     "11637: if (t2) { _seq_group0_0(); }": 1.1,
+     "8230: s937_i0 = static_cast<uint32_t>(((static_cast<uint64_t>(s937_i0) + 0x1ULL) & 0xffffffffULL));": 1.0,
+     "11052: }": 0.9,
+     "8216: if ((static_cast<uint64_t>(vsim_ard(a925_btb_pc_q, vsim_sext(static_cast<uint64_t>(s937_i0), 32), 0) == (static_cast<uint64_t>(s1111_icache_pc_w) | 0x4ULL)) != 0)) {": 0.8,
+     "475: template <class T, size_t N> static inline uint64_t vsim_ard(const std::array<T, N>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo); return k < N ? static_cast<uint64_t>(a[k]) : 0ULL; }": 0.8,
+     "8204: s937_i0 = static_cast<uint32_t>(((static_cast<uint64_t>(s937_i0) + 0x1ULL) & 0xffffffffULL));": 0.8,
+     "14660: _osc_tick(); if (_finished) return; if (!_finished) eval_p0();": 0.8
+    }
    }
   }
  },
