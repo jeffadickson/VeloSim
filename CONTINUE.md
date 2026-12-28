@@ -267,10 +267,16 @@ issue 310. How it works, how to install it and what it can't check: "Arcilator a
   Verilator and Icarus. Every difference so far was a fault of Arcilator, of CIRCT, or of the first versions of this tool, and none was VeloSim's.
 - To see a fault of the rewriting: `FOLDER/arcilator/MODULE.mlir` is what CIRCT made of the design, `.one`, `.two`, `.three` and `.again.mlir` are the steps after it.
 - After a new release of CIRCT, try the two faults in the README again. If they are gone, take out the rule for `llhd.sig` in `Build`, and `DeclaredContents`.
-- Found on the way, in VeloSim's speed and not repaired: `plan_copies` in `cpp_codegen_loops.inc` gives up when the design has a process that waits (`use_coro_`). Then every
-  nonblocking store to an array goes through a queue. With `repeat (n) begin #5 clk = 1; #5 clk = 0; end` instead of `always #5 clk = ~clk`, the same results cost 1,898 ns
-  per cycle instead of 132 (FIR-bank), 258 instead of 49 (FIR-direct), 185 instead of 45 (RV32I), 249 instead of 120 (AES), 207 instead of 67 (ChaCha20). Only for
-  FIR-bank was the cause looked at. Such testbenches are common, and the benchmark designs all use the fast form. It belongs to whoever works on `native/compiler`.
+- Found on the way and repaired on 2026-12-28 (Jeff: "The slow clocks first, then Hunter"): testbenches that make the clock with waits,
+  `repeat (n) begin #5 clk = 1; #5 clk = 0; end` instead of `always #5 clk = ~clk`, ran 2 to 14 times slower. There were two causes:
+  - `plan_copies` (`cpp_codegen_loops.inc`) gave up for every design with a process that waits (`use_coro_`), so every nonblocking store to an array went through a
+    queue. It now goes over the launched processes too (`coro_launch_items_`). An array that a waiting process stores directly stays on the queue, and so does everything
+    in models that are saved or traced, or that have clocking blocks. A process that reaches objects ends the plan as before.
+  - The scheduler needed about 700 instructions per wait. `VDelaySched::process_alone` and `run_process` (`velosim_verilated.hpp`) now go straight on with the process
+    when nothing else is due at that time, and `VCoroHandle::wait_again` saves the counting of references. The generator emits them in `eval` beside `clock_alone`.
+  Probe: `waitingclock`. When you change one of them, run it with `VELOSIM_CHECK_SETTLE` and both values of `VELOSIM_SETTLE` too. Its expected output equals Icarus 12's
+  but for the last line, which Icarus doesn't print after `$finish`. Verilator 5.050 prints other values for this design; why wasn't looked at.
+  What remains: a wait still costs about 50 ns per clock cycle, which small designs feel (RV32I, FIR-direct: about twice the time of an `always` clock).
 - The speed trial: `/mnt/project-files/arcilator/speed` of the project (the designs, `build.sh`, `clk.sh`, `time2.sh`).
 - Not tried: native Windows, Mac, `shrink --against arcilator`, designs with imported C functions.
 - Ideas that weren't started: running more designs by rewriting vectors whose parts depend on each other, and Arcilator's own waveforms for internal signals.

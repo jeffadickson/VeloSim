@@ -4329,6 +4329,36 @@ struct VCoroHandle {
         c.resume();
         return true;
     }
+
+    // The same as the constructor and resume() for a process that waits again and again, without counting references.
+    [[gnu::always_inline]] static VCoroHandle wait_again(std::coroutine_handle<> c, VProc* p) {
+        auto& active = g_active_vproc;
+        if (!p || active.get() != p || !p->spare_slot || p->state != VProc::RUNNING || p->suspended_slot.p) [[unlikely]]
+            return VCoroHandle{c, wait_owner(p)};
+        VCoroHandle h;
+        VCoroSlot* s = h.slot.p = p->spare_slot.release();
+        s->coro = c;
+        s->stays = nullptr;
+        s->proc.swap(active);
+        ++s->weak;
+        p->suspended_slot.p = s;
+        p->state = VProc::WAITING;
+        return h;
+    }
+    [[gnu::always_inline]] bool resume_waiting() {
+        VCoroSlot* s = slot.p;
+        VProc* p = s ? s->proc.get() : nullptr;
+        if (!p || !s->coro || p->state != VProc::WAITING || p->is_scope_wrapper || p->spare_slot || p->suspended_slot.p != s || s->strong != 1 || s->weak != 2) [[unlikely]]
+            return resume();
+        auto c = std::exchange(s->coro, nullptr);
+        p->suspended_slot.p = nullptr;
+        --s->weak;
+        p->state = VProc::RUNNING;
+        p->spare_slot.reset(std::exchange(slot.p, nullptr));
+        VProcActiveGuard _active_guard{std::move(s->proc)};
+        c.resume();
+        return true;
+    }
 };
 
 // Waiters killed by `disable` or `disable fork` stay in the list they wait on until it next
@@ -4585,8 +4615,16 @@ struct VTimedQueue {
     uint64_t next_at() const noexcept { return at; }
     uint64_t next_turn() const noexcept { return first.empty() ? rest.begin()->second.turn : first.turn; }
     bool due(uint64_t now) const noexcept { return at <= now && !empty(); }
+    // Whether exactly one entry is due, and the process of the first one lives.
+    bool one_due(uint64_t now) const { return at <= now && (rest.empty() || rest.begin()->first > now) && !first.dead(); }
+    bool first_lives() const { return !first.dead(); }
 
     void add(uint64_t deadline, VTimed&& h) {
+        if (empty()) {
+            at = deadline;
+            first = std::move(h);
+            return;
+        }
         if (size() >= sweep_at) sweep();
         if (deadline >= at && !empty()) {
             insert(rest.upper_bound(deadline), deadline, std::move(h));
@@ -4707,7 +4745,8 @@ struct VDelaySched {
             if (is_zero) {
                 sched.busy = true;
                 sched.zero_delay.emplace_back(h, wait_owner(std::move(proc)));
-            } else sched.timed.add(deadline, VTimed{VCoroHandle{h, wait_owner(std::move(proc))}, sched.turns++});
+            } else if constexpr (std::is_pointer_v<Proc>) sched.timed.add(deadline, VTimed{VCoroHandle::wait_again(h, proc), sched.turns++});
+            else sched.timed.add(deadline, VTimed{VCoroHandle{h, wait_owner(std::move(proc))}, sched.turns++});
             return true;
         }
         void await_resume() const noexcept {}
@@ -4783,7 +4822,7 @@ struct VDelaySched {
                 calls.run_first();
                 any = true;
             } else if (process) {
-                any |= timed.pop().process.resume();
+                any |= timed.pop().process.resume_waiting();
             } else {
                 return any;
             }
@@ -4800,6 +4839,13 @@ struct VDelaySched {
         while (calls.next_at() <= now) [[unlikely]] calls.run_first();
     }
 
+    // Whether one process that waited for this time is all that moves now.
+    bool process_alone(uint64_t now) const {
+        return !busy && timed.one_due(now) && calls.next_at() > now && dyn_trigs.empty() && timed_events.empty();
+    }
+    // After process_alone().
+    [[gnu::always_inline]] inline void run_process() { timed.pop().process.resume_waiting(); }
+
     bool has_active() const {
         for (const auto& h : deferred) if (!h.empty()) return true;
         return false;
@@ -4811,7 +4857,10 @@ struct VDelaySched {
     }
 
     uint64_t next_time(uint64_t now) const {
-        if (!busy && calls.next_at() < timed.next_at() && timed_events.empty()) return calls.next_at();
+        if (!busy && timed_events.empty()) {
+            if (calls.next_at() < timed.next_at()) return calls.next_at();
+            if (timed.first_lives()) return timed.next_at();
+        }
         return next_time_of_any(now);
     }
     uint64_t next_time_of_any(uint64_t now) const {
