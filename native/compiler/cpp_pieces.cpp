@@ -3,6 +3,7 @@
 #include "cpp_pieces.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <cstdint>
 #include <initializer_list>
@@ -511,9 +512,15 @@ Pieces divide_header(std::string_view source, const PieceOptions& options) {
 
 std::vector<std::vector<size_t>> balance(const std::vector<MovedFunction>& moved, size_t count) {
     count = std::max<size_t>(1, std::min(count, moved.size()));
+    // Rounded to 12%, so that a small change of one function seldom sends others to a different group.
+    const auto rounded = [&](size_t i) {
+        const size_t n = moved[i].tokens;
+        const int drop = std::max(0, static_cast<int>(std::bit_width(n)) - 4);
+        return n >> drop << drop;
+    };
     std::vector<size_t> order(moved.size());
     for (size_t i = 0; i < order.size(); ++i) order[i] = i;
-    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return moved[a].tokens > moved[b].tokens; });
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return rounded(a) > rounded(b); });
     std::vector<std::vector<size_t>> groups(count);
     using Load = std::pair<size_t, size_t>;  // Tokens, group
     std::priority_queue<Load, std::vector<Load>, std::greater<>> loads;
@@ -522,7 +529,7 @@ std::vector<std::vector<size_t>> balance(const std::vector<MovedFunction>& moved
         const auto [load, g] = loads.top();
         loads.pop();
         groups[g].push_back(i);
-        loads.push({load + moved[i].tokens, g});
+        loads.push({load + rounded(i), g});
     }
     for (auto& g : groups) std::sort(g.begin(), g.end());
     return groups;
