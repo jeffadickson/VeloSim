@@ -13864,8 +13864,13 @@ protected:
                     continue;
                 }
             }
-            // A choice between two arrays prints the chosen one.
             if (a->object_type() == OT::Operation && a->get_field_int("VpiOpType") == V::VpiConditionOp) {
+                // A variable index into a constant record array lowers to a choice of bit patterns.
+                if (auto record = flat_record_format(a); !record.empty()) {
+                    list += record;
+                    continue;
+                }
+                // A choice between two arrays prints the chosen one.
                 const auto& choice = lst(a, "Operands");
                 if (choice.size() == 3 && resolve_arr_expr(choice[1]) && resolve_arr_expr(choice[2])) {
                     const SW test = self(choice[0]);

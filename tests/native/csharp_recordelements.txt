@@ -1,0 +1,4 @@
+constant '{hi:'h5, lo:'h6} '{hi:'h3, lo:'h4}
+index '{hi:'h7, lo:'h8} '{hi:'h3, lo:'h4}
+wide '{data:'h10000000000000001, valid:'h1}
+changed '{hi:'h5, lo:'h6} '{hi:'h1, lo:'h2}
