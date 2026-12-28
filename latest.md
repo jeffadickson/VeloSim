@@ -5,15 +5,28 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 
 | Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Unchanged logic | Waveforms |
 |---|---|---|---|---|---|---|---|
-| Servant | cmark | 2.79M | 3.21M | 1.15x faster (uncertain) | +3% | skipped | not compared |
-| VeeR-EH1 | cmark | 187.9K | 255.5K | 1.36x faster (uncertain) | -1% | skipped | not compared |
-| FFT-parallel | 64 points, 1 block per clock | 502.2K | 693.5K | 1.38x faster (uncertain) | -3% | skipped | not compared |
-| XuanTie-E902 | cmark | 342.3K | 475.2K | 1.39x faster (uncertain) | -2% | skipped | not compared |
-| PicoRV32 | Dhrystone | 3.88M | 5.44M | 1.40x faster (uncertain) | -2% | skipped | not compared |
-| FFT-stream | 1024 points, 1 sample per clock | 3.65M | 5.98M | 1.64x faster (uncertain) | -3% | skipped | not compared |
-| RV32I | Fibonacci loop | 4.48M | 7.91M | 1.77x faster (uncertain) | -0% | skipped | not compared |
-| FIR-bank | 32 taps, 16 channels | 2.77M | 5.72M | 2.07x faster (uncertain) | +8% | skipped | not compared |
-| FIR-direct | 64 taps, 1 channel | 4.08M | 18.76M | 4.60x faster (uncertain) | +9% | skipped | not compared |
+| Servant | cmark | 2.79M | 3.21M | 1.15x faster (uncertain) | +3% | skipped | same |
+| VeeR-EH1 | cmark | 187.9K | 255.5K | 1.36x faster (uncertain) | -1% | skipped | same |
+| FFT-parallel | 64 points, 1 block per clock | 502.2K | 693.5K | 1.38x faster (uncertain) | -3% | skipped | same |
+| XuanTie-E902 | cmark | 342.3K | 475.2K | 1.39x faster (uncertain) | -2% | skipped | same as Verilator -O0 |
+| PicoRV32 | Dhrystone | 3.88M | 5.44M | 1.40x faster (uncertain) | -2% | skipped | same |
+| FFT-stream | 1024 points, 1 sample per clock | 3.65M | 5.98M | 1.64x faster (uncertain) | -3% | skipped | same |
+| RV32I | Fibonacci loop | 4.48M | 7.91M | 1.77x faster (uncertain) | -0% | skipped | same |
+| FIR-bank | 32 taps, 16 channels | 2.77M | 5.72M | 2.07x faster (uncertain) | +8% | skipped | same |
+| AES | encrypts and decrypts blocks | 3.04M | 6.50M | 2.14x faster (uncertain) | -2% | skipped | not compared |
+| FIR-direct | 64 taps, 1 channel | 4.08M | 18.76M | 4.60x faster (uncertain) | +9% | skipped | same |
+
+## Waveform tools
+
+- FIR-direct (1.1 MB): wavetools same in 0.03 s, WaveForge same in 0.01 s. Values written twice at one time: VeloSim 0, Verilator 0
+- FIR-bank (83.9 MB): wavetools same in 0.84 s, WaveForge same in 0.19 s. Values written twice at one time: VeloSim 0, Verilator 0
+- FFT-stream (11.5 MB): wavetools same in 0.19 s, WaveForge same in 0.04 s. Values written twice at one time: VeloSim 0, Verilator 0
+- FFT-parallel (242.1 MB): wavetools same in 2.82 s, WaveForge same in 0.95 s. Values written twice at one time: VeloSim 0, Verilator 0
+- RV32I (3.4 MB): wavetools same in 0.08 s, WaveForge same in 0.01 s. Values written twice at one time: VeloSim 0, Verilator 0
+- PicoRV32 (2.9 MB): wavetools same in 0.06 s, WaveForge same in 0.02 s. Values written twice at one time: VeloSim 0, Verilator 0
+- Servant (1.6 MB): wavetools same in 0.08 s, WaveForge same in 0.02 s. Values written twice at one time: VeloSim 0, Verilator 0
+- VeeR-EH1 (26.1 MB): wavetools same in 1.10 s, WaveForge same in 0.32 s. Values written twice at one time: VeloSim 0, Verilator 0
+- XuanTie-E902 (59.8 MB): wavetools same in 1.70 s, WaveForge same in 0.51 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -53,6 +66,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.9%, line `6735: _coro_sched.call_after(_coro_now(), 50ULL, [](void* m) { static_cast<_Self*>(m)->_clock_0(); }, this, _c`
   - 0.7%, line `6541: _settle();`
   - 0.6%, line `91753: const uint64_t _levels = static_cast<uint64_t>(c0) | static_cast<uint64_t>(c1) << 1 | static_cast<uint6`
+- **AES**: `_settle_plain0` 20% (was 16%), `eval_p0` 17% (was 16%), `commit0` 13% (was 14%), `_settle_part0` 9% (was 10%), `_settle_after` 6% (was 7%)
+  - 8.5%, line `3410: vsim_rt::copy_registers<NbaRegs0>(R0, N0);`
+  - 5.7%, line `3447: if (t2) { _seq_group0_0(); }`
+  - 2.0%, line `744: lv112_ws1 = static_cast<uint64_t>(fn97_mixw(static_cast<uint64_t>(lv108_w1)));`
 
 ## Uncertain timings
 
@@ -65,5 +82,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - Servant: Windows was 18% busy before the runs, Windows was 19% busy after the runs, Windows was up to 25% busy between the runs
 - VeeR-EH1: Windows was 36% busy before the runs, Windows was 41% busy after the runs, Windows was up to 33% busy between the runs
 - XuanTie-E902: Windows was 24% busy before the runs, Windows was 36% busy after the runs, Windows was up to 33% busy between the runs
+- AES: Windows was 24% busy before the runs, Windows was 35% busy after the runs, Windows was up to 34% busy between the runs
 
 The run was still going when this was written.
