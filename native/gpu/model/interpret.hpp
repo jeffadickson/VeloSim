@@ -17,6 +17,7 @@ enum class Stop : uint32_t {
     NoMemory = 4,       // The heap or the stack of the instance is full
     BadAddress = 5,
     TooDeep = 6,        // A function that calls itself, more often than the shader has copies of it
+    Register = 7,       // An address that isn't known in advance leads to a word that is kept in a register
 };
 
 /// Fixed words at the start of an instance's memory.
@@ -36,8 +37,11 @@ Memory make_memory(const Module& m, uint32_t heap_bytes, uint32_t stack_bytes);
 /// Gives it a stack of another size, and leaves out what is free in the heap if nothing will be allocated any more.
 void resize(Memory& memory, uint32_t stack_bytes, bool keep_heap);
 
+/// How often each word of the memory was read or written: by instructions that name its address, and by others.
+struct Profile { std::vector<uint32_t> named, reached; };
+
 /// Calls a function whose arguments are 32-bit numbers. Returns why it stopped, and writes that into the memory.
-Stop interpret(const Module& m, Memory& memory, const std::string& function, std::span<const uint32_t> arguments, std::string* why = nullptr);
+Stop interpret(const Module& m, Memory& memory, const std::string& function, std::span<const uint32_t> arguments, std::string* why = nullptr, Profile* profile = nullptr);
 
 /// Functions of the C and C++ runtime that both have.
 enum class Known { No, New, Delete, Copy, Move, Fill, Compare, Length, Zero, One, Nothing, Throw, Text };

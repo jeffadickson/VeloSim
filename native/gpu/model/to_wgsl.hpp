@@ -14,6 +14,7 @@ struct Shader {
     bool allocates = false; // Whether it needs a heap
     /// What the numbers in kStopDetailWord mean, for Stop::Unsupported, Stop::Unreachable and Stop::TooDeep.
     std::vector<std::string> details;
+    std::vector<uint8_t> constants; // What binding 2 holds
 };
 
 /// The function takes (instance, first, count, seed), all 32-bit numbers, and returns nothing.
@@ -22,7 +23,9 @@ struct Shader {
 /// is at w * instances + i), 2 the constants.
 ///
 /// `start` is the memory that the instances start from: pointers to functions in it tell what a call through a pointer can reach.
+/// `registers` are the words of the memory that the shader keeps in registers during a call. If an address that isn't known in advance leads
+/// to one of them, the instance stops with Stop::Register.
 /// Functions that call themselves are written `copies` times; an instance that goes deeper stops with Stop::TooDeep.
-Shader to_wgsl(const Module& m, const std::string& function, const Memory& start, int copies = 2, unsigned workgroup_size = 64);
+Shader to_wgsl(const Module& m, const std::string& function, const Memory& start, int copies = 2, std::vector<uint32_t> registers = {}, unsigned workgroup_size = 64);
 
 } // namespace velosim::gpu::ir

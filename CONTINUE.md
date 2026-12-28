@@ -389,7 +389,11 @@ each file does. `velosim_csharp_uhdm --gpu-test` writes the test program. Withou
    locks. Tried on the PC from WSL with the Windows program as `GPU`: the planted mistake is found (first wrong cycles the same on both), four correct designs pass. It was slow
    with 16384 copies, so the default is now 1024 copies for 300000 cycles. A design needs about 40 s before its GPU run: two compilers 28 s, the shader 9 s, front end 2 s.
    With 1024 copies the GPU does about a third of what all twelve threads do on this design, and it slows them down, so it isn't clear yet that Hunter gains.
-   Next: fewer reads and writes of the shared memory for each cycle (now about 370 reads and 360 writes in the shader's text), then measure again before Hunter calls it.
+   Being tried: `velosim-gpu-model --registers N` keeps the N busiest words of an instance's memory in registers during a call. It runs the test in the interpreter for 1000 cycles
+   to find them, takes only words whose address every instruction names, and stops an instance (`Stop::Register`) if another address leads to one. The test has to be
+   compiled with `-O3 -fno-vectorize -fno-slp-vectorize -fno-unroll-loops -mllvm -inline-threshold=1000000`, or the model's functions get its address as an argument. In the
+   cloud all results stay right (cpu seed 5, 256 instances, 2000 cycles). A cycle of that design needs 173 reads and 116 writes, 157 and 115 with everything in line; the
+   64 busiest words are 55% of them, of which 44 points of 100 can be kept at the moment. If the GPU then doesn't at least match twelve threads, Hunter stays without it.
    Next kinds: cache against a plain memory, queues, dividers.
 3. Ideas: `real` in software; big helper functions once in the shader instead of at each call; coroutines as state machines.
 
