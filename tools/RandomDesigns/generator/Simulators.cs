@@ -226,7 +226,7 @@ public sealed partial class Simulators
         if (plain.Code != 0 || FirstDifference(plain.Text, usual) != "") found.Add(new("plain", "DIFFERENT", FirstDifference(plain.Text, usual)));
         // The design checks its own constraints.
         if (usual.Split('\n').FirstOrDefault(l => l.Contains("RULE")) is { } broken
-            && (Verilator == "" || RunVerilator(folder, "-O0").Kind != "Verilator broke a constraint")) found.Add(new("velosim", "broke a constraint", broken));   // if both do, the rule is wrong, for example because the shrinker cut into it
+            && (Hardware.Is(folder) || Verilator == "" || RunVerilator(folder, "-O0").Kind != "Verilator broke a constraint")) found.Add(new("velosim", "broke a constraint", broken));   // if both do, the rule is wrong, for example because the shrinker cut into it. Hardware was made with its right answers
         foreach (var partner in partners)
         {
             string text, detail = "";

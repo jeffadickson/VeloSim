@@ -30,10 +30,15 @@ Without a solver every constraint seems broken.
   repository. On 2026-12-27 the
   setup installed everything in a new WSL distribution on Jeff's PC, in 15 minutes. The steps for Jeff are in `tools/Hunter/OTHER-PC.md`, with what was not tried. Jeff allowed the
   branch `hunter-results`, and it exists. `~/velosim-random/settings` on Jeff's PC makes it the one that collects (`SYNC=home`). A find went from
-  there over GitHub to Jeff's PC and its verdict back. The trial distribution is deleted. Jeff wants all wrapped up: nothing else is planned, Hunter just goes on.
+  there over GitHub to Jeff's PC and its verdict back. The trial distribution is deleted..
 - Judged on 2026-12-27 after the move to 35b43c79: nothing is open. 1000013147 was fault 34. 1000012536 and 1000012905 were a race in the design (a task's delay of
   34 ends when a testbench with a period of 13 prints), 1000013132 was a design that is far too large, and the small example of 1000008167 had a rule that is wrong by
   itself. The generator, the shrinker and `hunter.cpp` are changed for these. Models with `g++-14` and with Clang, both C++26 and -O3, were tried by hand and print the same.
+- Working hardware (Jeff asked for it on 2026-12-27): `Hardware.cs`, `Processor.cs`, `Storage.cs`, `Traffic.cs`, `Codes.cs`, `Numbers.cs` and `Chip.cs` in `tools/RandomDesigns/generator` make all kinds
+  that Jeff said yes to, with random sizes and testbenches that know the right answers. The README of `tools/RandomDesigns` lists them. Two of ten designs of Hunter are such hardware (`hardware` in `hunter.cpp`).
+  A new kind is a method in `Hardware` that writes the design with `Line` and the answers with `Fill`, takes each size with `Size`, and has a case in `Text` and in `Kinds`. Try it with
+  Icarus first, then `compare` with all partners. `network` with `LINKS=1` works in VeloSim since 2026-12-28 (probe `laterblocks`).
+  Also wanted: judge the designs where only Icarus disagrees (`LOOK` in Hunter's log), group them by cause, and let Hunter skip known causes.
 - Jeff asked for a break in the evening of 2026-12-26, except for Hunter ("keep up with hunter"): look at new finds at most once an hour, and hand
   VeloSim's faults with a small design to the coordinator. No large new features. Nothing wakes Claude by itself when Hunter finds something.
 - Status windows of earlier runs stayed open. `hunter.ps1` now writes its number to `window.txt`, and older windows see that and close. They close
@@ -185,6 +190,11 @@ instead of its signal (`resolve_concrete_iface`, probe `innernames`).
 logic (`wake_registers` marks what fired if `_nba_objs` isn't empty). Logic that read nothing but fields of objects counted as constant, because its reads list no scalar fields
 (`reads_unlisted`). A block that prints compares the fields it reads (`fields_read`), so a message comes once per change; Verilator prints it on every pass. A block that only prints
 and reaches a field through a second handle (`c.b.v`) or a method still runs only at the start. Probes `fieldwakes`, `objectlogic`.
+
+**Later generate blocks (2026-12-28).** VeloSim refused each of Hunter's networks with `LINKS=1`: `row[y+1].col[x].w` from inside `row[y]`. The front end resolves such names now, see its
+CONTINUE.md (`UhdmElaborator.LaterBlocks.cs`). The new probe `laterblocks` found a fault of the generator as well: when a delay such as `#(1 + P)` needs the scheduler, the first attempt ends
+early, and `split_buses` then ran on items without code. That gave "a write to a split bus misses its pieces" for a wire driven in parts, or a crash in `drop_unused_clocks`.
+`run()` now stops before it. 25 networks with `LINKS=1` agree with Verilator.
 
 **Open differences.**
 - `release` of a variable that `always_comb` drives: VeloSim shows the driven value at once. By 10.6.2 it keeps the forced value until the block runs again, as in Verilator.

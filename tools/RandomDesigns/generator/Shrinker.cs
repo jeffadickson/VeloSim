@@ -494,10 +494,21 @@ public sealed partial class Shrinker(Simulators sim, string partner)
     public void Shrink(string file, int jobs, int seconds)
     {
         var o = Path.ChangeExtension(file, ".min.sv"); var src = File.ReadAllText(File.Exists(o) ? o : file);
-        Begin(src); var want = Classify(src);
+        Begin(src); var want = Classify(src); var start = DateTime.UtcNow;
         if (want is null && Classify(src, strict: false) is { } refused && !refused.Contains("DIFFERENT")) want = refused;   // a refusal or a crash is a fault in any legal design
         Console.WriteLine($"class: {want ?? "none"} {src.Count(c => c == '\n')} lines");
         if (want is null or "same") throw new Failed("nothing to shrink");
+        // Hardware is made again with smaller sizes, which keeps its answers right. Cuts come after that, and not where the design itself says what is wrong.
+        for (var less = true; less && DateTime.UtcNow < start.AddSeconds(seconds);)
+        {
+            less = false;
+            foreach (var s in Hardware.Smaller(src)) if ((Classify(s, false, want.Contains("DIFFERENT")) ?? "").StartsWith(want)) { src = s; File.WriteAllText(o, src); Console.WriteLine(src.Split('\n')[0]); less = true; break; }
+        }
+        if (src.StartsWith(Hardware.Mark))
+        {
+            if (want.Contains("constraint")) { Console.WriteLine(src); return; }
+            src = "// was" + src[2..]; Begin(src);
+        }
         sim.RunSeconds = 5;   // these designs take far less than a second, and a cut can make one that never ends
         DateTime begun = DateTime.UtcNow, end = begun.AddSeconds(seconds); var size = 0; HashSet<UInt128> tried = []; bool front = want.StartsWith("velosim front end"), strict = want.Contains("DIFFERENT");
         (string Name, Func<string, IEnumerable<List<Edit>>> Of)[] ways = [("first wrong", s => strict && !s.Contains("\"RP SIG") ? FirstWrong(s) : []), ("cones", Cones), ("lines", WithoutLines), ("ports", WithoutPorts), ("expressions", ShorterExpressions), ("names", SmallerNames)];

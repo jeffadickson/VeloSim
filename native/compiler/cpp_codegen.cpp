@@ -38692,6 +38692,8 @@ EmitResult Gen::run() {
     for (auto& f : fns_)
         if (f->is_dpi_export || f->is_dpi_import) gen_fn(f.get());
     gen_all();
+    // The items after the one that needs the scheduler have no code.
+    if (needs_scheduler()) return std::move(res_);
     if (split_buses()) {
         reset_coro_emit();
         proven_cases_.clear();

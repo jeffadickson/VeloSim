@@ -451,6 +451,8 @@ static string by_slang(const fs::path& folder) {
 // ---------------------------------------------------------------- judging
 
 struct Plan { bool four; string partner; double size; bool plain = false; };   // plain: a design that Icarus can read
+// One of five designs is working hardware that knows its right answers: a processor, a transform or a state machine (Hardware.cs).
+static bool hardware(long seed) { return seed % 10 == 5 || seed % 10 == 8; }
 static Plan plan(long seed) {
     static const char* const own[] = {"trace", "save", "check", "nofold", "groups", "groups2"};
     const long r = seed % 10;
@@ -459,6 +461,7 @@ static Plan plan(long seed) {
     if (r == 4 && seed / 10 % 3 == 0) return {false, gxx.empty() ? "vector" : "gcc", 0.3};
     if (r == 2 || (r == 9 && seed / 10 % 2)) return {false, "vector", 0.3};   // as users build models. It takes ten times as long as a quick build
     if (r == 3 || r == 7) return {false, "check", 0.3, true};
+    if (hardware(seed)) return {false, seed % 40 == 8 ? "vector" : own[seed / 10 % 6], 0.3, true};   // Icarus can read these
     return {false, own[(seed / 20 + r) % 6], 0.3};
 }
 // Small examples of earlier failures: tools/Hunter/cases, and new/ and done/ of the output folder. Each is run once on every new
@@ -489,6 +492,7 @@ static Args csharp() { return {dotnet, tools / "generator/bin/Release/net11.0/ge
 
 static Args generator(long seed) {
     if (const auto* f = varied(seed)) return csharp() + Args{"vary", *f, std::to_string(seed)};
+    if (hardware(seed)) return csharp() + Args{std::to_string(seed), "--with", "hardware"};
     const Plan p = plan(seed);
     return csharp() + Args{std::to_string(seed), "--size", p.size == 0.9 ? "0.9" : "0.3"} + (p.four ? Args{"--four"} : p.plain ? Args{"--plain"} : Args{});
 }
@@ -541,6 +545,12 @@ static vector<Finding> judge(const fs::path& folder, const Plan& p, bool small =
     if (!works) return found;
     // Designs with random constraints check them, and print RULE for one that a draw broke.
     // If both print the same, then the rule of the design is wrong, as in some small examples.
+    // Hardware was made with its right answers, so it must never print one.
+    if (has(base.value(), "RULE") && read(folder / "t.sv").starts_with("// hardware ")) {
+        const string line = base.value().substr(base.value().find("RULE"));
+        found.push_back({has(other.value(), "RULE") ? "CHECK" : "VELOSIM", "verilator", "broke a constraint", line.substr(0, line.find('\n')) + (has(other.value(), "RULE") ? " (Verilator prints one too)" : "")});
+        return found;
+    }
     if (has(base.value(), "RULE") && base.value() == other.value()) return found;
     if (has(base.value(), "RULE")) {
         found.push_back({"VELOSIM", "verilator", "broke a constraint", first_difference(base.value(), other.value())});
@@ -627,6 +637,7 @@ static string reason(const string& text) {   // without place, names and numbers
 static vector<string> kinds_of(const string& design) {
     vector<string> k;
     const string first = design.substr(0, design.find('\n'));
+    if (first.starts_with("// hardware ")) return {words(first)[3]};
     if (const size_t at = first.find(" with "); at != first.npos) k = words(first.substr(at + 6));
     return k;
 }
