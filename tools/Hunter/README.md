@@ -52,7 +52,9 @@ then. `setup.cmd -Check` only looks. On Linux (Ubuntu 24.04) run `setup.sh`. To 
 - To silence a fault that Verilator is known to have, add a line to `known.txt`: `verilator`, a tab, a regular expression for the small
   example, a tab, the reason. When a failure is dealt with, move its folder from `new/` to `done/`.
 - Two of ten designs are plain (`generator --plain`), so that Icarus can run about two thirds of them. It is compared even where VeloSim and Verilator
-  agree, because both can be wrong. Icarus 12 is wrong by itself in about 1 of 20, so for now these are only counted and logged ("Icarus is alone").
+  agree, because both can be wrong. If only Icarus differs, that is reported too. Before 2026-12-27 it was only logged ("Icarus is alone", 174 designs),
+  because Icarus 12 was wrong by itself in 1 of 9. All of these that could be judged were its own faults. `generator icarus FOLDER` now goes around
+  the known ones, which README.md of `tools/RandomDesigns` lists. A new find is therefore a new fault of Icarus, or VeloSim and Verilator are both wrong.
 - Every fault goes back in. `cases/` and the small examples in `new/` and `done/` run once on every new VeloSim. An open failure that is gone moves
   to `done/` by itself, also while it waits for the shrinker, and one that comes back is reported. Where Verilator gets a case wrong, `cases/NAME.out` has the right
   output, checked by hand against the standard, and Verilator is not asked. One design of ten is a variation of such an example (`generator vary`): another width, sign,
