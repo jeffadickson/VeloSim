@@ -69,7 +69,7 @@ Without a solver every constraint seems broken.
   The generator wrote 34 (a nonblocking store with `#14`, longer than the period) until 2026-12-27, seen once as 1000010987.
   55 (`5'(rows >> n)` for a packed array of rows) was known, and has a program now. The generator puts braces around the rows, which prevents it.
   Stores through a virtual interface now happen 4 after the edge, because others see them too early in Verilator (13, seen as 1000011111).
-  56 (`(~x) >> n` with a small element `x`) is new, and the generator still writes it. 57 (`r >>> 32` of a negative number of up to 31 bits; seen as 1000013375) is wrong with and without optimization, and no longer written.
+  56 (`(~x) >> n` with a small element `x`) is new, and the generator still writes it. 57 (`r >>> 32` of a negative number of up to 31 bits; seen as 1000013375) is wrong with and without optimization, and no longer written. 58 (undriven bits of `tri0` count as `z`; 1000014895) and 59 (a 0 in a copied wire counts as `z`) aren't written either.
   It no longer writes 17 for tables, 26 for classes in a module (methods that read signals run 4 after the edge), and what was left of 51.
 - A small example can show another fault than the design did. 1000006438 did: it differed only in a line that Verilator still printed after `$finish` in the
   same time step, and its small example showed number 49. The generator now ends a run with `#1 $finish`. If in doubt,
