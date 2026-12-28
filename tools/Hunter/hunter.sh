@@ -27,7 +27,7 @@ RENEW=${RENEW:-10800}
 mkdir -p "$SRC" "$ROOT/work" "$OUT"
 exec 9> "$ROOT/lock"; flock -n 9 || { echo "it runs already"; exit 1; }
 renice -n 19 $$ > /dev/null
-[ -n "${HUNTER_AGAIN:-}" ] || rm -f "$ROOT/stop" "$OUT/stop" "$OUT/pause"; unset HUNTER_AGAIN
+[ -n "${HUNTER_AGAIN:-}" ] || rm -f "$ROOT/stop" "$OUT/stop" "$OUT/pause" "$OUT/gpu"; unset HUNTER_AGAIN
 cp "$HERE/hunter.ps1" "$OUT/"   # Windows starts it from there
 [ -n "${WSL_DISTRO_NAME:-}" ] && echo "$WSL_DISTRO_NAME" > "$OUT/distro.txt"
 stopped() { [ -e "$ROOT/stop" ] || [ -e "$OUT/stop" ]; }
@@ -102,6 +102,21 @@ build_unless_stopped() {   # build, or 1 if it fails or is stopped. It stands st
 
 BUILD=$HERE/build.sh
 
+# velosim-gpu-model for the GPU switch, built by Windows' clang, because WSL has no Vulkan driver for the GPU. GPU_HOME holds wgpu-native: include/webgpu,
+# lib/wgpu_native.lib and bin/wgpu_native.dll. Without it or without clang there is no GPU, and all else works.
+gpu_program() {
+    local clang=${GPU_CLANG:-/mnt/c/Program Files/LLVM/bin/clang++.exe} at=${GPU_HOME:-$OUT/gpu-program} sum f
+    [ -d "$at/include" ] && [ -x "$clang" ] || return
+    sum=$(cd "$SRC/VeloSim/native" && find gpu -type f | sort | xargs cksum | cksum)
+    if [ "$sum" != "$(cat "$at/built" 2> /dev/null)" ] || [ ! -e "$at/bin/velosim-gpu-model.exe" ]; then
+        rm -rf "$at/src" "$at/obj"; mkdir -p "$at/src" "$at/obj" "$at/bin"; cp -r "$SRC/VeloSim/native/gpu" "$at/src/"
+        for f in "$at"/src/gpu/model/*.cpp; do f=${f##*/}; echo "$f"; done | (cd "$at" && xargs -P 4 -I{} timeout 600 "$clang" -std=c++20 -O2 -DVELOSIM_GPU_HAS_WGPU=1 -I include -c src/gpu/model/{} -o obj/{}.o) > "$ROOT/build-gpu.log" 2>&1 < /dev/stdin \
+            && (cd "$at" && timeout 600 "$clang" obj/*.o lib/wgpu_native.lib -o bin/velosim-gpu-model.exe) >> "$ROOT/build-gpu.log" 2>&1 < /dev/null && echo "$sum" > "$at/built" \
+            || { say "no program for the GPU, see $ROOT/build-gpu.log"; return; }
+    fi
+    export GPU=$at/bin/velosim-gpu-model.exe
+}
+
 exchange() {   # finds and counts to and from other machines, every half hour
     [ "${SYNC:-no}" != no ] && [ $((SECONDS - exchanged)) -ge 1800 ] || return
     exchanged=$SECONDS
@@ -154,6 +169,7 @@ while ! stopped; do
         printf '#!/bin/sh\nPATH=%s/bin:%s/lib:$PATH WSLENV=PATH/l exec %s/bin/slang.exe "$@"\n' "$SLANG_HOME" "$SLANG_HOME" "$SLANG_HOME" > "$ROOT/slang"
         chmod +x "$ROOT/slang"; "$ROOT/slang" --version > /dev/null 2>&1 && export SLANG=$ROOT/slang
     fi
+    unset GPU; gpu_program
     say "running"
     phase running
     HUNTER_ROOT=$ROOT "$ROOT/hunter" --source "$SRC/VeloSim" --tools "$TOOLS" --out "$OUT" --work "$ROOT/work" "${OPTIONS[@]}" "$@" 9>&- 2> "$ROOT/hunter-errors.log" &

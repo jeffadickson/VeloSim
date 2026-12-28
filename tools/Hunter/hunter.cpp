@@ -15,6 +15,7 @@
 //     status.txt       the counts, twice a minute
 //     status.json      the same for the status window (hunter.ps1), every two seconds
 //     pause            while this file exists, everything stands still
+//     gpu              while this file exists, designs also run on the GPU, see on_the_gpu(). G in the status window makes and removes it
 //     new/SEED/        t.sv, small.sv and about.txt of each new failure. Move a folder to done/ when it is dealt with
 //     pending/SEED/    failures that wait for the shrinker
 //     incoming/NAME/   finds of other machines, which sync.sh brings. They go to new/ with the machine's name unless they are known here
@@ -170,7 +171,8 @@ static void signal_all(pid_t first, int number, bool itself = true) {
     if (itself) kill(-first, number);
 }
 
-static Result sh(const Args& command, const fs::path& folder, int seconds, bool limited = true, const Args& extra = {}, bool may_stop = false) {
+// leave: a reason to end it at once.
+static Result sh(const Args& command, const fs::path& folder, int seconds, bool limited = true, const Args& extra = {}, bool may_stop = false, bool (*leave)() = nullptr) {
     while (asleep && !giving_up) std::this_thread::sleep_for(std::chrono::milliseconds(200));
     if (giving_up) throw GivenUp{};
     const long slept_before = slept;
@@ -205,6 +207,7 @@ static Result sh(const Args& command, const fs::path& folder, int seconds, bool 
         const long nap = slept - slept_before;
         if (giving_up || (may_stop && stopping)) forced = STOPPED;
         else if (!asleep && may_stop && nap > 60) forced = STOPPED;   // its own time limits went on meanwhile, so it starts again
+        else if (leave && leave()) forced = STOPPED;
         else if (!asleep && Clock::now() > end + std::chrono::seconds(nap)) forced = TIMEOUT;
         if (forced) break;
     }
@@ -539,6 +542,8 @@ static vector<Finding> judge(const fs::path& folder, const Plan& p, bool small =
             else if (found[0].group == "CHECK" || both_fatal) found[0].group = "REFUSED";   // neither accepts it
         } else if (third.is_ok()) {
             if (const auto d = first_difference(base.value(), third.value()); d.empty()) found.push_back({"ICARUS", "icarus", "agrees", ""});
+            // The design checks itself. If only Icarus breaks one of its rules, such as the value of a net with several drivers, the fault is there.
+            else if (has(third.value(), "RULE") && !has(base.value(), "RULE")) found.push_back({"REFUSED", "icarus", "Icarus breaks a rule", d});
             else if (has(third.value(), "x") || has(third.value(), "X")) found.push_back({"REFUSED", "icarus", "Icarus gives an x", d});
             else found.push_back({"CHECK", "icarus", "DIFFERENT", d + " (Verilator refuses it)"});
         } else found.push_back({"REFUSED", "icarus", third.error().kind, brief(third.error().text)});
@@ -575,6 +580,7 @@ static vector<Finding> judge(const fs::path& folder, const Plan& p, bool small =
         const Outcome third = icarus(folder);
         if (third.is_err()) found.push_back({"REFUSED", "icarus", third.error().kind, brief(third.error().text)});
         else if (const auto d = first_difference(base.value(), third.value()); d.empty()) found.push_back({"ICARUS", "icarus", "agrees", ""});
+        else if (has(third.value(), "RULE") && !has(base.value(), "RULE")) found.push_back({"REFUSED", "icarus", "Icarus breaks a rule", d});
         else if (has(third.value(), "x") || has(third.value(), "X")) found.push_back({"REFUSED", "icarus", "Icarus gives an x", d});
         else found.push_back({"CHECK", "icarus", "DIFFERENT", d + " (Verilator agrees with VeloSim)"});   // a new fault of Icarus, or both are wrong
         return found;
@@ -741,6 +747,10 @@ static void status(const string& doing, long this_run) {
     write(out / "status.txt", s.str());
 }
 
+static string gpu_program;   // GPU: velosim-gpu-model, or "" if this machine has none
+static std::atomic<const char*> gpu_doing{""};   // for the status window
+static bool gpu_on() { return fs::exists(out / "gpu"); }
+
 // The same for the status window. state: starting, running, pausing, waiting (for a timed run or the test of a pull request), paused, stopping or ended.
 static void live_status(const string& state, long this_run, double rate) {
     string latest;
@@ -766,6 +776,7 @@ static void live_status(const string& state, long this_run, double rate) {
         for (size_t i = 1; i < v.size(); ++i) f += counted("faults of: " + v[i]), n += counted("designs of: " + v[i]);
         number("faults_before", double(f)), number("faults_before_of", double(n));
     }
+    number("gpu", gpu_on()), number("gpu_designs", double(counts["gpu designs"])), number("gpu_wrong", double(counts["gpu wrong"])), number("gpu_unable", double(counts["gpu unable"])), text("gpu_doing", gpu_doing.load());
     number("icarus_agrees", double(counts["icarus agrees"])), number("icarus_differs", double(counts["icarus differs"]));
     number("pending", double(folders("pending"))), number("new", double(folders("new"))), number("done", double(folders("done")));
     s << "\n}\n";
@@ -812,7 +823,7 @@ static void write_findings() {
         if (const string first = read(p / "first.txt"); !first.empty()) text += first + "\n";
         if (const string since = read(p / "since.txt"); !since.empty()) text += since + "\n";
         std::ifstream f(p / "small.sv");
-        if (!f) { text += "Not shrunk. The design is new/" + p.filename().string() + "/t.sv.\n\n"; continue; }
+        if (!f) { text += "Not shrunk. The design is new/" + p.filename().string() + (a->f.partner == "gpu" ? "/gpu.sv, and command.txt shows how to repeat it.\n\n" : "/t.sv.\n\n"); continue; }
         text += "```systemverilog\n";
         int k = 0;
         for (string l; std::getline(f, l);) if (!l.empty() && ++k <= LINES) text += l + "\n";
@@ -1264,6 +1275,83 @@ static bool locked(std::initializer_list<const char*> names) {
 static bool timed_run() { return locked({"velosim-speed/lock", "velosim-nightly/lock"}); }   
 static bool pull_request_test() { return locked({"velosim-pr/lock"}); }
 
+// ---------------------------------------------------------------- the GPU
+
+// Hardware that checks itself, a thousand copies of each design on the GPU, by `generator gpu`. Off unless OUT/gpu exists, because it slows the
+// processor down. One design at a time. A Windows program can't be suspended from here, so it ends at once when everything has to stand still.
+// Returns how many seconds to wait before the next design.
+static int on_the_gpu() {
+    if (!gpu_on() || asleep) return 1;
+    if (gpu_program.empty() || !fs::exists(gpu_program)) { gpu_doing = "no program for it, see README.md"; return 5; }
+    constexpr int OPEN = 3, MINUTES = 20;   // so many failures of one kind are kept, because one fault gives many
+    static std::set<string> tried;
+    static int unable = 0;
+    // Open failures first, once with each VeloSim.
+    fs::path open;
+    std::map<string, int> kinds;
+    long seed = 0;
+    for (auto& p : entries(out / "new")) {
+        const auto a = read_about(p.path());
+        if (!a || a->f.partner != "gpu") continue;
+        ++kinds[a->f.kind];
+        if (open.empty() && a->version != commit && !tried.contains(p.path().filename())) open = p.path(), seed = a->seed;
+    }
+    if (open.empty()) {
+        std::lock_guard l(books);
+        long& last = counts["gpu seed"];
+        seed = last = last ? last + 1 : next_seed;
+    }
+    const fs::path kept = work / "gpu";
+    fs::remove_all(kept);
+    fs::create_directories(kept);
+    gpu_doing = open.empty() ? "running" : "trying a failure again";
+    const Args command = csharp() + Args{"gpu", std::to_string(seed), std::to_string(seed), "--with", "hardware:cpu", "--minutes", std::to_string(MINUTES), "--backend", "vulkan", "--out", kept};
+    const auto r = sh(command, work, (MINUTES + 2) * 60, false, {}, true, [] { return asleep || !gpu_on(); });
+    if (r.code == STOPPED) {   // the same design again later
+        std::lock_guard l(books);
+        if (open.empty()) --counts["gpu seed"];
+        gpu_doing = "waiting";
+        return 1;
+    }
+    if (r.code != 0 && r.code != 1) {
+        { std::lock_guard l(books); ++counts["gpu unable"]; }
+        Log::warn("the GPU couldn't run a design", {{"seed", int64_t(seed)}, {"code", int64_t(r.code)}, {"why", brief(r.text())}});
+        if (!open.empty()) tried.insert(open.filename());
+        gpu_doing = "couldn't run the last design, see log";
+        return ++unable < 3 ? 10 : 1800;
+    }
+    unable = 0;
+    { std::lock_guard l(books); ++counts["gpu designs"]; if (r.code) ++counts["gpu wrong"]; }
+    std::error_code e;
+    if (!open.empty()) {
+        tried.insert(open.filename());
+        if (r.code) { Log::info("still open", {{"case", open.filename().string()}, {"partner", "gpu"}}); return 1; }
+        write_log(open.filename(), "", "", "fixed", "gone with VeloSim " + commit);
+        fs::rename(open, out / "done" / open.filename(), e);
+        write_findings();
+        return 1;
+    }
+    if (!r.code) return 1;
+    string first;
+    std::istringstream all(r.out);
+    for (string l; first.empty() && std::getline(all, l);) if (has(l, "fails ")) first = l;
+    const string kind = has(r.out, "fails on both") ? "fails on the processor too" : "fails only on the GPU", name = std::to_string(seed) + "-gpu";
+    Log::warn("the GPU found something", {{"seed", int64_t(seed)}, {"kind", kind}, {"detail", first}});
+    const fs::path from = kept / std::to_string(seed), to = out / "new" / name;
+    if (kinds[kind] >= OPEN || !fs::exists(from) || fs::exists(to)) return 1;
+    fs::rename(from / "t.sv", from / "gpu.sv", e);   // its module isn't `t`, and no other simulator can run it as it is
+    string line;
+    for (auto& a : command) line += (line.empty() ? "" : " ") + a;
+    write(from / "command.txt", line + "\n\nSo it was made and run:\n" + read(from / "about.txt") + "\n" + r.out);
+    write(from / "about.txt", std::to_string(seed) + "\nCHECK\ngpu\n" + kind + "\n" + first + "\n" + line + "\n" + commit + "\n" + now() + "\n");
+    fs::remove_all(to.string() + ".part");
+    fs::copy(from, to.string() + ".part", fs::copy_options::recursive);   // to another disk, so it can't be moved
+    fs::rename(to.string() + ".part", to);
+    write_log(name, "gpu: " + kind + ", " + first, "not known yet", "open", "");
+    write_findings();
+    return 1;
+}
+
 int main(int argc, char** argv) {
     int jobs = 6, most = int(std::thread::hardware_concurrency());   // while somebody uses the PC, and while nobody does
     long count = 0, first = 0, begin = 0;
@@ -1285,7 +1373,7 @@ int main(int argc, char** argv) {
         else { fprintf(stderr, "unknown option %s\n", a.c_str()); return 2; }
     }
     vfe = env_or("VFE", ""), reader = env_or("READER", ""), verilator_program = env_or("VERILATOR", "verilator");
-    cxx = env_or("CXX", cxx), dotnet = env_or("DOTNET", dotnet), slang = env_or("SLANG", ""), machine = env_or("HUNTER_MACHINE", ""), wavediff = env_or("WAVEDIFF", "");
+    cxx = env_or("CXX", cxx), dotnet = env_or("DOTNET", dotnet), slang = env_or("SLANG", ""), machine = env_or("HUNTER_MACHINE", ""), wavediff = env_or("WAVEDIFF", ""), gpu_program = env_or("GPU", "");
     if (source.empty() || out.empty() || work.empty() || !fs::exists(vfe) || !fs::exists(reader)) {
         fprintf(stderr, "set --source, --out and --work, and VFE, READER and VERILATOR in the environment\n");
         return 2;
@@ -1448,7 +1536,7 @@ int main(int argc, char** argv) {
             try {
             for (auto& p : entries(out / "new")) {
                 const auto a = read_about(p.path());
-                if (stopping || !a || fs::exists(p.path() / "since.txt")) continue;
+                if (stopping || !a || a->f.partner == "gpu" || fs::exists(p.path() / "since.txt")) continue;
                 const string partner = a->f.partner == "verilator" || a->f.partner == "velosim" || a->f.partner == "right output" ? "verilator-O0" : a->f.partner == "plain" ? "nofold" : a->f.partner;
                 Result r;
                 try { r = sh(csharp() + Args{"blame", p.path(), "--root", root, "--against", partner}, work, 12 * 3600, false, {}, true); }
@@ -1463,9 +1551,20 @@ int main(int argc, char** argv) {
             for (int i = 0; i < 30 && !stopping; ++i) std::this_thread::sleep_for(std::chrono::seconds(1));
         }
     });
+    std::thread gpu([&] {
+        while (!stopping && !count) {
+            int rest = 1;
+            try { rest = on_the_gpu(); }
+            catch (const GivenUp&) { return; }
+            catch (const std::exception& e) { Log::error("the GPU's designs failed", e.what()); rest = 60; }
+            for (int i = 0; i < rest && !stopping && gpu_on(); ++i) std::this_thread::sleep_for(std::chrono::seconds(1));
+            if (!gpu_on()) gpu_doing = "", std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
+    });
     for (auto& t : pool) t.join();
     last = true;
     for (auto& t : shrinkers) t.join();
     blamer.join();
+    gpu.join();
     return finish();
 }
