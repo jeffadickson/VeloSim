@@ -1426,9 +1426,13 @@ inline std::string sv_print_s(bool nl, char radix, std::initializer_list<FmtArg>
     return out;
 }
 inline void sv_print(bool nl, char radix, std::initializer_list<FmtArg> list, uint64_t now = 0, uint64_t scale = 1) {
+#ifdef VELOSIM_ON_GPU // Nobody can read it there, and the code to write numbers is larger than most designs.
+    (void)nl, (void)radix, (void)list, (void)now, (void)scale;
+#else
     const std::string out = sv_print_s(nl, radix, list, now, scale);
     vsim_log::print(out, now);
     if (sv_autoflush_flag()) std::fflush(stdout);
+#endif
 }
 
 // ---------------------------------------------------------------------------------------------------------------

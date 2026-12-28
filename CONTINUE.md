@@ -363,3 +363,32 @@ blocked. Then time all designs of `/mnt/project-files/speed/designs` in turns, n
 took a vector load for a store and the delay lines lost their second array.
 
 **Open ideas, none started.** Loops with `if` as a choice (`select`), loops over fields of records, comparisons that count hits. Of OpenTitan's 402 loops none has a vector form yet, and of Caliptra's 21,893 only twelve.
+
+## Models on the GPU (cloud thread "Run fuzz tests on the GPU")
+
+**Why.** Jeff (2026-12-27) wants the GPU target to work for Hunter, on the Intel GPU of Optiplex7090 ("old intel gpu. but still i would like to get it going for
+fuzzing"). That GPU offers WebGPU (seen in the desktop app's browser: vendor intel, architecture gen-9, 2 GB buffers).
+
+**What there is.** `native/gpu/model` turns the generated C++ of a model into a WGSL shader through LLVM IR. `native/gpu/README.md` has the commands, the limits and what
+each file does. `velosim_csharp_uhdm --gpu-test` writes the test program. Without that option generated models are byte for byte what they were (104 models compared).
+
+**What is checked** (software GPU llvmpipe in the cloud, 64 instances, 200 cycles, compared with the same test on the processor):
+- Hunter's working hardware: `machine`, `sender`, `receiver`, `fft`, `times`, `queue`, `cache`, `ram`, `simple`, `pipeline`, `access`, `registers`, each as the top module: all the same.
+- Random designs of kinds that hardware has, without the line `initial #1 if (K... !== ...)`, which is a coroutine: of seeds 200 to 270, 57 of 71 run and are
+  the same. Of the others 5 use `real`, 1 calls itself too deep and 8 are too large. No wrong value was seen.
+- `gpu_batch`, `gpu_model_ops`, `gpu_model_design`.
+
+**What comes next.**
+1. Done on 2026-12-27: on the PC's Intel UHD Graphics 630 through Vulkan `machine`, `simple`, `pipeline`, `cache` (up to 65536 instances) and `checked` (1024) give the processor's
+   results. The table is in `native/gpu/README.md`. It is 1.3 times all twelve threads for `simple` and 0.4 times for `cache`; together
+   with them it doubles the work for `simple` and slows the threads by a third. Not measured: what that costs Hunter.
+   The program was built with Clang on Windows: `clang++ -std=c++20 -O2 -DVELOSIM_GPU_HAS_WGPU=1 -I prefix/include native/gpu/model/*.cpp` and an import library made from
+   the DLL's exports. Files: `J:\dev\velosim-gpu-try` and `~/velosim-gpu-try` in WSL. Jeff allowed the download of wgpu-native there.
+2. Done in the cloud: `generator gpu` (tools/RandomDesigns, `Gpu.cs` and `GpuRuns.cs`) tests the simple processor against the pipeline with random programs, repeats failures on
+   the processor and saves them; a planted mistake (`--mistake`) is found. Hunter's thread agreed to this split and connects it to `hunter.cpp` itself, with Hunter's pause and
+   locks. Before that, try it on the PC from WSL with the Windows program as `GPU`. Next kinds: cache against a plain memory, queues, dividers.
+3. Ideas: `real` in software; big helper functions once in the shader instead of at each call; coroutines as state machines.
+
+**Trying it in the cloud.** `export VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json`; wgpu-native from the PyPI wheel wgpu 0.19.3 (`wgpu/resources`, library renamed to
+`libwgpu_native.so`, headers in `include/webgpu`); configure with `-DVELOSIM_BUILD_GPU=ON -DVELOSIM_GPU_WITH_WGPU=ON -DVELOSIM_WGPU_PREFIX=...`. llvmpipe needs 3 GB for
+a shader of 1.2 MB with its calls in line, so don't run four of those at once.

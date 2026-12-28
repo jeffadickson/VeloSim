@@ -39,11 +39,12 @@ public sealed partial class Hardware
     }
 
     /// <summary>The design for a seed. what: "hardware", "hardware:KIND" or "hardware:KIND:NAME=VALUE,..."</summary>
-    public static string Make(long seed, string what)
+    public static string Make(long seed, string what) => Of(seed, what).Text();
+    static Hardware Of(long seed, string what)
     {
         var p = what.Split(':'); Dictionary<string, int> sizes = [];
         foreach (var x in p.Length > 2 ? p[2].Split(',') : []) { var e = x.Split('='); if (e.Length != 2 || !int.TryParse(e[1], out var v)) throw new Failed($"{x} is no size"); sizes[e[0]] = v; }
-        return new Hardware(seed, p.Length > 1 ? p[1] : "", sizes).Text();
+        return new Hardware(seed, p.Length > 1 ? p[1] : "", sizes);
     }
 
     /// <summary>A size: one of these values by chance, or what was asked for.</summary>

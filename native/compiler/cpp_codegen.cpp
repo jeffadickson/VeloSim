@@ -33972,7 +33972,8 @@ protected:
         const size_t total = std::accumulate(code.begin(), code.end(), size_t{0}, [](size_t n, const auto& text) { return n + text.size(); });
         two_versions_ = watches_.empty() && spans.empty() && total <= kPlainCode && !opts_.savable && !code.empty() && !cov_active_ && !opts_.learn_groups;
         res_.stats.two_versions = two_versions_;
-        std::string o = two_versions_ ? "  bool _checks = true;\n  vsim_rt::SettleTimer _timer;\n"
+        std::string o = two_versions_ && opts_.gpu_test ? "  static constexpr bool _checks = false;\n"
+                      : two_versions_ ? "  bool _checks = true;\n  vsim_rt::SettleTimer _timer;\n"
                                       : "  static constexpr bool _checks = true;\n";
         if (opts_.learn_groups) o += learning_members();
         o += shared;
@@ -34026,8 +34027,9 @@ protected:
             std::string marks; // The plain version sets no marks
             for (size_t w = 0; w < edge_run_words(); ++w) marks += "    _run[" + std::to_string(edge_run_word(w)) + "] = ~0ULL;\n";
             // The plain version may leave wires that it keeps in local variables out of date in the model.
-            o += "  void _use_checks(const bool _on) {\n" + std::string(outdated_wires() || clocked_cells_ ? "    if (_on && !_checks) _run.fill(~0ULL);\n" : "") + marks + (commits_groups() ? "    _ran = " + all_groups() + ";\n" : "") + "    _checks = _on;\n  }\n";
-            o += "  void _choose_version() {\n    if (const bool _on = _timer.step(!_due && !_woken, _ctx ? _ctx->time() : 0); _on != _checks) _use_checks(_on);\n  }\n";
+            if (opts_.gpu_test) o += "  void _choose_version() {}\n";
+            else o += "  void _use_checks(const bool _on) {\n" + std::string(outdated_wires() || clocked_cells_ ? "    if (_on && !_checks) _run.fill(~0ULL);\n" : "") + marks + (commits_groups() ? "    _ran = " + all_groups() + ";\n" : "") + "    _checks = _on;\n  }\n";
+            if (!opts_.gpu_test) o += "  void _choose_version() {\n    if (const bool _on = _timer.step(!_due && !_woken, _ctx ? _ctx->time() : 0); _on != _checks) _use_checks(_on);\n  }\n";
         }
         const bool started = use_coro_ && std::ranges::any_of(coro_touches_, [](uint8_t t) { return t == kStarted; });
         if (started) {
@@ -38007,6 +38009,7 @@ template<class... A> void printf(const char* form, A... args) { std::printf(form
 
 #include "cpp_codegen_vpi.inc"
 #include "cpp_codegen_systemc.inc"
+#include "cpp_codegen_gpu.inc"
 
     // Read-only tracing shares VPI registration. Only active VPI can drive timed signals.
     bool registry() const { return opts_.emit_vpi || opts_.emit_trace; }
@@ -38092,7 +38095,7 @@ template<class... A> void printf(const char* form, A... args) { std::printf(form
         }
         o += "  void eval_step() { eval(); }\n  void eval_end_step() {}\n";
         if (opts_.vpi_objects) o += vpi_description(cls);
-        if (!opts_.systemc_name.empty()) {
+        if (!opts_.systemc_name.empty() || opts_.gpu_test) {
             // Only scalar inputs have a stored copy to compare with.
             o += "  void _inputs_changed() {";
             for (size_t k = 0; k < parts_.size(); ++k) o += " _dirty" + std::to_string(k) + " = true;";
@@ -38768,6 +38771,7 @@ EmitResult Gen::run() {
     count_statistics();
     if (res_.ok()) res_.header_source = assemble(cls);
     if (res_.ok() && !opts_.systemc_name.empty()) res_.systemc_source = systemc_module(cls);
+    if (res_.ok() && opts_.gpu_test) res_.gpu_test_source = gpu_test(cls);
     return std::move(res_);
 }
 
