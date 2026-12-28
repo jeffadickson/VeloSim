@@ -2,6 +2,8 @@
 #include "model_build.hpp"
 
 #include "cpp_pieces.hpp"
+#include "object_store.hpp"
+#include "sha256.hpp"
 #include "velosim_log.hpp"
 
 #include <algorithm>
@@ -74,7 +76,8 @@ constexpr size_t kHugeFunction = 1'000'000;
 constexpr const char* kStartTuning = "-disable-lsr";
 constexpr const char* kRuntime = "velosim_verilated.hpp";
 // Raise this when the layout of the cache changes.
-constexpr const char* kCacheVersion = "3";
+constexpr const char* kCacheVersion = "4";
+constexpr uintmax_t kStoreSize = uintmax_t{5} << 30;
 
 [[noreturn]] void fail(const std::string& what) { throw std::runtime_error(what); }
 
@@ -106,23 +109,102 @@ void write(const fs::path& path, const std::string& text) {
     if (!out) fail("cannot write " + path.string());
 }
 
-struct Hash {
-    uint64_t a = 14695981039346656037ULL, b = 0x9e3779b97f4a7c15ULL;
-    void add(std::string_view text) {
-        for (const char c : text) {
-            a = (a ^ static_cast<unsigned char>(c)) * 1099511628211ULL;
-            b = (b + static_cast<unsigned char>(c)) * 0xff51afd7ed558ccdULL;
-            b ^= b >> 32;
-        }
-        a = (a ^ 0x100 ^ text.size()) * 1099511628211ULL;  // Keeps "ab","c" apart from "a","bc".
-        b ^= a;
-    }
-    std::string hex() const {
-        char out[33];
-        std::snprintf(out, sizeof out, "%016llx%016llx", static_cast<unsigned long long>(a), static_cast<unsigned long long>(b));
-        return out;
-    }
+bool contains_word(const std::string& text, const std::string& word) {
+    const auto part = [](char ch) { return std::isalnum(static_cast<unsigned char>(ch)) || ch == '_'; };
+    for (size_t at = text.find(word); at != text.npos; at = text.find(word, at + 1))
+        if ((at == 0 || !part(text[at - 1])) && (at + word.size() == text.size() || !part(text[at + word.size()]))) return true;
+    return false;
+}
+
+// The compiler's options tell whether objects can be reused, and whether line numbers and folders end up in them.
+struct Reuse {
+    bool possible = true;  // False: an option reads or writes files that no key covers.
+    bool places = false;   // Debug information, reports of sanitizers and coverage name files and lines.
 };
+
+Reuse reuse_of(const Args& flags) {
+    Reuse out;
+    for (size_t i = 0; i < flags.size(); ++i) {
+        const std::string& f = flags[i];
+        const auto starts = [&](std::initializer_list<const char*> list) {
+            return std::any_of(list.begin(), list.end(), [&](const char* s) { return f.rfind(s, 0) == 0; });
+        };
+        if (starts({"-fprofile-use", "-fprofile-instr-use", "-fprofile-sample-use", "-fauto-profile", "-fcs-profile", "-fplugin", "-fpass-plugin",
+                    "-fthinlto-index", "-fsave-optimization-record", "-foptimization-record", "-gsplit-dwarf", "-fmodule", "-fstack-usage",
+                    "-ftest-coverage", "-fprofile-arcs", "--coverage", "-fdump", "-dump", "-fcrash", "-fproc-stat-report", "--config", "-W,", "-Wp,", "-Wa,"}))
+            out.possible = false;
+        if ((f.rfind("-g", 0) == 0 && f != "-g0") || starts({"-fsanitize", "-fcoverage", "-fprofile", "-finstrument", "-fxray", "-fdebug", "-fstandalone-debug"}))
+            out.places = true;
+        // Preprocessing shows what -include and the include folders bring.
+        if (f == "-include" || f == "-I" || f == "-iquote" || f == "-isystem" || f == "-D" || f == "-U") { ++i; continue; }
+        if (f[0] == '-' && f.size() > 1 && (f[1] == 'I' || f[1] == 'D' || f[1] == 'U')) continue;
+        std::error_code ec;
+        for (size_t at = 0; at != f.npos; at = f.find_first_of("=,", at)) {
+            if (at) ++at;
+            const std::string value = f.substr(at);
+            if (!value.empty() && fs::is_regular_file(value, ec)) out.possible = false;
+        }
+    }
+    return out;
+}
+
+// Words that make a program depend on the place of its source text.
+constexpr const char* kPlaceWords[] = {"__LINE__", "__FILE__", "__FILE_NAME__", "__BASE_FILE__", "__INCLUDE_LEVEL__", "__builtin_LINE", "__builtin_FILE",
+                                       "__builtin_FILE_NAME", "__builtin_COLUMN", "__builtin_source_location", "source_location", "__COUNTER__"};
+
+// Those words, and the macros in a preprocessed text that use them, such as `assert`.
+std::vector<std::string> place_words(const std::string& definitions) {
+    std::vector<std::string> out(std::begin(kPlaceWords), std::end(kPlaceWords));
+    std::vector<std::pair<std::string, std::string>> macros;
+    std::istringstream lines(definitions);
+    for (std::string line; std::getline(lines, line);) {
+        if (line.rfind("#define ", 0) != 0) continue;
+        const size_t end = std::min(line.find_first_of(" (", 8), line.size());
+        macros.emplace_back(line.substr(8, end - 8), line.substr(end));
+    }
+    for (size_t known = 0; known < out.size();) {
+        const std::string word = out[known++];
+        std::erase_if(macros, [&](const auto& macro) {
+            if (!contains_word(macro.second, word)) return false;
+            out.push_back(macro.first);
+            return true;
+        });
+    }
+    return out;
+}
+
+// The text without `#line` and empty lines.
+std::string without_places(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    while (!text.empty()) {
+        const size_t end = std::min(text.find('\n'), text.size() - 1) + 1;
+        const std::string_view line = text.substr(0, end);
+        text.remove_prefix(end);
+        const size_t start = line.find_first_not_of(" \t\r\n");
+        if (start == line.npos || line.substr(start, 6) == "#line ") continue;
+        out += line;
+    }
+    return out;
+}
+
+// The preprocessor lines of a file, with their continuations. They have the same effect on what is included and defined.
+std::string directives(std::string_view text) {
+    std::string out;
+    bool more = false;
+    while (!text.empty()) {
+        const size_t end = std::min(text.find('\n'), text.size() - 1) + 1;
+        std::string_view line = text.substr(0, end);
+        text.remove_prefix(end);
+        const size_t start = line.find_first_not_of(" \t");
+        if (!more && (start == line.npos || line[start] != '#' || line.substr(start, 6) == "#line ")) continue;
+        out += line;
+        while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.remove_suffix(1);
+        more = !line.empty() && line.back() == '\\';
+    }
+    if (!out.empty() && out.back() != '\n') out += '\n';
+    return out;
+}
 
 // Runs a program and waits for it. With `log`, its output goes to that file.
 int run(const Args& args, const fs::path& log = {}) {
@@ -233,13 +315,6 @@ Command parse(const Args& args) {
     return c;
 }
 
-bool contains_word(const std::string& text, const std::string& word) {
-    const auto part = [](char ch) { return std::isalnum(static_cast<unsigned char>(ch)) || ch == '_'; };
-    for (size_t at = text.find(word); at != text.npos; at = text.find(word, at + 1))
-        if ((at == 0 || !part(text[at - 1])) && (at + word.size() == text.size() || !part(text[at + word.size()]))) return true;
-    return false;
-}
-
 // The include folders of a command, in search order.
 std::vector<fs::path> include_folders(const Args& flags) {
     std::vector<fs::path> out;
@@ -266,6 +341,16 @@ public:
     Build(const Args& args, const BuildOptions& options) : command(parse(args)), opt(options) {
         jobs = opt.jobs ? opt.jobs : static_cast<unsigned>(std::strtoul(environment("VELOSIM_JOBS").c_str(), nullptr, 10));
         if (!jobs) jobs = std::max(1u, std::thread::hardware_concurrency());
+        reuse = reuse_of(command.flags);
+        uintmax_t size = kStoreSize;
+        if (const std::string set = environment("VELOSIM_CACHE_SIZE"); !set.empty()) {
+            try {
+                size = ObjectStore::parse_size(set);
+            } catch (const std::exception&) {
+                say(Level::warning) << "velosim_build: VELOSIM_CACHE_SIZE isn't a size such as 500M or 5G, using 5G\n";
+            }
+        }
+        if (reuse.possible) store = ObjectStore(cache_root() / "objects", size);
     }
 
     // Runs the command as it is, only with the object that connects the model to LogForge.
@@ -282,7 +367,9 @@ public:
         prepare_runtime();
         plan();
         compile();
-        return link();
+        const int status = link();
+        store.trim(stored);
+        return status;
     }
 
 private:
@@ -293,6 +380,7 @@ private:
         size_t size = 0;    // Large ones start first.
         fs::path publish;   // Not empty: the object belongs to the cache and goes there when it is complete.
         std::string key;    // Not empty: the object can be kept for the next build with the same key.
+        bool host = false;  // A C++ file of the user. Its key is made when its turn comes, from the preprocessed text.
     };
 
     Command command;
@@ -307,6 +395,13 @@ private:
     std::vector<Job> work;
     std::vector<fs::path> objects;
     std::string runtime_key;
+    Reuse reuse;
+    ObjectStore store;
+    std::string common_key;  // What all parts of the model have in common
+    fs::path runtime_pch;
+    bool places_matter = true;  // Line numbers and folders are part of the keys.
+    std::atomic<uintmax_t> stored{0};
+    std::atomic<size_t> found{0};  // Objects taken from the store
     std::future<fs::path> messages;
     std::mutex printing;
 
@@ -403,7 +498,7 @@ private:
         }
         const fs::path root = cache_root();
         fs::create_directories(root);
-        Hash hash;
+        Sha256 hash;
         hash.add(kCacheVersion);
         hash.add(kTuning);
         hash.add(kHugeTuning);
@@ -412,7 +507,7 @@ private:
         for (const auto& [name, text] : headers) { hash.add(name); hash.add(text); }
         for (const std::string& f : flags) hash.add(f);
         hash.add(compiler_identity(root, flags));
-        runtime_key = hash.hex();
+        runtime_key = hash.hex().substr(0, 32);
         cache = root / runtime_key;
         fs::create_directories(cache);
 
@@ -436,10 +531,20 @@ private:
             for (const size_t i : groups[g]) text += functions[i].text;
             place(cache / ("runtime" + std::to_string(g) + ".cpp"), text);
         }
-        pch = cache / "runtime.pch";
         Args base{command.compiler};
         base.insert(base.end(), flags.begin(), flags.end());
         base.push_back("-I" + cache.string());
+        // The compiler's own headers can change under the same names, for example with an update of the system.
+        std::string version;
+        if (store) {
+            const std::optional<std::string> text = preprocess(base, cache / "runtime.hpp", "runtime", true);
+            if (!text) fail("the runtime header can't be preprocessed, see " + (folder / "runtime.i.log").string());
+            Sha256 headers_read;
+            headers_read.add(*text);
+            version = "-" + headers_read.hex().substr(0, 32);
+            runtime_key += version;
+        }
+        runtime_pch = pch = cache / ("runtime" + version + ".pch");
         tuning = known_tuning(base, "tuning", {kTuning});
         huge_tuning = known_tuning(base, "huge", {kHugeTuning});
         start_tuning = known_tuning(base, "start", {kStartTuning});
@@ -459,7 +564,7 @@ private:
         }
         for (size_t g = 0; g < groups.size(); ++g) {
             const std::string name = "runtime" + std::to_string(g);
-            const fs::path object = cache / (name + ".o");
+            const fs::path object = cache / (name + version + ".o");
             objects.push_back(object);
             if (fs::exists(object)) continue;
             Job job;
@@ -492,12 +597,12 @@ private:
                 {"velosim_messages.cpp", embedded(kMessagesCpp)}, {"velosim_log.hpp", embedded(kLogHpp)}, {"logforge.hpp", embedded(kLogForgeHpp)}};
             const fs::path root = cache_root();
             fs::create_directories(root);
-            Hash hash;
+            Sha256 hash;
             hash.add(kCacheVersion);
             for (const auto& [name, text] : sources) hash.add(text);
             for (const std::string& f : flags) hash.add(f);
             hash.add(compiler_identity(root, flags, "messages.log"));
-            const fs::path own = root / hash.hex(), object = own / "messages.o";
+            const fs::path own = root / hash.hex().substr(0, 32), object = own / "messages.o";
             std::error_code ignored;
             if (fs::exists(object)) {
                 fs::last_write_time(object, fs::file_time_type::clock::now(), ignored);  // In use
@@ -556,9 +661,42 @@ private:
         const fs::path log = folder / log_name;
         if (run(args, log) != 0) fail("the compiler doesn't answer, see " + log.string());
         std::string text = read(log);
+        text += program_file(text);
         for (const std::string option : {"-fdebug-compilation-dir=", "-fcoverage-compilation-dir="})
             for (size_t at = text.find(option); at != text.npos; at = text.find(option, at))
                 text.erase(at, text.find('"', at) - at);
+        return text;
+    }
+
+    // Size and time of the compiler's program file. A compiler built again can have the same version.
+    static std::string program_file(const std::string& commands) {
+        const size_t call = commands.find("\" \"-cc1\"");
+        const size_t line = call == commands.npos ? call : commands.rfind('\n', call);
+        const size_t open = line == commands.npos ? line : commands.find('"', line);
+        if (open == commands.npos || open >= call) return {};
+        std::string name;
+        for (size_t i = open + 1; i < call; ++i) {
+            if (commands[i] == '\\' && i + 1 < call) ++i;
+            name += commands[i];
+        }
+        std::error_code ec;
+        const auto size = fs::file_size(name, ec);
+        if (ec) return {};
+        const auto time = fs::last_write_time(name, ec);
+        return ec ? std::string{} : "\n" + std::to_string(size) + " " + std::to_string(time.time_since_epoch().count());
+    }
+
+    // What the compiler sees after preprocessing. With `definitions`, also all macros, for code that comes after it.
+    std::optional<std::string> preprocess(Args args, const fs::path& source, const std::string& name, bool definitions) {
+        const fs::path out = folder / (name + ".i");
+        args.push_back("-E");
+        if (definitions) args.push_back("-dD");
+        if (definitions || !reuse.places) args.push_back("-P");
+        args.insert(args.end(), {"-x", "c++", source.string(), "-o", out.string()});
+        if (run(args, folder / (name + ".i.log")) != 0) return {};
+        std::string text = read(out);
+        std::error_code ignored;
+        fs::remove(out, ignored);
         return text;
     }
 
@@ -604,6 +742,7 @@ private:
                                     : balance(moved, std::max(std::min<size_t>(tokens / kTokensPerFile + 1, size_t{jobs} * 3),
                                                               tokens / kLargestFile));
         // Constructors that aren't optimized get a file of their own, because its settings would slow other code down.
+        std::vector<size_t> uses_model;  // Jobs that start with the precompiled header
         std::vector<size_t> plain;
         for (size_t i = 0; i < moved.size(); ++i)
             if (moved[i].plain) plain.push_back(i);
@@ -617,14 +756,7 @@ private:
         base.push_back("-I" + folder.string());
         base.push_back("-I" + cache.string());
         base.insert(base.end(), command.flags.begin(), command.flags.end());
-        if (groups.size() > 2 && !precompile_model(base, name)) fail("the model header can't be precompiled");
-        const Args ahead{"-include-pch", pch.string()};
-        Hash common;
-        for (const std::string& a : base) common.add(a);
-        for (const Args* list : {&tuning, &huge_tuning, &start_tuning})
-            for (const std::string& a : *list) common.add(a);
-        common.add(runtime_key);
-        common.add(header);
+        Sha256 common = describe_model(base, name);
         if (!moved.empty())
             for (size_t g = 0; g < groups.size(); ++g) {
                 std::string text = "#include \"" + name + "\"\n";
@@ -636,8 +768,9 @@ private:
                     huge |= moved[i].tokens >= kHugeFunction;
                 }
                 const std::string file = "piece" + std::to_string(g);
-                Hash key = common;
-                key.add(text);
+                Sha256 key = common;
+                key.add(places_matter ? text : without_places(text));
+                key.add(huge ? "huge" : "");
                 Job job;
                 job.name = file + ".cpp, " + std::to_string(size) + " tokens";
                 job.object = folder / (file + ".o");
@@ -650,17 +783,24 @@ private:
                 else objects.push_back(job.object);
                 std::error_code ec;
                 const fs::path mark = folder / (file + ".key");
-                if (fs::exists(job.object, ec) && fs::exists(mark, ec) && read(mark) == job.key) continue;
+                if (!reuse.possible) job.key.clear();
+                else if (fs::exists(job.object, ec) && fs::exists(mark, ec) && read(mark) == job.key) continue;
                 fs::remove(mark, ec);
                 write(folder / (file + ".cpp"), text);
+                if (store.fetch(job.key, job.object)) {
+                    write(mark, job.key);
+                    ++found;
+                    continue;
+                }
                 job.args = base;
-                job.args.insert(job.args.end(), ahead.begin(), ahead.end());
                 job.args.insert(job.args.end(), tuning.begin(), tuning.end());
                 if (huge) job.args.insert(job.args.end(), huge_tuning.begin(), huge_tuning.end());
                 if (start) job.args.insert(job.args.end(), start_tuning.begin(), start_tuning.end());
+                uses_model.push_back(work.size());
                 job.args.insert(job.args.end(), {"-c", (folder / (file + ".cpp")).string()});
                 work.push_back(std::move(job));
             }
+        const size_t parts = uses_model.size();
         for (size_t i = 0; i < command.sources.size(); ++i) {
             const std::string& source = command.sources[i];
             const std::string text = read(source);
@@ -671,17 +811,100 @@ private:
             job.name = fs::path(source).filename().string();
             job.object = folder / ("host" + std::to_string(i) + ".o");
             job.size = kTokensPerFile / 2;
+            job.host = true;
             job.args = base;
-            if (uses) job.args.insert(job.args.end(), ahead.begin(), ahead.end());
             // A source beside the model finds the undivided header first. That one has an include guard.
             std::error_code ec;
             if (uses && fs::equivalent(fs::absolute(source).parent_path(), model.parent_path(), ec))
                 job.args.insert(job.args.end(), {"-include", (folder / name).string()});
             job.args.insert(job.args.end(), {"-c", source});
             objects.push_back(job.object);
+            if (uses) uses_model.push_back(work.size());
             work.push_back(std::move(job));
         }
+        if (parts > 2 && !precompile_model(base, name)) fail("the model header can't be precompiled");
+        for (const size_t i : uses_model) work[i].args.insert(work[i].args.end(), {"-include-pch", pch.string()});
         if (!last.empty()) objects.push_back(last);
+    }
+
+    // Everything that all objects of the model depend on. Without a store it is enough for the objects beside the model,
+    // as long as the compiler's own headers stay the same.
+    Sha256 describe_model(const Args& base, const std::string& name) {
+        const auto any_text = [&](const auto& test) {
+            return test(header) || std::any_of(moved.begin(), moved.end(), [&](const MovedFunction& f) { return test(f.text); });
+        };
+        if (any_text([](const std::string& t) { return t.find("__DATE__") != t.npos || t.find("__TIME") != t.npos; })) reuse.possible = false;
+        for (const MovedFunction& f : moved)
+            if (directives(f.text).find("include") != std::string::npos) reuse.possible = false;
+        if (!reuse.possible) store = {};
+        std::string includes;
+        if (store) {
+            // Only the preprocessor lines of the model, because the rest of a large one takes seconds to read.
+            const fs::path outline = folder / "outline";
+            fs::create_directories(outline);
+            write(outline / name, "#pragma once\n#define VELOSIM_MODEL_PIECES\n#include \"runtime.hpp\"\n" + directives(header));
+            Args args = base;
+            args.insert(args.begin() + 1, "-I" + outline.string());
+            if (auto text = preprocess(args, outline / name, "outline", true)) {
+                includes = std::move(*text);
+                const std::vector<std::string> words = place_words(includes);
+                // A raw string may contain lines that look like `#line`.
+                places_matter = reuse.places || any_text([&](const std::string& t) {
+                    return t.find("R\"") != t.npos || std::any_of(words.begin(), words.end(), [&](const std::string& w) { return contains_word(t, w); });
+                });
+            } else {
+                store = {};
+            }
+        }
+        Sha256 common;
+        common.add(kCacheVersion);
+        common.add(runtime_key);
+        common.add(includes);
+        if (places_matter) {
+            for (const std::string& a : base) common.add(a);
+            common.add(model.string());
+            common.add(fs::current_path().string());
+        } else {
+            for (size_t i = 0; i < command.flags.size(); ++i) {
+                const std::string& f = command.flags[i];
+                if (f == "-I" || f == "-iquote" || f == "-isystem") ++i;  // `includes` has what they contribute.
+                else if (f.rfind("-I", 0) != 0) common.add(f);
+            }
+        }
+        for (const Args* list : {&tuning, &huge_tuning, &start_tuning}) {
+            common.add("tuning");
+            for (const std::string& a : *list) common.add(a);
+        }
+        common.add(places_matter ? header : without_places(header));
+        common_key = common.hex();
+        return common;
+    }
+
+    // The key of a C++ file of the user. Empty if it isn't clear.
+    std::string host_key(const Job& job) {
+        if (!store) return {};
+        Args args{job.args[0], "-I" + (folder / "outline").string()};
+        for (size_t i = 1; i < job.args.size(); ++i) {
+            if (job.args[i] == "-c") break;  // The source comes last, except for the precompiled header.
+            args.push_back(job.args[i]);
+        }
+        const std::string real = (folder / model.filename()).string(), outline = (folder / "outline" / model.filename()).string();
+        bool uses = false;
+        for (std::string& a : args)
+            if (a == real) a = outline;
+        for (size_t i = 0; i + 1 < job.args.size(); ++i) uses |= job.args[i] == "-include-pch";
+        if (uses) args.insert(args.end(), {"-include-pch", runtime_pch.string()});
+        const std::string source = job.args[static_cast<size_t>(std::find(job.args.begin(), job.args.end(), "-c") - job.args.begin()) + 1];
+        const auto text = preprocess(args, source, job.object.stem().string(), false);
+        if (!text) return {};
+        Sha256 key;
+        key.add("host");
+        key.add(common_key);
+        key.add(uses ? "model" : "");
+        const bool exact = places_matter || text->find("R\"") != text->npos;
+        if (places_matter) key.add(source);
+        key.add(exact ? *text : without_places(*text));
+        return key.hex();
     }
 
     // With many files it pays to read the class only once.
@@ -712,10 +935,22 @@ private:
                 logs[i] = folder / (std::to_string(i) + ".log");
                 Args args = job.args;
                 args.insert(args.end(), {"-o", job.object.string()});
-                bool ok = run(args, logs[i]) == 0;
+                bool ok = true;
                 try {
+                    if (job.host && !(job.key = host_key(job)).empty() && store.fetch(job.key, job.object)) {
+                        ++found;
+                        write(logs[i], "");
+                        continue;
+                    }
+                    ok = run(args, logs[i]) == 0;
                     if (ok && !job.publish.empty()) publish(job.object, job.publish);
-                    if (ok && !job.key.empty()) write(fs::path(job.object).replace_extension(".key"), job.key);
+                    if (ok && !job.key.empty() && !job.host) write(fs::path(job.object).replace_extension(".key"), job.key);
+                    // Warnings are only given while compiling, so what has some is compiled each time.
+                    std::error_code ec;
+                    if (ok && store && !job.key.empty() && fs::file_size(logs[i], ec) == 0 && !ec) {
+                        store.store(job.key, job.object);
+                        if (const auto size = fs::file_size(job.object, ec); !ec) stored += size;
+                    }
                 } catch (const std::exception&) {
                     ok = false;
                 }
@@ -728,6 +963,7 @@ private:
         worker();
         for (std::thread& t : threads) t.join();
         if (failed) fail("can't compile " + first_failure);
+        if (found && opt.times) say(Level::info) << "velosim_build: " << found.load() << " objects from the cache\n";
         for (const fs::path& log : logs) say(Level::warning) << read(log);  // Warnings
     }
 

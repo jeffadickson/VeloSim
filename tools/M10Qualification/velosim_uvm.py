@@ -107,6 +107,7 @@ def run(row, args):
         # Divided models finish sooner, but take twice the work. That pays only with idle processors for each check.
         spare = (os.cpu_count() or 1) // min(args.j, args.checks)
         tool = args.reader.with_name("velosim_build")
+        os.environ.setdefault("VELOSIM_CACHE_SIZE", "0")  # Compile for real, as velosim_builds.divided() does.
         divide = [tool, "--model", out / "Vt.h", "-j", str(spare), "--"] if spare > 2 and tool.is_file() else []
         step("native", [*divide, *compiler, *host, HERE / "upstream_host.cpp", *objects, "-ldl", "-o", out / "Vt"],
              out / "native.log", 1200)

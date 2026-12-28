@@ -104,6 +104,21 @@ Without a solver every constraint seems broken.
     round. About 97% of the new random designs add nothing by then (measured), and most of the 416,662 branches may need language that the generator can't write, or
     other options of VeloSim. New kinds of code should help more. Faults per hour were not measured, because no form was ahead.
 
+## Cache of compiled models (cloud thread "Cache compiled simulation models", issue 311)
+
+Jeff asked for it on 2026-12-28. `velosim_build` and `velosim_cc` keep compiled objects in `objects` of the cache folder and reuse them in any folder.
+User guide: `docs/model-build-time.md`, section "Reusing objects of other builds".
+
+- `native/compiler/object_store.*` is the folder with its check, limit and trimming. `native/compiler/sha256.hpp` makes keys. `native/compiler/model_build.cpp` decides what is in a key:
+  `prepare_runtime` (runtime and compiler), `describe_model` (what all parts share), `plan` (a part), `host_key` (other C++ files).
+- A wrong hit is a wrong simulation. Whatever new thing can change an object must get into the key: a new compiler option of VeloSim, a file that an option reads
+  (`reuse_of` switches the cache off for those it knows), a new kind of include in the generated header. When in doubt, compile.
+- The key contains the preprocessed text of the model's preprocessor lines (`outline` in `<model>.pieces`), which shows changes in all headers. It costs 0.2 s per build.
+- `balance` in `cpp_pieces.cpp` rounds the sizes of functions, so that a small change doesn't send others to different files.
+- Tests: `compiler_object_store`, `compiler_object_cache`. All other tests, the adapter and the speed run set `VELOSIM_CACHE_SIZE=0`.
+- Not done, in the order of their use: keeping the generator's output (keyed by the `.uhdm` file, the options and the generator); names and a class layout that stay the same when a signal is
+  added (today that compiles nearly everything again); moving code with `$display` texts out of the class, so that changing a text compiles one part.
+
 ## Wrong results and legal code that is refused (cloud thread "Find wrong results with random designs")
 
 Goal: VeloSim gives the result that IEEE 1800-2023 demands, and runs all legal code. Wrong results come first. The front end part is in

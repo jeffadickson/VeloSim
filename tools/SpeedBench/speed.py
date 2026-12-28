@@ -502,7 +502,7 @@ class Bench:
         self.src = options.root / "src"
         self.work = options.root / "work"
         self.env = dict(os.environ, DOTNET_ROOT=str(options.dotnet.parent), DOTNET_CLI_TELEMETRY_OPTOUT="1",
-                        CCACHE_DISABLE="1")
+                        CCACHE_DISABLE="1", VELOSIM_CACHE_SIZE="0")  # Build times are times of real builds.
         self.env["PATH"] = f"{options.dotnet.parent}:{self.env['PATH']}"
         self.commits = {}
         self.notes = json.loads(os.environ.get("SPEED_BENCH_NOTES", "[]"))  # From before the change of script
