@@ -35,50 +35,9 @@ public sealed partial class Hardware
         int width = Size("WIDTH", 1, 2, 7, 8, 9, 16, 31, 32, 33, 48, 63, 64, 65, 100, 128), depth = Size("DEPTHBITS", 1, 2, 3, 4, 5, 6), cross = Size("CROSS", 0, 1, 1, 1), stages = Size("STAGES", 2, 3, 4), ahead = Size("AHEAD", 0, 1);
         int wh = Size("WRITECLOCK", Range(2, 17)), rh = Size("READCLOCK", Range(2, 17)), phase = Size("PHASE", Range(0, 9)), fast = Size("PUTS", 1, 4, 8, 12, 15, 16), eager = Size("GETS", 1, 4, 8, 12, 15, 16), async = Size("ASYNC", 0, 1), words = Size("WORDS", Range(1, 400));
         if (cross == 0) { rh = wh; phase = 0; }
-        string Rst(string clk) => async == 1 ? $"posedge {clk} or posedge rst" : $"posedge {clk}"; ulong key = body.Next() | 1, more = body.Next();
+        ulong key = body.Next() | 1, more = body.Next();
+        Queue(async);
         Line($$"""
-            module queue #(parameter int WIDTH = 8, parameter int DB = 2, parameter int CROSS = 0, parameter int STAGES = 2, parameter int AHEAD = 0)
-              (input logic wclk, input logic rclk, input logic rst, input logic put, input logic [WIDTH-1:0] d, output logic full, output logic [DB:0] room,
-              input logic get, output logic empty, output logic [WIDTH-1:0] q);
-              logic [WIDTH-1:0] mem [0:(1<<DB)-1];
-              logic [DB:0] head, tail, headseen, tailseen;
-              function automatic logic [DB:0] gray(input logic [DB:0] v);
-                return v ^ (v >> 1);
-              endfunction
-              function automatic logic [DB:0] back(input logic [DB:0] v);
-                for (int i = 0; i <= DB; i++) back[i] = ^(v >> i);
-              endfunction
-              generate
-                if (CROSS != 0) begin : two
-                  // Only one bit of a Gray number changes, so the other side sees the old number or the new one.
-                  logic [DB:0] headgray, tailgray;
-                  logic [STAGES-1:0][DB:0] toread, towrite;
-                  {{Ff()}} @({{Rst("wclk")}}) if (rst) headgray <= '0; else if (put && !full) headgray <= gray(head + 1'b1);
-                  {{Ff()}} @({{Rst("rclk")}}) if (rst) tailgray <= '0; else if (get && !empty) tailgray <= gray(tail + 1'b1);
-                  {{Ff()}} @({{Rst("rclk")}}) if (rst) toread <= '0; else toread <= {toread[STAGES-2:0], headgray};
-                  {{Ff()}} @({{Rst("wclk")}}) if (rst) towrite <= '0; else towrite <= {towrite[STAGES-2:0], tailgray};
-                  assign headseen = back(toread[STAGES-1]);
-                  assign tailseen = back(towrite[STAGES-1]);
-                end else begin : one
-                  assign headseen = head;
-                  assign tailseen = tail;
-                end
-              endgenerate
-              wire [DB:0] used = head - tailseen;
-              assign full = used[DB];
-              assign room = (DB+1)'(1 << DB) - used;
-              assign empty = headseen == tail;
-              {{Ff()}} @(posedge wclk) if (put && !full) mem[head[DB-1:0]] <= d;
-              {{Ff()}} @({{Rst("wclk")}}) if (rst) head <= '0; else if (put && !full) head <= head + 1'b1;
-              {{Ff()}} @({{Rst("rclk")}}) if (rst) tail <= '0; else if (get && !empty) tail <= tail + 1'b1;
-              generate
-                if (AHEAD != 0) begin : ahead
-                  assign q = mem[tail[DB-1:0]];
-                end else begin : later
-                  {{Ff()}} @(posedge rclk) if (get && !empty) q <= mem[tail[DB-1:0]];
-                end
-              endgenerate
-            endmodule
             module t;
               localparam int WIDTH = {{width}}, DB = {{depth}}, CROSS = {{cross}}, STAGES = {{stages}}, AHEAD = {{ahead}}, WORDS = {{words}};
             """);
@@ -161,8 +120,106 @@ public sealed partial class Hardware
         var near = 0;
         for (var i = 0; i < count; i++) { near = body.P(0.6) ? (near + body.Between(-2, 3)) & (1 << aw) - 1 : body.Below(1 << aw); Use(near, body.P(0.45), body.P(0.6) ? Mask(lanes) : body.Next() & Mask(lanes), body.Next() & Mask(xlen)); }
         for (var i = 0; i < Math.Min(1 << aw, 256); i++) Use(i, false, 0, 0);
-        string Of(string field, string way) => style == 1 ? $"lines[set][{way}].{field}" : $"{field}s[int'(set) * WAYS + int'({way})]";   // Icarus can't read the first
         Ram(mulk, addk, async);
+        CacheUnit(style, async);
+        Line($$"""
+            module t;
+              localparam int XLEN = {{xlen}}, SB = {{sets}}, WAYS = {{ways}}, LB = {{line}}, TB = {{tag}}, BACK = {{back}}, POLICY = {{policy}}, WAIT = {{wait}}, OPS = {{what.Count}};
+              localparam int AW = SB + LB + TB;
+            """);
+        Bench(what.Count * (10 + (2 << line) * (wait + 3)) + 100);
+        Line("""
+              logic go = 0, we = 0;
+              logic [XLEN/8-1:0] strobe = '0;
+              logic [AW-1:0] addr = '0;
+              logic [XLEN-1:0] d = '0;
+              wire done, req, put, ack;
+              wire [XLEN-1:0] q, give, back;
+              wire [AW-1:0] at;
+              wire [31:0] hits, evicted;
+              logic [XLEN/8+AW:0] what [0:OPS-1];
+              logic [XLEN-1:0] data [0:OPS-1];
+              logic [XLEN-1:0] want [0:OPS-1];
+              cache #(.XLEN(XLEN), .SB(SB), .WAYS(WAYS), .LB(LB), .TB(TB), .BACK(BACK), .POLICY(POLICY)) c (.clk(clk), .rst(rst), .go(go), .we(we), .strobe(strobe), .addr(addr), .d(d), .done(done), .q(q),
+                .req(req), .put(put), .at(at), .give(give), .ack(ack), .back(back), .hits(hits), .evicted(evicted));
+              ram #(.BUS(XLEN), .AW(AW), .WAIT(WAIT)) m (.clk(clk), .rst(rst), .req(req), .we(put), .addr(at), .d(give), .ack(ack), .q(back));
+            """);
+        Fill("what", 1 + lanes + aw, what); Fill("data", xlen, data); Fill("want", xlen, want);
+        Line($$"""
+              initial begin
+                repeat (3) @(negedge clk);
+                rst = 0;
+                for (int i = 0; i < OPS; i++) begin
+                  {we, strobe, addr} = what[i];
+                  d = data[i];
+                  go = 1;
+                  do @(negedge clk); while (!done);
+                  if (!we) check(i, 64'(q), 64'(want[i]));
+                  if (i % 16 == 9) $display("%0d %h %0d", i, q, hits);
+                  go = 0;
+                  if (i % 3 == 1) @(negedge clk);
+                end
+                @(negedge clk);
+                check(900001, 64'(hits), 64'd{{hits}});
+                check(900002, 64'(evicted), 64'd{{evicted}});
+            """);
+        Finish(); Line("  end\nendmodule");
+    }
+
+    /// <summary>The queue itself. With CROSS each end has its own clock.</summary>
+    void Queue(int async)
+    {
+        string Rst(string clk) => async == 1 ? $"posedge {clk} or posedge rst" : $"posedge {clk}";
+        Line($$"""
+            module queue #(parameter int WIDTH = 8, parameter int DB = 2, parameter int CROSS = 0, parameter int STAGES = 2, parameter int AHEAD = 0)
+              (input logic wclk, input logic rclk, input logic rst, input logic put, input logic [WIDTH-1:0] d, output logic full, output logic [DB:0] room,
+              input logic get, output logic empty, output logic [WIDTH-1:0] q);
+              logic [WIDTH-1:0] mem [0:(1<<DB)-1];
+              logic [DB:0] head, tail, headseen, tailseen;
+              function automatic logic [DB:0] gray(input logic [DB:0] v);
+                return v ^ (v >> 1);
+              endfunction
+              function automatic logic [DB:0] back(input logic [DB:0] v);
+                for (int i = 0; i <= DB; i++) back[i] = ^(v >> i);
+              endfunction
+              generate
+                if (CROSS != 0) begin : two
+                  // Only one bit of a Gray number changes, so the other side sees the old number or the new one.
+                  logic [DB:0] headgray, tailgray;
+                  logic [STAGES-1:0][DB:0] toread, towrite;
+                  {{Ff()}} @({{Rst("wclk")}}) if (rst) headgray <= '0; else if (put && !full) headgray <= gray(head + 1'b1);
+                  {{Ff()}} @({{Rst("rclk")}}) if (rst) tailgray <= '0; else if (get && !empty) tailgray <= gray(tail + 1'b1);
+                  {{Ff()}} @({{Rst("rclk")}}) if (rst) toread <= '0; else toread <= {toread[STAGES-2:0], headgray};
+                  {{Ff()}} @({{Rst("wclk")}}) if (rst) towrite <= '0; else towrite <= {towrite[STAGES-2:0], tailgray};
+                  assign headseen = back(toread[STAGES-1]);
+                  assign tailseen = back(towrite[STAGES-1]);
+                end else begin : one
+                  assign headseen = head;
+                  assign tailseen = tail;
+                end
+              endgenerate
+              wire [DB:0] used = head - tailseen;
+              assign full = used[DB];
+              assign room = (DB+1)'(1 << DB) - used;
+              assign empty = headseen == tail;
+              {{Ff()}} @(posedge wclk) if (put && !full) mem[head[DB-1:0]] <= d;
+              {{Ff()}} @({{Rst("wclk")}}) if (rst) head <= '0; else if (put && !full) head <= head + 1'b1;
+              {{Ff()}} @({{Rst("rclk")}}) if (rst) tail <= '0; else if (get && !empty) tail <= tail + 1'b1;
+              generate
+                if (AHEAD != 0) begin : ahead
+                  assign q = mem[tail[DB-1:0]];
+                end else begin : later
+                  {{Ff()}} @(posedge rclk) if (get && !empty) q <= mem[tail[DB-1:0]];
+                end
+              endgenerate
+            endmodule
+            """);
+    }
+
+    /// <summary>The cache itself. go stays until done, and req until ack.</summary>
+    void CacheUnit(int style, int async)
+    {
+        string Of(string field, string way) => style == 1 ? $"lines[set][{way}].{field}" : $"{field}s[int'(set) * WAYS + int'({way})]";   // Icarus can't read the first
         Line($$"""
             module cache #(parameter int XLEN = 32, parameter int SB = 2, parameter int WAYS = 2, parameter int LB = 1, parameter int TB = 2, parameter int BACK = 0, parameter int POLICY = 0)
               (input logic clk, input logic rst, input logic go, input logic we, input logic [XLEN/8-1:0] strobe, input logic [SB+LB+TB-1:0] addr, input logic [XLEN-1:0] d, output logic done, output logic [XLEN-1:0] q,
@@ -247,46 +304,6 @@ public sealed partial class Hardware
                   endcase
                 end
             endmodule
-            module t;
-              localparam int XLEN = {{xlen}}, SB = {{sets}}, WAYS = {{ways}}, LB = {{line}}, TB = {{tag}}, BACK = {{back}}, POLICY = {{policy}}, WAIT = {{wait}}, OPS = {{what.Count}};
-              localparam int AW = SB + LB + TB;
             """);
-        Bench(what.Count * (10 + (2 << line) * (wait + 3)) + 100);
-        Line("""
-              logic go = 0, we = 0;
-              logic [XLEN/8-1:0] strobe = '0;
-              logic [AW-1:0] addr = '0;
-              logic [XLEN-1:0] d = '0;
-              wire done, req, put, ack;
-              wire [XLEN-1:0] q, give, back;
-              wire [AW-1:0] at;
-              wire [31:0] hits, evicted;
-              logic [XLEN/8+AW:0] what [0:OPS-1];
-              logic [XLEN-1:0] data [0:OPS-1];
-              logic [XLEN-1:0] want [0:OPS-1];
-              cache #(.XLEN(XLEN), .SB(SB), .WAYS(WAYS), .LB(LB), .TB(TB), .BACK(BACK), .POLICY(POLICY)) c (.clk(clk), .rst(rst), .go(go), .we(we), .strobe(strobe), .addr(addr), .d(d), .done(done), .q(q),
-                .req(req), .put(put), .at(at), .give(give), .ack(ack), .back(back), .hits(hits), .evicted(evicted));
-              ram #(.BUS(XLEN), .AW(AW), .WAIT(WAIT)) m (.clk(clk), .rst(rst), .req(req), .we(put), .addr(at), .d(give), .ack(ack), .q(back));
-            """);
-        Fill("what", 1 + lanes + aw, what); Fill("data", xlen, data); Fill("want", xlen, want);
-        Line($$"""
-              initial begin
-                repeat (3) @(negedge clk);
-                rst = 0;
-                for (int i = 0; i < OPS; i++) begin
-                  {we, strobe, addr} = what[i];
-                  d = data[i];
-                  go = 1;
-                  do @(negedge clk); while (!done);
-                  if (!we) check(i, 64'(q), 64'(want[i]));
-                  if (i % 16 == 9) $display("%0d %h %0d", i, q, hits);
-                  go = 0;
-                  if (i % 3 == 1) @(negedge clk);
-                end
-                @(negedge clk);
-                check(900001, 64'(hits), 64'd{{hits}});
-                check(900002, 64'(evicted), 64'd{{evicted}});
-            """);
-        Finish(); Line("  end\nendmodule");
     }
 }

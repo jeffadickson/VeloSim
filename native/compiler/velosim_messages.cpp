@@ -1,9 +1,9 @@
 // The connection from velosim_log.hpp to LogForge. It is linked into VeloSim's programs, and velosim_build links it into models.
 //
-// Messages are printed on stderr by a sink, which LogForge calls before the call that reports something returns. So they are
-// complete and in order even if the program ends right after. VELOSIM_LOG=<file> or VELOSIM_LOG=tcp://host:port also sends
-// them, and what the design prints, to LogForge's queue as JSON lines. Making a record takes LogForge several microseconds, so a
-// thread of low priority does that for the design, which only copies its text.
+// Messages are printed on stderr before the call that reports something returns, so they are complete and in order even if the
+// program ends right after. VELOSIM_LOG=<file> or VELOSIM_LOG=tcp://host:port also sends them, and what the design prints, to
+// LogForge, whose own thread makes and writes the JSON lines. A record still costs its call close to a microsecond, so another
+// thread of low priority makes these calls for the design, which only copies its text.
 
 #if !defined(_WIN32)
 #include <csignal>
@@ -41,13 +41,10 @@ void to_stderr(std::string_view text) {
     std::fflush(stderr);
 }
 
-// LogForge drops its oldest records when its queue is full. Nothing that a design prints may be lost, so the design
-// waits for the queue each time that it has written half of what fits.
+// What waits for LogForge's thread. `Printed` below is the large buffer, so this one is small enough that its records are written
+// in the time that a crash leaves them.
 constexpr size_t kQueue = 65536;
 void record(LogLevel level, const char* logger, std::string text, std::vector<logforge::Field> fields) {
-    static std::atomic<size_t> records{0};
-    if (records.fetch_add(1, std::memory_order_relaxed) % (kQueue / 2) == kQueue / 2 - 1)
-        while (!Log::flush()) {}
     Log::emit(level, text, std::nullopt, logger, std::nullopt, std::nullopt, {}, std::move(fields));
 }
 
@@ -187,7 +184,10 @@ void printed(std::string_view text, uint64_t time) {
 void message(Level level, std::string_view text) {
     if (closed) return to_stderr(text);
     const bool logging = vsim_log::receiver.printed != nullptr;
-    if (logging) design().drain();  // What was printed before comes first in the log too.
+    if (logging) {
+        design().drain();  // What was printed before comes first in the log too.
+        to_stderr(text);
+    }
     whole = text;
     record(static_cast<LogLevel>(level), "velosim", std::string(without_end(text)), {});
     whole = {};
@@ -213,6 +213,7 @@ const bool ready = [] {
     config.minimum_level = LogLevel::Info;
     config.redact_enabled = false;  // Only the fields above, and none is secret
     config.queue_capacity = kQueue;
+    config.when_full = logforge::WhenFull::Wait;  // Nothing that a design prints may be lost.
     const char* target = std::getenv("VELOSIM_LOG");
     const bool wanted = target && *target;
     if (wanted) {
@@ -225,8 +226,10 @@ const bool ready = [] {
     }
     design();
     Log::configure(std::move(config));
-    Log::add_sink([](const logforge::LogRecord&) { to_stderr(whole); }, LogLevel::Info,
-                  [](const logforge::LogRecord&) { return !whole.empty(); });
+    // With a log, message() prints itself: a sink in the calling thread would make LogForge build every record there.
+    if (!wanted)
+        Log::add_sink([](const logforge::LogRecord&) { to_stderr(whole); }, LogLevel::Info,
+                      [](const logforge::LogRecord&) { return !whole.empty(); }, logforge::SinkThread::Caller);
     vsim_log::receiver = {message, wanted ? printed : nullptr};
     // Runs before LogForge ends its queue, because that was registered first.
     std::atexit([] {

@@ -17,7 +17,7 @@ module t;
   end
 endmodule
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --binary --top t --prefix Vprobe --timing
+execute_process(COMMAND "${CC_MODEL}" --calendar --binary --top t --prefix Vprobe --timing
   --timescale 1ns/1ps --Mdir "${root}/model" "${root}/clocks.sv"
   RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 150)
 if(NOT rc STREQUAL "0")
@@ -32,7 +32,7 @@ endif()
 # Unsupported periodic forms must fail before any model can run.
 function(reject name body)
   file(WRITE "${root}/${name}.sv" "module t; bit a,b; ${body} endmodule\n")
-  execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t ${ARGN}
+  execute_process(COMMAND "${CC_MODEL}" --calendar --cc --verilator-compat --top t ${ARGN}
     --Mdir "${root}/${name}" "${root}/${name}.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
   if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*${name}.sv:" OR EXISTS "${root}/${name}/Vt.h")
     message(FATAL_ERROR "missed ${name}: ${rc} ${err}")
@@ -84,7 +84,7 @@ int main() {
     return ctx.gotFinish() && ctx.gotError() && !model.eventsPending() ? 0 : 4;
 }
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --cc --exe --build --top t --prefix Vapi
+execute_process(COMMAND "${CC_MODEL}" --calendar --cc --exe --build --top t --prefix Vapi
   --verilator-compat --timing --Mdir "${root}/api" "${root}/api.sv" "${root}/api.cpp"
   RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 150)
 if(NOT rc STREQUAL "0")
@@ -112,7 +112,7 @@ module t(output wire x, output wire y);
   assign y = !b;
 endmodule
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --cc --exe --build --top t --prefix Vapi
+execute_process(COMMAND "${CC_MODEL}" --calendar --cc --exe --build --top t --prefix Vapi
   --verilator-compat --timing --Mdir "${root}/loops" "${root}/loops.sv" "${root}/api.cpp"
   RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 150)
 if(NOT rc STREQUAL "0")

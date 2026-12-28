@@ -27,7 +27,7 @@ module t;
   end
 endmodule
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --binary --timing --top t --Mdir "${root}/model"
+execute_process(COMMAND "${CC_MODEL}" --calendar --binary --timing --top t --Mdir "${root}/model"
   "${root}/wake.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 150)
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "wake build ${rc} ${err}")
@@ -41,7 +41,7 @@ endif()
 # Dynamic suspension needs a different continuation than the static calendar.
 function(reject name body)
   file(WRITE "${root}/${name}.sv" "module t; bit a; bit flags[2]; int i; initial begin ${body} end endmodule\n")
-  execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --timing --top t
+  execute_process(COMMAND "${CC_MODEL}" --calendar --cc --verilator-compat --timing --top t
     --Mdir "${root}/${name}" "${root}/${name}.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
   if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*${name}.sv:" OR EXISTS "${root}/${name}/Vt.h")
     message(FATAL_ERROR "missed ${name} ${rc} ${err}")
@@ -75,7 +75,7 @@ foreach(i RANGE 1 24)
   string(APPEND expected "${now} ${i}\n")
 endforeach()
 file(WRITE "${root}/chain.sv" "${source}#1 $finish; end\n${reader}end endmodule\n")
-execute_process(COMMAND "${CC_MODEL}" --binary --timing --top t --Mdir "${root}/chain"
+execute_process(COMMAND "${CC_MODEL}" --calendar --binary --timing --top t --Mdir "${root}/chain"
   "${root}/chain.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 150)
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "chain build ${rc} ${err}")
@@ -115,7 +115,7 @@ int main() {
     return model.observed == 3 && !ctx.gotError() ? 0 : 3;
 }
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --cc --exe --build --top t --prefix Vpins
+execute_process(COMMAND "${CC_MODEL}" --calendar --cc --exe --build --top t --prefix Vpins
   --verilator-compat --timing --Mdir "${root}/pins" "${root}/pins.sv" "${root}/pins.cpp"
   RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 150)
 if(NOT rc STREQUAL "0")

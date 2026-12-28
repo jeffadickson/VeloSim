@@ -12,6 +12,7 @@ const string Help = """
     generator shrink FILE [--against verilator] [--jobs 4] [--limit 100] [--class]     --class only prints what goes wrong
     generator vary FILE SEED                                                    a variation of a small design
     generator own REPOSITORY FOLDER [--skip REGEX]                              one file for each testbench of a repository
+    generator icarus FOLDER     what Icarus says about FOLDER/t.sv, in words that go around its known faults (left there as icarus.sv)
     generator blame FOLDER --root ROOT [--against PARTNER] [--back 120] [--jobs 3]     which merge brought Hunter's failure in FOLDER
     generator reached FROM TO | FOLDER [--out reached] [--jobs 4] [--size 0.3] [--four] [--with KINDS] [--each] [--beside FOLDER]     which lines of
         VeloSim's generator these seeds, or the designs in FOLDER, reach. --each: how many lines each design adds. --beside: only what
@@ -68,6 +69,11 @@ int Run()
             var jobs = Number("--jobs", 4); var limit = Number("--limit", 100); var only = Flag("--class"); Done(); var shrinker = new Shrinker(new(), against);
             if (only) { var src = File.ReadAllText(file); Console.WriteLine(shrinker.ClassOf(src) ?? shrinker.WhyNothing(src)); } else shrinker.Shrink(file, jobs, limit);
             return 0;
+        }
+        case ["icarus", var folder]:
+        {
+            Done(); var (kind, text) = new Simulators().Icarus(folder);
+            Console.Write(kind == "ok" ? text : $"{kind}\n{text}"); return kind == "ok" ? 0 : 1;
         }
         case ["vary", var file, var s]: Done(); Console.Write(Variation.Of(File.ReadAllText(file), Seed(s))); return 0;
         case ["own", var repository, var to]: { var skip = named.Remove("--skip", out var v) ? v : null; Done(); OwnDesigns.Make(repository, to, skip); return 0; }

@@ -51,7 +51,7 @@ int main() {
     return m.eventsPending() ? 2 : 0;
 }
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --cc --exe --build --top t --prefix Vpulse
+execute_process(COMMAND "${CC_MODEL}" --calendar --cc --exe --build --top t --prefix Vpulse
   --verilator-compat --timing --Mdir "${root}/pulse" "${root}/pulse.sv" "${root}/host.cpp"
   RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 150)
 if(NOT rc STREQUAL "0")
@@ -64,7 +64,7 @@ endif()
 
 function(reject name delay)
   file(WRITE "${root}/${name}.sv" "module t(input bit d, output wire a); assign #${delay} a=d; endmodule\n")
-  execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t --timing
+  execute_process(COMMAND "${CC_MODEL}" --calendar --cc --verilator-compat --top t --timing
     --Mdir "${root}/${name}" "${root}/${name}.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
   if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*${name}.sv:1:.*inertial delay" OR EXISTS "${root}/${name}/Vt.h")
     message(FATAL_ERROR "missed ${name} ${rc} ${err}")
@@ -93,7 +93,7 @@ int main() {
     return ctx.gotError() ? 1 : 0;
 }
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --cc --exe --build --prefix Vedges --top t
+execute_process(COMMAND "${CC_MODEL}" --calendar --cc --exe --build --prefix Vedges --top t
   --verilator-compat --timing --Mdir "${root}/edges" "${root}/edges.sv" "${root}/edges.cpp"
   RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 150)
 if(NOT rc STREQUAL "0")
@@ -118,7 +118,7 @@ int main() {
     return m._startup_peer_pending ? 3 : (m.seen!=1);
 }
 ]=])
-  execute_process(COMMAND "${CC_MODEL}" --cc --exe --build --verilator-compat --timing --top t
+  execute_process(COMMAND "${CC_MODEL}" --calendar --cc --exe --build --verilator-compat --timing --top t
     --prefix Vpeer --Mdir "${root}/peer${delay}" "${root}/peer.sv" "${root}/peer.cpp"
     RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 150)
   if(NOT rc STREQUAL "0")
@@ -132,7 +132,7 @@ endforeach()
 
 function(reject_net name mode source)
   file(WRITE "${root}/${name}.sv" "${source}\n")
-  execute_process(COMMAND "${CC_MODEL}" --cc "${mode}" --top t --timing
+  execute_process(COMMAND "${CC_MODEL}" --calendar --cc "${mode}" --top t --timing
     --Mdir "${root}/${name}" "${root}/${name}.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
   if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*${name}.sv:1:.*inertial" OR EXISTS "${root}/${name}/Vt.h")
     message(FATAL_ERROR "missed ${name} ${rc} ${err}")

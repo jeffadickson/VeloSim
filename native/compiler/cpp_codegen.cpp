@@ -27383,13 +27383,13 @@ protected:
     }
 
     // A decimal literal beyond the tick range reaches the graph as a
-    // truncated constant. Only its source text shows that it was too large.
+    // truncated constant, one with a point or a unit as a real. Only its source text shows that it was too large.
     bool literal_delay_overflows(Node* control, Node* de) const {
         if (de->object_type() != OT::Constant) return false;
         const auto text = control->get_field_string("VpiDelay");
         uint64_t ticks = 0;
-        return text.size() > 1 && text[0] == '#' &&
-               text.find_first_not_of("0123456789", 1) == std::string::npos && !literal_ticks(control, ticks);
+        return text.size() > 1 && text[0] == '#' && std::isdigit(static_cast<unsigned char>(text[1])) &&
+               text.find_first_not_of("0123456789.munpfs", 1) == std::string::npos && !literal_ticks(control, ticks);
     }
 
     std::string dyn_delay_expr_ticks(Node* de, Node* scope) {
@@ -30463,7 +30463,9 @@ protected:
                     o += I + "co_await " + top + "_coro_sched.delay(" + top + "_coro_now(), " +
                          std::to_string(ticks) + "ULL, _proc.get());\n";
                 } else if (Node* de = ref1(s, "Delay")) {
-                    if (is_real_expr(de)) {
+                    if (literal_delay_overflows(s, de)) {
+                        unsupported(s, "overflowing procedural delay");
+                    } else if (is_real_expr(de)) {
                         const std::string tick_expr = real_ticks(gen_real(de));
                         o += I + "co_await " + top + "_coro_sched.delay(" + top + "_coro_now(), " + tick_expr + ", _proc.get());\n";
                     } else if (const auto units = constant_delay(de)) { // `#(PERIOD / 2)` is a plain number, so a clock needs no process
@@ -31107,6 +31109,10 @@ protected:
                     if (dc) {
                         if (has_attr(dc, "vfe.cycle_delay.1")) {
                             unsupported(dc, "intra-assignment cycle delay");
+                            return false;
+                        }
+                        if (Node* de = ref1(dc, "Delay"); de && literal_delay_overflows(dc, de)) {
+                            unsupported(dc, "overflowing procedural delay");
                             return false;
                         }
                         if (!dly_var.empty()) {
@@ -38695,6 +38701,8 @@ EmitResult Gen::run() {
     for (auto& f : fns_)
         if (f->is_dpi_export || f->is_dpi_import) gen_fn(f.get());
     gen_all();
+    // The items after the one that needs the scheduler have no code.
+    if (needs_scheduler()) return std::move(res_);
     if (split_buses()) {
         reset_coro_emit();
         proven_cases_.clear();

@@ -34,11 +34,13 @@ Without a solver every constraint seems broken.
 - Judged on 2026-12-27 after the move to 35b43c79: nothing is open. 1000013147 was fault 34. 1000012536 and 1000012905 were a race in the design (a task's delay of
   34 ends when a testbench with a period of 13 prints), 1000013132 was a design that is far too large, and the small example of 1000008167 had a rule that is wrong by
   itself. The generator, the shrinker and `hunter.cpp` are changed for these. Models with `g++-14` and with Clang, both C++26 and -O3, were tried by hand and print the same.
-- Working hardware (Jeff asked for it on 2026-12-27): `Hardware.cs`, `Processor.cs` and `Storage.cs` in `tools/RandomDesigns/generator` make state machines, serial ports, processors,
-  transforms, queues and caches of random sizes with testbenches that know the right answers. Two of ten designs of Hunter are such hardware (`hardware` in `hunter.cpp`).
-  Jeff said yes to these further kinds, in this order: arbiters, crossbars and networks; round trips (error correction, encryption, compression); math units; whole small
-  chips. A new kind is a method in `Hardware` that writes the design with `Line` and the answers with `Fill`, takes each size with `Size`, and has a case in `Text` and in `Kinds`. Try it with
-  Icarus first, then `compare` with all partners. Also wanted: judge the designs where only Icarus disagrees (`LOOK` in Hunter's log), group them by cause, and let Hunter skip known causes.
+- Working hardware (Jeff asked for it on 2026-12-27): `Hardware.cs`, `Processor.cs`, `Storage.cs`, `Traffic.cs`, `Codes.cs`, `Numbers.cs` and `Chip.cs` in `tools/RandomDesigns/generator` make all kinds
+  that Jeff said yes to, with random sizes and testbenches that know the right answers. The README of `tools/RandomDesigns` lists them. Two of ten designs of Hunter are such hardware (`hardware` in `hunter.cpp`).
+  A new kind is a method in `Hardware` that writes the design with `Line` and the answers with `Fill`, takes each size with `Size`, and has a case in `Text` and in `Kinds`. Try it with
+  Icarus first, then `compare` with all partners. `network` with `LINKS=1` works in VeloSim since 2026-12-28 (probe `laterblocks`).
+- Designs where only Icarus disagrees are reported since 2026-12-27. The 174 logged before were tried again: 155 agree without the known faults of Icarus, 2 more are
+  its faults too, 10 can't be read in the new words, and 7 couldn't be judged. None is VeloSim's fault. If a new fault of Icarus turns up, let `AroundFaults` in `Simulators.cs`
+  write it in other words, or add a line with `icarus` to `known.txt` of Hunter's output folder, and list it in the README of `tools/RandomDesigns`.
 - Jeff asked for a break in the evening of 2026-12-26, except for Hunter ("keep up with hunter"): look at new finds at most once an hour, and hand
   VeloSim's faults with a small design to the coordinator. No large new features. Nothing wakes Claude by itself when Hunter finds something.
 - Status windows of earlier runs stayed open. `hunter.ps1` now writes its number to `window.txt`, and older windows see that and close. They close
@@ -67,7 +69,10 @@ Without a solver every constraint seems broken.
   The generator wrote 34 (a nonblocking store with `#14`, longer than the period) until 2026-12-27, seen once as 1000010987.
   55 (`5'(rows >> n)` for a packed array of rows) was known, and has a program now. The generator puts braces around the rows, which prevents it.
   Stores through a virtual interface now happen 4 after the edge, because others see them too early in Verilator (13, seen as 1000011111).
-  56 (`(~x) >> n` with a small element `x`) is new, and the generator still writes it. 57 (`r >>> 32` of a negative number of up to 31 bits; seen as 1000013375) is wrong with and without optimization, and no longer written.
+  56 (`(~x) >> n` with a small element `x`) is new, and the generator still writes it. 57 (`r >>> 32` of a negative number of up to 31 bits; seen as 1000013375) is wrong with and without optimization, and no longer written. 58 (undriven bits of `tri0` count as `z`; 1000014895) and 59 (a 0 in a copied wire counts as `z`) aren't written either.
+  60 to 62 are from the evening of 2026-12-27 (1000016429, 1000017209, 1000015811). Hunter's `known.txt` skips 60 and 61, and the generator still writes 62.
+- Open faults of VeloSim that Hunter found on 2026-12-27, handed to the coordinator with small examples: 1000018395 (`logic [79:0] y [2][3]` read through a virtual interface gives 0; a member
+  of such a structure gives C++ that doesn't compile) and 1000017041 (`y[0] = '{f0:1, f1:'1}` with a map `y` that is an argument sets one bit of `f1`).
   It no longer writes 17 for tables, 26 for classes in a module (methods that read signals run 4 after the edge), and what was left of 51.
 - A small example can show another fault than the design did. 1000006438 did: it differed only in a line that Verilator still printed after `$finish` in the
   same time step, and its small example showed number 49. The generator now ends a run with `#1 $finish`. If in doubt,
@@ -191,6 +196,17 @@ logic (`wake_registers` marks what fired if `_nba_objs` isn't empty). Logic that
 (`reads_unlisted`). A block that prints compares the fields it reads (`fields_read`), so a message comes once per change; Verilator prints it on every pass. A block that only prints
 and reaches a field through a second handle (`c.b.v`) or a method still runs only at the start. Probes `fieldwakes`, `objectlogic`.
 
+**Later generate blocks (2026-12-28).** VeloSim refused each of Hunter's networks with `LINKS=1`: `row[y+1].col[x].w` from inside `row[y]`. The front end resolves such names now, see its
+CONTINUE.md (`UhdmElaborator.LaterBlocks.cs`). The new probe `laterblocks` found a fault of the generator as well: when a delay such as `#(1 + P)` needs the scheduler, the first attempt ends
+early, and `split_buses` then ran on items without code. That gave "a write to a split bus misses its pieces" for a wire driven in parts, or a crash in `drop_unused_clocks`.
+`run()` now stops before it. 25 networks with `LINKS=1` agree with Verilator.
+
+**Delays in `velosim_cc` (2026-12-28).** `velosim_cc` (the C++ front end, not the normal way through `vfe-cs` and the reader) refused `#1` in a loop, a condition or a task that waits, because it
+never turned the scheduler on. It does now wherever the model gets the runtime files (`compat` in `main.cpp`). For a plain model, or with `--threads`, a note says which options make the
+design work. `--calendar` keeps the old limits: ten tests in `tests/native` check them, so they use it. A delay with a point or a unit that is too long for the clock (`#18447s` at 1 fs) became
+another number without a message in scheduled models (`literal_delay_overflows`); now it is refused. Still open: a delay that is calculated at run time and goes past 2^64 ticks wraps
+silently (`VDelaySched::delay`, and the product with the ticks per unit). Four-state models still refuse such delays (Jeff: "Hold off"). Test: `compiler_scheduled_delays`.
+
 **Open differences.**
 - `release` of a variable that `always_comb` drives: VeloSim shows the driven value at once. By 10.6.2 it keeps the forced value until the block runs again, as in Verilator.
 - An array that one `always_comb` block shifts after an earlier store to it (`k[0] = a; for (...) k[n] = k[n-1]`, downwards) settles to the end in VeloSim, while the standard keeps old values.
@@ -297,13 +313,17 @@ old SDK of `src/VeloSim.Core` and its tests are unchanged. The compilers that wo
 - To check a change of compiler settings, build the same `Vt.h` twice and compare `objdump -d` without addresses. For C++20 against C++26 it is equal on 15 designs.
 
 **Step 2, LogForge (this commit).** `docs/messages.md` says how it works, what `VELOSIM_LOG` does and what it costs. The front end's part is in velosim-frontend's CONTINUE.md.
-- LogForge is copied unchanged at commit fb58828 into `external/LogForge` (C++) and, in the front end, `csharp/external/LogForge.StaticLogger`.
+- LogForge is copied unchanged into `external/LogForge` (C++, commit 1304ab9) and, in the front end, `csharp/external/LogForge.StaticLogger` (see its README for the commit).
 - New text for the user goes through `vsim_log` in the runtime, in generated code and in the tools, never straight to `std::cerr` or `stderr`.
 - Nothing in `velosim_log.hpp` may be inlined into model logic: inlined, it cost up to 0.6% more instructions per cycle.
-- LogForge's `deferred_async` loses the text of records when its ring is full, so it isn't used. Its queue drops the oldest records when it is full, so `record()` waits for it.
-- LogForge makes a record inside the call that reports it (4 to 8 microseconds: a copy of its settings, the time as text, the JSON text, and a lock that its writing thread
-  also takes for every record). So `Printed` in `velosim_messages.cpp` has a queue and a thread of its own. Three small changes to LogForge made the same records in a third of the time:
-  `logforge-wip/logforge-faster.patch` in the project's files, an experiment that needs LogForge's own tests and Jeff's yes.
+- Since LogForge PR 2 (cbd7559), its own thread makes the JSON text, and `WhenFull::Wait` loses nothing. A sink in the calling thread (`SinkThread::Caller`) makes the call build the
+  whole record again, so with `VELOSIM_LOG` there is none, and `message()` prints itself.
+- `Printed` in `velosim_messages.cpp` keeps its queue and thread in front of LogForge: without them the simulation of a program that prints 2 million lines takes 1.7 to 2.2 s
+  instead of 0.4 to 0.5. LogForge's queue stays at 65,536 records here, so that a crash, which leaves it 0.3 s, still gets them written.
+- PR 290 was tested on Jeff's PC on 2026-12-27, Linux and native Windows: 1,829 tests, all 750 probes, 10 runs with 2 million lines in order.
+- LogForge 1304ab9 (its PR 3) is in: with `VELOSIM_LOG=tcp://...` and no viewer, a model tries once in 5 s instead of twice for every record, at most 3 s each time. Checked on Linux with a
+  viewer that doesn't accept: 50 lines end after 3.0 s, 2 million after 5.3 s; to a file, 2 million lines take 2.5 s, all in order. Not run on Windows here; LogForge's own tests passed there.
+- LogForge's PR 4 (C interface, Rust on top of it) waits for Jeff. VeloSim doesn't need it.
 
 **Step 3, RailwayForge (this commit).** What reads or writes a file in a model's runtime or in `velosim_coverage` gives a `vsim_log::Result<T>` (`velosim_files.hpp`): `$readmem`,
 `$writemem`, coverage data and learned groups. Nothing in the simulation loop uses it.

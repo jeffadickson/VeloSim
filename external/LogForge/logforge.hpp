@@ -5,7 +5,9 @@
 
 #ifndef _WIN32
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netdb.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #else
@@ -21,9 +23,9 @@
 #endif
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -38,6 +40,7 @@
 #include <functional>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -132,6 +135,18 @@ enum class WriterPriority {
     Normal = 2
 };
 
+// What happens to a record when the queue is full because the writer can't keep up
+enum class WhenFull {
+    DropOldest = 0, // The oldest waiting record is lost and counted in Log::dropped_count(); logging never waits
+    Wait = 1        // The call waits until the writer has made room; nothing is lost
+};
+
+// Where a sink's filter and function run
+enum class SinkThread {
+    Writer = 0, // On LogForge's thread, after the logging call has returned; Log::flush() waits for it
+    Caller = 1  // In the logging call, which then has to complete the record itself
+};
+
 struct LogConfig {
     bool enabled = true;
     std::string application = "cpp-app";
@@ -155,7 +170,10 @@ struct LogConfig {
     bool flush_on_exit = true;
     std::optional<std::string> tcp_endpoint;
     std::optional<std::string> udp_endpoint;
-    size_t queue_capacity = 65536;
+    // The queue takes memory only for what waits in it. It is full at the first of these two limits.
+    size_t queue_capacity = 1024 * 1024;
+    uint64_t queue_max_bytes = 256ULL * 1024ULL * 1024ULL;
+    WhenFull when_full = WhenFull::DropOldest;
     size_t file_buffer_bytes = 64 * 1024;
     uint32_t flush_interval_ms = 250;
     WriterPriority writer_priority = WriterPriority::Lowest;
@@ -163,7 +181,7 @@ struct LogConfig {
     bool include_caller = false;
     bool redact_enabled = true;
     RedactionMode redact_mode = RedactionMode::Erase;
-    bool deferred_async = false;
+    bool deferred_async = false; // Without effect: the writer thread always does all the formatting
     std::vector<std::string> redact_keys = {
         "password", "passwd", "secret", "token", "api_key",
         "apikey", "authorization", "cookie", "credit_card", "ssn"
@@ -221,21 +239,20 @@ inline int current_pid() {
 #endif
 }
 
-inline std::string iso_utc_now() {
+inline std::string iso_utc(std::chrono::system_clock::time_point when) {
     using namespace std::chrono;
-    auto now = system_clock::now();
-    auto ms = duration_cast<milliseconds>(now.time_since_epoch()) % 1000;
-    std::time_t tt = system_clock::to_time_t(now);
+    const auto ms = duration_cast<milliseconds>(when.time_since_epoch()) % 1000;
+    const std::time_t tt = system_clock::to_time_t(when);
     std::tm tm_utc{};
 #ifdef _WIN32
     gmtime_s(&tm_utc, &tt);
 #else
     gmtime_r(&tt, &tm_utc);
 #endif
-    std::ostringstream oss;
-    oss << std::put_time(&tm_utc, "%Y-%m-%dT%H:%M:%S")
-        << '.' << std::setw(3) << std::setfill('0') << ms.count() << 'Z';
-    return oss.str();
+    char text[40];
+    const size_t length = std::strftime(text, sizeof(text), "%Y-%m-%dT%H:%M:%S", &tm_utc);
+    std::snprintf(text + length, sizeof(text) - length, ".%03dZ", static_cast<int>(ms.count()));
+    return text;
 }
 
 inline std::string infer_mime(const std::string& kind, const std::string& path) {
@@ -252,26 +269,29 @@ inline std::string infer_mime(const std::string& kind, const std::string& path) 
     return "application/octet-stream";
 }
 
-inline void append_json_string(std::string& out, const std::string& s) {
+inline void append_json_string(std::string& out, std::string_view s) {
     out.push_back('"');
-    for (unsigned char c : s) {
+    size_t copied = 0; // What needs no escape goes in as a whole
+    for (size_t i = 0; i < s.size(); ++i) {
+        const auto c = static_cast<unsigned char>(s[i]);
+        if (c >= 0x20 && c != '"' && c != '\\') continue;
+        out.append(s, copied, i - copied);
+        copied = i + 1;
         switch (c) {
             case '"': out += "\\\""; break;
             case '\\': out += "\\\\"; break;
             case '\n': out += "\\n"; break;
             case '\r': out += "\\r"; break;
             case '\t': out += "\\t"; break;
-            default:
-                if (c < 0x20) {
-                    char buf[7];
-                    std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned>(c));
-                    out += buf;
-                } else {
-                    out.push_back(static_cast<char>(c));
-                }
+            default: {
+                char buf[7];
+                std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned>(c));
+                out += buf;
                 break;
+            }
         }
     }
+    out.append(s, copied);
     out.push_back('"');
 }
 
@@ -387,6 +407,39 @@ inline bool parse_host_port(const std::string& ep, std::string& host, std::strin
     return true;
 }
 
+// connect() with a limit of three seconds.
+inline bool connect_socket(SocketHandle sock, const sockaddr* address, int length) {
+#ifdef _WIN32
+    u_long nonblocking = 1;
+    ioctlsocket(sock, FIONBIO, &nonblocking);
+    bool connected = connect(sock, address, length) == 0;
+    if (!connected && WSAGetLastError() == WSAEWOULDBLOCK) {
+        fd_set done, failed;
+        FD_ZERO(&done);
+        FD_ZERO(&failed);
+        FD_SET(sock, &done);
+        FD_SET(sock, &failed);
+        timeval limit{};
+        limit.tv_sec = 3;
+        connected = select(0, nullptr, &done, &failed, &limit) > 0 && FD_ISSET(sock, &done);
+    }
+    nonblocking = 0;
+    ioctlsocket(sock, FIONBIO, &nonblocking);
+#else
+    const int flags = fcntl(sock, F_GETFL, 0);
+    fcntl(sock, F_SETFL, flags | O_NONBLOCK);
+    bool connected = connect(sock, address, static_cast<socklen_t>(length)) == 0;
+    if (!connected && errno == EINPROGRESS) {
+        pollfd waiting{sock, POLLOUT, 0};
+        int error = 0;
+        socklen_t size = sizeof(error);
+        connected = poll(&waiting, 1, 3000) == 1 && getsockopt(sock, SOL_SOCKET, SO_ERROR, &error, &size) == 0 && error == 0;
+    }
+    fcntl(sock, F_SETFL, flags);
+#endif
+    return connected;
+}
+
 inline SocketHandle connect_tcp(const std::string& ep) {
     ensure_wsa();
     std::string host, port;
@@ -400,7 +453,7 @@ inline SocketHandle connect_tcp(const std::string& ep) {
     for (addrinfo* p = res; p != nullptr; p = p->ai_next) {
         sock = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
         if (sock == kInvalidSocket) continue;
-        if (connect(sock, p->ai_addr, static_cast<int>(p->ai_addrlen)) == 0) break;
+        if (connect_socket(sock, p->ai_addr, static_cast<int>(p->ai_addrlen))) break;
         close_socket(sock);
         sock = kInvalidSocket;
     }
@@ -408,9 +461,77 @@ inline SocketHandle connect_tcp(const std::string& ep) {
     return sock;
 }
 
-struct DispatchItem {
-    std::string json;
-    std::string pretty;
+// Leaves a viewer alone for a while after a failed attempt that took long. Windows needs two seconds to report a refused
+// connection, and one attempt per record would hold up the file and the shutdown.
+class ConnectPause {
+public:
+    using Clock = std::chrono::steady_clock;
+    bool is_over() const { return Clock::now() >= until_; }
+    void attempt_failed(Clock::time_point started_at) {
+        const auto now = Clock::now();
+        if (now - started_at >= std::chrono::milliseconds(100)) until_ = now + std::chrono::seconds(5);
+    }
+private:
+    Clock::time_point until_{};
+};
+
+// Keeps a removed sink from being called again. A sink may remove itself, so its own thread can lock it twice.
+struct SinkGate {
+    std::recursive_mutex mu;
+    bool removed = false;
+};
+
+struct SinkEntry {
+    uint64_t id = 0;
+    LogLevel min_level = LogLevel::Trace;
+    std::function<bool(const LogRecord&)> filter;
+    std::function<void(const LogRecord&)> fn;
+    SinkThread thread = SinkThread::Writer;
+    std::shared_ptr<SinkGate> gate = std::make_shared<SinkGate>();
+};
+
+inline void call_sink(const SinkEntry& sink, const LogRecord& rec) {
+    if (rec.level < sink.min_level) return;
+    std::lock_guard<std::recursive_mutex> lk(sink.gate->mu);
+    if (sink.gate->removed || (sink.filter && !sink.filter(rec))) return;
+    sink.fn(rec);
+}
+
+// The settings that a record is made with. Records share it until a setting changes.
+struct RecordContext {
+    LogConfig config;
+    std::map<std::string, Value> global_props;
+    std::vector<SinkEntry> sinks; // Those that run on the writer's thread
+};
+
+// What a logging call leaves for the writer: its own copies of what it was given, and nothing formatted yet
+struct PendingRecord {
+    std::chrono::system_clock::time_point time;
+    LogLevel level = LogLevel::Info;
+    std::string message;
+    std::optional<std::string> exception;
+    std::optional<std::string> logger;
+    std::optional<std::string> stage;
+    std::optional<double> elapsed_ms;
+    std::vector<Artifact> artifacts;
+    std::vector<Field> fields; // Those of open scopes first; a later one wins
+    std::unique_ptr<LogRecord> ready; // Set, and everything else unused, if a sink or patcher needed the whole record
+
+    size_t bytes() const noexcept {
+        size_t sum = sizeof(*this) + message.capacity() + fields.capacity() * sizeof(Field) + artifacts.capacity() * sizeof(Artifact);
+        if (exception) sum += exception->capacity();
+        for (const auto& [name, value] : fields) {
+            if (const auto* text = std::get_if<std::string>(&value)) sum += text->capacity();
+        }
+        if (ready) {
+            sum += sizeof(LogRecord) + ready->message.capacity() + ready->properties.size() * (sizeof(Field) + 48);
+            if (ready->exception) sum += ready->exception->capacity();
+            for (const auto& [name, value] : ready->properties) {
+                if (const auto* text = std::get_if<std::string>(&value)) sum += text->capacity();
+            }
+        }
+        return sum;
+    }
 };
 
 inline std::string lower_ascii(std::string_view s) {
@@ -600,6 +721,33 @@ inline void redact_record_if_enabled(LogRecord& rec, const LogConfig& cfg) {
     }
 }
 
+inline LogRecord complete_record(PendingRecord&& pending, const RecordContext& context) {
+    const LogConfig& cfg = context.config;
+    auto props = context.global_props;
+    for (auto& [k, v] : pending.fields) {
+        props[std::move(k)] = std::move(v);
+    }
+    std::optional<std::string> run_id = cfg.run_id;
+    if (auto it = props.find("RunId"); it != props.end() && std::holds_alternative<std::string>(it->second)) {
+        run_id = std::get<std::string>(it->second);
+    }
+    return LogRecord{
+        iso_utc(pending.time),
+        pending.level,
+        pending.logger ? std::move(*pending.logger) : cfg.application,
+        std::move(pending.message),
+        std::move(pending.exception),
+        std::move(run_id),
+        cfg.machine,
+        cfg.application,
+        current_pid(),
+        std::move(pending.stage),
+        pending.elapsed_ms,
+        std::move(props),
+        std::move(pending.artifacts)
+    };
+}
+
 inline uint64_t roll_bucket_now(RollInterval interval) {
     if (interval == RollInterval::None) return 0;
     auto secs = static_cast<uint64_t>(
@@ -765,12 +913,18 @@ inline WriterPriority parse_writer_priority(std::string_view raw, WriterPriority
     return fallback;
 }
 
-inline void set_current_thread_priority(WriterPriority prio) noexcept {
 #ifdef _WIN32
+inline void set_thread_priority(HANDLE thread, WriterPriority prio) noexcept {
     int win_prio = THREAD_PRIORITY_LOWEST;
     if (prio == WriterPriority::BelowNormal) win_prio = THREAD_PRIORITY_BELOW_NORMAL;
     else if (prio == WriterPriority::Normal) win_prio = THREAD_PRIORITY_NORMAL;
-    SetThreadPriority(GetCurrentThread(), win_prio);
+    SetThreadPriority(thread, win_prio);
+}
+#endif
+
+inline void set_current_thread_priority(WriterPriority prio) noexcept {
+#ifdef _WIN32
+    set_thread_priority(GetCurrentThread(), prio);
 #else
     (void)prio;
 #endif
@@ -862,49 +1016,6 @@ inline void rotate_and_prune_file(
     }
 }
 
-// Lock-free Single-Producer Single-Consumer (SPSC) ring buffer for ultra-low-latency deferred logging
-#ifdef _MSC_VER
-#pragma warning(push)
-#pragma warning(disable: 4324)
-#endif
-template <typename T, size_t Capacity = 4096>
-class SpscRingBuffer {
-    static_assert((Capacity & (Capacity - 1)) == 0 && Capacity >= 2, "Capacity must be a power of 2 >= 2");
-public:
-    bool try_push(T item) {
-        const size_t head = head_.load(std::memory_order_relaxed);
-        const size_t next = (head + 1) & (Capacity - 1);
-        if (next == tail_.load(std::memory_order_acquire)) {
-            return false; // full
-        }
-        slots_[head] = std::move(item);
-        head_.store(next, std::memory_order_release);
-        return true;
-    }
-
-    bool try_pop(T& out) {
-        const size_t tail = tail_.load(std::memory_order_relaxed);
-        if (tail == head_.load(std::memory_order_acquire)) {
-            return false; // empty
-        }
-        out = std::move(slots_[tail]);
-        tail_.store((tail + 1) & (Capacity - 1), std::memory_order_release);
-        return true;
-    }
-
-    bool empty() const noexcept {
-        return tail_.load(std::memory_order_acquire) == head_.load(std::memory_order_acquire);
-    }
-
-private:
-    std::array<T, Capacity> slots_{};
-    alignas(64) std::atomic<size_t> head_{0};
-    alignas(64) std::atomic<size_t> tail_{0};
-};
-#ifdef _MSC_VER
-#pragma warning(pop)
-#endif
-
 class Dispatcher {
 public:
     explicit Dispatcher(LogConfig cfg) : cfg_(std::move(cfg)) {
@@ -913,55 +1024,72 @@ public:
 
     ~Dispatcher() { shutdown(); }
 
-    void enqueue(DispatchItem item) {
-        std::lock_guard<std::mutex> lk(mu_);
+    // The caller's part: it hands over its copies and goes on. Waking the writer costs a system call, so a record
+    // waits up to 10 ms for others to join it. An urgent record (Error or Fatal) wakes the writer at once.
+    void enqueue(PendingRecord record, const std::shared_ptr<const RecordContext>& context, bool urgent = true) {
+        const size_t bytes = record.bytes();
+        std::unique_lock<std::mutex> lk(mu_);
         if (stopping_) return;
-        size_t cap = std::max<size_t>(64, cfg_.queue_capacity);
-        if (queue_.size() >= cap) {
-            queue_.pop_front();
-            dropped_count_.fetch_add(1, std::memory_order_relaxed);
+        if (is_full(bytes)) {
+            if (cfg_.when_full == WhenFull::Wait) {
+                // A sink that logs would wait for itself, so its record goes in regardless.
+                if (!on_writer()) {
+                    urgent_ = true;
+                    cv_.notify_one();
+                    const Hurry hurry(*this);
+                    cv_room_.wait(lk, [&] { return stopping_ || !is_full(bytes); });
+                    if (stopping_) return;
+                }
+            } else {
+                while (waiting_ > 0 && is_full(bytes)) drop_oldest();
+            }
         }
-        queue_.push_back(std::move(item));
-        cv_.notify_one();
+        if (chunks_.empty() || chunks_.back().records.size() == kChunkRecords || chunks_.back().context != context) {
+            chunks_.push_back(spare_.records.capacity() > 0 ? std::move(spare_) : Chunk{});
+            spare_ = Chunk{};
+            chunks_.back().context = context;
+            chunks_.back().records.reserve(kChunkRecords);
+        }
+        chunks_.back().records.push_back(std::move(record));
+        chunks_.back().bytes += bytes;
+        ++waiting_;
+        waiting_bytes_ += bytes;
+        if (urgent) urgent_ = true;
+        if (urgent || waiting_ == wake_count()) cv_.notify_one();
     }
 
     uint64_t dropped_count() const noexcept {
         return dropped_count_.load(std::memory_order_relaxed);
     }
 
-    void enqueue_deferred(LogRecord rec) {
-        if (!spsc_.try_push(std::move(rec))) {
-            // Fallback to mutex queue if SPSC ring is temporarily full
-            DispatchItem item;
-            item.json = serialize_record(rec);
-            enqueue(std::move(item));
-            return;
-        }
-        cv_.notify_one();
+    bool on_writer() const noexcept { return std::this_thread::get_id() == worker_.get_id(); }
+
+    void stop() {
+        std::lock_guard<std::mutex> lk(mu_);
+        stopping_ = true;
+        cv_.notify_all();
+        cv_room_.notify_all();
     }
 
+    // False if it takes longer, and for a sink, which can't wait for its own record.
     bool flush(std::chrono::milliseconds timeout) {
+        if (on_writer()) return false;
+        set_worker_priority(WriterPriority::Normal); // Before the lock, which the writer may be holding
         std::unique_lock<std::mutex> lk(mu_);
         force_flush_ = true;
+        const Hurry hurry(*this);
         cv_.notify_one();
         return cv_flushed_.wait_for(lk, timeout, [&] {
-            return queue_.empty() && spsc_.empty() && !in_flight_ && !force_flush_;
+            return waiting_ == 0 && !in_flight_ && !force_flush_;
         });
     }
 
     void shutdown() {
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            if (stopping_) return;
-            stopping_ = true;
-        }
-#ifdef _WIN32
-        if (worker_.joinable()) {
-            SetThreadPriority(worker_.native_handle(), THREAD_PRIORITY_NORMAL);
-        }
-#endif
-        cv_.notify_all();
-        if (worker_.joinable()) worker_.join();
+        if (!worker_.joinable()) return;
+        set_worker_priority(WriterPriority::Normal); // Before the lock, which the writer may be holding
+        stop();
+        set_worker_priority(WriterPriority::Normal);
+        worker_.join();
         if (file_stream_.is_open()) {
             file_stream_.flush();
             file_stream_.close();
@@ -971,6 +1099,93 @@ public:
     }
 
 private:
+    static constexpr size_t kChunkRecords = 256;
+
+    void set_worker_priority(WriterPriority prio) noexcept {
+#ifdef _WIN32
+        set_thread_priority(worker_.native_handle(), prio);
+#else
+        (void)prio;
+#endif
+    }
+
+    // While a thread waits for the writer, the writer has normal priority. On a busy machine it could otherwise get
+    // no time for seconds, and the waiting thread with it. Made and destroyed with mu_ held.
+    class Hurry {
+    public:
+        explicit Hurry(Dispatcher& owner) noexcept : owner_(owner) {
+            if (owner_.hurries_++ == 0) owner_.set_worker_priority(WriterPriority::Normal);
+        }
+        ~Hurry() {
+            if (--owner_.hurries_ == 0 && !owner_.stopping_) owner_.set_worker_priority(owner_.cfg_.writer_priority);
+        }
+        Hurry(const Hurry&) = delete;
+        Hurry& operator=(const Hurry&) = delete;
+
+    private:
+        Dispatcher& owner_;
+    };
+
+    // Records with the same settings. A whole chunk goes to the writer at once.
+    struct Chunk {
+        std::shared_ptr<const RecordContext> context;
+        std::vector<PendingRecord> records;
+        size_t first = 0; // Those before it were dropped
+        size_t bytes = 0;
+    };
+
+    struct Line {
+        std::string json;
+        std::string pretty;
+    };
+
+    size_t capacity() const noexcept { return std::max<size_t>(64, cfg_.queue_capacity); }
+
+    // Half of the smallest queue at most, so that waiting for company never makes a queue drop records.
+    size_t wake_count() const noexcept { return std::min<size_t>(kChunkRecords, capacity() / 2); }
+
+    // One record always has room, however large it is.
+    bool is_full(size_t more_bytes) const noexcept {
+        return waiting_ >= capacity() || (waiting_ > 0 && waiting_bytes_ + more_bytes > cfg_.queue_max_bytes);
+    }
+
+    void drop_oldest() {
+        Chunk& chunk = chunks_.front();
+        PendingRecord& record = chunk.records[chunk.first++];
+        const size_t bytes = record.bytes();
+        record = PendingRecord{};
+        chunk.bytes -= bytes;
+        waiting_bytes_ -= bytes;
+        --waiting_;
+        dropped_count_.fetch_add(1, std::memory_order_relaxed);
+        if (chunk.first == chunk.records.size()) chunks_.pop_front();
+    }
+
+    // Completes a record, gives it to the sinks and makes its text.
+    Line format(PendingRecord& pending, const RecordContext& context) const {
+        LogRecord record;
+        if (pending.ready) {
+            record = std::move(*pending.ready);
+        } else {
+            record = complete_record(std::move(pending), context);
+            redact_record_if_enabled(record, context.config);
+        }
+        for (const auto& sink : context.sinks) {
+            try {
+                call_sink(sink, record);
+            } catch (const std::exception& error) {
+                std::fprintf(stderr, "LogForge: a sink failed: %s\n", error.what());
+            } catch (...) {
+                std::fputs("LogForge: a sink failed\n", stderr);
+            }
+        }
+        Line line;
+        if (!cfg_.console_enabled && !cfg_.file_path && !cfg_.tcp_endpoint && !cfg_.udp_endpoint) return line;
+        line.json = serialize_record(record);
+        if (cfg_.console_enabled && cfg_.console_pretty) line.pretty = format_pretty_console(record, cfg_.console_colorize);
+        return line;
+    }
+
     void flush_file_if_dirty() {
         if (file_dirty_ && file_stream_.is_open()) {
             file_stream_.flush();
@@ -980,78 +1195,65 @@ private:
     }
 
     void run() {
-        set_current_thread_priority(cfg_.writer_priority);
+        {
+            // Not if somebody waits already: the new thread may start later than that.
+            const std::lock_guard<std::mutex> lk(mu_);
+            if (hurries_ == 0 && !stopping_) set_current_thread_priority(cfg_.writer_priority);
+        }
         auto flush_iv = std::chrono::milliseconds(std::max<uint32_t>(10, cfg_.flush_interval_ms));
         last_flush_ = std::chrono::steady_clock::now();
+        Chunk chunk;
+        std::unique_lock<std::mutex> lk(mu_);
         while (true) {
-            LogRecord deferred_rec;
-            if (spsc_.try_pop(deferred_rec)) {
-                {
-                    std::lock_guard<std::mutex> lk(mu_);
-                    in_flight_ = true;
-                }
-                DispatchItem item;
-                item.json = serialize_record(deferred_rec);
-                if (cfg_.console_enabled && cfg_.console_pretty) {
-                    item.pretty = format_pretty_console(deferred_rec, cfg_.console_colorize);
-                }
-                dispatch(item);
-                if (std::chrono::steady_clock::now() - last_flush_ >= flush_iv) {
+            cv_.wait_for(lk, std::chrono::milliseconds(10), [&] {
+                return stopping_ || urgent_ || waiting_ >= wake_count() || force_flush_;
+            });
+            if (waiting_ == 0) {
+                urgent_ = false;
+                if (force_flush_ || std::chrono::steady_clock::now() - last_flush_ >= flush_iv || stopping_) {
                     flush_file_if_dirty();
-                }
-                {
-                    std::lock_guard<std::mutex> lk(mu_);
-                    in_flight_ = false;
-                    if (queue_.empty() && spsc_.empty()) {
-                        flush_file_if_dirty();
-                        force_flush_ = false;
-                        cv_flushed_.notify_all();
-                    }
-                }
-                continue;
-            }
-
-            DispatchItem item;
-            bool do_flush = false;
-            {
-                std::unique_lock<std::mutex> lk(mu_);
-                cv_.wait_for(lk, std::chrono::milliseconds(10), [&] {
-                    return stopping_ || !queue_.empty() || !spsc_.empty() || force_flush_;
-                });
-                if (!spsc_.empty()) continue;
-                if (queue_.empty()) {
-                    if (force_flush_ || std::chrono::steady_clock::now() - last_flush_ >= flush_iv || stopping_) {
-                        flush_file_if_dirty();
-                        force_flush_ = false;
-                        cv_flushed_.notify_all();
-                    }
-                    if (stopping_) break;
-                    continue;
-                }
-                item = std::move(queue_.front());
-                queue_.pop_front();
-                in_flight_ = true;
-                do_flush = queue_.empty() || force_flush_;
-            }
-
-            dispatch(item);
-            if (do_flush || std::chrono::steady_clock::now() - last_flush_ >= flush_iv) {
-                flush_file_if_dirty();
-            }
-
-            {
-                std::lock_guard<std::mutex> lk(mu_);
-                in_flight_ = false;
-                if (queue_.empty() && spsc_.empty()) {
                     force_flush_ = false;
                     cv_flushed_.notify_all();
                 }
+                if (stopping_) break;
+                continue;
+            }
+
+            chunk = std::move(chunks_.front());
+            chunks_.pop_front();
+            const size_t count = chunk.records.size() - chunk.first;
+            waiting_ -= count;
+            waiting_bytes_ -= chunk.bytes;
+            if (waiting_ == 0) urgent_ = false;
+            in_flight_ = true;
+            lk.unlock();
+            cv_room_.notify_all();
+
+            for (size_t i = chunk.first; i < chunk.records.size(); ++i) {
+                dispatch(format(chunk.records[i], *chunk.context));
+                if (std::chrono::steady_clock::now() - last_flush_ >= flush_iv) flush_file_if_dirty();
+            }
+            chunk.records.clear();
+            chunk.context.reset();
+            chunk.first = chunk.bytes = 0;
+
+            lk.lock();
+            if (spare_.records.capacity() == 0) spare_ = std::move(chunk);
+            if (waiting_ == 0) {
+                lk.unlock();
+                flush_file_if_dirty();
+                lk.lock();
+            }
+            in_flight_ = false;
+            if (waiting_ == 0) {
+                force_flush_ = false;
+                cv_flushed_.notify_all();
             }
         }
         flush_file_if_dirty();
     }
 
-    void dispatch(const DispatchItem& item) {
+    void dispatch(const Line& item) {
         const std::string& line = item.json;
         if (cfg_.console_enabled) {
             if (cfg_.console_pretty && !item.pretty.empty()) {
@@ -1062,8 +1264,6 @@ private:
         }
         if (cfg_.file_path) {
             std::error_code ec;
-            auto p = std::filesystem::path(*cfg_.file_path);
-            if (p.has_parent_path()) std::filesystem::create_directories(p.parent_path(), ec);
             uint64_t eff_max_file = std::max<uint64_t>(256, cfg_.max_file_bytes);
             size_t eff_retention = cfg_.file_retention;
             uint64_t eff_max_total = cfg_.max_total_bytes;
@@ -1087,6 +1287,8 @@ private:
                 current_file_bytes_ = 0;
             }
             if (!file_stream_.is_open()) {
+                const std::filesystem::path p(*cfg_.file_path);
+                if (p.has_parent_path()) std::filesystem::create_directories(p.parent_path(), ec);
                 size_t buf_bytes = std::clamp<size_t>(cfg_.file_buffer_bytes, 4096, 4 * 1024 * 1024);
                 if (file_buf_.size() != buf_bytes) {
                     file_buf_.resize(buf_bytes);
@@ -1106,8 +1308,10 @@ private:
             std::string payload = line + "\n";
             bool delivered = false;
             for (int attempt = 0; attempt < 2; ++attempt) {
-                if (tcp_sock_ == kInvalidSocket) {
+                if (tcp_sock_ == kInvalidSocket && tcp_pause_.is_over()) {
+                    const auto started_at = ConnectPause::Clock::now();
                     tcp_sock_ = connect_tcp(*cfg_.tcp_endpoint);
+                    if (tcp_sock_ == kInvalidSocket) tcp_pause_.attempt_failed(started_at);
                 }
                 if (tcp_sock_ != kInvalidSocket) {
                     size_t sent = 0;
@@ -1200,13 +1404,18 @@ private:
     std::mutex mu_;
     std::condition_variable cv_;
     std::condition_variable cv_flushed_;
-    std::deque<DispatchItem> queue_;
-    SpscRingBuffer<LogRecord, 4096> spsc_;
+    std::condition_variable cv_room_;
+    std::deque<Chunk> chunks_;
+    Chunk spare_; // An empty one with its memory, so that a steady stream of records allocates none
+    size_t waiting_ = 0;
+    size_t waiting_bytes_ = 0;
+    int hurries_ = 0; // Threads that wait for the writer
     bool stopping_ = false;
+    bool urgent_ = false;
     bool in_flight_ = false;
-    uint64_t enqueued_seq_ = 0;
     std::thread worker_;
     SocketHandle tcp_sock_ = kInvalidSocket;
+    ConnectPause tcp_pause_;
     std::ofstream file_stream_;
     std::vector<char> file_buf_;
     bool file_dirty_ = false;
@@ -1221,13 +1430,6 @@ inline std::vector<std::vector<Field>>& thread_scope_stack() {
     thread_local std::vector<std::vector<Field>> stack;
     return stack;
 }
-
-struct SinkEntry {
-    uint64_t id = 0;
-    LogLevel min_level = LogLevel::Trace;
-    std::function<bool(const LogRecord&)> filter;
-    std::function<void(const LogRecord&)> fn;
-};
 
 struct PatcherEntry {
     uint64_t id = 0;
@@ -1253,16 +1455,49 @@ struct GlobalState {
     size_t backtrace_capacity = 0;
     std::deque<LogRecord> backtrace_ring;
     std::unordered_map<std::string, SampleBucket> sample_buckets;
-    std::unique_ptr<Dispatcher> dispatcher;
+    std::shared_ptr<Dispatcher> dispatcher;
+    std::vector<std::shared_ptr<Dispatcher>> retired; // Stopped by one of their own sinks, so not joined yet
+    std::shared_ptr<const RecordContext> shared_context; // Copies of the settings for the writer
 
     GlobalState() {
         config.machine = default_hostname();
+    }
+
+    // Both need mu. Everything that changes config, global_props or sinks calls context_changed().
+    void context_changed() noexcept { shared_context.reset(); }
+    const std::shared_ptr<const RecordContext>& context() {
+        if (!shared_context) {
+            RecordContext made{config, global_props, {}};
+            std::copy_if(sinks.begin(), sinks.end(), std::back_inserter(made.sinks),
+                         [](const auto& sink) { return sink.thread == SinkThread::Writer; });
+            shared_context = std::make_shared<const RecordContext>(std::move(made));
+        }
+        return shared_context;
+    }
+
+    bool needs_dispatcher() const {
+        return config.enabled &&
+               (config.console_enabled || config.file_path || config.tcp_endpoint || config.udp_endpoint ||
+                std::any_of(sinks.begin(), sinks.end(), [](const auto& sink) { return sink.thread == SinkThread::Writer; }));
     }
 };
 
 inline GlobalState& global_state() {
     static GlobalState st;
     return st;
+}
+
+// Ends a dispatcher without the state's lock, because its sinks may be logging.
+inline void retire(std::shared_ptr<Dispatcher> old) {
+    if (!old) return;
+    if (!old->on_writer()) {
+        old->shutdown(); // Also writes what waits
+        return;
+    }
+    old->stop();
+    auto& st = global_state();
+    std::lock_guard<std::mutex> lk(st.mu);
+    st.retired.push_back(std::move(old));
 }
 
 inline std::atomic<int>& effective_min_level() {
@@ -1429,49 +1664,47 @@ public:
         auto rules = (spec && !spec->empty()) ? detail::parse_filter_spec(*spec) : std::vector<detail::FilterRule>{};
 
         auto& st = detail::global_state();
-        std::unique_ptr<detail::Dispatcher> old;
+        std::shared_ptr<detail::Dispatcher> old;
         bool install_exit = false;
         {
             std::lock_guard<std::mutex> lk(st.mu);
             old = std::move(st.dispatcher);
             st.config = std::move(cfg);
+            st.context_changed();
             st.filter_rules = std::move(rules);
             st.sample_buckets.clear();
-            bool needs_bg = st.config.enabled &&
-                            (st.config.console_enabled || st.config.file_path.has_value() ||
-                             st.config.tcp_endpoint.has_value() || st.config.udp_endpoint.has_value());
-            if (needs_bg) {
-                st.dispatcher = std::make_unique<detail::Dispatcher>(st.config);
+            if (st.needs_dispatcher()) {
+                st.dispatcher = std::make_shared<detail::Dispatcher>(st.config);
             }
             install_exit = st.config.enabled && st.config.flush_on_exit;
             detail::recompute_effective_min_level(st);
         }
         if (install_exit) install_exit_flush();
-        old.reset();
+        detail::retire(std::move(old));
     }
 
     static void set_enabled(bool enabled) {
         auto& st = detail::global_state();
-        std::unique_ptr<detail::Dispatcher> old;
+        std::shared_ptr<detail::Dispatcher> old;
         {
             std::lock_guard<std::mutex> lk(st.mu);
             st.config.enabled = enabled;
+            st.context_changed();
             if (!enabled) {
                 old = std::move(st.dispatcher);
             } else if (!st.dispatcher) {
-                bool needs_bg = st.config.console_enabled || st.config.file_path.has_value() ||
-                                st.config.tcp_endpoint.has_value() || st.config.udp_endpoint.has_value();
-                if (needs_bg) st.dispatcher = std::make_unique<detail::Dispatcher>(st.config);
+                if (st.needs_dispatcher()) st.dispatcher = std::make_shared<detail::Dispatcher>(st.config);
             }
             detail::recompute_effective_min_level(st);
         }
-        old.reset();
+        detail::retire(std::move(old));
     }
 
     static void set_minimum_level(LogLevel lvl) {
         auto& st = detail::global_state();
         std::lock_guard<std::mutex> lk(st.mu);
         st.config.minimum_level = lvl;
+        st.context_changed();
         detail::recompute_effective_min_level(st);
     }
 
@@ -1480,6 +1713,7 @@ public:
         auto& st = detail::global_state();
         std::lock_guard<std::mutex> lk(st.mu);
         st.config.filter_spec = spec.empty() ? std::nullopt : std::optional<std::string>(spec);
+        st.context_changed();
         st.filter_rules = std::move(rules);
         detail::recompute_effective_min_level(st);
     }
@@ -1523,21 +1757,19 @@ public:
     static size_t dump_backtrace() {
         auto& st = detail::global_state();
         std::deque<LogRecord> records;
-        LogConfig cfg;
         std::vector<detail::SinkEntry> sinks;
         bool has_dispatcher = false;
         {
             std::lock_guard<std::mutex> lk(st.mu);
             records = std::move(st.backtrace_ring);
             st.backtrace_ring.clear();
-            cfg = st.config;
             sinks = st.sinks;
             has_dispatcher = (st.dispatcher != nullptr);
         }
         size_t count = records.size();
         for (auto& rec : records) {
             rec.properties["Backtrace"] = Value(true);
-            deliver_record(rec, cfg, sinks, has_dispatcher);
+            deliver_record(std::move(rec), sinks, has_dispatcher);
         }
         return count;
     }
@@ -1545,30 +1777,26 @@ public:
     static uint64_t add_sink(
         std::function<void(const LogRecord&)> sink,
         LogLevel min_level = LogLevel::Trace,
-        std::function<bool(const LogRecord&)> filter = nullptr) {
+        std::function<bool(const LogRecord&)> filter = nullptr,
+        SinkThread thread = SinkThread::Writer) {
         auto& st = detail::global_state();
         std::lock_guard<std::mutex> lk(st.mu);
         uint64_t id = st.next_sink_id++;
-        st.sinks.push_back(detail::SinkEntry{id, min_level, std::move(filter), std::move(sink)});
+        st.sinks.push_back(detail::SinkEntry{id, min_level, std::move(filter), std::move(sink), thread});
+        st.context_changed();
+        if (!st.dispatcher && st.needs_dispatcher()) st.dispatcher = std::make_shared<detail::Dispatcher>(st.config);
         detail::recompute_effective_min_level(st);
         return id;
     }
 
+    // Both first give the sink what was logged for it before (for up to 5 s), and it isn't called once they return.
+    // Don't hold a lock that the sink takes.
     static bool remove_sink(uint64_t id) {
-        auto& st = detail::global_state();
-        std::lock_guard<std::mutex> lk(st.mu);
-        auto it = std::remove_if(st.sinks.begin(), st.sinks.end(), [id](const auto& s) { return s.id == id; });
-        bool removed = it != st.sinks.end();
-        st.sinks.erase(it, st.sinks.end());
-        detail::recompute_effective_min_level(st);
-        return removed;
+        return remove_sinks_if([id](const auto& s) { return s.id == id; });
     }
 
     static void clear_sinks() {
-        auto& st = detail::global_state();
-        std::lock_guard<std::mutex> lk(st.mu);
-        st.sinks.clear();
-        detail::recompute_effective_min_level(st);
+        remove_sinks_if([](const auto&) { return true; });
     }
 
     static uint64_t add_patcher(std::function<void(LogRecord&)> patcher) {
@@ -1598,12 +1826,14 @@ public:
         auto& st = detail::global_state();
         std::lock_guard<std::mutex> lk(st.mu);
         st.global_props[key] = std::move(val);
+        st.context_changed();
     }
 
     static void set_run_id(std::optional<std::string> run_id) {
         auto& st = detail::global_state();
         std::lock_guard<std::mutex> lk(st.mu);
         st.config.run_id = std::move(run_id);
+        st.context_changed();
     }
 
     static BoundLogger bind(std::vector<Field> fields, std::optional<std::string> logger_name = std::nullopt);
@@ -1864,20 +2094,24 @@ public:
 
     static bool flush(std::chrono::milliseconds timeout = std::chrono::milliseconds(5000)) {
         auto& st = detail::global_state();
-        std::lock_guard<std::mutex> lk(st.mu);
-        if (!st.dispatcher) return true;
-        return st.dispatcher->flush(timeout);
+        std::shared_ptr<detail::Dispatcher> dispatcher;
+        {
+            std::lock_guard<std::mutex> lk(st.mu);
+            if (st.dispatcher && st.dispatcher->on_writer()) return false;
+            dispatcher = st.dispatcher;
+        }
+        return !dispatcher || dispatcher->flush(timeout); // Without the lock, because a sink may be logging
     }
 
     static void shutdown() {
         auto& st = detail::global_state();
-        std::unique_ptr<detail::Dispatcher> old;
+        std::shared_ptr<detail::Dispatcher> old;
         {
             std::lock_guard<std::mutex> lk(st.mu);
             old = std::move(st.dispatcher);
             detail::recompute_effective_min_level(st);
         }
-        old.reset();
+        detail::retire(std::move(old));
     }
 
     static void emit(LogLevel level,
@@ -1890,16 +2124,12 @@ public:
                      std::vector<Field> fields) {
         if (!is_enabled(level)) return;
         auto& st = detail::global_state();
-        LogConfig cfg;
-        std::map<std::string, Value> props;
+        detail::PendingRecord pending;
+        std::shared_ptr<const detail::RecordContext> context;
         std::vector<detail::SinkEntry> sinks;
         std::vector<detail::PatcherEntry> patchers;
         std::deque<LogRecord> backtrace_dump;
-        std::string resolved_logger;
         bool has_dispatcher = false;
-        bool should_deliver_direct = false;
-
-        std::optional<LogRecord> pending_rec;
         bool level_pass = false;
         bool bt_enabled = false;
         size_t bt_capacity = 0;
@@ -1909,61 +2139,54 @@ public:
             if (!st.config.enabled) return;
             if (st.sinks.empty() && !st.dispatcher && !st.backtrace_enabled) return;
 
-            cfg = st.config;
-            resolved_logger = logger.value_or(cfg.application);
+            const std::string& resolved_logger = logger ? *logger : st.config.application;
             if (detail::is_module_disabled(st, resolved_logger)) return;
 
             level_pass = detail::module_level_allows(st, level, resolved_logger);
             bt_enabled = st.backtrace_enabled;
             bt_capacity = st.backtrace_capacity;
             if (!level_pass && !bt_enabled) return;
-
-            props = st.global_props;
-            for (const auto& frame : detail::thread_scope_stack()) {
-                for (const auto& [k, v] : frame) {
-                    props[k] = v;
-                }
-            }
-            for (auto& [k, v] : fields) {
-                props[k] = std::move(v);
-            }
-
             if (level_pass && level != LogLevel::Fatal && !detail::sample_allow_locked(st, level, resolved_logger, message)) {
                 return;
             }
 
+            // Only what the caller alone can give: the time, copies of the arguments, and the fields of its open scopes
+            pending.time = std::chrono::system_clock::now();
+            pending.level = level;
+            pending.message = message;
+            pending.exception = std::move(exception);
+            pending.logger = std::move(logger);
+            pending.stage = std::move(stage);
+            pending.elapsed_ms = elapsed_ms;
+            pending.artifacts = std::move(artifacts);
+            for (const auto& frame : detail::thread_scope_stack()) {
+                pending.fields.insert(pending.fields.end(), frame.begin(), frame.end());
+            }
+            if (pending.fields.empty()) {
+                pending.fields = std::move(fields);
+            } else {
+                pending.fields.insert(pending.fields.end(), std::make_move_iterator(fields.begin()), std::make_move_iterator(fields.end()));
+            }
+
+            const bool needed_here = std::any_of(st.sinks.begin(), st.sinks.end(), [&](const auto& sink) {
+                return level >= sink.min_level && (sink.thread == SinkThread::Caller || !st.dispatcher);
+            });
+            if (!needed_here && st.patchers.empty() && !bt_enabled) {
+                if (st.dispatcher) st.dispatcher->enqueue(std::move(pending), st.context(), level >= LogLevel::Error);
+                return;
+            }
+            context = st.context();
             sinks = st.sinks;
             patchers = st.patchers;
             has_dispatcher = (st.dispatcher != nullptr);
-            should_deliver_direct = !sinks.empty() || has_dispatcher;
-
-            std::optional<std::string> run_id = cfg.run_id;
-            if (auto it = props.find("RunId"); it != props.end() && std::holds_alternative<std::string>(it->second)) {
-                run_id = std::get<std::string>(it->second);
-            }
-
-            pending_rec.emplace(LogRecord{
-                detail::iso_utc_now(),
-                level,
-                resolved_logger,
-                message,
-                std::move(exception),
-                std::move(run_id),
-                cfg.machine,
-                cfg.application,
-                detail::current_pid(),
-                std::move(stage),
-                elapsed_ms,
-                std::move(props),
-                std::move(artifacts)
-            });
         }
 
-        LogRecord& rec = *pending_rec;
+        // Patchers and the sinks of the caller's thread need the whole record now.
+        LogRecord rec = detail::complete_record(std::move(pending), *context);
         for (const auto& p : patchers) {
             p.fn(rec);
         }
-        detail::redact_record_if_enabled(rec, cfg);
+        detail::redact_record_if_enabled(rec, context->config);
 
         if (bt_enabled) {
             std::lock_guard<std::mutex> lk(st.mu);
@@ -1989,16 +2212,37 @@ public:
             }
         }
 
-        if (!should_deliver_direct) return;
-
         for (auto& b_rec : backtrace_dump) {
             b_rec.properties["Backtrace"] = Value(true);
-            deliver_record(b_rec, cfg, sinks, has_dispatcher);
+            deliver_record(std::move(b_rec), sinks, has_dispatcher);
         }
-        deliver_record(rec, cfg, sinks, has_dispatcher);
+        deliver_record(std::move(rec), sinks, has_dispatcher);
     }
 
 private:
+    template <typename Match>
+    static bool remove_sinks_if(Match match) {
+        auto& st = detail::global_state();
+        std::vector<detail::SinkEntry> removed;
+        std::shared_ptr<detail::Dispatcher> dispatcher;
+        {
+            std::lock_guard<std::mutex> lk(st.mu);
+            auto it = std::stable_partition(st.sinks.begin(), st.sinks.end(), [&](const auto& s) { return !match(s); });
+            removed.assign(std::make_move_iterator(it), std::make_move_iterator(st.sinks.end()));
+            if (removed.empty()) return false;
+            st.sinks.erase(it, st.sinks.end());
+            st.context_changed();
+            detail::recompute_effective_min_level(st);
+            if (st.dispatcher && !st.dispatcher->on_writer()) dispatcher = st.dispatcher;
+        }
+        if (dispatcher) dispatcher->flush(std::chrono::milliseconds(5000));
+        for (auto& sink : removed) {
+            std::lock_guard<std::recursive_mutex> lk(sink.gate->mu);
+            sink.gate->removed = true;
+        }
+        return true;
+    }
+
     static void emit_with_caller(LogLevel level,
                                  const std::string& message,
                                  std::optional<std::string> exception,
@@ -2020,29 +2264,20 @@ private:
         emit(level, message, std::move(exception), std::move(logger), std::nullopt, std::nullopt, {}, std::move(fields));
     }
 
-    static void deliver_record(const LogRecord& rec,
-                               const LogConfig& cfg,
+    static void deliver_record(LogRecord rec,
                                const std::vector<detail::SinkEntry>& sinks,
                                bool has_dispatcher) {
         for (const auto& s : sinks) {
-            if (static_cast<int>(rec.level) < static_cast<int>(s.min_level)) continue;
-            if (s.filter && !s.filter(rec)) continue;
-            s.fn(rec);
+            if (s.thread == SinkThread::Caller || !has_dispatcher) detail::call_sink(s, rec);
         }
         if (has_dispatcher) {
             auto& st = detail::global_state();
             std::lock_guard<std::mutex> lk(st.mu);
             if (st.dispatcher) {
-                if (cfg.deferred_async) {
-                    st.dispatcher->enqueue_deferred(rec);
-                } else {
-                    detail::DispatchItem item;
-                    item.json = detail::serialize_record(rec);
-                    if (cfg.console_enabled && cfg.console_pretty) {
-                        item.pretty = detail::format_pretty_console(rec, cfg.console_colorize);
-                    }
-                    st.dispatcher->enqueue(std::move(item));
-                }
+                const bool urgent = rec.level >= LogLevel::Error;
+                detail::PendingRecord pending;
+                pending.ready = std::make_unique<LogRecord>(std::move(rec));
+                st.dispatcher->enqueue(std::move(pending), st.context(), urgent);
             }
         }
     }

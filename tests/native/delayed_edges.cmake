@@ -52,7 +52,7 @@ int main() {
     }
 }
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --cc --exe --build --top t --prefix Vedge
+execute_process(COMMAND "${CC_MODEL}" --calendar --cc --exe --build --top t --prefix Vedge
   --verilator-compat --timing --timescale 10ns/1ns --Mdir "${root}/edge" "${root}/edge.sv" "${root}/host.cpp"
   RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 150)
 if(NOT rc STREQUAL "0")
@@ -65,7 +65,7 @@ endif()
 
 function(reject name delay)
   file(WRITE "${root}/${name}.sv" "module t; bit clk,q; always #1 clk=!clk; always @(posedge clk) #${delay} q=!q; endmodule\n")
-  execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t --timing --timescale 10ns/1ns
+  execute_process(COMMAND "${CC_MODEL}" --calendar --cc --verilator-compat --top t --timing --timescale 10ns/1ns
     --Mdir "${root}/${name}" "${root}/${name}.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
   if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*${name}.sv:1:.*edge delay" OR EXISTS "${root}/${name}/Vt.h")
     message(FATAL_ERROR "missed ${name} ${rc} ${err}")

@@ -424,13 +424,6 @@ static Outcome verilator(const fs::path& folder, const Args& options = {}) {
     return r.code ? fail("Verilator's model failed", r.text()) : ok(plain_output(r.text()));
 }
 
-static Outcome icarus(const fs::path& folder) {
-    if (imports(folder)) return fail("Icarus has no C functions", "");
-    auto r = sh({"iverilog", "-g2012", "-s", "t", "-o", "icarus.vvp", "t.sv"}, folder, 60);
-    if (r.code) return fail("Icarus can't read it", r.text());
-    r = sh({"vvp", "-n", "icarus.vvp"}, folder, 60);
-    return r.code ? fail("Icarus failed", r.text()) : ok(plain_output(r.text()));
-}
 
 // Whether slang takes a design as legal: "legal", "illegal", or "not judged" if slang can't be run. Only a help to sort refusals.
 static string by_slang(const fs::path& folder) {
@@ -490,6 +483,15 @@ static const fs::path* varied(long seed) { return seed % 10 == 9 && !cases.empty
 // The C# program in tools/RandomDesigns/generator: the generator, the shrinker and the search for the guilty merge.
 static Args csharp() { return {dotnet, tools / "generator/bin/Release/net11.0/generator.dll"}; }
 
+// The generator program writes the design in words that go around the known faults of Icarus, so that only new ones show up.
+static Outcome icarus(const fs::path& folder) {
+    if (imports(folder)) return fail("Icarus has no C functions", "");
+    const auto r = sh(csharp() + Args{"icarus", "."}, folder, 180);
+    if (!r.code) return ok(plain_output(r.out));
+    const size_t line = r.out.find('\n');
+    return fail(r.out.starts_with("Icarus ") && line != r.out.npos ? r.out.substr(0, line) : "Icarus failed", r.text());
+}
+
 static Args generator(long seed) {
     if (const auto* f = varied(seed)) return csharp() + Args{"vary", *f, std::to_string(seed)};
     if (hardware(seed)) return csharp() + Args{std::to_string(seed), "--with", "hardware"};
@@ -538,7 +540,7 @@ static vector<Finding> judge(const fs::path& folder, const Plan& p, bool small =
         } else if (third.is_ok()) {
             if (const auto d = first_difference(base.value(), third.value()); d.empty()) found.push_back({"ICARUS", "icarus", "agrees", ""});
             else if (has(third.value(), "x") || has(third.value(), "X")) found.push_back({"REFUSED", "icarus", "Icarus gives an x", d});
-            else found.push_back({"LOOK", "icarus", "DIFFERENT", d + " (Verilator refuses it)"});
+            else found.push_back({"CHECK", "icarus", "DIFFERENT", d + " (Verilator refuses it)"});
         } else found.push_back({"REFUSED", "icarus", third.error().kind, brief(third.error().text)});
         return found;
     }
@@ -574,8 +576,7 @@ static vector<Finding> judge(const fs::path& folder, const Plan& p, bool small =
         if (third.is_err()) found.push_back({"REFUSED", "icarus", third.error().kind, brief(third.error().text)});
         else if (const auto d = first_difference(base.value(), third.value()); d.empty()) found.push_back({"ICARUS", "icarus", "agrees", ""});
         else if (has(third.value(), "x") || has(third.value(), "X")) found.push_back({"REFUSED", "icarus", "Icarus gives an x", d});
-        else found.push_back({"LOOK", "icarus", "DIFFERENT", d + " (Verilator agrees with VeloSim)"});
-        // LOOK is logged and counted, not reported: Icarus 12 still gets about 1 of 20 plain designs wrong by itself.
+        else found.push_back({"CHECK", "icarus", "DIFFERENT", d + " (Verilator agrees with VeloSim)"});   // a new fault of Icarus, or both are wrong
         return found;
     }
     const Outcome slow = verilator(folder, {"-O0"});
@@ -1164,7 +1165,6 @@ static void one(long seed) {
     string law;   // what slang says of the design, asked only when something is wrong
     for (auto& f : found) {
         if (f.group == "VERILATOR") drop(seed, f, "judged");
-        if (f.group == "LOOK") drop(seed, f, has(f.detail, "Verilator refuses") ? "only Icarus to compare with" : "Icarus is alone");
         if (f.group != "VELOSIM" && f.group != "CHECK") continue;
         // Two simulators may do different things with an illegal design. A crash of VeloSim, or two of its models that disagree, still count.
         const bool other = f.kind == "DIFFERENT" && (f.partner == "verilator" || f.partner == "icarus");

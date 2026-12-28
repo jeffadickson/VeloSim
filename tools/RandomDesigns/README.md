@@ -37,7 +37,7 @@ if nothing ran. To repeat one: `--first SEED --count 1`. `shrink` goes on from i
 | `Streams.cs` | Streaming operators that pack and take apart vectors, arrays, queues, structures and texts, and check their own result (`--with streams`) |
 | `Events.cs` | Named events, edges of parts of a variable, assignments with a wait inside, stopped blocks and processes (`--with events`) |
 | `Timed.cs` | Tasks that wait, clocking blocks, indexes far outside, generate conditions |
-| `Hardware.cs`, `Processor.cs`, `Storage.cs` | Working hardware of random sizes that checks its own answers (`--with hardware`), see below |
+| `Hardware.cs`, `Processor.cs`, `Storage.cs`, `Traffic.cs`, `Codes.cs`, `Numbers.cs`, `Chip.cs` | Working hardware of random sizes that checks its own answers (`--with hardware`), see below |
 | `Choices.cs` | All random choices |
 | `Simulators.cs` | Builds and runs the models. Its first lines list the environment variables |
 | `Runs.cs` | `compare` and `nightly` |
@@ -78,6 +78,15 @@ wrong, also when all simulators agree. Otherwise it ends with `PASS` and the num
 | `fft` | Fourier transforms of 4 to 256 numbers, with one butterfly or all of them. The same steps in whole numbers, which are compared with the real transform |
 | `fifo` | Queues with one clock or two of any speeds. Everything comes out once and in order |
 | `cache` | Caches: sets, ways, length of a line, when they write back, which line they give up. A plain memory, and the number of hits |
+| `arbiter` | Arbiters for up to 40 ports: the lowest first, in turns, the one that waited longest, or by weight. A model that gives each grant |
+| `crossbar`, `network` | A crossbar, and a grid of switches. Every packet arrives once, at the right port, and in order. `LINKS=1` reads the wires of the neighbours by their names |
+| `repair` | A Hamming code. Bits are turned over on the way: one is repaired, two are noticed |
+| `cipher` | The cipher Speck, with the making of its keys. Each block goes there and back |
+| `packer` | Packs runs of equal words and unpacks them behind a queue. Both sides may have to wait |
+| `checksum` | A CRC of any width with a random polynomial, for one or more bits in each clock |
+| `multiplier`, `divider` | Four ways to multiply, and a divider for one to four bits in each clock, with and without signs. Whole numbers without a limit |
+| `float` | An adder and a multiplier for floating point numbers of any size, with everything that IEEE 754 asks for. Whole numbers without a limit |
+| `chip` | One to four processors with caches that share a memory through an arbiter, queues to a part with another clock, and a timer |
 
 ```sh
 $G 7 --with hardware > t.sv                       # any kind
@@ -120,6 +129,14 @@ built or run. Rebuild the generator after a change to its source, and start with
   wrong places of queue elements over 64 bits. `{<<4{a, b}} = v` with a `v` that has more bits than `a` and `b`: the standard (11.4.14.3) takes
   the bits on the left first and then turns them. Verilator turns all of `v` first if `a` and `b` are packed, its test t_stream.v asks for
   that, and VeloSim does the same. The designs don't check this case themselves.
+- Faults of Icarus 12. `Icarus` in `Simulators.cs` gives it each design in other words that go around the first five:
+  - `$countones`, `$onehot`, `$onehot0` and `$isunknown` read a wrong value if their argument is calculated, as in `$onehot0(!a)`.
+  - `$clog2` of a negative constant, as in `$clog2(4'shf)`, takes the constant as 32 bits wide.
+  - A slice of a signed variable as an index, as in `a[i[0:0]]`, counts as signed. A slice is always unsigned (IEEE 1800-2023 11.8.1).
+  - What goes to a port is calculated with its own width and not with the width of the port, as in `.p(a - 1)`.
+  - The result of a signed function of a package keeps its sign next to unsigned values, or turns into x.
+  - A function call in a continuous assignment is calculated again only if its arguments change, also if the rest of the assignment changes.
+  - `(a % CONSTANT) | b` in a continuous assignment was 0 instead of `a` in one design (seed 1000009903 of the generator at 9a1ab3c4..f47e092f).
 - Verilator 5.050 never triggers `->> event`, misses events that a task waits for through an argument, hangs in `process.await()` in a loop
   of forks, ignores the delay of `text = #4 value`, mixes up bits of `{a, b} = #4 value`, takes `item.index` as 0 in reductions of fixed
   arrays, stores outside a vector when a calculated index is negative, and refuses names for events, `= repeat (n) @(edge)` and

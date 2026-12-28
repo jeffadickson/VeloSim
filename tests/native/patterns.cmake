@@ -3,7 +3,7 @@
 string(RANDOM LENGTH 12 run)
 set(root "${OUT}/${run}")
 file(MAKE_DIRECTORY "${root}")
-execute_process(COMMAND "${CC_MODEL}" --binary --top t --Mdir "${root}/model"
+execute_process(COMMAND "${CC_MODEL}" --calendar --binary --top t --Mdir "${root}/model"
   "${CMAKE_CURRENT_LIST_DIR}/assoc_pattern.sv" RESULT_VARIABLE rc TIMEOUT 90)
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "Pattern model build failed with ${rc}")
@@ -33,7 +33,7 @@ module t;
   initial $display("%p", values);
 endmodule
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
+execute_process(COMMAND "${CC_MODEL}" --calendar --cc --verilator-compat --top t
   --Mdir "${root}/reject" "${root}/handles.sv"
   RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*handles.sv:4:[0-9]+ associative pattern with class handles")
@@ -41,7 +41,7 @@ if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*handles.sv:4:[0-9]
 endif()
 
 # VSIM-M10-QUAL-028. A missing read must leave the explicit key set intact.
-execute_process(COMMAND "${CC_MODEL}" --binary --top t --Mdir "${root}/defaults"
+execute_process(COMMAND "${CC_MODEL}" --calendar --binary --top t --Mdir "${root}/defaults"
   "${CMAKE_CURRENT_LIST_DIR}/assoc_default.sv" RESULT_VARIABLE rc TIMEOUT 90)
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "Associative default model build failed with ${rc}")
@@ -63,7 +63,7 @@ endif()
 
 # VSIM-M10-QUAL-029. Check every line and require normal termination.
 function(check_index_model name expected)
-  execute_process(COMMAND "${CC_MODEL}" --binary --top t --Mdir "${root}/${name}" ${ARGN}
+  execute_process(COMMAND "${CC_MODEL}" --calendar --binary --top t --Mdir "${root}/${name}" ${ARGN}
     "${CMAKE_CURRENT_LIST_DIR}/${name}.sv" RESULT_VARIABLE rc TIMEOUT 90)
   if(NOT rc STREQUAL "0")
     message(FATAL_ERROR "${name} model build failed with ${rc}")
@@ -104,7 +104,7 @@ module t;
   initial status=m.first(key);
 endmodule
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
+execute_process(COMMAND "${CC_MODEL}" --calendar --cc --verilator-compat --top t
   --Mdir "${root}/cursor" "${root}/bad_cursor.sv"
   RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*bad_cursor.sv:4:[0-9]+ associative first requires one writable matching key variable")
@@ -122,7 +122,7 @@ module t;
   initial m[79'h10000000000000001]=7;
 endmodule
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
+execute_process(COMMAND "${CC_MODEL}" --calendar --cc --verilator-compat --top t
   --Mdir "${root}/high" "${root}/high.sv"
   RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*high.sv:3:[0-9]+ wide associative index requires a declared packed key type")
@@ -148,7 +148,7 @@ check_index_model(assoc_auto [=[
 function(reject_map_escape name stmt reason)
   file(WRITE "${root}/${name}.sv"
     "module t;\n  initial begin\n    automatic int d[int];\n    ${stmt}\n  end\nendmodule\n")
-  execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
+  execute_process(COMMAND "${CC_MODEL}" --calendar --cc --verilator-compat --top t
     --Mdir "${root}/${name}" "${root}/${name}.sv"
     RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
   if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*${name}.sv:4:[0-9]+ ${reason}")
@@ -171,7 +171,7 @@ module t;
   initial s=m.sum() with (item.index);
 endmodule
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
+execute_process(COMMAND "${CC_MODEL}" --calendar --cc --verilator-compat --top t
   --Mdir "${root}/negative" "${root}/negative.sv"
   RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*negative.sv:4:[0-9]+ unsupported index domain for array method with clause")
@@ -209,7 +209,7 @@ module t;
   initial wrong=make();
 endmodule
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
+execute_process(COMMAND "${CC_MODEL}" --calendar --cc --verilator-compat --top t
   --Mdir "${root}/map_mismatch" "${root}/map_mismatch.sv"
   RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*map_mismatch.sv:8:[0-9]+ incompatible associative function result")
@@ -235,7 +235,7 @@ module t;
   initial a = {q, "s"};
 endmodule
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
+execute_process(COMMAND "${CC_MODEL}" --calendar --cc --verilator-compat --top t
   --Mdir "${root}/concat_domain" "${root}/concat_domain.sv"
   RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*concat_domain.sv:4:[0-9]+ unsupported unpacked concatenation domain")
@@ -265,7 +265,7 @@ module t;
   initial wrong = make();
 endmodule
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
+execute_process(COMMAND "${CC_MODEL}" --calendar --cc --verilator-compat --top t
   --Mdir "${root}/row_domain" "${root}/row_domain.sv"
   RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*row_domain.sv:8:[0-9]+ incompatible fixed array result")
@@ -285,7 +285,7 @@ module t;
   initial d = '{1:5,1:6};
 endmodule
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
+execute_process(COMMAND "${CC_MODEL}" --calendar --cc --verilator-compat --top t
   --Mdir "${root}/duplicate_index" "${root}/duplicate_index.sv"
   RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "VFE_PATTERN_INDEX .*duplicate_index.sv:3 duplicate index")
@@ -312,7 +312,7 @@ module t;
   initial d = {q};
 endmodule
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
+execute_process(COMMAND "${CC_MODEL}" --calendar --cc --verilator-compat --top t
   --Mdir "${root}/singleton_bad" "${root}/singleton_bad.sv"
   RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*singleton_bad.sv:4:[0-9]+ unsupported unpacked concatenation domain"
@@ -326,7 +326,7 @@ check_index_model(sequence_declaration "init 45 two 2\n" --verilator-compat)
 
 function(reject_sequence_comparison name body mode)
   file(WRITE "${root}/${name}.sv" "module t; ${body} endmodule\n")
-  execute_process(COMMAND "${CC_MODEL}" --cc "${mode}" --top t
+  execute_process(COMMAND "${CC_MODEL}" --calendar --cc "${mode}" --top t
     --Mdir "${root}/${name}" "${root}/${name}.sv"
     RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 15)
   if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*${name}.sv:1:[0-9]+ unsupported or incompatible sequence comparison"
