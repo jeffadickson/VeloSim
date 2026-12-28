@@ -309,6 +309,8 @@ old SDK of `src/VeloSim.Core` and its tests are unchanged. The compilers that wo
   whole record again, so with `VELOSIM_LOG` there is none, and `message()` prints itself.
 - `Printed` in `velosim_messages.cpp` keeps its queue and thread in front of LogForge: without them the simulation of a program that prints 2 million lines takes 1.7 to 2.2 s
   instead of 0.4 to 0.5. LogForge's queue stays at 65,536 records here, so that a crash, which leaves it 0.3 s, still gets them written.
+- PR 290 was tested on Jeff's PC on 2026-12-27, Linux and native Windows: 1,829 tests, all 750 probes, 10 runs with 2 million lines in order. Next: take LogForge's 1304ab9 (its PR 3).
+  Until then a model on Windows with `VELOSIM_LOG=tcp://...` and no viewer running ends late, because every record tries to connect for 2 s.
 
 **Step 3, RailwayForge (this commit).** What reads or writes a file in a model's runtime or in `velosim_coverage` gives a `vsim_log::Result<T>` (`velosim_files.hpp`): `$readmem`,
 `$writemem`, coverage data and learned groups. Nothing in the simulation loop uses it.
