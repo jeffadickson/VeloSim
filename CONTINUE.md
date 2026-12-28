@@ -75,7 +75,8 @@ Without a solver every constraint seems broken.
   63 to 66 are from the same night (1000021127, 1000020961, 1000021386). `known.txt` skips 63 and 64, and the generator avoids 65 and 66.
 - Open faults of VeloSim that Hunter found on 2026-12-27, handed to the coordinator with small examples: 1000018395 (`logic [79:0] y [2][3]` read through a virtual interface gives 0; a member
   of such a structure gives C++ that doesn't compile) and 1000017041 (`y[0] = '{f0:1, f1:'1}` with a map `y` that is an argument sets one bit of `f1`). Their fix is said to be in VeloSim f81465b5.
-  1000019682 is open: `((24'd2048 <= (1'b1 ~^ 1'b1)) ==? 1'b0)` gives 1, right is 0. With `==`, or with variables, it is right.
+  1000019682, VeloSim's `==?` with constants, is fixed (front end PR 142, VeloSim PR 304). Of the finds after it none is VeloSim's: 1000024461 (fault 55), 2200060177 (63),
+  1000024812 (58, a `pulldown`, which the generator now avoids) and 1000024966 (67, a clocking output that arrives too early). Nothing skips 67 yet; if it comes often, add it to `known.txt`.
 - VeloSim and Verilator print 4'd5 with `%-6b` as `101`, Icarus as `0101`. The standard leaves room, so this isn't counted.
   It no longer writes 17 for tables, 26 for classes in a module (methods that read signals run 4 after the edge), and what was left of 51.
 - A small example can show another fault than the design did. 1000006438 did: it differed only in a line that Verilator still printed after `$finish` in the

@@ -71,7 +71,8 @@ public sealed partial class Gen
         }
         if (!levels && P(0.35) && kind is not ("tri0" or "tri1"))
         {
-            var up = P(0.5); var lo = w == 1 || P(0.5) ? 0 : r.Below(w); var g = up ? "pullup" : "pulldown"; var one = lo > 0 || w == 1; if (plain && !one) (one, lo) = (true, 0);
+            // For Verilator 5.050 a net with a pulldown that nothing else drives floats, as `net === 1'bz` shows.
+            var up = P(0.5) || !knownFaults; var lo = w == 1 || P(0.5) ? 0 : r.Below(w); var g = up ? "pullup" : "pulldown"; var one = lo > 0 || w == 1; if (plain && !one) (one, lo) = (true, 0);
             items.Add([one ? $"{g} ({At(lo, lo)});" : $"{g} {New("g")}[{w - 1}:0] ({n});"]); var on = one ? $"{w}'(1) << {lo}" : "'1"; all.Add(new(on, up ? on : "'0", up ? 0 : 5, up ? 5 : 0));
         }
 
