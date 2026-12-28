@@ -224,11 +224,13 @@ public sealed partial class Gen
             for (var left = Between(1, 3); left > 0; left--) { sigs.AddRange(Calls(sigs, decl, items)); m.Latch = true; }   // its variables change at the edge itself, like open latches
         if (m.Late) foreach (var s in sigs) if (s.Name.StartsWith('l') && (s.Src & Edges.AtOnce) != 0) s.Src |= Edges.T;
         // Join blocks that belong to different levels, so that whole blocks look like a loop.
-        var cb = Enumerable.Range(0, combs.Count).Where(i => combs[i]!.Value.Kind == "comb").ToList();
+        // They keep their order: always_comb doesn't run again for what it writes itself (IEEE 1800-2023 9.2.2.2.1), so it may read only what it has written before.
+        var cb = Enumerable.Range(0, combs.Count).Where(i => combs[i]!.Value.Kind == "comb").ToList(); var parts = cb.ToDictionary(i => i, i => new SortedDictionary<int, List<string>> { [i] = combs[i]!.Value.Body });
         while (cb.Count > 1 && On("merge", 0.6))
         {
             var two = r.Some(cb, 2); int a = two.Min(), b = two.Max();
-            combs[b] = ("comb", [.. combs[a]!.Value.Body, .. combs[b]!.Value.Body], null); combs[a] = null; cb.Remove(a);
+            foreach (var (i, lines) in parts[a]) parts[b][i] = lines;
+            combs[b] = ("comb", [.. parts[b].Values.SelectMany(l => l)], null); combs[a] = null; cb.Remove(a);
         }
         foreach (var x in combs)
         {

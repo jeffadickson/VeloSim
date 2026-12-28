@@ -1,6 +1,6 @@
 # Faults of Verilator 5.050
 
-**59 different faults**, each shown by a small program here that slang takes as legal: 52 wrong results, 2 crashes or endless waits while a
+**62 different faults**, each shown by a small program here that slang takes as legal: 55 wrong results, 2 crashes or endless waits while a
 model runs, 2 internal errors, 2 times C++ that doesn't compile and 1 refusal of legal code. VeloSim gives the right result for all of them.
 `check.sh VERILATOR` runs them all and prints those that a version of Verilator still gets wrong.
 
@@ -65,6 +65,9 @@ model runs, 2 internal errors, 2 times C++ that doesn't compile and 1 refusal of
 | 57 | A negative number of up to 31 bits that is shifted by a constant of 32 or more, `r >>> 32`, becomes 0 instead of -1. So does one of 40 bits with `9'd232` | wrong result | yes | `57_long_constant_shift.sv` |
 | 58 | A bit of a `tri0` net that nothing drives is 0, but `net === 1'bz` says that it floats | wrong result | yes | `58_tri0_floats.sv` |
 | 59 | A 0 in a wire that is only a copy of another signal counts as floating in `wire === 1'bz` | wrong result | yes | `59_copied_zero_floats.sv` |
+| 60 | A drive of a bit outside of a clocking output, `cb.v[8] <= 1` for four bits, sets another bit | wrong result | yes | `60_clocking_output_outside.sv` |
+| 61 | `always @(r[5:7]) w = r;` also runs when only another bit of `r` changes | wrong result | yes | `61_event_on_part.sv` |
+| 62 | A static variable in a loop of a static function is already changed in the first call from a loop in `always_ff` | wrong result | yes | `62_static_local_in_loop.sv` |
 
 Not counted:
 
