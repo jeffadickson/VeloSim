@@ -411,6 +411,14 @@ old SDK of `src/VeloSim.Core` and its tests are unchanged. The compilers that wo
   viewer that doesn't accept: 50 lines end after 3.0 s, 2 million after 5.3 s; to a file, 2 million lines take 2.5 s, all in order. Not run on Windows here; LogForge's own tests passed there.
 - LogForge's PR 4 (C interface, Rust on top of it) waits for Jeff. VeloSim doesn't need it.
 
+**LogForge refresh, 2026-12-28.** The copy in `external/LogForge` is now exactly `sdks/cpp/include/logforge.hpp` at 7a9765f (PR 8).
+Reconfigure CMake after copying it. The tools link it and `model_build.cpp` also embeds it for generated programs. No simulation code changed.
+Keep `WhenFull::Wait` and the caller-thread sink for stderr without a log. The limit of 65,536 records still applies, but the new 4 MiB limit usually comes first.
+TCP now has a separate sender. A full sender queue can still make the writer wait. See `docs/messages.md`.
+Linux Clang 19 smoke test of `velosim_messages.cpp` with a warning, 100,000 numbered prints and an error gave identical stdout and stderr with and without
+`VELOSIM_LOG` and all 100,002 JSON records in order. Run `compiler_messages` to check the embedded copy and end with a fatal error.
+The matching front end branch explicitly keeps its stderr sink on the caller. Test both together with `/test windows` on the PR, and check the reported SHAs.
+
 **Step 3, RailwayForge (this commit).** What reads or writes a file in a model's runtime or in `velosim_coverage` gives a `vsim_log::Result<T>` (`velosim_files.hpp`): `$readmem`,
 `$writemem`, coverage data and learned groups. Nothing in the simulation loop uses it.
 - `velosim_railway.hpp` is RailwayForge's `Result` as one file, written by `external/RailwayForge/flatten.py <checkout of RailwayForge>`. Don't change it by hand. The script makes two

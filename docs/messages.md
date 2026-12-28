@@ -16,9 +16,12 @@ Without any setting nothing looks different. Messages go to stderr, and `$displa
 Each line is a JSON record with time, level, logger and text. The logger is `velosim` for messages and `design` for what the design prints, which also has the
 simulated time as `SimTime`. A line with `%Error`, `%Warning` or `%Fatal` gets that level. The front end adds the code, file, line and column of a message.
 
-The simulation only copies what it prints to a queue. A thread of low priority turns that into records, and LogForge's own thread makes and writes the JSON. Nothing is dropped: with more than 128 MB
-waiting, the simulation makes records itself. At the end, also after `$fatal` or a crash, the program writes what is left before it exits.
-After a crash that takes at most 10 seconds. If the program is killed from outside, what still waits is missing.
+The simulation copies output to a queue. A low-priority thread turns it into records. If more than 128 MB waits, the simulation makes records itself.
+LogForge's normal-priority writer builds JSON and a separate thread sends it to a TCP viewer. The writer and sender each have a 4 MiB queue limit.
+VeloSim waits for room when a queue fills, so a slow viewer can eventually delay the simulation. A disconnected viewer can miss records.
+
+The program drains pending output at exit, including after `$fatal`. On Linux the crash handler gives the queues a short time to drain.
+A crash or an external kill can leave the log incomplete.
 
 ## Cost
 

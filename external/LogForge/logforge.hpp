@@ -23,9 +23,11 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -33,6 +35,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <cstring>
 #include <deque>
 #include <exception>
 #include <filesystem>
@@ -43,10 +46,12 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <new>
 #include <mutex>
 #include <optional>
 #include <source_location>
 #include <sstream>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -58,6 +63,10 @@
 
 #ifdef _WIN32
 #include <process.h>
+#elif defined(__APPLE__)
+#include <pthread.h>
+#elif defined(__linux__)
+#include <sys/syscall.h>
 #endif
 
 namespace logforge {
@@ -92,8 +101,18 @@ struct QuantityValue {
     std::optional<double> standard_uncertainty;
 };
 
-using Value = std::variant<std::monostate, bool, int64_t, double, std::string, QuantityValue>;
+struct ListValue;
+struct MapValue;
+using Value = std::variant<std::monostate, bool, int64_t, double, std::string, QuantityValue, ListValue, MapValue>;
 using Field = std::pair<std::string, Value>;
+
+struct ListValue {
+    std::vector<Value> items;
+};
+
+struct MapValue {
+    std::vector<Field> items;
+};
 
 struct Artifact {
     std::string kind;
@@ -116,11 +135,13 @@ struct LogRecord {
     std::optional<double> elapsed_ms;
     std::map<std::string, Value> properties;
     std::vector<Artifact> artifacts;
+    uint64_t thread_id = 0; // The system's number of the thread that logged; 0 isn't written
 };
 
 enum class RedactionMode {
     Erase = 0,
-    Mask = 1
+    Mask = 1,
+    HmacHash = 2 // The same value always gives the same token, so records can still be matched
 };
 
 enum class RollInterval {
@@ -160,6 +181,7 @@ struct LogConfig {
     uint64_t max_file_bytes = 10ULL * 1024ULL * 1024ULL;
     size_t file_retention = 5;
     bool compress_rotated_files = false;
+    std::string file_compression = "gz"; // or "zip"
     RollInterval roll_interval = RollInterval::None;
     uint32_t max_age_days = 0;
     uint64_t max_total_bytes = 0;
@@ -170,17 +192,19 @@ struct LogConfig {
     bool flush_on_exit = true;
     std::optional<std::string> tcp_endpoint;
     std::optional<std::string> udp_endpoint;
+    std::optional<std::string> http_endpoint; // http://host:port/path; one POST per record. No https
     // The queue takes memory only for what waits in it. It is full at the first of these two limits.
     size_t queue_capacity = 1024 * 1024;
-    uint64_t queue_max_bytes = 256ULL * 1024ULL * 1024ULL;
+    uint64_t queue_max_bytes = 4ULL * 1024ULL * 1024ULL; // Some 40,000 small records
     WhenFull when_full = WhenFull::DropOldest;
     size_t file_buffer_bytes = 64 * 1024;
     uint32_t flush_interval_ms = 250;
-    WriterPriority writer_priority = WriterPriority::Lowest;
-    std::optional<std::string> filter_spec;
+    WriterPriority writer_priority = WriterPriority::Normal; // A lower one lets the queue grow while the processors are busy
+    std::optional<std::string> filter_spec; // "warn,net=debug,*db*=off". Not given: the environment variable LOGFORGE_FILTER
     bool include_caller = false;
     bool redact_enabled = true;
     RedactionMode redact_mode = RedactionMode::Erase;
+    std::string redact_hmac_key = "logforge-default-redaction-key";
     bool deferred_async = false; // Without effect: the writer thread always does all the formatting
     std::vector<std::string> redact_keys = {
         "password", "passwd", "secret", "token", "api_key",
@@ -188,21 +212,22 @@ struct LogConfig {
     };
     size_t sampling_initial = 0;
     size_t sampling_thereafter = 0;
+    // Take the place of the console and of our own HTTP, on the writer thread. The first gets the text of one or more
+    // lines; the second the body of one POST to http_endpoint, and returns whether it arrived. They must not throw.
+    std::function<void(const std::string&)> console_output;
+    std::function<bool(const std::string&)> http_output;
 };
 
 namespace detail {
 
 #ifdef _WIN32
-struct WsaInit {
-    WsaInit() {
-        WSADATA wsa{};
-        WSAStartup(MAKEWORD(2, 2), &wsa);
-    }
-    ~WsaInit() { WSACleanup(); }
-};
+// Without WSACleanup: it would run before the exit handler that sends what still waits, and the system does it anyway.
 inline void ensure_wsa() {
-    static WsaInit init;
-    (void)init;
+    static const int started = [] {
+        WSADATA wsa{};
+        return WSAStartup(MAKEWORD(2, 2), &wsa);
+    }();
+    (void)started;
 }
 using SocketHandle = SOCKET;
 constexpr SocketHandle kInvalidSocket = INVALID_SOCKET;
@@ -239,9 +264,40 @@ inline int current_pid() {
 #endif
 }
 
+inline uint64_t system_thread_id() {
+#if defined(_WIN32)
+    return GetCurrentThreadId();
+#elif defined(__APPLE__)
+    uint64_t number = 0;
+    pthread_threadid_np(nullptr, &number);
+    return number;
+#elif defined(__linux__)
+    return static_cast<uint64_t>(syscall(SYS_gettid));
+#else
+    return static_cast<uint64_t>(std::hash<std::thread::id>{}(std::this_thread::get_id()));
+#endif
+}
+
+// The system's number of this thread. Asking for it costs a system call, so it is kept.
+inline uint64_t& current_thread_id() {
+    thread_local uint64_t id = 0;
+    if (id == 0) id = system_thread_id();
+    return id;
+}
+
+// Text as the path of a file. The C interface takes UTF-8 on Windows too, where a narrow text is otherwise in the
+// system's code page.
+inline std::filesystem::path path_of(const std::string& text) {
+#if defined(_WIN32) && defined(LOGFORGE_UTF8_PATHS)
+    return std::filesystem::path(std::u8string(text.begin(), text.end()));
+#else
+    return std::filesystem::path(text);
+#endif
+}
+
 inline std::string iso_utc(std::chrono::system_clock::time_point when) {
     using namespace std::chrono;
-    const auto ms = duration_cast<milliseconds>(when.time_since_epoch()) % 1000;
+    const auto us = duration_cast<microseconds>(when.time_since_epoch()) % 1000000;
     const std::time_t tt = system_clock::to_time_t(when);
     std::tm tm_utc{};
 #ifdef _WIN32
@@ -251,7 +307,7 @@ inline std::string iso_utc(std::chrono::system_clock::time_point when) {
 #endif
     char text[40];
     const size_t length = std::strftime(text, sizeof(text), "%Y-%m-%dT%H:%M:%S", &tm_utc);
-    std::snprintf(text + length, sizeof(text) - length, ".%03dZ", static_cast<int>(ms.count()));
+    std::snprintf(text + length, sizeof(text) - length, ".%06dZ", static_cast<int>(us.count()));
     return text;
 }
 
@@ -267,6 +323,26 @@ inline std::string infer_mime(const std::string& kind, const std::string& path) 
     if (kind == "screenshot") return "image/png";
     if (kind == "playwright_trace") return "application/zip";
     return "application/octet-stream";
+}
+
+// The shortest text that gives the same number again
+inline void append_number(std::string& out, double v) {
+    char text[40];
+#if defined(__cpp_lib_to_chars) || defined(_MSC_VER) || (defined(_LIBCPP_VERSION) && _LIBCPP_VERSION >= 140000 && !defined(__APPLE__))
+    out.append(text, std::to_chars(text, text + sizeof(text), v).ptr);
+#else
+    for (int digits = 15; digits <= 17; ++digits) {
+        std::snprintf(text, sizeof(text), "%.*g", digits, v);
+        if (std::strtod(text, nullptr) == v) break;
+    }
+    out += text;
+#endif
+}
+
+inline std::string number_text(double v) {
+    std::string out;
+    append_number(out, v);
+    return out;
 }
 
 inline void append_json_string(std::string& out, std::string_view s) {
@@ -295,6 +371,58 @@ inline void append_json_string(std::string& out, std::string_view s) {
     out.push_back('"');
 }
 
+inline void append_json_number(std::string& out, double v) {
+    if (std::isfinite(v)) append_number(out, v);
+    else out += "null";
+}
+
+inline void append_json_value(std::string& out, const Value& value) {
+    std::visit([&](const auto& v) {
+        using T = std::decay_t<decltype(v)>;
+        if constexpr (std::is_same_v<T, std::monostate>) {
+            out += "null";
+        } else if constexpr (std::is_same_v<T, bool>) {
+            out += (v ? "true" : "false");
+        } else if constexpr (std::is_same_v<T, int64_t>) {
+            out += std::to_string(v);
+        } else if constexpr (std::is_same_v<T, double>) {
+            append_json_number(out, v);
+        } else if constexpr (std::is_same_v<T, std::string>) {
+            append_json_string(out, v);
+        } else if constexpr (std::is_same_v<T, QuantityValue>) {
+            out += "{\"version\":1,\"kind\":";
+            append_json_string(out, v.kind);
+            out += ",\"siValue\":";
+            append_json_number(out, v.si_value);
+            if (v.display_unit) {
+                out += ",\"displayUnit\":";
+                append_json_string(out, *v.display_unit);
+            }
+            if (v.standard_uncertainty) {
+                out += ",\"standardUncertainty\":";
+                append_json_number(out, *v.standard_uncertainty);
+            }
+            out.push_back('}');
+        } else if constexpr (std::is_same_v<T, ListValue>) {
+            out.push_back('[');
+            for (size_t i = 0; i < v.items.size(); ++i) {
+                if (i > 0) out.push_back(',');
+                append_json_value(out, v.items[i]);
+            }
+            out.push_back(']');
+        } else if constexpr (std::is_same_v<T, MapValue>) {
+            out.push_back('{');
+            for (size_t i = 0; i < v.items.size(); ++i) {
+                if (i > 0) out.push_back(',');
+                append_json_string(out, v.items[i].first);
+                out.push_back(':');
+                append_json_value(out, v.items[i].second);
+            }
+            out.push_back('}');
+        }
+    }, value);
+}
+
 inline std::string serialize_record(const LogRecord& r) {
     std::string out;
     out.reserve(300);
@@ -314,6 +442,7 @@ inline std::string serialize_record(const LogRecord& r) {
     add_str("machine", r.machine, true);
     add_str("application", r.application, true);
     out += ",\"processId\":" + std::to_string(r.process_id);
+    if (r.thread_id != 0) out += ",\"threadId\":" + std::to_string(r.thread_id);
     if (r.stage) add_str("stage", *r.stage, true);
     if (r.elapsed_ms) {
         if (std::isfinite(*r.elapsed_ms)) {
@@ -333,54 +462,7 @@ inline std::string serialize_record(const LogRecord& r) {
         first = false;
         append_json_string(out, k);
         out.push_back(':');
-        std::visit([&](const auto& v) {
-            using T = std::decay_t<decltype(v)>;
-            if constexpr (std::is_same_v<T, std::monostate>) {
-                out += "null";
-            } else if constexpr (std::is_same_v<T, bool>) {
-                out += (v ? "true" : "false");
-            } else if constexpr (std::is_same_v<T, int64_t>) {
-                out += std::to_string(v);
-            } else if constexpr (std::is_same_v<T, double>) {
-                if (std::isfinite(v)) {
-                    std::ostringstream oss;
-                    oss << v;
-                    out += oss.str();
-                } else {
-                    out += "null";
-                }
-            } else if constexpr (std::is_same_v<T, std::string>) {
-                append_json_string(out, v);
-            } else if constexpr (std::is_same_v<T, QuantityValue>) {
-                out += "{\"version\":1,";
-                append_json_string(out, "kind");
-                out.push_back(':');
-                append_json_string(out, v.kind);
-                if (std::isfinite(v.si_value)) {
-                    std::ostringstream oss;
-                    oss << v.si_value;
-                    out += ",\"siValue\":" + oss.str();
-                } else {
-                    out += ",\"siValue\":null";
-                }
-                if (v.display_unit) {
-                    out.push_back(',');
-                    append_json_string(out, "displayUnit");
-                    out.push_back(':');
-                    append_json_string(out, *v.display_unit);
-                }
-                if (v.standard_uncertainty) {
-                    if (std::isfinite(*v.standard_uncertainty)) {
-                        std::ostringstream uoss;
-                        uoss << *v.standard_uncertainty;
-                        out += ",\"standardUncertainty\":" + uoss.str();
-                    } else {
-                        out += ",\"standardUncertainty\":null";
-                    }
-                }
-                out.push_back('}');
-            }
-        }, val);
+        append_json_value(out, val);
     }
     out.push_back('}');
 
@@ -475,10 +557,138 @@ private:
     Clock::time_point until_{};
 };
 
-// Keeps a removed sink from being called again. A sink may remove itself, so its own thread can lock it twice.
-struct SinkGate {
-    std::recursive_mutex mu;
-    bool removed = false;
+inline bool send_all(SocketHandle sock, std::string_view data) {
+#ifdef MSG_NOSIGNAL
+    constexpr int flags = MSG_NOSIGNAL; // A closed connection is an error here, not the end of the program
+#else
+    constexpr int flags = 0;
+#endif
+    while (!data.empty()) {
+        const auto n = send(sock, data.data(), static_cast<int>(std::min<size_t>(data.size(), 1 << 30)), flags);
+        if (n <= 0) return false;
+        data.remove_prefix(static_cast<size_t>(n));
+    }
+    return true;
+}
+
+inline void set_nonblocking(SocketHandle sock) {
+#ifdef _WIN32
+    u_long nonblocking = 1;
+    ioctlsocket(sock, FIONBIO, &nonblocking);
+#else
+    fcntl(sock, F_SETFL, fcntl(sock, F_GETFL, 0) | O_NONBLOCK);
+#endif
+}
+
+// Sends as much as a non-blocking socket takes, for which it waits up to 200 ms: the number of bytes, or -1 if the
+// connection is lost.
+inline int64_t send_some(SocketHandle sock, std::string_view data) {
+#ifdef MSG_NOSIGNAL
+    constexpr int flags = MSG_NOSIGNAL;
+#else
+    constexpr int flags = 0;
+#endif
+    pollfd waiting{};
+    waiting.fd = sock;
+    waiting.events = POLLOUT;
+#ifdef _WIN32
+    if (WSAPoll(&waiting, 1, 200) == 0) return 0;
+    const auto n = send(sock, data.data(), static_cast<int>(std::min<size_t>(data.size(), 1 << 30)), flags);
+    return n < 0 && WSAGetLastError() == WSAEWOULDBLOCK ? 0 : n;
+#else
+    if (poll(&waiting, 1, 200) == 0) return 0;
+    const auto n = send(sock, data.data(), data.size(), flags);
+    return n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) ? 0 : n;
+#endif
+}
+
+// Posts one line and waits up to 5 s for the answer. True if it is 2xx.
+inline bool post_http(const std::string& url, const std::string& line, ConnectPause& pause) {
+    constexpr std::string_view scheme = "http://";
+    if (url.rfind(scheme, 0) != 0) return false;
+    std::string host = url.substr(scheme.size()), path = "/api/ingest";
+    if (const auto slash = host.find('/'); slash != std::string::npos) {
+        path = host.substr(slash);
+        host.resize(slash);
+    }
+    const auto colon = host.rfind(':');
+    const bool has_port = colon != std::string::npos && host.find(']', colon) == std::string::npos;
+    if (!pause.is_over()) return false;
+    const auto started_at = ConnectPause::Clock::now();
+    const SocketHandle sock = connect_tcp(has_port ? host : host + ":80");
+    if (sock == kInvalidSocket) {
+        pause.attempt_failed(started_at);
+        return false;
+    }
+#ifdef _WIN32
+    const DWORD limit = 5000;
+#else
+    timeval limit{};
+    limit.tv_sec = 5;
+#endif
+    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&limit), sizeof(limit));
+    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&limit), sizeof(limit));
+    std::string answer;
+    if (send_all(sock, "POST " + path + " HTTP/1.1\r\nHost: " + host + "\r\nContent-Type: application/x-ndjson\r\nContent-Length: " +
+                           std::to_string(line.size() + 1) + "\r\nConnection: close\r\n\r\n" + line + "\n")) {
+        char part[256];
+        while (answer.size() < 12) {
+            const auto n = recv(sock, part, sizeof(part), 0);
+            if (n <= 0) break;
+            answer.append(part, static_cast<size_t>(n));
+        }
+    }
+    close_socket(sock);
+    if (answer.empty()) pause.attempt_failed(started_at);
+    return answer.size() >= 12 && answer.rfind("HTTP/1.", 0) == 0 && answer[9] == '2';
+}
+
+// Keeps a removed sink from being called again. Several threads may be in a sink at once, and a sink may log or remove itself.
+class SinkGate {
+public:
+    class Visit {
+    public:
+        explicit Visit(SinkGate& gate) : gate_(gate) {
+            std::lock_guard<std::mutex> lk(gate_.mu_);
+            if (gate_.removed_) return;
+            inside().push_back(&gate_);
+            ++gate_.running_;
+            entered_ = true;
+        }
+        ~Visit() {
+            if (!entered_) return;
+            inside().pop_back();
+            std::lock_guard<std::mutex> lk(gate_.mu_);
+            --gate_.running_;
+            if (gate_.removed_) gate_.left_.notify_all();
+        }
+        Visit(const Visit&) = delete;
+        Visit& operator=(const Visit&) = delete;
+        explicit operator bool() const noexcept { return entered_; }
+
+    private:
+        SinkGate& gate_;
+        bool entered_ = false;
+    };
+
+    // Waits for the calls of other threads
+    void close() {
+        const auto own = std::count(inside().begin(), inside().end(), this);
+        std::unique_lock<std::mutex> lk(mu_);
+        removed_ = true;
+        left_.wait(lk, [&] { return running_ <= own; });
+    }
+
+private:
+    static std::vector<const SinkGate*>& inside() {
+        thread_local std::vector<const SinkGate*> gates;
+        return gates;
+    }
+
+    std::mutex mu_;
+    std::condition_variable left_;
+    std::ptrdiff_t running_ = 0;
+    bool removed_ = false;
 };
 
 struct SinkEntry {
@@ -492,9 +702,8 @@ struct SinkEntry {
 
 inline void call_sink(const SinkEntry& sink, const LogRecord& rec) {
     if (rec.level < sink.min_level) return;
-    std::lock_guard<std::recursive_mutex> lk(sink.gate->mu);
-    if (sink.gate->removed || (sink.filter && !sink.filter(rec))) return;
-    sink.fn(rec);
+    const SinkGate::Visit visit(*sink.gate);
+    if (visit && (!sink.filter || sink.filter(rec))) sink.fn(rec);
 }
 
 // The settings that a record is made with. Records share it until a setting changes.
@@ -509,30 +718,188 @@ struct PendingRecord {
     std::chrono::system_clock::time_point time;
     LogLevel level = LogLevel::Info;
     std::string message;
+    std::optional<size_t> template_fields; // The message is a template for so many of the last fields
     std::optional<std::string> exception;
     std::optional<std::string> logger;
     std::optional<std::string> stage;
     std::optional<double> elapsed_ms;
     std::vector<Artifact> artifacts;
+    uint64_t thread_id = 0;
     std::vector<Field> fields; // Those of open scopes first; a later one wins
     std::unique_ptr<LogRecord> ready; // Set, and everything else unused, if a sink or patcher needed the whole record
-
-    size_t bytes() const noexcept {
-        size_t sum = sizeof(*this) + message.capacity() + fields.capacity() * sizeof(Field) + artifacts.capacity() * sizeof(Artifact);
-        if (exception) sum += exception->capacity();
-        for (const auto& [name, value] : fields) {
-            if (const auto* text = std::get_if<std::string>(&value)) sum += text->capacity();
-        }
-        if (ready) {
-            sum += sizeof(LogRecord) + ready->message.capacity() + ready->properties.size() * (sizeof(Field) + 48);
-            if (ready->exception) sum += ready->exception->capacity();
-            for (const auto& [name, value] : ready->properties) {
-                if (const auto* text = std::get_if<std::string>(&value)) sum += text->capacity();
-            }
-        }
-        return sum;
-    }
 };
+
+// How a record waits in the queue: as plain bytes, one value after the other, in this process's memory only.
+// The same function counts the bytes (out is null) and writes them.
+class Packer {
+public:
+    explicit Packer(char* out = nullptr) noexcept : out_(out) {}
+    size_t size() const noexcept { return size_; }
+
+    void raw(const void* data, size_t size) noexcept {
+        if (out_ && size > 0) std::memcpy(out_ + size_, data, size);
+        size_ += size;
+    }
+    template <typename T>
+    void number(T value) noexcept { raw(&value, sizeof(value)); }
+    void count(size_t value) noexcept { // Seven bits per byte
+        for (; value >= 128; value >>= 7) number(static_cast<uint8_t>(value | 128));
+        number(static_cast<uint8_t>(value));
+    }
+    void text(std::string_view value) noexcept {
+        count(value.size());
+        raw(value.data(), value.size());
+    }
+    void maybe(const std::optional<std::string>& value) noexcept {
+        number(static_cast<uint8_t>(value.has_value()));
+        if (value) text(*value);
+    }
+    void field(const Field& field) noexcept {
+        text(field.first);
+        this->value(field.second);
+    }
+    void value(const Value& value) noexcept {
+        number(static_cast<uint8_t>(value.index()));
+        if (const auto* b = std::get_if<bool>(&value)) number(static_cast<uint8_t>(*b));
+        else if (const auto* i = std::get_if<int64_t>(&value)) number(*i);
+        else if (const auto* d = std::get_if<double>(&value)) number(*d);
+        else if (const auto* s = std::get_if<std::string>(&value)) text(*s);
+        else if (const auto* q = std::get_if<QuantityValue>(&value)) {
+            text(q->kind);
+            number(q->si_value);
+            maybe(q->display_unit);
+            number(static_cast<uint8_t>(q->standard_uncertainty.has_value()));
+            if (q->standard_uncertainty) number(*q->standard_uncertainty);
+        } else if (const auto* list = std::get_if<ListValue>(&value)) {
+            count(list->items.size());
+            for (const auto& item : list->items) this->value(item);
+        } else if (const auto* map = std::get_if<MapValue>(&value)) {
+            count(map->items.size());
+            for (const auto& item : map->items) field(item);
+        }
+    }
+    void record(const PendingRecord& r) noexcept {
+        number(r.time.time_since_epoch().count());
+        number(static_cast<uint8_t>(r.level));
+        number(static_cast<uint8_t>(r.ready != nullptr)); // The object itself waits beside the bytes
+        if (r.ready) return;
+        number(r.thread_id);
+        text(r.message);
+        count(r.template_fields ? *r.template_fields + 1 : 0);
+        maybe(r.exception);
+        maybe(r.logger);
+        maybe(r.stage);
+        number(static_cast<uint8_t>(r.elapsed_ms.has_value()));
+        if (r.elapsed_ms) number(*r.elapsed_ms);
+        count(r.artifacts.size());
+        for (const auto& a : r.artifacts) {
+            text(a.kind);
+            text(a.path);
+            maybe(a.label);
+            maybe(a.mime_type);
+        }
+        count(r.fields.size());
+        for (const auto& f : r.fields) field(f);
+    }
+
+private:
+    char* out_;
+    size_t size_ = 0;
+};
+
+// Reads what Packer wrote.
+class Unpacker {
+public:
+    explicit Unpacker(const char* in) noexcept : in_(in) {}
+
+    template <typename T>
+    T number() noexcept {
+        T value;
+        std::memcpy(&value, in_, sizeof(value));
+        in_ += sizeof(value);
+        return value;
+    }
+    size_t count() noexcept {
+        size_t value = 0;
+        for (int shift = 0;; shift += 7) {
+            const auto part = number<uint8_t>();
+            value |= static_cast<size_t>(part & 127) << shift;
+            if (part < 128) return value;
+        }
+    }
+    std::string text() {
+        const size_t size = count();
+        in_ += size;
+        return std::string(in_ - size, size);
+    }
+    std::optional<std::string> maybe() { return number<uint8_t>() ? std::optional(text()) : std::nullopt; }
+    Field field() {
+        std::string name = text();
+        return {std::move(name), value()};
+    }
+    Value value() {
+        switch (number<uint8_t>()) {
+            case 1: return number<uint8_t>() != 0;
+            case 2: return number<int64_t>();
+            case 3: return number<double>();
+            case 4: return text();
+            case 5: {
+                QuantityValue q;
+                q.kind = text();
+                q.si_value = number<double>();
+                q.display_unit = maybe();
+                if (number<uint8_t>()) q.standard_uncertainty = number<double>();
+                return q;
+            }
+            case 6: {
+                ListValue list;
+                list.items.resize(count());
+                for (auto& item : list.items) item = value();
+                return list;
+            }
+            case 7: {
+                MapValue map;
+                map.items.resize(count());
+                for (auto& item : map.items) item = field();
+                return map;
+            }
+            default: return std::monostate{};
+        }
+    }
+    PendingRecord record() {
+        PendingRecord r;
+        r.time = std::chrono::system_clock::time_point(std::chrono::system_clock::duration(number<std::chrono::system_clock::rep>()));
+        r.level = static_cast<LogLevel>(number<uint8_t>());
+        if (number<uint8_t>()) return r;
+        r.thread_id = number<uint64_t>();
+        r.message = text();
+        if (const size_t n = count()) r.template_fields = n - 1;
+        r.exception = maybe();
+        r.logger = maybe();
+        r.stage = maybe();
+        if (number<uint8_t>()) r.elapsed_ms = number<double>();
+        r.artifacts.resize(count());
+        for (auto& a : r.artifacts) {
+            a.kind = text();
+            a.path = text();
+            a.label = maybe();
+            a.mime_type = maybe();
+        }
+        r.fields.resize(count());
+        for (auto& f : r.fields) f = field();
+        return r;
+    }
+
+private:
+    const char* in_;
+};
+
+// About the memory of a record that waits as an object
+inline size_t object_bytes(const LogRecord& r) noexcept {
+    Packer packer;
+    for (const auto& f : r.properties) packer.value(f.second);
+    return packer.size() + sizeof(LogRecord) + r.message.size() + (r.exception ? r.exception->size() : 0) + r.properties.size() * (sizeof(Field) + 48);
+}
 
 inline std::string lower_ascii(std::string_view s) {
     std::string out;
@@ -553,13 +920,13 @@ inline std::string trim_ascii(std::string_view s) {
 
 inline std::optional<LogLevel> parse_level_str(std::string_view s) {
     auto k = lower_ascii(trim_ascii(s));
-    if (k == "trace") return LogLevel::Trace;
-    if (k == "debug") return LogLevel::Debug;
-    if (k == "info" || k == "success") return LogLevel::Info;
-    if (k == "warn" || k == "warning") return LogLevel::Warn;
-    if (k == "error") return LogLevel::Error;
-    if (k == "fatal") return LogLevel::Fatal;
-    if (k == "off") return LogLevel::Off;
+    if (k == "trace" || k == "trc") return LogLevel::Trace;
+    if (k == "debug" || k == "dbg") return LogLevel::Debug;
+    if (k == "info" || k == "inf" || k == "success") return LogLevel::Info;
+    if (k == "warn" || k == "wrn" || k == "warning") return LogLevel::Warn;
+    if (k == "error" || k == "err") return LogLevel::Error;
+    if (k == "fatal" || k == "ftl" || k == "crit" || k == "critical") return LogLevel::Fatal;
+    if (k == "off" || k == "none") return LogLevel::Off;
     return std::nullopt;
 }
 
@@ -593,15 +960,11 @@ inline std::vector<FilterRule> parse_filter_spec(std::string_view spec) {
         if (!trimmed.empty()) {
             auto eq = trimmed.find('=');
             if (eq == std::string::npos) {
-                if (auto lvl = parse_level_str(trimmed)) {
-                    rules.push_back(FilterRule{"", *lvl});
-                }
+                rules.push_back(FilterRule{"", parse_level_str(trimmed).value_or(LogLevel::Info)});
             } else {
                 auto pfx = trim_ascii(std::string_view(trimmed).substr(0, eq));
                 auto rhs = trim_ascii(std::string_view(trimmed).substr(eq + 1));
-                if (auto lvl = parse_level_str(rhs)) {
-                    rules.push_back(FilterRule{std::move(pfx), *lvl});
-                }
+                rules.push_back(FilterRule{std::move(pfx), parse_level_str(rhs).value_or(LogLevel::Info)});
             }
         }
         if (comma == std::string_view::npos) break;
@@ -617,8 +980,9 @@ inline bool module_matches_pattern(std::string_view logger_name, std::string_vie
     if (pattern.empty()) return true;
     auto l_mod = lower_ascii(logger_name);
     auto l_pat = lower_ascii(pattern);
-    if (!l_pat.empty() && l_pat.back() == '*') {
+    if (l_pat.back() == '*') { // "net*" at the start, "*net*" anywhere
         l_pat.pop_back();
+        if (!l_pat.empty() && l_pat.front() == '*') return l_mod.find(l_pat.substr(1)) != std::string::npos;
         return l_mod.rfind(l_pat, 0) == 0;
     }
     if (l_mod == l_pat) return true;
@@ -640,11 +1004,15 @@ inline std::string format_value_inline(const Value& val) {
         } else if constexpr (std::is_same_v<T, int64_t>) {
             oss << v;
         } else if constexpr (std::is_same_v<T, double>) {
-            oss << v;
+            oss << number_text(v);
         } else if constexpr (std::is_same_v<T, std::string>) {
             oss << v;
         } else if constexpr (std::is_same_v<T, QuantityValue>) {
-            oss << v.si_value << ' ' << v.display_unit.value_or("SI");
+            oss << number_text(v.si_value) << ' ' << v.display_unit.value_or("SI");
+        } else {
+            std::string json;
+            append_json_value(json, val);
+            oss << json;
         }
     }, val);
     return oss.str();
@@ -697,39 +1065,193 @@ inline std::string format_pretty_console(const LogRecord& rec, bool colorize) {
     return oss.str();
 }
 
+// SHA-256 (FIPS 180-4) and HMAC (RFC 2104), for RedactionMode::HmacHash
+inline std::array<uint8_t, 32> sha256(std::string data) {
+    static constexpr uint32_t k[64] = {
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
+    uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+    const uint64_t bits = static_cast<uint64_t>(data.size()) * 8;
+    data.push_back(static_cast<char>(0x80));
+    while (data.size() % 64 != 56) data.push_back('\0');
+    for (int shift = 56; shift >= 0; shift -= 8) data.push_back(static_cast<char>((bits >> shift) & 0xFF));
+    auto rotate = [](uint32_t v, int n) { return (v >> n) | (v << (32 - n)); };
+    for (size_t at = 0; at < data.size(); at += 64) {
+        uint32_t w[64];
+        for (size_t i = 0; i < 16; ++i) {
+            w[i] = 0;
+            for (size_t b = 0; b < 4; ++b) w[i] = (w[i] << 8) | static_cast<uint8_t>(data[at + i * 4 + b]);
+        }
+        for (size_t i = 16; i < 64; ++i) {
+            const uint32_t s0 = rotate(w[i - 15], 7) ^ rotate(w[i - 15], 18) ^ (w[i - 15] >> 3);
+            const uint32_t s1 = rotate(w[i - 2], 17) ^ rotate(w[i - 2], 19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+        }
+        uint32_t v[8];
+        std::copy(std::begin(h), std::end(h), v);
+        for (size_t i = 0; i < 64; ++i) {
+            const uint32_t s1 = rotate(v[4], 6) ^ rotate(v[4], 11) ^ rotate(v[4], 25);
+            const uint32_t t1 = v[7] + s1 + ((v[4] & v[5]) ^ (~v[4] & v[6])) + k[i] + w[i];
+            const uint32_t s0 = rotate(v[0], 2) ^ rotate(v[0], 13) ^ rotate(v[0], 22);
+            const uint32_t t2 = s0 + ((v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]));
+            std::copy_backward(v, v + 7, v + 8);
+            v[4] += t1;
+            v[0] = t1 + t2;
+        }
+        for (size_t i = 0; i < 8; ++i) h[i] += v[i];
+    }
+    std::array<uint8_t, 32> out{};
+    for (size_t i = 0; i < 32; ++i) out[i] = static_cast<uint8_t>(h[i / 4] >> (24 - 8 * (i % 4)));
+    return out;
+}
+
+inline std::string hmac_token(std::string key, const std::string& value) {
+    if (key.empty()) key = "logforge-default-redaction-key";
+    auto as_text = [](const std::array<uint8_t, 32>& bytes) { return std::string(bytes.begin(), bytes.end()); };
+    if (key.size() > 64) key = as_text(sha256(key));
+    key.resize(64, '\0');
+    std::string inner = key, outer = key;
+    for (char& c : inner) c = static_cast<char>(c ^ 0x36);
+    for (char& c : outer) c = static_cast<char>(c ^ 0x5c);
+    const auto hash = sha256(outer + as_text(sha256(inner + value)));
+    std::string out = "hmac:";
+    for (size_t i = 0; i < 8; ++i) {
+        out.push_back("0123456789abcdef"[hash[i] >> 4]);
+        out.push_back("0123456789abcdef"[hash[i] & 15]);
+    }
+    return out;
+}
+
+inline Value redacted(const Value& value, const LogConfig& cfg) {
+    if (cfg.redact_mode == RedactionMode::Mask) {
+        const auto raw = format_value_inline(value);
+        std::string masked = "****";
+        if (raw.size() > 4) {
+            size_t from = raw.size(); // The last four characters, which can be longer in UTF-8
+            for (int left = 4; left > 0 && from > 0;) {
+                if ((static_cast<unsigned char>(raw[--from]) & 0xC0) != 0x80) --left;
+            }
+            if (from > 0) masked = "***" + raw.substr(from);
+        }
+        return masked;
+    }
+    if (cfg.redact_mode == RedactionMode::HmacHash) {
+        // A quantity's number without its unit, and nothing for null, as in the other languages
+        std::string raw;
+        if (const auto* quantity = std::get_if<QuantityValue>(&value)) raw = number_text(quantity->si_value);
+        else if (!std::holds_alternative<std::monostate>(value)) raw = format_value_inline(value);
+        return hmac_token(cfg.redact_hmac_key, raw);
+    }
+    return std::string("[REDACTED]");
+}
+
+// Hides the secrets inside a list or map.
+inline void redact_nested(Value& value, const std::vector<std::string>& lower_keys, const LogConfig& cfg);
+
+inline void redact_field(const std::string& name, Value& value, const std::vector<std::string>& lower_keys, const LogConfig& cfg) {
+    const auto lower = lower_ascii(name);
+    if (!lower.empty() && std::find(lower_keys.begin(), lower_keys.end(), lower) != lower_keys.end()) value = redacted(value, cfg);
+    else redact_nested(value, lower_keys, cfg);
+}
+
+inline void redact_nested(Value& value, const std::vector<std::string>& lower_keys, const LogConfig& cfg) {
+    if (auto* list = std::get_if<ListValue>(&value)) {
+        for (auto& item : list->items) redact_nested(item, lower_keys, cfg);
+    } else if (auto* map = std::get_if<MapValue>(&value)) {
+        for (auto& [name, item] : map->items) redact_field(name, item, lower_keys, cfg);
+    }
+}
+
 inline void redact_record_if_enabled(LogRecord& rec, const LogConfig& cfg) {
     if (!cfg.redact_enabled || cfg.redact_keys.empty() || rec.properties.empty()) return;
     std::vector<std::string> lower_keys;
     lower_keys.reserve(cfg.redact_keys.size());
-    for (const auto& k : cfg.redact_keys) {
-        lower_keys.push_back(lower_ascii(k));
-    }
-    for (auto& [k, v] : rec.properties) {
-        auto lk = lower_ascii(k);
-        for (const auto& rk : lower_keys) {
-            if (!rk.empty() && lk == rk) {
-                if (cfg.redact_mode == RedactionMode::Mask) {
-                    auto raw = format_value_inline(v);
-                    std::string masked = raw.size() <= 4 ? "****" : ("***" + raw.substr(raw.size() - 4));
-                    v = Value(std::move(masked));
-                } else {
-                    v = Value(std::string("[REDACTED]"));
-                }
-                break;
+    for (const auto& k : cfg.redact_keys) lower_keys.push_back(lower_ascii(k));
+    for (auto& [name, value] : rec.properties) redact_field(name, value, lower_keys, cfg);
+}
+
+// Puts the values of the fields where the template has their names in braces.
+inline std::string render_template(const std::string& tmpl, const Field* fields, size_t count) {
+    std::string rendered;
+    rendered.reserve(tmpl.size() + 32);
+    auto format_val = [](const Value& v) -> std::string {
+        return std::visit([](const auto& arg) -> std::string {
+            using T = std::decay_t<decltype(arg)>;
+            if constexpr (std::is_same_v<T, std::monostate>) return "null";
+            else if constexpr (std::is_same_v<T, bool>) return arg ? "true" : "false";
+            else if constexpr (std::is_same_v<T, int64_t>) return std::to_string(arg);
+            else if constexpr (std::is_same_v<T, double>) {
+                return number_text(arg);
+            } else if constexpr (std::is_same_v<T, std::string>) return arg;
+            else if constexpr (std::is_same_v<T, QuantityValue>) {
+                return number_text(arg.si_value) + (arg.display_unit ? (" " + *arg.display_unit) : "");
+            } else return format_value_inline(arg);
+        }, v);
+    };
+    for (size_t i = 0; i < tmpl.size(); ++i) {
+        if (tmpl[i] == '{') {
+            if (i + 1 < tmpl.size() && tmpl[i + 1] == '{') {
+                rendered.push_back('{');
+                ++i;
+                continue;
             }
+            auto close = tmpl.find('}', i + 1);
+            if (close != std::string::npos) {
+                std::string key = tmpl.substr(i + 1, close - i - 1);
+                auto colon = key.find(':');
+                if (colon != std::string::npos) key = key.substr(0, colon);
+                bool found = false;
+                for (const auto& [fk, fv] : std::span(fields, count)) {
+                    if (fk == key) {
+                        rendered += format_val(fv);
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) rendered.append(tmpl, i, close - i + 1);
+                i = close;
+                continue;
+            }
+        } else if (tmpl[i] == '}' && i + 1 < tmpl.size() && tmpl[i + 1] == '}') {
+            rendered.push_back('}');
+            ++i;
+            continue;
         }
+        rendered.push_back(tmpl[i]);
     }
+    return rendered;
 }
 
 inline LogRecord complete_record(PendingRecord&& pending, const RecordContext& context) {
     const LogConfig& cfg = context.config;
     auto props = context.global_props;
+    if (pending.template_fields) {
+        const size_t count = *pending.template_fields;
+        std::string rendered = render_template(pending.message, pending.fields.data() + pending.fields.size() - count, count);
+        pending.fields.emplace_back("MessageTemplate", Value(std::exchange(pending.message, std::move(rendered))));
+    }
     for (auto& [k, v] : pending.fields) {
         props[std::move(k)] = std::move(v);
     }
+    auto name_of = [&](const char* name, const char* other_name) -> std::optional<std::string> {
+        auto it = props.find(name);
+        if (it == props.end()) it = props.find(other_name);
+        if (it == props.end()) return std::nullopt;
+        const Value& value = it->second;
+        if (const auto* text = std::get_if<std::string>(&value)) return *text;
+        const bool is_plain = std::holds_alternative<int64_t>(value) || std::holds_alternative<double>(value) || std::holds_alternative<bool>(value);
+        return is_plain ? std::optional(format_value_inline(value)) : std::nullopt;
+    };
     std::optional<std::string> run_id = cfg.run_id;
-    if (auto it = props.find("RunId"); it != props.end() && std::holds_alternative<std::string>(it->second)) {
-        run_id = std::get<std::string>(it->second);
+    if (auto name = name_of("RunId", "runId")) run_id = std::move(name);
+    if (!pending.stage) {
+        pending.stage = name_of("Stage", "stage");
     }
     return LogRecord{
         iso_utc(pending.time),
@@ -744,7 +1266,8 @@ inline LogRecord complete_record(PendingRecord&& pending, const RecordContext& c
         std::move(pending.stage),
         pending.elapsed_ms,
         std::move(props),
-        std::move(pending.artifacts)
+        std::move(pending.artifacts),
+        pending.thread_id
     };
 }
 
@@ -930,23 +1453,70 @@ inline void set_current_thread_priority(WriterPriority prio) noexcept {
 #endif
 }
 
+// The same data as a ZIP archive with one file.
+inline std::vector<uint8_t> zip_bytes(const std::string& name, const std::vector<uint8_t>& data) {
+    const auto gz = gzip_compress_bytes(data); // 10 bytes of header, the compressed data, 4 bytes checksum, 4 bytes size
+    const size_t packed_size = gz.size() - 18;
+    std::vector<uint8_t> out;
+    const auto put = [&](uint64_t value, int bytes) {
+        for (int i = 0; i < bytes; ++i) out.push_back(static_cast<uint8_t>(value >> (8 * i)));
+    };
+    const auto put_details = [&] {
+        put(20, 2);     // Needs version 2.0
+        put(0x0800, 2); // The name is UTF-8
+        put(8, 2);      // Deflate
+        put(0, 2);      // Midnight on January 1, 1980; the file's own time isn't kept
+        put(0x21, 2);
+        put(crc32_bytes(data.data(), data.size()), 4);
+        put(packed_size, 4);
+        put(data.size(), 4);
+        put(name.size(), 2);
+        put(0, 2);
+    };
+    put(0x04034b50, 4);
+    put_details();
+    out.insert(out.end(), name.begin(), name.end());
+    out.insert(out.end(), gz.begin() + 10, gz.begin() + 10 + static_cast<std::ptrdiff_t>(packed_size));
+    const size_t directory = out.size();
+    put(0x02014b50, 4);
+    put(20, 2);
+    put_details();
+    put(0, 14); // No comment, first disk, no attributes, starts at 0
+    out.insert(out.end(), name.begin(), name.end());
+    const size_t directory_size = out.size() - directory;
+    put(0x06054b50, 4);
+    put(0, 4);
+    put(1, 2);
+    put(1, 2);
+    put(directory_size, 4);
+    put(directory, 4);
+    put(0, 2);
+    return out;
+}
+
 inline void rotate_and_prune_file(
     const std::string& path_str,
     size_t retention,
     bool compress_gz = false,
     uint32_t max_age_days = 0,
     uint64_t max_total_bytes = 0,
-    uint64_t active_bytes = 0) {
+    uint64_t active_bytes = 0,
+    bool as_zip = false) {
     static std::atomic<uint64_t> rot_seq{1};
     std::error_code ec;
-    auto p = std::filesystem::path(path_str);
-    auto parent = p.has_parent_path() ? p.parent_path() : std::filesystem::path(".");
-    auto fname = p.filename().string();
+    auto p = path_of(path_str);
+    const auto parent = p.has_parent_path() ? p.parent_path() : std::filesystem::path(".");
+    const auto fname = p.filename();
     uint64_t seq = rot_seq.fetch_add(1, std::memory_order_relaxed);
-    auto bak = parent / (fname + "." + std::to_string(seq) + ".bak");
+    const auto numbered = [&](uint64_t number) {
+        auto name = parent / fname;
+        name += "." + std::to_string(number) + ".bak";
+        return name;
+    };
+    auto bak = numbered(seq);
     while (std::filesystem::exists(bak, ec)) {
         seq = rot_seq.fetch_add(1, std::memory_order_relaxed);
-        bak = parent / (fname + "." + std::to_string(seq) + ".bak");
+        bak = numbered(seq);
     }
     std::filesystem::rename(p, bak, ec);
     if (!ec && compress_gz) {
@@ -954,8 +1524,10 @@ inline void rotate_and_prune_file(
         if (src) {
             std::vector<uint8_t> raw((std::istreambuf_iterator<char>(src)), std::istreambuf_iterator<char>());
             src.close();
-            auto gz = gzip_compress_bytes(raw);
-            auto gz_path = std::filesystem::path(bak.string() + ".gz");
+            const auto name = bak.filename().u8string();
+            const auto gz = as_zip ? zip_bytes(std::string(name.begin(), name.end()), raw) : gzip_compress_bytes(raw);
+            auto gz_path = bak;
+            gz_path += as_zip ? ".zip" : ".gz";
             std::ofstream dst(gz_path, std::ios::binary | std::ios::trunc);
             if (dst) {
                 dst.write(reinterpret_cast<const char*>(gz.data()), static_cast<std::streamsize>(gz.size()));
@@ -966,13 +1538,13 @@ inline void rotate_and_prune_file(
     }
 
     std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> rotated;
-    std::string prefix = fname + ".";
+    const auto prefix = std::filesystem::path(fname).concat(".").native();
     for (const auto& entry : std::filesystem::directory_iterator(parent, ec)) {
         if (!entry.is_regular_file(ec)) continue;
-        auto ename = entry.path().filename().string();
-        bool is_bak = (ename.size() > 4 && ename.substr(ename.size() - 4) == ".bak");
-        bool is_gz = (ename.size() > 7 && ename.substr(ename.size() - 7) == ".bak.gz");
-        if (ename.rfind(prefix, 0) == 0 && (is_bak || is_gz)) {
+        const auto ename = entry.path().filename();
+        const bool is_bak = ename.extension() == ".bak" || 
+            ((ename.extension() == ".gz" || ename.extension() == ".zip") && ename.stem().extension() == ".bak");
+        if (is_bak && ename.native().rfind(prefix, 0) == 0) {
             rotated.emplace_back(entry.last_write_time(ec), entry.path());
         }
     }
@@ -1016,9 +1588,242 @@ inline void rotate_and_prune_file(
     }
 }
 
+// Takes finished lines to one viewer or server on a thread of its own, so that a slow one holds up neither the file nor
+// the other connections. It has a queue with the same limits as the writer's.
+class Sender {
+public:
+    enum class Kind { Tcp, Http, Udp };
+
+    Sender(Kind kind, const LogConfig& cfg, std::atomic<uint64_t>& dropped) : kind_(kind), cfg_(cfg), dropped_(dropped) {
+        worker_ = std::thread([this] { run(); });
+    }
+
+    ~Sender() { shutdown(); }
+
+    bool on_thread() const noexcept { return std::this_thread::get_id() == worker_.get_id(); }
+
+    // With WhenFull::Wait the writer waits here, and so in the end does the program.
+    void push(const std::vector<std::string>& lines) {
+        std::unique_lock<std::mutex> lk(mu_);
+        for (const auto& line : lines) {
+            if (cfg_.when_full == WhenFull::Wait) {
+                cv_room_.wait(lk, [&] { return !is_full(line.size()); });
+            } else {
+                while (!lines_.empty() && is_full(line.size())) {
+                    bytes_ -= lines_.front().size();
+                    lines_.pop_front();
+                    dropped_.fetch_add(1, std::memory_order_relaxed);
+                }
+            }
+            bytes_ += line.size();
+            lines_.push_back(line);
+            if (lines_.size() == 1) cv_.notify_one();
+        }
+    }
+
+    bool flush(std::chrono::steady_clock::time_point until) {
+        std::unique_lock<std::mutex> lk(mu_);
+        return cv_idle_.wait_until(lk, until, [&] { return lines_.empty() && !busy_; });
+    }
+
+    // From now on, a viewer that takes nothing for 5 s is given up. Before, it may take as long as it likes.
+    void end_soon() noexcept { ending_ = true; }
+
+    // Sends what waits.
+    void shutdown() {
+        if (!worker_.joinable()) return;
+        end_soon();
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            closed_ = true;
+            cv_.notify_one();
+        }
+        worker_.join();
+        close_tcp();
+    }
+
+private:
+    using Clock = std::chrono::steady_clock;
+    static constexpr size_t kBatchBytes = 256 * 1024;
+
+    bool is_full(size_t more_bytes) const noexcept {
+        return lines_.size() >= std::max<size_t>(64, cfg_.queue_capacity) || (!lines_.empty() && bytes_ + more_bytes > cfg_.queue_max_bytes);
+    }
+
+    void run() {
+        std::vector<std::string> batch;
+        std::unique_lock<std::mutex> lk(mu_);
+        while (true) {
+            cv_.wait(lk, [&] { return closed_ || !lines_.empty(); });
+            if (lines_.empty()) break;
+            // Over TCP several lines go out together. The others send one by one, so what waits stays in the queue.
+            size_t size = 0;
+            do {
+                size += lines_.front().size();
+                bytes_ -= lines_.front().size();
+                batch.push_back(std::move(lines_.front()));
+                lines_.pop_front();
+            } while (kind_ == Kind::Tcp && !lines_.empty() && size < kBatchBytes);
+            busy_ = true;
+            lk.unlock();
+            cv_room_.notify_all();
+
+            if (kind_ == Kind::Tcp) send_tcp(batch);
+            else if (kind_ == Kind::Http) send_http(batch.front());
+            else send_udp(batch.front());
+            batch.clear();
+
+            lk.lock();
+            busy_ = false;
+            if (lines_.empty()) cv_idle_.notify_all();
+        }
+    }
+
+    void send_tcp(const std::vector<std::string>& lines) {
+        size_t sent = 0;
+        for (int attempt = 0; attempt < 2 && sent < lines.size() && !given_up_; ++attempt) {
+            if (tcp_sock_ == kInvalidSocket && tcp_pause_.is_over()) {
+                const auto started_at = ConnectPause::Clock::now();
+                tcp_sock_ = connect_tcp(*cfg_.tcp_endpoint);
+                if (tcp_sock_ == kInvalidSocket) tcp_pause_.attempt_failed(started_at);
+                else set_nonblocking(tcp_sock_);
+            }
+            if (tcp_sock_ == kInvalidSocket) break;
+            sent += send_lines(lines, sent);
+            if (sent < lines.size()) close_tcp();
+        }
+        if (sent == lines.size()) {
+            drain_spool("tcp", [&](const std::string& kept) { return send_lines({kept}, 0) == 1; });
+        }
+        for (; sent < lines.size(); ++sent) enqueue_spool("tcp", lines[sent]);
+    }
+
+    // How many lines the connection took completely, from the one with the number `first` on.
+    size_t send_lines(const std::vector<std::string>& lines, size_t first) {
+        std::string data;
+        std::vector<size_t> ends;
+        for (size_t i = first; i < lines.size(); ++i) {
+            data.append(lines[i]).push_back('\n');
+            ends.push_back(data.size());
+        }
+        size_t done = 0;
+        auto last_progress = Clock::now();
+        while (done < data.size()) {
+            const auto n = send_some(tcp_sock_, std::string_view(data).substr(done));
+            if (n < 0) break;
+            const auto now = Clock::now();
+            if (n > 0) {
+                done += static_cast<size_t>(n);
+                last_progress = now;
+            } else if (!ending_) {
+                last_progress = now;
+            } else if (now - last_progress >= std::chrono::seconds(5)) {
+                given_up_ = true;
+                break;
+            }
+        }
+        return static_cast<size_t>(std::upper_bound(ends.begin(), ends.end(), done) - ends.begin());
+    }
+
+    void send_http(const std::string& line) {
+        const auto post = [&](const std::string& text) {
+            if (!cfg_.http_output) return post_http(*cfg_.http_endpoint, text, http_pause_);
+            if (!http_pause_.is_over()) return false;
+            const auto started_at = ConnectPause::Clock::now();
+            const bool sent = cfg_.http_output(text + "\n");
+            if (!sent) http_pause_.attempt_failed(started_at);
+            return sent;
+        };
+        if (post(line)) drain_spool("http", post);
+        else enqueue_spool("http", line);
+    }
+
+    void send_udp(const std::string& line) {
+        ensure_wsa();
+        std::string host, port;
+        if (parse_host_port(*cfg_.udp_endpoint, host, port)) {
+            addrinfo hints{};
+            hints.ai_family = AF_INET;
+            hints.ai_socktype = SOCK_DGRAM;
+            addrinfo* res = nullptr;
+            if (getaddrinfo(host.c_str(), port.c_str(), &hints, &res) == 0 && res) {
+                SocketHandle u = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+                if (u != kInvalidSocket) {
+                    std::string payload = line + "\n";
+                    sendto(u, payload.data(), static_cast<int>(payload.size()), 0, res->ai_addr, static_cast<int>(res->ai_addrlen));
+                    close_socket(u);
+                }
+                freeaddrinfo(res);
+            }
+        }
+    }
+
+    void close_tcp() {
+        if (tcp_sock_ != kInvalidSocket) close_socket(tcp_sock_);
+        tcp_sock_ = kInvalidSocket;
+    }
+
+    void enqueue_spool(const std::string& kind, const std::string& line) {
+        if (!cfg_.spool_dir || cfg_.spool_dir->empty()) return;
+        std::error_code ec;
+        std::filesystem::create_directories(path_of(*cfg_.spool_dir), ec);
+        auto sp = path_of(*cfg_.spool_dir) / ("logforge-spool-" + kind + ".ndjson");
+        uint64_t max_b = cfg_.max_spool_bytes > 0 ? cfg_.max_spool_bytes : (16ULL * 1024ULL * 1024ULL);
+        uint64_t existing = std::filesystem::exists(sp, ec) ? std::filesystem::file_size(sp, ec) : 0;
+        if (existing + line.size() + 1 > max_b) return;
+        std::ofstream ofs(sp, std::ios::app | std::ios::binary);
+        if (ofs) {
+            ofs.write(line.data(), static_cast<std::streamsize>(line.size()));
+            ofs.put('\n');
+        }
+    }
+
+    template <typename Send>
+    void drain_spool(const std::string& kind, Send send_line) {
+        if (!cfg_.spool_dir || cfg_.spool_dir->empty()) return;
+        std::error_code ec;
+        auto sp = path_of(*cfg_.spool_dir) / ("logforge-spool-" + kind + ".ndjson");
+        if (!std::filesystem::exists(sp, ec)) return;
+        std::vector<std::string> lines;
+        {
+            std::ifstream ifs(sp);
+            std::string ln;
+            while (std::getline(ifs, ln)) {
+                if (!ln.empty() && ln.back() == '\r') ln.pop_back();
+                if (!ln.empty()) lines.push_back(std::move(ln));
+            }
+        }
+        std::filesystem::remove(sp, ec);
+        size_t sent = 0;
+        while (sent < lines.size() && send_line(lines[sent])) ++sent;
+        for (; sent < lines.size(); ++sent) enqueue_spool(kind, lines[sent]);
+    }
+
+    const Kind kind_;
+    const LogConfig& cfg_;
+    std::atomic<uint64_t>& dropped_;
+    std::mutex mu_;
+    std::condition_variable cv_;
+    std::condition_variable cv_room_;
+    std::condition_variable cv_idle_;
+    std::deque<std::string> lines_;
+    size_t bytes_ = 0;
+    bool busy_ = false;
+    bool closed_ = false;
+    std::atomic<bool> ending_{false};
+    bool given_up_ = false;
+    SocketHandle tcp_sock_ = kInvalidSocket;
+    ConnectPause tcp_pause_;
+    ConnectPause http_pause_;
+    std::thread worker_;
+};
+
 class Dispatcher {
 public:
     explicit Dispatcher(LogConfig cfg) : cfg_(std::move(cfg)) {
+        if (cfg_.tcp_endpoint) senders_.push_back(std::make_unique<Sender>(Sender::Kind::Tcp, cfg_, dropped_count_));
+        if (cfg_.http_endpoint) senders_.push_back(std::make_unique<Sender>(Sender::Kind::Http, cfg_, dropped_count_));
+        if (cfg_.udp_endpoint) senders_.push_back(std::make_unique<Sender>(Sender::Kind::Udp, cfg_, dropped_count_));
         worker_ = std::thread([this] { run(); });
     }
 
@@ -1026,43 +1831,57 @@ public:
 
     // The caller's part: it hands over its copies and goes on. Waking the writer costs a system call, so a record
     // waits up to 10 ms for others to join it. An urgent record (Error or Fatal) wakes the writer at once.
+    // Call it with the lock of the global state, and first make sure that must_wait() is false.
     void enqueue(PendingRecord record, const std::shared_ptr<const RecordContext>& context, bool urgent = true) {
-        const size_t bytes = record.bytes();
+        const auto [packed, bytes] = sizes(record);
         std::unique_lock<std::mutex> lk(mu_);
         if (stopping_) return;
-        if (is_full(bytes)) {
-            if (cfg_.when_full == WhenFull::Wait) {
-                // A sink that logs would wait for itself, so its record goes in regardless.
-                if (!on_writer()) {
-                    urgent_ = true;
-                    cv_.notify_one();
-                    const Hurry hurry(*this);
-                    cv_room_.wait(lk, [&] { return stopping_ || !is_full(bytes); });
-                    if (stopping_) return;
-                }
-            } else {
-                while (waiting_ > 0 && is_full(bytes)) drop_oldest();
-            }
+        if (cfg_.when_full == WhenFull::DropOldest) {
+            while (waiting_ > 0 && is_full(bytes)) drop_oldest();
         }
-        if (chunks_.empty() || chunks_.back().records.size() == kChunkRecords || chunks_.back().context != context) {
-            chunks_.push_back(spare_.records.capacity() > 0 ? std::move(spare_) : Chunk{});
-            spare_ = Chunk{};
-            chunks_.back().context = context;
-            chunks_.back().records.reserve(kChunkRecords);
-        }
-        chunks_.back().records.push_back(std::move(record));
-        chunks_.back().bytes += bytes;
+        Slab& slab = slab_with_room(packed);
+        const Head head{static_cast<uint32_t>(packed), bytes};
+        std::memcpy(slab.memory.get() + slab.end, &head, sizeof(head));
+        Packer(slab.memory.get() + slab.end + sizeof(head)).record(record);
+        slab.end += packed;
+        if (slab.contexts.empty() || slab.contexts.back().second != context) slab.contexts.emplace_back(slab.records, context);
+        ++slab.records;
+        slab.bytes += bytes;
+        if (record.ready) slab.objects.push_back(std::move(record.ready));
         ++waiting_;
         waiting_bytes_ += bytes;
         if (urgent) urgent_ = true;
         if (urgent || waiting_ == wake_count()) cv_.notify_one();
     }
 
+    // With WhenFull::Wait, whether the queue has no room for this record. A sink that logs would wait for itself, so its
+    // record goes in regardless.
+    bool must_wait(const PendingRecord& record) {
+        if (cfg_.when_full != WhenFull::Wait || on_writer()) return false;
+        const size_t bytes = sizes(record).bytes;
+        std::lock_guard<std::mutex> lk(mu_);
+        return !stopping_ && is_full(bytes);
+    }
+
+    // Without the lock of the global state, because a sink that logs needs it.
+    void wait_for_room(const PendingRecord& record) {
+        const size_t bytes = sizes(record).bytes;
+        std::unique_lock<std::mutex> lk(mu_);
+        urgent_ = true;
+        cv_.notify_one();
+        const Hurry hurry(*this);
+        cv_room_.wait(lk, [&] { return stopping_ || !is_full(bytes); });
+    }
+
     uint64_t dropped_count() const noexcept {
         return dropped_count_.load(std::memory_order_relaxed);
     }
 
-    bool on_writer() const noexcept { return std::this_thread::get_id() == worker_.get_id(); }
+    // On a thread of this object, which must not wait for itself.
+    bool on_writer() const noexcept {
+        return std::this_thread::get_id() == worker_.get_id() ||
+               std::any_of(senders_.begin(), senders_.end(), [](const auto& sender) { return sender->on_thread(); });
+    }
 
     void stop() {
         std::lock_guard<std::mutex> lk(mu_);
@@ -1079,27 +1898,30 @@ public:
         force_flush_ = true;
         const Hurry hurry(*this);
         cv_.notify_one();
-        return cv_flushed_.wait_for(lk, timeout, [&] {
-            return waiting_ == 0 && !in_flight_ && !force_flush_;
-        });
+        const auto until = std::chrono::steady_clock::now() + timeout;
+        if (!cv_flushed_.wait_until(lk, until, [&] { return waiting_ == 0 && !in_flight_ && !force_flush_; })) return false;
+        lk.unlock();
+        const bool sent = std::all_of(senders_.begin(), senders_.end(), [&](const auto& sender) { return sender->flush(until); });
+        lk.lock(); // For ~Hurry
+        return sent;
     }
 
     void shutdown() {
         if (!worker_.joinable()) return;
         set_worker_priority(WriterPriority::Normal); // Before the lock, which the writer may be holding
         stop();
+        for (const auto& sender : senders_) sender->end_soon(); // The writer may be waiting for one that is full
         set_worker_priority(WriterPriority::Normal);
         worker_.join();
         if (file_stream_.is_open()) {
             file_stream_.flush();
             file_stream_.close();
         }
-        close_socket(tcp_sock_);
-        tcp_sock_ = kInvalidSocket;
+        for (const auto& sender : senders_) sender->shutdown();
     }
 
 private:
-    static constexpr size_t kChunkRecords = 256;
+    static constexpr size_t kWakeRecords = 256;
 
     void set_worker_priority(WriterPriority prio) noexcept {
 #ifdef _WIN32
@@ -1126,13 +1948,111 @@ private:
         Dispatcher& owner_;
     };
 
-    // Records with the same settings. A whole chunk goes to the writer at once.
-    struct Chunk {
-        std::shared_ptr<const RecordContext> context;
-        std::vector<PendingRecord> records;
-        size_t first = 0; // Those before it were dropped
-        size_t bytes = 0;
+    struct Sizes {
+        size_t packed; // In a slab
+        size_t bytes;  // What the record counts for in the queue
     };
+
+    static Sizes sizes(const PendingRecord& record) noexcept {
+        Packer counter;
+        counter.record(record);
+        const size_t packed = sizeof(Head) + counter.size();
+        return {packed, packed + (record.ready ? object_bytes(*record.ready) : 0)};
+    }
+
+    // Stands before each packed record.
+    struct Head {
+        uint32_t packed;  // Its size with this head
+        uint64_t bytes;   // What it counts for in the queue: more, if an object waits beside it
+    };
+
+    // A piece of the queue's memory. It is allocated once and goes back to spare_ when the writer has emptied it, so
+    // once the queue has been at its fullest, it allocates nothing more. A whole slab goes to the writer at once.
+    struct Slab {
+        std::unique_ptr<char[]> memory;
+        size_t size = 0;
+        size_t begin = 0; // Records before it were dropped
+        size_t end = 0;
+        size_t first = 0; // The number of the record at begin
+        size_t records = 0;
+        size_t bytes = 0; // Of the records from begin on
+        std::vector<std::pair<size_t, std::shared_ptr<const RecordContext>>> contexts; // From this record on
+        std::vector<std::unique_ptr<LogRecord>> objects;
+        size_t first_object = 0;
+        std::unique_ptr<Slab> next;
+
+        void clear() noexcept {
+            begin = end = first = records = bytes = first_object = 0;
+            contexts.clear();
+            objects.clear();
+        }
+
+        Head head() const noexcept {
+            Head result;
+            std::memcpy(&result, memory.get() + begin, sizeof(result));
+            return result;
+        }
+
+        PendingRecord take() {
+            PendingRecord record = Unpacker(memory.get() + begin + sizeof(Head)).record();
+            if (is_object()) record.ready = std::move(objects[first_object]);
+            skip();
+            return record;
+        }
+
+        void skip() noexcept {
+            const Head h = head();
+            if (is_object()) objects[first_object++].reset();
+            begin += h.packed;
+            bytes -= static_cast<size_t>(h.bytes);
+            ++first;
+        }
+
+    private:
+        bool is_object() const noexcept { return head().bytes != head().packed; }
+    };
+
+    // Large enough for some hundred records, small enough that a quiet program needs little.
+    static constexpr size_t kSlabBytes = 64 * 1024;
+
+    static std::unique_ptr<Slab> make_slab(size_t size) {
+        auto slab = std::make_unique<Slab>();
+        slab->memory.reset(new char[size]); // Not set to zero: the system gives it only when it is used
+        slab->size = size;
+        return slab;
+    }
+
+    // A record that is larger than a slab gets one of its own, which is freed afterwards.
+    Slab& slab_with_room(size_t packed) {
+        if (last_ && last_->size - last_->end >= packed) return *last_;
+        std::unique_ptr<Slab> slab;
+        if (packed > kSlabBytes) {
+            slab = make_slab(packed);
+        } else if (spare_) {
+            slab = std::move(spare_);
+            spare_ = std::move(slab->next);
+        } else {
+            slab = make_slab(kSlabBytes);
+        }
+        Slab* added = slab.get();
+        (last_ ? last_->next : slabs_) = std::move(slab);
+        last_ = added;
+        return *added;
+    }
+
+    std::unique_ptr<Slab> take_slab() noexcept {
+        std::unique_ptr<Slab> slab = std::move(slabs_);
+        slabs_ = std::move(slab->next);
+        if (!slabs_) last_ = nullptr;
+        return slab;
+    }
+
+    void give_back(std::unique_ptr<Slab> slab) noexcept {
+        if (slab->size != kSlabBytes) return;
+        slab->clear();
+        slab->next = std::move(spare_);
+        spare_ = std::move(slab);
+    }
 
     struct Line {
         std::string json;
@@ -1142,7 +2062,7 @@ private:
     size_t capacity() const noexcept { return std::max<size_t>(64, cfg_.queue_capacity); }
 
     // Half of the smallest queue at most, so that waiting for company never makes a queue drop records.
-    size_t wake_count() const noexcept { return std::min<size_t>(kChunkRecords, capacity() / 2); }
+    size_t wake_count() const noexcept { return std::min<size_t>(kWakeRecords, capacity() / 2); }
 
     // One record always has room, however large it is.
     bool is_full(size_t more_bytes) const noexcept {
@@ -1150,15 +2070,11 @@ private:
     }
 
     void drop_oldest() {
-        Chunk& chunk = chunks_.front();
-        PendingRecord& record = chunk.records[chunk.first++];
-        const size_t bytes = record.bytes();
-        record = PendingRecord{};
-        chunk.bytes -= bytes;
-        waiting_bytes_ -= bytes;
+        waiting_bytes_ -= static_cast<size_t>(slabs_->head().bytes);
         --waiting_;
         dropped_count_.fetch_add(1, std::memory_order_relaxed);
-        if (chunk.first == chunk.records.size()) chunks_.pop_front();
+        slabs_->skip();
+        if (slabs_->first == slabs_->records) give_back(take_slab());
     }
 
     // Completes a record, gives it to the sinks and makes its text.
@@ -1180,7 +2096,7 @@ private:
             }
         }
         Line line;
-        if (!cfg_.console_enabled && !cfg_.file_path && !cfg_.tcp_endpoint && !cfg_.udp_endpoint) return line;
+        if (!cfg_.console_enabled && !cfg_.file_path && !cfg_.tcp_endpoint && !cfg_.udp_endpoint && !cfg_.http_endpoint) return line;
         line.json = serialize_record(record);
         if (cfg_.console_enabled && cfg_.console_pretty) line.pretty = format_pretty_console(record, cfg_.console_colorize);
         return line;
@@ -1192,6 +2108,15 @@ private:
             file_dirty_ = false;
             last_flush_ = std::chrono::steady_clock::now();
         }
+        if (console_dirty_) {
+            if (cfg_.console_output) {
+                cfg_.console_output(console_text_);
+                console_text_.clear();
+            } else {
+                std::cout.flush();
+            }
+            console_dirty_ = false;
+        }
     }
 
     void run() {
@@ -1202,7 +2127,6 @@ private:
         }
         auto flush_iv = std::chrono::milliseconds(std::max<uint32_t>(10, cfg_.flush_interval_ms));
         last_flush_ = std::chrono::steady_clock::now();
-        Chunk chunk;
         std::unique_lock<std::mutex> lk(mu_);
         while (true) {
             cv_.wait_for(lk, std::chrono::milliseconds(10), [&] {
@@ -1219,26 +2143,26 @@ private:
                 continue;
             }
 
-            chunk = std::move(chunks_.front());
-            chunks_.pop_front();
-            const size_t count = chunk.records.size() - chunk.first;
-            waiting_ -= count;
-            waiting_bytes_ -= chunk.bytes;
+            std::unique_ptr<Slab> slab = take_slab();
+            waiting_ -= slab->records - slab->first;
+            waiting_bytes_ -= slab->bytes;
             if (waiting_ == 0) urgent_ = false;
             in_flight_ = true;
             lk.unlock();
             cv_room_.notify_all();
 
-            for (size_t i = chunk.first; i < chunk.records.size(); ++i) {
-                dispatch(format(chunk.records[i], *chunk.context));
+            for (size_t context = 0; slab->first < slab->records;) {
+                while (context + 1 < slab->contexts.size() && slab->contexts[context + 1].first <= slab->first) ++context;
+                PendingRecord record = slab->take();
+                dispatch(format(record, *slab->contexts[context].second));
+                if (outgoing_.size() >= kWakeRecords) send_out();
                 if (std::chrono::steady_clock::now() - last_flush_ >= flush_iv) flush_file_if_dirty();
             }
-            chunk.records.clear();
-            chunk.context.reset();
-            chunk.first = chunk.bytes = 0;
+            send_out();
+            slab->contexts.clear(); // Sinks that were removed go now, not under the lock
 
             lk.lock();
-            if (spare_.records.capacity() == 0) spare_ = std::move(chunk);
+            give_back(std::move(slab));
             if (waiting_ == 0) {
                 lk.unlock();
                 flush_file_if_dirty();
@@ -1253,14 +2177,19 @@ private:
         flush_file_if_dirty();
     }
 
-    void dispatch(const Line& item) {
+    void send_out() {
+        if (outgoing_.empty()) return;
+        for (const auto& sender : senders_) sender->push(outgoing_);
+        outgoing_.clear();
+    }
+
+    void dispatch(Line item) {
         const std::string& line = item.json;
         if (cfg_.console_enabled) {
-            if (cfg_.console_pretty && !item.pretty.empty()) {
-                std::cout << item.pretty << '\n';
-            } else {
-                std::cout << line << '\n';
-            }
+            console_dirty_ = true;
+            const std::string& text = cfg_.console_pretty && !item.pretty.empty() ? item.pretty : line;
+            if (cfg_.console_output) console_text_.append(text).push_back('\n');
+            else std::cout << text << '\n';
         }
         if (cfg_.file_path) {
             std::error_code ec;
@@ -1283,11 +2212,12 @@ private:
                     file_dirty_ = false;
                 }
                 last_bucket_ = bucket;
-                rotate_and_prune_file(*cfg_.file_path, eff_retention, cfg_.compress_rotated_files, cfg_.max_age_days, eff_max_total, 0);
+                rotate_and_prune_file(*cfg_.file_path, eff_retention, cfg_.compress_rotated_files, cfg_.max_age_days, eff_max_total, 0,
+                                      lower_ascii(cfg_.file_compression) == "zip");
                 current_file_bytes_ = 0;
             }
             if (!file_stream_.is_open()) {
-                const std::filesystem::path p(*cfg_.file_path);
+                const auto p = path_of(*cfg_.file_path);
                 if (p.has_parent_path()) std::filesystem::create_directories(p.parent_path(), ec);
                 size_t buf_bytes = std::clamp<size_t>(cfg_.file_buffer_bytes, 4096, 4 * 1024 * 1024);
                 if (file_buf_.size() != buf_bytes) {
@@ -1295,7 +2225,7 @@ private:
                     file_stream_.rdbuf()->pubsetbuf(file_buf_.data(), static_cast<std::streamsize>(file_buf_.size()));
                 }
                 current_file_bytes_ = std::filesystem::exists(p, ec) ? std::filesystem::file_size(p, ec) : 0;
-                file_stream_.open(*cfg_.file_path, std::ios::app | std::ios::binary);
+                file_stream_.open(p, std::ios::app | std::ios::binary);
             }
             if (file_stream_) {
                 file_stream_.write(line.data(), static_cast<std::streamsize>(line.size()));
@@ -1304,100 +2234,7 @@ private:
                 file_dirty_ = true;
             }
         }
-        if (cfg_.tcp_endpoint) {
-            std::string payload = line + "\n";
-            bool delivered = false;
-            for (int attempt = 0; attempt < 2; ++attempt) {
-                if (tcp_sock_ == kInvalidSocket && tcp_pause_.is_over()) {
-                    const auto started_at = ConnectPause::Clock::now();
-                    tcp_sock_ = connect_tcp(*cfg_.tcp_endpoint);
-                    if (tcp_sock_ == kInvalidSocket) tcp_pause_.attempt_failed(started_at);
-                }
-                if (tcp_sock_ != kInvalidSocket) {
-                    size_t sent = 0;
-                    bool ok = true;
-                    while (sent < payload.size()) {
-                        int n = send(tcp_sock_, payload.data() + sent, static_cast<int>(payload.size() - sent), 0);
-                        if (n <= 0) { ok = false; break; }
-                        sent += static_cast<size_t>(n);
-                    }
-                    if (ok) {
-                        drain_tcp_spool();
-                        delivered = true;
-                        break;
-                    }
-                    close_socket(tcp_sock_);
-                    tcp_sock_ = kInvalidSocket;
-                }
-            }
-            if (!delivered) enqueue_tcp_spool(line);
-        }
-        if (cfg_.udp_endpoint) {
-            ensure_wsa();
-            std::string host, port;
-            if (parse_host_port(*cfg_.udp_endpoint, host, port)) {
-                addrinfo hints{};
-                hints.ai_family = AF_INET;
-                hints.ai_socktype = SOCK_DGRAM;
-                addrinfo* res = nullptr;
-                if (getaddrinfo(host.c_str(), port.c_str(), &hints, &res) == 0 && res) {
-                    SocketHandle u = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
-                    if (u != kInvalidSocket) {
-                        std::string payload = line + "\n";
-                        sendto(u, payload.data(), static_cast<int>(payload.size()), 0, res->ai_addr, static_cast<int>(res->ai_addrlen));
-                        close_socket(u);
-                    }
-                    freeaddrinfo(res);
-                }
-            }
-        }
-    }
-
-    void enqueue_tcp_spool(const std::string& line) {
-        if (!cfg_.spool_dir || cfg_.spool_dir->empty()) return;
-        std::error_code ec;
-        std::filesystem::create_directories(*cfg_.spool_dir, ec);
-        auto sp = std::filesystem::path(*cfg_.spool_dir) / "logforge-spool-tcp.ndjson";
-        uint64_t max_b = cfg_.max_spool_bytes > 0 ? cfg_.max_spool_bytes : (16ULL * 1024ULL * 1024ULL);
-        uint64_t existing = std::filesystem::exists(sp, ec) ? std::filesystem::file_size(sp, ec) : 0;
-        if (existing + line.size() + 1 > max_b) return;
-        std::ofstream ofs(sp, std::ios::app | std::ios::binary);
-        if (ofs) {
-            ofs.write(line.data(), static_cast<std::streamsize>(line.size()));
-            ofs.put('\n');
-        }
-    }
-
-    void drain_tcp_spool() {
-        if (!cfg_.spool_dir || cfg_.spool_dir->empty() || tcp_sock_ == kInvalidSocket) return;
-        std::error_code ec;
-        auto sp = std::filesystem::path(*cfg_.spool_dir) / "logforge-spool-tcp.ndjson";
-        if (!std::filesystem::exists(sp, ec)) return;
-        std::vector<std::string> lines;
-        {
-            std::ifstream ifs(sp);
-            std::string ln;
-            while (std::getline(ifs, ln)) {
-                if (!ln.empty() && ln.back() == '\r') ln.pop_back();
-                if (!ln.empty()) lines.push_back(std::move(ln));
-            }
-        }
-        std::filesystem::remove(sp, ec);
-        size_t sent_idx = 0;
-        for (; sent_idx < lines.size(); ++sent_idx) {
-            std::string payload = lines[sent_idx] + "\n";
-            size_t sent = 0;
-            bool ok = true;
-            while (sent < payload.size()) {
-                int n = send(tcp_sock_, payload.data() + sent, static_cast<int>(payload.size() - sent), 0);
-                if (n <= 0) { ok = false; break; }
-                sent += static_cast<size_t>(n);
-            }
-            if (!ok) break;
-        }
-        for (size_t k = sent_idx; k < lines.size(); ++k) {
-            enqueue_tcp_spool(lines[k]);
-        }
+        if (!senders_.empty()) outgoing_.push_back(std::move(item.json));
     }
 
     LogConfig cfg_;
@@ -1405,8 +2242,9 @@ private:
     std::condition_variable cv_;
     std::condition_variable cv_flushed_;
     std::condition_variable cv_room_;
-    std::deque<Chunk> chunks_;
-    Chunk spare_; // An empty one with its memory, so that a steady stream of records allocates none
+    std::unique_ptr<Slab> slabs_; // The oldest first
+    Slab* last_ = nullptr;
+    std::unique_ptr<Slab> spare_;
     size_t waiting_ = 0;
     size_t waiting_bytes_ = 0;
     int hurries_ = 0; // Threads that wait for the writer
@@ -1414,14 +2252,16 @@ private:
     bool urgent_ = false;
     bool in_flight_ = false;
     std::thread worker_;
-    SocketHandle tcp_sock_ = kInvalidSocket;
-    ConnectPause tcp_pause_;
     std::ofstream file_stream_;
     std::vector<char> file_buf_;
     bool file_dirty_ = false;
+    bool console_dirty_ = false;
+    std::string console_text_; // Waits for console_output
     bool force_flush_ = false;
     std::chrono::steady_clock::time_point last_flush_{};
     std::atomic<uint64_t> dropped_count_{0};
+    std::vector<std::unique_ptr<Sender>> senders_;
+    std::vector<std::string> outgoing_; // Lines on their way to the senders
     uint64_t current_file_bytes_ = 0;
     uint64_t last_bucket_ = 0;
 };
@@ -1453,6 +2293,8 @@ struct GlobalState {
     std::vector<FilterRule> filter_rules;
     bool backtrace_enabled = false;
     size_t backtrace_capacity = 0;
+    std::optional<LogLevel> backtrace_max_level; // Set: keeps only what isn't logged, up to this level
+    bool backtrace_auto_dump = true;
     std::deque<LogRecord> backtrace_ring;
     std::unordered_map<std::string, SampleBucket> sample_buckets;
     std::shared_ptr<Dispatcher> dispatcher;
@@ -1477,7 +2319,7 @@ struct GlobalState {
 
     bool needs_dispatcher() const {
         return config.enabled &&
-               (config.console_enabled || config.file_path || config.tcp_endpoint || config.udp_endpoint ||
+               (config.console_enabled || config.file_path || config.tcp_endpoint || config.udp_endpoint || config.http_endpoint ||
                 std::any_of(sinks.begin(), sinks.end(), [](const auto& sink) { return sink.thread == SinkThread::Writer; }));
     }
 };
@@ -1506,12 +2348,20 @@ inline std::atomic<int>& effective_min_level() {
 }
 
 inline void recompute_effective_min_level(const GlobalState& st) noexcept {
-    if (!st.config.enabled || (st.sinks.empty() && !st.dispatcher && !st.backtrace_enabled)) {
+    if (!st.config.enabled || (st.sinks.empty() && !(st.dispatcher && st.needs_dispatcher()) && !st.backtrace_enabled)) {
         effective_min_level().store(static_cast<int>(LogLevel::Off), std::memory_order_relaxed);
-    } else if (st.backtrace_enabled || !st.filter_rules.empty()) {
+    } else if (st.backtrace_enabled) {
         effective_min_level().store(static_cast<int>(LogLevel::Trace), std::memory_order_relaxed);
     } else {
-        effective_min_level().store(static_cast<int>(st.config.minimum_level), std::memory_order_relaxed);
+        // The lowest level that some module may log. A rule without a module replaces the minimum level.
+        int lowest = static_cast<int>(LogLevel::Off);
+        bool for_all = false;
+        for (const auto& rule : st.filter_rules) {
+            lowest = std::min(lowest, static_cast<int>(rule.level));
+            for_all = for_all || rule.prefix.empty();
+        }
+        if (!for_all) lowest = std::min(lowest, static_cast<int>(st.config.minimum_level));
+        effective_min_level().store(lowest, std::memory_order_relaxed);
     }
 }
 
@@ -1538,6 +2388,7 @@ inline bool sample_allow_locked(GlobalState& st, LogLevel lvl, const std::string
     auto now_sec = std::chrono::duration_cast<std::chrono::seconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
     std::string key = std::to_string(static_cast<int>(lvl)) + "|" + logger + "|" + msg;
+    if (st.sample_buckets.size() > 4096) st.sample_buckets.clear();
     auto& bucket = st.sample_buckets[key];
     if (bucket.second != now_sec) {
         bucket.second = now_sec;
@@ -1546,7 +2397,7 @@ inline bool sample_allow_locked(GlobalState& st, LogLevel lvl, const std::string
     ++bucket.count;
     if (bucket.count <= st.config.sampling_initial) return true;
     if (st.config.sampling_thereafter == 0) return false;
-    return ((bucket.count - st.config.sampling_initial - 1) % st.config.sampling_thereafter) == 0;
+    return ((bucket.count - st.config.sampling_initial) % st.config.sampling_thereafter) == 0;
 }
 
 } // namespace detail
@@ -1658,7 +2509,7 @@ public:
     static void configure(LogConfig cfg) {
         if (cfg.machine.empty()) cfg.machine = detail::default_hostname();
         auto spec = cfg.filter_spec;
-        if (!spec || spec->empty()) {
+        if (!spec) {
             spec = detail::read_env_var("LOGFORGE_FILTER");
         }
         auto rules = (spec && !spec->empty()) ? detail::parse_filter_spec(*spec) : std::vector<detail::FilterRule>{};
@@ -1712,7 +2563,7 @@ public:
         auto rules = detail::parse_filter_spec(spec);
         auto& st = detail::global_state();
         std::lock_guard<std::mutex> lk(st.mu);
-        st.config.filter_spec = spec.empty() ? std::nullopt : std::optional<std::string>(spec);
+        st.config.filter_spec = spec;
         st.context_changed();
         st.filter_rules = std::move(rules);
         detail::recompute_effective_min_level(st);
@@ -1732,6 +2583,11 @@ public:
         st.disabled_modules.erase(
             std::remove(st.disabled_modules.begin(), st.disabled_modules.end(), module_prefix),
             st.disabled_modules.end());
+        const auto wanted = detail::lower_ascii(module_prefix);
+        std::erase_if(st.filter_rules, [&](const auto& rule) {
+            return rule.level == LogLevel::Off && !rule.prefix.empty() && detail::lower_ascii(rule.prefix) == wanted;
+        });
+        detail::recompute_effective_min_level(st);
     }
 
     static void enable_backtrace(size_t capacity = 64) {
@@ -1739,10 +2595,23 @@ public:
         std::lock_guard<std::mutex> lk(st.mu);
         st.backtrace_enabled = capacity > 0;
         st.backtrace_capacity = capacity;
+        st.backtrace_max_level.reset();
+        st.backtrace_auto_dump = true;
         while (st.backtrace_ring.size() > st.backtrace_capacity) {
             st.backtrace_ring.pop_front();
         }
         detail::recompute_effective_min_level(st);
+    }
+
+    // Keeps the last records that weren't logged because of their level, up to max_level. An error logs them after itself,
+    // unless auto_dump_on_error is off.
+    static void enable_backtrace(size_t capacity, LogLevel max_level, bool auto_dump_on_error = true) {
+        enable_backtrace(std::max<size_t>(1, capacity));
+        auto& st = detail::global_state();
+        std::lock_guard<std::mutex> lk(st.mu);
+        st.backtrace_ring.clear();
+        st.backtrace_max_level = max_level;
+        st.backtrace_auto_dump = auto_dump_on_error;
     }
 
     static void disable_backtrace() {
@@ -1878,7 +2747,7 @@ public:
         fields.emplace_back("MetricName", name);
         fields.emplace_back("MetricValue", value);
         std::ostringstream oss;
-        oss << "Metric " << name << "=" << value;
+        oss << "Metric " << name << "=" << detail::number_text(value);
         if (unit) {
             oss << ' ' << *unit;
             fields.emplace_back("MetricUnit", *unit);
@@ -1893,8 +2762,8 @@ public:
         if (!is_enabled(LogLevel::Info)) return;
         fields.emplace_back(name, QuantityValue{kind, si_value, display_unit, standard_uncertainty});
         std::ostringstream oss;
-        oss << "Quantity " << name << "=" << si_value << ' ' << display_unit.value_or("SI");
-        if (standard_uncertainty) oss << " +/- " << *standard_uncertainty;
+        oss << "Quantity " << name << "=" << detail::number_text(si_value) << ' ' << display_unit.value_or("SI");
+        if (standard_uncertainty) oss << " +/- " << detail::number_text(*standard_uncertainty);
         oss << " (" << kind << ')';
         emit(LogLevel::Info, oss.str(), std::nullopt, std::nullopt, std::nullopt, std::nullopt, {}, std::move(fields));
     }
@@ -1940,59 +2809,7 @@ public:
     static void log_template(LogLevel level, const std::string& tmpl, std::vector<Field> fields = {},
                              std::source_location loc = std::source_location::current()) {
         if (!is_enabled(level)) return;
-        std::string rendered;
-        rendered.reserve(tmpl.size() + 32);
-        auto format_val = [](const Value& v) -> std::string {
-            return std::visit([](const auto& arg) -> std::string {
-                using T = std::decay_t<decltype(arg)>;
-                if constexpr (std::is_same_v<T, std::monostate>) return "null";
-                else if constexpr (std::is_same_v<T, bool>) return arg ? "true" : "false";
-                else if constexpr (std::is_same_v<T, int64_t>) return std::to_string(arg);
-                else if constexpr (std::is_same_v<T, double>) {
-                    std::ostringstream oss;
-                    oss << arg;
-                    return oss.str();
-                } else if constexpr (std::is_same_v<T, std::string>) return arg;
-                else if constexpr (std::is_same_v<T, QuantityValue>) {
-                    std::ostringstream oss;
-                    oss << arg.si_value << (arg.display_unit ? (" " + *arg.display_unit) : "");
-                    return oss.str();
-                } else return "";
-            }, v);
-        };
-        for (size_t i = 0; i < tmpl.size(); ++i) {
-            if (tmpl[i] == '{') {
-                if (i + 1 < tmpl.size() && tmpl[i + 1] == '{') {
-                    rendered.push_back('{');
-                    ++i;
-                    continue;
-                }
-                auto close = tmpl.find('}', i + 1);
-                if (close != std::string::npos) {
-                    std::string key = tmpl.substr(i + 1, close - i - 1);
-                    auto colon = key.find(':');
-                    if (colon != std::string::npos) key = key.substr(0, colon);
-                    bool found = false;
-                    for (const auto& [fk, fv] : fields) {
-                        if (fk == key) {
-                            rendered += format_val(fv);
-                            found = true;
-                            break;
-                        }
-                    }
-                    if (!found) rendered.append(tmpl, i, close - i + 1);
-                    i = close;
-                    continue;
-                }
-            } else if (tmpl[i] == '}' && i + 1 < tmpl.size() && tmpl[i + 1] == '}') {
-                rendered.push_back('}');
-                ++i;
-                continue;
-            }
-            rendered.push_back(tmpl[i]);
-        }
-        fields.emplace_back("MessageTemplate", Value(tmpl));
-        emit_with_caller(level, rendered, std::nullopt, std::nullopt, std::move(fields), loc);
+        emit_with_caller(level, tmpl, std::nullopt, std::nullopt, std::move(fields), loc, true);
     }
 
     static bool apply_remote_filter_json(const std::string& json_body) {
@@ -2115,27 +2932,32 @@ public:
     }
 
     static void emit(LogLevel level,
-                     const std::string& message,
+                     std::string message,
                      std::optional<std::string> exception,
                      std::optional<std::string> logger,
                      std::optional<std::string> stage,
                      std::optional<double> elapsed_ms,
                      std::vector<Artifact> artifacts,
-                     std::vector<Field> fields) {
+                     std::vector<Field> fields,
+                     uint64_t thread_id = 0,   // 0: this thread's
+                     bool is_template = false, // The message has the names of fields in braces
+                     std::optional<std::chrono::system_clock::time_point> time = std::nullopt) { // None: now
         if (!is_enabled(level)) return;
+        // Before anything that may take time, such as waiting for a lock
+        if (!time) time = std::chrono::system_clock::now();
         auto& st = detail::global_state();
         detail::PendingRecord pending;
         std::shared_ptr<const detail::RecordContext> context;
         std::vector<detail::SinkEntry> sinks;
         std::vector<detail::PatcherEntry> patchers;
-        std::deque<LogRecord> backtrace_dump;
         bool has_dispatcher = false;
         bool level_pass = false;
         bool bt_enabled = false;
+        bool dump_after = false;
         size_t bt_capacity = 0;
 
         {
-            std::lock_guard<std::mutex> lk(st.mu);
+            std::unique_lock<std::mutex> lk(st.mu);
             if (!st.config.enabled) return;
             if (st.sinks.empty() && !st.dispatcher && !st.backtrace_enabled) return;
 
@@ -2145,20 +2967,23 @@ public:
             level_pass = detail::module_level_allows(st, level, resolved_logger);
             bt_enabled = st.backtrace_enabled;
             bt_capacity = st.backtrace_capacity;
-            if (!level_pass && !bt_enabled) return;
+            if (!level_pass && (!bt_enabled || (st.backtrace_max_level && level > *st.backtrace_max_level))) return;
+            dump_after = st.backtrace_max_level.has_value();
             if (level_pass && level != LogLevel::Fatal && !detail::sample_allow_locked(st, level, resolved_logger, message)) {
                 return;
             }
 
             // Only what the caller alone can give: the time, copies of the arguments, and the fields of its open scopes
-            pending.time = std::chrono::system_clock::now();
+            pending.time = *time;
             pending.level = level;
-            pending.message = message;
+            pending.thread_id = thread_id != 0 ? thread_id : detail::current_thread_id();
+            pending.message = std::move(message);
             pending.exception = std::move(exception);
             pending.logger = std::move(logger);
             pending.stage = std::move(stage);
             pending.elapsed_ms = elapsed_ms;
             pending.artifacts = std::move(artifacts);
+            if (is_template) pending.template_fields = fields.size();
             for (const auto& frame : detail::thread_scope_stack()) {
                 pending.fields.insert(pending.fields.end(), frame.begin(), frame.end());
             }
@@ -2172,7 +2997,7 @@ public:
                 return level >= sink.min_level && (sink.thread == SinkThread::Caller || !st.dispatcher);
             });
             if (!needed_here && st.patchers.empty() && !bt_enabled) {
-                if (st.dispatcher) st.dispatcher->enqueue(std::move(pending), st.context(), level >= LogLevel::Error);
+                hand_over(lk, std::move(pending), level >= LogLevel::Error);
                 return;
             }
             context = st.context();
@@ -2188,6 +3013,7 @@ public:
         }
         detail::redact_record_if_enabled(rec, context->config);
 
+        std::deque<LogRecord> backtrace_dump;
         if (bt_enabled) {
             std::lock_guard<std::mutex> lk(st.mu);
             if (!level_pass) {
@@ -2199,12 +3025,12 @@ public:
                 }
                 return;
             }
-            if (static_cast<int>(level) >= static_cast<int>(LogLevel::Error)) {
+            if (level >= LogLevel::Error && st.backtrace_auto_dump) {
                 if (!st.backtrace_ring.empty()) {
                     backtrace_dump = std::move(st.backtrace_ring);
                     st.backtrace_ring.clear();
                 }
-            } else if (bt_capacity > 0 && st.backtrace_enabled) {
+            } else if (bt_capacity > 0 && st.backtrace_enabled && !dump_after) {
                 if (st.backtrace_ring.size() >= st.backtrace_capacity) {
                     st.backtrace_ring.pop_front();
                 }
@@ -2212,11 +3038,37 @@ public:
             }
         }
 
+        if (dump_after) deliver_record(std::move(rec), sinks, has_dispatcher);
         for (auto& b_rec : backtrace_dump) {
             b_rec.properties["Backtrace"] = Value(true);
             deliver_record(std::move(b_rec), sinks, has_dispatcher);
         }
-        deliver_record(std::move(rec), sinks, has_dispatcher);
+        if (!dump_after) deliver_record(std::move(rec), sinks, has_dispatcher);
+    }
+
+    // For a program that completes its records itself: hands one to the sinks on LogForge's thread and to the outputs as it
+    // is, without level, sampling, patchers, redaction and the sinks of the caller's thread.
+    static void write_record(LogRecord record) {
+        auto& st = detail::global_state();
+        std::unique_lock<std::mutex> lk(st.mu);
+        if (!st.dispatcher) return;
+        const bool urgent = record.level >= LogLevel::Error;
+        detail::PendingRecord pending;
+        pending.ready = std::make_unique<LogRecord>(std::move(record));
+        hand_over(lk, std::move(pending), urgent);
+    }
+
+    // For the child of a fork(), which has no writer thread: starts a new one. What waited belongs to the parent,
+    // which writes it. No other thread may have been inside LogForge except in log calls that had already returned.
+    static void after_fork_in_child() {
+        auto& st = detail::global_state();
+        new (&st.mu) std::mutex; // The parent's writer or another thread may have held it
+        new std::shared_ptr<detail::Dispatcher>(std::move(st.dispatcher)); // Never destroyed: its thread isn't here
+        st.dispatcher.reset();
+        detail::current_thread_id() = 0;
+        std::lock_guard<std::mutex> lk(st.mu);
+        if (st.needs_dispatcher()) st.dispatcher = std::make_shared<detail::Dispatcher>(st.config);
+        detail::recompute_effective_min_level(st);
     }
 
 private:
@@ -2236,10 +3088,7 @@ private:
             if (st.dispatcher && !st.dispatcher->on_writer()) dispatcher = st.dispatcher;
         }
         if (dispatcher) dispatcher->flush(std::chrono::milliseconds(5000));
-        for (auto& sink : removed) {
-            std::lock_guard<std::recursive_mutex> lk(sink.gate->mu);
-            sink.gate->removed = true;
-        }
+        for (auto& sink : removed) sink.gate->close();
         return true;
     }
 
@@ -2248,8 +3097,10 @@ private:
                                  std::optional<std::string> exception,
                                  std::optional<std::string> logger,
                                  std::vector<Field> fields,
-                                 const std::source_location& loc) {
+                                 const std::source_location& loc,
+                                 bool is_template = false) {
         if (!is_enabled(level)) return;
+        const auto time = std::chrono::system_clock::now(); // First, so that nothing here makes it late
         bool want_caller = false;
         {
             auto& st = detail::global_state();
@@ -2261,7 +3112,18 @@ private:
             fields.emplace_back("SourceLine", static_cast<int64_t>(loc.line()));
             fields.emplace_back("SourceFunction", std::string(loc.function_name()));
         }
-        emit(level, message, std::move(exception), std::move(logger), std::nullopt, std::nullopt, {}, std::move(fields));
+        emit(level, message, std::move(exception), std::move(logger), std::nullopt, std::nullopt, {}, std::move(fields), 0, is_template, time);
+    }
+
+    static void hand_over(std::unique_lock<std::mutex>& lk, detail::PendingRecord pending, bool urgent) {
+        auto& st = detail::global_state();
+        while (st.dispatcher && st.dispatcher->must_wait(pending)) {
+            const auto dispatcher = st.dispatcher;
+            lk.unlock();
+            dispatcher->wait_for_room(pending);
+            lk.lock();
+        }
+        if (st.dispatcher) st.dispatcher->enqueue(std::move(pending), st.context(), urgent);
     }
 
     static void deliver_record(LogRecord rec,
@@ -2272,12 +3134,12 @@ private:
         }
         if (has_dispatcher) {
             auto& st = detail::global_state();
-            std::lock_guard<std::mutex> lk(st.mu);
+            std::unique_lock<std::mutex> lk(st.mu);
             if (st.dispatcher) {
                 const bool urgent = rec.level >= LogLevel::Error;
                 detail::PendingRecord pending;
                 pending.ready = std::make_unique<LogRecord>(std::move(rec));
-                st.dispatcher->enqueue(std::move(pending), st.context(), urgent);
+                hand_over(lk, std::move(pending), urgent);
             }
         }
     }
