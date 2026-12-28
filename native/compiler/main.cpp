@@ -143,7 +143,9 @@ void usage() {
                  "  --single-file             Compile the model as one file, for profiling (default: several at once)\n"
                  "  --cpu <native|portable|name>  Instructions the built model may use (default: VELOSIM_CPU, else native).\n"
                  "                            portable runs on any CPU of this kind; a name such as x86-64-v3 or apple-m1 goes to the C++ compiler\n"
-                 "  --timing supports literal two-state startup delays or periodic bit toggles; --no-timing rejects delays.\n"
+                 "  --timing (default) runs delays and waits; --no-timing rejects them. Delays in loops, conditions and tasks need\n"
+                 "                            the runtime files, so an option such as --cc or --verilator-compat, one thread and two states\n"
+                 "  --calendar                Only delays whose order is known when the model is made; others are an error\n"
                  "  --timescale <unit/precision>  Two-state fallback for sources without a directive (default 1ns/1ps)\n"
                  "  --keep-unread             Generate logic whose result nothing reads, too\n"
                  "  -fno-inline               Emit two-state instance processes as non-inlined member calls\n"
@@ -495,6 +497,7 @@ int run(int argc, char** argv) {
     bool profile_lowering = false;
     bool single_unit = false, stb = false, four_state = false, stats = false, stats_file = false, cc = false, exe = false, build = false, vpi = false, trace = false, vcompat_flag = false;
     bool allow_delays = true;
+    bool calendar = false; // Only delays that the generator can put in order
     bool inline_processes = true;
     bool keep_unread = false;
     bool generated_main = false;
@@ -618,6 +621,7 @@ int run(int argc, char** argv) {
         else if (a == "--keep-unread") keep_unread = true;
         else if (a == "-fno-inline" || a == "--fno-inline") inline_processes = false;
         else if (a == "--timing" || a == "--no-timing") allow_delays = a == "--timing";
+        else if (a == "--calendar") calendar = true;
         else if (a == "--assert" || a == "--no-assert") assertions = a == "--assert";
         else if (a == "--autoflush") autoflush = true;
         else if (a == "--coverage" ||
@@ -733,6 +737,7 @@ int run(int argc, char** argv) {
     eopt.class_name = class_name.empty() && !top.empty() ? "V" + top : class_name;
     eopt.threads = threads;
     eopt.verilator_compat = compat;
+    eopt.enable_coroutines = compat && !calendar;
     eopt.emit_vpi = vpi;
     eopt.four_state = four_state;
     eopt.require_executable_timing = true;
@@ -772,7 +777,16 @@ int run(int argc, char** argv) {
     if (vcompat_flag) eopt.vpi_product = "Verilator (VeloSim)";
     auto r = velosim::compiler::emit_cpp26_model(elab.database, eopt);
     for (const auto& e : r.errors) say(Level::error) << "codegen error: " << e << "\n";
-    if (!r.ok()) return 1;
+    if (!r.ok()) {
+        if ((!compat || threads != 1) && !four_state && !calendar) {
+            eopt.verilator_compat = eopt.enable_coroutines = true;
+            eopt.threads = 1;
+            if (velosim::compiler::emit_cpp26_model(elab.database, eopt).ok())
+                say(Level::error) << "velosim_cc: note: this design works with " << (compat ? "" : "--verilator-compat") << (!compat && threads != 1 ? " and " : "")
+                                  << (threads != 1 ? "--threads 1" : "") << "\n";
+        }
+        return 1;
+    }
     auto t3 = clk::now();
 
     std::string result_path;

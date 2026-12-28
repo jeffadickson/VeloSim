@@ -24,7 +24,7 @@ module t;
   end
 endmodule
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --binary --top t --prefix Vprobe -O3
+execute_process(COMMAND "${CC_MODEL}" --calendar --binary --top t --prefix Vprobe -O3
   --Mdir "${root}/model" "${root}/children.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 150)
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "child build failed: ${rc} ${err}")
@@ -46,7 +46,7 @@ module t;
   child x();
 endmodule
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --top t
+execute_process(COMMAND "${CC_MODEL}" --calendar --cc --verilator-compat --top t
   --Mdir "${root}/bad" "${root}/mixed.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 30)
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "VSIM_UNSUPPORTED .*mixed.sv:.*mixed scope timescales")
   message(FATAL_ERROR "mixed timescale diagnostic: ${rc} ${err}")
@@ -82,7 +82,7 @@ module t;
   end
 endmodule
 ]=])
-execute_process(COMMAND "${CC_MODEL}" --binary --timing --top t --Mdir "${root}/locals"
+execute_process(COMMAND "${CC_MODEL}" --calendar --binary --timing --top t --Mdir "${root}/locals"
   "${root}/locals.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 300)
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "local build ${rc} ${err}")
@@ -93,7 +93,7 @@ if(NOT rc STREQUAL "0" OR NOT out STREQUAL "delay 3 10 1\nedge 6 42\nouter 7 99\
   message(FATAL_ERROR "local trace ${rc} [${out}]")
 endif()
 file(WRITE "${root}/stack.sv" "module t; initial begin automatic int d[int]; #1 d[1]=2; end endmodule\n")
-execute_process(COMMAND "${CC_MODEL}" --cc --verilator-compat --timing --top t --Mdir "${root}/stack"
+execute_process(COMMAND "${CC_MODEL}" --calendar --cc --verilator-compat --timing --top t --Mdir "${root}/stack"
   "${root}/stack.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 60)
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "delay across automatic map lifetime" OR EXISTS "${root}/stack/Vt.h")
   message(FATAL_ERROR "stack escape ${rc} ${err}")
@@ -113,7 +113,7 @@ foreach(i RANGE 2 25)
   string(APPEND expected "${i} ${result}\n")
 endforeach()
 file(WRITE "${root}/siblings.sv" "${source}initial begin #26 if (x!=123) $stop; $finish; end endmodule\n")
-execute_process(COMMAND "${CC_MODEL}" --binary --timing --top t --Mdir "${root}/siblings"
+execute_process(COMMAND "${CC_MODEL}" --calendar --binary --timing --top t --Mdir "${root}/siblings"
   "${root}/siblings.sv" RESULT_VARIABLE rc ERROR_VARIABLE err TIMEOUT 300)
 if(NOT rc STREQUAL "0")
   message(FATAL_ERROR "sibling build ${rc} ${err}")

@@ -196,6 +196,12 @@ CONTINUE.md (`UhdmElaborator.LaterBlocks.cs`). The new probe `laterblocks` found
 early, and `split_buses` then ran on items without code. That gave "a write to a split bus misses its pieces" for a wire driven in parts, or a crash in `drop_unused_clocks`.
 `run()` now stops before it. 25 networks with `LINKS=1` agree with Verilator.
 
+**Delays in `velosim_cc` (2026-12-28).** `velosim_cc` (the C++ front end, not the normal way through `vfe-cs` and the reader) refused `#1` in a loop, a condition or a task that waits, because it
+never turned the scheduler on. It does now wherever the model gets the runtime files (`compat` in `main.cpp`). For a plain model, or with `--threads`, a note says which options make the
+design work. `--calendar` keeps the old limits: ten tests in `tests/native` check them, so they use it. A delay with a point or a unit that is too long for the clock (`#18447s` at 1 fs) became
+another number without a message in scheduled models (`literal_delay_overflows`); now it is refused. Still open: a delay that is calculated at run time and goes past 2^64 ticks wraps
+silently (`VDelaySched::delay`, and the product with the ticks per unit). Four-state models still refuse such delays (Jeff: "Hold off"). Test: `compiler_scheduled_delays`.
+
 **Open differences.**
 - `release` of a variable that `always_comb` drives: VeloSim shows the driven value at once. By 10.6.2 it keeps the forced value until the block runs again, as in Verilator.
 - An array that one `always_comb` block shifts after an earlier store to it (`k[0] = a; for (...) k[n] = k[n-1]`, downwards) settles to the end in VeloSim, while the standard keeps old values.
