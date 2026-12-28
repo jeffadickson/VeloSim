@@ -79,8 +79,8 @@ cmp gpu.txt processor.txt
 `--gpu-test` writes a program that gives every input port a random value in each cycle. The first clock has a period of 20 time units, all
 others half its speed. Clocks and resets are found by their usual names; otherwise name them with `--gpu-clock a,b` and `--gpu-reset ~a,b`
 (`~`: active low). `--gpu-seed` names inputs that keep the seed, such as one that chooses a random program, and `--gpu-fail` outputs that report a
-failure. `--gpu-count` names an output that counts checks, so that a test that never checked anything doesn't look good. Each line of the results has the seed, whether the simulation ended by itself, a hash of all outputs after every cycle in two numbers, the cycles, and the
-first cycle after which a failure was reported, counted from 1, or 0, and the last count of checks. The model has no waveforms and only the plain version of its logic.
+failure. `--gpu-count` names an output that counts checks, so that a test that never checked anything doesn't look good, and `--gpu-keep` one or two outputs whose last values are kept. Each line of the results has the seed, whether the simulation ended by itself, a hash of all outputs after every cycle in two numbers, the cycles, and the
+first cycle after which a failure was reported, counted from 1, or 0, the last count of checks, and the two values of `--gpu-keep`. The model has no waveforms and only the plain version of its logic.
 
 What to know before relying on it:
 
@@ -91,12 +91,32 @@ What to know before relying on it:
 - **No doubles.** `real`, and a few functions like them, stop an instance when it gets there; the results say so (exit code 1).
 - An assertion or a `unique case` that fails ends an instance, as `$stop` does on the processor.
 - Functions that call themselves are written twice (`--copies`), and memory from the heap is limited (`--heap`).
-- **`--registers N`** keeps the N busiest words of an instance's memory in registers during a call. A run of 1000 cycles in the interpreter finds them. Only words
+- **`--registers N`** keeps the N busiest words of an instance's memory in registers during a call. Four runs of 250 cycles in the interpreter find them. Only words
   whose address is known in advance count, so compile the shader's IR with `-O3 -mllvm -inline-threshold=1000000` as well, or the functions of the model get its address as an
   argument. If some instance reaches such a word in another way, all of them run again without registers (`again_without_registers 1`).
   On the Intel UHD Graphics 630 64 registers make the self-checking processors 1.4 and 2 times as fast. With 112, one of them gave wrong results there without any error, though the
   same shader is right on the software GPU, so 64 is the limit. Always compare a few instances with the processor, as `generator gpu` does.
 - Windows resets a GPU that is busy for two seconds, so each call is kept to about a third of a second.
+
+### Tests without a testbench (`executive/`)
+
+A testbench with `#` delays and waits can't run there, but most of what it does can be clocked logic. `executive/test_executive.sv` is a module for that: it
+makes the clocks (any periods and phases), the reset and timers, runs a list of tests over and over with new random numbers from the copy's seed, ends a test that hangs, and keeps
+the first failing test and its time. With each edge of the GPU's clock it jumps to the next moment at which something changes, so long delays cost nothing.
+
+| In a testbench | Here |
+| --- | --- |
+| `always #7 clk = ~clk;` | `half[c] = 7`, which may be random in each copy |
+| `#6 rst = 0;` | `reset_for = 6` |
+| `#300 x = 1;` | a timer: `arm[i]`, `delay[i] = 300`, then `fired[i]` |
+| `wait (y);`, `@(posedge clk)` in a row | a state machine at the edges of a clock |
+| `$display`, `$finish` | `bad`, `over`, and the kept test and time |
+
+`executive/queue_test.sv` is the example: a queue between two clocks from Hunter's generator, with four tests. `executive/repeat.sv` repeats one copy in an ordinary
+simulation (`+seed=3 +cycles=5000`), where waveforms and `$display` work. `tests/executive.cmake` has all commands.
+
+It can't express classes, constrained randomization, strings, files, `fork`, queues and maps of changing size, `real`, or tasks that wait: a sequence becomes a state
+machine that somebody has to write. `initial` blocks without delays work, but only once, not for each test. Clocks of fractions need a finer unit.
 
 | File | What it does |
 | --- | --- |
