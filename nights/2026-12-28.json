@@ -1369,6 +1369,118 @@
      "3201: const bool t0 = _wait_pc0 == 0ULL && ((!c0 && _wait_last0));": 1.2,
      "639: if ((static_cast<uint64_t>((static_cast<uint64_t>(R0.s43_ready_reg) != 0) && (static_cast<uint64_t>(!(static_cast<uint64_t>(R0.s16_busy) != 0)) != 0)) != 0)) {": 1.1
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.25,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.04,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 299,
+    "only_velosim": 3,
+    "only_verilator": 0,
+    "bytes": 22000069
+   }
+  },
+  "CVFPU": {
+   "program": "random double and single precision operations",
+   "started": "00:23",
+   "build": {
+    "velosim": {
+     "elaborate": 0.5,
+     "generate": 1.3,
+     "compile": 4.5
+    },
+    "verilator": {
+     "verilate": 1.2,
+     "compile": 10.1
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 20657
+   },
+   "speed": {
+    "velosim": {
+     "rate": 1062270.2430930433,
+     "slowest": 1051240.0817520581,
+     "fastest": 1073885.5659501255,
+     "cycles": 4631255,
+     "seconds": 4.36,
+     "start": 0.001,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 844761.8346064459,
+     "slowest": 790910.2269437804,
+     "fastest": 869793.3301464106,
+     "cycles": 2500000,
+     "seconds": 2.959,
+     "start": 0.001,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.11,
+    "windows_before": 21.0,
+    "windows_between": [
+     22.0,
+     14.0,
+     30.0,
+     22.0
+    ],
+    "others": 0.06,
+    "windows_after": 25.0
+   },
+   "hot": {
+    "samples": 1085,
+    "functions": {
+     "_settle_plain0": 35.1,
+     "_settle_plain1": 23.3,
+     "_settle_plain3": 4.8,
+     "_settle_plain2": 4.5,
+     "_sva_tick": 4.2,
+     "eval_p0": 3.0,
+     "_settle_part1": 2.6,
+     "commit0": 2.2,
+     "_seq_group0_0": 2.0,
+     "_settle_part0": 2.0
+    },
+    "lines": {
+     "24787: vsim_rt::copy_registers<NbaRegs0>(R0, N0);": 1.5,
+     "21183: s2752_pre_round_abs = static_cast<uint64_t>(((static_cast<uint64_t>(s2715_dst_is_int_q) != 0) ? (vsim_pick(static_cast<uint64_t>(s2735_mid_pipe_int_fmt_q), (s2758_ifmt_pre_round_abs).extract_u64(0, 64), (s2758_ifmt_pre_round_abs).extract_u6": 1.3,
+     "15802: s695_in_tmp = vsim_bits_back(vsim_rt::Wide<109>((s594_sum_0)));": 1.1,
+     "144: return static_cast<uint64_t>(((static_cast<unsigned __int128>(hi) << 64) | lo) >> s);": 0.8,
+     "3418: return (((((vsim_slice_shr(((static_cast<uint64_t>(static_cast<uint64_t>(a0) == 0x0ULL) != 0) ? 0x800000017ULL : ((static_cast<uint64_t>(static_cast<uint64_t>(a0) == 0x1ULL) != 0) ? 0xb00000034ULL : ((static_cast<uint64_t>(static_cast<uint6": 0.7,
+     "15973: s631_sum_shifted = ((vsim_rt::Wide<163>::zero().put_wide(0, (s594_sum_0)).put_u64(109, 54, static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint64_t>(((static_cast<uint64_t>((static_cast<uint64_t>(s568_effective": 0.6,
+     "20978: s2690_fmt_mantissa.set_u64(_t7087, 64, ((vsim_slice_shr(static_cast<uint64_t>(s2672_inp_pipe_operands_q), static_cast<int64_t>(0)) & 0xfffffffffffffULL) | ((vsim_slice_shr((vsim_slice_shr(static_cast<uint64_t>(s2692_info), static_cast<int64": 0.6,
+     "270: Wide r = *this; const uint64_t in = s < Bits ? ~0ULL : 0ULL; const unsigned bs = static_cast<unsigned>(s & 63);": 0.6,
+     "21013: s2797_sel_nodes_13 = static_cast<uint8_t>((static_cast<uint64_t>(static_cast<uint64_t>(s2797_sel_nodes_27)) | static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>((static_cast<uint64_t>(static_cast<uint64_t>": 0.6,
+     "23869: if (_ran0 && _last0_0 == s63_op && _last0_1 == s64_fmt && _last0_2 == s65_op_mod && _last0_3 == s87_dst_fmt_i && _last0_4 == s88_int_fmt_i && _last0_5 == s789_operands_i && _last0_6 == s823_is_up_cast) return false;": 0.6
+    }
    }
   }
  },
