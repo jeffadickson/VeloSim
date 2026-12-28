@@ -1117,21 +1117,22 @@ static void again(const fs::path& file) {
     fs::create_directories(folder);
     fs::copy_file(file, folder / "t.sv");
     if (const auto right = right_output(file); fs::exists(right)) fs::copy_file(right, folder / "right.txt");
-    // An open difference from Arcilator is gone only when Arcilator agrees. Verilator agreed all along.
+    // An open difference from Arcilator or Icarus is gone only when that one agrees. Verilator agreed all along.
     const auto about = is_open(file) ? read_about(file.parent_path()) : std::nullopt;
-    const bool by_arcilator = about && about->f.partner == "arcilator";
+    const bool by_arcilator = about && about->f.partner == "arcilator", by_icarus = about && about->f.partner == "icarus";
     if (by_arcilator && !with_arcilator) return (void)fs::remove_all(folder);
     vector<Finding> found;
     for (const char* partner : {"check", "vector"}) {   // -O3 too, because some faults only show there
         if (is_project(file) && partner == string("check")) continue;
         for (int tries = 0; tries < 2; ++tries) {   // a full disk or a busy PC is no finding
             only_the_design(folder);
-            found = judge(folder, {false, partner, 0.3, false, by_arcilator});
+            found = judge(folder, {false, partner, 0.3, by_icarus, by_arcilator});
             if (std::none_of(found.begin(), found.end(), bad)) break;
         }
         if (std::any_of(found.begin(), found.end(), bad)) break;
     }
     if (by_arcilator && std::any_of(found.begin(), found.end(), [](auto& f) { return f.group == "REFUSED"; })) return (void)fs::remove_all(folder);   // it says nothing
+    if (by_icarus && std::none_of(found.begin(), found.end(), [](auto& f) { return bad(f) || (f.partner == "icarus" && f.kind == "agrees"); })) return (void)fs::remove_all(folder);
     const auto f = std::find_if(found.begin(), found.end(), bad);
     static std::mutex one_at_a_time;
     std::lock_guard l(one_at_a_time);

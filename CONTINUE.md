@@ -77,6 +77,8 @@ Without a solver every constraint seems broken.
   of such a structure gives C++ that doesn't compile) and 1000017041 (`y[0] = '{f0:1, f1:'1}` with a map `y` that is an argument sets one bit of `f1`). Their fix is said to be in VeloSim f81465b5.
   1000019682, VeloSim's `==?` with constants, is fixed (front end PR 142, VeloSim PR 304). Of the finds after it none is VeloSim's: 1000024461 (fault 55), 2200060177 (63),
   1000024812 (58, a `pulldown`, which the generator now avoids) and 1000024966 (67, a clocking output that arrives too early). Nothing skips 67 yet; if it comes often, add it to `known.txt`.
+- Since 2026-12-28 a rerun closes an open difference from Icarus only when Icarus agrees. Before, 1000023917 and 1000038813 were closed though they are still there; both are open again.
+  Jeff asked for a break in judging: finds since the morning of 2026-12-28 are in `new/`, not judged.
 - VeloSim and Verilator print 4'd5 with `%-6b` as `101`, Icarus as `0101`. The standard leaves room, so this isn't counted.
   It no longer writes 17 for tables, 26 for classes in a module (methods that read signals run 4 after the edge), and what was left of 51.
 - A small example can show another fault than the design did. 1000006438 did: it differed only in a line that Verilator still printed after `$finish` in the
