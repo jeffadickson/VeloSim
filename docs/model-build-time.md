@@ -49,10 +49,42 @@ Profiles of a divided build show the lines of the single header as well, because
 |---|---|
 | `-j N`, `VELOSIM_JOBS` | Compilers to run at once. Default: one per processor |
 | `--times`, `VELOSIM_BUILD_TIMES=1` | Print the time of each step |
-| `VELOSIM_CACHE` | Folder for the compiled runtime. Default `~/.cache/velosim`, on Windows `%LOCALAPPDATA%\velosim\cache`. Runtimes unused for two weeks are removed. The folder can be deleted at any time |
+| `VELOSIM_CACHE_SIZE` | Limit for the reused objects, for example `500M` or `20G`. Default `5G`. Those unused for longest go first. `0`: none are used or kept |
+| `VELOSIM_CACHE` | Folder for the compiled runtime and the reused objects. Default `~/.cache/velosim`, on Windows `%LOCALAPPDATA%\velosim\cache`. Runtimes unused for two weeks are removed. The folder can be deleted at any time |
 
 The parts are kept in `<model>.pieces` beside the model, with the messages of the compiler. A part that didn't change is
 not compiled again.
+
+## Reusing objects of other builds
+
+Compiled parts, the host program and the design's own C++ files are also kept in `objects` in the cache folder. All builds of a user share them,
+so a model that was built before is only linked, also in a new folder or a fresh checkout. After a change in the design, only the parts whose
+code changed are compiled. `--times` tells how many objects came from the cache.
+
+An object is reused only if everything it was made from is the same. Its key is a SHA-256 digest of:
+
+- its own code and the class of the model, or the whole preprocessed text for other C++ files
+- all headers it can see, preprocessed: the runtime, the system's, and those that an include folder or `-include` brings
+- the C++ options, the processor that `-march=native` stands for, and version, size and time of the compiler's program file
+
+Line numbers and folders count only if they can end up in the object: with `-g`, sanitizers, coverage, or code that uses `__LINE__` and the like.
+With options that read or write other files, such as profiles and plugins, and for sources that give warnings, everything is compiled each time.
+Entries are checked when they are read, and a damaged one is compiled again. Builds can run side by side.
+
+| Change in VeeR EH1 | Parts compiled, of 13 | Seconds |
+|---|---|---|
+| None, in a new folder | 0 | 0.9 |
+| A comment | 1 | 2.5 |
+| An expression in the ALU | 2 | 2.4 |
+| The text of a `$display` that stays in the class | 13 | 5.3 |
+| A new register | 13 | 6.0 |
+| Everything new | 13 | 5.3 |
+
+(2026-12-28, 4 processors in the cloud, Clang 19, `-O3`, C++ only.) A new signal changes the numbers in the names of the others and the layout of the class, so
+nearly everything is compiled again.
+
+Not reused: the elaborated design, the generated header, and models that are compiled as one file or with another compiler than Clang.
+`VELOSIM_CACHE_SIZE=0` switches it off. The tests, the test adapter and the speed run do that, because they have to compile for real.
 
 It needs Clang. With another compiler, or if a part can't be compiled, `velosim_build` says so and runs the original
 command.

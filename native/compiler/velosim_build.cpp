@@ -26,8 +26,9 @@ int main(int argc, char** argv) {
                      "                  VELOSIM_SINGLE_FILE=1 does the same\n"
                      "  -j <n>          Compilers to run at once (default VELOSIM_JOBS, or all processors)\n"
                      "  --times         Report the time of every step\n"
-                     "The compiled runtime is kept in VELOSIM_CACHE (default ~/.cache/velosim, on Windows\n"
-                     "%LOCALAPPDATA%\\velosim\\cache).\n";
+                     "The compiled runtime and objects for later builds are kept in VELOSIM_CACHE (default\n"
+                     "~/.cache/velosim, on Windows %LOCALAPPDATA%\\velosim\\cache). VELOSIM_CACHE_SIZE limits the\n"
+                     "objects (default 5G, 0: none).\n";
         return 2;
     }
     return velosim::compiler::build_model({argv + i, argv + argc}, options);
