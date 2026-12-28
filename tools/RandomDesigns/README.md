@@ -41,6 +41,7 @@ if nothing ran. To repeat one: `--first SEED --count 1`. `shrink` goes on from i
 | `Hardware.cs`, `Processor.cs`, `Storage.cs`, `Traffic.cs`, `Codes.cs`, `Numbers.cs`, `Chip.cs` | Working hardware of random sizes that checks its own answers (`--with hardware`), see below |
 | `Choices.cs` | All random choices |
 | `Simulators.cs` | Builds and runs the models. Its first lines list the environment variables |
+| `Arcilator.cs` | Arcilator, the simulator of CIRCT, as one more opinion, see below |
 | `Runs.cs` | `compare` and `nightly` |
 | `Reached.cs` | `reached`: which lines of VeloSim's generator designs reach |
 | `Shrinker.cs` | `shrink` |
@@ -122,6 +123,62 @@ $G 7 --with hardware:cpu --gpu > gpu.sv           # only the design. The usual d
 - `--mistake` leaves out one path of the pipeline, to see that it is found: about 110 of 128 copies do within 1000 cycles.
 
 Another kind needs a method like `CpuOnGpu` in `Gpu.cs`, a name in `GpuKinds`, and no delays, waits or `real`.
+
+## Arcilator as one more opinion
+
+Arcilator is the simulator of [CIRCT](https://github.com/llvm/circt). It shares no code with VeloSim, Verilator or Icarus: it has its own reader and its own order of
+all logic, and makes machine code through LLVM. It is optional, and nothing uses it unless `--against` names it.
+
+```sh
+export CIRCT=.../bin                                         # the folder with circt-verilog, circt-opt, arcilator and llc
+$G compare 1 100 --with hardware --against verilator,arcilator
+$G arcilator FOLDER                                          # one design, FOLDER/t.sv, with the first difference and the modules left out
+```
+
+**Installing it.** Take a release of CIRCT, here firtool-1.166.1. There is nothing to build.
+
+| Machine | File |
+|---|---|
+| Linux x86-64 | `circt-full-shared-linux-x64.tar.gz` (146 MB, needs `apt install libz3-4`) or `circt-full-static-linux-x64.tar.gz` (1.1 GB, needs nothing) |
+| Windows x86-64 | `circt-full-static-windows-x64.zip` (1.1 GB). Not tried. In WSL take the one for Linux |
+| Mac with Apple silicon | `circt-full-static-macos-arm64.tar.gz` (1.0 GB). Not tried |
+| Linux on ARM | none |
+
+The Python package `circt` doesn't contain these programs.
+
+**How it is compared.** Arcilator runs each process once per step at a fixed place in one order, so it can't run a testbench that reads outputs and drives inputs. VeloSim
+runs the whole design and records its waveforms. Then each module that the testbench contains runs by itself in Arcilator, with the recorded inputs, and its outputs are compared
+at the end of each time step, from the first rising edge of every clock on. So a wrong value of VeloSim inside a module shows, and one in the testbench doesn't. The files stay in
+`FOLDER/arcilator`: `units.txt` lists the modules, `MODULE.again.mlir` is what Arcilator got.
+
+The tool writes some things in other words for CIRCT 1.166.1, always without changing what they mean: assignments to `{a, b}`, registers with an asynchronous
+reset, initial blocks that fill memories, loops in clocked processes. A design ends as `same`, `same, without some modules`, `DIFFERENT` or `Arcilator can't run it`.
+
+**What it can't check.** Testbenches, classes and everything with delays, and modules with
+
+- a latch, or a variable or net with several drivers. Here Arcilator 1.166.1 is wrong: a register that reads a latch takes the value from after the clock edge. A `case` without
+  all values makes a latch for CIRCT too. This turned a correct SHA-256 into a wrong one.
+- an array with declared contents that a clocked process writes, as in `logic [7:0] m [0:3] = '{1, 2, 3, 4}`. CIRCT 1.166.1 drops the contents without a word.
+- logic that looks like a loop because parts of one vector depend on each other, and loops of more than 1,024 rounds.
+
+**How good it is** (2026-12-28, version 1.166.1, four processors in the cloud):
+
+- 120 hardware designs, seeds 2001 to 2120: Arcilator agreed on 115 and couldn't take 5 (four arbiters with a latch, one design too large for its reader in 2 minutes). No
+  difference. Verilator agreed on all 120 and Icarus on 116. The batch took 8 minutes with all three. Seeds 1001 to 1120 with Arcilator alone: 118 agreed, 4 minutes.
+- 60 ordinary random designs, seeds 3001 to 3060: it took none, because of classes, queues, interfaces and waits. So use it with `--with hardware`.
+- A planted fault (`>` instead of `>=` in a divider) was found in 2 of 3 designs.
+- Speed: fastest of five runs in ns per clock cycle, one thread, `-O3 -march=native`, and the same results. "Direct" is without a testbench, called from C++, as Arcilator always is here.
+
+| Design | VeloSim | Verilator | Verilator, direct | Arcilator, direct |
+|---|---|---|---|---|
+| FIR-direct | 49 | 248 | 171 | 63 |
+| FIR-bank | 132 | 209 | 145 | 369 |
+| RV32I | 45 | 160 | 66 | 33 |
+| AES | 120 | 259 | 141 | 290 |
+| ChaCha20 | 67 | 155 | 88 | 161 |
+
+  Runs varied by up to 2 times on this machine. Building RV32I took VeloSim 7 s, Verilator 7 s and Arcilator about 1 s. Of the nine benchmark designs tried, three don't run
+  correctly or at all (SHA-256, FFT-parallel, NoC-8x8) and FFT-stream gave no answer in 100 s.
 
 ## Which parts of VeloSim they reach
 

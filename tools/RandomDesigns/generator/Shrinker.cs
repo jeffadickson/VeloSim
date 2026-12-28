@@ -120,7 +120,7 @@ public sealed partial class Shrinker(Simulators sim, string partner)
         if (front) return sim.Elaborate(folder) is not { } f ? "same" : slangToo && !LegalBySlang(folder) ? null : $"velosim {f.Kind}";
         foreach (var (name, kind, detail) in sim.Compare(folder, partner))
         {
-            if (kind == "same") continue;
+            if (kind.StartsWith("same")) continue;
             if (slangToo && !LegalBySlang(folder)) return null;   // Verilator takes some that are not legal. Asked last, because most designs don't get here.
             // A process that never ran leaves a 0, which is another fault than a wrong number. Small designs slip from one to the other easily.
             var values = strict && src.Contains(Signal) ? Regex.Match(detail, @"(\w+) for (\w+)") : Match.Empty;
@@ -321,6 +321,7 @@ public sealed partial class Shrinker(Simulators sim, string partner)
             var names = found.Where(x => !unpacked.Contains(x.Groups[1].Value.Split(' ')[0].Split('[')[0])).Select(x => x.Groups[2].Value).ToList();
             if (names.Count > 0) with[m.Last] = "  always @(t.clk) begin #3;\n" + string.Concat(names.Select(n => $"    $display(\"SIG {m.Name}.{n} %m %0t %h\", $time, {n});\n")) + "  end\n" + ls[m.Last];
         }
+        if (partner == "arcilator") return [];   // it prints nothing
         var four = partner == "four";
         var (a, b) = In(string.Join("\n", with), folder =>
         {

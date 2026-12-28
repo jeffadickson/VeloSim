@@ -53,7 +53,7 @@ public sealed partial class Simulators
         ["O3"] = new([], ["-O3"], "plain"), ["vector"] = new([], ["-O3", "-march=native"], "plain"), ["gcc"] = new([], ["-O3", "-march=native"], "plain"),
         ["four"] = new(["--four-state"], ["-O0"], "checked"),
     };
-    public static readonly string[] Others = ["verilator", "verilator-O0", "icarus"];
+    public static readonly string[] Others = ["verilator", "verilator-O0", "icarus", "arcilator"];
     static readonly Model Base = new([], ["-O0"], "checked");
 
     /// <summary>Runs a program. limited: with at most 4 GiB of memory, for one compiler or model.</summary>
@@ -297,6 +297,12 @@ public sealed partial class Simulators
         foreach (var partner in partners)
         {
             string text, detail = "";
+            if (partner == "arcilator")
+            {
+                (kind, text, var left) = Arcilator(folder);
+                found.Add(kind != "ok" ? new(partner, kind, text) : text != "" ? new(partner, "DIFFERENT", text) : new(partner, left.Count > 0 ? "same, without some modules" : "same", string.Join("; ", left)));
+                continue;
+            }
             if (Others.Contains(partner))
             {
                 (kind, text) = partner == "icarus" ? Icarus(folder) : RunVerilator(folder, partner == "verilator-O0" ? ["-O0"] : []);

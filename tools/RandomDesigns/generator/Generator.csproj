@@ -6,6 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <TieredPGO>false</TieredPGO>
     <RootNamespace>RandomDesigns</RootNamespace>
     <AssemblyName>generator</AssemblyName>
