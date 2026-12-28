@@ -80,14 +80,14 @@ public sealed class GpuRuns(Simulators sim, string kind, string keep, double min
             if (!design.Contains(Forward)) throw new Failed("no place for a mistake"); design = design.Replace(Forward, "");
         }
         File.WriteAllText(Path.Combine(folder, "t.sv"), design);
-        string[] front = sim.Vfe.EndsWith(".dll") ? [sim.Dotnet, sim.Vfe] : [sim.Vfe], compile = [sim.Cxx, "-std=c++26", "-O2", "-w", "-I", Path.Combine(sim.Source, "native/compiler"), "test.cpp"];
+        string[] front = sim.Vfe.EndsWith(".dll") ? [sim.Dotnet, sim.Vfe] : [sim.Vfe], compile = [sim.Cxx, "-std=c++26", "-w", "-I", Path.Combine(sim.Source, "native/compiler"), "test.cpp"];
         Run(120, true, [.. front, "--single-unit", "--top-module", "gpu", "--uhdm", "s.uhdm", "t.sv"]);
         Run(120, true, sim.Reader, "s.uhdm", "Vt.h", "--gpu-test", "test.cpp", "--gpu-seed", "seed", "--gpu-fail", "fail", "--gpu-count", "checks");
-        Run(300, true, [.. compile, "-o", "processor"]);
-        Run(300, true, [.. compile, "-DVELOSIM_ON_GPU", "-fno-vectorize", "-fno-slp-vectorize", "-fno-unroll-loops", "-S", "-emit-llvm", "-o", "test.ll"]);
+        Run(300, true, [.. compile, "-O2", "-o", "processor"]);
+        Run(300, true, [.. compile, "-O3", "-DVELOSIM_ON_GPU", "-fno-vectorize", "-fno-slp-vectorize", "-fno-unroll-loops", "-mllvm", "-inline-threshold=1000000", "-S", "-emit-llvm", "-o", "test.ll"]);
         // Without the limit of memory, because a GPU's driver maps much more than it uses.
         string[] where = backend == "" ? [] : ["--backend", backend];
-        Run(900, false, [gpu, "test.ll", "--instances", $"{instances}", "--cycles", $"{cycles}", "--seed", "1", "--results", "gpu.txt", .. where]);
+        Run(900, false, [gpu, "test.ll", "--instances", $"{instances}", "--cycles", $"{cycles}", "--seed", "1", "--registers", "64", "--results", "gpu.txt", .. where]);
         var all = Lines("gpu.txt"); if (all.Count != instances) throw new Failed($"{all.Count} results of {instances}");
         // What fails, but not thousands of times the same, and a few others, because a GPU could also give a wrong value that no check sees.
         var bad = all.Where(l => !l.Good).ToList(); List<string> both = [], only = [];

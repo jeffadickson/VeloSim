@@ -24,16 +24,16 @@ var<private> sp: u32;
 fn halt(code: u32, detail: u32) {
   if (stop == 0u) { stop = code; mem[0u * P.n + tid] = code; mem[1u * P.n + tid] = detail; }
 }
-fn mb_32(a: u32) -> u32 { return mem[(a >> 2u) * P.n + tid]; }
+fn mb_32(a: u32) -> u32 { return mem[place(a)]; }
 fn cb_32(a: u32) -> u32 { return con[(a & 0x7FFFFFFFu) >> 2u]; }
 fn ub_32(a: u32) -> u32 { if ((a >> 31u) != 0u) { return cb_32(a); } return mb_32(a); }
-fn s_32(a: u32, v: u32) { mem[(a >> 2u) * P.n + tid] = v; }
+fn s_32(a: u32, v: u32) { mem[place(a)] = v; }
 fn s_8(a: u32, v: u32) {
-  let i = (a >> 2u) * P.n + tid; let s = (a & 3u) * 8u;
+  let i = place(a); let s = (a & 3u) * 8u;
   mem[i] = (mem[i] & ~(255u << s)) | ((v & 255u) << s);
 }
 fn s_16(a: u32, v: u32) {
-  let i = (a >> 2u) * P.n + tid; let s = (a & 2u) * 8u;
+  let i = place(a); let s = (a & 2u) * 8u;
   mem[i] = (mem[i] & ~(65535u << s)) | ((v & 65535u) << s);
 }
 fn s_16x(a: u32, v: u32) { s_8(a, v); s_8(a + 1u, v >> 8u); }
@@ -296,7 +296,8 @@ struct Graph {
 
 class Writer {
 public:
-    Writer(const Module& m, const std::string& entry, const std::vector<uint8_t>& memory, int copies, unsigned group) : m_(m), entry_(entry), memory_(memory), copies_of_each_(copies), group_(group) {}
+    Writer(const Module& m, const std::string& entry, const std::vector<uint8_t>& memory, int copies, std::vector<uint32_t> registers, unsigned group)
+        : m_(m), entry_(entry), memory_(memory), copies_of_each_(copies), registers_(std::move(registers)), group_(group) {}
 
     Shader run() {
         const Function* const start = m_.find(entry_);
@@ -328,11 +329,29 @@ public:
         const Whole w = whole(start, 0);
         out_.inlined = w.size;
         out_.stack = w.stack;
-        std::string all = kPrelude + part_loads();
+        std::string all = kPrelude + part_loads(), before, after;
+        out_.constants = m_.constants;
+        out_.constants.resize((out_.constants.size() + 3) / 4 * 4);
+        if (registers_.empty()) all += "fn place(a: u32) -> u32 { return (a >> 2u) * P.n + tid; }\n";
+        else {
+            // One bit for each word from the first to the last.
+            const uint32_t low = registers_.front(), n = registers_.back() - low + 1;
+            std::vector<uint8_t> bits((n + 31) / 32 * 4);
+            for (const uint32_t w : registers_) {
+                bits[(w - low) / 8] |= static_cast<uint8_t>(1u << ((w - low) % 8));
+                const std::string r = "r" + std::to_string(w), at = "mem[" + num(w) + " * P.n + tid]";
+                all += "var<private> " + r + ": u32;\n";
+                before += "  " + r + " = " + at + ";\n";
+                after += "  " + at + " = " + r + ";\n";
+            }
+            all += "fn place(a: u32) -> u32 {\n  let w = a >> 2u; let k = w - " + num(low) + ";\n  if (k < " + num(n) + ") { if (((con[" + num(out_.constants.size() / 4) +
+                   " + (k >> 5u)] >> (k & 31u)) & 1u) != 0u) { halt(" + num(static_cast<uint32_t>(Stop::Register)) + ", 0u); } }\n  return w * P.n + tid;\n}\n";
+            out_.constants.insert(out_.constants.end(), bits.begin(), bits.end());
+        }
         for (const unsigned n : wide_) all += wide_helpers(n);
         all += "\n" + body;
         all += "@compute @workgroup_size(" + num(group_) + ")\nfn main(@builtin(global_invocation_id) id: vec3<u32>) {\n  tid = id.x;\n  if (tid >= P.n) { return; }\n"
-               "  stop = mem[tid] | (con[0] & 0u);\n  if (stop != 0u) { return; }\n  sp = mb_32(12u);\n  " + fname(*start, 0) + "(tid, P.first, P.count, P.seed);\n}\n";
+               "  stop = mem[tid] | (con[0] & 0u);\n  if (stop != 0u) { return; }\n  sp = mb_32(12u);\n" + before + "  " + fname(*start, 0) + "(tid, P.first, P.count, P.seed);\n" + after + "}\n";
         out_.source = std::move(all);
         out_.functions = copies_.size();
         return std::move(out_);
@@ -343,6 +362,7 @@ private:
     std::string entry_;
     const std::vector<uint8_t>& memory_;
     int copies_of_each_;
+    std::vector<uint32_t> registers_; // In order
     unsigned group_;
     Shader out_;
     struct Copy { const Function* function; int level; };
@@ -604,11 +624,18 @@ private:
         if (base.ends_with("u") && std::isdigit(static_cast<unsigned char>(base[0]))) return num(static_cast<uint32_t>(std::stoull(base) + more));
         return "(" + base + " + " + num(more) + ")";
     }
+    /// The word at a known address: in a register or in the memory.
+    std::string known_word(uint64_t address) const {
+        const auto w = static_cast<uint32_t>(address / 4);
+        return std::ranges::binary_search(registers_, w) ? "r" + std::to_string(w) : "mem[" + num(w) + " * P.n + tid]";
+    }
     std::string load_part(const std::string& space, const std::string& at, unsigned bytes, unsigned align) {
+        if (std::isdigit(static_cast<unsigned char>(at[0])) && bytes < 3)
+            if (const uint64_t a = std::stoull(at); a < kConstantBase && a % 4 + bytes <= 4) return "((" + known_word(a) + " >> " + num(a % 4 * 8) + ") & " + num(bytes == 1 ? 255 : 65535) + ")";
         if (bytes == 4) {
             if (align >= 4 && std::isdigit(static_cast<unsigned char>(at[0]))) {
                 const uint64_t a = std::stoull(at);
-                return a >= kConstantBase ? "con[" + num((a - kConstantBase) / 4) + "]" : "mem[" + num(a / 4) + " * P.n + tid]";
+                return a >= kConstantBase ? "con[" + num((a - kConstantBase) / 4) + "]" : known_word(a);
             }
             return space + "_32" + (align >= 4 ? "(" : "x(") + at + ")";
         }
@@ -664,7 +691,13 @@ private:
             for (unsigned i = 0; i < bytes; i += 4) {
                 const std::string at = address(base, offset + i);
                 const unsigned n = std::min(4u, bytes - i);
-                if (n == 4 && align >= 4 && std::isdigit(static_cast<unsigned char>(at[0]))) line("mem[" + num(std::stoull(at) / 4) + " * P.n + tid] = " + word(i / 4) + ";");
+                const bool known = std::isdigit(static_cast<unsigned char>(at[0]));
+                const uint64_t a = known ? std::stoull(at) : 0;
+                if (n == 4 && align >= 4 && known) line(known_word(a) + " = " + word(i / 4) + ";");
+                else if (known && n < 3 && a % 4 + n <= 4) {
+                    const uint32_t mask = n == 1 ? 255 : 65535;
+                    line(known_word(a) + " = (" + known_word(a) + " & " + num(~(mask << (a % 4 * 8))) + ") | ((" + word(i / 4) + " & " + num(mask) + ") << " + num(a % 4 * 8) + ");");
+                }
                 else if (n == 4) line(std::string("s_32") + (align >= 4 ? "(" : "x(") + at + ", " + word(i / 4) + ");");
                 else if (n == 1) line("s_8(" + at + ", " + word(i / 4) + ");");
                 else {
@@ -1029,6 +1062,21 @@ private:
         if (is("memset") || is("memcpy") || is("memmove")) {
             const bool set_ = is("memset"), aligned = in.args[0].align >= 4 && (set_ || in.args[1].align >= 4) && in.args[2].local < 0;
             const uint32_t n = in.args[2].local < 0 ? in.args[2].scalars[0][0] : 0;
+            if (names_words(in, set_)) {
+                const uint32_t to = in.args[0].scalars[0][0], from = in.args[1].scalars[0].empty() ? 0 : in.args[1].scalars[0][0];
+                std::vector<std::string> words;
+                for (uint32_t i = 0; i < n; i += 4) {
+                    if (set_) { words.push_back(num((from & 255) * 0x01010101u)); continue; }
+                    words.push_back("t" + std::to_string(temps_++));
+                    line("let " + words.back() + " = " + load_part("mb", num(from + i), 4, 4) + ";");
+                }
+                for (uint32_t i = 0; i < n; i += 4) {
+                    const uint32_t mask = n - i < 4 ? ~0u >> (32 - 8 * (n - i)) : ~0u;
+                    const std::string at = known_word(to + i);
+                    line(at + " = " + (mask == ~0u ? words[i / 4] : "(" + at + " & " + num(~mask) + ") | (" + words[i / 4] + " & " + num(mask) + ")") + ";");
+                }
+                return true;
+            }
             if (aligned && n % 4 == 0 && n <= 64 && (!set_ || in.args[1].local < 0)) {
                 const std::string at = read1(in.args[0]);
                 std::vector<std::string> words;
@@ -1355,6 +1403,9 @@ private:
 
 } // namespace
 
-Shader to_wgsl(const Module& m, const std::string& function, const Memory& start, int copies, unsigned workgroup_size) { return Writer(m, function, start.bytes, copies, workgroup_size).run(); }
+Shader to_wgsl(const Module& m, const std::string& function, const Memory& start, int copies, std::vector<uint32_t> registers, unsigned workgroup_size) {
+    std::ranges::sort(registers);
+    return Writer(m, function, start.bytes, copies, std::move(registers), workgroup_size).run();
+}
 
 } // namespace velosim::gpu::ir

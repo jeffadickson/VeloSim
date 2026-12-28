@@ -83,7 +83,7 @@ Limbs real(double d, const Type& t) {
 
 class Machine {
 public:
-    Machine(const Module& m, Memory& memory) : m_(m), mem_(memory), stack_(memory.stack) {}
+    Machine(const Module& m, Memory& memory, Profile* profile) : m_(m), mem_(memory), stack_(memory.stack), profile_(profile) {}
 
     Scalars call(const std::string& name, const std::vector<Scalars>& args) {
         const Function* f = m_.find(name);
@@ -144,6 +144,8 @@ private:
     uint32_t stack_;
     int depth_ = 0;
     uint64_t steps_ = 0;
+    Profile* profile_;
+    bool named_ = false;
 
     uint8_t* place(uint32_t address, uint64_t bytes, bool write) {
         if (address >= kConstantBase) {
@@ -152,6 +154,11 @@ private:
             return const_cast<uint8_t*>(m_.constants.data()) + at;
         }
         if (address < kFirstGlobal || address + bytes > mem_.bytes.size()) throw Halt{Stop::BadAddress, "address " + std::to_string(address)};
+        if (profile_) {
+            auto& counts = named_ ? profile_->named : profile_->reached;
+            if (counts.size() < mem_.bytes.size() / 4 + 1) counts.resize(mem_.bytes.size() / 4 + 1);
+            for (uint64_t w = address / 4; w < (address + bytes + 3) / 4; ++w) ++counts[w];
+        }
         return mem_.bytes.data() + address;
     }
     Scalars load(uint32_t address, const Type& t) {
@@ -188,8 +195,8 @@ private:
 
     template <class Get> Scalars run(const Inst& in, const Get& get, uint32_t frame, const Function& f) {
         const std::string& op = in.op;
-        if (op == "load") return load(get(in.args[0])[0][0], *in.type);
-        if (op == "store") { store(get(in.args[1])[0][0], *in.type, get(in.args[0])); return {}; }
+        if (op == "load") { named_ = in.args[0].local < 0; Scalars r = load(get(in.args[0])[0][0], *in.type); named_ = false; return r; }
+        if (op == "store") { named_ = in.args[1].local < 0; store(get(in.args[1])[0][0], *in.type, get(in.args[0])); named_ = false; return {}; }
         if (op == "alloca") return {{frame + in.frame}};
         if (op == "getelementptr") {
             uint64_t at = get(in.args[0])[0][0];
@@ -351,8 +358,9 @@ private:
         const auto is = [&](std::string_view s) { return name.starts_with("@llvm." + std::string(s)); };
         if (is("lifetime.") || is("assume") || is("dbg.") || is("experimental.noalias") || is("prefetch") || is("invariant.")) return in.result >= 0 ? Scalars{{0u}} : Scalars{};
         if (is("expect") || is("threadlocal.address") || is("launder.") || is("strip.")) return args[0];
-        if (is("memset")) { fill(args[0][0][0], args[1][0][0], low(args[2][0])); return {}; }
-        if (is("memcpy") || is("memmove")) { move(args[0][0][0], args[1][0][0], low(args[2][0])); return {}; }
+        named_ = (is("memset") || is("memcpy") || is("memmove")) && names_words(in, is("memset"));
+        if (is("memset")) { fill(args[0][0][0], args[1][0][0], low(args[2][0])); named_ = false; return {}; }
+        if (is("memcpy") || is("memmove")) { move(args[0][0][0], args[1][0][0], low(args[2][0])); named_ = false; return {}; }
         std::vector<const Type*> from;
         if (in.args.empty()) throw Halt{Stop::Unsupported, name};
         flatten(*in.args[0].type, from);
@@ -503,12 +511,17 @@ void resize(Memory& memory, uint32_t stack_bytes, bool keep_heap) {
     memory.bytes.resize(end + (stack_bytes + 15) / 16 * 16, 0);
 }
 
-Stop interpret(const Module& m, Memory& memory, const std::string& function, std::span<const uint32_t> arguments, std::string* why) {
+bool names_words(const Inst& in, bool set) {
+    const auto known = [&](size_t i) { return in.args[i].local < 0 && !in.args[i].scalars[0].empty(); };
+    return known(0) && (set ? in.args[1].local < 0 : known(1)) && known(2) && in.args[2].scalars[0][0] <= 256 && in.args[0].scalars[0][0] % 4 == 0 && (set || in.args[1].scalars[0][0] % 4 == 0);
+}
+
+Stop interpret(const Module& m, Memory& memory, const std::string& function, std::span<const uint32_t> arguments, std::string* why, Profile* profile) {
     uint32_t* const words = reinterpret_cast<uint32_t*>(memory.bytes.data());
     try {
         std::vector<Scalars> args;
         for (const uint32_t a : arguments) args.push_back({{a}});
-        Machine(m, memory).call(function, args);
+        Machine(m, memory, profile).call(function, args);
         return Stop::Running;
     } catch (const Halt& h) {
         words[kStopWord] = static_cast<uint32_t>(h.stop);

@@ -388,8 +388,16 @@ each file does. `velosim_csharp_uhdm --gpu-test` writes the test program. Withou
    the processor and saves them; a planted mistake (`--mistake`) is found. Hunter's thread agreed to this split and connects it to `hunter.cpp` itself, with Hunter's pause and
    locks. Tried on the PC from WSL with the Windows program as `GPU`: the planted mistake is found (first wrong cycles the same on both), four correct designs pass. It was slow
    with 16384 copies, so the default is now 1024 copies for 300000 cycles. A design needs about 40 s before its GPU run: two compilers 28 s, the shader 9 s, front end 2 s.
-   With 1024 copies the GPU does about a third of what all twelve threads do on this design, and it slows them down, so it isn't clear yet that Hunter gains.
-   Next: fewer reads and writes of the shared memory for each cycle (now about 370 reads and 360 writes in the shader's text), then measure again before Hunter calls it.
+   With 1024 copies the GPU then did about a third of what all twelve threads do, and it slowed them down.
+   `velosim-gpu-model --registers N` keeps the N busiest words of an instance's memory in registers during a call. It runs the test in the interpreter for 1000 cycles
+   to find them, takes only words whose address every instruction names, and stops an instance (`Stop::Register`) if another address leads to one; then all run again without registers. On the software GPU 128 registers double the speed. The test has to be
+   compiled with `-O3 -fno-vectorize -fno-slp-vectorize -fno-unroll-loops -mllvm -inline-threshold=1000000`, or the model's functions get its address as an argument. In the
+   cloud all results stay right (cpu seed 5, 256 instances, 2000 cycles). A cycle of that design needs 173 reads and 116 writes, 157 and 115 with everything in line; the
+   64 busiest words take 63% of all uses out of the memory, 128 words 84%. More are possible, but a GPU has only so many registers. 
+   Measured on the PC on 2026-12-27, 1024 copies, million cycles a second: seed 5 from 12.1 to 17.4, seed 1 from 14.6 to 29.2 with 64 registers. Twelve threads do about 37 (one
+   thread 3.6, times 10.3 as measured for `simple`), and they get a third slower while the GPU runs. So the GPU doesn't replace the processor on such designs, and Hunter doesn't use
+   it until Jeff decides. More than 64 registers are refused: with 112 seed 5 was wrong in 1016 of 1024 copies on Intel's driver without an error, and right on the software GPU.
+   A quicker GPU of its own, with its own memory, would change this; so would designs with little state (the state machine ran at 209).
    Next kinds: cache against a plain memory, queues, dividers.
 3. Ideas: `real` in software; big helper functions once in the shader instead of at each call; coroutines as state machines.
 
