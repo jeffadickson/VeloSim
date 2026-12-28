@@ -14,7 +14,7 @@
   - Functions: `_settle_after` 8%, `eval_p0` 4%, `_settle_part245` 3%
   - 0.4%, line `33642: }`
   - 0.4%, line `42846: }`
-- **XiangShan** behind Verilator since 2026-12-25, last run 2026-12-27: 0.91 of Verilator's speed
-  - Functions: `mark_readers<unsigned int, 195392UL, 67258UL, 23140UL>` 10%, `vsim_rt::differing_bytes` 5%, `void vsim_rt::commit_groups<true, Vt::NbaRegs0, 1130ul, 67258ul, 23140ul>` 4%
-  - 0.4%, line `1377547: _now83475_ = vsim_rt::WideJoin<4096>().u64(0, 64, (static_cast<uint64_t>(s79265_data_next_0) | (stati`
-  - 0.2%, line `1538741: _now255702_ = static_cast<uint64_t>((static_cast<uint64_t>(((((static_cast<uint64_t>(R0.s58634_output`
+- **XiangShan** behind Verilator since 2026-12-25, last run 2026-12-28: 0.80 of Verilator's speed
+  - Functions: `void vsim_rt::commit_groups<true, Vt::NbaRegs0, 1130ul, 67258ul, 23140ul>` 11%, `mark_readers<unsigned int, 195392UL, 67258UL, 23140UL>` 3%, `to_ullong` 3%
+  - 0.3%, line `1377546: _now83475_ = vsim_rt::WideJoin<4096>().u64(0, 64, (static_cast<uint64_t>(s79265_data_next_0) | (stati`
+  - 0.2%, line `1288588: if (((static_cast<uint64_t>(_now32840_) & static_cast<uint64_t>(static_cast<uint64_t>(_now32839_) == `
