@@ -15,6 +15,7 @@
 
     Sig* place_sig(Sig value) {
         place_sigs_.push_back(std::make_unique<Sig>(std::move(value)));
+        place_sigs_.back()->place = true;
         return place_sigs_.back().get();
     }
 
