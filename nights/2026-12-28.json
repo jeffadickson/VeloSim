@@ -1145,6 +1145,118 @@
      "745: lv113_ws2 = static_cast<uint64_t>(fn97_mixw(static_cast<uint64_t>(lv109_w2)));": 1.3,
      "3426: const bool t0 = _wait_pc0 == 0ULL && ((!c0 && _wait_last0));": 1.2
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.09,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.02,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 255,
+    "only_velosim": 3,
+    "only_verilator": 2,
+    "bytes": 4787781
+   }
+  },
+  "SHA256": {
+   "program": "hashes blocks",
+   "started": "00:20",
+   "build": {
+    "velosim": {
+     "elaborate": 0.0,
+     "generate": 0.0,
+     "compile": 1.2
+    },
+    "verilator": {
+     "verilate": 0.1,
+     "compile": 8.1
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 20404
+   },
+   "speed": {
+    "velosim": {
+     "rate": 12545271.325352224,
+     "slowest": 12508713.869422475,
+     "fastest": 12656710.247325448,
+     "cycles": 56880762,
+     "seconds": 4.534,
+     "start": 0.001,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 4854437.097848596,
+     "slowest": 4744700.749440381,
+     "fastest": 4938818.041510216,
+     "cycles": 21439903,
+     "seconds": 4.417,
+     "start": 0.001,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.26,
+    "windows_before": 17.0,
+    "windows_between": [
+     29.0,
+     30.0,
+     30.0,
+     23.0
+    ],
+    "others": 0.03,
+    "windows_after": 11.0
+   },
+   "hot": {
+    "samples": 1142,
+    "functions": {
+     "eval_p0": 32.8,
+     "_settle_plain0": 20.3,
+     "commit0": 19.1,
+     "_settle_after": 8.3,
+     "int exercise<Vt>": 3.9,
+     "seq1": 3.9,
+     "_osc_tick": 3.4,
+     "_choose_version": 2.8,
+     "vsim_rt::SettleTimer::step": 2.7,
+     "seq5": 1.7
+    },
+    "lines": {
+     "2381: vsim_rt::copy_registers<NbaRegs0>(R0, N0);": 13.1,
+     "2178: _choose_version();": 4.6,
+     "2395: const bool t1 = (c0 && !prev_e0_0);": 2.5,
+     "82: bool empty() const { return first >= end; }": 2.4,
+     "2400: if (!(t0 || t1 || t2 || t3)) break;": 2.1,
+     "91: if constexpr (Whole && sizeof(next) <= 256) now = next;": 2.0,
+     "2397: const bool t3 = (!c0 && prev_e0_0);": 1.8,
+     "2393: const bool t0 = _wait_pc0 == 0ULL && ((!c0 && _wait_last0));": 1.8,
+     "2172: void _settle_after(const uint64_t _moved) {": 1.6,
+     "2426: }": 1.5
+    }
    }
   }
  },
