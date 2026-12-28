@@ -1,6 +1,6 @@
 # Faults of Verilator 5.050
 
-**62 different faults**, each shown by a small program here that slang takes as legal: 55 wrong results, 2 crashes or endless waits while a
+**66 different faults**, each shown by a small program here that slang takes as legal: 59 wrong results, 2 crashes or endless waits while a
 model runs, 2 internal errors, 2 times C++ that doesn't compile and 1 refusal of legal code. VeloSim gives the right result for all of them.
 `check.sh VERILATOR` runs them all and prints those that a version of Verilator still gets wrong.
 
@@ -68,6 +68,10 @@ model runs, 2 internal errors, 2 times C++ that doesn't compile and 1 refusal of
 | 60 | A drive of a bit outside of a clocking output, `cb.v[8] <= 1` for four bits, sets another bit | wrong result | yes | `60_clocking_output_outside.sv` |
 | 61 | `always @(r[5:7]) w = r;` also runs when only another bit of `r` changes | wrong result | yes | `61_event_on_part.sv` |
 | 62 | A static variable in a loop of a static function is already changed in the first call from a loop in `always_ff` | wrong result | yes | `62_static_local_in_loop.sv` |
+| 63 | `{<< 33 {a}} = x` into an unpacked array takes the wrong bits if `x` is wider than `a` | wrong result | yes | `63_stream_from_wider.sv` |
+| 64 | `a = '{a[2], a[0], a[1]}` reads elements that the same assignment has already changed | wrong result | yes | `64_pattern_reads_itself.sv` |
+| 65 | `%c` of 0 cuts off the rest of the printed text | wrong result | yes | `65_print_zero_character.sv` |
+| 66 | The minus sign of `%-6h` also moves later values to the left | wrong result | yes | `66_left_flag_stays.sv` |
 
 Not counted:
 
