@@ -8,6 +8,9 @@ tools/Hunter/hunter.sh            # all the time
 tools/Hunter/hunter.sh --count 100   # this many
 ```
 
+Two of ten designs are working hardware, such as processors, transforms, caches and state machines, with random sizes and a testbench that knows the right answers
+(`--with hardware` in the README of tools/RandomDesigns). A wrong answer is a failure even if all simulators agree.
+
 `hunter.sh` needs what tools/RandomDesigns needs, Icarus and GitHub access. It fetches and builds the newest main and runs
 `hunter.cpp`, except between 11:40 PM and 7:00 AM. It keeps clones, builds and scratch files in `ROOT` (`~/velosim-random`) and results in
 `OUT` (`/mnt/j/dev/hunter`). It takes a newer main at 7:00 AM and, when it
