@@ -178,10 +178,77 @@ public sealed partial class Simulators
     public (string Kind, string Text) Icarus(string folder)
     {
         if (Imports(folder)) return ("Icarus has no C functions", "");
-        var r = Sh(["iverilog", "-g2012", "-s", "t", "-o", "icarus.vvp", "t.sv"], folder, 60);
-        if (r.Code != 0) return ("Icarus can't read it", r.Text);
+        var text = AroundFaults(File.ReadAllText(Path.Combine(folder, "t.sv"))); Ran r = default!;
+        for (var again = 0; again < 2; again++)
+        {
+            File.WriteAllText(Path.Combine(folder, "icarus.sv"), text);
+            r = Sh(["iverilog", "-g2012", "-s", "t", "-o", "icarus.vvp", "icarus.sv"], folder, 60);
+            if (r.Code != 0) return ("Icarus can't read it", r.Text);
+            // Icarus calculates what goes to a port with too few bits, and says so. A cast gives it the width of the port (IEEE 1800-2023 23.3.3).
+            var lines = text.Split('\n'); var wider = false;
+            foreach (Match m in Narrow().Matches(r.Text))
+            {
+                var port = $".{m.Groups[2].Value}(";
+                for (var i = int.Parse(m.Groups[1].Value) - 1; i < lines.Length; i++)
+                {
+                    var from = lines[i].IndexOf(port, StringComparison.Ordinal); if (from < 0) { if (lines[i].TrimEnd().EndsWith(");") && !lines[i].TrimStart().StartsWith('.')) break; continue; }
+                    from += port.Length; var to = Closing(lines[i], from); if (to < 0 || lines[i][from..to].All(c => char.IsLetterOrDigit(c) || c is '_' or '[' or ']' or ':')) break;   // a plain name may be an output
+                    lines[i] = $"{lines[i][..from]}{m.Groups[3].Value}'({lines[i][from..to]}){lines[i][to..]}"; wider = true; break;
+                }
+            }
+            if (!wider) break;
+            text = string.Join('\n', lines);
+        }
         r = Sh(["vvp", "-n", "icarus.vvp"], folder, 60);
         return (r.Code == 0 ? "ok" : "Icarus failed", WithoutWarnings(r.Text, "WARNING:", l => l.StartsWith("CONST") || l.Contains("$finish called at")));
+    }
+
+    [GeneratedRegex(@"icarus\.sv:(\d+): warning: Port \d+ \((\w+)\) of \w+ expects (\d+) bits, got \d+\.\n[^\n]*Padding")] private static partial Regex Narrow();
+    [GeneratedRegex(@"\[(\w+\[\d+:\d+\])(?=\]| [+-]:)")] private static partial Regex SliceAsIndex();
+    [GeneratedRegex(@"^(module|package|interface)\b(?>[^;()]|\((?<open>)|\)(?<-open>))*(?(open)(?!));", RegexOptions.Multiline)] private static partial Regex Unit();
+    [GeneratedRegex(@"function automatic (?:logic|bit)( signed)?(?: \[[^\]]*\])? (\w+)\(")] private static partial Regex PackageFunction();
+    [GeneratedRegex(@"\bpk::(\w+)\(")] private static partial Regex PackageCall();
+    [GeneratedRegex(@"\$(countones|onehot0|onehot|isunknown|clog2)\(")] private static partial Regex Counting();
+
+    /// <summary>Where the bracket closes whose inside begins at from, or -1.</summary>
+    static int Closing(string text, int from)
+    {
+        for (int i = from, open = 1; i < text.Length; i++) if (text[i] == '(') open++; else if (text[i] == ')' && --open == 0) return i;
+        return -1;
+    }
+
+    /// <summary>
+    /// The same design in words that Icarus 12 gets right, so that only new faults of it show up. The README lists the faults. $countones and its
+    /// relatives read a wrong value if their argument is calculated, $clog2 of a negative constant takes it as wider than it is, and a slice
+    /// of a signed variable as an index counts as signed.
+    /// </summary>
+    static string AroundFaults(string text)
+    {
+        var counts = false;
+        for (var at = 0; Counting().Match(text, at) is { Success: true } m; at = m.Index + 1)
+        {
+            int from = m.Index + m.Length, to = Closing(text, from); if (to < 0) break;
+            string what = m.Groups[1].Value, x = $"{{{text[from..to]}}}"; counts |= what == "countones";
+            if (what == "clog2" && !x.Contains("'s")) continue;
+            var other = what switch
+            {
+                "clog2" => $"$clog2({x})", "countones" => $"icarus_countones({x})", "isunknown" => $"((^{x}) === 1'bx)",
+                "onehot0" => $"(~|({x} & ({x} - 1'b1)))", _ => $"((|{x}) & (~|({x} & ({x} - 1'b1))))"
+            };
+            text = $"{text[..m.Index]}{other}{text[(to + 1)..]}";
+        }
+        text = SliceAsIndex().Replace(text, "[{$1}");
+        // The result of a function of a package, for example logic signed [3:0], keeps its own sign and width next to other values, or turns into x.
+        var signed = PackageFunction().Matches(text).GroupBy(m => m.Groups[2].Value).ToDictionary(g => g.Key, g => g.First().Groups[1].Success);
+        for (var at = 0; PackageCall().Match(text, at) is { Success: true } m; at = m.Index + m.Length)
+        {
+            int to = Closing(text, m.Index + m.Length); if (to < 0) break;
+            if (!signed.TryGetValue(m.Groups[1].Value, out var sign) || text[..m.Index].EndsWith('{') && text[to..].StartsWith(")}")) continue;
+            text = $"{text[..m.Index]}{(sign ? "$signed(" : "")}{{{text[m.Index..(to + 1)]}}}{(sign ? ")" : "")}{text[(to + 1)..]}";
+        }
+        // Each module and package gets the function, because a constant function may call only functions of its own module. The lines keep their numbers.
+        return !counts ? text : Unit().Replace(text, m => m.Value + " function automatic int icarus_countones(input logic [2047:0] a); icarus_countones = 0; "
+            + "for (int i = 0; i < 2048; i++) if (a[i] === 1'b1) icarus_countones = icarus_countones + 1; endfunction");
     }
 
     /// <summary>The lines to compare. Those with RP come from blocks that may run in any order at the same time.</summary>
