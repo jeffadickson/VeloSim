@@ -1875,6 +1875,7 @@ void wave233_regressions() {
         auto* dx = db.create(UhdmObjectType::Constant);
         dx->parent = op; dx->set_int("VpiSize", 32); dx->set_int("VpiConstType", UhdmVpi::VpiDecConst);
         dx->set_string("VpiValue", "DEC:x");
+        dx->set_string("VpiDecompile", "'dx"); // Both front ends give the source text: only a literal without a size fills 68 bits.
         op->add_list_ref("Operands", hx); op->add_list_ref("Operands", dx);
         ca->set_ref("Lhs", lr); ca->set_ref("Rhs", op);
         m->add_list_ref("Cont_assigns", ca);

@@ -217,6 +217,13 @@ didn't read the same element. `Sig::place` now marks them. Any new kind of name 
 elements of maps that are arguments or results, a front end fix) and `viewarrays` (arrays with several dimensions behind virtual interfaces, also the front end). Verilator 5.050's -O0
 model of `views` in `viewarrays` crashes, so that text was checked by hand; so was `places` in `mappatterns`, which Verilator doesn't compile.
 
+**Constants calculated by the reader (2026-12-28, Hunter's 1000019682).** `(24'd2048 <= (1'b1 ~^ 1'b1)) ==? 1'b0` was 1: `eval_const_4state` calculated each operand with its own size. It now passes the
+size and sign of the expression down (`constant_in`, `constant_alone`, `compared`); callers that compare an item with a wider value give its width. It handles only the operators listed in
+`only_constants`, others would fail in `self()`. Two more silent faults: `casez (a) 4'b????` matched any wider `a`, because `ext4_const` filled a sized literal's X or Z upwards (now only for
+`ConstVal::open`, a literal without a size, or signed ones), and `===` beside `3'b01x == 3'b10x` took that for X although a known bit differs. Probe `constantsizes`: 90 random expressions as constants,
+variables and parameters. Verilator 5.050 extends signed items of `inside` although another item is unsigned, doesn't extend a signed X or Z, and folds `casez` in constant functions without the
+width of its items: there VeloSim follows the standard.
+
 **Open differences.**
 - `release` of a variable that `always_comb` drives: VeloSim shows the driven value at once. By 10.6.2 it keeps the forced value until the block runs again, as in Verilator.
 - An array that one `always_comb` block shifts after an earlier store to it (`k[0] = a; for (...) k[n] = k[n-1]`, downwards) settles to the end in VeloSim, while the standard keeps old values.
