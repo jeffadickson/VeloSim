@@ -296,6 +296,7 @@ struct ConstVal {
     uint32_t w = 32;
     bool sgn = false;
     bool fill = false; // unbased unsized ('0 / '1)
+    bool open = false; // A based literal without a size that starts with X or Z, which fills any width
     std::vector<uint64_t> a4, b4; // four-state planes (X=(1,1), Z=(0,1)); used only by --4state
     uint64_t v() const { return words.empty() ? 0 : words[0]; }
 };
@@ -6735,6 +6736,7 @@ protected:
             const size_t supplied = group * static_cast<size_t>(std::count_if(rest.begin(), rest.end(),
                 [](char digit) { return digit != '_'; }));
             const bool x = rest[first] == 'x' || rest[first] == 'X';
+            cv.open = c->get_field_string("VpiDecompile").starts_with('\'');
             for (size_t bit = supplied; bit < cv.w; ++bit) {
                 const auto mask = uint64_t{1} << (bit % 64);
                 b4[bit / 64] |= mask;
@@ -14766,7 +14768,7 @@ protected:
     std::string gen_power(Node* base, Node* exponent, uint32_t width, bool sign) {
         const auto ew = self(exponent);
         if (width <= 64 && ew.w <= 64) {
-            const auto two = eval_const_4state(base);
+            const auto two = eval_const_4state(base, width, sign);
             if (two.ok && !two.fill && !const_has_xz(two) && ext4_const(two, width, sign).first[0] == 2) {
                 // A negative exponent becomes a shift by more than 63 bits, which gives zero.
                 const auto by = gen(exponent, ew.w, ew.s);
@@ -16031,8 +16033,9 @@ protected:
     // for casez, or none for case and ===, where such a digit never matches a two-state value.
     enum class Wildcards { None, OnlyZ, All };
 
-    ConstVal item_const(Node* e) {
-        ConstVal k = eval_const_4state(e);
+    // The value of an item, by itself or beside a value of W bits.
+    ConstVal item_const(Node* e, uint32_t W = 0, bool S = false) {
+        ConstVal k = W ? eval_const_4state(e, W, S) : eval_const_4state(e);
         if (!k.ok && e && e->object_type() == OT::RefObj)
             if (Node* param = resolve_ref(e).param) k = parse_const(param);
         return k;
@@ -16093,7 +16096,7 @@ protected:
     // The bits where an item has X or Z digits, as a C++ expression of type ty(W).
     std::string unknown_digits(Node* e, uint32_t W, bool S, Digits digits) {
         if (!holds_unknown(e)) return zeroc(W);
-        if (const ConstVal k = item_const(e); k.ok) return const_expr(digits_of(k, digits), W, S);
+        if (const ConstVal k = item_const(e, W, S); k.ok) return const_expr(digits_of(k, digits), W, S);
         const auto type = e->object_type();
         if (type != OT::Operation) {
             const auto outer = std::exchange(param_digits_, digits);
@@ -16128,7 +16131,7 @@ protected:
     std::string wildcard_test(const std::string& x, Node* e, uint32_t W, bool S, Wildcards wildcards) {
         if (!holds_unknown(e)) return {};
         if (W > 64) any_wide_ = true;
-        if (const ConstVal k = item_const(e); k.ok) {
+        if (const ConstVal k = item_const(e, W, S); k.ok) {
             auto [value, unknown] = ext4_const(k, W, S);
             std::vector<uint64_t> care(value.size());
             bool never = false, always = true;
@@ -16191,7 +16194,7 @@ protected:
                 const unsigned t_bit = (k.w - 1) % 64;
                 const bool top_a = ((k.a4.size() > t_wi ? k.a4[t_wi] : 0ULL) >> t_bit) & 1ULL;
                 const bool top_b = ((k.b4.size() > t_wi ? k.b4[t_wi] : 0ULL) >> t_bit) & 1ULL;
-                if (top_b || Sc) {
+                if (k.open || Sc) { // An operand grows by its sign, not by an X or Z in its top bit.
                     auto fill_tail = [&](std::vector<uint64_t>& v, bool bit) {
                         if (!bit) return;
                         size_t wi = k.w / 64;
@@ -16213,10 +16216,75 @@ protected:
         return {a4, b4};
     }
 
-    ConstVal eval_const_4state(Node* n, int depth = 0) {
-        if (!n || depth > 32) return {};
-        if (Node* cn = resolve_const_node(n)) return parse_const(cn);
-        if (n->object_type() != OT::Operation) return {};
+    // Whether an expression has only constants, as far as constant_in() looks at them.
+    bool only_constants(Node* n, int depth = 0) {
+        if (!n || depth > 32) return false;
+        if (resolve_const_node(n)) return true;
+        if (n->object_type() != OT::Operation) return false;
+        const auto ops = lst(n, "Operands");
+        if (ops.empty()) return false;
+        switch (n->get_field_int("VpiOpType")) {
+            case V::VpiConditionOp:
+                return only_constants(ops[0], depth + 1);
+            case V::VpiConcatOp: case V::VpiMultiConcatOp: case V::VpiCastOp: case V::VpiInsideOp:
+            case V::VpiPlusOp: case V::VpiMinusOp: case V::VpiNotOp: case V::VpiBitNegOp:
+            case V::VpiUnaryAndOp: case V::VpiUnaryNandOp: case V::VpiUnaryOrOp: case V::VpiUnaryNorOp: case V::VpiUnaryXorOp: case V::VpiUnaryXNorOp:
+            case V::VpiAddOp: case V::VpiSubOp: case V::VpiMultOp: case V::VpiDivOp: case V::VpiModOp:
+            case V::VpiBitAndOp: case V::VpiBitOrOp: case V::VpiBitXorOp: case V::VpiBitXNorOp: case V::VpiLogAndOp: case V::VpiLogOrOp:
+            case V::VpiLtOp: case V::VpiLeOp: case V::VpiGtOp: case V::VpiGeOp: case V::VpiEqOp: case V::VpiNeqOp:
+            case V::VpiCaseEqOp: case V::VpiCaseNeqOp: case V::VpiWildEqOp: case V::VpiWildNeqOp:
+                break;
+            default: // Such as the list of a delay, which has no size.
+                return false;
+        }
+        return std::ranges::all_of(ops, [&](Node* op) { return only_constants(op, depth + 1); });
+    }
+
+    // The value of a constant expression that stands alone, such as an argument or a part of a concatenation.
+    ConstVal eval_const_4state(Node* n) {
+        if (Node* cn = n ? resolve_const_node(n) : nullptr) return parse_const(cn);
+        return only_constants(n) ? constant_in(n, self(n), 0) : ConstVal{};
+    }
+
+    // The value of an operand that takes its size and sign from the expression around it (IEEE 1800-2023 11.6):
+    // 1'b1 ~^ 1'b1 has 24 ones beside a value of 24 bits.
+    ConstVal eval_const_4state(Node* n, uint32_t W, bool S) {
+        return only_constants(n) ? constant_in(n, {std::max(W, self(n).w), S}, 0) : ConstVal{};
+    }
+
+    static ConstVal resized(const ConstVal& k, SW as) {
+        ConstVal out;
+        std::tie(out.a4, out.b4) = ext4_const(k, as.w, as.s);
+        out.words = out.a4;
+        for (size_t i = 0; i < out.words.size(); ++i) out.words[i] &= ~out.b4[i];
+        out.w = as.w;
+        out.sgn = as.s;
+        out.ok = true;
+        return out;
+    }
+
+    // The operands of a comparison size each other.
+    SW compared(Node* a, Node* b) {
+        const SW sa = self(a), sb = self(b);
+        return {std::max({sa.w, sb.w, 1u}), sa.s && sb.s};
+    }
+
+    ConstVal constant_in(Node* n, SW as, int depth) {
+        if (!n || depth > 32 || as.w == 0 || as.w > kMaxWidth) return {};
+        ConstVal k;
+        if (Node* cn = resolve_const_node(n)) k = parse_const(cn);
+        else if (n->object_type() == OT::Operation) k = constant_operation(n, as, depth);
+        return k.ok ? resized(k, as) : ConstVal{};
+    }
+
+    // An operand that stands alone.
+    ConstVal constant_alone(Node* n, int depth) {
+        if (Node* cn = n ? resolve_const_node(n) : nullptr) return parse_const(cn);
+        return n ? constant_in(n, self(n), depth) : ConstVal{};
+    }
+
+    // Sums, logic by bits and the choices of a condition are calculated with the size and sign of the whole expression.
+    ConstVal constant_operation(Node* n, SW as, int depth) {
         const int64_t t = n->get_field_int("VpiOpType");
         auto ops = lst(n, "Operands");
         auto append_bits = [](ConstVal& dst, uint32_t& pos, const ConstVal& src) -> bool {
@@ -16237,27 +16305,17 @@ protected:
             return true;
         };
         if (t == V::VpiConditionOp && ops.size() == 3) {
-            const ConstVal chosen = eval_const_4state(ops[0], depth + 1);
+            const ConstVal chosen = constant_alone(ops[0], depth + 1);
             if (!chosen.ok || const_has_xz(chosen)) return {};
             const bool first = std::ranges::any_of(chosen.words, [](uint64_t word) { return word != 0; });
-            const ConstVal arm = eval_const_4state(ops[first ? 1 : 2], depth + 1);
-            const SW type = self(n);
-            if (!arm.ok || type.w == 0 || type.w > kMaxWidth) return {};
-            ConstVal out;
-            std::tie(out.a4, out.b4) = ext4_const(arm, type.w, type.s);
-            out.words = out.a4;
-            for (size_t i = 0; i < out.words.size(); ++i) out.words[i] &= ~out.b4[i];
-            out.w = type.w;
-            out.sgn = type.s;
-            out.ok = true;
-            return out;
+            return constant_in(ops[first ? 1 : 2], as, depth + 1);
         }
         if (t == V::VpiConcatOp && !ops.empty()) {
             std::vector<ConstVal> parts;
             uint64_t tot = 0;
             parts.reserve(ops.size());
             for (Node* op : ops) {
-                ConstVal p = eval_const_4state(op, depth + 1);
+                ConstVal p = constant_alone(op, depth + 1);
                 if (!p.ok || p.fill || p.w == 0) return {};
                 tot += p.w;
                 if (tot > kMaxWidth) return {};
@@ -16276,14 +16334,14 @@ protected:
             return out;
         }
         if (t == V::VpiMultiConcatOp && ops.size() >= 2) {
-            ConstVal rc = eval_const_4state(ops[0], depth + 1);
+            ConstVal rc = constant_alone(ops[0], depth + 1);
             if (!rc.ok || rc.fill || const_has_xz(rc) || rc.w > 64) return {};
             const int64_t rep = const_s64(rc);
             if (rep <= 0 || rep > 65536) return {};
             std::vector<ConstVal> parts;
             uint64_t unit_w = 0;
             for (size_t i = 1; i < ops.size(); ++i) {
-                ConstVal p = eval_const_4state(ops[i], depth + 1);
+                ConstVal p = constant_alone(ops[i], depth + 1);
                 if (!p.ok || p.fill || p.w == 0) return {};
                 unit_w += p.w;
                 if (unit_w > kMaxWidth) return {};
@@ -16305,12 +16363,12 @@ protected:
             return out;
         }
         if ((t == V::VpiWildEqOp || t == V::VpiWildNeqOp) && ops.size() == 2) {
-            ConstVal ka = eval_const_4state(ops[0], depth + 1);
-            ConstVal kb = eval_const_4state(ops[1], depth + 1);
+            const SW both = compared(ops[0], ops[1]);
+            ConstVal ka = constant_in(ops[0], both, depth + 1);
+            ConstVal kb = constant_in(ops[1], both, depth + 1);
             if (!ka.ok || !kb.ok) return {};
-            SW sa = self(ops[0]), sb = self(ops[1]);
-            const uint32_t Wc = std::max({sa.w, sb.w, ka.w, kb.w, 1u});
-            const bool Sc = sa.s && sb.s;
+            const uint32_t Wc = both.w;
+            const bool Sc = both.s;
             auto [aa, ab] = ext4_const(ka, Wc, Sc);
             auto [ba, bb] = ext4_const(kb, Wc, Sc);
             bool any_unk = false;
@@ -16400,16 +16458,16 @@ protected:
             return false;
         };
         if (ops.size() == 1) {
-            if (t == V::VpiPlusOp) return eval_const_4state(ops[0], depth + 1);
+            if (t == V::VpiPlusOp) return constant_in(ops[0], as, depth + 1);
             if (t == V::VpiNotOp) {
-                ConstVal ka = eval_const_4state(ops[0], depth + 1);
+                ConstVal ka = constant_alone(ops[0], depth + 1);
                 if (!ka.ok) return {};
                 if (is_known_zero_4(ka)) return make_4state_1bit(true, 1ULL);
                 if (is_known_nonzero_4(ka)) return make_4state_1bit(true, 0ULL);
                 return make_4state_1bit(false, 0ULL);
             }
             if (t == V::VpiBitNegOp) {
-                ConstVal ka = eval_const_4state(ops[0], depth + 1);
+                ConstVal ka = constant_in(ops[0], as, depth + 1);
                 if (!ka.ok || ka.fill) return {};
                 const uint32_t w = std::max<uint32_t>(ka.w, 1u);
                 const size_t nw = std::max<size_t>((w + 63u) / 64u, 1u);
@@ -16428,7 +16486,7 @@ protected:
                 return out;
             }
             if (t == V::VpiMinusOp) {
-                ConstVal ka = eval_const_4state(ops[0], depth + 1);
+                ConstVal ka = constant_in(ops[0], as, depth + 1);
                 if (!ka.ok || ka.fill) return {};
                 const uint32_t w = std::max<uint32_t>(ka.w, 1u);
                 if (const_has_xz(ka)) return make_4state_allx(w);
@@ -16438,7 +16496,7 @@ protected:
             if (t == V::VpiUnaryAndOp || t == V::VpiUnaryNandOp ||
                 t == V::VpiUnaryOrOp || t == V::VpiUnaryNorOp ||
                 t == V::VpiUnaryXorOp || t == V::VpiUnaryXNorOp) {
-                ConstVal ka = eval_const_4state(ops[0], depth + 1);
+                ConstVal ka = constant_alone(ops[0], depth + 1);
                 if (!ka.ok || ka.fill) return {};
                 const uint32_t w = std::max<uint32_t>(ka.w, 1u);
                 bool any0 = false, any1 = false, anyx = false;
@@ -16468,7 +16526,7 @@ protected:
                 return make_4state_1bit(true, t == V::VpiUnaryXNorOp ? (par ^ 1ULL) : par);
             }
             if (t == V::VpiCastOp) {
-                ConstVal ka = eval_const_4state(ops[0], depth + 1);
+                ConstVal ka = constant_alone(ops[0], depth + 1);
                 if (!ka.ok) return {};
                 Node* ts = unwrap_ts(ref1(n, "Typespec"));
                 if (ts && (ts->object_type() == OT::RealTypespec || ts->object_type() == OT::ShortRealTypespec ||
@@ -16490,8 +16548,8 @@ protected:
         }
         if (ops.size() == 2) {
             if (t == V::VpiLogAndOp || t == V::VpiLogOrOp) {
-                ConstVal ka = eval_const_4state(ops[0], depth + 1);
-                ConstVal kb = eval_const_4state(ops[1], depth + 1);
+                ConstVal ka = constant_alone(ops[0], depth + 1);
+                ConstVal kb = constant_alone(ops[1], depth + 1);
                 if (!ka.ok || !kb.ok) return {};
                 if (t == V::VpiLogAndOp) {
                     if (is_known_zero_4(ka) || is_known_zero_4(kb)) return make_4state_1bit(true, 0ULL);
@@ -16504,12 +16562,12 @@ protected:
                 }
             }
             if (t == V::VpiBitAndOp || t == V::VpiBitOrOp || t == V::VpiBitXorOp || t == V::VpiBitXNorOp) {
-                ConstVal ka = eval_const_4state(ops[0], depth + 1);
-                ConstVal kb = eval_const_4state(ops[1], depth + 1);
+                const SW both = as;
+                ConstVal ka = constant_in(ops[0], both, depth + 1);
+                ConstVal kb = constant_in(ops[1], both, depth + 1);
                 if (!ka.ok || !kb.ok) return {};
-                SW sa = self(ops[0]), sb = self(ops[1]);
-                const uint32_t Wc = std::max({sa.w, sb.w, ka.w, kb.w, 1u});
-                const bool Sc = sa.s && sb.s;
+                const uint32_t Wc = both.w;
+                const bool Sc = both.s;
                 auto [aa, ab] = ext4_const(ka, Wc, Sc);
                 auto [ba, bb] = ext4_const(kb, Wc, Sc);
                 const size_t nw = aa.size();
@@ -16543,12 +16601,12 @@ protected:
                 return out;
             }
             if (t == V::VpiAddOp || t == V::VpiSubOp || t == V::VpiMultOp || t == V::VpiDivOp || t == V::VpiModOp) {
-                ConstVal ka = eval_const_4state(ops[0], depth + 1);
-                ConstVal kb = eval_const_4state(ops[1], depth + 1);
+                const SW both = as;
+                ConstVal ka = constant_in(ops[0], both, depth + 1);
+                ConstVal kb = constant_in(ops[1], both, depth + 1);
                 if (!ka.ok || !kb.ok) return {};
-                SW sa = self(ops[0]), sb = self(ops[1]);
-                const uint32_t Wc = std::max({sa.w, sb.w, ka.w, kb.w, 1u});
-                const bool Sc = sa.s && sb.s;
+                const uint32_t Wc = both.w;
+                const bool Sc = both.s;
                 if (const_has_xz(ka) || const_has_xz(kb)) return make_4state_allx(Wc);
                 if (Wc > 64) return {};
                 auto [aa, ab] = ext4_const(ka, Wc, Sc);
@@ -16581,17 +16639,26 @@ protected:
             }
             if (t == V::VpiLtOp || t == V::VpiLeOp || t == V::VpiGtOp || t == V::VpiGeOp ||
                 t == V::VpiEqOp || t == V::VpiNeqOp || t == V::VpiCaseEqOp || t == V::VpiCaseNeqOp) {
-                ConstVal ka = eval_const_4state(ops[0], depth + 1);
-                ConstVal kb = eval_const_4state(ops[1], depth + 1);
+                const SW both = compared(ops[0], ops[1]);
+                ConstVal ka = constant_in(ops[0], both, depth + 1);
+                ConstVal kb = constant_in(ops[1], both, depth + 1);
                 if (!ka.ok || !kb.ok) return {};
-                SW sa = self(ops[0]), sb = self(ops[1]);
-                const uint32_t Wc = std::max({sa.w, sb.w, ka.w, kb.w, 1u});
-                const bool Sc = sa.s && sb.s;
+                const uint32_t Wc = both.w;
+                const bool Sc = both.s;
                 auto p0 = ext4_const(ka, Wc, Sc);
                 auto p1 = ext4_const(kb, Wc, Sc);
                 if (t == V::VpiCaseEqOp || t == V::VpiCaseNeqOp) {
                     const bool eq = (p0 == p1);
                     return make_4state_1bit(true, (eq != (t == V::VpiCaseNeqOp)) ? 1ULL : 0ULL);
+                }
+                if (t == V::VpiEqOp || t == V::VpiNeqOp) { // A pair of known bits that differ decides, whatever the X and Z digits stand for.
+                    bool differ = false, unknown = false;
+                    for (size_t i = 0; i < p0.first.size(); ++i) {
+                        const uint64_t open = p0.second[i] | p1.second[i];
+                        differ |= ((p0.first[i] ^ p1.first[i]) & ~open) != 0;
+                        unknown |= open != 0;
+                    }
+                    return make_4state_1bit(differ || !unknown, differ == (t == V::VpiNeqOp) ? 1ULL : 0ULL);
                 }
                 if (const_has_xz(ka) || const_has_xz(kb)) return make_4state_1bit(false, 0ULL);
                 if (Wc > 64) return {};
@@ -16602,9 +16669,7 @@ protected:
                     return static_cast<int64_t>(((v & ((1ULL << w) - 1ULL)) ^ m) - m);
                 };
                 bool r = false;
-                if (t == V::VpiEqOp) r = (p0.first[0] == p1.first[0]);
-                else if (t == V::VpiNeqOp) r = (p0.first[0] != p1.first[0]);
-                else if (Sc) {
+                if (Sc) {
                     const int64_t x = sext_c(p0.first[0], Wc), y = sext_c(p1.first[0], Wc);
                     r = (t == V::VpiLtOp) ? (x < y) : (t == V::VpiLeOp) ? (x <= y) : (t == V::VpiGtOp) ? (x > y) : (x >= y);
                 } else {
@@ -16615,17 +16680,14 @@ protected:
             }
         }
         if (t == V::VpiInsideOp && ops.size() >= 2) {
-            ConstVal lhs = eval_const_4state(ops[0], depth + 1);
-            if (!lhs.ok) return {};
-            SW sa = self(ops[0]);
             bool saw_x = false;
             for (size_t i = 1; i < ops.size(); ++i) {
                 if (!ops[i] || ops[i]->object_type() == OT::Range) return {};
-                ConstVal it = eval_const_4state(ops[i], depth + 1);
-                if (!it.ok) return {};
-                SW sb = self(ops[i]);
-                const uint32_t Wc = std::max({sa.w, sb.w, lhs.w, it.w, 1u});
-                const bool Sc = sa.s && sb.s;
+                const SW both = compared(ops[0], ops[i]);
+                const ConstVal lhs = constant_in(ops[0], both, depth + 1), it = constant_in(ops[i], both, depth + 1);
+                if (!lhs.ok || !it.ok) return {};
+                const uint32_t Wc = both.w;
+                const bool Sc = both.s;
                 auto [aa, ab] = ext4_const(lhs, Wc, Sc);
                 auto [ba, bb] = ext4_const(it, Wc, Sc);
                 bool mismatch = false, any_unk = false;
@@ -16646,8 +16708,8 @@ protected:
     }
 
     std::string emit_case_xz_const_eq(Node* a_node, Node* b_node, uint32_t Wc, bool Sc, bool neq) {
-        ConstVal ka = eval_const_4state(a_node);
-        ConstVal kb = eval_const_4state(b_node);
+        ConstVal ka = eval_const_4state(a_node, Wc, Sc);
+        ConstVal kb = eval_const_4state(b_node, Wc, Sc);
         if (!const_has_xz(ka) && !const_has_xz(kb)) return "";
         if (ka.ok && kb.ok) {
             const bool eq = (ext4_const(ka, Wc, Sc) == ext4_const(kb, Wc, Sc));
