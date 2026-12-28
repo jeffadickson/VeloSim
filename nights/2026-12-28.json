@@ -3189,6 +3189,123 @@
      "269184: if (_marked & 0xff0000000000ULL) _now = (_now & 0xffff00ffffffffffULL) | static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>(static_cast<uint64_t>(s47641_clk) & 1u))) << 40 | static_cast<uint64_t>(static_cast<uint8_t>(static_cas": 0.3,
      "28430: _coro_sched.call_after(_coro_now(), 50ULL, [](void* m) { static_cast<_Self*>(m)->_clock_0(); }, this, _clock_0_touches);": 0.2
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 1.61,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.58,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 55109,
+    "only_velosim": 8462,
+    "only_verilator": 3,
+    "bytes": 17507316
+   }
+  },
+  "Vortex": {
+   "program": "sgemm",
+   "started": "01:13",
+   "build": {
+    "velosim": {
+     "elaborate": 2.3,
+     "generate": 27.7,
+     "compile": 21.0
+    },
+    "verilator": {
+     "verilate": 26.0,
+     "compile": 76.7
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    507,
+    507,
+    507,
+    507
+   ],
+   "check": {
+    "cycles": 40897
+   },
+   "speed": {
+    "velosim": {
+     "rate": 115396.73354277146,
+     "slowest": 112727.04929135903,
+     "fastest": 117507.08993864848,
+     "cycles": 403613,
+     "seconds": 3.498,
+     "start": 0.064,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 84910.62652274984,
+     "slowest": 83419.40730363333,
+     "fastest": 86057.0882734162,
+     "cycles": 346313,
+     "seconds": 4.079,
+     "start": 0.002,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.05,
+    "windows_before": 21.0,
+    "windows_between": [
+     16.0,
+     21.0,
+     45.0,
+     25.0
+    ],
+    "others": 0.04,
+    "windows_after": 18.0
+   },
+   "hot": {
+    "samples": 885,
+    "functions": {
+     "snap0": 4.2,
+     "mark_readers<unsigned short, 12672UL, 1209UL, 1116UL>": 3.6,
+     "library (library)": 3.4,
+     "void vsim_rt::commit_groups<false, Vt::NbaRegs0, 76ul, 1209ul, 1116ul>": 3.1,
+     "eval_p0": 2.9,
+     "_settle_after": 2.6,
+     "_clocked37": 2.3,
+     "_settle_part9": 1.9,
+     "to_ullong": 1.6,
+     "_settle_part7": 1.5
+    },
+    "lines": {
+     "488: template <class T, size_t N> static inline uint64_t vsim_ard(const std::array<T, N>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo); return k < N ? static_cast<uint64_t>(a[k]) : 0ULL; }": 0.6,
+     "126986: N0.s12710_inp_pipe_operands_q = static_cast<vsim_rt::Wide<96>>((N0.s12710_inp_pipe_operands_q & _pending12815) | (R0.s12710_inp_pipe_operands_q & ~_pending12815));": 0.5,
+     "135603: for (int _it = 0; _run[16] | _run[17] | _run[18] | _run[19] | _run[20] | _run[21] | _run[22] | _run[23] | _run[24] | _run[25] | _run[26] | _run[27] | _run[28] | _run[29] | _run[30] | _run[31] | _run[32] | _run[33] | _run[34] | _run[35]; ++_": 0.3,
+     "177681: N0.s10137_out_pipe_valid_q = static_cast<uint16_t>((static_cast<uint64_t>(N0.s10137_out_pipe_valid_q) & ~_t126854) | (((static_cast<uint64_t>(((static_cast<uint64_t>(s7613_reset_o) != 0) ? 0x0ULL : ((static_cast<uint64_t>(static_cast<uint64": 0.3,
+     "186466: if (!_finishing && _coro_sched.has_timed_at(_now)) { _coro_sched.resume_timed(_now); _coro_settle(); continue; }": 0.3,
+     "22224: N0.s4953_used_r = static_cast<uint16_t>(static_cast<uint64_t>(s4954_used_n));": 0.3,
+     "40: [[gnu::always_inline]] void push_back(T&& w) { word_ |= bit_; std::vector<T>::push_back(std::move(w)); }": 0.3,
+     "125466: if (_own & 0x8ULL) {": 0.3,
+     "174752: N0.s9361_inp_pipe_valid_q = static_cast<uint8_t>((static_cast<uint64_t>(N0.s9361_inp_pipe_valid_q) & ~_t121650) | (((static_cast<uint64_t>(((static_cast<uint64_t>(s7613_reset_o) != 0) ? 0x0ULL : ((static_cast<uint64_t>(static_cast<uint64_t>": 0.3,
+     "60693: { const auto _t114136 = (s4270_data_out);": 0.2
+    }
    }
   }
  },
