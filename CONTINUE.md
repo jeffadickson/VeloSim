@@ -224,6 +224,10 @@ size and sign of the expression down (`constant_in`, `constant_alone`, `compared
 variables and parameters. Verilator 5.050 extends signed items of `inside` although another item is unsigned, doesn't extend a signed X or Z, and folds `casez` in constant functions without the
 width of its items: there VeloSim follows the standard.
 
+**Imports and hidden names (2026-12-28).** Fixed in the front end alone; the probes `importlocal`, `importbodies`, `importrules`, `hiddennames` and `calledscope` are here. They need
+a front end from that morning or newer (its CONTINUE.md, "names and scopes"). Verilator 5.050 differs in one line of `importrules`: with `import c::*; import a::t_t; export *::*;` it exports
+c's t_t, although the single import goes first. It also calls some functions of `importlocal`, `importbodies` and `hiddennames` not constant, so their values were worked out by hand.
+
 **Open differences.**
 - `release` of a variable that `always_comb` drives: VeloSim shows the driven value at once. By 10.6.2 it keeps the forced value until the block runs again, as in Verilator.
 - An array that one `always_comb` block shifts after an earlier store to it (`k[0] = a; for (...) k[n] = k[n-1]`, downwards) settles to the end in VeloSim, while the standard keeps old values.
