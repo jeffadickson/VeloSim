@@ -110,6 +110,7 @@ struct Arr {
     int id = 0;
     std::string cpp;
     bool static_prop = false; // SV `static` class property array
+    bool in_object = false;   // A class property that each object has for itself
     uint32_t ew = 1;
     bool esgn = false;
     int64_t lo = 0;
@@ -1909,6 +1910,7 @@ protected:
                         Arr* a = it->second;
                         a->cpp = "f_" + sanitize(vn);
                         a->static_prop = !v->get_field_bool("VpiAutomatic");
+                        a->in_object = !a->static_prop;
                         if (a->static_prop) a->cpp = "ca" + std::to_string(cp->id) + "_" + sanitize(vn);
                         if (a->static_prop && ref1(v, "Expr")) {
                             a->init = ref1(v, "Expr");
@@ -35611,7 +35613,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         std::set<int> plain;
         for (const auto& sig : sigs_) plain.insert(sig->id);
         for (const auto& a : arrs_)
-            if (lasts_one_call(*a) || cheap_to_compare(*a)) plain.insert(a->id);
+            if (outside_model(*a) || cheap_to_compare(*a)) plain.insert(a->id);
         value_loops_.clear();
         for (const auto& [item, loop] : loop_of_) value_loops_.insert(loop);
         for (const auto& [item, loop] : loop_of_) {
@@ -35623,11 +35625,15 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
     // An array that a function or a block declares for itself. No pass of a settle loop finds what another left there.
     static bool lasts_one_call(const Arr& a) { return a.function_local || a.block_array; }
 
+    // The model has no such array that a settle loop could compare. As with an object's other properties,
+    // the loop goes by the values of the model that follow from it.
+    static bool outside_model(const Arr& a) { return lasts_one_call(a) || a.in_object; }
+
     // A small array of plain values that the model stores itself. A settle loop copies it
     // on every pass, which would cost more than it saves for a memory.
     static bool cheap_to_compare(const Arr& a) {
         constexpr uint64_t max_bits = 32 * 1024;
-        return !a.akind && !a.row && !a.sparse_rows && !a.block_array && !a.function_local && !a.static_prop &&
+        return !a.akind && !a.row && !a.sparse_rows && !outside_model(a) && !a.static_prop &&
             !a.elem_cls && !a.elem_is_str && !a.elem_is_event && !a.elem_mixed_rec && a.elem_vif_def.empty() &&
             a.depth > 0 && static_cast<uint64_t>(a.depth) <= max_bits / std::max<uint32_t>(a.ew, 1);
     }
@@ -35638,7 +35644,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
         for (const auto& sig : sigs_)
             if (ids.contains(sig->id)) o += (o.empty() ? "" : ", ") + sig->cpp;
         for (const auto& a : arrs_)
-            if (ids.contains(a->id) && !lasts_one_call(*a) && !a->is_row && !a->static_prop) o += (o.empty() ? "" : ", ") + a->cpp;
+            if (ids.contains(a->id) && !outside_model(*a) && !a->is_row && !a->static_prop) o += (o.empty() ? "" : ", ") + a->cpp;
         return o;
     }
 
@@ -37010,7 +37016,7 @@ template<class... A> void printf(const char* form, A... args) { std::printf(form
                 std::string save, same;
                 size_t compared = 0;
                 for (const auto& a : arrs_)
-                    if (lasts_one_call(*a)) compared += written.count(a->id);
+                    if (outside_model(*a)) compared += written.count(a->id);
                 auto compare = [&](int id, const std::string& cpp, bool real) {
                     ++compared;
                     const std::string old = "_old" + std::to_string(id);
