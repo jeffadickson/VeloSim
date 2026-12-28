@@ -34,6 +34,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | SHA256 | hashes blocks | 4.85M | 12.55M | 2.58x faster (uncertain) | -3% | skipped | same |
 | ModExp | 1,024-bit exponentiations | 2.83M | 11.25M | 3.98x faster (uncertain) | -1% | skipped | same |
 | FIR-direct | 64 taps, 1 channel | 4.08M | 18.76M | 4.60x faster (uncertain) | +9% | skipped | same |
+| NVDLA | conv | 1.3K | 9.2K | 7.10x faster (uncertain) | +4% | skipped | not compared |
 
 ## Slower than the last time
 
@@ -211,6 +212,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.6%, line `488: template <class T, size_t N> static inline uint64_t vsim_ard(const std::array<T, N>& a, int64_t i, int64_`
   - 0.5%, line `126986: N0.s12710_inp_pipe_operands_q = static_cast<vsim_rt::Wide<96>>((N0.s12710_inp_pipe_operands_q & _pendi`
   - 0.3%, line `135603: for (int _it = 0; _run[16] | _run[17] | _run[18] | _run[19] | _run[20] | _run[21] | _run[22] | _run[23`
+- **NVDLA**: `_settle_after` 13% (was 15%), `std::vector<unsigned int, std::allocator<unsigned int> >::_M_fill_assign` 7% (was 7%), `list_changes<true, Vt::NbaRegs0>` 5% (was 5%), `void vsim_rt::mark_changed<true, Vt::NbaRegs0, 48592ul, 45642ul>` 3% (was 1%), `eval_p0` 3% (was 4%)
+  - 1.7%, line `213: uint64_t bit(int64_t i) const { return (i >= 0 && i < static_cast<int64_t>(Bits)) ? ((w[i >> 6] >> (i & 6`
+  - 1.5%, line `2634172: s33230_r0_dout_tmp.set_u64(_t708362, 1, ((((R0.s33229_collision_ff).bit(vsim_sext(static_cast<uint64_`
+  - 0.8%, line `2641044: s334081_r0_dout_tmp.set_u64(_t784427, 1, ((((R0.s334080_collision_ff).bit(vsim_sext(static_cast<uint6`
 
 ## Uncertain timings
 
@@ -243,5 +248,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - XuanTie-E906: Windows was 31% busy before the runs, Windows was 25% busy after the runs, Windows was up to 22% busy between the runs
 - XuanTie-C906: Windows was 42% busy before the runs, Windows was 26% busy after the runs, Windows was up to 26% busy between the runs
 - Vortex: Windows was 21% busy before the runs, Windows was 18% busy after the runs, Windows was up to 45% busy between the runs
+- NVDLA: Windows was 26% busy before the runs, Windows was 27% busy after the runs, Windows was up to 44% busy between the runs
 
 The run was still going when this was written.
