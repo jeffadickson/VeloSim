@@ -31,7 +31,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | RV32I | Fibonacci loop | 4.48M | 7.91M | 1.77x faster (uncertain) | -0% | skipped | same |
 | FIR-bank | 32 taps, 16 channels | 2.77M | 5.72M | 2.07x faster (uncertain) | +8% | skipped | same |
 | AES | encrypts and decrypts blocks | 3.04M | 6.50M | 2.14x faster (uncertain) | -2% | skipped | same |
-| OpenTitan | cmark | 9.7K | 23.1K | 2.37x faster (uncertain) | -3% | skipped | not compared |
+| OpenTitan | cmark | 9.7K | 23.1K | 2.37x faster (uncertain) | -3% | skipped | differ |
 | SDRAM | random bursts | 3.81M | 9.24M | 2.42x faster (uncertain) | -3% | skipped | same |
 | ChaCha20 | key stream blocks | 4.46M | 11.09M | 2.49x faster (uncertain) | -1% | skipped | same |
 | SHA256 | hashes blocks | 4.85M | 12.55M | 2.58x faster (uncertain) | -3% | skipped | same |
@@ -72,6 +72,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 ## Notes
 
 - NVDLA waveforms: verilate: stopped after 900 s
+- OpenTitan waveforms: 0 chip_sim_tb.u_dut.top_earlgrey.spi_device_passthrough_req [12:0] 0010100000001 != 0010100000000 (not compared with Verilator -O0: compile: stopped after 2400 s)
 
 ## Failures
 
@@ -110,6 +111,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - Vortex (26.1 MB): wavetools same in 0.51 s, WaveForge same in 0.19 s. Values written twice at one time: VeloSim 0, Verilator 0
 - HammerBlade (82.6 MB): wavetools same in 1.40 s, WaveForge same in 0.63 s. Values written twice at one time: VeloSim 0, Verilator 0
 - OpenPiton (24.5 MB): wavetools same in 1.03 s, WaveForge same in 0.44 s. Values written twice at one time: VeloSim 0, Verilator 0
+- OpenTitan (164.6 MB): wavetools differ in 10.48 s, WaveForge differ in 5.49 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -281,5 +283,3 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - HammerBlade: Windows was 29% busy before the runs, Windows was 19% busy after the runs, Windows was up to 29% busy between the runs
 - OpenPiton: Windows was 34% busy before the runs, Windows was 26% busy after the runs, Windows was up to 32% busy between the runs
 - OpenTitan: Windows was 43% busy before the runs, Windows was 16% busy after the runs, Windows was up to 33% busy between the runs
-
-The run was still going when this was written.
