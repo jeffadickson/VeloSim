@@ -2,6 +2,7 @@
 #include "device.hpp"
 #include "to_wgsl.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <fstream>
@@ -24,7 +25,7 @@ MODEL.ll is a test program that velosim_csharp_uhdm --gpu-test wrote, compiled w
   --seed N         the first instance gets this seed, the next one the next (1)
   --step N         cycles per call of the GPU; 0: about a third of a second each (0)
   --backend NAME   vulkan, dx12 or metal (the best one)
-  --heap N         bytes for what one instance allocates (65536)
+  --heap N         bytes for what one instance allocates (8192)
   --copies N       how often a function can call itself (2)
   --size-limit N   largest shader in bytes, with every call in line as drivers do it (1000000)
   --results FILE   one line for each instance: seed, why it stopped, and the words of gpu_result
@@ -55,7 +56,7 @@ std::string stop_text(uint32_t stop, uint32_t detail, const std::vector<std::str
 
 int run(int argc, char** argv) {
     std::string file, backend, results, shader_file;
-    uint32_t instances = 1024, cycles = 1000, seed = 1, step = 0, heap = 65536, copies = 2, size_limit = 1'000'000;
+    uint32_t instances = 1024, cycles = 1000, seed = 1, step = 0, heap = 8192, copies = 2, size_limit = 1'000'000;
     bool interpreted = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];

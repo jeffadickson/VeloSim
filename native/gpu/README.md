@@ -101,5 +101,18 @@ What to know before relying on it:
 | `device.*` | wgpu-native |
 | `../compiler/cpp_codegen_gpu.inc`, `velosim_gpu_test.hpp` | The test program |
 
+On an Intel UHD Graphics 630 (a processor's own GPU, of 2020; Windows, Vulkan) with 65536 instances, in million instance-cycles per second, beside one thread of its
+i5-10505 at -O3 while the PC was fully busy with other work, so the thread is faster on a quiet PC:
+
+| Design | GPU | One thread | First preparation |
+| --- | --- | --- | --- |
+| State machine | 209 | 23.2 | 1.0 s |
+| Small processor, one instruction at a time | 120 | 8.3 | 3.0 s |
+| The same with a pipeline | 95 | 7.3 | 4.8 s |
+| Cache | 26.5 | 4.8 | 3.9 s |
+
+The driver keeps shaders, so the next start takes 0.3 s. `gpu_model_ops` took 88 s once. Use 4096 or more instances: 1024 are too few to be fast. That GPU takes at most 256 MB
+of memory for all instances together. DirectX 12 doesn't work: the HLSL that wgpu v22 writes for arrays is refused (X3017). Use `--backend vulkan` on Windows.
+
 Tests: `gpu_model_ops` (arithmetic, memory, loops, calls, maps) and `gpu_model_design` (a queue that checks itself, right and with a rare fault; needs
 `VELOSIM_CSHARP_CLI`). Both compare the processor, the interpreter and, if there is one, the GPU.

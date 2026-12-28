@@ -353,8 +353,10 @@ each file does. `velosim_csharp_uhdm --gpu-test` writes the test program. Withou
 - `gpu_batch`, `gpu_model_ops`, `gpu_model_design`.
 
 **What comes next.**
-1. A run on the real GPU of the PC: is it right, how long does Intel's driver need for a shader, and is it faster than the processor? Start with `gpu_model_ops`, then `simple`
-   and `cache` with 1024 and more instances. Needs wgpu-native v22 for Windows (the wheel wgpu 0.19.3 for win_amd64 has it); Jeff is asked before it is downloaded.
+1. Done on 2026-12-27: on the PC's Intel UHD Graphics 630 through Vulkan `machine`, `simple`, `pipeline`, `cache` (up to 65536 instances) and `checked` (1024) give the processor's
+   results. The table is in `native/gpu/README.md`. All twelve threads together were not measured, so whether the GPU beats the whole processor is open; it adds to it.
+   The program was built with Clang on Windows: `clang++ -std=c++20 -O2 -DVELOSIM_GPU_HAS_WGPU=1 -I prefix/include native/gpu/model/*.cpp` and an import library made from
+   the DLL's exports. Files: `J:\dev\velosim-gpu-try` and `~/velosim-gpu-try` in WSL. Jeff allowed the download of wgpu-native there.
 2. Then tests of one design by the thousand: Hunter's hardware needs a top module that checks itself in every cycle and takes its program from the seed, such as the simple
    processor beside the one with a pipeline. `tools/Hunter` and `tools/RandomDesigns` belong to the thread "Build Hunter, the random design tester": agree with it first.
 3. Ideas: `real` in software; big helper functions once in the shader instead of at each call; coroutines as state machines.
