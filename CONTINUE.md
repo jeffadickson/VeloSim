@@ -229,6 +229,11 @@ width of its items: there VeloSim follows the standard.
 a front end from that morning or newer (its CONTINUE.md, "names and scopes"). Verilator 5.050 differs in one line of `importrules`: with `import c::*; import a::t_t; export *::*;` it exports
 c's t_t, although the single import goes first. It also calls some functions of `importlocal`, `importbodies` and `hiddennames` not constant, so their values were worked out by hand.
 
+**Patterns in parentheses and in comparisons (2026-12-28).** Random design 72600319 of the 4 AM run: `cb.r <= ##1 ('{f0:a, f1:b});` got a wrong value without a message, as did every pattern
+in parentheses, and `s == s_t'{a:1, b:4}` with items of other sizes. Fixed in the front end alone; probes `parenpatterns` and `patterncompare`, which need a front end from that day or newer.
+The other two designs of that run are Verilator's faults: 72600111 (its build with -O0 agrees with VeloSim) and 72600224 (a weak driver, `assign (weak0, weak1) n = en ? d : 'z`, gives nothing at
+time 0 beside a supply driver that is off: with en = 1 and d = 094 it shows n = 000, and `=== 1'bz`).
+
 **Open differences.**
 - `release` of a variable that `always_comb` drives: VeloSim shows the driven value at once. By 10.6.2 it keeps the forced value until the block runs again, as in Verilator.
 - An array that one `always_comb` block shifts after an earlier store to it (`k[0] = a; for (...) k[n] = k[n-1]`, downwards) settles to the end in VeloSim, while the standard keeps old values.
