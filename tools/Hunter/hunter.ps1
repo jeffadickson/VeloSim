@@ -110,6 +110,7 @@ function Format-Status($r) {
         & $line 'Verilator''s faults' $d.verilator 'known, only counted'
         & $line 'Repeats' $d.repeats 'of a failure that is reported'
         & $line 'Compared with Icarus' ($d.icarus_agrees + $d.icarus_differs) "$($d.icarus_differs) differ"
+        if ($d.arcilator_agrees -or $d.arcilator_differs) { & $line 'And with Arcilator' ($d.arcilator_agrees + $d.arcilator_differs) "$($d.arcilator_differs) differ" }
         & $line 'Being shrunk' $d.pending
         if ($d.gpu -or $d.gpu_designs) { & $line 'On the GPU' $d.gpu_designs "$($d.gpu_wrong) wrong. $(if ($d.gpu) { "On: $(if ($d.gpu_doing) { $d.gpu_doing } else { 'starting' })" } else { 'Off' })" }
         if ($d.faults_of) {

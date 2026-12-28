@@ -269,7 +269,8 @@ issue 310. How it works, how to install it and what it can't check: "Arcilator a
   `CIRCT`. No administrator rights: z3's library comes from Ubuntu's package and goes into the release's own `lib`. For a newer release change `CIRCT_VERSION` and
   `CIRCT_SUM` in `setup.sh`. Otherwise nothing uses Arcilator unless `--against` names it and `CIRCT` is set.
 - To test that part, plant a fault: a folder with links to the programs of the release, but `circt-opt` a script that calls the real one and then, when `-o` names
-  `*.again.mlir`, turns `icmp uge` into `icmp ugt` and `icmp ult` into `icmp ule` with sed. With `CIRCT` set to it, `hunter --count 30 --first 6000000` finds 6000015.
+  `*.again.mlir`, turns `icmp uge` into `icmp ugt` and `icmp ult` into `icmp ule` with sed. With `CIRCT` set to it, `hunter --count 30 --first 6000000` finds 6000015, shrinks it (up to 20 minutes) and
+  reports it. Started again with the real `CIRCT` and without `WORK/cases-ran-on`, it moves it to `done/`, and without `CIRCT` it leaves it in `new/`.
 - To judge a difference: `generator arcilator FOLDER` names the output, the module and the time. Work out the right value from the standard and the testbench, ask
   Verilator and Icarus. Every difference so far was a fault of Arcilator, of CIRCT, or of the first versions of this tool, and none was VeloSim's.
 - To see a fault of the rewriting: `FOLDER/arcilator/MODULE.mlir` is what CIRCT made of the design, `.one`, `.two`, `.three` and `.again.mlir` are the steps after it.

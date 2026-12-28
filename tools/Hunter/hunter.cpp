@@ -447,7 +447,7 @@ static string by_slang(const fs::path& folder) {
 
 // ---------------------------------------------------------------- judging
 
-struct Plan { bool four; string partner; double size; bool plain = false, arcilator = false; };   // plain: a design that Icarus can read. arcilator: compare with it in any case
+struct Plan { bool four; string partner; double size; bool plain = false, arcilator = false; };   // plain: a design that Icarus can read. arcilator: compare with it and not with Verilator
 // One of five designs is working hardware that knows its right answers: a processor, a transform or a state machine (Hardware.cs).
 static bool hardware(long seed) { return seed % 10 == 5 || seed % 10 == 8; }
 static Plan plan(long seed) {
@@ -540,6 +540,16 @@ static vector<Finding> judge(const fs::path& folder, const Plan& p, bool small =
         if (same(m.name, velosim(folder, m, p.four)) && m.name == "share") same(m.name, run_model(folder / m.name, "plain"));
     }
     if (p.four) return found;
+    const auto ask_arcilator = [&](const string& more) {
+        const Outcome o = arcilator(folder);
+        if (o.is_err()) found.push_back({"REFUSED", "arcilator", o.error().kind, brief(o.error().text)});
+        else if (o.value().empty()) found.push_back({"ARCILATOR", "arcilator", "agrees", ""});
+        else found.push_back({"CHECK", "arcilator", "DIFFERENT", o.value() + more});
+    };
+    if (p.arcilator) {   // a cut design may break its own rules, and Verilator is not needed to compare its modules
+        if (works) ask_arcilator("");
+        return found;
+    }
     if (fs::exists(folder / "right.txt")) {   // a design that Verilator gets wrong, with the output that the standard asks for
         if (works) if (const auto d = first_difference(base.value(), read(folder / "right.txt")); !d.empty()) found.push_back({"VELOSIM", "right output", "DIFFERENT", d});
         return found;
@@ -588,12 +598,7 @@ static vector<Finding> judge(const fs::path& folder, const Plan& p, bool small =
                     return found;
                 }
         // It takes little but hardware, and shares no code with the others.
-        if (p.arcilator || (!small && with_arcilator && read(folder / "t.sv").starts_with("// hardware "))) {
-            const Outcome fourth = arcilator(folder);
-            if (fourth.is_err()) found.push_back({"REFUSED", "arcilator", fourth.error().kind, brief(fourth.error().text)});
-            else if (fourth.value().empty()) found.push_back({"ARCILATOR", "arcilator", "agrees", ""});
-            else found.push_back({"CHECK", "arcilator", "DIFFERENT", fourth.value() + " (Verilator agrees with VeloSim)"});
-        }
+        if (!small && with_arcilator && read(folder / "t.sv").starts_with("// hardware ")) ask_arcilator(" (Verilator agrees with VeloSim)");
         // Both may be wrong. An x is no difference, because the others have two states only.
         if (!p.plain) return found;
         const Outcome third = icarus(folder);
@@ -1112,16 +1117,21 @@ static void again(const fs::path& file) {
     fs::create_directories(folder);
     fs::copy_file(file, folder / "t.sv");
     if (const auto right = right_output(file); fs::exists(right)) fs::copy_file(right, folder / "right.txt");
+    // An open difference from Arcilator is gone only when Arcilator agrees. Verilator agreed all along.
+    const auto about = is_open(file) ? read_about(file.parent_path()) : std::nullopt;
+    const bool by_arcilator = about && about->f.partner == "arcilator";
+    if (by_arcilator && !with_arcilator) return (void)fs::remove_all(folder);
     vector<Finding> found;
     for (const char* partner : {"check", "vector"}) {   // -O3 too, because some faults only show there
         if (is_project(file) && partner == string("check")) continue;
         for (int tries = 0; tries < 2; ++tries) {   // a full disk or a busy PC is no finding
             only_the_design(folder);
-            found = judge(folder, {false, partner, 0.3, false});
+            found = judge(folder, {false, partner, 0.3, false, by_arcilator});
             if (std::none_of(found.begin(), found.end(), bad)) break;
         }
         if (std::any_of(found.begin(), found.end(), bad)) break;
     }
+    if (by_arcilator && std::any_of(found.begin(), found.end(), [](auto& f) { return f.group == "REFUSED"; })) return (void)fs::remove_all(folder);   // it says nothing
     const auto f = std::find_if(found.begin(), found.end(), bad);
     static std::mutex one_at_a_time;
     std::lock_guard l(one_at_a_time);
