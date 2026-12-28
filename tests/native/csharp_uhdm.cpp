@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iostream>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -54,7 +55,7 @@ int usage() {
                  "[--no-inline prefix existing-class-dir] [--public-flat-rw] [--four-state] "
                  "[--split-initial basename existing-dir] [--trace] [--no-timing] [--timescale spec] "
                  "[--timescale-override spec] [--no-assert-case] [--no-fold-wires] [--skip-clocked] [--share-code characters] [--learn-groups] [--groups file] [--random-groups number] [--x-assign mode] [--x-initial mode] [--autoflush] [--settle-reads] [--early-disable-iff] [--self-driven] "
-                 "[--systemc class file] [--pins-bv width] [--pins-sc-uint] [--pins-sc-uint-bool] [--pins-sc-biguint] [--pins-uint8] "
+                 "[--gpu-test file] [--gpu-clock names] [--gpu-reset names] [--gpu-seed names] [--gpu-fail names] [--systemc class file] [--pins-bv width] [--pins-sc-uint] [--pins-sc-uint-bool] [--pins-sc-biguint] [--pins-uint8] "
                  "[--vpi product] [--metacomments file] [--vpi-rules file] [--public-depth levels] [--public-params] [--public-ignore] "
                  "[--savable] [--save-state] [--root-access] [--model-name name] [--stats file] [--make-json file] "
                  "[--coverage-{line,toggle,user,expr,fsm,underscore}] [--trace-coverage] [--coverage-keep-modules] "
@@ -177,7 +178,7 @@ int run(int argc, char** argv) {
     bool seen_x_initial = false;
     bool seen_dpi_hdr = false;
     std::string dpi_hdr_path;
-    std::string stats_path, json_path, systemc_path;
+    std::string stats_path, json_path, systemc_path, gpu_path;
     int ts_unit = -9, ts_prec = -12;
     int tso_unit = -9, tso_prec = -12;
     for (int i = 3; i < argc; ) {
@@ -192,6 +193,18 @@ int run(int argc, char** argv) {
             auto& path = arg == "--stats" ? stats_path : json_path;
             if (!path.empty() || i + 1 >= argc || !argv[i + 1][0]) return usage();
             path = argv[i + 1];
+            i += 2;
+        } else if (arg == "--gpu-test") {
+            if (opts.gpu_test || i + 1 >= argc || !argv[i + 1][0]) return usage();
+            opts.gpu_test = true;
+            gpu_path = argv[i + 1];
+            i += 2;
+        } else if (arg == "--gpu-clock" || arg == "--gpu-reset" || arg == "--gpu-seed" || arg == "--gpu-fail") {
+            if (i + 1 >= argc) return usage();
+            auto& names = arg == "--gpu-clock" ? opts.gpu_clocks : arg == "--gpu-reset" ? opts.gpu_resets : arg == "--gpu-seed" ? opts.gpu_seeds : opts.gpu_fails;
+            std::stringstream list(argv[i + 1]);
+            for (std::string name; std::getline(list, name, ',');) if (!name.empty()) names.push_back(name);
+            if (names.empty()) return usage();
             i += 2;
         } else if (arg == "--systemc") {
             if (!systemc_path.empty() || i + 2 >= argc || !argv[i + 1][0] || !argv[i + 2][0] || argv[i + 1] == opts.class_name) return usage();
@@ -382,6 +395,7 @@ int run(int argc, char** argv) {
     }
     if ((opts.vpi_objects && opts.four_state) || (opts.root_access && !opts.vpi_objects) || (opts.savable && opts.four_state)) return usage();
     if (!systemc_path.empty() && opts.four_state) return usage();
+    if (opts.gpu_test && (opts.four_state || opts.emit_vpi || opts.vpi_objects || opts.emit_trace)) return usage();
     if (opts.vpi_objects && opts.emit_vpi) {
         opts.emit_vpi = false; // The object model takes the place of the flat registry.
         opts.vpi_public_flat_rw = true;
@@ -468,6 +482,7 @@ int run(int argc, char** argv) {
         }
         if (!write_new(argv[2], model.header_source)) return 5;
         if (!systemc_path.empty() && !write_new(systemc_path, model.systemc_source)) return 5;
+        if (!gpu_path.empty() && !write_new(gpu_path, model.gpu_test_source)) return 5;
         if (!stats_path.empty() && !write_new(stats_path, velosim::compiler::stats_report(model))) return 5;
         if (!json_path.empty()) {
             velosim::compiler::BuildFiles files{argv[2], {}};

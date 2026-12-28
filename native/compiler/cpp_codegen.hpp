@@ -140,6 +140,13 @@ struct EmitOptions {
     /// Class name of a SystemC module to generate around the model. Empty for none.
     std::string systemc_name;
     SystemCPins systemc_pins;
+    /// Write a test program that runs many instances with random inputs, on a GPU or on the processor (velosim_gpu_test.hpp).
+    /// The model then has only the version of its logic that goes by the clocks: a GPU runs many instances in step, and they
+    /// rarely have the same things to skip.
+    bool gpu_test = false;
+    /// Its clocks, resets ("~" in front: active low), inputs that keep the seed, and outputs that report a failure.
+    /// Clocks and resets are found by their usual names if none are given.
+    std::vector<std::string> gpu_clocks, gpu_resets, gpu_seeds, gpu_fails;
 };
 
 /// Combinational logic that feeds itself, so that one pass over it may not be enough.
@@ -194,6 +201,8 @@ struct EmitResult {
     std::string dpi_header_source;
     /// Header with the SystemC module, when requested. It includes "<class_name>.h" and velosim_systemc.hpp.
     std::string systemc_source;
+    /// The test program for a GPU, when requested. It includes "<class_name>.h" and velosim_gpu_test.hpp.
+    std::string gpu_test_source;
     bool ok() const noexcept { return errors.empty(); }
 };
 

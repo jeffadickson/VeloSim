@@ -60,3 +60,46 @@ cmake --build build-gpu --target velosim-gpu-emit velosim_gpu_tests
 - **Oracle parity:** `gpu_batch` checks every operator against VeloSim's structural runtime
   (`native/rtl/runtime.h`), and checks the scalar oracle, the SoA engine and, when built with
   `wgpu-native` on a machine with an adapter, the GPU against each other bit for bit.
+
+## Running generated models on the GPU (`model/`)
+
+The subset above takes hardly any real design. `velosim-gpu-model` goes another way: it takes the C++ that VeloSim generates for the
+processor, as LLVM IR, and translates it to one WGSL shader. All instances run side by side, each with random inputs from its own seed.
+
+```sh
+vfe-cs --single-unit --top-module dut --uhdm s.uhdm dut.sv
+velosim_csharp_uhdm s.uhdm Vt.h --gpu-test test.cpp --gpu-fail fail
+F="-std=c++26 -O2 -I native/compiler test.cpp"
+clang++ $F -DVELOSIM_ON_GPU -fno-vectorize -fno-slp-vectorize -fno-unroll-loops -S -emit-llvm -o test.ll
+velosim-gpu-model test.ll --instances 4096 --cycles 10000 --results gpu.txt
+clang++ $F -o test && ./test 4096 10000 1 processor.txt      # the same on the processor
+cmp gpu.txt processor.txt
+```
+
+`--gpu-test` writes a program that gives every input port a random value in each cycle. The first clock has a period of 20 time units, all
+others half its speed. Clocks and resets are found by their usual names; otherwise name them with `--gpu-clock a,b` and `--gpu-reset ~a,b`
+(`~`: active low). `--gpu-seed` names inputs that keep the seed, such as one that chooses a random program, and `--gpu-fail` outputs that report a
+failure. Each line of the results has the seed, whether the simulation ended by itself, a hash of all outputs after every cycle in two numbers, the cycles, and the
+first cycle after which a failure was reported, counted from 1, or 0. The model has no waveforms and only the plain version of its logic.
+
+What to know before relying on it:
+
+- **It is the same generated code**, so a difference between GPU and processor is a fault of the translation or of the driver, not of VeloSim. To
+  find faults in VeloSim or in a design, the design has to check itself (`--gpu-fail`), or the seeds of interest are repeated in another simulator.
+- **GPUs have no calls.** Drivers put every function in line, so a design with delays and waits (coroutines) is far too large: the tool says so and
+  gives the size. `initial` blocks without delays are fine. Prints are left out.
+- **No doubles.** `real`, and a few functions like them, stop an instance when it gets there; the results say so (exit code 1).
+- An assertion or a `unique case` that fails ends an instance, as `$stop` does on the processor.
+- Functions that call themselves are written twice (`--copies`), and memory from the heap is limited (`--heap`).
+- Windows resets a GPU that is busy for two seconds, so each call is kept to about a third of a second.
+
+| File | What it does |
+| --- | --- |
+| `llvm_ir.*` | Reads the IR. Pointers are 32-bit byte addresses in the memory of one instance; constants are shared and start at 0x80000000 |
+| `interpret.*` | Runs IR on the processor: the constructor of the model, whose memory every instance starts from, and with `--interpret` the whole test |
+| `to_wgsl.*` | Writes the shader: blocks become loops and conditions, wide numbers arrays of words, calls through pointers a `switch` |
+| `device.*` | wgpu-native |
+| `../compiler/cpp_codegen_gpu.inc`, `velosim_gpu_test.hpp` | The test program |
+
+Tests: `gpu_model_ops` (arithmetic, memory, loops, calls, maps) and `gpu_model_design` (a queue that checks itself, right and with a rare fault; needs
+`VELOSIM_CSHARP_CLI`). Both compare the processor, the interpreter and, if there is one, the GPU.
