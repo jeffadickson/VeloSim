@@ -1,4 +1,5 @@
-// The store of compiled objects and the digest that its keys use.
+// The store of compiled objects and generated models, and the digest that its keys use.
+#include "generator_cache.hpp"
 #include "object_store.hpp"
 #include "sha256.hpp"
 
@@ -12,6 +13,7 @@
 #include <vector>
 
 namespace fs = std::filesystem;
+using velosim::compiler::GeneratorCache;
 using velosim::compiler::ObjectStore;
 using velosim::compiler::Sha256;
 
@@ -129,6 +131,55 @@ int main(int argc, char** argv) {
     check(entries(small).size() == 10, "no second look within ten minutes");
     limited.trim(1 << 20);
     check(entries(small).size() == 4, "but at once after storing much");
+
+    // Generated models
+    const ObjectStore models(root / "models", uintmax_t{1} << 30);
+    const std::string design = (root / "design.uhdm").string(), groups = (root / "groups").string(), rules = (root / "rules").string();
+    const std::string large(GeneratorCache::kSmallestDesign, 'd');
+    write(design, large);
+    write(groups, "1 2 3");
+    const auto cache = [&](std::vector<std::string> options, const ObjectStore& from) {
+        options.insert(options.begin(), {design, "out.h"});
+        return GeneratorCache(options, from);
+    };
+    using vsim_log::Level;
+    const GeneratorCache::Generated made{{{Level::info, "one\n"}, {Level::warning, "12\n\n34\n"}}, "5\n6\nmodel\n"};
+    const std::vector<std::string> usual{"--trace", "--timescale", "1ns/1ps", "--groups", groups};
+    check(!cache(usual, models).find(), "no model yet");
+    cache(usual, models).keep(made);
+    const auto again = cache(usual, models).find();
+    check(again && again->messages == made.messages && again->model == made.model, "the same model and messages come back");
+    check(GeneratorCache({design, "elsewhere.h", "--trace", "--timescale", "1ns/1ps", "--groups", groups}, models).find().has_value(), "another output file");
+    for (const std::vector<std::string>& options : std::vector<std::vector<std::string>>{
+             {}, {"--trace"}, {"--trace", "--timescale", "1ns/1ns", "--groups", groups}, {"--timescale", "1ns/1ps", "--trace", "--groups", groups},
+             {"--four-state", "--timescale", "1ns/1ps", "--groups", groups}})
+        check(!cache(options, models).find() && !cache(options, models).key().empty(), "other options");
+    for (const std::vector<std::string>& options : std::vector<std::vector<std::string>>{
+             {"--coverage-line"}, {"--stats", "s"}, {"--systemc", "a", "b"}, {"--split-initial", "a.cpp", "."}, {"--new-option"}, {"--timescale"},
+             {"--groups", rules}, {"extra"}})
+        check(cache(options, models).key().empty(), "options that no key covers");
+    write(groups, "1 2 4");
+    check(!cache(usual, models).find(), "another content of a file that an option names");
+    write(groups, "1 2 3");
+    check(cache(usual, models).find().has_value(), "the first content again");
+    write(groups, "");
+    check(cache(usual, models).key().empty(), "an empty file");
+    write(groups, "1 2 3");
+    std::string other_design = large;
+    other_design[large.size() / 2] = 'e';
+    write(design, other_design);
+    check(!cache(usual, models).find(), "another design");
+    const GeneratorCache early = cache(usual, models);
+    write(design, large + "x");
+    early.keep(made);
+    write(design, other_design);
+    check(!cache(usual, models).find(), "a design that changed meanwhile isn't kept");
+    write(design, large.substr(1));
+    check(cache(usual, models).key().empty(), "a small design");
+    write(design, large);
+    check(cache(usual, none).key().empty() && !cache(usual, none).find(), "a cache that is off");
+    models.put(cache(usual, models).key(), "2\n2\n4\none\n3\n99\nx");
+    check(!cache(usual, models).find(), "messages that end too early");
 
     fs::remove_all(root);
     if (!failures) std::puts("ok");

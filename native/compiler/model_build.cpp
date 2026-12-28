@@ -77,7 +77,6 @@ constexpr const char* kStartTuning = "-disable-lsr";
 constexpr const char* kRuntime = "velosim_verilated.hpp";
 // Raise this when the layout of the cache changes.
 constexpr const char* kCacheVersion = "4";
-constexpr uintmax_t kStoreSize = uintmax_t{5} << 30;
 
 [[noreturn]] void fail(const std::string& what) { throw std::runtime_error(what); }
 
@@ -325,32 +324,13 @@ std::vector<fs::path> include_folders(const Args& flags) {
     return out;
 }
 
-fs::path cache_root() {
-    if (const std::string set = environment("VELOSIM_CACHE"); !set.empty()) return set;
-#if defined(_WIN32)
-    if (const std::string local = environment("LOCALAPPDATA"); !local.empty()) return fs::path(local) / "velosim" / "cache";
-#else
-    if (const std::string cache = environment("XDG_CACHE_HOME"); !cache.empty()) return fs::path(cache) / "velosim";
-    if (const std::string home = environment("HOME"); !home.empty()) return fs::path(home) / ".cache" / "velosim";
-#endif
-    fail("no folder for the cache, set VELOSIM_CACHE");
-}
-
 class Build {
 public:
     Build(const Args& args, const BuildOptions& options) : command(parse(args)), opt(options) {
         jobs = opt.jobs ? opt.jobs : static_cast<unsigned>(std::strtoul(environment("VELOSIM_JOBS").c_str(), nullptr, 10));
         if (!jobs) jobs = std::max(1u, std::thread::hardware_concurrency());
         reuse = reuse_of(command.flags);
-        uintmax_t size = kStoreSize;
-        if (const std::string set = environment("VELOSIM_CACHE_SIZE"); !set.empty()) {
-            try {
-                size = ObjectStore::parse_size(set);
-            } catch (const std::exception&) {
-                say(Level::warning) << "velosim_build: VELOSIM_CACHE_SIZE isn't a size such as 500M or 5G, using 5G\n";
-            }
-        }
-        if (reuse.possible) store = ObjectStore(cache_root() / "objects", size);
+        if (reuse.possible) store = ObjectStore::of_user();
     }
 
     // Runs the command as it is, only with the object that connects the model to LogForge.

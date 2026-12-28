@@ -7,6 +7,9 @@ import os
 from pathlib import Path
 import shlex
 
+# Tests generate and compile for real: results of earlier builds aren't used, unless VELOSIM_CACHE_SIZE says so.
+os.environ.setdefault("VELOSIM_CACHE_SIZE", "0")
+
 
 def front_end():
     """The program that starts the C# front end, and its first arguments: vfe-cs itself, or .NET with vfe-cs.dll."""
@@ -20,9 +23,7 @@ def divided(model):
     """The words before a Clang command that build the model in several parts, with the runtime compiled ahead.
 
     VELOSIM_SINGLE_FILE=1 keeps the model in one file. Without the tool beside the reader there are no words.
-    Tests compile for real: objects of earlier builds aren't used, unless VELOSIM_CACHE_SIZE says so.
     """
-    os.environ.setdefault("VELOSIM_CACHE_SIZE", "0")
     reader = os.environ.get("VELOSIM_CSHARP_READER")
     tool = Path(reader).with_name("velosim_build") if reader else None
     return [str(tool), "--model", str(model), "--"] if tool and tool.is_file() else []

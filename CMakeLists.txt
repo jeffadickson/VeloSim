@@ -181,6 +181,7 @@ if(VELOSIM_BUILD_COMPILER)
   add_subdirectory("${VELOSIM_VFE_CPP_DIR}" "${CMAKE_BINARY_DIR}/vfe_cpp_build" EXCLUDE_FROM_ALL)
   add_library(velosim_compiler STATIC native/compiler/cpp_codegen.cpp native/compiler/coverage.cpp
     native/compiler/coverage_machines.cpp native/compiler/cpp_pieces.cpp native/compiler/model_build.cpp native/compiler/object_store.cpp
+    native/compiler/generator_cache.cpp
     native/compiler/deep_stack.cpp)
   target_include_directories(velosim_compiler PUBLIC native/compiler)
   find_package(Threads REQUIRED)
@@ -499,7 +500,8 @@ if(VELOSIM_BUILD_COMPILER)
       "-DCC_MODEL=$<TARGET_FILE:velosim_cc>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/model-build-test"
       "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/model_build.cmake")
     set_tests_properties(compiler_model_build PROPERTIES TIMEOUT 1200)
-    add_executable(velosim_object_store_tests tests/native/object_store_tests.cpp native/compiler/object_store.cpp)
+    add_executable(velosim_object_store_tests tests/native/object_store_tests.cpp native/compiler/object_store.cpp
+      native/compiler/generator_cache.cpp)
     target_include_directories(velosim_object_store_tests PRIVATE native/compiler)
     target_compile_features(velosim_object_store_tests PRIVATE cxx_std_20)
     target_link_libraries(velosim_object_store_tests PRIVATE Threads::Threads)
