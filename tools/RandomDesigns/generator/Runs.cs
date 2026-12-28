@@ -32,7 +32,7 @@ public static class Runs
         {
             while (todo.TryDequeue(out var seed))
             {
-                var found = InFolder(sim, seed, Design(seed, size, partners.Contains("four"), partners.Contains("icarus"), with), keep, f => sim.Compare(f, partners), r => r.Any(x => x.Kind != "same"));
+                var found = InFolder(sim, seed, Design(seed, size, partners.Contains("four"), partners.Contains("icarus"), with), keep, f => sim.Compare(f, partners), r => r.Any(x => !x.Kind.StartsWith("same")));
                 lock (counts)
                     foreach (var (partner, kind, detail) in found)
                     {

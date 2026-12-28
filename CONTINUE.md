@@ -255,6 +255,26 @@ time 0 beside a supply driver that is off: with en = 1 and d = 094 it shows n = 
 - Refused with an error: a force of a field over 64 bits (`unsupported force/release target`), a force with a list as target or in a class that follows variables, `let` in constant
   expressions, `localparam` with 5,000 elements by replication, a field `int a[70000]` in a structure.
 
+## Arcilator as an extra opinion (cloud thread "Check VeloSim against Arcilator")
+
+Jeff asked for it on 2026-12-28: a trial of Arcilator, CIRCT's simulator, as one more reference for the random designs, and how good it is. Plan and results:
+issue 310. How it works, how to install it and what it can't check: "Arcilator as one more opinion" in the README of `tools/RandomDesigns`. The code is
+`Arcilator.cs` there, C# like the rest. Nothing of Arcilator is copied into VeloSim.
+
+- Nothing uses it unless `--against` names `arcilator` and `CIRCT` is set. Hunter doesn't use it, and Jeff's PC doesn't have it. That waits for a word from Jeff.
+  To add it: unpack the shared build for Linux in WSL, `apt install libz3-4`, set `CIRCT` in `hunter.sh`, and give it the hardware designs only.
+- To judge a difference: `generator arcilator FOLDER` names the output, the module and the time. Work out the right value from the standard and the testbench, ask
+  Verilator and Icarus. Every difference so far was a fault of Arcilator, of CIRCT, or of the first versions of this tool, and none was VeloSim's.
+- To see a fault of the rewriting: `FOLDER/arcilator/MODULE.mlir` is what CIRCT made of the design, `.one`, `.two`, `.three` and `.again.mlir` are the steps after it.
+- After a new release of CIRCT, try the two faults in the README again. If they are gone, take out the rule for `llhd.sig` in `Build`, and `DeclaredContents`.
+- Found on the way, in VeloSim's speed and not repaired: `plan_copies` in `cpp_codegen_loops.inc` gives up when the design has a process that waits (`use_coro_`). Then every
+  nonblocking store to an array goes through a queue. With `repeat (n) begin #5 clk = 1; #5 clk = 0; end` instead of `always #5 clk = ~clk`, the same results cost 1,898 ns
+  per cycle instead of 132 (FIR-bank), 258 instead of 49 (FIR-direct), 185 instead of 45 (RV32I), 249 instead of 120 (AES), 207 instead of 67 (ChaCha20). Only for
+  FIR-bank was the cause looked at. Such testbenches are common, and the benchmark designs all use the fast form. It belongs to whoever works on `native/compiler`.
+- The speed trial: `/mnt/project-files/arcilator/speed` of the project (the designs, `build.sh`, `clk.sh`, `time2.sh`).
+- Not tried: native Windows, Mac, `shrink --against arcilator`, designs with imported C functions.
+- Ideas that weren't started: running more designs by rewriting vectors whose parts depend on each other, and Arcilator's own waveforms for internal signals.
+
 ## The midnight speed run (thread "Build the nightly speed benchmark")
 
 Goal, in Jeff's words: beat Verilator core for core, one thread, two-state, on programs that run long enough.

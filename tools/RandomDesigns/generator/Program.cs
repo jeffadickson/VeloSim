@@ -13,6 +13,7 @@ const string Help = """
     generator vary FILE SEED                                                    a variation of a small design
     generator own REPOSITORY FOLDER [--skip REGEX]                              one file for each testbench of a repository
     generator icarus FOLDER     what Icarus says about FOLDER/t.sv, in words that go around its known faults (left there as icarus.sv)
+    generator arcilator FOLDER  whether Arcilator agrees on the modules of FOLDER/t.sv's testbench, and which ones it can't run (its files stay in FOLDER/arcilator)
     generator SEED --with hardware:cpu --gpu > gpu.sv                           the same hardware with a module that checks itself instead of a testbench
     generator gpu FROM TO [--with hardware:cpu] [--minutes 10] [--instances 1024] [--cycles 300000] [--backend vulkan] [--out random-gpu] [--mistake]
         runs these on the GPU and repeats failures on the processor. Ends with 0 (right), 1 (failures) or 2 (couldn't run, or time up)
@@ -22,7 +23,8 @@ const string Help = """
         the run in that folder reached and this one didn't
 
     --with: kinds of code that each design should have, such as objects,buses. With "only" in front it has no others.
-    --against: verilator, verilator-O0 (without its optimizer), icarus, trace (records waveforms), save (can save its state), nofold (keeps
+    --against: verilator, verilator-O0 (without its optimizer), icarus, arcilator (each module of the testbench by
+    itself, best with --with hardware), trace (records waveforms), save (can save its state), nofold (keeps
     every wire), share (equal instances share their code), check (stops when skipped logic would have changed something), groups and
     groups2 (the same with made-up groups of logic), O3, vector (O3 with this processor's instructions), gcc, four (four-state, alone).
     """;
@@ -79,6 +81,12 @@ int Run()
             Done(); var (kind, text) = new Simulators().Icarus(folder);
             Console.Write(kind == "ok" ? text : $"{kind}\n{text}"); return kind == "ok" ? 0 : 1;
         }
+        case ["arcilator", var folder]:
+        {
+            Done(); var (kind, text, left) = new Simulators().Arcilator(Path.GetFullPath(folder));
+            Console.WriteLine($"{(kind == "ok" && text == "" ? "same" : kind == "ok" ? "different" : kind)}\n{text}"); foreach (var l in left) Console.WriteLine($"left out: {l}"); return kind == "ok" && text == "" ? 0 : 1;
+        }
+        case ["replay", var folder]: Done(); return Simulators.Replay(folder);
         case ["vary", var file, var s]: Done(); Console.Write(Variation.Of(File.ReadAllText(file), Seed(s))); return 0;
         case ["own", var repository, var to]: { var skip = named.Remove("--skip", out var v) ? v : null; Done(); OwnDesigns.Make(repository, to, skip); return 0; }
         case ["reached", .. var what]:
