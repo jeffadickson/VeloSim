@@ -37961,14 +37961,19 @@ template<class... A> void printf(const char* form, A... args) { std::printf(form
                 // Most steps only move clocks that no process waits for. They take the same steps as below, without
                 // looking for processes that can't be there.
                 const bool clocks = still && !clock_timers_.empty();
-                if (clocks) o += "if (!_moved && _coro_sched.clock_alone(_now)) {\n        snap0();\n        _coro_sched.run_clocks(_now);\n" +
-                                std::string(clocks_store_ || !inertial_.empty() ? "        _coro_check_triggers();\n        if (_coro_sched.busy) _coro_settle();\n" :
+                const auto alone = [&](const char* which, const char* run, bool stores) {
+                    return std::string("if (!_moved && _coro_sched.") + which + "(_now)) {\n        snap0();\n        _coro_sched." + run + ";\n" +
+                                std::string(stores ? "        _coro_check_triggers();\n        if (_coro_sched.busy) _coro_settle();\n" :
                                             "        if (_coro_nba_pending) _coro_settle(0);\n") + "        else if (!_finished) {\n"
                                 "          " + (sva_tick_.empty() ? "" : "_sva_tick();\n          ") + "const int _left = eval_p0();\n          if (" + (sva_waits().empty() ? "" : "(") +
                                 "_left != 1 && (_left || _coro_nba_pending || _coro_sched.busy" + std::string(coro_has_wait_ ? " || _coro_wait_sched.any_to_run()" : "") + ")" +
-                                (sva_waits().empty() ? "" : ") || " + sva_waits()) + ") _coro_settle(_left);\n        }\n      } else {\n      ";
+                                (sva_waits().empty() ? "" : ") || " + sva_waits()) + ") _coro_settle(_left);\n        }\n      } else ";
+                };
+                if (clocks) o += alone("clock_alone", "run_clocks(_now)", clocks_store_ || !inertial_.empty());
+                // A test bench often makes its clock in a process: `repeat (n) begin #5 clk = 1; #5 clk = 0; end`.
+                if (still) o += alone("process_alone", "run_process()", true) + "{\n      ";
                 o += std::string(still ? "if (_moved || !_coro_sched.dyn_trigs.empty()) " : "") + "_coro_check_triggers();\n"
-                     "      if (!_finished) { " + std::string(coro_has_nba_ ? "snap0(); " : "") + "_coro_sched.resume_timed(_now); _coro_settle(); }\n" + (clocks ? "      }\n" : "")
+                     "      if (!_finished) { " + std::string(coro_has_nba_ ? "snap0(); " : "") + "_coro_sched.resume_timed(_now); _coro_settle(); }\n" + (still ? "      }\n" : "")
                      + (commits_early() ? "" : "      if (!_finished) eval_p0();\n") +
                      "      if (!_finished) { for (unsigned _dl = 0; !_finished; ++_dl) {\n        if (_dl == " + std::to_string(kMostSteps) + "u) " +
                      never_settles("processes and variables", kMostSteps) + "\n"

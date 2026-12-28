@@ -1097,7 +1097,7 @@ template <class T, size_t N, bool Whole> struct NbaCopy {
 
     void plan_copies() {
         // plan_settle has ruled out access by name, threads and C code that writes signals. A write through VPI would miss the copy.
-        if (!skips_settle_ || use_coro_ || opts_.savable || opts_.emit_trace) return;
+        if (!skips_settle_ || opts_.savable || opts_.emit_trace || !clocking_blocks_.empty()) return;
         std::unordered_map<int, Arr*> candidates;
         for (const auto& a : arrs_) {
             if (!a->nba || a->akind != 0 || a->ew > 64 || a->static_prop || a->function_local || a->block_array || a->forced || host_writes(a.get()) ||
@@ -1106,6 +1106,7 @@ template <class T, size_t N, bool Whole> struct NbaCopy {
             // Two copied cache lines cost about as much as one queued store.
             if (bytes <= 65536 && bytes <= 128 * a->nba_writes && (bytes <= 256 || a->nba_moving <= 1)) candidates[a->id] = a.get();
         }
+        for (int id : late_writes_) candidates.erase(id);
         if (candidates.empty()) return;
         for (const auto& it : items_)
             if (reaches_objects(it->code)) return;
@@ -1127,6 +1128,19 @@ template <class T, size_t N, bool Whole> struct NbaCopy {
                     stores[a->id].queued |= names(code, "q_" + a->cpp);
                 }
             }
+        }
+        for (size_t i = 0; i < coro_launch_items_.size(); ++i) {
+            const std::string code = reached_code(coro_launch_items_[i].second);
+            if (process_reaches_objects(code)) return;
+            const bool waits = !plain_starts_.contains(coro_init_launches_[i]);
+            std::erase_if(candidates, [&](const auto& c) {
+                const std::string& name = c.second->cpp;
+                const bool direct = names(code, name) && stores_array(code, name);
+                if (direct && waits) return true; // It may store at any time, and what it stores at once would miss the copy.
+                stores[c.first].initial |= direct;
+                stores[c.first].queued |= names(code, "q_" + name);
+                return false;
+            });
         }
         for (const auto& [id, a] : candidates) {
             const Stores by = stores[id];
