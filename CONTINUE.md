@@ -386,7 +386,11 @@ each file does. `velosim_csharp_uhdm --gpu-test` writes the test program. Withou
    the DLL's exports. Files: `J:\dev\velosim-gpu-try` and `~/velosim-gpu-try` in WSL. Jeff allowed the download of wgpu-native there.
 2. Done in the cloud: `generator gpu` (tools/RandomDesigns, `Gpu.cs` and `GpuRuns.cs`) tests the simple processor against the pipeline with random programs, repeats failures on
    the processor and saves them; a planted mistake (`--mistake`) is found. Hunter's thread agreed to this split and connects it to `hunter.cpp` itself, with Hunter's pause and
-   locks. Before that, try it on the PC from WSL with the Windows program as `GPU`. Next kinds: cache against a plain memory, queues, dividers.
+   locks. Tried on the PC from WSL with the Windows program as `GPU`: the planted mistake is found (first wrong cycles the same on both), four correct designs pass. It was slow
+   with 16384 copies, so the default is now 1024 copies for 300000 cycles. A design needs about 40 s before its GPU run: two compilers 28 s, the shader 9 s, front end 2 s.
+   With 1024 copies the GPU does about a third of what all twelve threads do on this design, and it slows them down, so it isn't clear yet that Hunter gains.
+   Next: fewer reads and writes of the shared memory for each cycle (now about 370 reads and 360 writes in the shader's text), then measure again before Hunter calls it.
+   Next kinds: cache against a plain memory, queues, dividers.
 3. Ideas: `real` in software; big helper functions once in the shader instead of at each call; coroutines as state machines.
 
 **Trying it in the cloud.** `export VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json`; wgpu-native from the PyPI wheel wgpu 0.19.3 (`wgpu/resources`, library renamed to
