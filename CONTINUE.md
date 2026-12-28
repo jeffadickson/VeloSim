@@ -374,7 +374,8 @@ each file does. `velosim_csharp_uhdm --gpu-test` writes the test program. Withou
 
 **What comes next.**
 1. Done on 2026-12-27: on the PC's Intel UHD Graphics 630 through Vulkan `machine`, `simple`, `pipeline`, `cache` (up to 65536 instances) and `checked` (1024) give the processor's
-   results. The table is in `native/gpu/README.md`. All twelve threads together were not measured, so whether the GPU beats the whole processor is open; it adds to it.
+   results. The table is in `native/gpu/README.md`. It is 1.3 times all twelve threads for `simple` and 0.4 times for `cache`; together
+   with them it doubles the work for `simple` and slows the threads by a third. Not measured: what that costs Hunter.
    The program was built with Clang on Windows: `clang++ -std=c++20 -O2 -DVELOSIM_GPU_HAS_WGPU=1 -I prefix/include native/gpu/model/*.cpp` and an import library made from
    the DLL's exports. Files: `J:\dev\velosim-gpu-try` and `~/velosim-gpu-try` in WSL. Jeff allowed the download of wgpu-native there.
 2. Done in the cloud: `generator gpu` (tools/RandomDesigns, `Gpu.cs` and `GpuRuns.cs`) tests the simple processor against the pipeline with random programs, repeats failures on

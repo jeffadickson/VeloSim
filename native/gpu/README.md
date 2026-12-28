@@ -111,6 +111,9 @@ i5-10505 at -O3 while the PC was fully busy with other work, so the thread is fa
 | The same with a pipeline | 95 | 7.3 | 4.8 s |
 | Cache | 26.5 | 4.8 | 3.9 s |
 
+Against all twelve threads, busy with Hunter as well: 1.3 times as fast for the small processor, 0.4 times for the cache. Both at once do twice the work of the threads alone for the
+small processor, but the threads get about a third slower, probably because they share the memory. The GPU program itself needs 1% of a thread.
+
 The driver keeps shaders, so the next start takes 0.3 s. `gpu_model_ops` took 88 s once. Use 4096 or more instances: 1024 are too few to be fast. That GPU takes at most 256 MB
 of memory for all instances together. DirectX 12 doesn't work: the HLSL that wgpu v22 writes for arrays is refused (X3017). Use `--backend vulkan` on Windows.
 
