@@ -204,6 +204,12 @@ design work. `--calendar` keeps the old limits: ten tests in `tests/native` chec
 another number without a message in scheduled models (`literal_delay_overflows`); now it is refused. Still open: a delay that is calculated at run time and goes past 2^64 ticks wraps
 silently (`VDelaySched::delay`, and the product with the ticks per unit). Four-state models still refuse such delays (Jeff: "Hold off"). Test: `compiler_scheduled_delays`.
 
+**Stores into places inside functions (2026-12-28).** `drop_unread_variables` removes stores to variables of a function that nothing reads. The names that `cpp_codegen_places.inc` gives to elements
+of nested maps and queues and to maps in structures look like such variables, so `y[1][2] = 5` for `ref int y[int][int]`, or `y.m[1] = 5`, vanished without a message when the function
+didn't read the same element. `Sig::place` now marks them. Any new kind of name without storage of its own must go through `place_sig()`. Probes: `mappatterns` (also patterns for
+elements of maps that are arguments or results, a front end fix) and `viewarrays` (arrays with several dimensions behind virtual interfaces, also the front end). Verilator 5.050's -O0
+model of `views` in `viewarrays` crashes, so that text was checked by hand; so was `places` in `mappatterns`, which Verilator doesn't compile.
+
 **Open differences.**
 - `release` of a variable that `always_comb` drives: VeloSim shows the driven value at once. By 10.6.2 it keeps the forced value until the block runs again, as in Verilator.
 - An array that one `always_comb` block shifts after an earlier store to it (`k[0] = a; for (...) k[n] = k[n-1]`, downwards) settles to the end in VeloSim, while the standard keeps old values.

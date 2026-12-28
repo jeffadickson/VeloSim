@@ -73,6 +73,7 @@ struct Sig {
     bool mixed = false;       // both kinds can meet in one step; commits merge by mask
     bool partly_driven = false; // logic drives some bits of a register; its copy for the next commit follows by mask
     bool local = false;
+    bool place = false; // Names an element or a member of something else, and has no storage of its own
     bool top_port = false;
     Node* string_record = nullptr; // Nominal unpacked input, copied by value.
     Node* mixed_record = nullptr; // Unpacked struct containing string members (_VRec_<id>).
@@ -19627,7 +19628,7 @@ protected:
             Node* const scope = std::exchange(cur_scope_, lscope);
             Sig* const target = resolve_ref(lhs).sig;
             cur_scope_ = scope;
-            if (target && target->local && target->vkind == 0) { // What it reads only counts if the variable is read.
+            if (target && target->local && !target->place && target->vkind == 0) { // What it reads only counts if the variable is read.
                 Access outer = std::exchange(argument_uses_, {});
                 noting_variable_ = true;
                 gen_assign_once(lhs, rhs, blocking, comb, o, in, lscope, rscope);
