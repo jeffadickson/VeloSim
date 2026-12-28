@@ -390,7 +390,7 @@ each file does. `velosim_csharp_uhdm --gpu-test` writes the test program. Withou
    with 16384 copies, so the default is now 1024 copies for 300000 cycles. A design needs about 40 s before its GPU run: two compilers 28 s, the shader 9 s, front end 2 s.
    With 1024 copies the GPU does about a third of what all twelve threads do on this design, and it slows them down, so it isn't clear yet that Hunter gains.
    Being tried: `velosim-gpu-model --registers N` keeps the N busiest words of an instance's memory in registers during a call. It runs the test in the interpreter for 1000 cycles
-   to find them, takes only words whose address every instruction names, and stops an instance (`Stop::Register`) if another address leads to one. The test has to be
+   to find them, takes only words whose address every instruction names, and stops an instance (`Stop::Register`) if another address leads to one; then all run again without registers. On the software GPU 128 registers double the speed. The test has to be
    compiled with `-O3 -fno-vectorize -fno-slp-vectorize -fno-unroll-loops -mllvm -inline-threshold=1000000`, or the model's functions get its address as an argument. In the
    cloud all results stay right (cpu seed 5, 256 instances, 2000 cycles). A cycle of that design needs 173 reads and 116 writes, 157 and 115 with everything in line; the
    64 busiest words take 63% of all uses out of the memory, 128 words 84%. More are possible, but a GPU has only so many registers. If the GPU then doesn't at least match twelve threads, Hunter stays without it.

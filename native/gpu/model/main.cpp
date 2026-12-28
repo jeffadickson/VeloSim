@@ -127,37 +127,45 @@ int run(int argc, char** argv) {
             for (uint32_t w = 0; w < kResults; ++w) std::memcpy(&words[static_cast<size_t>(w) * instances + t], one.bytes.data() + 4 * (result_word + w), 4);
         }
     } else {
-        const ir::Shader shader = ir::to_wgsl(m, "@gpu_run", first, static_cast<int>(copies), registers ? busiest(m, first, seed, registers) : std::vector<uint32_t>{});
-        details = shader.details;
-        ir::resize(first, shader.stack, shader.allocates);
-        if (!shader_file.empty()) {
-            std::ofstream(shader_file) << shader.source;
-            if (results.empty()) return 0;
+        std::vector<uint32_t> in_registers = registers ? busiest(m, first, seed, registers) : std::vector<uint32_t>{};
+        for (;;) {
+            const ir::Shader shader = ir::to_wgsl(m, "@gpu_run", first, static_cast<int>(copies), in_registers);
+            details = shader.details;
+            ir::Memory memory = first;
+            ir::resize(memory, shader.stack, shader.allocates);
+            if (!shader_file.empty()) {
+                std::ofstream(shader_file) << shader.source;
+                if (results.empty()) return 0;
+            }
+            std::cout << "shader_bytes " << shader.source.size() << "\nshader_bytes_inlined " << shader.inlined << std::endl;
+            if (shader.inlined > size_limit) throw std::runtime_error("the shader is too large for a GPU: " + std::to_string(shader.inlined) + " bytes with its calls in line (--size-limit)");
+            const double t0 = clock();
+            Device device(backend);
+            device.load(shader.source, shader.constants);
+            device.start(instances, memory.bytes);
+            const double t1 = clock();
+            double longest = 0;
+            // Windows resets a GPU that is busy for two seconds, so find out how many cycles take a third of one.
+            uint32_t now = step ? step : 1;
+            for (uint32_t at = 0; at < cycles;) {
+                const uint32_t n = std::min(now, cycles - at);
+                const double a = clock();
+                device.run(at, n, seed);
+                const double took = clock() - a;
+                longest = std::max(longest, took);
+                at += n;
+                if (!step) now = static_cast<uint32_t>(std::clamp(n * 0.33 / std::max(took, 1e-5), 1.0, n * 2.0));
+            }
+            const double t2 = clock();
+            state = device.read(0, 2);
+            words = device.read(result_word, kResults);
+            std::cout << "gpu " << device.adapter() << "\nmemory_per_instance " << memory.bytes.size() << "\nprepare_seconds " << t1 - t0 << "\nrun_seconds " << t2 - t1
+                      << "\nlongest_call_seconds " << longest << "\ncycles_per_second " << static_cast<double>(instances) * cycles / (t2 - t1) << "\n";
+            // The short run doesn't show every address. An instance that met a register is worth nothing, so all run again without them.
+            if (in_registers.empty() || std::ranges::find(state.begin(), state.begin() + instances, static_cast<uint32_t>(ir::Stop::Register)) == state.begin() + instances) break;
+            std::cout << "again_without_registers 1\n";
+            in_registers.clear();
         }
-        std::cout << "shader_bytes " << shader.source.size() << "\nshader_bytes_inlined " << shader.inlined << std::endl;
-        if (shader.inlined > size_limit) throw std::runtime_error("the shader is too large for a GPU: " + std::to_string(shader.inlined) + " bytes with its calls in line (--size-limit)");
-        const double t0 = clock();
-        Device device(backend);
-        device.load(shader.source, shader.constants);
-        device.start(instances, first.bytes);
-        const double t1 = clock();
-        double longest = 0;
-        // Windows resets a GPU that is busy for two seconds, so find out how many cycles take a third of one.
-        uint32_t now = step ? step : 1;
-        for (uint32_t at = 0; at < cycles;) {
-            const uint32_t n = std::min(now, cycles - at);
-            const double a = clock();
-            device.run(at, n, seed);
-            const double took = clock() - a;
-            longest = std::max(longest, took);
-            at += n;
-            if (!step) now = static_cast<uint32_t>(std::clamp(n * 0.33 / std::max(took, 1e-5), 1.0, n * 2.0));
-        }
-        const double t2 = clock();
-        state = device.read(0, 2);
-        words = device.read(result_word, kResults);
-        std::cout << "gpu " << device.adapter() << "\nmemory_per_instance " << first.bytes.size() << "\nprepare_seconds " << t1 - t0 << "\nrun_seconds " << t2 - t1
-                  << "\nlongest_call_seconds " << longest << "\ncycles_per_second " << static_cast<double>(instances) * cycles / (t2 - t1) << "\n";
     }
 
     // A simulation can also end without an exception: the last word tells.

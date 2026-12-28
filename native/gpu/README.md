@@ -91,6 +91,9 @@ What to know before relying on it:
 - **No doubles.** `real`, and a few functions like them, stop an instance when it gets there; the results say so (exit code 1).
 - An assertion or a `unique case` that fails ends an instance, as `$stop` does on the processor.
 - Functions that call themselves are written twice (`--copies`), and memory from the heap is limited (`--heap`).
+- **`--registers N`** keeps the N busiest words of an instance's memory in registers during a call. A run of 1000 cycles in the interpreter finds them. Only words
+  whose address is known in advance count, so compile the shader's IR with `-O3 -mllvm -inline-threshold=1000000` as well, or the functions of the model get its address as an
+  argument. If some instance reaches such a word in another way, all of them run again without registers (`again_without_registers 1`).
 - Windows resets a GPU that is busy for two seconds, so each call is kept to about a third of a second.
 
 | File | What it does |

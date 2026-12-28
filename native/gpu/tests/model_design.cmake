@@ -39,6 +39,14 @@ foreach(broken 0 1)
     message(FATAL_ERROR "${text}")
   else()
     must("${CMAKE_COMMAND}" -E compare_files "${o}/native.txt" "${o}/gpu.txt")
+    # Everything in one function, so that addresses are known, and the busiest words in registers.
+    must("${CXX}" -std=c++26 -w -O3 -I "${RUNTIME}" "${o}/test.cpp" -DVELOSIM_ON_GPU -fno-vectorize -fno-slp-vectorize -fno-unroll-loops
+      -mllvm -inline-threshold=1000000 -S -emit-llvm -o "${o}/inline.ll")
+    run("${TOOL}" "${o}/inline.ll" --instances 64 --cycles 300 --registers 32 --results "${o}/registers.txt")
+    if(code OR NOT text MATCHES "registers [1-9]" OR text MATCHES "again_without_registers")
+      message(FATAL_ERROR "Nothing was kept in registers:\n${text}")
+    endif()
+    must("${CMAKE_COMMAND}" -E compare_files "${o}/native.txt" "${o}/registers.txt")
   endif()
   # The fifth of the numbers behind the seed is the cycle in which it failed.
   file(STRINGS "${o}/native.txt" lines)
