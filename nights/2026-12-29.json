@@ -1929,6 +1929,118 @@
      "679: if (_moved & 0x1ULL) {": 1.9,
      "692: if (const bool _on = _timer.step(!_due && !_woken, _ctx ? _ctx->time() : 0); _on != _checks) _use_checks(_on);": 1.9
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.16,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.02,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 32,
+    "only_velosim": 4,
+    "only_verilator": 0,
+    "bytes": 20728106
+   }
+  },
+  "NoC-8x8": {
+   "program": "random flits through 64 routers",
+   "started": "00:29",
+   "build": {
+    "velosim": {
+     "elaborate": 0.4,
+     "generate": 1.5,
+     "compile": 9.1
+    },
+    "verilator": {
+     "verilate": 3.4,
+     "compile": 23.9
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 1028
+   },
+   "speed": {
+    "velosim": {
+     "rate": 72787.16557676064,
+     "slowest": 72443.47257202861,
+     "fastest": 73766.39117802586,
+     "cycles": 310385,
+     "seconds": 4.264,
+     "start": 0.001,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 49057.81260765651,
+     "slowest": 47772.83396598392,
+     "fastest": 49168.595594242724,
+     "cycles": 219300,
+     "seconds": 4.47,
+     "start": 0.002,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.27,
+    "windows_before": 16.0,
+    "windows_between": [
+     24.0,
+     21.0,
+     16.0,
+     20.0
+    ],
+    "others": 0.03,
+    "windows_after": 30.0
+   },
+   "hot": {
+    "samples": 1058,
+    "functions": {
+     "_shared0": 31.8,
+     "_settle_plain0": 19.5,
+     "commit0": 12.7,
+     "library (library)": 1.1,
+     "_clocked43": 0.9,
+     "_clocked51": 0.9,
+     "_clocked13": 0.9,
+     "_clocked2": 0.9,
+     "_clocked26": 0.9,
+     "_clocked53": 0.8
+    },
+    "lines": {
+     "98: if constexpr (Whole && sizeof(next) <= 256) now = next;": 7.9,
+     "89: bool empty() const { return first >= end; }": 3.8,
+     "23628: v17 = static_cast<uint64_t>(((((vsim_slice_shr(static_cast<uint64_t>(v1), static_cast<int64_t>(vsim_sext((static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(3), 32)) * static_cast<uint64_t>(vsim_sext(0x3ULL, 32))), 64))) & 0x7ULL)) == 4U": 0.9,
+     "100: first = N;": 0.8,
+     "23702: v18 = static_cast<uint64_t>(((((vsim_slice_shr(static_cast<uint64_t>(v1), static_cast<int64_t>(vsim_sext((static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(4), 32)) * static_cast<uint64_t>(vsim_sext(0x3ULL, 32))), 64))) & 0x7ULL)) == 4U": 0.5,
+     "23480: v15 = static_cast<uint64_t>(((((vsim_slice_shr(static_cast<uint64_t>(v1), static_cast<int64_t>(vsim_sext((static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(1), 32)) * static_cast<uint64_t>(vsim_sext(0x3ULL, 32))), 64))) & 0x7ULL)) == 4U": 0.4,
+     "23406: v7 = static_cast<uint64_t>(((((vsim_slice_shr(static_cast<uint64_t>(v1), static_cast<int64_t>(vsim_sext((static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(0), 32)) * static_cast<uint64_t>(vsim_sext(0x3ULL, 32))), 64))) & 0x7ULL)) == 4UL": 0.4,
+     "23554: v16 = static_cast<uint64_t>(((((vsim_slice_shr(static_cast<uint64_t>(v1), static_cast<int64_t>(vsim_sext((static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(2), 32)) * static_cast<uint64_t>(vsim_sext(0x3ULL, 32))), 64))) & 0x7ULL)) == 4U": 0.4,
+     "99917: N0.s4593_last = static_cast<uint16_t>((static_cast<uint64_t>(N0.s4593_last) & ~_t69271) | (((static_cast<uint64_t>((vsim_slice_shr(static_cast<uint64_t>(s4594_grant), static_cast<int64_t>((int64_t{_i69264} * 3))) & 0x7ULL)) >> _t69272) << _": 0.4,
+     "86567: N0.s293_last = static_cast<uint16_t>((static_cast<uint64_t>(N0.s293_last) & ~_t50821) | (((static_cast<uint64_t>((vsim_slice_shr(static_cast<uint64_t>(s294_grant), static_cast<int64_t>((int64_t{_i50814} * 3))) & 0x7ULL)) >> _t50822) << _t50": 0.4
+    }
    }
   }
  },
