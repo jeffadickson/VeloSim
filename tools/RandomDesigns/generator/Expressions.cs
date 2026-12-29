@@ -66,7 +66,7 @@ public sealed partial class Gen
     static List<T> Times<T>(int n, Func<T> make) { var x = new List<T>(n); for (var i = 0; i < n; i++) x.Add(make()); return x; }
     /// <summary>The design of a seed. The same arguments always give the same design.</summary>
     public static string Make(BigInteger seed, double size, bool four, bool knownFaults, bool plain, string with = "") =>
-        with == "lookups" ? LookupChecks.Design(seed, four) :
+        with == "lookups" ? LookupChecks.Design(seed) :
         with.StartsWith("hardware") ? Hardware.Make((long)seed, with) : new Gen(new Choices(seed), seed, size, four, knownFaults, plain, with).Design();
 
     /// <summary>Starts work on a thread with a large stack, because expressions and statements nest.</summary>

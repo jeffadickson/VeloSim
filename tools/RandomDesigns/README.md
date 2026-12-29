@@ -312,9 +312,9 @@ records. The ranges run in opposite directions and can start below zero.
 Checks include signed field arithmetic, startup initialization, whole-record
 `%p` output, an invalid inner index and indices with side effects.
 
-Use `--against four` to compare with the four-state model. That model currently
-refuses structure formatting, so these designs check both unpacked fields
-numerically instead of using `%p`.
+Use `--against four` to compare with the four-state model. Both models check
+the unpacked fields numerically and compare the entire `%p` result with the
+text computed by the generator.
 
 A successful standalone design prints `LOOKUPS_DONE`. A `RULE lookup` line
 reports the failing operation, indices and values. Hunter and `compare` treat

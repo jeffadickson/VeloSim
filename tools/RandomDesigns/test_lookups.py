@@ -19,6 +19,7 @@ with tempfile.TemporaryDirectory() as directory:
     env = dict(os.environ, VERILATOR=str(root / "no-verilator"))
     design = run("42", "--with", "lookups")
     assert design == run("42", "--with", "lookups")
+    assert design == run("42", "--with", "lookups", "--four")
     assert "lookup_grid[row_idx][col_idx].delta" in design
     assert '%p", lookup_fields[row_idx][col_idx]' in design
     assert "lookup_grid" in run("990045", "--size", "0.3")

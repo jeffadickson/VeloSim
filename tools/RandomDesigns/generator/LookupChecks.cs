@@ -15,10 +15,10 @@ static class LookupChecks
         public override string ToString() => $"[{First}:{At(Count - 1)}]";
     }
 
-    public static string Design(BigInteger seed, bool four = false) =>
-        $"// lookup checks, seed {seed}, with lookups\nmodule t;\n{Block(new Choices(seed), four)}\nendmodule\n";
+    public static string Design(BigInteger seed) =>
+        $"// lookup checks, seed {seed}, with lookups\nmodule t;\n{Block(new Choices(seed))}\nendmodule\n";
 
-    public static string Block(Choices random, bool four, bool standalone = true)
+    public static string Block(Choices random, bool standalone = true)
     {
         // Each axis runs in declaration order. Choose opposite directions and
         // varying origins so that a transposition or a reversed range is visible.
@@ -64,17 +64,10 @@ static class LookupChecks
             Check("record", "lookup_grid[row_idx][col_idx].delta + 1", numbers[k] + 1);
             Check("tag", "lookup_grid[row_idx][col_idx].tag_byte", tags[k]);
             lines.Add("`ifndef VERILATOR");
-            // The four-state model cannot yet format a structure with %p.
-            if (four)
-            {
-                Check("hi", "lookup_fields[row_idx][col_idx].hi", numbers[k] & 255);
-                Check("lo", "lookup_fields[row_idx][col_idx].lo", tags[k]);
-            }
-            else
-            {
-                string text = $"'{{hi:'h{numbers[k] & 255:x}, lo:'h{tags[k]:x}}}";
-                lines.Add($"    if ($sformatf(\"%p\", lookup_fields[row_idx][col_idx]) != \"{text}\") $display(\"{Failure}format [%0d][%0d] got %p expected {text}\", row_idx, col_idx, lookup_fields[row_idx][col_idx]);");
-            }
+            Check("hi", "lookup_fields[row_idx][col_idx].hi", numbers[k] & 255);
+            Check("lo", "lookup_fields[row_idx][col_idx].lo", tags[k]);
+            string text = $"'{{hi:'h{numbers[k] & 255:x}, lo:'h{tags[k]:x}}}";
+            lines.Add($"    if ($sformatf(\"%p\", lookup_fields[row_idx][col_idx]) != \"{text}\") $display(\"{Failure}format [%0d][%0d] got %p expected {text}\", row_idx, col_idx, lookup_fields[row_idx][col_idx]);");
             lines.Add("`endif");
         }
         // An invalid inner index can otherwise alias a valid cell in another row.

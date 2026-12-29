@@ -2177,8 +2177,16 @@ private:
                 list += "vsim_rt::FmtArg::string_value(" + gen_str_expr(arg) + ")";
                 continue;
             }
-            if (pattern && !flat_record_format(arg).empty()) unsupported(arg, "four-state %p of a structure");
             const SW type = self(arg);
+            if (pattern) {
+                // Snapshot once for both numeric conversions and the member text.
+                if (auto text = flat_record_text(pattern_type(arg), "_value", type.w, true); !text.empty()) {
+                    list += "[&]() { const auto _value = " + gen4(arg, type.w, type.s) +
+                            "; auto _arg = vsim_rt::fmt_logic(_value, " + BL(type.s) + "); _arg.r = " +
+                            text + "; return _arg; }()";
+                    continue;
+                }
+            }
             if (Node* const domain = pattern || format.find_first_of("sSP") != std::string::npos ? printed_enum4(arg) : nullptr) {
                 list += "[&]() { auto _enum = vsim_rt::fmt_logic(" + gen4(arg, type.w, type.s) + ", " + BL(type.s) + "); if (_enum.k != vsim_rt::FmtArg::LogicBits) switch (_enum.u) { ";
                 for (Node* member : lst(domain, "Enum_consts"))
