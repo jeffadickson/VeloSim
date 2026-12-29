@@ -1,16 +1,18 @@
 # To look at after the speed run 2026-12-29
 
-8 open. The run is still going.
+7 open. The run is still going.
 
-- **BlackParrot** wrong result since 2026-12-26, last run 2026-12-27: check: 5420 cycles, Verilator 5481
-- **NVDLA** waveforms differ since 2026-12-26, last run 2026-12-28: verilate: stopped after 900 s
+- **NVDLA** waveforms differ since 2026-12-26, last run 2026-12-29: verilate: stopped after 900 s
 - **OpenTitan** waveforms differ since 2026-12-26, last run 2026-12-28: 0 chip_sim_tb.u_dut.top_earlgrey.spi_device_passthrough_req [12:0] 0010100000001 != 0010100000000 (not compared with Verilator -O0: compile: stopped after 2400 s)
 - **Caliptra** failed since 2026-12-28, last run 2026-12-29: generate: stopped after 600 s
-- **BlackParrot** failed since 2026-12-28, last run 2026-12-28: elaborate: elaboration error: VFE_UNRESOLVED_RANGE /home/jeffd/velosim-speed/src/rtlmeter/designs/BlackParrot/src/bp/bp_processor.sv:228 the range of a vector isn't constant, or takes too long to calculate
 - **AXI-Crossbar** behind Verilator since 2026-12-25, last run 2026-12-29: 0.92 of Verilator's speed
   - Functions: `eval_p0` 10%, `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 7%, `_settle_part27` 5%
   - 0.5%, line `73663: for (int _it = 0; _run[4] | _run[5] | _run[6] | _run[7] | _run[8] | _run[9] | _run[10] | _run[11] | _ru`
   - 0.5%, line `80449: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x4000ULL)) != 0)) { try { seq748(); } catch (const ModelExit`
+- **BlackParrot** behind Verilator since 2026-12-29, last run 2026-12-29: 0.52 of Verilator's speed
+  - Functions: `_settle_after` 6%, `eval_p0` 5%, `_settle_part24` 2%
+  - 1.3%, line `452322: const bool t0 = (((_rose & 0x1ULL)) != 0);`
+  - 0.6%, line `372678: s6977_t_0 = vsim_rt::vsim_stream_rl<65>(vsim_rt::Wide<65>::zero().put_wide(0, s6966_reversed), 1u);`
 - **HammerBlade** behind Verilator since 2026-12-26, last run 2026-12-28: 0.39 of Verilator's speed
   - Functions: `_settle_after` 8%, `eval_p0` 4%, `_settle_part244` 2%
   - 0.8%, line `363818: for (int _it = 0; _run[244] | _run[245] | _run[246] | _run[247] | _run[248] | _run[249] | _run[250] | `
@@ -20,7 +22,7 @@
   - 0.4%, line `1377452: _now83475_ = vsim_rt::WideJoin<4096>().u64(0, 64, (static_cast<uint64_t>(s79265_data_next_0) | (stati`
   - 0.2%, line `1420978: N0.s111917_allocated_0 = static_cast<uint8_t>((((~(static_cast<uint64_t>(s112315__GEN_95) & static_ca`
 
-## Merges between the good run of 2026-12-27 and that of 2026-12-28: Caliptra, BlackParrot
+## Merges between the good run of 2026-12-27 and that of 2026-12-28: Caliptra
 
 - VeloSim 0eb17aa3 #303: Hunter: four more faults of Verilator
 - VeloSim b4585115 #302: velosim-gpu-model: keep the busiest words in registers
