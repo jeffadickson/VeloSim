@@ -114,6 +114,36 @@
      "431: }": 1.7,
      "67: void put(int64_t i, uint64_t v) { next[static_cast<size_t>(i)] = static_cast<T>(v); }": 1.5
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.04,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.01,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 15,
+    "only_velosim": 7,
+    "only_verilator": 0,
+    "bytes": 1068113
    }
   },
   "FIR-bank": {
@@ -196,6 +226,36 @@
      "368: void _osc_tick() {": 0.5,
      "422: if ((static_cast<uint64_t>(s14_show) != 0)) {": 0.5
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.84,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.2,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 1161,
+    "only_velosim": 69,
+    "only_verilator": 0,
+    "bytes": 83902123
    }
   },
   "FFT-stream": {
@@ -278,6 +338,36 @@
      "2061: for (const Nba& w : q_a135_delay_r) a135_delay_r[w.idx] = static_cast<uint32_t>((static_cast<uint64_t>(a135_delay_r[w.idx]) & ~w.mask) | w.val);": 1.1,
      "2706: q_a306_delay_i.push_back({static_cast<uint32_t>(_t560), _t561, _t562});": 1.1
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.19,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.04,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 618,
+    "only_velosim": 23,
+    "only_verilator": 0,
+    "bytes": 11471731
    }
   },
   "FFT-parallel": {
@@ -360,6 +450,36 @@
      "82: bool empty() const { return first >= end; }": 0.3,
      "13571: s1007_sr = static_cast<uint32_t>(((static_cast<uint64_t>(vsim_sar(vsim_sext((((static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(s1001_ar), 18)) & 0x7ffffULL) + (static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(s1003_br), 18)) & 0x": 0.3
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 2.69,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.9,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 3916,
+    "only_velosim": 269,
+    "only_verilator": 0,
+    "bytes": 242113935
    }
   },
   "RV32I": {
@@ -442,6 +562,36 @@
      "962: q_a28_regs.push_back({static_cast<uint32_t>(_t37), _t38, _t39});": 1.8,
      "866: if (!_did_snap) { if (!_coro_nba_pending) snap0(); _did_snap = true; }": 1.7
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.07,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.01,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 117,
+    "only_velosim": 3,
+    "only_verilator": 0,
+    "bytes": 3351639
    }
   },
   "PicoRV32": {
@@ -524,6 +674,36 @@
      "3718: _seq_group0_83();": 1.3,
      "3713: if (!_did_snap) { if (!_coro_nba_pending) snap0(); _did_snap = true; }": 1.3
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.06,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.02,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 369,
+    "only_velosim": 3,
+    "only_verilator": 0,
+    "bytes": 2850329
    }
   },
   "Servant": {
@@ -606,6 +786,36 @@
      "2710: if (!_did_snap) { if (!_coro_nba_pending) snap0(); _did_snap = true; }": 1.1,
      "3228: if (!_finishing && _coro_sched.has_timed_at(_now)) { _coro_sched.resume_timed(_now); _coro_settle(); continue; }": 0.9
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.1,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.02,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 953,
+    "only_velosim": 3,
+    "only_verilator": 13,
+    "bytes": 1632910
    }
   },
   "VeeR-EH1": {
@@ -688,6 +898,36 @@
      "70014: N0.s26173_Q = static_cast<uint64_t>(vsim_ard(a26175_ram_core, static_cast<int64_t>(static_cast<uint64_t>(s26146_addr_bank_0)), 0));": 0.4,
      "36733: s21159_out = static_cast<uint64_t>((static_cast<uint64_t>(s21159_out) & 0x2ffffffffffffULL) | ((static_cast<uint64_t>(((((((((((((((static_cast<uint64_t>(!(((static_cast<uint64_t>(s21160_i) >> 14) & 1ULL) != 0)) & static_cast<uint64_t>(!(((": 0.3
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 1.11,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.33,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 31072,
+    "only_velosim": 1371,
+    "only_verilator": 40,
+    "bytes": 26098356
    }
   },
   "XuanTie-E902": {
@@ -769,6 +1009,141 @@
      "92256: if ((_now & 0x20000ULL)) _clocked81();": 0.5,
      "6555: if (!_cprev_1_e0 && _cur_e0) _hit = true;": 0.4,
      "85787: void _settle_part26() {": 0.4
+    }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 1.68,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.49,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 13980,
+    "only_velosim": 0,
+    "only_verilator": 5,
+    "bytes": 59831022,
+    "optimized": {
+     "first": "0 tb.x_uart_mnt.sout_flop 1 != 0",
+     "tools": {
+      "wavetools": {
+       "differences": 2,
+       "seconds": 0.71,
+       "all": true,
+       "verdict": "differ",
+       "first": "0 tb.x_uart_mnt.sout_flop 1 != 0"
+      },
+      "WaveForge": {
+       "differences": 2,
+       "seconds": 0.2,
+       "all": true,
+       "verdict": "differ",
+       "first": "0 tb.x_uart_mnt.sout_flop 1 != 0",
+       "duplicates": {
+        "velosim": 0,
+        "verilator": 0
+       }
+      }
+     }
+    }
+   }
+  },
+  "AES": {
+   "program": "encrypts and decrypts blocks",
+   "started": "00:19",
+   "build": {
+    "velosim": {
+     "elaborate": 0.0,
+     "generate": 0.1,
+     "compile": 1.4
+    },
+    "verilator": {
+     "verilate": 0.3,
+     "compile": 9.2
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 25889
+   },
+   "speed": {
+    "velosim": {
+     "rate": 6610565.455246464,
+     "slowest": 6501676.5484542,
+     "fastest": 6672309.590927517,
+     "cycles": 28838843,
+     "seconds": 4.363,
+     "start": 0.001,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 3023540.013104593,
+     "slowest": 2972627.329224974,
+     "fastest": 3050304.8819544683,
+     "cycles": 13095877,
+     "seconds": 4.331,
+     "start": 0.001,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.02,
+    "windows_before": 26.0,
+    "windows_between": [
+     11.0,
+     16.0,
+     23.0,
+     25.0
+    ],
+    "others": 0.03,
+    "windows_after": 16.0
+   },
+   "hot": {
+    "samples": 1087,
+    "functions": {
+     "_settle_plain0": 20.8,
+     "eval_p0": 16.7,
+     "commit0": 12.4,
+     "_settle_part0": 8.4,
+     "_seq_group0_0": 5.2,
+     "_settle_after": 4.8,
+     "fn106_mixcolumns": 4.5,
+     "fn97_mixw": 4.2,
+     "get64": 4.0,
+     "fn177_inv_mixw": 4.0
+    },
+    "lines": {
+     "3410: vsim_rt::copy_registers<NbaRegs0>(R0, N0);": 8.5,
+     "3447: if (t2) { _seq_group0_0(); }": 6.6,
+     "745: lv113_ws2 = static_cast<uint64_t>(fn97_mixw(static_cast<uint64_t>(lv109_w2)));": 3.0,
+     "744: lv112_ws1 = static_cast<uint64_t>(fn97_mixw(static_cast<uint64_t>(lv108_w1)));": 2.0,
+     "3690: if (_finishing) _finished = true;": 1.9,
+     "746: lv114_ws3 = static_cast<uint64_t>(fn97_mixw(static_cast<uint64_t>(lv110_w3)));": 1.8,
+     "743: lv111_ws0 = static_cast<uint64_t>(fn97_mixw(static_cast<uint64_t>(lv107_w0)));": 1.4,
+     "3171: _choose_version();": 1.4,
+     "3181: }": 1.4,
+     "3154: }": 1.3
     }
    }
   }
