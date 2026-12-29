@@ -5,7 +5,8 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 
 | Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Unchanged logic | Waveforms |
 |---|---|---|---|---|---|---|---|
-| BlackParrot | cmark | 50.5K | 26.3K | 1.9x slower (uncertain) | first time | skipped | not compared |
+| HammerBlade | amoadd | 116.2K | 46.3K | 2.5x slower (uncertain) | -9% | skipped | not compared |
+| BlackParrot | cmark | 50.5K | 26.3K | 1.9x slower (uncertain) | first time | skipped | same |
 | XiangShan | cmark | 4.6K | 3.9K | 1.2x slower (uncertain) | +2% | skipped | same |
 | AXI-Crossbar | random bursts, 8 masters, 8 memories | 293.5K | 270.6K | 1.1x slower (uncertain) | +2% | skipped | same |
 | XuanTie-E906 | cmark | 128.0K | 140.0K | 1.09x faster (uncertain) | +4% | skipped | same as Verilator -O0 |
@@ -42,6 +43,13 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 
 ## Where VeloSim is behind, worst first
 
+- **HammerBlade**, 0.40 of Verilator's speed. Functions: `_settle_after` 7%, `eval_p0` 5%, `_settle_part244` 3%
+  - 0.4%, line `30831: }`
+  - 0.4%, line `127856: s15566_r_data_o = vsim_ard_w(a15569_mem, static_cast<int64_t>(static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>(((static_cast<uint64_t>(vsim_sext(0x4ULL, 32) > vsim_sext(0x0ULL, 32)) != 0) ? static_cast<uint64_t>(R0.s15536_ptr`
+  - 0.3%, line `55274: }`
+  - 0.3%, line `28671: }`
+  - 0.3%, line `361188: ++_sva_pass_count;`
+  - 0.3%, line `363820: for (int _it = 0; _run[244] | _run[245] | _run[246] | _run[247] | _run[248] | _run[249] | _run[250] | _run[251] | _run[252] | _run[253] | _run[254] | _run[255] | _run[256] | _run[257] | _run[258] | _run[259] | _run[260] | _run[261] | _run[2`
 - **BlackParrot**, 0.52 of Verilator's speed. Functions: `_settle_after` 6%, `eval_p0` 5%, `_settle_part24` 2%
   - 1.3%, line `452322: const bool t0 = (((_rose & 0x1ULL)) != 0);`
   - 0.6%, line `372678: s6977_t_0 = vsim_rt::vsim_stream_rl<65>(vsim_rt::Wide<65>::zero().put_wide(0, s6966_reversed), 1u);`
@@ -102,6 +110,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - XuanTie-E906 (98.6 MB): wavetools same in 6.11 s, WaveForge same in 1.80 s. Values written twice at one time: VeloSim 0, Verilator 0
 - XuanTie-C906 (17.5 MB): wavetools same in 1.66 s, WaveForge same in 0.56 s. Values written twice at one time: VeloSim 0, Verilator 0
 - Vortex (26.1 MB): wavetools same in 0.49 s, WaveForge same in 0.19 s. Values written twice at one time: VeloSim 0, Verilator 0
+- BlackParrot (85.2 MB): wavetools same in 3.65 s, WaveForge same in 1.74 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -225,6 +234,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 1.3%, line `452322: const bool t0 = (((_rose & 0x1ULL)) != 0);`
   - 0.6%, line `372678: s6977_t_0 = vsim_rt::vsim_stream_rl<65>(vsim_rt::Wide<65>::zero().put_wide(0, s6966_reversed), 1u);`
   - 0.5%, line `286: Wide sar(uint64_t s) const { const bool neg = top_bit(); if (s >= Bits) return neg ? ones() : Wide(); Wid`
+- **HammerBlade**: `_settle_after` 7% (was 8%), `eval_p0` 5% (was 4%), `_settle_part244` 3% (was 2%), `_settle_part245` 2% (was 2%), `_settle_part328` 1% (was 0%)
+  - 0.4%, line `30831: }`
+  - 0.4%, line `127856: s15566_r_data_o = vsim_ard_w(a15569_mem, static_cast<int64_t>(static_cast<uint64_t>(static_cast<uint8_`
+  - 0.3%, line `55274: }`
 
 ## Uncertain timings
 
@@ -258,5 +271,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - Vortex: Windows was 26% busy before the runs, Windows was 20% busy after the runs, Windows was up to 30% busy between the runs
 - NVDLA: Windows was 43% busy before the runs, Windows was 41% busy after the runs, Windows was up to 53% busy between the runs, Verilator's runs went from 964 to 1.2K
 - BlackParrot: Windows was 25% busy before the runs, Windows was 23% busy after the runs, Windows was up to 52% busy between the runs, VeloSim's runs went from 25.5K to 30.8K, Verilator's runs went from 47.4K to 58.5K
+- HammerBlade: Windows was 41% busy before the runs, Windows was 30% busy after the runs, Windows was up to 47% busy between the runs, Verilator's runs went from 101.5K to 126.6K
 
 The run was still going when this was written.
