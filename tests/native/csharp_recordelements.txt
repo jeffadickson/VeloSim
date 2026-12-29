@@ -1,4 +1,11 @@
 constant '{hi:'h5, lo:'h6} '{hi:'h3, lo:'h4}
 index '{hi:'h7, lo:'h8} '{hi:'h3, lo:'h4}
 wide '{data:'h10000000000000001, valid:'h1}
+choice '{hi:'h7, lo:'h8} '{hi:'h3, lo:'h4}
+nested '{hi:'h7, lo:'h8}
+array '{hi:'h7, lo:'h8} '{hi:'hb, lo:'hc}
+folded '{hi:'h5, lo:'h6}
+enum BLUE 2
+signed -1 8 int
+other '{hi:'h5, lo:'h6} '{data:'h1, valid:'h0}
 changed '{hi:'h5, lo:'h6} '{hi:'h1, lo:'h2}

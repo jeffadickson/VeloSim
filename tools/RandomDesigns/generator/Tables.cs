@@ -65,6 +65,22 @@ public sealed partial class Gen
                 default: body.Add(Fold(Number(type, at))); break;
             }
         }
+        // Compare three equivalent reads without relying on the other simulator's transcript.
+        // Use a two-state selector so that ?: and if agree even in a four-state run.
+        foreach (var (x, type, sizes, _) in tables)
+        {
+            if (sizes.Length != 1 || type is "real" or "string") continue;
+            string pick = x + "_pick", expected = x + "_expected";
+            head.Add($"bit {pick};");
+            head.Add($"{type} {expected};");
+            body.Add($"{pick} = {n}[0];");
+            body.Add($"if ({pick}) {expected} = {x}[1]; else {expected} = {x}[0];");
+            string choice = $"({pick} ? {x}[1] : {x}[0])";
+            body.Add($"if ({x}[{pick}] !== {expected} || {choice} !== {expected} || " +
+                $"$sformatf(\"%p\", {x}[{pick}]) != $sformatf(\"%p\", {expected}) || " +
+                $"$sformatf(\"%p\", {choice}) != $sformatf(\"%p\", {expected})) $display(\"RULE table {x} %m %0t\", $time);");
+            break;
+        }
         var reg = new Sig(New("r"), INT, Edges.P); decl.Add($"int {reg.Name} = 0;"); List<string> outside = [$"typedef enum logic [2:0] {{{Join(labels.Select((l, k) => $"{l} = {k * 2}"))}}} {en};"];
         if (cells) outside.AddRange([$"module {of} #(parameter int N = 2, parameter string S[N] = '{{default: \"none\"}}, parameter real R[N] = '{{default: 0.5}}) (input int k, output int o);",
             "  int first;", "  if (R[0] > 1.0 || S[N - 1] == \"none\") initial first = 7; else initial first = S[0].len();", "  assign o = first + S[k].len() * 16 + int'(R[k] * 4) + (S[k] == S[0] ? 1000 : 0);", "endmodule"]);
