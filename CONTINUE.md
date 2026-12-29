@@ -2,6 +2,25 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Conditional expressions and type preservation
+
+Run the C# packed probe `recordelements` with the paired velosim-frontend fix.
+The old front end printed 120 for the chosen pair of nibbles 7 and 8. The probe
+checks field names and values for conditional arms, a folded choice, nested
+$sformatf, package constants, descending and multidimensional ranges, and a
+66-bit record. It also checks enum name/width and signed return arithmetic,
+width and $typename after a cast. No native runtime change.
+
+Hunter's Tables.cs uses the first eligible one-dimensional integral or enum
+table in each group. Compare an indexed read and a conditional with an if/else
+assignment to a typed variable, both by value and by %p. A mismatch prints
+`RULE table`. It draws no extra random numbers. Try generator compare with
+`--with only,tables --size 0.3 --seeds 70008,70015,80010,80015,80028,80038`.
+These matched Verilator 5.050 on Linux. Seed 70001 was refused by Verilator
+on an array pattern and a string parameter but matched VeloSim with
+`--against nofold`. Unpacked record constants stay in the deterministic probe
+because Verilator can crash on the variable index.
+
 ## Hunter
 
 Hunter (`tools/Hunter`, C++) tests VeloSim with random designs all the time on Jeff's PC. The designs, comparison and shrinker are the C# program in
