@@ -174,10 +174,15 @@ nonblocking stream. An array query that can't be answered is an error (`refuse_u
 An argument that is an array of arrays is registered from the hidden variable `vfe.nested_formal.1` in `register_fn` and passed by `nested_argument`. `row_copy` is a
 row or slice as a value, `solved_list` a set of a constraint, `member_values` a set of `inside` elsewhere.
 
+**First two entries revisited, 2026-12-28.** Selected bits and elements on instance arrays work (`instancelanes`), and packed patterns
+in constant arrays and structures work (`arrayconstants`, `packedmembers`). The remaining wrong result was `%p` on an element of an
+unpacked structure array with a variable index. With two 4-bit fields of 7 and 8 it printed 120. The front end now keeps the type
+on the conditional expression for this read. `gen_fmt_list` tries `flat_record_format` on a conditional, and `pattern_type` gets its
+type. An ordinary conditional without a record type emits the same code as before. Probe `recordelements` passed on Linux with Clang 19,
+including package constants and a 66-bit record. Pair with front end `codex/constant-record-print` and merge that first.
+The next two refusals below both reproduce as written, with VFE_UNSUPPORTED_ARRAY_SHAPE and VFE_SEQUENCE_FORMAL.
+
 **Legal code still refused in two-state models, next in this order.**
-- a selected bit or element as the port of an array of instances (`m u[0:2](.clk(c[0]))`, `VFE_INSTANCE_PORT_WIDTH`), found by seed 960012
-- constant arrays whose elements are packed arrays with a pattern of their own (`localparam logic [1:0][7:0] x[2] = '{'{1, 2}, '{3, 4}}`, also as a member of a
-  structure): `FillConstArrayPattern` doesn't know the packed dimensions of an element. `%p` of one element of a constant array of structures prints a number
 - functions that return arrays of arrays (`typedef int q2[$][2]; function q2 f()`), bounded queues as arguments (`int q[$:4]`)
 - two-dimensional rows as values (`int q[$][2]; q = M[1]` with `int M[2][2][2]`), methods on slices (`M[1][1:2].sum()`)
 - a module variable of an unnamed structure type with a queue inside, a slice of a random array in its own constraint

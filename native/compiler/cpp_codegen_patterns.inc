@@ -209,6 +209,7 @@
                 return type;
             }
             case OT::PartSelect:
+            case OT::Operation: // Variable index into a constant array of records
             case OT::Constant: // A record parameter, folded to its bits
                 return ref1(value, "Typespec");
             default:
