@@ -2,6 +2,41 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Mixed records, object handles and Hunter
+
+A four-state record containing a string used to lose the string on assignment
+and print X for the whole record. For example, the fields "red", 5, 1.5 and
+8'h3x should print as `'{name:"red", n:'h5, weight:1.5, data:'h3x}`.
+Rebuild the native reader, the Release RandomDesigns generator and Hunter.
+Use the current C# frontend. The graph already contains the field types.
+
+Gen4 uses the shared mixed-record layout in cpp_codegen.cpp. Each integral
+member has its own Lv storage, with X initialization for logic and coercion
+for two-state fields. Strings, real bits, nested structures and shared
+handles retain separate types. Evaluate a pattern before replacing the
+destination. Use record_slot4 for a selected mixed row to preserve the
+individual axis checks and evaluate the index once. Never register one of
+these objects as a packed VPI signal. cpp_codegen_patterns.inc and
+integral_pattern_writer print members in declaration order. A direct handle
+shows contents. A nested handle shows null or the class name to avoid cycles.
+
+Four-state construction covers simple data classes with the implicit
+no-argument constructor. Inheritance, user constructors, field initializers
+on classes, method calls, class array properties, resizable record members,
+scheduled member updates and mixed VPI exposure remain outside this work.
+The native xvalues_4state probe checks X/Z, copy independence, changed strings,
+live and null handles and invalid or postincremented indices in a 2-D table.
+
+Native Hunter seeds ending in 50 generate `--with mixed-records` and run both state
+models. Seeds ending in 06 and non-plain random table designs also exercise
+mixed record copies, nested fields and 2-D lookups. With the generator and
+environment in tools/RandomDesigns/README.md run
+`compare 41 44 --with mixed-records --against four` without Verilator. The C#
+generator computes literal expected strings. Keep RULE lookup checks and the
+LOOKUPS_DONE marker together on replay. tools/RandomDesigns/test_lookups.py
+also drops a live handle before elaboration. Seed 43 must report child:null
+where t::LookupLeaf was expected and save the design even if models agree.
+
 ## Four-state record formatting
 
 The four-state generator now handles %p and %0p for unpacked records stored
@@ -11,8 +46,7 @@ FmtArg. LogicBits carries X/Z planes and can now carry record text too.
 cpp_codegen_patterns.inc shares the two-state field walk. The four-state path
 slices each member, including wide ones, before formatting so a partial hex
 digit never includes bits from the next field. Keep packed types numeric.
-This change covers flat integral layouts, leaving mixed object layouts and
-other four-state type limitations separate.
+Mixed records use the typed storage described above.
 
 Run the native xvalues_4state probe for mixed %p and %0h, X/Z, a 68-bit
 member, a partial digit and a postincremented table index. Rebuild both

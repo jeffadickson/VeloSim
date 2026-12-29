@@ -40,6 +40,7 @@ public:
         }
         res_.class_name = cls;
         if (!set_time_scale(top)) return std::move(res_);
+        collect_classes(designs[0]);
         collect_udps(designs[0]);
         register_packages_prewalk(designs[0]);
         for (Node* f : lst(designs[0], "Task_funcs")) register_fn(f, designs[0], true);
@@ -245,13 +246,17 @@ private:
     template <class T> static std::string stored4(const T* target, const std::string& val) {
         return two_state4(target) ? "vsim_rt::lv_two_state(" + val + ")" : val;
     }
-    // A real is its bits, a string the C++ one, as in two-state models.
-    static bool plain4(const Sig* s) { return s->vkind == 1 || s->vkind == 2; }
-    static bool plain4(const Arr* a) { return a->elem_is_real || a->elem_is_str; }
-    static std::string type4(const Arr* a) { return a->elem_is_str ? "std::string" : a->elem_is_real ? "uint64_t" : LT(a->ew); }
-    static std::string type4(const Sig* s) { return s->vkind == 1 ? "uint64_t" : s->vkind == 2 ? "std::string" : LT(s->w); }
-    static std::string result4(const Fn* f) { return f->fixed_result ? array_type4(f->fixed_result) : f->ret_str ? "std::string" : f->ret && f->ret->vkind == 1 ? "uint64_t" : LT(f->rw); }
-    static std::string initv(const Arr* a) { return type4(a) + (plain4(a) ? "{}" : two_state4(a) ? "::zero()" : "::allx()"); }
+    // Real bits, strings and mixed records have their own storage. Integral
+    // fields of a mixed record still use Lv so each retains its X/Z planes.
+    static bool plain4(const Sig* s) { return s->vkind == 1 || s->vkind == 2 || s->mixed_record || (s->vkind == 3 && s->cls); }
+    static bool plain4(const Arr* a) { return a->elem_is_real || a->elem_is_str || a->elem_mixed_rec; }
+    std::string type4(const Arr* a) const { return a->elem_mixed_rec ? mixed_rec_defs_.at(a->elem_mixed_rec).cpp_name : a->elem_is_str ? "std::string" : a->elem_is_real ? "uint64_t" : LT(a->ew); }
+    std::string type4(const Sig* s) const {
+        if (s->vkind == 3 && s->cls) return "std::shared_ptr<" + s->cls->cpp + ">";
+        return s->mixed_record ? mixed_rec_defs_.at(s->mixed_record).cpp_name : s->vkind == 1 ? "uint64_t" : s->vkind == 2 ? "std::string" : LT(s->w);
+    }
+    std::string result4(const Fn* f) const { return f->fixed_result ? array_type4(f->fixed_result) : f->ret_str ? "std::string" : f->ret && f->ret->vkind == 1 ? "uint64_t" : LT(f->rw); }
+    std::string initv(const Arr* a) const { return type4(a) + (plain4(a) ? "{}" : two_state4(a) ? "::zero()" : "::allx()"); }
     std::string initv(const Sig* s) const { return plain4(s) ? type4(s) + "{}" : LT(s->w) + (two_state4(s) ? "::zero()" : (s->is_net || implicit_net_ports_.contains(s->id)) && !s->local && !s->top_port ? "::allz()" : "::allx()"); }
 
     // ---------------- reals and strings ----------------
@@ -322,8 +327,57 @@ private:
         }
         return LT(W) + "(vsim_rt::sv_real_to_u64(" + gen_real(n) + "))";
     }
-    // The value that a real or string variable stores.
+    // Use the same per-axis bounds and unknown-index checks as an ordinary store.
+    std::string record_slot4(Node* select, Arr* a) override {
+        const auto lv = parse_lv4(select);
+        return "[&]() -> int64_t { const auto _ix = " + lv.idx +
+               "; if (_ix.x) return -1; const auto _slot = static_cast<uint64_t>(_ix.v) - " +
+               lit(static_cast<uint64_t>(a->lo)) + "; return _slot < " + std::to_string(a->depth) +
+               "ULL ? static_cast<int64_t>(_slot) : -1; }()";
+    }
+
+    std::string record_element4(Node* select, Arr* a) {
+        note_read4(a->id);
+        return record_element_ref(a->cpp, record_slot4(select, a), false);
+    }
+
+    std::string record_logic4(Node* rhs, uint32_t width, Node* type) override {
+        const SW from = self(rhs);
+        const auto w = std::max(width, from.w);
+        const auto value = fit4(gen4(rhs, w, from.s), w, false, width);
+        return packed_2state(type) ? "vsim_rt::lv_two_state(" + value + ")" : value;
+    }
+
+    // Build the entire RHS before assigning. A pattern can read the previous fields.
+    std::string record_value4(Node* type, Node* rhs) {
+        if (rhs && rhs->object_type() == OT::RefObj)
+            if (Sig* s = resolve_ref(rhs).sig; s && same_mixed_record(s->mixed_record, type)) return read4(s);
+        if (rhs && rhs->object_type() == OT::BitSelect)
+            if (Arr* a = base_of(rhs).arr; a && same_mixed_record(a->elem_mixed_rec, type)) return record_element4(rhs, a);
+        std::string body;
+        emit_mixed_record_assign("_rec", type, rhs, cur_scope_, body, "");
+        return "[&]() { " + mixed_rec_defs_.at(type).cpp_name + " _rec{}; " + body + "return _rec; }()";
+    }
+
+    // A data class uses the implicit constructor. Never skip a user constructor.
+    std::string handle4(Cls* type, Node* rhs) {
+        if (rhs && rhs->object_type() == OT::FuncCall && rhs->name() == "new") {
+            if (type->ctor || type->base || !lst(rhs, "Tf_call_args").empty() || !type->arr_fields.empty() ||
+                std::ranges::any_of(type->fields, [](const Sig* f) { return f->init && !f->static_prop; })) {
+                unsupported(rhs, "four-state class constructor or member initializer");
+                return "nullptr";
+            }
+            return "std::make_shared<" + type->cpp + ">()";
+        }
+        if (rhs && rhs->object_type() == OT::RefObj)
+            if (Sig* s = resolve_ref(rhs).sig) read4(s);
+        return gen_cls_expr(rhs, type);
+    }
+
+    // The value that a real, record, handle or string variable stores.
     std::string plain_store4(const Sig* s, Node* rhs) {
+        if (s->vkind == 3 && s->cls) return handle4(s->cls, rhs);
+        if (s->mixed_record) return record_value4(s->mixed_record, rhs);
         return s->vkind == 2 ? gen_str_expr(rhs) : real_store_expr(s->is_shortreal, gen_real(rhs));
     }
 
@@ -506,6 +560,14 @@ private:
     }
 
     std::string gen_self4(Node* n, SW sw) {
+        if (!mixed_rec_order_.empty()) {
+            if (auto m = resolve_mixed_rec_access(n); m.stored_record()) {
+                if (m.root_sig) read4(m.root_sig);
+                if (m.nested_rec || m.cls) return reject_value4(n, sw, "mixed record or handle as a number");
+                if (m.is_packed_slice) return slice_read4(m.expr, m.slice_w, "vsim_rt::lv_idx_const(" + std::to_string(m.slice_lo) + ")");
+                return m.expr;
+            }
+        }
         switch (n->object_type()) {
             case OT::Constant: {
                 ConstVal cv = parse_const(n);
@@ -514,6 +576,7 @@ private:
             }
             case OT::RefObj: {
                 Ref r = resolve_ref(n);
+                if (r.sig && (r.sig->mixed_record || r.sig->vkind == 3)) return reject_value4(n, sw, "mixed record or handle as a number");
                 if (r.sig) return read4(r.sig);
                 if (r.param) {
                     ConstVal cv = parse_const(r.param);
@@ -522,6 +585,10 @@ private:
                 return reject_value4(n,sw,"unresolved reference "+n->name());
             }
             case OT::HierPath: {
+                if (!classes_.empty()) {
+                    if (auto ca = resolve_cls_hier(n); ca.ok && ca.field_sig && !ca.is_slice && !plain4(ca.field_sig))
+                        return ca.expr;
+                }
                 Slice s = resolve_hier(n);
                 if (!s.ok) return reject_value4(n,sw,"unresolved hierarchy "+n->name());
                 if (!s.sig) { // A parameter of another scope, or a field of one
@@ -1176,7 +1243,7 @@ private:
     // ---------------- arrays that last one call or one run of a block ----------------
     std::set<const Arr*> argument_arrs4_;
     bool lasts_one_call4(const Arr* a) const { return a->function_local || a->block_array || argument_arrs4_.contains(a); }
-    static std::string array_type4(const Arr* a) { return "std::vector<" + type4(a) + ">"; }
+    std::string array_type4(const Arr* a) const { return "std::vector<" + type4(a) + ">"; }
     void start_array4(Arr* a, Node* scope, std::string& o, int in, bool comb) {
         const std::string I = ind_s(in), fresh = "(" + std::to_string(a->depth) + "u, " + initv(a) + ")";
         if (a->akind) {
@@ -1416,6 +1483,48 @@ private:
         blocking = blocking || comb;
         Node* save = cur_scope_;
         cur_scope_ = lscope;
+        if (!mixed_rec_order_.empty()) {
+            if (auto m = resolve_mixed_rec_access(lhs, ElementUse::assign); m.stored_record()) {
+                Sig* root = m.root_sig;
+                cur_scope_ = rscope;
+                if (!blocking || m.is_packed_slice) unsupported(lhs, "nonblocking or sliced four-state record member store");
+                else {
+                    const std::string value = m.is_str ? gen_str_expr(rhs)
+                        : m.is_real ? real_store_expr(m.is_shortreal, gen_real(rhs))
+                        : m.cls ? handle4(m.cls, rhs)
+                        : m.nested_rec ? record_value4(m.nested_rec, rhs)
+                        : record_logic4(rhs, m.w, m.leaf_ts);
+                    if (m.root_array) {
+                        if (comb) comb_arrs_.insert(m.root_array);
+                        if (cur_rw_) cur_rw_->writes.insert(m.root_array->id);
+                    } else if (root && !root->local) {
+                        if (comb) comb_sigs_.insert(root);
+                        if (cur_rw_) cur_rw_->writes.insert(root->id);
+                    }
+                    o += ind_s(in) + m.expr + " = " + value + ";";
+                    if (root && !root->local) {
+                        stored_at_once4_.insert(root->id);
+                        if (!comb) o += follow4(root->id);
+                    }
+                    o += "\n";
+                }
+                cur_scope_ = save;
+                return;
+            }
+        }
+        if (!classes_.empty() && lhs && lhs->object_type() == OT::HierPath) {
+            if (auto ca = resolve_cls_hier(lhs); ca.ok && ca.field_sig && !ca.is_slice && !ca.field_sig->static_prop) {
+                Sig* f = ca.field_sig;
+                cur_scope_ = rscope;
+                if (!blocking || comb) unsupported(lhs, "scheduled four-state object member write");
+                else {
+                    const auto value = plain4(f) ? plain_store4(f, rhs) : record_logic4(rhs, f->w, ref1(f->node, "Typespec"));
+                    o += ind_s(in) + ca.expr + " = " + value + ";\n";
+                }
+                cur_scope_ = save;
+                return;
+            }
+        }
         const int64_t lhs_op = (lhs && lhs->object_type() == OT::Operation) ? lhs->get_field_int("VpiOpType") : 0;
         if (lhs_op == V::VpiStreamRLOp || lhs_op == V::VpiStreamLROp) {
             LV4 lv;
@@ -1471,7 +1580,8 @@ private:
             return;
         }
         if (lv.arr && plain4(lv.arr) && !lv.slice) {
-            const std::string value = lv.arr->elem_is_str ? gen_str_expr(rhs) : real_store_expr(lv.arr->elem_is_shortreal, gen_real(rhs));
+            const std::string value = lv.arr->elem_mixed_rec ? record_value4(lv.arr->elem_mixed_rec, rhs)
+                : lv.arr->elem_is_str ? gen_str_expr(rhs) : real_store_expr(lv.arr->elem_is_shortreal, gen_real(rhs));
             cur_scope_ = lscope;
             lv.plain = true;
             emit_store4(lv, value, !blocking, comb, o, in);
@@ -1723,7 +1833,7 @@ private:
 
     void start_plain4(Sig* s, Node* variable, std::string& o, int in, bool comb) {
         Node* const value = ref1(variable, "Expr");
-        store_whole4(s, value ? plain_store4(s, value) : type4(s) + "{}", false, comb, o, in);
+        store_whole4(s, value || s->mixed_record ? plain_store4(s, value) : type4(s) + "{}", false, comb, o, in);
     }
 
     void gen_stmt4(Node* s, std::string& o, int in, bool comb) {
@@ -2176,6 +2286,40 @@ private:
             if (is_str_expr(arg)) {
                 list += "vsim_rt::FmtArg::string_value(" + gen_str_expr(arg) + ")";
                 continue;
+            }
+            if (!classes_.empty()) {
+                if (Cls* type = infer_cls(arg)) {
+                    if (arg->object_type() == OT::RefObj)
+                        if (Sig* s = resolve_ref(arg).sig) read4(s);
+                    if (type->base || type->is_interface || !type->arr_fields.empty()) unsupported(arg, "four-state object layout");
+                    else if (auto text = integral_object_format(arg, type); !text.empty()) list += text;
+                    else unsupported(arg, "four-state object layout");
+                    continue;
+                }
+            }
+            if (!mixed_rec_order_.empty()) {
+                if (arg->object_type() == OT::BitSelect) {
+                    if (Arr* a = base_of(arg).arr; a && a->elem_mixed_rec) {
+                        list += mixed_record_format_expr(record_element4(arg, a), a->elem_mixed_rec, nullptr);
+                        continue;
+                    }
+                }
+                if (arg->object_type() == OT::RefObj) {
+                    const Ref r = resolve_ref(arg);
+                    if (r.sig && r.sig->mixed_record) {
+                        list += mixed_record_format_expr(read4(r.sig), r.sig->mixed_record, r.sig);
+                        continue;
+                    }
+                    if (r.arr && r.arr->elem_mixed_rec) {
+                        note_read4(r.arr->id);
+                        list += "vsim_rt::FmtArg::raw_str(" + array_text(r.arr, r.arr->cpp) + ")";
+                        continue;
+                    }
+                }
+                if (auto m = resolve_mixed_rec_access(arg); m.stored_record() && m.nested_rec) {
+                    list += mixed_record_format_expr(m.expr, m.nested_rec, m.root_sig);
+                    continue;
+                }
             }
             const SW type = self(arg);
             if (pattern) {
@@ -2840,9 +2984,10 @@ private:
     // The start value of a fixed array of packed elements: a pattern with an item per element, or one value for all.
     bool fixed_array_start4(Arr* a, Node* scope, std::string& o) {
         Node* value = a->init;
-        if (!value || a->akind || a->elem_is_event || a->elem_cls || a->elem_mixed_rec) return false;
+        if (!value || a->akind || a->elem_is_event || a->elem_cls) return false;
         Node* const saved = std::exchange(cur_scope_, scope);
         const auto element = [&](Node* item) {
+            if (a->elem_mixed_rec) return record_value4(a->elem_mixed_rec, item);
             if (plain4(a)) return a->elem_is_str ? gen_str_expr(item) : real_store_expr(a->elem_is_shortreal, gen_real(item));
             const SW sw = self(item);
             const uint32_t W = std::max(a->ew, sw.w);
@@ -2868,6 +3013,9 @@ private:
         cur_fn_ = nullptr;
         for (const auto& [array, scope] : arr_inits_)
             if (literal_table(array) && !fixed_array_start4(array, scope, o)) unsupported(array->init, "four-state constant table");
+        for (const auto& s : sigs_)
+            if (s->mixed_record && !s->local && !s->init && s->node)
+                emit_mixed_record_defaults(s->cpp, s->mixed_record, s->node->parent, o, "    ");
         for (Node* v : init_exprs_) {
             auto it = sig_by_node_.find(v);
             if (it == sig_by_node_.end()) continue;
@@ -2933,7 +3081,7 @@ private:
         for (const ScopeMeta& sm : scope_meta_)
             names.next() += "    rt.add_scope(\"" + cstr(sm.name) + "\", \"" + cstr(sm.def) + "\", " + std::to_string(sm.parent) + (sm.pkg ? ", true, " : ", false, ") + std::to_string(sm.timeunit) + ", " + std::to_string(sm.timeprec) + ");\n";
         for (auto& s : sigs_) {
-            if (s->local || s->sv_name.empty()) continue;
+            if (s->local || s->sv_name.empty() || s->mixed_record || s->vkind == 3) continue;
             const std::string value = s->vkind == 2 ? "nullptr" : "static_cast<void*>(&" + s->cpp + (s->vkind == 1 ? ")" : ".a[0])");
             names.next() += "    rt.add_sig(" + std::to_string(s->scope_idx) + ", \"" + cstr(s->sv_name) + "\", " + value + ", " +
                  std::to_string(s->w) + ", " + std::to_string(s->dir) + ", " + BL(s->sgn) + ", " + std::to_string(s->left_range) + ", " +
@@ -2962,10 +3110,28 @@ private:
         std::string o;
         o += "// Generated by velosim_cc --4state (IEEE 1800 four-state model). Do not edit.\n#pragma once\n";
         o += "#include <array>\n#include <cstddef>\n#include <cstdint>\n#include <vector>\n#include \"velosim_lv.hpp\"\n";
+        if (!classes_.empty()) o += "#include <memory>\n";
         if (compat4()) o += "#include \"velosim_verilated.hpp\"\n";
         if (any_wide_ && compat4()) emit_wide_runtime(o);
         o += "\nstruct " + cls + " {\n";
         if (compat4()) o += plain_helpers();
+        for (const auto& c : classes_) o += "  struct " + c->cpp + ";\n";
+        o += emit_mixed_record_defs();
+        if (!classes_.empty()) {
+            o += "  template<class H> const H& _checked_instance(const H& h, const char* file, unsigned line) {\n"
+                 "    if (!h) { vsim_log::error(\"%%Error: %s:%u: Null pointer dereferenced\\n\", file, line); "
+                 "_finished = _aborted = true; " + (compat4() ? std::string("_ctx->recordError(); _ctx->gotFinish(true); ") : "") +
+                 "throw ModelExit{}; } return h; }\n";
+            for (const auto& c : classes_) {
+                if (c->is_interface || c->base) continue;
+                o += "  struct " + c->cpp + " {\n";
+                for (Sig* field : c->fields)
+                    if (!field->static_prop) o += "    " + type4(field) + " " + field->cpp + " = " + initv(field) + ";\n";
+                o += class_type_label_writer(c.get());
+                if (pattern_roots_.contains(c.get())) o += integral_pattern_writer(c.get());
+                o += "  };\n";
+            }
+        }
         o += "  // ---- ports ----\n";
         for (Sig* p : top_ports_) o += "  " + type4(p) + " " + p->cpp + " = " + initv(p) + ";\n";
         o += "  // ---- internal state ----\n";
