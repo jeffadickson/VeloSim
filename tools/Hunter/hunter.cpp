@@ -511,6 +511,8 @@ static Args generator(long seed) {
     // Every hundredth seed runs just the tables, even if an unrelated feature
     // would have prevented a mixed design from reaching its checks.
     if (seed % 100 == 6) return csharp() + Args{std::to_string(seed), "--with", "lookups"};
+    // Seeds ending in 50 compare both state models, including class handles in records.
+    if (seed % 100 == 50) return csharp() + Args{std::to_string(seed), "--with", "mixed-records"};
     if (hardware(seed)) return csharp() + Args{std::to_string(seed), "--with", "hardware"};
     const Plan p = plan(seed);
     return csharp() + Args{std::to_string(seed), "--size", p.size == 0.9 ? "0.9" : "0.3"} + (p.four ? Args{"--four"} : p.plain ? Args{"--plain"} : Args{});

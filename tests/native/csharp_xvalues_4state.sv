@@ -29,7 +29,49 @@ module t;
   item_t item;
   localparam item_t pairs[2] = '{'{1, 2}, '{3, 4}};
   int index = 0;
+  typedef struct { string name; real weight; logic [7:0] data; } entry_t;
+  typedef struct { int id; entry_t entry; bit flag; } box_t;
+  box_t box, copied;
+  entry_t rows[1:0][-1:0];
+  int row = 1, col = -1;
+  logic [1:0] unknown_row;
+  class Leaf; logic [7:0] bits; endclass
+  typedef struct { string label_text; logic [3:0] value; Leaf child; } link_t;
+  class Holder; link_t link; endclass
+  Holder h;
+  Leaf leaf;
+  link_t link;
+
   initial begin
+    // Mixed records keep native string and real values alongside logic planes.
+    if ($sformatf("%p", box) != "'{id:'h0, entry:'{name:\"\", weight:0, data:'hxx}, flag:'h0}") $stop;
+    box = '{17, '{"green", 2.5, 8'h3x}, 1'bx};
+    copied = box;
+    box.entry.name = "blue";
+    if ($sformatf("%p", box) != "'{id:'h11, entry:'{name:\"blue\", weight:2.5, data:'h3x}, flag:'h0}") $stop;
+    if ($sformatf("%0p", copied.entry) != "'{name:\"green\", weight:2.5, data:'h3x}") $stop;
+    if (copied.entry.data !== 8'h3x || copied.entry.weight != 2.5 || copied.entry.name != "green") $stop;
+    rows[row][col] = copied.entry;
+    if ($sformatf("%p", rows[row][col++]) != "'{name:\"green\", weight:2.5, data:'h3x}") $stop;
+    if (col != 0) $stop;
+    rows[row][col].name = "z";
+    rows[row][col].data = 8'hz3;
+    if ($sformatf("%p", rows[row][col]) != "'{name:\"z\", weight:0, data:'hz3}") $stop;
+    if ($sformatf("%p", rows[unknown_row][col]) != "'{name:\"\", weight:0, data:'hxx}") $stop;
+    if ($sformatf("%p", rows[0][col+1]) != "'{name:\"\", weight:0, data:'hxx}") $stop;
+    // A nested handle prints its type. A direct handle prints its contents.
+    link.label_text = "active";
+    link.value = 4'b11zz;
+    if ($sformatf("%p", link) != "'{label_text:\"active\", value:'hZ, child:null}") $stop;
+    leaf = new;
+    leaf.bits = 8'h4z;
+    if ($sformatf("%p", leaf) != "'{bits:'h4z}") $stop;
+    link.child = leaf;
+    h = new;
+    h.link = link;
+    link.child = null;
+    if ($sformatf("%p", h) != "'{link:'{label_text:\"active\", value:'hZ, child:t::Leaf}}") $stop;
+    if ($sformatf("%p", h.link) != "'{label_text:\"active\", value:'hZ, child:t::Leaf}") $stop;
     item.hi = 8'h3x;
     item.lo = 4'hz;
     if ($sformatf("%p %0h", item, item) != "'{hi:'h3x, lo:'hz} 3xz") $stop;

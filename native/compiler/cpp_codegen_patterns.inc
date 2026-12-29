@@ -86,6 +86,7 @@
         if (member.cls) return handle_text(member.cls, value);
         if (member.nested_rec) return mixed_record_format_body(value, member.nested_rec, depth + 1);
         if (member.is_real) return real_text(value, member.is_shortreal);
+        if (opts_.four_state) return "vsim_rt::pattern_hex(vsim_rt::fmt_logic(" + value + ", false))";
         const bool element = member.seq_akind != 0 || !member.arr_dims.empty() || !member.row_kinds.empty();
         return packed_text(element ? member.elem_ts : member.ts, value, member.w);
     }

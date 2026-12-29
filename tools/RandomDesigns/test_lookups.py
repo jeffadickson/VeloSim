@@ -20,12 +20,20 @@ with tempfile.TemporaryDirectory() as directory:
     design = run("42", "--with", "lookups")
     assert design == run("42", "--with", "lookups")
     assert design == run("42", "--with", "lookups", "--four")
+    assert "RULE lookup mixed table" in design
     assert "lookup_grid[row_idx][col_idx].delta" in design
     assert '%p", lookup_fields[row_idx][col_idx]' in design
     assert "lookup_grid" in run("990045", "--size", "0.3")
     original = root / "original.sv"
     original.write_text(design)
     assert run("vary", original, "43") == run("43", "--with", "lookups")
+
+    assert run("42", "--with", "objects").startswith("// random design,")
+    objects = run("42", "--with", "mixed-records")
+    assert objects == run("42", "--with", "mixed-records", "--four")
+    assert "RULE lookup object member" in objects
+    original.write_text(objects)
+    assert run("vary", original, "43") == run("43", "--with", "mixed-records")
 
     options = ["--with", "lookups", "--against", "nofold", "--jobs", "2", "--out", root]
     good = run("compare", "41", "44", *options)
@@ -35,6 +43,14 @@ with tempfile.TemporaryDirectory() as directory:
                "--jobs", "2", "--out", root)
     assert "four: same 4" in four, four
 
+    object_options = ["--with", "mixed-records", "--against", "nofold", "--jobs", "2", "--out", root]
+    live = run("compare", "41", "44", *object_options)
+    assert "nofold: same 4" in live, live
+
+    both = run("compare", "41", "44", "--with", "mixed-records", "--against", "four",
+               "--jobs", "2", "--out", root)
+    assert "four: same 4" in both, both
+
     # Corrupt one table entry before elaboration. Both models see the same
     # bad data, so a transcript comparison alone would accept this design.
     wrapper = root / "change-cell"
@@ -42,7 +58,10 @@ with tempfile.TemporaryDirectory() as directory:
 import os, re, sys
 from pathlib import Path
 file = Path("t.sv")
-text, count = re.subn(r"(localparam int lookup_int[^=]*= '\{'\{)-?\d+", r"\g<1>9999", file.read_text())
+if os.environ.get("DROP_CHILD") == "1":
+    text, count = re.subn(r"lookup_link.child = lookup_leaf;", "", file.read_text())
+else:
+    text, count = re.subn(r"(localparam int lookup_int[^=]*= '\{'\{)-?\d+", r"\g<1>9999", file.read_text())
 assert count == 1
 file.write_text(text)
 front = os.environ["REAL_VFE"]
@@ -50,8 +69,12 @@ cmd = [os.environ.get("DOTNET", "dotnet"), front] if front.endswith(".dll") else
 os.execvp(cmd[0], cmd + sys.argv[1:])
 ''')
     wrapper.chmod(0o755)
-    env.update(REAL_VFE=env["VFE"], VFE=str(wrapper))
+    env.update(REAL_VFE=env["VFE"], VFE=str(wrapper), DROP_CHILD="0")
     bad = run("compare", "42", "42", *options, status=1)
     assert "42 velosim lookup failed RULE lookup int" in bad and "got 9999 expected" in bad, bad
     assert "9999" in (root / "s42.sv").read_text()
-    print(good.strip(), four.strip(), bad.strip(), sep="\n")
+    env["DROP_CHILD"] = "1"
+    dropped = run("compare", "43", "43", *object_options, status=1)
+    assert "43 velosim lookup failed RULE lookup object member" in dropped and "child:null" in dropped, dropped
+    assert "lookup_link.child = lookup_leaf;" not in (root / "s43.sv").read_text()
+    print(good.strip(), four.strip(), live.strip(), both.strip(), bad.strip(), dropped.strip(), sep="\n")

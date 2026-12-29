@@ -50,7 +50,7 @@ public static class Variation
     public static string Of(string s, BigInteger seed)
     {
         // Vary the table and its expected literals together.
-        if (s.StartsWith("// lookup checks,")) return LookupChecks.Design(seed);
+        if (s.StartsWith("// lookup checks,")) return LookupChecks.Design(seed, s.Contains(", with mixed-records", StringComparison.Ordinal));
         int start = s.IndexOf(LookupChecks.Start, StringComparison.Ordinal);
         int end = s.IndexOf(LookupChecks.End, StringComparison.Ordinal);
         if (start >= 0 && end > start)

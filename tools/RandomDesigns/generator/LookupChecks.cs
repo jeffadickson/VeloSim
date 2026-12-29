@@ -15,10 +15,65 @@ static class LookupChecks
         public override string ToString() => $"[{First}:{At(Count - 1)}]";
     }
 
-    public static string Design(BigInteger seed) =>
-        $"// lookup checks, seed {seed}, with lookups\nmodule t;\n{Block(new Choices(seed))}\nendmodule\n";
+    public static string Design(BigInteger seed, bool objects = false) =>
+        $"// lookup checks, seed {seed}, with {(objects ? "mixed-records" : "lookups")}\nmodule t;\n{Block(new Choices(seed), objects: objects)}\nendmodule\n";
 
-    public static string Block(Choices random, bool standalone = true)
+    // Expected text is built from the chosen values, before writing any SV.
+    static void Mixed(List<string> lines, Choices random, Axis rows, Axis cols, bool objects)
+    {
+        int tag = random.Between(1, 255), id = random.Between(1, 65535);
+        string name = $"item {id}", weight = $"{random.Between(1, 99)}.5";
+        string entry = $"'{{name:\"{name}\", weight:{weight}, data:'h{tag:x}}}";
+        string box = $"'{{id:'h{id:x}, entry:{entry}}}";
+        void Expect(string label, string operand, string expected, string format = "%p")
+        {
+            string literal = expected.Replace("\"", "\\\"");
+            lines.Add($"    if ($sformatf(\"{format}\", {operand}) != \"{literal}\") $display(\"{Failure}{label} got %p expected {literal}\", {operand});");
+        }
+        List<string> declarations = [
+            "`ifndef VERILATOR",
+            "  typedef struct { string name; real weight; logic [7:0] data; } lookup_entry_t;",
+            "  typedef struct { int id; lookup_entry_t entry; } lookup_box_t;",
+            "  lookup_box_t lookup_box, lookup_copy;",
+            $"  lookup_entry_t lookup_rows{rows}{cols};"
+        ];
+        if (objects)
+        {
+            declarations.Add("  class LookupLeaf; int value; endclass");
+            declarations.Add("  typedef struct { lookup_box_t box; LookupLeaf child; } lookup_link_t;");
+            declarations.Add("  class LookupHolder; lookup_link_t link; endclass");
+            declarations.Add("  LookupHolder lookup_holder;");
+            declarations.Add("  LookupLeaf lookup_leaf;");
+            declarations.Add("  lookup_link_t lookup_link;");
+        }
+        declarations.Add("`endif");
+        lines.InsertRange(1, declarations);
+        lines.Add("`ifndef VERILATOR");
+        lines.Add($"    lookup_box = '{{{id}, '{{\"{name}\", {weight}, 8'h{tag:x}}}}};");
+        lines.Add("    lookup_copy = lookup_box;");
+        lines.Add("    lookup_box.entry.name = \"changed\";");
+        lines.Add($"    row_idx = {rows.At(random.Below(rows.Count))}; col_idx = {cols.At(random.Below(cols.Count))};");
+        lines.Add("    lookup_rows[row_idx][col_idx] = lookup_copy.entry;");
+        Expect("mixed table", "lookup_rows[row_idx][col_idx]", entry);
+        Expect("mixed", "lookup_copy", box);
+        Expect("nested", "lookup_copy.entry", entry, "%0p");
+        Expect("updated", "lookup_box", box.Replace(name, "changed"));
+        if (objects)
+        {
+            lines.Add("    lookup_link.box = lookup_copy;");
+            Expect("null handle", "lookup_link", $"'{{box:{box}, child:null}}");
+            lines.Add("    lookup_leaf = new; lookup_link.child = lookup_leaf;");
+            lines.Add($"    lookup_leaf.value = {tag};");
+            Expect("leaf", "lookup_leaf", $"'{{value:'h{tag:x}}}");
+            lines.Add("    lookup_holder = new; lookup_holder.link = lookup_link;");
+            string link = $"'{{box:{box}, child:t::LookupLeaf}}";
+            Expect("object member", "lookup_holder.link", link);
+            Expect("object", "lookup_holder", $"'{{link:{link}}}");
+        }
+        lines.Add("`endif");
+    }
+
+    public static string Block(Choices random, bool standalone = true, bool objects = false)
     {
         // Each axis runs in declaration order. Choose opposite directions and
         // varying origins so that a transposition or a reversed range is visible.
@@ -80,6 +135,7 @@ static class LookupChecks
         Check("row once", "row_idx", rows.First + 1);
         Check("column once", "col_idx", cols.First + 1);
         lines.Add("`endif");
+        Mixed(lines, random, rows, cols, objects);
         if (standalone) lines.Add("    $display(\"LOOKUPS_DONE\"); $finish;");
         lines.Add("  end");
         lines.Add(End);

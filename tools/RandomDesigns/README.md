@@ -302,6 +302,7 @@ With the Release generator, VFE and READER set as above, these checks run withou
 ```sh
 $G 42 --with lookups > t.sv
 $G compare 41 44 --with lookups --against nofold --jobs 2 --out found
+$G compare 41 44 --with mixed-records --against four --jobs 2 --out found
 python3 tools/RandomDesigns/test_lookups.py
 ```
 
@@ -312,6 +313,12 @@ records. The ranges run in opposite directions and can start below zero.
 Checks include signed field arithmetic, startup initialization, whole-record
 `%p` output, an invalid inner index and indices with side effects.
 
+The generator also makes a record with a string, a real number and logic.
+It copies the enclosing record, changes the original, stores a mixed entry
+at a variable row and column, and compares `%p` and `%0p` with C# literals.
+`--with mixed-records` adds a class handle, checks it before and after allocation,
+and prints both a record held by an object and the whole object.
+
 Use `--against four` to compare with the four-state model. Both models check
 the unpacked fields numerically and compare the entire `%p` result with the
 text computed by the generator.
@@ -319,11 +326,11 @@ text computed by the generator.
 A successful standalone design prints `LOOKUPS_DONE`. A `RULE lookup` line
 reports the failing operation, indices and values. Hunter and `compare` treat
 this as a VeloSim failure even if another model agrees. The Linux integration
-test changes a cell before elaboration and checks the diagnostic, exit code
-and saved reproducer. To vary a design, use `$G vary t.sv 43` so that the
+test corrupts a cell and separately drops a class handle before elaboration.
+It checks the diagnostics, exit codes and saved reproducers. To vary a design, use `$G vary t.sv 43` so that the
 tables and expected answers change together.
 
-Native Hunter schedules standalone checks on seeds ending in 06. Its normal
+Native Hunter runs `lookups` on seeds ending in 06 and `mixed-records` on seeds ending in 50. Its normal
 startup still builds the Verilator runtime for other seeds. Mixed designs
 that use tables include the same checks unless generated with `--plain`.
 Verilator runs the portable subset in mixed comparisons. The unpacked record,

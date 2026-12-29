@@ -669,6 +669,7 @@ protected:
         if (member.is_str) return "std::string";
         if (member.cls) return "std::shared_ptr<" + member.cls->cpp + ">";
         if (member.nested_rec) return mixed_rec_defs_.at(member.nested_rec).cpp_name;
+        if (opts_.four_state && !member.is_real) return "vsim_rt::Lv<" + std::to_string(member.w) + ">";
         return stype(member.w);
     }
 
@@ -874,6 +875,9 @@ protected:
                     mf.sgn = (mf.arr_dims.empty() && !mf.seq_akind && !mf.map) ? ts_signed(m) : signed_type(leaf_ts);
                 }
             }
+            if (opts_.four_state && ((leaf_ts && leaf_ts->object_type() == OT::ClassTypespec && !mf.cls) ||
+                                     mf.map || mf.seq_akind || !mf.row_kinds.empty() || mf.is_unsupported_arr))
+                unsupported(m, "four-state record member with unresolved class or resizable storage");
             // Whole-record operations that visit elements do not handle several resizable levels.
             if (!mf.row_kinds.empty()) mf.is_unsupported_arr = true;
             def.members.push_back(std::move(mf));
@@ -886,6 +890,7 @@ protected:
                    std::to_string(mf.w) + ":" + std::to_string(mf.sgn ? 1 : 0) + ":" +
                    (mf.cls ? mf.cls->cpp : "") + ":" +
                    (mf.nested_rec && mixed_rec_defs_.contains(mf.nested_rec) ? mixed_rec_defs_.at(mf.nested_rec).cpp_name : "") + ":";
+            if (opts_.four_state) sig += packed_2state(mf.elem_ts ? mf.elem_ts : mf.ts) ? "2:" : "4:";
             for (const int kind : mf.row_kinds) sig += std::to_string(kind) + "r";
             if (mf.map) sig += map_storage(mf.map.get(), "") + std::to_string(mf.map->wildcard_key ? 1 : 0);
             for (const auto& [dl, dr] : mf.arr_dims)
@@ -911,7 +916,22 @@ protected:
             const auto& def = mixed_rec_defs_.at(ts);
             o += "  struct " + def.cpp_name + " {\n";
             for (const auto& mf : def.members) {
-                o += "    " + record_storage_type(mf) + " " + mf.cpp_field + "{};\n";
+                o += "    " + record_storage_type(mf) + " " + mf.cpp_field;
+                if (opts_.four_state && !mf.is_str && !mf.is_real && !mf.cls && !mf.nested_rec && !packed_2state(mf.elem_ts ? mf.elem_ts : mf.ts)) {
+                    const auto x = record_leaf_type(mf) + "::allx()";
+                    if (mf.arr_dims.empty()) o += " = " + x;
+                    else {
+                        o += " = [] { " + record_storage_type(mf) + " _fields{}; ";
+                        std::string row = "_fields";
+                        for (size_t d = 0; d < mf.arr_dims.size(); ++d) {
+                            const auto item = "_row" + std::to_string(d);
+                            o += "for (auto& " + item + " : " + row + ") ";
+                            row = item;
+                        }
+                        o += row + " = " + x + "; return _fields; }()";
+                    }
+                } else o += "{}";
+                o += ";\n";
             }
             o += "    bool operator==(const " + def.cpp_name + "&) const = default;\n";
             o += "  };\n";
@@ -1949,7 +1969,7 @@ protected:
                     name_values(s);
                 } else if (Node* fts = unwrap_ts(ref1(v, "Typespec")); fts && fts->object_type() == OT::InterfaceTypespec) {
                     init_vif_sig(s, fts);
-                } else if (!opts_.four_state && fts && fts->object_type() == OT::StructTypespec &&
+                } else if (fts && fts->object_type() == OT::StructTypespec &&
                            !fts->get_field_bool("VpiPacked") && unpacked_ts_has_string(fts)) {
                     s->mixed_record = fts;
                     s->w = 64;
@@ -2096,7 +2116,7 @@ protected:
             any_container_ = true;
         } else if (a->ets && a->ets->object_type() == OT::InterfaceTypespec) {
             init_vif_arr(a, a->ets);
-        } else if (!opts_.four_state && a->ets && a->ets->object_type() == OT::StructTypespec &&
+        } else if ((!opts_.four_state || !a->akind) && a->ets && a->ets->object_type() == OT::StructTypespec &&
                    !a->ets->get_field_bool("VpiPacked") && unpacked_ts_has_string(a->ets)) {
             a->elem_mixed_rec = a->ets;
             a->ew = 64;
@@ -2415,7 +2435,7 @@ protected:
         }
         int64_t sz = v->get_field_int("VpiSize");
         Node* vts = unwrap_ts(ref1(v, "Typespec"));
-        const bool is_mixed_rec = !opts_.four_state && vts && vts->object_type() == OT::StructTypespec &&
+        const bool is_mixed_rec = vts && vts->object_type() == OT::StructTypespec &&
             !vts->get_field_bool("VpiPacked") && unpacked_ts_has_string(vts);
         const bool is_shortreal = v->object_type() == OT::ShortRealVar ||
             (vts && vts->object_type() == OT::ShortRealTypespec);
@@ -2587,7 +2607,7 @@ protected:
             any_oop_ = true;
         } else if (type && type->object_type() == OT::InterfaceTypespec) {
             init_vif_arr(a, type);
-        } else if (!opts_.four_state && type && type->object_type() == OT::StructTypespec &&
+        } else if ((!opts_.four_state || !a->akind) && type && type->object_type() == OT::StructTypespec &&
                    !type->get_field_bool("VpiPacked") && unpacked_ts_has_string(type)) {
             a->elem_mixed_rec = type;
             a->ew = 64;
@@ -7243,9 +7263,13 @@ protected:
         return s;
     }
 
+    virtual std::string record_slot4(Node*, Arr*) { return {}; }
+
     struct MixedRecAccess {
         bool ok = false;
         Sig* root_sig = nullptr;
+        Arr* root_array = nullptr;
+        bool stored_record() const { return ok && (root_array || (root_sig && root_sig->mixed_record) || !owner.empty()); }
         std::string expr;
         Node* leaf_ts = nullptr;
         bool is_str = false;
@@ -7322,7 +7346,8 @@ protected:
             if (cur_rw_) cur_rw_->reads.insert(b.arr->id);
             Node* idx = ref1(elems[0], "VpiIndex");
             if (!idx) return ma;
-            std::string ix = array_key(b.arr, idx);
+            ma.root_array = b.arr;
+            std::string ix = opts_.four_state ? record_slot4(elems[0], b.arr) : array_key(b.arr, idx);
             start_i = 1;
             ma.root_sig = nullptr;
             ma.stable = model_array(b.arr);
@@ -7334,7 +7359,7 @@ protected:
                 ma.expr = use == ElementUse::read ? "vsim_rt::record_entry(" + acc_arr(b.arr) + ", " + ix + ")"
                                                   : acc_arr(b.arr) + "[" + subscript(ix) + "]";
             } else {
-                if (b.arr->akind == 0) ix = "(" + ix + ") - (" + std::to_string(b.arr->lo) + "LL)";
+                if (!opts_.four_state && b.arr->akind == 0) ix = "(" + ix + ") - (" + std::to_string(b.arr->lo) + "LL)";
                 ma.expr = record_element_ref(acc_arr(b.arr), ix, b.arr->akind == 2 && use == ElementUse::assign);
             }
             cur_ts = b.arr->elem_mixed_rec;
@@ -7716,6 +7741,8 @@ protected:
         return true;
     }
 
+    virtual std::string record_logic4(Node*, uint32_t, Node*) { return {}; }
+
     void emit_mixed_record_member_store(const std::string& dst_expr, const MixedRecMember& mf, Node* rhs, Node* rscope, std::string& o, const std::string& I) {
         if (!rhs) return;
         if (mf.is_unsupported_arr && mf.row_kinds.empty()) {
@@ -7759,6 +7786,8 @@ protected:
             o += I + dst_expr + " = " + gen_cls_expr(rhs, mf.cls) + ";\n";
         } else if (mf.is_real) {
             o += I + dst_expr + " = static_cast<" + stype(mf.w) + ">(" + real_store_expr(mf.is_shortreal, gen_real(rhs)) + ");\n";
+        } else if (opts_.four_state) {
+            o += I + dst_expr + " = " + record_logic4(rhs, mf.w, mf.elem_ts ? mf.elem_ts : mf.ts) + ";\n";
         } else {
             SW rs = self(rhs);
             const uint32_t W = std::max(mf.w, rs.w);
@@ -13801,6 +13830,7 @@ protected:
                 code+="      _out+=\""+cstr(field->sv_name)+":\"+std::string("+access+"._path);\n";
             } else {
                 const auto text=field->mixed_record ? mixed_record_format_body(access,field->mixed_record)
+                    : opts_.four_state ? "vsim_rt::pattern_hex(vsim_rt::fmt_logic(" + access + ", false))"
                     : packed_text(ref1(field->node,"Typespec"),access,field->w);
                 code+="      _out+=\""+cstr(field->sv_name)+":\"+"+text+";\n";
             }
@@ -28148,7 +28178,7 @@ protected:
             ? "  struct ModelExit : vsim_rt::VModelExit {};\n  bool _finalized = false;\n"
             : "  struct ModelExit {};\n  bool _finalized = false;\n";
         code += "  void final() {\n    if (_finalized) return;\n    _finalized = true;\n";
-        if (any_oop_) code += "    _Owner _owner(this);\n";
+        if (any_oop_ && !opts_.four_state) code += "    _Owner _owner(this);\n";
         // Termination tasks can also be called from final.
         code += "    try {\n" + sva_final_;
         for (const auto& it : items_)

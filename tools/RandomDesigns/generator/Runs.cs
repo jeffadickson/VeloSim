@@ -38,7 +38,7 @@ public static class Runs
                     {
                         counts[$"{partner}: {kind}"] = counts.GetValueOrDefault($"{partner}: {kind}") + 1;
                         if (kind == "same") continue;
-                        different |= kind is "DIFFERENT" or "lookup failed" || with == "lookups" && !kind.StartsWith("same");
+                        different |= kind is "DIFFERENT" or "lookup failed" || (with is "lookups" or "mixed-records") && !kind.StartsWith("same");
                         Console.WriteLine($"{seed} {partner} {kind} {Simulators.Brief(detail)}");
                     }
             }
