@@ -2,8 +2,8 @@
 // Part of the generator class in cpp_codegen.cpp.
 
     // Appends the statements that write one value of a flat unpacked type. The generated code
-    // reads the words at `_bits`; `_at` is the position just above the bits still to be read.
-    bool flat_pattern(Node* type, std::string& code, int depth = 0) {
+    // reads the words or four-state value at `_bits`; `_at` is the position just above the bits still to be read.
+    bool flat_pattern(Node* type, std::string& code, bool four, int depth = 0) {
         type = unwrap_ts(type);
         if (!type || too_deep(depth)) return false;
         const auto kind = type->object_type();
@@ -12,7 +12,7 @@
             if (members.empty()) return false;
             for (size_t i = 0; i < members.size(); ++i) {
                 code += "_out += \"" + std::string(i ? ", " : "'{") + cstr(members[i]->name()) + ":\"; ";
-                if (!flat_pattern(ref1(members[i], "Typespec"), code, depth + 1)) return false;
+                if (!flat_pattern(ref1(members[i], "Typespec"), code, four, depth + 1)) return false;
             }
             code += "_out += \"}\"; ";
             return true;
@@ -27,14 +27,16 @@
                 code += pattern_loop("_i" + std::to_string(depth) + "_" + std::to_string(i),
                                      std::llabs(const_s64(left) - const_s64(right)) + 1);
             }
-            if (!flat_pattern(ref1(type, "Elem_typespec"), code, depth + 1)) return false;
+            if (!flat_pattern(ref1(type, "Elem_typespec"), code, four, depth + 1)) return false;
             for (size_t i = 0; i < ranges.size(); ++i) code += "} _out += \"}\"; ";
             return true;
         }
         const int64_t width = ts_width(type);
         if (width < 1 || width > kMaxWidth) return false;
         const std::string w = std::to_string(width);
-        code += "_at -= " + w + "; _out += vsim_rt::pattern_bits(_bits, _at, " + w + "); ";
+        code += "_at -= " + w + "; _out += ";
+        if (four) code += "vsim_rt::pattern_hex(vsim_rt::fmt_logic(_bits.template slice<" + w + ">(_at), false)); ";
+        else code += "vsim_rt::pattern_bits(_bits, _at, " + w + "); ";
         return true;
     }
 
@@ -44,14 +46,15 @@
     }
 
     // The text of an unpacked type stored as plain bits. Empty for any other type.
-    std::string flat_record_text(Node* type, const std::string& value, uint32_t width) {
+    std::string flat_record_text(Node* type, const std::string& value, uint32_t width, bool four = false) {
         type = unwrap_ts(type);
         if (!type || (type->object_type() != OT::StructTypespec && type->object_type() != OT::ArrayTypespec) ||
             type->get_field_bool("VpiPacked") || ts_width(type) != width) return {};
         std::string body;
-        if (!flat_pattern(type, body)) return {};
+        if (!flat_pattern(type, body, four)) return {};
         return "[&]() -> std::string { " +
-               (width > 64 ? "const auto _word = " + value + "; const uint64_t* _bits = _word.w; "
+               (four ? "const auto& _bits = " + value + "; " :
+                width > 64 ? "const auto _word = " + value + "; const uint64_t* _bits = _word.w; "
                            : "const uint64_t _word = static_cast<uint64_t>(" + value + "); const uint64_t* _bits = &_word; ") +
                "uint32_t _at = " + std::to_string(width) + "; std::string _out; " + body + "return _out; }()";
     }

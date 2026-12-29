@@ -23,7 +23,25 @@ module t;
   // Nets have their drivers' values when the first initial block runs.
   initial early = net;
 
+  typedef struct { logic [7:0] hi; logic [3:0] lo; } item_t;
+  typedef struct { logic [67:0] data; logic [2:0] mark; } wide_t;
+  wide_t wide_item;
+  item_t item;
+  localparam item_t pairs[2] = '{'{1, 2}, '{3, 4}};
+  int index = 0;
   initial begin
+    item.hi = 8'h3x;
+    item.lo = 4'hz;
+    if ($sformatf("%p %0h", item, item) != "'{hi:'h3x, lo:'hz} 3xz") $stop;
+    item.hi = 8'h05;
+    item.lo = 4'hc;
+    if ($sformatf("%0p %0h", item, item) != "'{hi:'h5, lo:'hc} 5c") $stop;
+    // Neither the word boundary nor a partial digit may discard unknown bits.
+    wide_item.data = 68'hx123456789abcdefz;
+    wide_item.mark = 3'b10x;
+    if ($sformatf("%p", wide_item) != "'{data:'hx123456789abcdefz, mark:'hX}") $stop;
+    if ($sformatf("%p", pairs[index++]) != "'{hi:'h1, lo:'h2}") $stop;
+    if (index != 1) $stop;
     if (early !== 4'hd) $stop;
     if (quotient !== 4'bxxxx) $stop;
     if (member(ONE) !== 1'b1 || member(TWO) !== 1'b0 || member(XXX) !== 1'bx) $stop;

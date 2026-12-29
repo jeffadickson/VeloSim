@@ -38,7 +38,7 @@ public sealed partial class Gen
         if (!plain && used.Contains("tables"))
         {
             used.Add("lookups");
-            bench.Add(LookupChecks.Block(new Choices(BigInteger.Parse(title)), four, standalone: false));
+            bench.Add(LookupChecks.Block(new Choices(BigInteger.Parse(title)), standalone: false));
         }
         List<string> all = [$"// random design, seed {title}, with {string.Join(' ', used)}", .. pack, .. modules.SelectMany(m => m), .. bench, "endmodule"];
         all.InsertRange(inPackage ? 2 : 1, casts.Select(w => $"typedef logic [{w - 1}:0] b{w}_t;"));   // a package sees nothing outside

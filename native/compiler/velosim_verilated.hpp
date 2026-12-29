@@ -900,7 +900,7 @@ struct FmtArg {
     bool quote_pattern = false;
     // Numeric handles can carry a separate snapshot for assignment-pattern
     // formatting. The payload is never substituted for a numeric conversion.
-    bool has_object_pattern() const { return (k==U || k==W) && !r.empty(); }
+    bool has_object_pattern() const { return (k==U || k==W || k==LogicBits) && !r.empty(); }
     static FmtArg string_value(std::string x) {
         auto a = raw_str(std::move(x));
         a.quote_pattern = true;

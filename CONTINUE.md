@@ -2,6 +2,24 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Four-state record formatting
+
+The four-state generator now handles %p and %0p for unpacked records stored
+as flat bits. In cpp_codegen_4state.inc evaluate the operand once with gen4.
+Use fmt_logic for numeric conversions and attach the record text to the same
+FmtArg. LogicBits carries X/Z planes and can now carry record text too.
+cpp_codegen_patterns.inc shares the two-state field walk. The four-state path
+slices each member, including wide ones, before formatting so a partial hex
+digit never includes bits from the next field. Keep packed types numeric.
+This change covers flat integral layouts, leaving mixed object layouts and
+other four-state type limitations separate.
+
+Run the native xvalues_4state probe for mixed %p and %0h, X/Z, a 68-bit
+member, a partial digit and a postincremented table index. Rebuild both
+velosim_csharp_uhdm and the Release RandomDesigns generator together, then
+run tools/RandomDesigns/test_lookups.py. Old readers refuse the new four-state
+checks. Seed 42 now gives identical standalone source with and without --four.
+
 ## Hunter record and multidimensional lookup checks
 
 Hunter seeds ending in 06 now run dedicated lookup designs. Non-plain random
@@ -11,9 +29,8 @@ original signed numbers and distinct tags in declaration order. It writes
 literal answers for variable reads of packed records, 2-D integer tables and
 packed and unpacked record grids. Check the direction and origins of both
 axes, signed field arithmetic, startup reads, invalid columns, index
-postincrements and whole unpacked values printed with %p. The four-state
-model currently refuses %p of a structure, so its designs check hi and lo
-directly. Keep the formatting check on the two-state path. Verilator 5.050
+postincrements and whole unpacked values printed with %p. Both models
+check the fields directly and the whole formatted record. Verilator 5.050
 can crash on the unpacked lookup or wrap bad indices. Its mixed comparisons
 exclude the unpacked, bounds and increment checks.
 

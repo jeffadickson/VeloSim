@@ -54,7 +54,7 @@ public static class Variation
         int start = s.IndexOf(LookupChecks.Start, StringComparison.Ordinal);
         int end = s.IndexOf(LookupChecks.End, StringComparison.Ordinal);
         if (start >= 0 && end > start)
-            return s[..start] + LookupChecks.Block(new Choices(seed), four: false, standalone: false) + s[(end + LookupChecks.End.Length)..];
+            return s[..start] + LookupChecks.Block(new Choices(seed), standalone: false) + s[(end + LookupChecks.End.Length)..];
         if (Hardware.Again(s, (long)seed) is { } again) return again;
         var r = new Choices(seed); Func<Choices, string, string?>[] ways = [Width, Sign, Operator, Constant, Edge, Around, Width, Around]; var todo = r.Between(1, 4);
         for (var tries = 0; tries < 40 && todo > 0; tries++) if (r.One(ways)(r, s) is { } changed) { s = changed; todo--; }   // null: nothing of this kind here
