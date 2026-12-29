@@ -508,6 +508,9 @@ static Outcome arcilator(const fs::path& folder) {
 
 static Args generator(long seed) {
     if (const auto* f = varied(seed)) return csharp() + Args{"vary", *f, std::to_string(seed)};
+    // Every hundredth seed runs just the tables, even if an unrelated feature
+    // would have prevented a mixed design from reaching its checks.
+    if (seed % 100 == 6) return csharp() + Args{std::to_string(seed), "--with", "lookups"};
     if (hardware(seed)) return csharp() + Args{std::to_string(seed), "--with", "hardware"};
     const Plan p = plan(seed);
     return csharp() + Args{std::to_string(seed), "--size", p.size == 0.9 ? "0.9" : "0.3"} + (p.four ? Args{"--four"} : p.plain ? Args{"--plain"} : Args{});
@@ -524,10 +527,19 @@ static vector<Finding> judge(const fs::path& folder, const Plan& p, bool small =
         const bool refused = p.four && partner == "four" && !certain.contains(kind);
         found.push_back({certain.contains(kind) ? "VELOSIM" : refused ? "REFUSED" : "CHECK", partner, kind, brief(text)});
     };
+    const bool lookups = read(folder / "t.sv").starts_with("// lookup checks,");
     const Outcome base = elaborate(folder).and_then([&](const string&) { return velosim(folder, BASE, p.four); });
     const bool works = base.is_ok();
     if (!works) add("velosim", base.error().kind, base.error().text);
     else {
+        // These literals come from the generator. Report a wrong lookup even
+        // when Verilator refuses the design or makes the very same mistake.
+        if (const auto at = base.value().find("RULE lookup "); at != string::npos) {
+            const auto line = base.value().substr(at);
+            return {{"VELOSIM", "velosim", "lookup failed", line.substr(0, line.find('\n'))}};
+        }
+        if (lookups && !has(base.value(), "LOOKUPS_DONE"))
+            return {{"VELOSIM", "velosim", "lookup failed", "missing LOOKUPS_DONE"}};
         // A model times two versions of its settled logic while it runs. Both must agree.
         const auto same = [&](const string& name, const Outcome& o) {
             if (o.is_err()) add(name, o.error().kind, o.error().text);
@@ -539,7 +551,7 @@ static vector<Finding> judge(const fs::path& folder, const Plan& p, bool small =
         const Model& m = model(p.partner);
         if (same(m.name, velosim(folder, m, p.four)) && m.name == "share") same(m.name, run_model(folder / m.name, "plain"));
     }
-    if (p.four) return found;
+    if (p.four || lookups) return found;
     const auto ask_arcilator = [&](const string& more) {
         const Outcome o = arcilator(folder);
         if (o.is_err()) found.push_back({"REFUSED", "arcilator", o.error().kind, brief(o.error().text)});
@@ -997,14 +1009,15 @@ static bool shrink_one(int lane) {
     // Against Verilator without its optimizer, because this difference is not from the optimizer and must not turn into one that is.
     const string partner = a->f.partner == "verilator" || a->f.partner == "velosim" ? "verilator-O0" : a->f.partner == "plain" ? "nofold" : a->f.partner;
     // A model whose C++ takes minutes is reported as it is, because every cut would take minutes too.
-    const bool slow = a->f.kind == "C++ takes too long";
-    const auto r = slow ? Result{} : sh(csharp() + Args{"shrink", "big.sv", "--against", partner, "--jobs", std::to_string(processors > 6 ? 8 : 4), "--limit", "1200"}, folder, 1800, false, {}, true);
+    // Cutting a table without recomputing its expected literals would invent failures.
+    const bool keep_whole = a->f.kind == "C++ takes too long" || a->f.kind == "lookup failed";
+    const auto r = keep_whole ? Result{} : sh(csharp() + Args{"shrink", "big.sv", "--against", partner, "--jobs", std::to_string(processors > 6 ? 8 : 4), "--limit", "1200"}, folder, 1800, false, {}, true);
     if (r.code == STOPPED) return true;   // it starts again after the pause
     Plan p = plan(a->seed);
     if (a->f.partner == "arcilator") p.arcilator = true;
     else if (a->f.partner != "icarus" && a->f.partner != "verilator" && a->f.partner != "velosim" && a->f.partner != "plain") p.partner = a->f.partner;
     bool small = !r.code && fs::exists(folder / "big.min.sv");
-    if (!small && !slow) {   // a newer VeloSim may have fixed it while it waited
+    if (!small && !keep_whole) {   // a newer VeloSim may have fixed it while it waited
         const fs::path again = work / ("small" + own);
         fs::remove_all(again);
         fs::create_directories(again);

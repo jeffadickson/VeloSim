@@ -499,6 +499,8 @@ public sealed partial class Shrinker(Simulators sim, string partner)
         if (want is null && Classify(src, strict: false) is { } refused && !refused.Contains("DIFFERENT")) want = refused;   // a refusal or a crash is a fault in any legal design
         Console.WriteLine($"class: {want ?? "none"} {src.Count(c => c == '\n')} lines");
         if (want is null or "same") throw new Failed("nothing to shrink");
+        // Changing a table without its expected literals would invent failures.
+        if (want == "velosim lookup failed") return;
         // Hardware is made again with smaller sizes, which keeps its answers right. Cuts come after that, and not where the design itself says what is wrong.
         for (var less = true; less && DateTime.UtcNow < start.AddSeconds(seconds);)
         {

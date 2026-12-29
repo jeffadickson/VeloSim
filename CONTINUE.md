@@ -2,6 +2,35 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Hunter record and multidimensional lookup checks
+
+Hunter seeds ending in 06 now run dedicated lookup designs. Non-plain random
+designs using tables also include these checks. LookupChecks.cs in
+tools/RandomDesigns/generator computes the expected values in C# from the
+original signed numbers and distinct tags in declaration order. It writes
+literal answers for variable reads of packed records, 2-D integer tables and
+packed and unpacked record grids. Check the direction and origins of both
+axes, signed field arithmetic, startup reads, invalid columns, index
+postincrements and whole unpacked values printed with %p. The four-state
+model currently refuses %p of a structure, so its designs check hi and lo
+directly. Keep the formatting check on the two-state path. Verilator 5.050
+can crash on the unpacked lookup or wrap bad indices. Its mixed comparisons
+exclude the unpacked, bounds and increment checks.
+
+Rebuild the Release generator and Hunter after pulling. With VFE and READER
+as in tools/RandomDesigns/README.md, run the generator with
+`compare 41 44 --with lookups --against nofold` without Verilator.
+Native Hunter still prepares Verilator for the other seeds. Dedicated designs
+must print LOOKUPS_DONE. Both judges report RULE lookup as a VeloSim failure
+before checking other simulators. Keep the entire failing case, since
+shrinking the table alone invalidates the answers. Variation regenerates the
+table and literals together. On Linux run
+`python3 tools/RandomDesigns/test_lookups.py` for normal and four-state checks
+and a deliberately corrupted cell that must be reported and saved.
+In isolated native Hunter runs seed 990006 passed unchanged and changing
+one cell to 9999 yielded a VELOSIM lookup failure at [0][1], expected -98.
+No simulator runtime or frontend changes are required.
+
 ## Shared record and multidimensional table reads
 
 Pair with velosim-frontend branch codex/shared-record-tables. Its C# front end
