@@ -16,10 +16,10 @@
   - Functions: `_settle_after` 8%, `eval_p0` 4%, `_settle_part244` 2%
   - 0.8%, line `363818: for (int _it = 0; _run[244] | _run[245] | _run[246] | _run[247] | _run[248] | _run[249] | _run[250] | `
   - 0.4%, line `363962: if (_live) _apply_live_forces();`
-- **XiangShan** behind Verilator since 2026-12-25, last run 2026-12-28: 0.80 of Verilator's speed
+- **XiangShan** behind Verilator since 2026-12-25, last run 2026-12-29: 0.85 of Verilator's speed
   - Functions: `void vsim_rt::commit_groups<true, Vt::NbaRegs0, 1130ul, 67258ul, 23140ul>` 11%, `mark_readers<unsigned int, 195392UL, 67258UL, 23140UL>` 3%, `to_ullong` 3%
-  - 0.3%, line `1377546: _now83475_ = vsim_rt::WideJoin<4096>().u64(0, 64, (static_cast<uint64_t>(s79265_data_next_0) | (stati`
-  - 0.2%, line `1288588: if (((static_cast<uint64_t>(_now32840_) & static_cast<uint64_t>(static_cast<uint64_t>(_now32839_) == `
+  - 0.4%, line `1377452: _now83475_ = vsim_rt::WideJoin<4096>().u64(0, 64, (static_cast<uint64_t>(s79265_data_next_0) | (stati`
+  - 0.2%, line `1420978: N0.s111917_allocated_0 = static_cast<uint8_t>((((~(static_cast<uint64_t>(s112315__GEN_95) & static_ca`
 
 ## Merges between the good run of 2026-12-27 and that of 2026-12-28: Caliptra, BlackParrot
 
