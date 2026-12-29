@@ -401,8 +401,9 @@ write to a divided vector that misses its pieces is now an internal error. Any c
 flops at its end (`dst_fsm_cs`, `dst_ack_q` in `u_rstmgr_aon.u_d0_i2c0.gen_rst_chk`, for example) followed at 10,040: 438 values were wrong for five time units, the text wasn't.
 Cause: `eval_p0` stopped after eight rounds of clock edges in one time step and left the rest to the next evaluation, without a message. OpenTitan needs nine. Models with and without
 waveforms had it. Now it goes on until nothing changes, and stops with `VSIM_EDGE_NONCONVERGENCE` after 10,000 rounds (`kMostRounds`), Verilator's limit. Probe `longresets`
-(40 flops in a row, and ripple counters). Checked on OpenTitan at `-O0` for those flops of one block; the next midnight run compares all its waveforms, and should list only the
-eight legal values at time 0. If a design now stops with that message, its clocks really never settle, or it needs a look at why.
+(40 flops in a row, and ripple counters). Checked on OpenTitan at `-O0` for those flops of one block, and in full by the midnight run of December 28: 884 differences became the
+eight legal values at time 0. Since December 29 `known_waves.yaml` names those eight signals, at time 0 only, so any difference listed for OpenTitan now is new. Before, each run of it
+also spent 40 minutes on a Verilator model with `-O0` that didn't finish on the PC. If a design now stops with that message, its clocks really never settle, or it needs a look at why.
 When counting instructions to compare two versions, set `VELOSIM_SETTLE=plain` and then `checked`: otherwise each run picks one by measuring time, which looked like 10% here.
 
 **State on 2026-12-27.** Work pauses at Jeff's wish after this night. The Claude check at 1:10 AM only finds causes and reports them, and changes nothing for speed, until Jeff goes on.

@@ -26,3 +26,12 @@ Caliptra:
   - {signal: 'caliptra_top_tb\.caliptra_top_dut\.soc_ifc_top1\.(i_soc_ifc_arb\.)?(soc_req|soc_req_data|soc_ifc_reg_req_data)', from: 13152, until: 13250}
   - {signal: 'caliptra_top_tb\.caliptra_top_dut\.soc_ifc_top1\.i_soc_ifc_reg\.\w+_wr_data', from: 13152, until: 13152}
   - {signal: 'caliptra_top_tb\.caliptra_top_dut\.soc_ifc_top1\.(soc_ifc_reg_hwif_in|i_soc_ifc_reg\.hwif_in)', from: 13250, until: 13650}
+
+OpenTitan:
+  # Values of the SPI pass-through at time 0. A Verilator model built with -O0 has the same ones as VeloSim, but it takes
+  # over 40 minutes to compile on the PC of the speed run, so they are named here.
+  - {signal: 'chip_sim_tb\.u_dut\.top_earlgrey\.spi_device_passthrough_req', until: 0}
+  - {signal: 'chip_sim_tb\.u_dut\.top_earlgrey\.u_spi_device\.passthrough_o', until: 0}
+  - {signal: 'chip_sim_tb\.u_dut\.top_earlgrey\.u_spi_device\.u_passthrough\.(passthrough_o|passthrough_s_en|payloadcnt_outclk)', until: 0}
+  - {signal: 'chip_sim_tb\.u_dut\.top_earlgrey\.u_spi_device\.u_spi_tpm\.isck_p2s_bitcnt', until: 0}
+  - {signal: 'chip_sim_tb\.u_dut\.top_earlgrey\.u_spi_host0\.(gen_passthrough_implementation\.pt_sd_en|passthrough_i)', until: 0}
