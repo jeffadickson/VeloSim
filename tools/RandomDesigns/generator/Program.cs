@@ -8,6 +8,7 @@ const string Help = """
     generator SEED [--size 1.0] [--four] [--plain] [--known-faults] [--with KINDS] > t.sv     one design
     generator SEED --count N --to FOLDER                                        N designs from SEED on, as FOLDER/SEED.sv
     generator compare FROM TO [--against verilator] [--size 0.3] [--jobs 4] [--out random-found] [--seeds 5,17] [--with KINDS]
+    generator compare FROM TO --with lookups --against nofold                    check table reads without Verilator
     generator nightly [--minutes 6] [--jobs N] [--size 0.3] [--first SEED] [--count N] [--out random-nightly]
     generator shrink FILE [--against verilator] [--jobs 4] [--limit 100] [--class]     --class only prints what goes wrong
     generator vary FILE SEED                                                    a variation of a small design

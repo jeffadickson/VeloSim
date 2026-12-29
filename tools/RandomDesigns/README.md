@@ -294,3 +294,38 @@ built or run. Rebuild the generator after a change to its source, and start with
 - `$size` and `$right` of a queue inside a structure, and of a map in an object, give 0 in Verilator 5.050.
 - Verilator 5.050 fails at many streams into or from a row of an array (C++ that doesn't compile, or wrong bits), and walks the array that
   a function of `real` elements returns in the wrong order. The generator writes few such rows, except with `--known-faults`.
+
+## Table lookups
+
+With the Release generator, VFE and READER set as above, these checks run without Verilator.
+
+```sh
+$G 42 --with lookups > t.sv
+$G compare 41 44 --with lookups --against nofold --jobs 2 --out found
+python3 tools/RandomDesigns/test_lookups.py
+```
+
+The C# generator chooses the cells in declaration order and writes their expected
+values as literals in the testbench. Each seed exercises a packed record array,
+a two-dimensional signed integer table and two-dimensional packed and unpacked
+records. The ranges run in opposite directions and can start below zero.
+Checks include signed field arithmetic, startup initialization, whole-record
+`%p` output, an invalid inner index and indices with side effects.
+
+Use `--against four` to compare with the four-state model. That model currently
+refuses structure formatting, so these designs check both unpacked fields
+numerically instead of using `%p`.
+
+A successful standalone design prints `LOOKUPS_DONE`. A `RULE lookup` line
+reports the failing operation, indices and values. Hunter and `compare` treat
+this as a VeloSim failure even if another model agrees. The Linux integration
+test changes a cell before elaboration and checks the diagnostic, exit code
+and saved reproducer. To vary a design, use `$G vary t.sv 43` so that the
+tables and expected answers change together.
+
+Native Hunter schedules standalone checks on seeds ending in 06. Its normal
+startup still builds the Verilator runtime for other seeds. Mixed designs
+that use tables include the same checks unless generated with `--plain`.
+Verilator runs the portable subset in mixed comparisons. The unpacked record,
+bounds and side-effect checks run on VeloSim only because Verilator 5.050
+can crash on the unpacked lookup or wrap out-of-range indices.
