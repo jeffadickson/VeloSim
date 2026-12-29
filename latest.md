@@ -14,12 +14,13 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | JPEG | decodes a 256 x 192 picture | 1.88M | 2.89M | 1.53x faster (uncertain) | +1% | skipped | same |
 | RV32I | Fibonacci loop | 4.61M | 7.53M | 1.63x faster (uncertain) | -5% | skipped | same |
 | FFT-stream | 1024 points, 1 sample per clock | 3.66M | 6.18M | 1.69x faster (uncertain) | +3% | skipped | same |
-| Ethernet10G | random packets, two clocks | 1.55M | 2.79M | 1.80x faster (uncertain) | +4% | skipped | not compared |
+| Ethernet10G | random packets, two clocks | 1.55M | 2.79M | 1.80x faster (uncertain) | +4% | skipped | same |
 | FIR-bank | 32 taps, 16 channels | 2.84M | 5.53M | 1.95x faster (uncertain) | -3% | skipped | same |
 | AES | encrypts and decrypts blocks | 3.02M | 6.61M | 2.19x faster (uncertain) | +2% | skipped | same |
 | SDRAM | random bursts | 3.85M | 9.24M | 2.40x faster (uncertain) | -0% | skipped | same |
 | ChaCha20 | key stream blocks | 4.44M | 11.14M | 2.51x faster (uncertain) | +0% | skipped | same |
 | SHA256 | hashes blocks | 4.78M | 12.78M | 2.67x faster (uncertain) | +2% | skipped | same |
+| ModExp | 1,024-bit exponentiations | 2.94M | 11.40M | 3.88x faster (uncertain) | +1% | skipped | not compared |
 | FIR-direct | 64 taps, 1 channel | 4.12M | 19.02M | 4.62x faster (uncertain) | +1% | skipped | same |
 
 ## Slower than the last time
@@ -43,6 +44,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - CVFPU (78.8 MB): wavetools same in 0.79 s, WaveForge same in 0.18 s. Values written twice at one time: VeloSim 0, Verilator 0
 - JPEG (3.2 MB): wavetools same in 0.09 s, WaveForge same in 0.03 s. Values written twice at one time: VeloSim 0, Verilator 0
 - SDRAM (0.2 MB): wavetools same in 0.04 s, WaveForge same in 0.01 s. Values written twice at one time: VeloSim 0, Verilator 0
+- Ethernet10G (12.9 MB): wavetools same in 0.20 s, WaveForge same in 0.04 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -110,6 +112,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 5.9%, line `5566: vsim_rt::copy_registers<NbaRegs0>(R0, N0);`
   - 3.7%, line `2245: _coro_sched.call_after(_coro_now(), 25000ULL, [](void* m) { static_cast<_Self*>(m)->_clock_0(); }, this,`
   - 2.4%, line `5631: const bool _wait = _held || !_coro_quiet();`
+- **ModExp**: `eval_p0` 32% (was 33%), `void Vt::_seq_group0_0<false>` 18% (was 18%), `_settle_plain0` 16% (was 16%), `add_carry` 8% (was 8%), `_settle_after` 6% (was 4%)
+  - 16.8%, line `908: commit0();`
+  - 11.2%, line `680: s26_plus_b = (R0.s25_acc + (((R0.s28_shift).bit(static_cast<int64_t>(static_cast<int32_t>(static_cast<uin`
+  - 6.7%, line `278: for (unsigned i = 0; i + ws < Words; ++i) { uint64_t v = w[i + ws] >> bs; if (bs && i + ws + 1 < Words) v`
 
 ## Uncertain timings
 
@@ -129,5 +135,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - JPEG: Windows was 30% busy before the runs, Windows was 36% busy after the runs, Windows was up to 33% busy between the runs
 - SDRAM: Windows was 36% busy before the runs, Windows was 29% busy after the runs, Windows was up to 35% busy between the runs
 - Ethernet10G: Windows was 30% busy before the runs, Windows was 25% busy after the runs, Windows was up to 34% busy between the runs
+- ModExp: Windows was 25% busy before the runs, Windows was 19% busy after the runs, Windows was up to 35% busy between the runs
 
 The run was still going when this was written.
