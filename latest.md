@@ -14,7 +14,8 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | FFT-stream | 1024 points, 1 sample per clock | 3.66M | 6.18M | 1.69x faster (uncertain) | +3% | skipped | same |
 | FIR-bank | 32 taps, 16 channels | 2.84M | 5.53M | 1.95x faster (uncertain) | -3% | skipped | same |
 | AES | encrypts and decrypts blocks | 3.02M | 6.61M | 2.19x faster (uncertain) | +2% | skipped | same |
-| SHA256 | hashes blocks | 4.78M | 12.78M | 2.67x faster (uncertain) | +2% | skipped | not compared |
+| ChaCha20 | key stream blocks | 4.44M | 11.14M | 2.51x faster (uncertain) | +0% | skipped | not compared |
+| SHA256 | hashes blocks | 4.78M | 12.78M | 2.67x faster (uncertain) | +2% | skipped | same |
 | FIR-direct | 64 taps, 1 channel | 4.12M | 19.02M | 4.62x faster (uncertain) | +1% | skipped | same |
 
 ## Slower than the last time
@@ -33,6 +34,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - VeeR-EH1 (26.1 MB): wavetools same in 1.11 s, WaveForge same in 0.33 s. Values written twice at one time: VeloSim 0, Verilator 0
 - XuanTie-E902 (59.8 MB): wavetools same in 1.68 s, WaveForge same in 0.49 s. Values written twice at one time: VeloSim 0, Verilator 0
 - AES (4.8 MB): wavetools same in 0.09 s, WaveForge same in 0.02 s. Values written twice at one time: VeloSim 0, Verilator 0
+- SHA256 (7.7 MB): wavetools same in 0.12 s, WaveForge same in 0.02 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -80,6 +82,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 14.7%, line `2381: vsim_rt::copy_registers<NbaRegs0>(R0, N0);`
   - 4.9%, line `2178: _choose_version();`
   - 2.8%, line `82: bool empty() const { return first >= end; }`
+- **ChaCha20**: `_settle_plain0` 38% (was 38%), `eval_p0` 34% (was 35%), `_settle_after` 6% (was 5%), `_osc_tick` 4% (was 4%), `int exercise<Vt>` 3% (was 4%)
+  - 13.6%, line `3226: commit0();`
+  - 3.8%, line `3010: _choose_version();`
+  - 3.0%, line `91: if constexpr (Whole && sizeof(next) <= 256) now = next;`
 
 ## Uncertain timings
 
@@ -94,5 +100,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - XuanTie-E902: Windows was 26% busy before the runs, Windows was 21% busy after the runs, Windows was up to 34% busy between the runs
 - AES: Windows was 26% busy before the runs, Windows was 16% busy after the runs, Windows was up to 25% busy between the runs
 - SHA256: Windows was 25% busy before the runs, Windows was 32% busy after the runs, Windows was up to 32% busy between the runs, Verilator's runs went from 4.05M to 4.84M
+- ChaCha20: Windows was 30% busy before the runs, Windows was 24% busy after the runs, Windows was up to 32% busy between the runs
 
 The run was still going when this was written.
