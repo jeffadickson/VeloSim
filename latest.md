@@ -15,7 +15,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | XuanTie-E902 | cmark | 356.9K | 473.9K | 1.33x faster (uncertain) | -0% | skipped | same as Verilator -O0 |
 | Ibex | sorting, CRC, matrices, primes | 2.17M | 2.88M | 1.33x faster (uncertain) | +2% | skipped | same |
 | HummingbirdV2-E203 | cmark | 524.4K | 698.9K | 1.33x faster (uncertain) | -2% | skipped | same as Verilator -O0 |
-| Vortex | sgemm | 83.9K | 116.5K | 1.39x faster (uncertain) | +1% | skipped | not compared |
+| Vortex | sgemm | 83.9K | 116.5K | 1.39x faster (uncertain) | +1% | skipped | same |
 | FFT-parallel | 64 points, 1 block per clock | 499.2K | 695.9K | 1.39x faster (uncertain) | +0% | skipped | same |
 | PicoRV32 | Dhrystone | 3.86M | 5.56M | 1.44x faster (uncertain) | +2% | skipped | same |
 | VeeR-EL2 | cmark | 117.3K | 172.4K | 1.47x faster (uncertain) | -0% | skipped | same |
@@ -55,6 +55,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.4%, line `79976: if ((_now & 0x100ULL)) _clocked8();`
   - 0.4%, line `9849: _settle();`
 
+## Failures
+
+- **Caliptra**: generate: stopped after 600 s
+
 ## Waveform tools
 
 - FIR-direct (1.1 MB): wavetools same in 0.04 s, WaveForge same in 0.01 s. Values written twice at one time: VeloSim 0, Verilator 0
@@ -84,6 +88,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - VeeR-EH2 (152.3 MB): wavetools same in 6.31 s, WaveForge same in 1.78 s. Values written twice at one time: VeloSim 0, Verilator 0
 - XuanTie-E906 (98.6 MB): wavetools same in 6.11 s, WaveForge same in 1.80 s. Values written twice at one time: VeloSim 0, Verilator 0
 - XuanTie-C906 (17.5 MB): wavetools same in 1.66 s, WaveForge same in 0.56 s. Values written twice at one time: VeloSim 0, Verilator 0
+- Vortex (26.1 MB): wavetools same in 0.49 s, WaveForge same in 0.19 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
