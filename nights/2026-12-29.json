@@ -1,7 +1,7 @@
 {
  "date": "2026-12-29",
  "started": "2026-12-29T00:07:13",
- "finished": false,
+ "finished": true,
  "machine": {
   "name": "Optiplex7090",
   "cpu": "Intel(R) Core(TM) i5-10505 CPU @ 3.20GHz",
@@ -3824,11 +3824,45 @@
      "316: r.w[wi] = (r.w[wi] & ~(m << off)) | (v << off);": 0.2,
      "335: for (unsigned k = 0; k + 1 < n; ++k) { to[k] = rest | (v.w[k] << off); rest = v.w[k] >> (64 - off); }": 0.2
     }
+   },
+   "waves": {
+    "equal": false,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 20,
+      "seconds": 11.84,
+      "all": true,
+      "verdict": "differ",
+      "first": "0 chip_sim_tb.u_dut.top_earlgrey.spi_device_passthrough_req [12:0] 0010100000001 != 0010100000000"
+     },
+     "WaveForge": {
+      "differences": 8,
+      "seconds": 5.63,
+      "all": true,
+      "verdict": "differ",
+      "first": "0 chip_sim_tb.u_dut.top_earlgrey.spi_device_passthrough_req [12:0] 0010100000001 != 0010100000000",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "0 chip_sim_tb.u_dut.top_earlgrey.spi_device_passthrough_req [12:0] 0010100000001 != 0010100000000 (not compared with Verilator -O0: compile: no time left tonight)",
+    "cycles": 2000,
+    "signals": 452298,
+    "only_velosim": 49717,
+    "only_verilator": 2176,
+    "bytes": 164559071
    }
   }
  },
- "not_run": [],
+ "not_run": [
+  "XuanTie-C910"
+ ],
  "notes": [
-  "NVDLA waveforms: verilate: stopped after 900 s"
- ]
+  "NVDLA waveforms: verilate: stopped after 900 s",
+  "OpenTitan waveforms: 0 chip_sim_tb.u_dut.top_earlgrey.spi_device_passthrough_req [12:0] 0010100000001 != 0010100000000 (not compared with Verilator -O0: compile: no time left tonight)"
+ ],
+ "ended": "2026-12-29T03:40:00"
 }

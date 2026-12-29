@@ -1,9 +1,9 @@
 # To look at after the speed run 2026-12-29
 
-7 open. The run is still going.
+7 open. The run is finished.
 
 - **NVDLA** waveforms differ since 2026-12-26, last run 2026-12-29: verilate: stopped after 900 s
-- **OpenTitan** waveforms differ since 2026-12-26, last run 2026-12-28: 0 chip_sim_tb.u_dut.top_earlgrey.spi_device_passthrough_req [12:0] 0010100000001 != 0010100000000 (not compared with Verilator -O0: compile: stopped after 2400 s)
+- **OpenTitan** waveforms differ since 2026-12-26, last run 2026-12-29: 0 chip_sim_tb.u_dut.top_earlgrey.spi_device_passthrough_req [12:0] 0010100000001 != 0010100000000 (not compared with Verilator -O0: compile: no time left tonight)
 - **Caliptra** failed since 2026-12-28, last run 2026-12-29: generate: stopped after 600 s
 - **AXI-Crossbar** behind Verilator since 2026-12-25, last run 2026-12-29: 0.92 of Verilator's speed
   - Functions: `eval_p0` 10%, `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 7%, `_settle_part27` 5%
