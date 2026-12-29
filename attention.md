@@ -8,10 +8,10 @@
 - **XiangShan** waveforms differ since 2026-12-25, last run 2026-12-25: 0 tb.top.l_soc.misc.debugModule.debug.dmOuter.dmiBypass.bar.bypass_reg 0 != 1
 - **Caliptra** failed since 2026-12-28, last run 2026-12-28: elaborate: elaboration error: VFE_UNRESOLVED_RANGE /home/jeffd/velosim-speed/src/rtlmeter/designs/Caliptra/src/caliptra-rtl/axi_dma_req_if.sv:29 the range of a vector isn't constant, or takes too long to calculate
 - **BlackParrot** failed since 2026-12-28, last run 2026-12-28: elaborate: elaboration error: VFE_UNRESOLVED_RANGE /home/jeffd/velosim-speed/src/rtlmeter/designs/BlackParrot/src/bp/bp_processor.sv:228 the range of a vector isn't constant, or takes too long to calculate
-- **AXI-Crossbar** behind Verilator since 2026-12-25, last run 2026-12-28: 0.91 of Verilator's speed
-  - Functions: `eval_p0` 10%, `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 7%, `_settle_part27` 4%
-  - 0.6%, line `80439: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x10ULL)) != 0)) { try { seq733(); } catch (const ModelExit&)`
-  - 0.5%, line `79929: bool _launched = _coro_nba_pending; // By a process that suspends`
+- **AXI-Crossbar** behind Verilator since 2026-12-25, last run 2026-12-29: 0.92 of Verilator's speed
+  - Functions: `eval_p0` 10%, `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 7%, `_settle_part27` 5%
+  - 0.5%, line `73663: for (int _it = 0; _run[4] | _run[5] | _run[6] | _run[7] | _run[8] | _run[9] | _run[10] | _run[11] | _ru`
+  - 0.5%, line `80449: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x4000ULL)) != 0)) { try { seq748(); } catch (const ModelExit`
 - **HammerBlade** behind Verilator since 2026-12-26, last run 2026-12-28: 0.39 of Verilator's speed
   - Functions: `_settle_after` 8%, `eval_p0` 4%, `_settle_part244` 2%
   - 0.8%, line `363818: for (int _it = 0; _run[244] | _run[245] | _run[246] | _run[247] | _run[248] | _run[249] | _run[250] | `
