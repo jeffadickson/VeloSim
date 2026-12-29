@@ -39,4 +39,23 @@ function automatic int an(input i2_t a); return a[1]; endfunction
 function automatic s_t av(input s_t a [2]); if (k == 9) return 0; return a[1]; endfunction
 initial begin #8 $display("%h", ar('{default: '{default: 1'b1}})); $display("%h", ar('{'{1, 2}, '{'{1, 2}, 0}})); $display("%h", ar('{0, 5})); $display("%0d %0d %0d", ai('{3, 4}), ai('{default: 7}), an('{5, 6}));
  $display("%h %h", av('{default: '{default: 1'b1}}), av('{0, 5})); r = '{default: '{default: 1'b1}}; $display("%h %h", ar(r), r[1]); $display("%h", av('{0, '{'{k, 2}, 0}})); end endmodule
-module t; repeated a(); arguments b(); selects c(); records d(); initial #20 $finish; endmodule
+module t;
+  repeated a(); arguments b(); selects c(); records d();
+  localparam int A[16] = '{-11,2,3,4,5,6,7,8,9,10,11,12,13,14,15,-99};
+  localparam bit signed [7:0] B[9:-6] = '{-7,2,3,4,5,6,7,8,9,10,11,12,13,14,15,-9};
+  localparam int big[1025] = '{1024: -23, default: 0};
+  int i = 1;
+  int first = A[i];
+  initial begin
+    #10;
+    $display("initial %0d %0d", first, big[i+1023]);
+    $display("lookup %0d", A[i++]);
+    $display("next %0d %0d", i, A[i]);
+    i = 15;
+    $display("last %0d %0d", A[i]+1, A[15]);
+    i = -6;
+    $display("bounds %0d %0d %0d %0d", B[i]+1, B[i+15]+1, B[i-1], B[i+16]);
+    $display("outside %0d %0d", A[i], A[i+22]);
+    #10 $finish;
+  end
+endmodule

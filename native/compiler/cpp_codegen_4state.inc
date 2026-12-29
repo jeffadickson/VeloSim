@@ -269,7 +269,7 @@ private:
                 if (Node* const type = enum_receiver(n)) return packed_2state(type) || (n->name() != "next" && n->name() != "prev");
                 return is_str_expr(ref1(n, "Prefix")) && !resolve_scope_fn(n);
             case OT::SysFuncCall: {
-                const std::string_view f = n->name();
+                const std::string f = n->name();
                 const auto args = lst(n, "Tf_call_args");
                 if (f == "$random" || f == "$urandom") return args.empty() || f == "$urandom";
                 return f == "$urandom_range" || f == "$rtoi" || f == "$realtobits" || f == "$shortrealtobits";
@@ -537,6 +537,7 @@ private:
                 Node* idx = ref1(n, "VpiIndex");
                 if (b.arr) {
                     note_read4(b.arr->id);
+                    const char* read = two_state4(b.arr) ? "vsim_rt::lv_ard<true>(" : "vsim_rt::lv_ard(";
                     if (!b.arr->fixed_axes.empty() && idx && idx->object_type() == OT::Operation &&
                         idx->get_field_string("VpiDecompile") == "vfe.md_index") {
                         auto iops = lst(idx, "Operands");
@@ -549,10 +550,10 @@ private:
                                         "_valid &= (!_ix.x && _axis < " + lit(count) + "); _off = _off * " + lit(count) + " + _axis; } ";
                             }
                             code += "return _unk ? vsim_rt::Idx{0, true} : (_valid ? vsim_rt::Idx{static_cast<int64_t>(_off), false} : vsim_rt::Idx{-1, false}); }())";
-                            return "vsim_rt::lv_ard(" + b.arr->cpp + ", " + code + ", 0)";
+                            return read + b.arr->cpp + ", " + code + ", 0)";
                         }
                     }
-                    return "vsim_rt::lv_ard(" + b.arr->cpp + ", " + idx4(idx) + ", " + std::to_string(b.arr->lo) + ")";
+                    return read + b.arr->cpp + ", " + idx4(idx) + ", " + std::to_string(b.arr->lo) + ")";
                 }
                 SW bw;
                 std::string base = base_value4(b, n, bw);
@@ -2857,6 +2858,8 @@ private:
         std::string o;
         cur_rw_ = nullptr;
         cur_fn_ = nullptr;
+        for (const auto& [array, scope] : arr_inits_)
+            if (literal_table(array) && !fixed_array_start4(array, scope, o)) unsupported(array->init, "four-state constant table");
         for (Node* v : init_exprs_) {
             auto it = sig_by_node_.find(v);
             if (it == sig_by_node_.end()) continue;
@@ -2873,7 +2876,7 @@ private:
             o += "    " + s->cpp + " = " + val + ";\n";
         }
         for (const auto& [array, scope] : arr_inits_)
-            if (!fixed_array_start4(array, scope, o)) unsupported(array->init, "four-state array start value");
+            if (!literal_table(array) && !fixed_array_start4(array, scope, o)) unsupported(array->init, "four-state array start value");
         for (const auto& sp : sigs_) {
             if (!sp->local && sp->is_net && !sp->init && sp->vkind == 0 && !driven_cont_sigs_.contains(sp->id)) {
                 if (sp->net_type == V::VpiTri0)

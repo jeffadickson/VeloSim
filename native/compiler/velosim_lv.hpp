@@ -485,10 +485,11 @@ inline Idx lv_idx_sub_from(int64_t hi, const Idx& i) {
     return {hi - i.v, false};
 }
 inline Idx lv_idx_plus(Idx i, const Idx& j) { return j.x ? Idx{0, true} : lv_idx_add(i, j.v); }
-template <unsigned EW> Lv<EW> lv_ard(const std::vector<Lv<EW>>& arr, const Idx& i, int64_t lo) {
-    if (i.x || i.v < lo) return Lv<EW>::allx();
+// IEEE 1800 7.4.5: an invalid unpacked index returns the element type's default.
+template <bool TwoState = false, unsigned EW> Lv<EW> lv_ard(const std::vector<Lv<EW>>& arr, const Idx& i, int64_t lo) {
+    if (i.x || i.v < lo) return TwoState ? Lv<EW>::zero() : Lv<EW>::allx();
     const uint64_t k = static_cast<uint64_t>(i.v) - static_cast<uint64_t>(lo);
-    if (k >= arr.size()) return Lv<EW>::allx();
+    if (k >= arr.size()) return TwoState ? Lv<EW>::zero() : Lv<EW>::allx();
     return arr[static_cast<size_t>(k)];
 }
 template <unsigned W, unsigned Wb> Lv<W> lv_pow(const Lv<W>& base, bool base_signed, const Lv<Wb>& exp, bool exp_signed) {
