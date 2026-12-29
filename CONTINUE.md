@@ -2,6 +2,31 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Shared record and multidimensional table reads
+
+Pair with velosim-frontend branch codex/shared-record-tables. Its C# front end
+shares read-only arrays of packed and flat unpacked records and multidimensional
+int and bit tables. Explicit package and module lookups may share a spelling,
+so keep Actual_group. The reader already checks every axis of vfe.md_index.
+In cpp_codegen.cpp literal_table now descends nested assignment patterns as
+far as the declared rank. Unpacked record rows retain nested patterns even
+when numeric tables are flattened. They must be ready before a scalar initializer
+reads them. With the old reader first_lo = M[i][j].lo gave 0 instead of 10.
+Patterns with runtime leaves must keep their normal initialization order.
+
+Check recordelements for startup, shadowed names, signed fields, side effects,
+mixed-direction ranges, invalid axes that would alias valid flat slots, a 3D
+table and a 33x33 table. Fourarrays checks X in either index and packed record
+reads in four-state mode. The paired Vfe.Tests checks shared graph identity.
+
+To repeat the single-thread benchmark below use N=16,64,256, random.Random(43)
+reset per case, v=randrange(1,65000) for each element. Compare int A[N/4][4],
+packed records A[N] and packed records A[N/4][4]. Records hold bit [15:0] hi=v
+and bit [7:0] lo=v%127. Sum the int or .hi. Use (state >> 8) % N for 1D and
+(state >> 10) % (N/4), (state >> 8) % 4 for 2D. Checksums for the three sizes
+are -1675595374, 1480989044, -1733877624. For allocation measurements replace
+the repeat loop with 100 copies of the total assignment, no change to state.
+
 ## Shared constant table reads
 
 Use with velosim-frontend branch codex/compact-constant-lookups. Its C# front end
