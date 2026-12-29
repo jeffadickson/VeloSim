@@ -1,6 +1,6 @@
-# To look at after the speed run 2026-12-28
+# To look at after the speed run 2026-12-29
 
-9 open. The run is finished.
+9 open. The run is still going.
 
 - **BlackParrot** wrong result since 2026-12-26, last run 2026-12-27: check: 5420 cycles, Verilator 5481
 - **NVDLA** waveforms differ since 2026-12-26, last run 2026-12-28: verilate: stopped after 900 s
