@@ -38273,12 +38273,17 @@ template<class... A> void printf(const char* form, A... args) { std::printf(form
     bool literal_table(const Arr* a) {
         if (!a->constant_storage || a->function_local || a->block_array || a->akind ||
             a->row || !a->axes.empty() || !a->init) return false;
-        Node* value = a->init;
+        return literal_pattern(a->init, std::max<size_t>(1, a->fixed_axes.size()));
+    }
+
+    // Multidimensional tables have one assignment pattern per row.
+    bool literal_pattern(Node* value, size_t dimensions) {
+        if (!value) return false;
         if (value->object_type() == OT::Constant) return true;
-        if (value->object_type() != OT::Operation ||
+        if (!dimensions || value->object_type() != OT::Operation ||
             value->get_field_int("VpiOpType") != V::VpiAssignmentPatternOp) return false;
         for (Node* item : lst(value, "Operands"))
-            if (!item || item->object_type() != OT::Constant) return false;
+            if (!literal_pattern(item, dimensions - 1)) return false;
         return true;
     }
 
