@@ -38268,9 +38268,30 @@ template<class... A> void printf(const char* form, A... args) { std::printf(form
         if (s.net_type == V::VpiTriReg) unsupported(net, "trireg net '" + net->name() + "', which would have to keep its charge while nothing drives it");
     }
 
+    // A parameter table can be read by any initializer, including a function
+    // called by one. A const variable with a runtime initializer must still wait.
+    bool literal_table(const Arr* a) {
+        if (!a->constant_storage || a->function_local || a->block_array || a->akind ||
+            a->row || !a->axes.empty() || !a->init) return false;
+        Node* value = a->init;
+        if (value->object_type() == OT::Constant) return true;
+        if (value->object_type() != OT::Operation ||
+            value->get_field_int("VpiOpType") != V::VpiAssignmentPatternOp) return false;
+        for (Node* item : lst(value, "Operands"))
+            if (!item || item->object_type() != OT::Constant) return false;
+        return true;
+    }
+
     void gen_init_values() {
         std::string o;
         cur_rw_ = nullptr;
+        for (auto [a, scope] : arr_inits_) {
+            if (!literal_table(a)) continue;
+            Node* saved = std::exchange(cur_scope_, scope);
+            if (!emit_fixed_arr_init_rhs(a, acc_arr(a), a->init, scope, o, "    "))
+                unsupported(a->init, "constant table initializer");
+            cur_scope_ = saved;
+        }
         init_constant_nets(o);
         for (bool want_static_prop : {true, false}) {
             for (Node* v : init_exprs_) {
@@ -38334,7 +38355,7 @@ template<class... A> void printf(const char* form, A... args) { std::printf(form
             }
         }
         for (auto [la, scope] : arr_inits_) {
-            if (la->function_local || la->block_array) continue;
+            if (la->function_local || la->block_array || literal_table(la)) continue;
             Node* rhs = la->init;
             if (rhs && is_unpacked_stream(rhs)) {
                 Node* saved = cur_scope_;

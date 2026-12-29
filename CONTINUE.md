@@ -2,6 +2,30 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Shared constant table reads
+
+Use with velosim-frontend branch codex/compact-constant-lookups. Its C# front end
+emits a single read-only array for dynamic one-dimensional module int and bit
+table reads. A variable initialized from A[i] originally saw a zero because
+arrays were filled after scalars. In gen_init_values and gen_init4, literal_table
+moves fixed constant storage with literal data before scalar reads. Const variables
+whose initializers need runtime expressions retain their order. Four-state code
+uses lv_ard<true> when the element type is two-state, so invalid and X indices
+return zero. Four-state elements keep X. The system function name used to decide
+two-state results now owns its string for the whole comparison.
+
+Recheck arrayconstants (initialization, i++, negative and descending bounds,
+signed arithmetic, invalid indices and 1025 elements), fourarrays (X indices
+and initialization), recordelements and four_state_truth_table. The graph
+sharing test is in Vfe.Tests. Do not infer speed from graph size alone.
+For the single-thread microbenchmark use localparam int A[N] with N values
+from Python random.Random(43).randrange(-300000,300001), seed reset for each N.
+Start unsigned int state at 123 and int total at 0. Repeat ten million times
+state = state*1664525+1013904223 and total += A[(state >> 8) % N], then display
+total. Compile csharp_host.cpp with clang++-19 -O3, run old and new pinned to
+one CPU and compare checksums. Test N=2,4,8,16,64,256. The previous front end
+could not generate the 1025 case. This measures lookup throughput only.
+
 ## Conditional expressions and type preservation
 
 Run the C# packed probe `recordelements` with the paired velosim-frontend fix.

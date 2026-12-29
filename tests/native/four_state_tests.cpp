@@ -50,6 +50,9 @@ int main() {
     const std::vector<Lv<1>> array{lv_true()};
     check(lv_ard(array, minus, -1), '1');
     check(lv_ard(array, {INT64_MAX, false}, -1), 'x');
+    check(lv_ard<true>(array, {INT64_MAX, false}, -1), '0');
+    check(lv_ard<true>(array, {-1, true}, -1), '0');
+    check(lv_ard<true>(array, minus, -1), '1');
     for (unsigned cond = 0; cond < 4; ++cond) {
         for (unsigned yes = 0; yes < 4; ++yes) {
             for (unsigned no = 0; no < 4; ++no) {
