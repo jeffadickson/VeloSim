@@ -7391,7 +7391,7 @@ protected:
                     if (!f) return ma;
                     const std::string owner = acc;
                     if (f->static_prop) acc = rd_raw(f);
-                    else acc = (ci == 1 && is_super ? c->cpp + "::" : checked_instance(hp, acc) + "->") + f->cpp;
+                    else acc = (ci == 1 && is_super ? (opts_.four_state ? "_object->" : "") + c->cpp + "::" : checked_instance(hp, acc) + "->") + f->cpp;
                     if (f->mixed_record) {
                         ma.stable = true;
                         if (!f->static_prop) ma.owner = ci == 1 && is_super ? "this->weak_from_this().lock()" : owner;
@@ -8466,7 +8466,7 @@ protected:
                 else {
                     out.field_owner = c;
                     if (i == 1 && is_super) {
-                        out.field_receiver = c->cpp + "::";
+                        out.field_receiver = (opts_.four_state ? "_object->" : "") + c->cpp + "::";
                         raw_acc = out.field_receiver + f->cpp;
                     } else {
                         if (!null_guard.empty()) null_guard += " && ";
@@ -9292,6 +9292,7 @@ protected:
                         unsupported(n, "unresolved implicit class conversion from " + n->name());
                         return "nullptr";
                     }
+                    if (opts_.four_state) return "_object";
                     if (expected_cls && expected_cls != cur_cls_)
                         return own_handle(expected_cls);
                     return own_handle(cur_cls_);
@@ -13746,6 +13747,20 @@ protected:
         }
         return std::string("    virtual const char* __sv_type_label() const") +
                (cls->base ? " override" : "") + " { return \"" + cstr(label) + "\"; }\n";
+    }
+
+    std::vector<Cls*> ordered_classes() const {
+        std::vector<Cls*> sorted;
+        std::unordered_set<const Cls*> emitted;
+        std::function<void(Cls*)> emit_ord = [&](Cls* c) {
+            if (!c || emitted.count(c)) return;
+            emitted.insert(c);
+            if (c->base) emit_ord(c->base);
+            for (Cls* parent : c->interfaces) emit_ord(parent);
+            sorted.push_back(c);
+        };
+        for (auto& c : classes_) emit_ord(c.get());
+        return sorted;
     }
 
     static Cls* family_root(Cls* cls) {
@@ -36350,15 +36365,7 @@ template<class... A> void printf(const char* form, A... args) { std::printf(form
             if (!graph_draws_.empty()) o += graph_solver();
             if (emit_pins_) o += pin_solver();
             o += "\n  // ---- SV classes ----\n";
-            std::unordered_set<const Cls*> emitted;
-            std::function<void(Cls*)> emit_ord = [&](Cls* c) {
-                if (!c || emitted.count(c)) return;
-                emitted.insert(c);
-                if (c->base) emit_ord(c->base);
-                for (Cls* parent : c->interfaces) emit_ord(parent);
-                sorted.push_back(c);
-            };
-            for (auto& c : classes_) emit_ord(c.get());
+            sorted = ordered_classes();
             for (Cls* c : sorted) o += "  struct " + c->cpp + ";\n";
         }
         o += emit_mixed_record_defs();

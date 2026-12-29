@@ -190,6 +190,8 @@ public:
             std::ranges::any_of(arrs_, [](const auto& a) { return a->nba; })))
             unsupported(top, "four-state timed startup requires single-thread blocking processes with uniform timing and no VPI or edges");
         gen_init4();
+        continuous4_ = false;
+        for (size_t i = 0; i < ctor_queue4_.size() && res_.ok(); ++i) gen_ctor4(ctor_queue4_[i]);
         gen_sva();
         if (res_.ok()) res_.header_source = assemble4(cls);
         return std::move(res_);
@@ -359,15 +361,88 @@ private:
         return "[&]() { " + mixed_rec_defs_.at(type).cpp_name + " _rec{}; " + body + "return _rec; }()";
     }
 
-    // A data class uses the implicit constructor. Never skip a user constructor.
+    // Generate each reachable constructor once, including implicit base calls.
+    // Drain the queue after process generation so a nested new cannot recurse
+    // through the code generator or inherit a caller's scope.
+    std::vector<Cls*> ctor_queue4_;
+    std::unordered_set<Cls*> queued4_;
+    std::string ctor_code4_;
+
+    std::string field_value4(Sig* f, Node* rhs) {
+        return plain4(f) ? plain_store4(f, rhs) : record_logic4(rhs, f->w, ref1(f->node, "Typespec"));
+    }
+
+    std::string call_ctor4(Cls* type, Node* site, std::span<Node* const> args, const std::string& object) {
+        Fn* fn = type->ctor;
+        if (!type->arr_fields.empty() || type->is_interface || args.size() > (fn ? fn->params.size() : 0)) {
+            unsupported(site, "four-state class layout or constructor arguments");
+            return {};
+        }
+        if (!fn && !type->base && std::ranges::none_of(type->fields, [](Sig* f) {
+            return !f->static_prop && (f->init || f->mixed_record);
+        })) return {};
+        if (queued4_.insert(type).second) ctor_queue4_.push_back(type);
+        std::string prep, actuals;
+        for (size_t i = 0; fn && i < fn->params.size(); ++i) {
+            Sig* p = fn->params[i];
+            Node* arg = i < args.size() ? args[i] : ref1(p->node, "Expr");
+            if (p->parr || (i < fn->param_dirs.size() && fn->param_dirs[i] != 1) || !arg || is_default_marker(arg) ||
+                (i >= args.size() && !literal_value(arg))) {
+                unsupported(site, "four-state constructor requires input values or literal defaults");
+                return {};
+            }
+            const auto name = tmp();
+            prep += type4(p) + " " + name + " = " + field_value4(p, arg) + "; ";
+            actuals += ", std::move(" + name + ")";
+        }
+        return prep + "_construct_" + type->cpp + "(" + object + actuals + "); ";
+    }
+
+    void gen_ctor4(Cls* type) {
+        Fn* fn = type->ctor;
+        auto* cls = std::exchange(cur_cls_, type);
+        auto* saved = std::exchange(cur_fn_, fn);
+        auto* scope = std::exchange(cur_scope_, fn ? fn->node : type->node);
+        auto& o = ctor_code4_;
+        o += "  void _construct_" + type->cpp + "(const std::shared_ptr<" + type->cpp + ">& _object";
+        if (fn) for (Sig* p : fn->params) o += ", " + type4(p) + " " + p->cpp;
+        o += ") {\n    [[maybe_unused]] auto* _g_top = this;\n";
+        std::unordered_set<std::string> visible;
+        for (Cls* c = type; c; c = c->base)
+            for (Sig* f : c->fields)
+                if (!f->static_prop && visible.insert(f->cpp).second)
+                    o += "    [[maybe_unused]] auto& " + f->cpp + " = _object->" + f->cpp + ";\n";
+        Node* call = first_super(fn);
+        if (type->base) {
+            auto args = lst(ref1(type->node, "Extends"), "Arguments");
+            if (call && !args.empty()) unsupported(call, "both extends arguments and explicit super.new");
+            if (call) args = lst(call, "Tf_call_args");
+            o += "    " + call_ctor4(type->base, call ? call : type->node, args, "_object") + "\n";
+        } else if (call) unsupported(call, "super.new without a concrete base");
+        cur_scope_ = type->node;
+        for (Sig* f : type->fields) {
+            if (f->static_prop) continue;
+            if (f->init) o += "    " + f->cpp + " = " + field_value4(f, f->init) + ";\n";
+            else if (f->mixed_record) emit_mixed_record_defaults(f->cpp, f->mixed_record, cur_scope_, o, "    ");
+        }
+        if (fn) {
+            cur_scope_ = fn->node;
+            for (Sig* l : fn->locals) o += "    " + type4(l) + " " + l->cpp + " = " + initv(l) + ";\n";
+            subroutine_body4(fn, o);
+        }
+        o += "  }\n";
+        cur_scope_ = scope;
+        cur_fn_ = saved;
+        cur_cls_ = cls;
+    }
+
     std::string handle4(Cls* type, Node* rhs) {
         if (rhs && rhs->object_type() == OT::FuncCall && rhs->name() == "new") {
-            if (type->ctor || type->base || !lst(rhs, "Tf_call_args").empty() || !type->arr_fields.empty() ||
-                std::ranges::any_of(type->fields, [](const Sig* f) { return f->init && !f->static_prop; })) {
-                unsupported(rhs, "four-state class constructor or member initializer");
-                return "nullptr";
-            }
-            return "std::make_shared<" + type->cpp + ">()";
+            const auto alloc = "std::make_shared<" + type->cpp + ">()";
+            const auto name = tmp();
+            const auto call = call_ctor4(type, rhs, lst(rhs, "Tf_call_args"), name);
+            if (call.empty()) return alloc;
+            return "[&] { auto " + name + " = " + alloc + "; " + call + "return " + name + "; }()";
         }
         if (rhs && rhs->object_type() == OT::RefObj)
             if (Sig* s = resolve_ref(rhs).sig) read4(s);
@@ -1518,7 +1593,7 @@ private:
                 cur_scope_ = rscope;
                 if (!blocking || comb) unsupported(lhs, "scheduled four-state object member write");
                 else {
-                    const auto value = plain4(f) ? plain_store4(f, rhs) : record_logic4(rhs, f->w, ref1(f->node, "Typespec"));
+                    const auto value = field_value4(f, rhs);
                     o += ind_s(in) + ca.expr + " = " + value + ";\n";
                 }
                 cur_scope_ = save;
@@ -2075,7 +2150,7 @@ private:
                 return;
             case OT::ReturnStmt: {
                 if (!cur_fn_) { err("return outside of a function"); return; }
-                if (cur_fn_->is_task) {
+                if (cur_fn_->is_task || cur_fn_->is_ctor) {
                     if (ref1(s, "VpiCondition")) unsupported(s, "task cannot return a value");
                     else o += I + "return;\n";
                     return;
@@ -2100,6 +2175,7 @@ private:
                 gen_assign4(ref1(s, "Lhs"), ref1(s, "Rhs"), s->get_field_bool("VpiBlocking"), comb, o, in, cur_scope_, cur_scope_);
                 return;
             case OT::MethodTaskCall: {
+                if (s == first_super(cur_fn_)) return;
                 static const std::map<std::string, std::string> writes = {{"putc", "putc_s"}, {"itoa", "itoa_s"}, {"hextoa", "hextoa_s"}, {"octtoa", "octtoa_s"}, {"bintoa", "bintoa_s"}, {"realtoa", "realtoa_s"}};
                 Node* const text = ref1(s, "Prefix");
                 const auto args = lst(s, "Tf_call_args");
@@ -2291,8 +2367,9 @@ private:
                 if (Cls* type = infer_cls(arg)) {
                     if (arg->object_type() == OT::RefObj)
                         if (Sig* s = resolve_ref(arg).sig) read4(s);
-                    if (type->base || type->is_interface || !type->arr_fields.empty()) unsupported(arg, "four-state object layout");
-                    else if (auto text = integral_object_format(arg, type); !text.empty()) list += text;
+                    for (Cls* c = type; c; c = c->base)
+                        if (c->is_interface || !c->arr_fields.empty()) unsupported(arg, "four-state object layout");
+                    if (auto text = integral_object_format(arg, type); !text.empty()) list += text;
                     else unsupported(arg, "four-state object layout");
                     continue;
                 }
@@ -2514,19 +2591,7 @@ private:
         return std::ranges::any_of(acting_fns_, [&](const std::string& name) { return code.find(name + "(") != std::string::npos; });
     }
 
-    void gen_fn4(Fn* f) {
-        if (fn_started4_.count(f)) return;
-        fn_started4_.insert(f);
-        Fn* save_fn = cur_fn_;
-        Node* save_scope = cur_scope_;
-        f->rwset = {};
-        RW* const save_rw = std::exchange(cur_rw_, &f->rwset);
-        auto save_labels = std::move(loop_labels_);
-        loop_labels_.clear();
-        cur_fn_ = f;
-        const bool save_continuous = std::exchange(continuous4_, false);
-        cur_scope_ = f->node;
-        std::string body;
+    void subroutine_body4(Fn* f, std::string& body) {
         // Variables of the subroutine itself start with their values. Those of its blocks start where the block is entered.
         for (Node* v : lst(f->node, "Variables")) {
             if (const auto array = arr_by_node_.find(v); array != arr_by_node_.end()) {
@@ -2540,6 +2605,22 @@ private:
             else unsupported(v, "four-state start value");
         }
         gen_stmt4(ref1(f->node, "Stmt"), body, 2, false);
+    }
+
+    void gen_fn4(Fn* f) {
+        if (fn_started4_.count(f)) return;
+        fn_started4_.insert(f);
+        Fn* save_fn = cur_fn_;
+        Node* save_scope = cur_scope_;
+        f->rwset = {};
+        RW* const save_rw = std::exchange(cur_rw_, &f->rwset);
+        auto save_labels = std::move(loop_labels_);
+        loop_labels_.clear();
+        cur_fn_ = f;
+        const bool save_continuous = std::exchange(continuous4_, false);
+        cur_scope_ = f->node;
+        std::string body;
+        subroutine_body4(f, body);
         std::string c = "  " + (f->is_task ? "void" : result4(f)) + " " + f->cpp + "(";
         for (size_t i = 0; i < f->params.size(); ++i) {
             if (i) c += ", ";
@@ -3122,13 +3203,13 @@ private:
                  "    if (!h) { vsim_log::error(\"%%Error: %s:%u: Null pointer dereferenced\\n\", file, line); "
                  "_finished = _aborted = true; " + (compat4() ? std::string("_ctx->recordError(); _ctx->gotFinish(true); ") : "") +
                  "throw ModelExit{}; } return h; }\n";
-            for (const auto& c : classes_) {
-                if (c->is_interface || c->base) continue;
-                o += "  struct " + c->cpp + " {\n";
+            for (Cls* c : ordered_classes()) {
+                if (c->is_interface) continue;
+                o += "  struct " + c->cpp + (c->base ? " : public " + c->base->cpp : "") + " {\n";
                 for (Sig* field : c->fields)
                     if (!field->static_prop) o += "    " + type4(field) + " " + field->cpp + " = " + initv(field) + ";\n";
-                o += class_type_label_writer(c.get());
-                if (pattern_roots_.contains(c.get())) o += integral_pattern_writer(c.get());
+                o += class_type_label_writer(c);
+                if (pattern_roots_.contains(family_root(c))) o += integral_pattern_writer(c);
                 o += "  };\n";
             }
         }
@@ -3161,6 +3242,7 @@ private:
         o += "  bool _pending = false; // Scheduled updates that aren't stored yet\n  bool _finished = false;\n  bool _aborted = false;\n  uint64_t _sva_pass_count = 0, _sva_fail_count = 0, _sva_cover_count = 0;\n\n";
         if (compat4()) o += compat_members4();
         o += follow_forces4();
+        o += ctor_code4_;
         for (auto& [f, code] : fn_code4_) o += code;
         o += assertion_members4();
         int sid = 0;

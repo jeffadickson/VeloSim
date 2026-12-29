@@ -317,7 +317,10 @@ The generator also makes a record with a string, a real number and logic.
 It copies the enclosing record, changes the original, stores a mixed entry
 at a variable row and column, and compares `%p` and `%0p` with C# literals.
 `--with mixed-records` adds a class handle, checks it before and after allocation,
-and prints both a record held by an object and the whole object.
+and prints both a record held by an object and the whole object. It passes
+a seeded value through super.new and checks the inherited field and derived
+sum through both handles. The record must identify the derived class even
+though its child field has the base type.
 
 Use `--against four` to compare with the four-state model. Both models check
 the unpacked fields numerically and compare the entire `%p` result with the
@@ -326,7 +329,8 @@ text computed by the generator.
 A successful standalone design prints `LOOKUPS_DONE`. A `RULE lookup` line
 reports the failing operation, indices and values. Hunter and `compare` treat
 this as a VeloSim failure even if another model agrees. The Linux integration
-test corrupts a cell and separately drops a class handle before elaboration.
+test independently corrupts a cell, drops a class handle and changes the
+argument to the base constructor before elaboration.
 It checks the diagnostics, exit codes and saved reproducers. To vary a design, use `$G vary t.sv 43` so that the
 tables and expected answers change together.
 
