@@ -7,7 +7,10 @@ module fourarrays(input logic clk);
   int bad = 0, cycle = 0;
   logic [3:0] up [3] = '{4'd1, 4'bx01z, 4'd3}, down [2:0], late [3], piped [2:0], chosen [3], table_ [2][3], copy [2][3], back [1:0][2:0];
   bit [3:0] known [3]; logic [69:0] wide [2], wide2 [2], cube [2][2:0][2], cube2 [2][2:0][2]; logic pick = 1'bx, start; int row = 1; logic [1:0] at;
-  int startup = lut[row];
+  localparam int cells_lut[2][2] = '{'{1,2},'{3,4}};
+  typedef struct packed { bit [3:0] hi; bit [3:0] lo; } response_t;
+  localparam response_t responses[2] = '{'{1,2},'{3,4}};
+  int startup = lut[row], cell_start = cells_lut[row][row];
   typedef struct packed {logic [3:0] a; logic [2:0] b;} pair_t; pair_t pairs [2], pairs2 [2];
   logic [3:0] left [3], right [3], one, zero_or [3];
   fourarrays_pass pass(.a(up), .y(piped));
@@ -20,6 +23,11 @@ module fourarrays(input logic clk);
   `define ROW(r) {r[0], r[1], r[2]}
   always @(posedge clk) begin cycle <= cycle + 1; case (cycle)
   0: begin
+    want(41, 48'(cell_start), 4);
+    want(42, 48'(cells_lut[at][row]), 0);
+    want(43, 48'(cells_lut[row][at]), 0);
+    want(44, 48'(responses[at]), 0);
+    want(45, 48'(responses[row]), 48'h34);
     want(37, 48'(startup), 7);
     want(38, 48'(known[at]), 0);
     want(39, 48'(lut[at]), 0);
