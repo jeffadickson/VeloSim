@@ -3261,6 +3261,88 @@
    "started": "01:19",
    "build": {},
    "failure": "generate: stopped after 600 s"
+  },
+  "NVDLA": {
+   "program": "conv",
+   "started": "01:52",
+   "build": {
+    "velosim": {
+     "elaborate": 76.0,
+     "generate": 414.6,
+     "compile": 1505.2
+    },
+    "verilator": {
+     "verilate": 264.5,
+     "compile": 724.2
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 2400
+   },
+   "speed": {
+    "velosim": {
+     "rate": 8713.650787897019,
+     "slowest": 8515.853624057763,
+     "fastest": 9327.950981244478,
+     "cycles": 50000,
+     "seconds": 5.738,
+     "start": 0.459,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 1202.2549624395467,
+     "slowest": 964.3563028781388,
+     "fastest": 1243.4784362001926,
+     "cycles": 4502,
+     "seconds": 3.745,
+     "start": 1.327,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.71,
+    "windows_before": 43.0,
+    "windows_between": [
+     18.0,
+     23.0,
+     53.0,
+     23.0
+    ],
+    "others": 0.04,
+    "windows_after": 41.0
+   },
+   "hot": {
+    "samples": 1532,
+    "functions": {
+     "_settle_after": 14.5,
+     "std::vector<unsigned int, std::allocator<unsigned int> >::_M_fill_assign": 5.2,
+     "to_ullong": 4.9,
+     "eval_p0": 3.7,
+     "list_changes<true, Vt::NbaRegs0>": 3.3,
+     "void vsim_rt::mark_changed<true, Vt::NbaRegs0, 48592ul, 45642ul>": 2.9,
+     "_settle_part419": 2.7,
+     "_settle_part418": 2.5,
+     "unchecked_load<vsim_simd::vec<unsigned char, 64>, unsigned char>": 1.8,
+     "_settle_part412": 1.6
+    },
+    "lines": {
+     "2641044: s334081_r0_dout_tmp.set_u64(_t784427, 1, ((((R0.s334080_collision_ff).bit(vsim_sext(static_cast<uint64_t>(s334078_a), 32)) | ((static_cast<uint64_t>(static_cast<uint64_t>(R0.s334038_ra_lat) == static_cast<uint64_t>(R0.s334035_wa_lat)) & sta": 1.4,
+     "213: uint64_t bit(int64_t i) const { return (i >= 0 && i < static_cast<int64_t>(Bits)) ? ((w[i >> 6] >> (i & 63)) & 1ULL) : 0ULL; }": 1.4,
+     "2634172: s33230_r0_dout_tmp.set_u64(_t708362, 1, ((((R0.s33229_collision_ff).bit(vsim_sext(static_cast<uint64_t>(s33227_a), 32)) | ((static_cast<uint64_t>(static_cast<uint64_t>(R0.s33187_ra_lat) == static_cast<uint64_t>(R0.s33184_wa_lat)) & static_c": 1.2,
+     "236: friend Wide operator~(const Wide& a) { Wide r; for (unsigned i = 0; i < Words; ++i) r.w[i] = ~a.w[i]; r.norm(); return r; }": 0.9,
+     "226: else { for (unsigned i = 0; i < Words; ++i) r.w[i] = a.w[i] & b.w[i]; }": 0.9,
+     "486337: template <class T, size_t N> static inline uint64_t vsim_ard(const std::array<T, N>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo); return k < N ? static_cast<uint64_t>(a[k]) : 0ULL; }": 0.5,
+     "2640585: s313690_r0_dout_tmp.set_u64(_t769979, 1, ((((R0.s313689_collision_ff).bit(vsim_sext(static_cast<uint64_t>(s313687_a), 32)) | ((static_cast<uint64_t>(static_cast<uint64_t>(R0.s313647_ra_lat) == static_cast<uint64_t>(R0.s313644_wa_lat)) & sta": 0.3,
+     "354: if (64u % w == 0u) { for (unsigned i = w; i < 64u; i *= 2u) v |= v << i; for (unsigned i = 0; i < Wide<T>::Words; ++i) r.w[i] = v; r.norm(); return r; }": 0.3,
+     "2640853: s325342_r0_dout_tmp.set_u64(_t778235, 1, ((((R0.s325341_collision_ff).bit(vsim_sext(static_cast<uint64_t>(s325339_a), 32)) | ((static_cast<uint64_t>(static_cast<uint64_t>(R0.s325299_ra_lat) == static_cast<uint64_t>(R0.s325296_wa_lat)) & sta": 0.3,
+     "2640651: s316603_r0_dout_tmp.set_u64(_t772043, 1, ((((R0.s316602_collision_ff).bit(vsim_sext(static_cast<uint64_t>(s316600_a), 32)) | ((static_cast<uint64_t>(static_cast<uint64_t>(R0.s316560_ra_lat) == static_cast<uint64_t>(R0.s316557_wa_lat)) & sta": 0.3
+    }
+   }
   }
  },
  "not_run": [],

@@ -33,6 +33,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | SHA256 | hashes blocks | 4.78M | 12.78M | 2.67x faster (uncertain) | +2% | skipped | same |
 | ModExp | 1,024-bit exponentiations | 2.94M | 11.40M | 3.88x faster (uncertain) | +1% | skipped | same |
 | FIR-direct | 64 taps, 1 channel | 4.12M | 19.02M | 4.62x faster (uncertain) | +1% | skipped | same |
+| NVDLA | conv | 1.2K | 8.7K | 7.25x faster (uncertain) | -5% | skipped | not compared |
 
 ## Slower than the last time
 
@@ -204,6 +205,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 1.6%, line `321: w[wi] = (w[wi] & ~(m << off)) | (v << off);`
   - 0.5%, line `488: template <class T, size_t N> static inline uint64_t vsim_ard(const std::array<T, N>& a, int64_t i, int64_`
   - 0.3%, line `12697: }`
+- **NVDLA**: `_settle_after` 14% (was 13%), `std::vector<unsigned int, std::allocator<unsigned int> >::_M_fill_assign` 5% (was 7%), `to_ullong` 5% (was 2%), `eval_p0` 4% (was 3%), `list_changes<true, Vt::NbaRegs0>` 3% (was 5%)
+  - 1.4%, line `2641044: s334081_r0_dout_tmp.set_u64(_t784427, 1, ((((R0.s334080_collision_ff).bit(vsim_sext(static_cast<uint6`
+  - 1.4%, line `213: uint64_t bit(int64_t i) const { return (i >= 0 && i < static_cast<int64_t>(Bits)) ? ((w[i >> 6] >> (i & 6`
+  - 1.2%, line `2634172: s33230_r0_dout_tmp.set_u64(_t708362, 1, ((((R0.s33229_collision_ff).bit(vsim_sext(static_cast<uint64_`
 
 ## Uncertain timings
 
@@ -235,5 +240,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - XuanTie-E906: Windows was 32% busy before the runs, Windows was 28% busy after the runs, Windows was up to 32% busy between the runs
 - XuanTie-C906: Windows was 33% busy before the runs, Windows was 20% busy after the runs, Windows was up to 39% busy between the runs
 - Vortex: Windows was 26% busy before the runs, Windows was 20% busy after the runs, Windows was up to 30% busy between the runs
+- NVDLA: Windows was 43% busy before the runs, Windows was 41% busy after the runs, Windows was up to 53% busy between the runs, Verilator's runs went from 964 to 1.2K
 
 The run was still going when this was written.
