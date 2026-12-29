@@ -2972,6 +2972,141 @@
      "225317: if (_run[66]) _settle_part66();": 0.3,
      "225329: if (_run[78]) _settle_part78();": 0.3
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 6.11,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 1.8,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 43108,
+    "only_velosim": 0,
+    "only_verilator": 3,
+    "bytes": 98637739,
+    "optimized": {
+     "first": "0 tb.x_uart_mnt.sout_flop 1 != 0",
+     "tools": {
+      "wavetools": {
+       "differences": 2,
+       "seconds": 1.66,
+       "all": true,
+       "verdict": "differ",
+       "first": "0 tb.x_uart_mnt.sout_flop 1 != 0"
+      },
+      "WaveForge": {
+       "differences": 2,
+       "seconds": 0.49,
+       "all": true,
+       "verdict": "differ",
+       "first": "0 tb.x_uart_mnt.sout_flop 1 != 0",
+       "duplicates": {
+        "velosim": 0,
+        "verilator": 0
+       }
+      }
+     }
+    }
+   }
+  },
+  "XuanTie-C906": {
+   "program": "cmark",
+   "started": "01:02",
+   "build": {
+    "velosim": {
+     "elaborate": 4.3,
+     "generate": 11.8,
+     "compile": 30.7
+    },
+    "verilator": {
+     "verilate": 25.3,
+     "compile": 87.4
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 3326
+   },
+   "speed": {
+    "velosim": {
+     "rate": 67125.30782557526,
+     "slowest": 65348.130835401396,
+     "fastest": 68233.04558775318,
+     "cycles": 320307,
+     "seconds": 4.772,
+     "start": 0.026,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 58002.77540256929,
+     "slowest": 57415.66920446806,
+     "fastest": 58756.379128733315,
+     "cycles": 262448,
+     "seconds": 4.525,
+     "start": 0.131,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.27,
+    "windows_before": 33.0,
+    "windows_between": [
+     35.0,
+     39.0,
+     34.0,
+     29.0
+    ],
+    "others": 0.04,
+    "windows_after": 20.0
+   },
+   "hot": {
+    "samples": 1196,
+    "functions": {
+     "commit0": 6.4,
+     "_settle_part113": 3.8,
+     "_dispatch0_0": 3.4,
+     "eval_p0": 2.6,
+     "_settle_part89": 2.5,
+     "_settle_after": 2.3,
+     "mark_readers<unsigned short, 8832UL, 4532UL, 5528UL>": 1.8,
+     "_settle_part11": 1.8,
+     "void vsim_rt::commit_groups<false, Vt::NbaRegs0, 586ul, 4532ul, 5528ul>": 1.7,
+     "_settle_part60": 1.7
+    },
+    "lines": {
+     "309087: N0.s49437_PortADataOut = static_cast<uint8_t>(vsim_ard(a49436_mem, static_cast<int64_t>(static_cast<uint64_t>(s49381_addr)), 0));": 0.3,
+     "337167: if ((((_fell0[0] & 0x8ULL) | (_rose0[1] & 0x10ULL)) != 0)) {": 0.3,
+     "334794: N0.s49309_PortADataOut = static_cast<uint8_t>(vsim_ard(a49308_mem, static_cast<int64_t>(static_cast<uint64_t>(s49229_addr)), 0));": 0.3,
+     "268755: if (!_did_snap) break;": 0.3,
+     "330771: if ((static_cast<uint64_t>(s19016_dc_mcic_data_vld) != 0)) {": 0.3,
+     "28430: _coro_sched.call_after(_coro_now(), 50ULL, [](void* m) { static_cast<_Self*>(m)->_clock_0(); }, this, _clock_0_touches);": 0.3,
+     "201066: { const uint64_t _new = -static_cast<uint64_t>((!(_was51212 == s5333_amo_inst_data_0) | !(_was51213 == s5333_amo_inst_data_1) | !(_was51214 == s5333_amo_inst_data_2) | !(_was51215 == s5333_amo_inst_data_3) | !(_was51216 == s5333_amo_inst_da": 0.3,
+     "275120: _now7403_.set_wide(_t107344, (vsim_rt::rep_u64<180>(static_cast<uint64_t>(s7389_non_split_type), 1, 180) & (_now7385_)));": 0.3,
+     "304751: if ((static_cast<uint64_t>(!(static_cast<uint64_t>(s38974_ciu_rst_b) != 0)) != 0)) {": 0.3,
+     "268733: if (!_did_snap) { if (!_coro_nba_pending) snap0(); _did_snap = true; }": 0.2
+    }
    }
   }
  },

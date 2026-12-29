@@ -7,8 +7,9 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 |---|---|---|---|---|---|---|---|
 | XiangShan | cmark | 4.6K | 3.9K | 1.2x slower (uncertain) | +2% | skipped | same |
 | AXI-Crossbar | random bursts, 8 masters, 8 memories | 293.5K | 270.6K | 1.1x slower (uncertain) | +2% | skipped | same |
-| XuanTie-E906 | cmark | 128.0K | 140.0K | 1.09x faster (uncertain) | +4% | skipped | not compared |
+| XuanTie-E906 | cmark | 128.0K | 140.0K | 1.09x faster (uncertain) | +4% | skipped | same as Verilator -O0 |
 | Servant | cmark | 2.86M | 3.23M | 1.13x faster (uncertain) | +1% | skipped | same |
+| XuanTie-C906 | cmark | 58.0K | 67.1K | 1.16x faster (uncertain) | -0% | skipped | not compared |
 | CVFPU | random double and single precision operations | 856.8K | 1.06M | 1.24x faster (uncertain) | +0% | skipped | same |
 | VeeR-EH1 | cmark | 191.0K | 247.9K | 1.30x faster (uncertain) | -3% | skipped | same |
 | XuanTie-E902 | cmark | 356.9K | 473.9K | 1.33x faster (uncertain) | -0% | skipped | same as Verilator -O0 |
@@ -80,6 +81,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - HummingbirdV2-E203 (3.8 MB): wavetools same in 0.52 s, WaveForge same in 0.29 s. Values written twice at one time: VeloSim 0, Verilator 0
 - VeeR-EL2 (62.2 MB): wavetools same in 3.04 s, WaveForge same in 0.75 s. Values written twice at one time: VeloSim 0, Verilator 0
 - VeeR-EH2 (152.3 MB): wavetools same in 6.31 s, WaveForge same in 1.78 s. Values written twice at one time: VeloSim 0, Verilator 0
+- XuanTie-E906 (98.6 MB): wavetools same in 6.11 s, WaveForge same in 1.80 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -187,6 +189,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.5%, line `225356: }`
   - 0.5%, line `242150: bool _launched = _coro_nba_pending; // By a process that suspends`
   - 0.4%, line `242163: const uint8_t c7 = static_cast<uint8_t>(static_cast<uint64_t>(s25262_sync_sys_apb_rst_b) & 1u);`
+- **XuanTie-C906**: `commit0` 6% (was 2%), `_settle_part113` 4% (was 2%), `_dispatch0_0` 3% (was 4%), `eval_p0` 3% (was 2%), `_settle_part89` 2% (was 3%)
+  - 0.3%, line `309087: N0.s49437_PortADataOut = static_cast<uint8_t>(vsim_ard(a49436_mem, static_cast<int64_t>(static_cast<ui`
+  - 0.3%, line `337167: if ((((_fell0[0] & 0x8ULL) | (_rose0[1] & 0x10ULL)) != 0)) {`
+  - 0.3%, line `334794: N0.s49309_PortADataOut = static_cast<uint8_t>(vsim_ard(a49308_mem, static_cast<int64_t>(static_cast<ui`
 
 ## Uncertain timings
 
@@ -216,5 +222,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - VeeR-EL2: Windows was 20% busy before the runs, Windows was 35% busy after the runs, Windows was up to 43% busy between the runs
 - VeeR-EH2: Windows was 29% busy before the runs, Windows was up to 31% busy between the runs
 - XuanTie-E906: Windows was 32% busy before the runs, Windows was 28% busy after the runs, Windows was up to 32% busy between the runs
+- XuanTie-C906: Windows was 33% busy before the runs, Windows was 20% busy after the runs, Windows was up to 39% busy between the runs
 
 The run was still going when this was written.
