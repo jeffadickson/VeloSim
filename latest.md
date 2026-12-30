@@ -14,10 +14,11 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | JPEG | decodes a 256 x 192 picture | 1.82M | 2.83M | 1.55x faster (uncertain) | -2% | skipped | same |
 | FFT-stream | 1024 points, 1 sample per clock | 3.60M | 6.01M | 1.67x faster (uncertain) | -3% | skipped | same |
 | RV32I | Fibonacci loop | 4.32M | 7.56M | 1.75x faster (uncertain) | +0% | skipped | same |
+| Ethernet10G | random packets, two clocks | 1.52M | 2.71M | 1.78x faster (uncertain) | -3% | skipped | not compared |
 | FIR-bank | 32 taps, 16 channels | 2.76M | 5.57M | 2.02x faster (uncertain) | +1% | skipped | same |
 | AES | encrypts and decrypts blocks | 2.98M | 6.41M | 2.15x faster (uncertain) | -3% | skipped | same |
 | ChaCha20 | key stream blocks | 4.40M | 10.95M | 2.49x faster (uncertain) | -2% | skipped | same |
-| SDRAM | random bursts | 3.70M | 9.25M | 2.50x faster (uncertain) | +0% | skipped | not compared |
+| SDRAM | random bursts | 3.70M | 9.25M | 2.50x faster (uncertain) | +0% | skipped | same |
 | SHA256 | hashes blocks | 4.80M | 12.47M | 2.59x faster (uncertain) | -2% | skipped | same |
 | FIR-direct | 64 taps, 1 channel | 4.03M | 18.71M | 4.65x faster (uncertain) | -2% | skipped | same |
 
@@ -37,6 +38,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - ChaCha20 (22.0 MB): wavetools same in 0.27 s, WaveForge same in 0.04 s. Values written twice at one time: VeloSim 0, Verilator 0
 - CVFPU (78.8 MB): wavetools same in 0.80 s, WaveForge same in 0.18 s. Values written twice at one time: VeloSim 0, Verilator 0
 - JPEG (3.2 MB): wavetools same in 0.09 s, WaveForge same in 0.03 s. Values written twice at one time: VeloSim 0, Verilator 0
+- SDRAM (0.2 MB): wavetools same in 0.04 s, WaveForge same in 0.01 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -100,6 +102,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 7.0%, line `1423: for (const Nba& w : q_a252_mem) a252_mem[w.idx] = static_cast<uint16_t>((static_cast<uint64_t>(a252_mem[`
   - 4.4%, line `2026: R0.s258_stage = static_cast<uint16_t>(((static_cast<uint64_t>(s260_read) != 0) ? vsim_ard(a252_mem, stat`
   - 3.7%, line `1415: vsim_rt::copy_registers<NbaRegs0>(R0, N0);`
+- **Ethernet10G**: `eval_p0` 16% (was 17%), `_settle_plain0` 14% (was 15%), `eval` 12% (was 11%), `commit0` 12% (was 11%), `seq0` 4% (was 4%)
+  - 6.4%, line `5566: vsim_rt::copy_registers<NbaRegs0>(R0, N0);`
+  - 2.7%, line `2245: _coro_sched.call_after(_coro_now(), 25000ULL, [](void* m) { static_cast<_Self*>(m)->_clock_0(); }, this,`
+  - 2.0%, line `391: for (size_t n = 0; n < m.sums.size(); ++n) sum = static_cast<T>(sum ^ m.sums[n][v.w[n / 16u] >> (n % 16u `
 
 ## Uncertain timings
 
@@ -118,5 +124,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - CVFPU: Windows was 20% busy before the runs, Windows was 32% busy after the runs, Windows was up to 26% busy between the runs
 - JPEG: Windows was 29% busy before the runs, Windows was 20% busy after the runs, Windows was up to 31% busy between the runs
 - SDRAM: Windows was 20% busy after the runs, Windows was up to 33% busy between the runs
+- Ethernet10G: Windows was 22% busy before the runs, Windows was up to 32% busy between the runs
 
 The run was still going when this was written.
