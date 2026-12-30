@@ -5,12 +5,13 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 
 | Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Unchanged logic | Waveforms |
 |---|---|---|---|---|---|---|---|
-| HammerBlade | amoadd | 127.9K | 50.4K | 2.5x slower (uncertain) | +9% | skipped | not compared |
+| HammerBlade | amoadd | 127.9K | 50.4K | 2.5x slower (uncertain) | +9% | skipped | same |
 | BlackParrot | cmark | 60.0K | 31.9K | 1.9x slower (uncertain) | +21% | skipped | same |
 | XiangShan | cmark | 4.3K | 3.7K | 1.2x slower (uncertain) | -5% | skipped | not compared |
 | AXI-Crossbar | random bursts, 8 masters, 8 memories | 287.4K | 266.9K | 1.1x slower (uncertain) | -1% | skipped | same |
 | XuanTie-E906 | cmark | 126.6K | 138.1K | 1.09x faster (uncertain) | -1% | skipped | same as Verilator -O0 |
 | Servant | cmark | 2.83M | 3.09M | 1.09x faster (uncertain) | -4% | skipped | same |
+| OpenPiton | dhry | 76.5K | 88.2K | 1.15x faster (uncertain) | +5% | skipped | not compared |
 | XuanTie-C906 | cmark | 56.1K | 66.4K | 1.18x faster (uncertain) | -1% | skipped | same |
 | CVFPU | random double and single precision operations | 835.3K | 1.04M | 1.24x faster (uncertain) | -3% | skipped | same |
 | HummingbirdV2-E203 | cmark | 338.9K | 428.2K | 1.26x faster (uncertain) | -39% | skipped | same as Verilator -O0 |
@@ -106,6 +107,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - Vortex (26.1 MB): wavetools same in 0.49 s, WaveForge same in 0.19 s. Values written twice at one time: VeloSim 0, Verilator 0
 - Caliptra (103.5 MB): wavetools same in 7.82 s, WaveForge same in 2.32 s. Values written twice at one time: VeloSim 0, Verilator 0
 - BlackParrot (85.2 MB): wavetools same in 3.09 s, WaveForge same in 1.44 s. Values written twice at one time: VeloSim 0, Verilator 0
+- HammerBlade (82.6 MB): wavetools same in 1.54 s, WaveForge same in 0.71 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -241,6 +243,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.4%, line `357113: s24098_cache_pkt_4 = static_cast<uint32_t>((s24210_r_data_o).extract_u64(28, 32));`
   - 0.4%, line `44906: ++_sva_pass_count;`
   - 0.3%, line `358964: s25519_data_i = vsim_rt::Wide<96>::zero().put_u64(0, 32, static_cast<uint64_t>(static_cast<uint64_t>(s`
+- **OpenPiton**: `commit0` 8% (was 7%), `_settle_part91` 6% (was 6%), `_settle_after` 5% (was 5%), `_settle_part92` 4% (was 3%), `library (library)` 4% (was 3%)
+  - 3.6%, line `89: bool empty() const { return first >= end; }`
+  - 1.3%, line `205810: q_a12073_btb_q.push_back({static_cast<uint32_t>(_k), _src[_sk]});`
+  - 0.7%, line `299: uint64_t get64(int64_t pos) const { if (pos < 0) return pos <= -64 ? 0ULL : (w[0] << static_cast<unsigned`
 
 ## Uncertain timings
 
@@ -277,5 +283,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - NVDLA: Windows was 33% busy before the runs, Windows was 26% busy after the runs, Windows was up to 30% busy between the runs
 - BlackParrot: Windows was 27% busy after the runs, Windows was up to 30% busy between the runs
 - HammerBlade: Windows was 21% busy before the runs, Windows was 24% busy after the runs, Windows was up to 28% busy between the runs
+- OpenPiton: Windows was 20% busy before the runs, Windows was 29% busy after the runs, Windows was up to 35% busy between the runs, Verilator's runs went from 57.8K to 77.4K
 
 The run was still going when this was written.
