@@ -3054,6 +3054,141 @@
      "225340: if (_run[89]) _settle_part89();": 0.3,
      "242191: const bool t16 = (((_rose & 0x40ULL) | (_fell & 0x2000ULL)) != 0);": 0.3
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 6.32,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 1.86,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 43108,
+    "only_velosim": 0,
+    "only_verilator": 3,
+    "bytes": 98637739,
+    "optimized": {
+     "first": "0 tb.x_uart_mnt.sout_flop 1 != 0",
+     "tools": {
+      "wavetools": {
+       "differences": 2,
+       "seconds": 1.58,
+       "all": true,
+       "verdict": "differ",
+       "first": "0 tb.x_uart_mnt.sout_flop 1 != 0"
+      },
+      "WaveForge": {
+       "differences": 2,
+       "seconds": 0.52,
+       "all": true,
+       "verdict": "differ",
+       "first": "0 tb.x_uart_mnt.sout_flop 1 != 0",
+       "duplicates": {
+        "velosim": 0,
+        "verilator": 0
+       }
+      }
+     }
+    }
+   }
+  },
+  "XuanTie-C906": {
+   "program": "cmark",
+   "started": "01:12",
+   "build": {
+    "velosim": {
+     "elaborate": 4.3,
+     "generate": 12.1,
+     "compile": 31.4
+    },
+    "verilator": {
+     "verilate": 25.3,
+     "compile": 87.4
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 3326
+   },
+   "speed": {
+    "velosim": {
+     "rate": 66357.92359928178,
+     "slowest": 63743.21366066833,
+     "fastest": 66555.18934625437,
+     "cycles": 296803,
+     "seconds": 4.473,
+     "start": 0.026,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 56062.82810238519,
+     "slowest": 55350.38818098066,
+     "fastest": 56537.78430111534,
+     "cycles": 256967,
+     "seconds": 4.584,
+     "start": 0.139,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.15,
+    "windows_before": 27.0,
+    "windows_between": [
+     26.0,
+     21.0,
+     20.0,
+     18.0
+    ],
+    "others": 0.03,
+    "windows_after": 25.0
+   },
+   "hot": {
+    "samples": 1127,
+    "functions": {
+     "commit0": 7.5,
+     "_settle_after": 3.5,
+     "_settle_part113": 3.5,
+     "_dispatch0_0": 2.8,
+     "mark_readers<unsigned short, 8832UL, 4532UL, 5528UL>": 2.5,
+     "library (library)": 2.2,
+     "eval_p0": 2.0,
+     "_settle_part88": 1.8,
+     "void vsim_rt::commit_groups<false, Vt::NbaRegs0, 586ul, 4532ul, 5528ul>": 1.7,
+     "_dispatch0_4": 1.6
+    },
+    "lines": {
+     "240689: if (_run[41]) _settle_part41();": 0.3,
+     "308855: N0.s38880_apb_cur_state = static_cast<uint8_t>(((static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint64_t>(s38881_apb_next_state))) & 0x3ULL)));": 0.3,
+     "309060: N0.s49431_PortADataOut = static_cast<uint8_t>(vsim_ard(a49430_mem, static_cast<int64_t>(static_cast<uint64_t>(s49381_addr)), 0));": 0.3,
+     "299684: void _clocked185() {": 0.3,
+     "268419: if (const uint64_t _stores = _queued[5]) {": 0.3,
+     "334659: N0.s49279_PortADataOut = static_cast<uint8_t>(vsim_ard(a49278_mem, static_cast<int64_t>(static_cast<uint64_t>(s49229_addr)), 0));": 0.3,
+     "268724: prev_c0_13 = cc13;": 0.2,
+     "268849: if (_marked & 0xff00ULL) _now = (_now & 0xffffffffffff00ffULL) | static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>(static_cast<uint64_t>(s41540_kid_clk) & 1u))) << 8 | static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uin": 0.2,
+     "338011: if ((((_fell0[0] & 0x8ULL) | (_rose0[2] & 0x1000000ULL)) != 0)) {": 0.2,
+     "269710: if ((static_cast<uint64_t>(!(static_cast<uint64_t>(s38974_ciu_rst_b) != 0)) != 0)) {": 0.2
+    }
    }
   }
  },
