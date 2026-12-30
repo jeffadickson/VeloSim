@@ -372,35 +372,6 @@ private:
         return plain4(f) ? plain_store4(f, rhs) : record_logic4(rhs, f->w, ref1(f->node, "Typespec"));
     }
 
-    // A default marker pairs earlier formals with their original actuals.
-    // Use the already converted temporaries instead of replaying the actuals.
-    // A nested scope also keeps a base formal a0 distinct from the caller's a0.
-    std::string ctor_default4(Fn* fn, Sig* p, Node* marker, const std::vector<std::string>& temps) {
-        Node* expr = ref1(p->node, "Expr");
-        const auto pairs = lst(marker, "Tf_call_args");
-        if (!expr || pairs.empty() || pairs.size() % 2) {
-            unsupported(marker, "missing four-state constructor default or bindings");
-            return "{}";
-        }
-        std::string aliases;
-        for (size_t i = 0; i < pairs.size(); i += 2) {
-            Sig* formal = resolve_ref(pairs[i]).sig;
-            const auto it = std::ranges::find(fn->params, formal);
-            const auto index = static_cast<size_t>(it - fn->params.begin());
-            if (!formal || index >= temps.size()) {
-                unsupported(marker, "constructor default requires an earlier input");
-                return "{}";
-            }
-            aliases += "const auto& " + formal->cpp + " = " + temps[index] + "; ";
-        }
-        auto* scope = std::exchange(cur_scope_, fn->node);
-        auto* caller = std::exchange(cur_fn_, fn);
-        const auto value = field_value4(p, expr);
-        cur_fn_ = caller;
-        cur_scope_ = scope;
-        return "[&] { " + aliases + "return " + value + "; }()";
-    }
-
     std::string call_ctor4(Cls* type, Node* site, std::span<Node* const> args, const std::string& object) {
         Fn* fn = type->ctor;
         if (!type->arr_fields.empty() || type->is_interface || args.size() > (fn ? fn->params.size() : 0)) {
@@ -422,7 +393,9 @@ private:
                 return {};
             }
             const auto name = tmp();
-            const auto value = is_default_marker(arg) ? ctor_default4(fn, p, arg, temps) : field_value4(p, arg);
+            const auto value = constructor_marker(arg)
+                ? constructor_default(fn, p, arg, temps, [&](Node* expr) { return field_value4(p, expr); })
+                : field_value4(p, arg);
             prep += type4(p) + " " + name + " = " + value + "; ";
             temps.push_back(name);
             actuals += ", std::move(" + name + ")";
