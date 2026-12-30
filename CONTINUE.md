@@ -2,6 +2,37 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Task defaults and output copyback
+
+Pair with velosim-frontend codex/task-defaults. Rebuild the Release C# CLI,
+native reader and Release RandomDesigns generator. A call like update(i++)
+with input x, output y = dest, inout z = acc and input d = x + z used to
+be refused. Both readers now bind the converted x and incoming z before
+calling the task. The C# frontend uses vfe.call_default.1 for the effectful
+binding. Copy y and z back on return. An explicit destination replaces
+the default, so never also write dest or acc on that call.
+
+In cpp_codegen.cpp bind_call_inputs and bound_call handle scalar task
+arguments with dependent defaults and indexed inouts. Use the original
+receiver for method field destinations. In cpp_codegen_4state.inc call4
+keeps the inout temporary for defaults and emit_call_stmt4 emits setup,
+call and copyback for both module and class tasks. Virtual task dispatch
+uses mutable references for output and inout temporaries. Default binding
+still follows the declared type. Keep the selected fixed array element or
+packed bit in a temporary. Both models used to increment j twice for
+src[j++] and write the result into the next element. Transcript comparison
+alone missed it. Timing controls in tasks, general reference arguments,
+complex aggregate destinations and interface dispatch are separate work.
+
+Run xvalues_4state for X/Z snapshots, overrides, omitted destinations,
+receiver fields, virtual tasks, indexed defaults and postincrements.
+Hunter mixed-records checks values and counter changes in SV from C#
+literals without Verilator. Run tools/RandomDesigns/test_lookups.py.
+Seeds 51 through 54 independently corrupt the output, inout, argument
+count and destination index. Each must report RULE lookup task and save
+the failing SV. Keep the checks of the unselected neighbor and unused
+default destinations when extending this generator.
+
 ## Four-state virtual function dispatch
 
 Rebuild velosim_csharp_uhdm and the Release RandomDesigns generator.
@@ -21,7 +52,7 @@ Use xvalues_4state to check three concrete levels below a pure virtual
 contract. Through the contract, input 7 gives 80. The same last object
 through Base, Mid and Last handles returns 78, 90 and 112 with successive
 inputs 7, 8 and 9. Also check X/Z, changing the receiver and an implicit
-call from a base method. Keep virtual tasks, interface dispatch, static
+call from a base method. Keep interface dispatch, static
 methods, array and reference formals separate from this scalar input work.
 
 Hunter mixed-records checks base and child defaults, an explicit override
@@ -49,7 +80,7 @@ have setup statements without any output copyback. Keep that setup even
 when discarding the result. Gen4 generates model helpers for concrete
 nonvirtual instance functions with explicit receivers. Class-qualified
 helper names prevent collisions. Static class methods,
-task defaults and general array or reference bindings are outside this change.
+general array and reference bindings are outside this change.
 
 Run xvalues_4state for narrowing, Z, chained inputs, a named override,
 changing object properties and discarded calls. Hunter --with mixed-records

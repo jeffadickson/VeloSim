@@ -333,6 +333,12 @@ The same child object is called through two handle types. C# checks that
 each uses its own declared default while both execute the child override.
 It also checks an implicit virtual call and a direct parent call.
 
+Task checks cover omitted and named output and inout destinations, chained
+input defaults, ordinary and virtual methods and indexed copyback.
+The generator computes expected values, counter changes and the unchanged
+neighbor independently in C#. Seeds 51 through 54 in test_lookups.py
+deliberately change each kind of result or count and verify the saved SV.
+
 Use `--against four` to compare with the four-state model. Both models check
 the unpacked fields numerically and compare the entire `%p` result with the
 text computed by the generator.

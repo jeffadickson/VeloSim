@@ -8961,27 +8961,98 @@ protected:
     }
 
     static bool bind_call_inputs(Fn* f, std::span<Node* const> args) {
-        return !f->is_task && args.size() == f->params.size() && std::ranges::any_of(args, call_marker) &&
-               f->bindings.empty() && std::ranges::all_of(f->param_dirs, [](int d) { return d == 1; }) &&
-               std::ranges::none_of(f->params, [](Sig* p) { return p->parr || p->string_record; });
+        if (args.size() != f->params.size() || !f->bindings.empty()) return false;
+        bool bind = std::ranges::any_of(args, call_marker);
+        if (!bind && !f->is_task) return false;
+        for (size_t i = 0; i < args.size(); ++i) {
+            const auto* p = f->params[i];
+            const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
+            if (dir == 3 && args[i] && (args[i]->object_type() == OT::BitSelect ||
+                args[i]->object_type() == OT::IndexedPartSelect)) bind = true;
+            if (p->parr || p->string_record || (dir != 1 && (!f->is_task || dir > 3 || p->vkind || p->mixed_record)))
+                return false;
+        }
+        return bind;
+    }
+
+    // An omitted output or inout on a method may designate a receiver field.
+    // Its marker describes a destination, not an expression to read twice.
+    Sig* task_field_default(Fn* f, const Sig* p, Node* arg) {
+        if (!call_marker(arg)) return nullptr;
+        Node* expr = ref1(p->node, "Expr");
+        if (expr && expr->object_type() == OT::BitSelect) return nullptr;
+        if (f->owner_cls && expr && expr->object_type() == OT::RefObj)
+            if (Sig* field = f->owner_cls->find_field(expr->name()); field && !field->static_prop && !field->vkind && !field->mixed_record)
+                return field;
+        unsupported(arg, "task default requires a writable destination");
+        return nullptr;
     }
 
     // Materialize the converted values before evaluating any dependent default.
     // A method's receiver is held for its default helpers and the call itself.
     std::string bound_call(Fn* f, std::span<Node* const> args, std::string call,
-                           std::string prep = {}, std::string receiver = {}) {
+                           std::string prep = {}, std::string receiver = {}, bool comb = false) {
         BoundInputs bound;
+        std::string post;
         const auto saved = std::exchange(default_receiver_, receiver);
         for (size_t i = 0; i < args.size(); ++i) {
             Sig* p = f->params[i];
-            const auto value = call_marker(args[i]) ? default_argument(p, args[i], &bound) : gen_input_arg(p, args[i]);
+            const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
             const auto name = tmp();
-            prep += sig_cpp_type(p) + " " + name + " = " + value + "; ";
-            bound.emplace(p, name);
             if (i) call += ", ";
-            call += "std::move(" + name + ")";
+            if (dir == 1) {
+                const auto value = call_marker(args[i]) ? default_argument(p, args[i], &bound) : gen_input_arg(p, args[i]);
+                prep += sig_cpp_type(p) + " " + name + " = " + value + "; ";
+                call += "std::move(" + name + ")";
+            } else {
+                Sig* field = task_field_default(f, p, args[i]);
+                const bool indexed_default = call_marker(args[i]) && !field;
+                Node* dest = indexed_default ? ref1(p->node, "Expr") : args[i];
+                LV lv;
+                if (!field) lv = parse_lv(dest);
+                std::string value = zeroc(p->w);
+                if (lv.arr && !lv.arr->akind && !lv.slice && !lv.arr->elem_is_real && !lv.arr->elem_is_str) {
+                    // Keep the same element for copy-in and copy-out, even for a[i++].
+                    if (indexed_default) {
+                        std::vector<std::string> temps;
+                        for (size_t k = 0; k < i; ++k) temps.push_back(bound.at(f->params[k]));
+                        lv.idx = bound_default(f, p, args[i], temps, [&](Node*) { return lv.idx; });
+                    }
+                    const auto index = tmp();
+                    prep += "const int64_t " + index + " = " + lv.idx + "; ";
+                    lv.idx = index;
+                    lv.element = nullptr;
+                    if (dir == 3) {
+                        if (cur_rw_) note_element(cur_rw_->reads, lv.arr, index, 0, 0);
+                        const auto read = (lv.w > 64 ? "vsim_ard_w(" : "vsim_ard(") + selected_storage(dest, lv.arr) +
+                                          ", " + index + ", " + std::to_string(lv.arr->lo) + ")";
+                        value = fit(read, lv.w, lv.arr->esgn, p->w);
+                    }
+                } else if (lv.sig && lv.slice && lv.inner.empty() && !lv.sig->vkind) {
+                    if (indexed_default) {
+                        std::vector<std::string> temps;
+                        for (size_t k = 0; k < i; ++k) temps.push_back(bound.at(f->params[k]));
+                        lv.lo = bound_default(f, p, args[i], temps, [&](Node*) { return lv.lo; });
+                    }
+                    const auto lo = tmp();
+                    prep += "const int64_t " + lo + " = " + lv.lo + "; ";
+                    lv.lo = lo;
+                    if (dir == 3) value = fit(slice_read(rd(lv.sig), lv.sig->w, lo, lv.w), lv.w, false, p->w);
+                } else if (indexed_default) {
+                    unsupported(args[i], "unsupported indexed task destination");
+                    break;
+                } else if (dir == 3) {
+                    value = field ? fit(receiver + field->cpp, field->w, field->sgn, p->w) : gen_input_arg(p, dest);
+                }
+                prep += ty(p->w) + " " + name + " = " + value + "; ";
+                call += name;
+                if (field) post += receiver + field->cpp + " = " + fit(name, p->w, p->sgn, field->w) + "; ";
+                else emit_store(lv, copy_out_formal(p, dest, name, lv.w), false, comb, post, 0);
+            }
+            bound.emplace(p, name);
         }
         default_receiver_ = saved;
+        if (f->is_task) return "[&] { " + prep + call + "); " + post + "}()";
         return "[&] { " + prep + "return " + call + "); }()";
     }
 
@@ -23199,7 +23270,7 @@ protected:
                 auto args = lst(s, "Tf_call_args");
                 const std::string fcpp = callee(f, s);
                 if (bind_call_inputs(f, args)) {
-                    o += I + "(void)" + bound_call(f, args, fcpp + "(") + ";\n";
+                    o += I + "(void)" + bound_call(f, args, fcpp + "(", {}, {}, comb) + ";\n";
                     return;
                 }
                 std::string pre, post, call = fcpp + "(";

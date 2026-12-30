@@ -1828,7 +1828,7 @@ private:
         if (f->is_dpi_import) return "call of an imported C function";
         if (f->sequence_result || f->return_map) return "function that returns a queue, a dynamic array or a map";
         if (f->interface_inputs) return "call with an interface argument";
-        if (f->owner_cls && (f->is_task || f->is_static || f->owner_cls->is_interface ||
+        if (f->owner_cls && (f->is_ctor || f->is_static || f->owner_cls->is_interface ||
             f->owner_cls->find_method(call->name()) != f))
             return "unsupported class method call";
         if (args.size() != f->params.size() || std::ranges::any_of(args, [](const Node* a) { return !a; })) return "call with missing arguments";
@@ -1877,11 +1877,13 @@ private:
                 if (it == c->method_map.end()) continue;
                 Fn* impl = it->second;
                 std::string params, args;
-                for (Sig* p : slot->params) {
-                    params += ", const " + type4(p) + "& " + p->cpp;
+                for (size_t i = 0; i < slot->params.size(); ++i) {
+                    Sig* p = slot->params[i];
+                    const bool input = i >= slot->param_dirs.size() || slot->param_dirs[i] == 1;
+                    params += (input ? ", const " : ", ") + type4(p) + "& " + p->cpp;
                     args += ", " + p->cpp;
                 }
-                code += "    virtual " + result4(slot) + " _dispatch" + function_name4(slot) +
+                code += "    virtual " + (slot->is_task ? std::string("void") : result4(slot)) + " _dispatch" + function_name4(slot) +
                         "(" + model + "& model, const std::shared_ptr<" + base->cpp + ">& self" + params + ")" +
                         (c == base ? "" : " override");
                 if (impl->pure_method) code += " = 0;\n";
@@ -1917,7 +1919,7 @@ private:
                 if (it == c->method_map.end()) continue;
                 Fn* impl = it->second;
                 if (refused_call4(n, impl) || impl->fixed_result || result4(impl) != result4(f) ||
-                    std::ranges::any_of(impl->param_dirs, [](int d) { return d != 1; }) ||
+                    impl->param_dirs != f->param_dirs || std::ranges::any_of(impl->param_dirs, [](int d) { return d > 3; }) ||
                     std::ranges::any_of(impl->params, [](Sig* p) { return p->parr; })) {
                     unsupported(n, "four-state virtual function requires compatible scalar inputs and result");
                     return "{}";
@@ -1970,7 +1972,37 @@ private:
                 continue;
             }
             std::string value = initv(p);
-            if (call_marker(args[i])) {
+            Sig* field = dir == 1 ? nullptr : task_field_default(f, p, args[i]);
+            const bool indexed_default = dir != 1 && call_marker(args[i]) && !field;
+            LV4 to;
+            if (dir != 1 && !field) to = parse_lv4(indexed_default ? ref1(p->node, "Expr") : args[i]);
+            if (to.arr && !to.arr->akind && !to.slice && !plain4(to.arr)) {
+                // Capture the selected destination once, retaining an unknown index.
+                if (indexed_default)
+                    to.idx = bound_default(f, f->params[i], args[i], temps, [&](Node*) { return to.idx; });
+                const auto index = tmp();
+                before += I + "const auto " + index + " = " + to.idx + ";\n";
+                to.idx = index;
+                if (dir == 3) {
+                    note_read4(to.arr->id);
+                    const auto read = (two_state4(to.arr) ? "vsim_rt::lv_ard<true>(" : "vsim_rt::lv_ard(") +
+                                      to.arr->cpp + ", " + index + ", " + std::to_string(to.arr->lo) + ")";
+                    value = stored4(p, fit4(read, to.w, to.arr->esgn, p->w));
+                }
+            } else if (to.sig && to.slice && to.inner.empty() && !plain4(to.sig)) {
+                if (indexed_default)
+                    to.lo = bound_default(f, f->params[i], args[i], temps, [&](Node*) { return to.lo; });
+                const auto lo = tmp();
+                before += I + "const auto " + lo + " = " + to.lo + ";\n";
+                to.lo = lo;
+                if (dir == 3) value = stored4(p, fit4(slice_read4(read4(to.sig), to.w, lo), to.w, false, p->w));
+            } else if (indexed_default) {
+                unsupported(args[i], "unsupported indexed task destination");
+                return "{}";
+            } else if (field) {
+                if (dir == 3) value = stored4(p, fit4(receiver + "->" + field->cpp, field->w, field->sgn, p->w));
+            } else if (call_marker(args[i])) {
+                if (dir != 1) return "{}";
                 std::string aliases;
                 if (f->owner_cls)
                     aliases = "auto& _object = " + receiver + "; [[maybe_unused]] auto* _g_top = this; " + object_fields4(f->owner_cls);
@@ -2002,10 +2034,25 @@ private:
             const std::string place = tmp();
             before += I + LT(p->w) + " " + place + " = " + value + ";\n";
             call += place;
-            const LV4 to = parse_lv4(args[i]);
-            emit_store4(to, fit4(p->is_static_formal ? p->cpp : place, p->w, p->sgn, to.w), false, comb, after, in);
+            if (bind) temps[i] = place;
+            const auto& result = p->is_static_formal ? p->cpp : place;
+            if (field) {
+                after += I + receiver + "->" + field->cpp + " = " +
+                         stored4(field, fit4(result, p->w, p->sgn, field->w)) + ";\n";
+            } else {
+                emit_store4(to, fit4(result, p->w, p->sgn, to.w), false, comb, after, in);
+            }
         }
         return call + ")";
+    }
+
+    void emit_call_stmt4(Node* s, Fn* f, std::string& o, int in, bool comb) {
+        const auto I = ind_s(in);
+        if (const char* reason = refused_call4(s, f)) { unsupported(s, std::string("four-state ") + reason); return; }
+        std::string before, after;
+        const std::string call = call4(s, f, before, after, comb, in + 1);
+        if (before.empty() && after.empty()) o += I + (f->is_task ? "" : "(void)") + call + ";\n";
+        else o += I + "{\n" + before + I + "  " + (f->is_task ? "" : "(void)") + call + ";\n" + after + I + "}\n";
     }
 
     void gen_branch4(Node* s, std::string& o, int in, bool comb) {
@@ -2285,8 +2332,8 @@ private:
             case OT::MethodTaskCall: {
                 if (s == first_super(cur_fn_)) return;
                 if (Cls* c = infer_cls(ref1(s, "Prefix"))) {
-                    if (Fn* f = c->find_method(s->name()); f && !f->is_task && !f->is_ctor) {
-                        o += I + "(void)" + made_call4(s, f) + ";\n";
+                    if (Fn* f = c->find_method(s->name()); f && !f->is_ctor) {
+                        emit_call_stmt4(s, f, o, in, comb);
                         return;
                     }
                 }
@@ -2316,12 +2363,7 @@ private:
             case OT::FuncCall: {
                 Fn* f = resolve_fn(s);
                 if (!f) { unsupported(s,"four-state unresolved task "+s->name()); return; }
-                const auto args = lst(s, "Tf_call_args");
-                if (const char* reason = refused_call4(s, f)) { unsupported(s, std::string("four-state ") + reason); return; }
-                std::string before, after;
-                const std::string call = call4(s, f, before, after, comb, in + 1);
-                if (before.empty() && after.empty()) o += I + (f->is_task ? "" : "(void)") + call + ";\n";
-                else o += I + "{\n" + before + I + "  " + (f->is_task ? "" : "(void)") + call + ";\n" + after + I + "}\n";
+                emit_call_stmt4(s, f, o, in, comb);
                 return;
             }
             case OT::Restrict: return;
