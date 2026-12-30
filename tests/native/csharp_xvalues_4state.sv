@@ -70,6 +70,27 @@ module t;
     endfunction
   endclass
   ChangedItem changed;
+  class DefaultChain;
+    logic [7:0] bits;
+    int result;
+    function new(logic [7:0] src = 8'h3x, logic [7:0] copy_bits = src,
+                 int lo = copy_bits[7:4], int combined = lo + src[7:4]);
+      bits = copy_bits;
+      result = combined;
+    endfunction
+  endclass
+  class ImplicitChain extends DefaultChain; endclass
+  class ExplicitChain extends DefaultChain;
+    function new(int other, logic [7:0] arg);
+      super.new(arg);
+      result = result + other;
+    endfunction
+  endclass
+  class FixedChain extends DefaultChain(8'h6z); endclass
+  DefaultChain chain;
+  ImplicitChain implicit_chain;
+  ExplicitChain explicit_chain;
+  FixedChain fixed_chain;
   BaseItem base_item;
   link_t link;
 
@@ -114,6 +135,17 @@ module t;
     changed = new(3);
     base_item = changed;
     if ($sformatf("%p", base_item) != "'{total:'h5, copied:'hzf, id:'h9, data:'h5x}") $stop;
+    // The declaration's earlier inputs have already been narrowed and bound.
+    chain = new(12'ha5z);
+    if (chain.bits !== 8'h5z || chain.result !== 10) $stop;
+    chain = new(.src(8'h2x), .lo(19));
+    if (chain.bits !== 8'h2x || chain.result !== 21) $stop;
+    implicit_chain = new;
+    if (implicit_chain.bits !== 8'h3x || implicit_chain.result !== 6) $stop;
+    explicit_chain = new(7, 8'h4z);
+    if (explicit_chain.bits !== 8'h4z || explicit_chain.result !== 15) $stop;
+    fixed_chain = new;
+    if (fixed_chain.bits !== 8'h6z || fixed_chain.result !== 12) $stop;
     item.hi = 8'h3x;
     item.lo = 4'hz;
     if ($sformatf("%p %0h", item, item) != "'{hi:'h3x, lo:'hz} 3xz") $stop;

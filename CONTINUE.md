@@ -2,6 +2,31 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Constructor defaults in four-state simulation
+
+Rebuild the native reader and Release RandomDesigns generator. The C#
+frontend already lowers defaults that name earlier formals to
+`vfe.default_argument.1` in direct new, super.new, implied base calls
+and extends arguments. Before this change Gen4 rejected those markers.
+In cpp_codegen_4state.inc call_ctor4 materializes each input in declaration
+order, converted to its formal type. ctor_default4 binds only the marker's
+named formals to these temporaries in a local scope and evaluates the
+declaration expression. Do not evaluate the marker's copies of actuals
+again or move a value before all dependent defaults have been evaluated.
+The frontend still restricts actuals with side effects when a default
+uses them. Unbound trailing inputs without a marker still require literals.
+
+Run xvalues_4state for narrowing, X/Z bits, chained defaults, named
+overrides and both implied and explicit parent calls. Also run the
+impliedsuper probe manually with --four-state and compare its two lines
+to tests/native/csharp_impliedsuper.txt for parameterized packed inputs.
+Hunter's existing mixed-records seeds now test both explicit and defaulted
+constructor arguments. C# computes the expected checksum as twice the tag
+plus the id, or tag plus id when the intermediate value is overridden.
+Run tools/RandomDesigns/test_lookups.py without Verilator. Seed 45 removes
+the tag from the final default and must report RULE lookup inherited
+and save s45.sv even when the two executions would agree.
+
 ## Mixed records, object handles and Hunter
 
 A four-state record containing a string used to lose the string on assignment
@@ -21,7 +46,7 @@ integral_pattern_writer print members in declaration order. A direct handle
 shows contents. A nested handle shows null or the class name to avoid cycles.
 
 Four-state new supports concrete data classes with inheritance, input
-arguments and literal defaults. Before this change it refused even a
+arguments and defaults that can reference earlier inputs. Before this change it refused even a
 simple field initializer. In cpp_codegen_4state.inc call_ctor4 evaluates
 the arguments once in caller scope. gen_ctor4 emits one model helper per
 reachable class, including implicit constructors. It calls the parent
@@ -38,7 +63,7 @@ initializer from a constructor with a shadowing argument and checks an
 implicit base call with an 8'h3x default. A three-level case copies the
 8'hzf extends argument before super.data changes to 8'h5x and checks a
 constructor local. Run this probe after rebuilding
-velosim_csharp_uhdm. Nonliteral omitted defaults, array and reference formals,
+velosim_csharp_uhdm. Array and reference formals,
 general class method calls, class array properties, resizable record members,
 scheduled member updates and mixed VPI exposure remain outside this work.
 Keep future constructor tests focused also on dependencies outside the

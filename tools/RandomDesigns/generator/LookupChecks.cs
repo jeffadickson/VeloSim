@@ -39,10 +39,14 @@ static class LookupChecks
         ];
         if (objects)
         {
-            declarations.Add("  class LookupLeaf; int value; function new(int v); value = v; endfunction endclass");
+            declarations.Add("  class LookupLeaf; int value, checksum;");
+            declarations.Add($"    function new(int v, int step = v + {id}, int sum = step + v);");
+            declarations.Add("      value = v; checksum = sum;");
+            declarations.Add("    endfunction");
+            declarations.Add("  endclass");
             declarations.Add("  class LookupChild extends LookupLeaf;");
             declarations.Add($"    string label_text = \"{name}\"; int total;");
-            declarations.Add("    function new(int v, int n); super.new(v); total = value + n; endfunction");
+            declarations.Add("    function new(int v, int n = v * 3); super.new(v); total = value + n; endfunction");
             declarations.Add("  endclass");
             declarations.Add("  typedef struct { lookup_box_t box; LookupLeaf child; } lookup_link_t;");
             declarations.Add("  class LookupHolder; lookup_link_t link; endclass");
@@ -68,9 +72,14 @@ static class LookupChecks
             Expect("null handle", "lookup_link", $"'{{box:{box}, child:null}}");
             lines.Add($"    lookup_leaf = new({tag}, {id}); lookup_base = lookup_leaf;");
             lines.Add("    lookup_link.child = lookup_leaf;");
-            string child = $"'{{label_text:\"{name}\", total:'h{tag + id:x}, value:'h{tag:x}}}";
+            string child = $"'{{label_text:\"{name}\", total:'h{tag + id:x}, value:'h{tag:x}, checksum:'h{2 * tag + id:x}}}";
             Expect("inherited", "lookup_base", child);
             Expect("leaf", "lookup_leaf", child, "%0p");
+            lines.Add($"    lookup_leaf = new({tag});");
+            Expect("direct default", "lookup_leaf",
+                $"'{{label_text:\"{name}\", total:'h{4 * tag:x}, value:'h{tag:x}, checksum:'h{2 * tag + id:x}}}");
+            lines.Add($"    lookup_base = new({tag}, {id});");
+            Expect("overridden default", "lookup_base", $"'{{value:'h{tag:x}, checksum:'h{tag + id:x}}}");
             lines.Add("    lookup_holder = new; lookup_holder.link = lookup_link;");
             string link = $"'{{box:{box}, child:t::LookupChild}}";
             Expect("object member", "lookup_holder.link", link);
