@@ -14,7 +14,8 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | RV32I | Fibonacci loop | 4.32M | 7.56M | 1.75x faster (uncertain) | +0% | skipped | same |
 | FIR-bank | 32 taps, 16 channels | 2.76M | 5.57M | 2.02x faster (uncertain) | +1% | skipped | same |
 | AES | encrypts and decrypts blocks | 2.98M | 6.41M | 2.15x faster (uncertain) | -3% | skipped | same |
-| SHA256 | hashes blocks | 4.80M | 12.47M | 2.59x faster (uncertain) | -2% | skipped | not compared |
+| ChaCha20 | key stream blocks | 4.40M | 10.95M | 2.49x faster (uncertain) | -2% | skipped | not compared |
+| SHA256 | hashes blocks | 4.80M | 12.47M | 2.59x faster (uncertain) | -2% | skipped | same |
 | FIR-direct | 64 taps, 1 channel | 4.03M | 18.71M | 4.65x faster (uncertain) | -2% | skipped | same |
 
 ## Waveform tools
@@ -29,6 +30,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - VeeR-EH1 (26.1 MB): wavetools same in 1.13 s, WaveForge same in 0.36 s. Values written twice at one time: VeloSim 0, Verilator 0
 - XuanTie-E902 (59.8 MB): wavetools same in 1.78 s, WaveForge same in 0.54 s. Values written twice at one time: VeloSim 0, Verilator 0
 - AES (4.8 MB): wavetools same in 0.07 s, WaveForge same in 0.02 s. Values written twice at one time: VeloSim 0, Verilator 0
+- SHA256 (7.7 MB): wavetools same in 0.13 s, WaveForge same in 0.02 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -76,6 +78,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 14.4%, line `2381: vsim_rt::copy_registers<NbaRegs0>(R0, N0);`
   - 4.6%, line `2178: _choose_version();`
   - 2.9%, line `82: bool empty() const { return first >= end; }`
+- **ChaCha20**: `_settle_plain0` 38% (was 38%), `eval_p0` 36% (was 34%), `_settle_after` 6% (was 6%), `_osc_tick` 5% (was 4%), `void Vt::_seq_group0_0<false>` 3% (was 3%)
+  - 13.2%, line `3226: commit0();`
+  - 4.2%, line `3010: _choose_version();`
+  - 2.8%, line `91: if constexpr (Whole && sizeof(next) <= 256) now = next;`
 
 ## Uncertain timings
 
@@ -90,5 +96,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - XuanTie-E902: Windows was 27% busy after the runs, Windows was up to 32% busy between the runs
 - AES: Windows was 41% busy before the runs, Windows was up to 34% busy between the runs, Verilator's runs went from 2.64M to 3.04M
 - SHA256: Windows was 27% busy before the runs, Windows was 29% busy after the runs, Windows was up to 36% busy between the runs
+- ChaCha20: Windows was 16% busy before the runs, Windows was 26% busy after the runs, Windows was up to 32% busy between the runs
 
 The run was still going when this was written.
