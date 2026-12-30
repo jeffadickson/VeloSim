@@ -291,5 +291,3 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - HammerBlade: Windows was 21% busy before the runs, Windows was 24% busy after the runs, Windows was up to 28% busy between the runs
 - OpenPiton: Windows was 20% busy before the runs, Windows was 29% busy after the runs, Windows was up to 35% busy between the runs, Verilator's runs went from 57.8K to 77.4K
 - OpenTitan: Windows was 34% busy before the runs, Windows was 23% busy after the runs, Windows was up to 32% busy between the runs
-
-The run was still going when this was written.

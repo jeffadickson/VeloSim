@@ -1,6 +1,6 @@
 # To look at after the speed run 2026-12-30
 
-6 open. The run is still going.
+6 open. The run is finished.
 
 - **NVDLA** waveforms differ since 2026-12-26, last run 2026-12-30: verilate: stopped after 900 s
 - **OpenTitan** waveforms differ since 2026-12-26, last run 2026-12-29: 0 chip_sim_tb.u_dut.top_earlgrey.spi_device_passthrough_req [12:0] 0010100000001 != 0010100000000 (not compared with Verilator -O0: compile: no time left tonight)
