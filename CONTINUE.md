@@ -2,6 +2,29 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Evaluate a constructor input once
+
+Pair with velosim-frontend codex/ctor-eval-once. Rebuild the C# CLI,
+native reader and RandomDesigns generator together. The frontend formerly
+refused new(take()) and new(counter++) when another argument defaulted to
+an expression using that input. A two-state reader used to replay the
+original expression for every reference. Both readers now accept
+vfe.constructor_default.1 for these calls and the old vfe.default_argument.1
+for existing graphs. In cpp_codegen.cpp constructor_args prepares scalar
+inputs when a dependent default occurs. Both state models use
+constructor_default to alias those values in the declaration expression.
+Keep the call and its super.new prologue in sync. Ordinary calls without
+dependent defaults retain the original direct two-state argument list.
+Array and non-input default bindings are outside this change. Non-constructor
+functions still have their original side-effect restriction.
+
+Run xvalues_4state for a function call, a postincrement and a second
+postincrement inside super.new. In Hunter --with mixed-records the C#
+generator checks the expected counter as well as the derived fields.
+Run tools/RandomDesigns/test_lookups.py with no Verilator. Seed 46
+deliberately increments twice and must report RULE lookup call count
+and save the failing design. Keep the other four mutations too.
+
 ## Constructor defaults in four-state simulation
 
 Rebuild the native reader and Release RandomDesigns generator. The C#
@@ -9,12 +32,11 @@ frontend already lowers defaults that name earlier formals to
 `vfe.default_argument.1` in direct new, super.new, implied base calls
 and extends arguments. Before this change Gen4 rejected those markers.
 In cpp_codegen_4state.inc call_ctor4 materializes each input in declaration
-order, converted to its formal type. ctor_default4 binds only the marker's
+order, converted to its formal type. constructor_default binds only the marker's
 named formals to these temporaries in a local scope and evaluates the
 declaration expression. Do not evaluate the marker's copies of actuals
 again or move a value before all dependent defaults have been evaluated.
-The frontend still restricts actuals with side effects when a default
-uses them. Unbound trailing inputs without a marker still require literals.
+Unbound trailing inputs without a marker still require literals.
 
 Run xvalues_4state for narrowing, X/Z bits, chained defaults, named
 overrides and both implied and explicit parent calls. Also run the

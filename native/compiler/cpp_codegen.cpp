@@ -9115,8 +9115,9 @@ protected:
             unsupported(n,"CLASS_VIRTUAL_NEW: cannot construct virtual class "+type->node->name());
             return "nullptr";
         }
-        const auto actuals = constructor_args(n, type, lst(n, "Tf_call_args"));
-        return "[&]{ auto _o = std::make_shared<" + type->cpp + ">(); _o->__sv_new(" + actuals + "); return _o; }()";
+        std::string prep;
+        const auto actuals = constructor_args(n, type, lst(n, "Tf_call_args"), prep);
+        return "[&]{ auto _o = std::make_shared<" + type->cpp + ">(); " + prep + "_o->__sv_new(" + actuals + "); return _o; }()";
     }
 
     // A constant, a pattern of constants and any calculation with constants only mean the same in every scope.
@@ -9128,14 +9129,54 @@ protected:
         return !items.empty() && std::all_of(items.begin(), items.end(), [&](Node* item) { return literal_value(item); });
     }
 
+    static bool constructor_marker(Node* n) {
+        return is_default_marker(n) ||
+               (n && n->object_type() == OT::SysFuncCall && n->name() == "vfe.constructor_default.1");
+    }
+
+    // A default marker pairs earlier formals with their original actuals.
+    // Use the already converted temporaries instead of replaying the actuals.
+    // A nested scope also keeps a base formal a0 distinct from the caller's a0.
+    template<class Emit>
+    std::string constructor_default(Fn* fn, Sig* p, Node* marker, const std::vector<std::string>& temps, Emit emit) {
+        Node* expr = ref1(p->node, "Expr");
+        const auto pairs = lst(marker, "Tf_call_args");
+        if (!expr || pairs.empty() || pairs.size() % 2) {
+            unsupported(marker, "missing constructor default or bindings");
+            return "{}";
+        }
+        std::string aliases;
+        for (size_t i = 0; i < pairs.size(); i += 2) {
+            Sig* formal = resolve_ref(pairs[i]).sig;
+            const auto it = std::ranges::find(fn->params, formal);
+            const auto index = static_cast<size_t>(it - fn->params.begin());
+            if (!formal || index >= temps.size() || temps[index].empty()) {
+                unsupported(marker, "constructor default requires an earlier input");
+                return "{}";
+            }
+            aliases += "const auto& " + formal->cpp + " = " + temps[index] + "; ";
+        }
+        auto* scope = std::exchange(cur_scope_, fn->node);
+        auto* caller = std::exchange(cur_fn_, fn);
+        const auto value = emit(expr);
+        cur_fn_ = caller;
+        cur_scope_ = scope;
+        return "[&] { " + aliases + "return " + value + "; }()";
+    }
+
     // The default constructor has no formals. Base arguments belong to
     // the inheritance edge and must not be supplied by the allocator.
-    std::string constructor_args(Node* n, Cls* type, std::span<Node* const> args) {
+    std::string constructor_args(Node* n, Cls* type, std::span<Node* const> args, std::string& prep) {
         Fn* ctor = type->ctor;
         if (args.size() > (ctor ? ctor->params.size() : 0)) {
             unsupported(n, "too many constructor arguments for " + type->sv_name);
             return "nullptr";
         }
+        // Keep the ordinary call path unchanged. With dependent defaults,
+        // bind scalar inputs in order before the final C++ argument list.
+        const bool bind = std::ranges::any_of(args, constructor_marker);
+        std::vector<std::string> temps;
+        if (bind) temps.resize(ctor->params.size());
         std::string al;
         for (size_t i = 0; ctor && i < ctor->params.size(); ++i) {
             Sig* p = ctor->params[i];
@@ -9151,11 +9192,18 @@ protected:
                 return "nullptr";
             }
             if (i) al += ", ";
-            if (is_default_marker(arg)) { // A default that names earlier arguments
-                const std::string receiver = std::exchange(default_receiver_, {});
-                al += default_argument(p, arg);
-                default_receiver_ = receiver;
+            if (bind && !p->parr && (i >= ctor->param_dirs.size() || ctor->param_dirs[i] == 1)) {
+                const auto value = constructor_marker(arg)
+                    ? constructor_default(ctor, p, arg, temps, [&](Node* expr) { return gen_input_arg(p, expr); })
+                    : gen_input_arg(p, arg);
+                temps[i] = tmp();
+                prep += sig_cpp_type(p) + " " + temps[i] + " = " + value + "; ";
+                al += "std::move(" + temps[i] + ")";
                 continue;
+            }
+            if (constructor_marker(arg)) {
+                unsupported(arg, "dependent constructor default requires an input value");
+                return {};
             }
             // Materialize a fresh value for an input map. A declaration
             // reference copies its fallback too. A keyed pattern is built in
@@ -9244,8 +9292,9 @@ protected:
             auto args = lst(ext, "Arguments");
             if (call && !args.empty()) unsupported(call, "both extends arguments and explicit super.new");
             if (call) args = lst(call, "Tf_call_args");
-            const auto actuals = constructor_args(call ? call : type->node, type->base, args);
-            code = "    " + type->base->cpp + "::__sv_new(" + actuals + ");\n";
+            std::string prep;
+            const auto actuals = constructor_args(call ? call : type->node, type->base, args, prep);
+            code = "    " + prep + type->base->cpp + "::__sv_new(" + actuals + ");\n";
         } else if (call) {
             unsupported(call, "super.new without a concrete base");
         }

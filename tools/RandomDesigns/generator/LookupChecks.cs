@@ -53,6 +53,10 @@ static class LookupChecks
             declarations.Add("  LookupHolder lookup_holder;");
             declarations.Add("  LookupChild lookup_leaf; LookupLeaf lookup_base;");
             declarations.Add("  lookup_link_t lookup_link;");
+            declarations.Add("  int lookup_counter;");
+            declarations.Add("  function automatic int lookup_take();");
+            declarations.Add("    lookup_counter = lookup_counter + 1; return lookup_counter;");
+            declarations.Add("  endfunction");
         }
         declarations.Add("`endif");
         lines.InsertRange(1, declarations);
@@ -75,10 +79,13 @@ static class LookupChecks
             string child = $"'{{label_text:\"{name}\", total:'h{tag + id:x}, value:'h{tag:x}, checksum:'h{2 * tag + id:x}}}";
             Expect("inherited", "lookup_base", child);
             Expect("leaf", "lookup_leaf", child, "%0p");
-            lines.Add($"    lookup_leaf = new({tag});");
+            lines.Add($"    lookup_counter = {tag - 1};");
+            lines.Add("    lookup_leaf = new(lookup_take());");
+            lines.Add($"    if (lookup_counter !== {tag}) $display(\"{Failure}call count got %0d expected {tag}\", lookup_counter);");
             Expect("direct default", "lookup_leaf",
                 $"'{{label_text:\"{name}\", total:'h{4 * tag:x}, value:'h{tag:x}, checksum:'h{2 * tag + id:x}}}");
-            lines.Add($"    lookup_base = new({tag}, {id});");
+            lines.Add($"    lookup_base = new(lookup_counter++, {id});");
+            lines.Add($"    if (lookup_counter !== {tag + 1}) $display(\"{Failure}increment count got %0d expected {tag + 1}\", lookup_counter);");
             Expect("overridden default", "lookup_base", $"'{{value:'h{tag:x}, checksum:'h{tag + id:x}}}");
             lines.Add("    lookup_holder = new; lookup_holder.link = lookup_link;");
             string link = $"'{{box:{box}, child:t::LookupChild}}";
