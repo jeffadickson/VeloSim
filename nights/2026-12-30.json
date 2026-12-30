@@ -3536,9 +3536,102 @@
      "2640123: s293299_r0_dout_tmp.set_u64(_t755531, 1, ((((R0.s293298_collision_ff).bit(vsim_sext(static_cast<uint64_t>(s293296_a), 32)) | ((static_cast<uint64_t>(static_cast<uint64_t>(R0.s293256_ra_lat) == static_cast<uint64_t>(R0.s293253_wa_lat)) & sta": 0.2,
      "2640787: s322429_r0_dout_tmp.set_u64(_t776171, 1, ((((R0.s322428_collision_ff).bit(vsim_sext(static_cast<uint64_t>(s322426_a), 32)) | ((static_cast<uint64_t>(static_cast<uint64_t>(R0.s322386_ra_lat) == static_cast<uint64_t>(R0.s322383_wa_lat)) & sta": 0.2
     }
+   },
+   "waves": {
+    "equal": false,
+    "first": "verilate: stopped after 900 s"
+   }
+  },
+  "BlackParrot": {
+   "program": "cmark",
+   "started": "02:59",
+   "build": {
+    "velosim": {
+     "elaborate": 7.7,
+     "generate": 34.0,
+     "compile": 62.7
+    },
+    "verilator": {
+     "verilate": 17.7,
+     "compile": 25.1
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    43,
+    37,
+    21,
+    18
+   ],
+   "check": {
+    "cycles": 5481
+   },
+   "speed": {
+    "velosim": {
+     "rate": 31885.293488768286,
+     "slowest": 31250.310837021934,
+     "fastest": 32254.715114499253,
+     "cycles": 138237,
+     "seconds": 4.335,
+     "start": 0.039,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 60019.372921173745,
+     "slowest": 59221.624429487674,
+     "fastest": 60272.02324713296,
+     "cycles": 269969,
+     "seconds": 4.498,
+     "start": 0.054,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.37,
+    "windows_before": 14.0,
+    "windows_between": [
+     16.0,
+     28.0,
+     24.0,
+     30.0
+    ],
+    "others": 0.05,
+    "windows_after": 27.0
+   },
+   "hot": {
+    "samples": 1100,
+    "functions": {
+     "_settle_after": 6.0,
+     "eval_p0": 4.3,
+     "library (library)": 1.8,
+     "_settle_part336": 1.5,
+     "_settle_part334": 1.4,
+     "void vsim_rt::mark_changed<false, Vt::NbaRegs0, 1717ul, 1716ul>": 1.3,
+     "mark_readers<unsigned short, 5312UL, 1717UL, 1716UL>": 1.3,
+     "_settle_part25": 1.1,
+     "_settle_part24": 1.1,
+     "_settle_part335": 1.1
+    },
+    "lines": {
+     "372678: s6977_t_0 = vsim_rt::vsim_stream_rl<65>(vsim_rt::Wide<65>::zero().put_wide(0, s6966_reversed), 1u);": 1.0,
+     "452322: const bool t0 = (((_rose & 0x1ULL)) != 0);": 0.6,
+     "374307: s6496_rs1_rev = vsim_rt::vsim_stream_rl<65>(vsim_rt::Wide<65>::zero().put_wide(0, s5912_val_o), 1u);": 0.6,
+     "542: else return std::less<K>{}(x, y);": 0.5,
+     "286: Wide sar(uint64_t s) const { const bool neg = top_bit(); if (s >= Bits) return neg ? ones() : Wide(); Wide r = shr(s); if (neg && s > 0) r = r | ones().shl(Bits - s); return r; }": 0.5,
+     "54439: ++_sva_pass_count;": 0.5,
+     "452323: const bool t1 = (((_fell & 0x1ULL)) != 0);": 0.5,
+     "369945: s7473_t_0 = static_cast<uint64_t>(vsim_stream_rl_u64<53>((static_cast<uint64_t>(s7462_reversed)), 1u));": 0.5,
+     "32351: }": 0.4,
+     "61467: ++_sva_pass_count;": 0.3
+    }
    }
   }
  },
  "not_run": [],
- "notes": []
+ "notes": [
+  "NVDLA waveforms: verilate: stopped after 900 s"
+ ]
 }
