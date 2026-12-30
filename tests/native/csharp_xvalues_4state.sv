@@ -119,17 +119,42 @@ module t;
     b ^= mask;
   endtask
   class TaskBase;
+    int member_value;
+    virtual task write_pair(ref int a, ref int b, inout int c);
+      a += 1; c += b;
+    endtask
     virtual task bump(input int x, output int y, inout int z, input int delta = x + z);
       y = delta; z += 1;
     endtask
   endclass
   class TaskDerived extends TaskBase;
+    task write_pair(ref int a, ref int b, inout int c);
+      a += 2; c += b;
+    endtask
     task bump(input int x, output int y, inout int z, input int delta = x + z + 5);
       y = delta + 10; z += 2;
     endtask
   endclass
   TaskBase task_base;
   TaskDerived task_child;
+  logic [7:0] ref_bits, ref_seen;
+  task automatic alter(ref logic [7:0] a, ref logic [7:0] b, output logic [7:0] seen);
+    a[7:4] = 4'b1xz0;
+    seen = b;
+    b[3:0] = 4'bz11x;
+  endtask
+  function automatic int combine_refs(ref int a, ref int b, input int snapshot = a);
+    a += 2;
+    b += 1;
+    return a + snapshot;
+  endfunction
+  task automatic ref_defaults(ref int a = task_other, ref int b = task_other);
+    a += 2;
+    b += 3;
+  endtask
+  task automatic relay(ref int a, ref int b, output int seen);
+    seen = combine_refs(a, b);
+  endtask
   int takes;
   function automatic int take();
     takes = takes + 1;
@@ -301,6 +326,29 @@ module t;
     task_other = 10;
     task_base.bump(takes++, task_explicit, task_other);
     if (takes !== 7 || task_explicit !== 26 || task_other !== 12) $stop;
+    task_base.member_value = 5;
+    task_other = 10;
+    task_base.write_pair(task_base.member_value, task_base.member_value, task_other);
+    if (task_base.member_value !== 7 || task_other !== 17) $stop;
+    // The two refs see each other's changes, but inout starts with a copy.
+    task_other = 5;
+    task_base.write_pair(task_other, task_other, task_other);
+    if (task_other !== 12) $stop;
+    ref_bits = 8'h05;
+    alter(ref_bits, ref_bits, ref_seen);
+    if (ref_seen !== 8'b1xz00101 || ref_bits !== 8'b1xz0z11x) $stop;
+    task_i = 0;
+    task_src[0] = 10;
+    task_src[1] = 10;
+    relay(task_src[task_i++], task_src[0], answer);
+    if (answer !== 23 || task_i !== 1 || task_src[0] !== 13 || task_src[1] !== 10) $stop;
+    relay(task_src[0], task_src[1], answer);
+    if (answer !== 28 || task_src[0] !== 15 || task_src[1] !== 11) $stop;
+    task_other = 4;
+    ref_defaults();
+    if (task_other !== 9) $stop;
+    answer = combine_refs(task_other, task_other, task_other);
+    if (task_other !== 12 || answer !== 21) $stop;
     takes = 31;
     chain = new(take());
     if (takes !== 32 || chain.bits !== 8'h20 || chain.result !== 4) $stop;

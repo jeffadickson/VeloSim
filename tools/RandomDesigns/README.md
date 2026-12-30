@@ -339,6 +339,14 @@ The generator computes expected values, counter changes and the unchanged
 neighbor independently in C#. Seeds 51 through 54 in test_lookups.py
 deliberately change each kind of result or count and verify the saved SV.
 
+The same designs pass a variable twice by `ref`, then pass two distinct
+variables. The second reference must see the first write during the task.
+A function receives two references to one fixed array element, with a
+postincrement in the first index and an input default that snapshots the
+original value. C# checks the return, element, neighbor and index. Seeds 55
+and 56 deliberately break each alias by substituting a different variable
+or element with the same initial value.
+
 Use `--against four` to compare with the four-state model. Both models check
 the unpacked fields numerically and compare the entire `%p` result with the
 text computed by the generator.

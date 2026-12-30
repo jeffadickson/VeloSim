@@ -2,6 +2,40 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Scalar ref arguments and aliasing
+
+Use velosim-frontend main with task defaults (#154). The C# graph already
+carries VpiRef. Rebuild the native reader and the Release RandomDesigns
+generator. A task called with change(x,x,seen) starting at x=10 and doing
+a += 3, seen = b, b += 5 used to leave x=15 and seen=10 in both modes.
+The correct results are 18 and 13. Copying back in another order cannot
+fix the read inside the task.
+
+In cpp_codegen.cpp live_refs selects ordinary integral calls for bound_call.
+Use the existing VScalarRef view for narrow two-state storage with the
+compatibility runtime. Forward the same view through nested calls and load
+its current value for a dependent input default. Standalone nonvirtual
+calls can bind directly to the actual C++ storage. In cpp_codegen_4state.inc
+call4 binds the Lv object directly and snapshots inputs. Hold the object
+owning a field through the call. For fixed array elements evaluate the index
+once and guard the access, including unknown indices. Output and inout
+still copy back after the call. Preserve a function result across that step.
+
+Run csharp_xvalues_4state for X/Z slices, virtual dispatch, field lifetime,
+mixed inout and ref, omitted refs, snapshots and nested forwarding. Check
+recordrows, enumargs, defaultformals, tiedwrites and fourcalls too. Hunter
+mixed-records now checks a read during an aliased task, distinct variables,
+a function with an indexed ref and the unchanged neighbor. Expected values
+are C# literals. Run tools/RandomDesigns/test_lookups.py with VFE and READER
+set. Mutations 55 and 56 must report RULE lookup task alias read and ref
+result and save the changed designs even with no Verilator installed.
+
+Scope is ordinary scalar storage. The two-state fallback for elements
+that can move during a resize still uses copyback. Do not retain a raw
+pointer into a resizable row. Next cover aliases into those rows, packed
+subfields and calls mixing scalar refs with collection formals. Coroutine,
+DPI and interface call paths have separate calling conventions.
+
 ## Task defaults and output copyback
 
 Pair with velosim-frontend codex/task-defaults. Rebuild the Release C# CLI,
@@ -21,7 +55,7 @@ uses mutable references for output and inout temporaries. Default binding
 still follows the declared type. Keep the selected fixed array element or
 packed bit in a temporary. Both models used to increment j twice for
 src[j++] and write the result into the next element. Transcript comparison
-alone missed it. Timing controls in tasks, general reference arguments,
+alone missed it. Timing controls in tasks, collection reference arguments,
 complex aggregate destinations and interface dispatch are separate work.
 
 Run xvalues_4state for X/Z snapshots, overrides, omitted destinations,
