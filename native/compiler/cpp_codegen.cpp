@@ -32724,8 +32724,9 @@ protected:
             const std::string_view kill = "->m_kill()";
             remove("_g_top->_process_self(\"", kill);
             remove("_g_top->_process_self(\"", "");
-            for (const auto& s : sigs_)
-                if (s->cls == process_type_ && !s->local) remove("_checked_instance(" + s->cpp + ", \"", kill);
+            if (code.find("_checked_instance(") != std::string::npos) // A big design has too many signals to go through them for all code.
+                for (const auto& s : sigs_)
+                    if (s->cls == process_type_ && !s->local) remove("_checked_instance(" + s->cpp + ", \"", kill);
         }
         if (!has_dpi_export_ && !vpi() && code.find("SvOpenArray") == std::string::npos)
             for (size_t p = 0; (p = code.find("_dpi", p)) != std::string::npos;) code.erase(p, 4);
@@ -32736,11 +32737,13 @@ protected:
         };
         // Every start has to name a coroutine whose code is here.
         const std::string_view spawn = "VProc::spawn(";
+        const size_t starts = count(spawn);
+        if (starts == 0) return reaches_objects(code);
         size_t known = 0;
         for (const auto& [name, body] : started_code_)
             for (size_t p = code.find(name + "("); p != std::string::npos; p = code.find(name + "(", p + 1))
                 if ((!p || !word(code[p - 1])) && (p < 6 || code.compare(p - 6, 6, "VCoro ") != 0)) ++known;
-        if (count(spawn) <= known)
+        if (starts <= known)
             for (size_t p = 0; (p = code.find(spawn, p)) != std::string::npos;) code.erase(p, spawn.size());
         return reaches_objects(code);
     }

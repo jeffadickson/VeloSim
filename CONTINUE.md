@@ -533,6 +533,13 @@ eight legal values at time 0. Since December 29 `known_waves.yaml` names those e
 also spent 40 minutes on a Verilator model with `-O0` that didn't finish on the PC. If a design now stops with that message, its clocks really never settle, or it needs a look at why.
 When counting instructions to compare two versions, set `VELOSIM_SETTLE=plain` and then `checked`: otherwise each run picks one by measuring time, which looked like 10% here.
 
+**Caliptra's generator was stopped after 600 s in the night of December 29.** It normally took 520 to 550 s on the PC, and all builds were slower that night. It had taken 112 s until
+December 25: since then `process_reaches_objects` runs for the code of all logic, not only of processes, and went through every signal and every coroutine of the design each time. Now it
+does so only if the code holds a call that they matter for (`_checked_instance(`, `VProc::spawn(`). Cloud: 300 to 156 s, with byte for byte the same code for all 35 designs. What runs once per
+item must not loop over `sigs_`, `items_` or `started_code_`. To find such a place, take gdb backtraces of all threads of the running generator (`thread apply all bt`); the main thread only waits.
+STILL OPEN: the order of captured variables in a fork's frame changes with the length of the output path (probe `forkrefs`, with and without this change). Results are the same, but the
+text of the model isn't, so a cached object may not be found. Something there is ordered by memory address.
+
 **State on 2026-12-27.** Work pauses at Jeff's wish after this night. The Claude check at 1:10 AM only finds causes and reports them, and changes nothing for speed, until Jeff goes on.
 Then: XiangShan and AXI-Crossbar (both about 0.91 of Verilator's speed) and HammerBlade (0.39) are behind Verilator. The night of December 27 ended at 3:40 AM with the
 native front end (small designs elaborate in under 0.05 s instead of 0.9). C910 got no turn. NVDLA's waveforms aren't compared, because Verilator's model with
