@@ -2,6 +2,35 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Four-state virtual function dispatch
+
+Rebuild velosim_csharp_uhdm and the Release RandomDesigns generator.
+The current C# graph already identifies the virtual declaration and
+default arguments. Gen4 formerly rejected a virtual method and could
+call the wrong body through an intermediate override without the virtual
+keyword. In native/compiler/cpp_codegen_4state.inc dispatch4 checks the
+ancestor declarations. call4 binds each input once using the declaration
+visible through the handle, including defaults that read object properties.
+It collects reads and writes for each possible implementation. At runtime
+a C++ virtual member forwards to the correct generated model function.
+Generate these members only for signatures used by virtual calls.
+An unqualified method call uses the current instance. A super call goes
+straight to the parent implementation to avoid reentering the override.
+
+Use xvalues_4state to check three concrete levels below a pure virtual
+contract. Through the contract, input 7 gives 80. The same last object
+through Base, Mid and Last handles returns 78, 90 and 112 with successive
+inputs 7, 8 and 9. Also check X/Z, changing the receiver and an implicit
+call from a base method. Keep virtual tasks, interface dispatch, static
+methods, array and reference formals separate from this scalar input work.
+
+Hunter mixed-records checks base and child defaults, an explicit override
+of a default, super calls and indirect dispatch. Run
+tools/RandomDesigns/test_lookups.py without Verilator. Seed 49 removes
+virtual from the base function and seed 50 drops its field from the
+default. Each must report RULE lookup virtual base result and save the SV
+even if the two executions agree.
+
 ## Evaluate ordinary function and method inputs once
 
 Pair with velosim-frontend codex/call-defaults. Rebuild the Release C# CLI,
@@ -19,7 +48,7 @@ typed temporaries and bound_default supplies local aliases. A call can now
 have setup statements without any output copyback. Keep that setup even
 when discarding the result. Gen4 generates model helpers for concrete
 nonvirtual instance functions with explicit receivers. Class-qualified
-helper names prevent collisions. Virtual dispatch, static class methods,
+helper names prevent collisions. Static class methods,
 task defaults and general array or reference bindings are outside this change.
 
 Run xvalues_4state for narrowing, Z, chained inputs, a named override,

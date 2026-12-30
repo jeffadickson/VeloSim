@@ -62,6 +62,10 @@ if os.environ.get("CALL_FAULT") == "function":
     text, count = re.subn(r"lookup_answer = lookup_calc\(lookup_take", "lookup_counter++; lookup_answer = lookup_calc(lookup_take", file.read_text())
 elif os.environ.get("CALL_FAULT") == "method":
     text, count = re.subn(r"int y = x \+ total", "int y = x", file.read_text())
+elif os.environ.get("CALL_FAULT") == "dispatch":
+    text, count = re.subn("virtual function int score", "function int score", file.read_text())
+elif os.environ.get("CALL_FAULT") == "binding":
+    text, count = re.subn(r"int b = a \+ value", "int b = a + 0", file.read_text())
 elif os.environ.get("EXTRA_CALL") == "1":
     text, count = re.subn(r"lookup_counter = lookup_counter \+ 1", "lookup_counter = lookup_counter + 2", file.read_text())
 elif os.environ.get("BAD_DEFAULT") == "1":
@@ -100,10 +104,15 @@ os.execvp(cmd[0], cmd + sys.argv[1:])
     assert "46 velosim lookup failed RULE lookup call count" in twice, twice
     assert "lookup_counter = lookup_counter + 2" in (root / "s46.sv").read_text()
     for seed, fault, label, changed in [("47", "function", "function count", "lookup_counter++; lookup_answer"),
-                                        ("48", "method", "method result", "int y = x,")]:
+                                        ("48", "method", "method result", "int y = x,"),
+                                        ("49", "dispatch", "virtual base result", "function int score"),
+                                        ("50", "binding", "virtual base result", "int b = a + 0")]:
         env.update(EXTRA_CALL="0", CALL_FAULT=fault)
         failed = run("compare", seed, seed, *object_options, status=1)
         assert f"{seed} velosim lookup failed RULE lookup {label}" in failed, failed
-        assert changed in (root / f"s{seed}.sv").read_text()
+        saved = (root / f"s{seed}.sv").read_text()
+        assert changed in saved
+        if fault == "dispatch":
+            assert "virtual function int score" not in saved
         print(failed.strip())
     print(twice.strip(), default.strip(), wrong.strip(), good.strip(), four.strip(), live.strip(), both.strip(), bad.strip(), dropped.strip(), sep="\n")
