@@ -13,7 +13,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | CVFPU | random double and single precision operations | 835.3K | 1.04M | 1.24x faster (uncertain) | -3% | skipped | same |
 | HummingbirdV2-E203 | cmark | 338.9K | 428.2K | 1.26x faster (uncertain) | -39% | skipped | same as Verilator -O0 |
 | Ibex | sorting, CRC, matrices, primes | 2.19M | 2.82M | 1.29x faster (uncertain) | -2% | skipped | same |
-| Vortex | sgemm | 84.5K | 113.8K | 1.35x faster (uncertain) | -2% | skipped | not compared |
+| Vortex | sgemm | 84.5K | 113.8K | 1.35x faster (uncertain) | -2% | skipped | same |
 | VeeR-EH1 | cmark | 180.4K | 249.1K | 1.38x faster (uncertain) | +0% | skipped | same |
 | XuanTie-E902 | cmark | 333.2K | 468.4K | 1.41x faster (uncertain) | -1% | skipped | same as Verilator -O0 |
 | FFT-parallel | 64 points, 1 block per clock | 484.9K | 686.8K | 1.42x faster (uncertain) | -1% | skipped | same |
@@ -27,6 +27,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | FFT-stream | 1024 points, 1 sample per clock | 3.60M | 6.01M | 1.67x faster (uncertain) | -3% | skipped | same |
 | RV32I | Fibonacci loop | 4.32M | 7.56M | 1.75x faster (uncertain) | +0% | skipped | same |
 | Ethernet10G | random packets, two clocks | 1.52M | 2.71M | 1.78x faster (uncertain) | -3% | skipped | same |
+| Caliptra | sha3 | 835 | 1.6K | 1.90x faster (uncertain) | -18% | skipped | not compared |
 | FIR-bank | 32 taps, 16 channels | 2.76M | 5.57M | 2.02x faster (uncertain) | +1% | skipped | same |
 | AES | encrypts and decrypts blocks | 2.98M | 6.41M | 2.15x faster (uncertain) | -3% | skipped | same |
 | ChaCha20 | key stream blocks | 4.40M | 10.95M | 2.49x faster (uncertain) | -2% | skipped | same |
@@ -81,6 +82,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - VeeR-EH2 (152.3 MB): wavetools same in 6.55 s, WaveForge same in 1.86 s. Values written twice at one time: VeloSim 0, Verilator 0
 - XuanTie-E906 (98.6 MB): wavetools same in 6.32 s, WaveForge same in 1.86 s. Values written twice at one time: VeloSim 0, Verilator 0
 - XuanTie-C906 (17.5 MB): wavetools same in 1.64 s, WaveForge same in 0.60 s. Values written twice at one time: VeloSim 0, Verilator 0
+- Vortex (26.1 MB): wavetools same in 0.49 s, WaveForge same in 0.19 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -200,6 +202,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 1.1%, line `488: template <class T, size_t N> static inline uint64_t vsim_ard(const std::array<T, N>& a, int64_t i, int64_`
   - 1.1%, line `321: w[wi] = (w[wi] & ~(m << off)) | (v << off);`
   - 0.4%, line `126983: s12680_operands_i = static_cast<uint32_t>((s12674_local_operands).extract_u64(0, 32));`
+- **Caliptra**: `vsim_rt::VProcActiveGuard::VProcActiveGuard` 6% (was 6%), `_settle_after` 5% (was 5%), `void vsim_rt::commit_groups<true, Vt::NbaRegs0, 3308ul, 9697ul, 7426ul>` 2% (was 0%), `_sf_clear131956` 2% (was 0%), `commit0` 2% (was 3%)
+  - 0.6%, line `43: [[gnu::always_inline]] void push_back(T&& w) { word_ |= bit_; std::vector<T>::push_back(std::move(w)); }`
+  - 0.6%, line `737176: if ((static_cast<uint64_t>((static_cast<uint64_t>(((vsim_slice_shr(static_cast<uint64_t>(s151381_field`
+  - 0.5%, line `1018883: if ((static_cast<uint64_t>((static_cast<uint64_t>(((vsim_slice_shr(static_cast<uint64_t>(s151381_fiel`
 
 ## Uncertain timings
 
@@ -232,5 +238,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - XuanTie-E906: Windows was 30% busy before the runs, Windows was 22% busy after the runs, Windows was up to 32% busy between the runs
 - XuanTie-C906: Windows was 27% busy before the runs, Windows was 25% busy after the runs, Windows was up to 26% busy between the runs
 - Vortex: Windows was 20% busy before the runs, Windows was 22% busy after the runs, Windows was up to 37% busy between the runs
+- Caliptra: Windows was 26% busy before the runs, Windows was up to 29% busy between the runs
 
 The run was still going when this was written.
