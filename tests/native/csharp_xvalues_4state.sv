@@ -92,6 +92,20 @@ module t;
     takes = takes + 1;
     return takes;
   endfunction
+  function automatic int calculate(int a, int b = a + 3, int c = a + b);
+    return c;
+  endfunction
+  class Scale;
+    int bias;
+    function int adjust(int a, int b = a + bias, int c = a + b);
+      return c + bias;
+    endfunction
+    function logic [7:0] keep(logic [7:0] a, logic [7:0] b = a);
+      return b;
+    endfunction
+  endclass
+  Scale scale;
+  int answer;
   class CountedChain extends DefaultChain;
     function new(int input_value);
       super.new(input_value++);
@@ -148,6 +162,22 @@ module t;
     base_item = changed;
     if ($sformatf("%p", base_item) != "'{total:'h5, copied:'hzf, id:'h9, data:'h5x}") $stop;
     // The declaration's earlier inputs have already been narrowed and bound.
+    takes = 7;
+    answer = calculate(take());
+    if (answer !== 19 || takes !== 8) $stop;
+    answer = calculate(.a(takes++), .b(13));
+    if (answer !== 21 || takes !== 9) $stop;
+    scale = new;
+    scale.bias = 5;
+    answer = scale.adjust(takes++);
+    if (answer !== 28 || takes !== 10) $stop;
+    scale.bias = 2;
+    answer = scale.adjust(take());
+    if (answer !== 26 || takes !== 11) $stop;
+    if (scale.keep(12'hf3z) !== 8'h3z) $stop;
+    calculate(take());
+    scale.adjust(takes++);
+    if (takes !== 13) $stop;
     takes = 31;
     chain = new(take());
     if (takes !== 32 || chain.bits !== 8'h20 || chain.result !== 4) $stop;

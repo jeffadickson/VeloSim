@@ -39,6 +39,9 @@ static class LookupChecks
         ];
         if (objects)
         {
+            declarations.Add($"  function automatic int lookup_calc(int x, int y = x + {id}, int z = x + y);");
+            declarations.Add("    return z;");
+            declarations.Add("  endfunction");
             declarations.Add("  class LookupLeaf; int value, checksum;");
             declarations.Add($"    function new(int v, int step = v + {id}, int sum = step + v);");
             declarations.Add("      value = v; checksum = sum;");
@@ -47,13 +50,14 @@ static class LookupChecks
             declarations.Add("  class LookupChild extends LookupLeaf;");
             declarations.Add($"    string label_text = \"{name}\"; int total;");
             declarations.Add("    function new(int v, int n = v * 3); super.new(v); total = value + n; endfunction");
+            declarations.Add("    function int mix(int x, int y = x + total, int z = y + x); return z + value; endfunction");
             declarations.Add("  endclass");
             declarations.Add("  typedef struct { lookup_box_t box; LookupLeaf child; } lookup_link_t;");
             declarations.Add("  class LookupHolder; lookup_link_t link; endclass");
             declarations.Add("  LookupHolder lookup_holder;");
             declarations.Add("  LookupChild lookup_leaf; LookupLeaf lookup_base;");
             declarations.Add("  lookup_link_t lookup_link;");
-            declarations.Add("  int lookup_counter;");
+            declarations.Add("  int lookup_counter, lookup_answer;");
             declarations.Add("  function automatic int lookup_take();");
             declarations.Add("    lookup_counter = lookup_counter + 1; return lookup_counter;");
             declarations.Add("  endfunction");
@@ -87,6 +91,18 @@ static class LookupChecks
             lines.Add($"    lookup_base = new(lookup_counter++, {id});");
             lines.Add($"    if (lookup_counter !== {tag + 1}) $display(\"{Failure}increment count got %0d expected {tag + 1}\", lookup_counter);");
             Expect("overridden default", "lookup_base", $"'{{value:'h{tag:x}, checksum:'h{tag + id:x}}}");
+            void CheckCall(string label, string expression, int expected, int count)
+            {
+                lines.Add($"    lookup_answer = {expression};");
+                lines.Add($"    if (lookup_counter !== {count}) $display(\"{Failure}{label} count got %0d expected {count}\", lookup_counter);");
+                lines.Add($"    if (lookup_answer !== {expected}) $display(\"{Failure}{label} result got %0d expected {expected}\", lookup_answer);");
+            }
+            int input = tag + 2;
+            CheckCall("function", "lookup_calc(lookup_take())", 2 * input + id, input);
+            CheckCall("method", "lookup_leaf.mix(lookup_counter++)", 2 * input + 5 * tag, input + 1);
+            CheckCall("override", $"lookup_calc(lookup_counter++, {id})", input + 1 + id, input + 2);
+            lines.Add("    lookup_calc(lookup_take()); lookup_leaf.mix(lookup_counter++);");
+            lines.Add($"    if (lookup_counter !== {input + 4}) $display(\"{Failure}discard count got %0d expected {input + 4}\", lookup_counter);");
             lines.Add("    lookup_holder = new; lookup_holder.link = lookup_link;");
             string link = $"'{{box:{box}, child:t::LookupChild}}";
             Expect("object member", "lookup_holder.link", link);
