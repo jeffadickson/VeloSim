@@ -329,6 +329,9 @@ design checks that each changes the counter exactly once. Ordinary function
 and method calls also chain defaults, including a default that reads the
 receiver. C# computes the expected results and counter changes for these
 calls, an explicit override and calls whose return values are discarded.
+The same child object is called through two handle types. C# checks that
+each uses its own declared default while both execute the child override.
+It also checks an implicit virtual call and a direct parent call.
 
 Use `--against four` to compare with the four-state model. Both models check
 the unpacked fields numerically and compare the entire `%p` result with the
@@ -341,7 +344,8 @@ test independently corrupts a cell, drops a class handle, changes the
 argument to the base constructor, removes a term from the last default
 and doubles the counter increment in separate runs before elaboration.
 Seeds 47 and 48 inject an extra increment before a function call and drop
-a property from a method default, respectively.
+a property from a method default, respectively. Seed 49 removes virtual
+dispatch and seed 50 changes the base function default.
 It checks the diagnostics, exit codes and saved reproducers. To vary a design, use `$G vary t.sv 43` so that the
 tables and expected answers change together.
 

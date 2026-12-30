@@ -43,6 +43,8 @@ static class LookupChecks
             declarations.Add("    return z;");
             declarations.Add("  endfunction");
             declarations.Add("  class LookupLeaf; int value, checksum;");
+            declarations.Add("    virtual function int score(int a, int b = a + value); return b + 1; endfunction");
+            declarations.Add("    function int indirect(int a); return score(a); endfunction");
             declarations.Add($"    function new(int v, int step = v + {id}, int sum = step + v);");
             declarations.Add("      value = v; checksum = sum;");
             declarations.Add("    endfunction");
@@ -50,6 +52,7 @@ static class LookupChecks
             declarations.Add("  class LookupChild extends LookupLeaf;");
             declarations.Add($"    string label_text = \"{name}\"; int total;");
             declarations.Add("    function new(int v, int n = v * 3); super.new(v); total = value + n; endfunction");
+            declarations.Add("    function int score(int a, int b = a + total); return super.score(a,b) + total; endfunction");
             declarations.Add("    function int mix(int x, int y = x + total, int z = y + x); return z + value; endfunction");
             declarations.Add("  endclass");
             declarations.Add("  typedef struct { lookup_box_t box; LookupLeaf child; } lookup_link_t;");
@@ -103,6 +106,13 @@ static class LookupChecks
             CheckCall("override", $"lookup_calc(lookup_counter++, {id})", input + 1 + id, input + 2);
             lines.Add("    lookup_calc(lookup_take()); lookup_leaf.mix(lookup_counter++);");
             lines.Add($"    if (lookup_counter !== {input + 4}) $display(\"{Failure}discard count got %0d expected {input + 4}\", lookup_counter);");
+            // Defaults come from the declared handle type. Both calls run the child body.
+            int start = input + 4;
+            lines.Add("    lookup_base = lookup_leaf;");
+            CheckCall("virtual base", "lookup_base.score(lookup_counter++)", start + 5 * tag + 1, start + 1);
+            CheckCall("virtual child", "lookup_leaf.score(lookup_take())", start + 2 + 8 * tag + 1, start + 2);
+            CheckCall("virtual explicit", $"lookup_base.score(lookup_counter++, {id})", id + 4 * tag + 1, start + 3);
+            CheckCall("virtual indirect", "lookup_base.indirect(lookup_counter++)", start + 3 + 5 * tag + 1, start + 4);
             lines.Add("    lookup_holder = new; lookup_holder.link = lookup_link;");
             string link = $"'{{box:{box}, child:t::LookupChild}}";
             Expect("object member", "lookup_holder.link", link);

@@ -104,6 +104,36 @@ module t;
       return b;
     endfunction
   endclass
+  virtual class ScoreContract;
+    pure virtual function int score(int x, int y = x + 5, int z = x + y);
+  endclass
+  class ScoreBase extends ScoreContract;
+    int bias = 3;
+    virtual function int score(int x, int y = x + bias, int z = x + y);
+      return z + 1;
+    endfunction
+    function int indirect(int n); return score(n); endfunction
+    virtual function logic [7:0] echo_bits(logic [7:0] x, logic [7:0] y = x);
+      return 0;
+    endfunction
+  endclass
+  class ScoreMid extends ScoreBase;
+    function int score(int x, int y = x + bias + 10, int z = x + y);
+      return super.score(x, y, z) + 20;
+    endfunction
+    function logic [7:0] echo_bits(logic [7:0] x, logic [7:0] y = x);
+      return y;
+    endfunction
+  endclass
+  class ScoreLast extends ScoreMid;
+    function int score(int x, int y = x + bias + 30, int z = x + y);
+      return super.score(x, y, z) + 40;
+    endfunction
+  endclass
+  ScoreContract contract;
+  ScoreBase score_base;
+  ScoreMid score_mid;
+  ScoreLast score_last;
   Scale scale;
   int answer;
   class CountedChain extends DefaultChain;
@@ -178,6 +208,27 @@ module t;
     calculate(take());
     scale.adjust(takes++);
     if (takes !== 13) $stop;
+    // Same object and override, different defaults at the three call sites.
+    score_last = new;
+    score_mid = score_last;
+    score_base = score_mid;
+    contract = score_base;
+    if (contract.score(7) !== 80) $stop;
+    takes = 7;
+    answer = score_base.score(takes++);
+    if (answer !== 78 || takes !== 8) $stop;
+    answer = score_mid.score(takes++);
+    if (answer !== 90 || takes !== 9) $stop;
+    answer = score_last.score(takes++);
+    if (answer !== 112 || takes !== 10) $stop;
+    if (score_base.indirect(7) !== 78) $stop;
+    if (score_base.echo_bits(8'hxz) !== 8'hxz) $stop;
+    score_mid = new;
+    score_base = score_mid;
+    answer = score_base.score(take());
+    if (answer !== 46 || takes !== 11) $stop;
+    score_base = new;
+    if (score_base.score(5) !== 14) $stop;
     takes = 31;
     chain = new(take());
     if (takes !== 32 || chain.bits !== 8'h20 || chain.result !== 4) $stop;

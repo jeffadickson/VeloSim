@@ -1828,8 +1828,8 @@ private:
         if (f->is_dpi_import) return "call of an imported C function";
         if (f->sequence_result || f->return_map) return "function that returns a queue, a dynamic array or a map";
         if (f->interface_inputs) return "call with an interface argument";
-        if (f->owner_cls && (f->is_task || f->is_virtual || f->is_static || f->owner_cls->is_interface ||
-            !ref1(call, "Prefix") || f->owner_cls->find_method(call->name()) != f))
+        if (f->owner_cls && (f->is_task || f->is_static || f->owner_cls->is_interface ||
+            f->owner_cls->find_method(call->name()) != f))
             return "unsupported class method call";
         if (args.size() != f->params.size() || std::ranges::any_of(args, [](const Node* a) { return !a; })) return "call with missing arguments";
         if (std::ranges::any_of(f->params, [](const Sig* p) { return p->parr ? p->parr->akind || !p->parr->elem_vif_def.empty() || p->parr->elem_cls || p->parr->elem_is_event || p->parr->elem_mixed_rec : p->vkind && !plain4(p); }))
@@ -1851,22 +1851,90 @@ private:
         return "[&]() -> " + result4(f) + " {\n" + before + "    const auto " + result + " = " + call + ";\n" + after + "    return " + result + "; }()";
     }
 
+    // A method remains virtual even if an override omits the keyword.
+    // Keep defaults at the call site. Only the body dispatches dynamically.
+    std::unordered_set<Fn*> virtual_slots4_;
+
+    bool dispatch4(Node* call, Fn* f) {
+        if (!f->owner_cls) return false;
+        Node* prefix = ref1(call, "Prefix");
+        if (prefix && prefix->object_type() == OT::RefObj && prefix->name() == "super") return false;
+        for (Cls* c = f->owner_cls; c; c = c->base) {
+            auto it = c->method_map.find(f->node->name());
+            if (it != c->method_map.end() && it->second->is_virtual) return true;
+        }
+        return false;
+    }
+
+    // Emit a C++ virtual forwarding member for each used static signature.
+    // The checked handle owns the instance for the duration of the call.
+    std::string virtual_members4(Cls* c, const std::string& model) {
+        std::string code;
+        for (Cls* base = c; base; base = base->base) {
+            for (Fn* slot : base->methods) {
+                if (!virtual_slots4_.contains(slot)) continue;
+                const auto it = c->method_map.find(slot->node->name());
+                if (it == c->method_map.end()) continue;
+                Fn* impl = it->second;
+                std::string params, args;
+                for (Sig* p : slot->params) {
+                    params += ", const " + type4(p) + "& " + p->cpp;
+                    args += ", " + p->cpp;
+                }
+                code += "    virtual " + result4(slot) + " _dispatch" + function_name4(slot) +
+                        "(" + model + "& model, const std::shared_ptr<" + base->cpp + ">& self" + params + ")" +
+                        (c == base ? "" : " override");
+                if (impl->pure_method) code += " = 0;\n";
+                else code += " { return model." + function_name4(impl) + "(" +
+                             (c == base ? "self" : "std::static_pointer_cast<" + c->cpp + ">(self)") + args + "); }\n";
+            }
+        }
+        return code;
+    }
+
     // The call of a subroutine, with the statements that must run before and after it.
     std::string call4(Node* n, Fn* f, std::string& before, std::string& after, bool comb, int in) {
         const auto args = lst(n, "Tf_call_args");
         const std::string I = ind_s(in);
-        gen_fn4(f);
-        if (cur_rw_ && cur_rw_ != &f->rwset) {
-            cur_rw_->reads.insert(f->rwset.reads.begin(), f->rwset.reads.end());
-            cur_rw_->writes.insert(f->rwset.writes.begin(), f->rwset.writes.end());
+        const auto include_body = [&](Fn* body) {
+            gen_fn4(body);
+            if (cur_rw_ && cur_rw_ != &body->rwset) {
+                cur_rw_->reads.insert(body->rwset.reads.begin(), body->rwset.reads.end());
+                cur_rw_->writes.insert(body->rwset.writes.begin(), body->rwset.writes.end());
+            }
+        };
+        Node* prefix = f->owner_cls ? ref1(n, "Prefix") : nullptr;
+        if (f->owner_cls && !prefix && !class_assignable(cur_cls_, f->owner_cls)) {
+            unsupported(n, "four-state method call without an instance");
+            return "{}";
         }
+        const bool dispatch = dispatch4(n, f);
+        if (dispatch) {
+            virtual_slots4_.insert(f);
+            for (const auto& c : classes_) {
+                if (!class_assignable(c.get(), f->owner_cls)) continue;
+                const auto it = c->method_map.find(f->node->name());
+                if (it == c->method_map.end()) continue;
+                Fn* impl = it->second;
+                if (refused_call4(n, impl) || impl->fixed_result || result4(impl) != result4(f) ||
+                    std::ranges::any_of(impl->param_dirs, [](int d) { return d != 1; }) ||
+                    std::ranges::any_of(impl->params, [](Sig* p) { return p->parr; })) {
+                    unsupported(n, "four-state virtual function requires compatible scalar inputs and result");
+                    return "{}";
+                }
+                if (!impl->pure_method) include_body(impl);
+            }
+        } else if (f->pure_method) {
+            unsupported(n, "direct call to a pure virtual function");
+            return "{}";
+        } else include_body(f);
         std::string call = function_name4(f) + "(";
         std::string receiver;
         if (f->owner_cls) {
             receiver = tmp();
-            Node* prefix = ref1(n, "Prefix");
-            before += I + "std::shared_ptr<" + f->owner_cls->cpp + "> " + receiver + " = " +
-                      checked_instance(n, handle4(f->owner_cls, prefix)) + ";\n";
+            const auto instance = prefix ? checked_instance(n, handle4(f->owner_cls, prefix)) : "_object";
+            before += I + "std::shared_ptr<" + f->owner_cls->cpp + "> " + receiver + " = " + instance + ";\n";
+            if (dispatch) call = receiver + "->_dispatch" + function_name4(f) + "(*this, ";
             call += receiver;
             if (!args.empty()) call += ", ";
         }
@@ -3106,6 +3174,7 @@ private:
         edge_code4_.clear();
         edge_ids4_.clear();
         fn_started4_.clear();
+        virtual_slots4_.clear();
         fn_code4_.clear();
         acting_fns_.clear();
         watch4_.clear();
@@ -3263,6 +3332,7 @@ private:
                 for (Sig* field : c->fields)
                     if (!field->static_prop) o += "    " + type4(field) + " " + field->cpp + " = " + initv(field) + ";\n";
                 o += class_type_label_writer(c);
+                if (!virtual_slots4_.empty()) o += virtual_members4(c, cls);
                 if (pattern_roots_.contains(family_root(c))) o += integral_pattern_writer(c);
                 o += "  };\n";
             }
