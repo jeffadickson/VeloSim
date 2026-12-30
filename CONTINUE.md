@@ -30,6 +30,11 @@ are C# literals. Run tools/RandomDesigns/test_lookups.py with VFE and READER
 set. Mutations 55 and 56 must report RULE lookup task alias read and ref
 result and save the changed designs even with no Verilator installed.
 
+Keep built-in mailbox, semaphore and process methods out of live_refs.
+The untimedmailbox probe caught a compile failure when try_get received
+a VScalarRef instead of the native _MbElem& expected by the runtime.
+Run that probe as well as the ordinary task regressions.
+
 Scope is ordinary scalar storage. The two-state fallback for elements
 that can move during a resize still uses copyback. Do not retain a raw
 pointer into a resizable row. Next cover aliases into those rows, packed

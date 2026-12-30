@@ -8964,6 +8964,9 @@ protected:
     // Scalar refs share the caller's storage. Keep the existing specialized
     // calling conventions for collections, foreign calls and suspended tasks.
     bool live_refs(const Fn* f) const {
+        // Built-ins such as mailbox.try_get have native C++ signatures.
+        const Cls* owner = f->owner_cls;
+        if (owner && (owner->is_mailbox || owner->is_semaphore || owner->is_process)) return false;
         if (std::ranges::find(f->param_dirs, 4) == f->param_dirs.end() || !f->bindings.empty() || f->is_ctor ||
             f->is_dpi_import || f->is_dpi_export || coro_fns_.contains(f) ||
             (!compat() && (f->is_virtual || (f->owner_cls && f->owner_cls->is_interface)))) return false;
