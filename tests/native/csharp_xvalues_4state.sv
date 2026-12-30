@@ -87,6 +87,49 @@ module t;
     endfunction
   endclass
   class FixedChain extends DefaultChain(8'h6z); endclass
+  int task_dest, task_acc, task_explicit, task_other;
+  task automatic update(input int x, output int y = task_dest, inout int z = task_acc,
+                        input int step = x + z, input int amount = step + x);
+    y = amount;
+    z += step;
+  endtask
+  logic [7:0] task_bits, task_saved;
+  task automatic exchange_bits(output logic [7:0] dst = task_saved,
+                               inout logic [7:0] src = task_bits,
+                               input logic [7:0] snapshot = src);
+    src = 8'hz5;
+    dst = snapshot;
+  endtask
+  class TaskOwner;
+    int dest, acc = 10, bias = 5;
+    task adjust(input int x, output int y = dest, inout int z = acc,
+                input int step = x + z + bias, input int amount = step + x);
+      y = amount;
+      z += step;
+    endtask
+  endclass
+  TaskOwner task_owner;
+  int task_i, task_j, task_src[3], task_dst[3];
+  task automatic update_slot(input int slot, output int result = task_dst[slot],
+                             inout int state = task_src[slot], input int delta = slot + state);
+    result = delta;
+    state += 1;
+  endtask
+  task automatic task_toggle(inout logic b, input logic mask = 1);
+    b ^= mask;
+  endtask
+  class TaskBase;
+    virtual task bump(input int x, output int y, inout int z, input int delta = x + z);
+      y = delta; z += 1;
+    endtask
+  endclass
+  class TaskDerived extends TaskBase;
+    task bump(input int x, output int y, inout int z, input int delta = x + z + 5);
+      y = delta + 10; z += 2;
+    endtask
+  endclass
+  TaskBase task_base;
+  TaskDerived task_child;
   int takes;
   function automatic int take();
     takes = takes + 1;
@@ -229,6 +272,35 @@ module t;
     if (answer !== 46 || takes !== 11) $stop;
     score_base = new;
     if (score_base.score(5) !== 14) $stop;
+    takes = 3;
+    task_acc = 10;
+    task_other = 8;
+    update(takes++);
+    if (takes !== 4 || task_dest !== 16 || task_acc !== 23) $stop;
+    update(.x(take()), .y(task_explicit), .z(task_other), .step(12));
+    if (takes !== 5 || task_explicit !== 17 || task_other !== 20) $stop;
+    if (task_dest !== 16 || task_acc !== 23) $stop;
+    task_bits = 8'h3x;
+    exchange_bits();
+    if (task_saved !== 8'h3x || task_bits !== 8'hz5) $stop;
+    task_owner = new;
+    task_owner.adjust(takes++);
+    if (takes !== 6 || task_owner.dest !== 25 || task_owner.acc !== 30) $stop;
+    task_i = 0; task_j = 0;
+    task_src[0] = 10; task_src[1] = 99;
+    update_slot(3, task_dst[task_i++], task_src[task_j++]);
+    if (task_i !== 1 || task_j !== 1 || task_dst[0] !== 13 ||
+        task_src[0] !== 11 || task_src[1] !== 99) $stop;
+    update_slot(task_i++);
+    if (task_i !== 2 || task_dst[1] !== 100 || task_src[1] !== 100) $stop;
+    task_bits = 0; task_i = 2;
+    task_toggle(task_bits[task_i++]);
+    if (task_i !== 3 || task_bits !== 4) $stop;
+    task_child = new;
+    task_base = task_child;
+    task_other = 10;
+    task_base.bump(takes++, task_explicit, task_other);
+    if (takes !== 7 || task_explicit !== 26 || task_other !== 12) $stop;
     takes = 31;
     chain = new(take());
     if (takes !== 32 || chain.bits !== 8'h20 || chain.result !== 4) $stop;

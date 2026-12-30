@@ -66,6 +66,14 @@ elif os.environ.get("CALL_FAULT") == "dispatch":
     text, count = re.subn("virtual function int score", "function int score", file.read_text())
 elif os.environ.get("CALL_FAULT") == "binding":
     text, count = re.subn(r"int b = a \+ value", "int b = a + 0", file.read_text())
+elif os.environ.get("CALL_FAULT") == "output":
+    text, count = re.subn("dst = amount;", "dst = delta;", file.read_text())
+elif os.environ.get("CALL_FAULT") == "inout":
+    text, count = re.subn(r"acc = acc \+ delta;", "acc = delta;", file.read_text())
+elif os.environ.get("CALL_FAULT") == "task-count":
+    text, count = re.subn(r"lookup_update\(lookup_counter\+\+\);", "lookup_update(lookup_counter);", file.read_text())
+elif os.environ.get("CALL_FAULT") == "index":
+    text, count = re.subn(r"lookup_src\[lookup_j\+\+\]\);", "lookup_src[lookup_j++]); lookup_j++;", file.read_text())
 elif os.environ.get("EXTRA_CALL") == "1":
     text, count = re.subn(r"lookup_counter = lookup_counter \+ 1", "lookup_counter = lookup_counter + 2", file.read_text())
 elif os.environ.get("BAD_DEFAULT") == "1":
@@ -106,7 +114,11 @@ os.execvp(cmd[0], cmd + sys.argv[1:])
     for seed, fault, label, changed in [("47", "function", "function count", "lookup_counter++; lookup_answer"),
                                         ("48", "method", "method result", "int y = x,"),
                                         ("49", "dispatch", "virtual base result", "function int score"),
-                                        ("50", "binding", "virtual base result", "int b = a + 0")]:
+                                        ("50", "binding", "virtual base result", "int b = a + 0"),
+                                        ("51", "output", "task output", "dst = delta; acc = acc + delta;"),
+                                        ("52", "inout", "task inout", "acc = delta;"),
+                                        ("53", "task-count", "task count", "lookup_update(lookup_counter);"),
+                                        ("54", "index", "task inout index", "lookup_j++]); lookup_j++;")]:
         env.update(EXTRA_CALL="0", CALL_FAULT=fault)
         failed = run("compare", seed, seed, *object_options, status=1)
         assert f"{seed} velosim lookup failed RULE lookup {label}" in failed, failed
