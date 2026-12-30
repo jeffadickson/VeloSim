@@ -39,11 +39,15 @@ static class LookupChecks
         ];
         if (objects)
         {
-            declarations.Add("  class LookupLeaf; int value; endclass");
+            declarations.Add("  class LookupLeaf; int value; function new(int v); value = v; endfunction endclass");
+            declarations.Add("  class LookupChild extends LookupLeaf;");
+            declarations.Add($"    string label_text = \"{name}\"; int total;");
+            declarations.Add("    function new(int v, int n); super.new(v); total = value + n; endfunction");
+            declarations.Add("  endclass");
             declarations.Add("  typedef struct { lookup_box_t box; LookupLeaf child; } lookup_link_t;");
             declarations.Add("  class LookupHolder; lookup_link_t link; endclass");
             declarations.Add("  LookupHolder lookup_holder;");
-            declarations.Add("  LookupLeaf lookup_leaf;");
+            declarations.Add("  LookupChild lookup_leaf; LookupLeaf lookup_base;");
             declarations.Add("  lookup_link_t lookup_link;");
         }
         declarations.Add("`endif");
@@ -62,11 +66,13 @@ static class LookupChecks
         {
             lines.Add("    lookup_link.box = lookup_copy;");
             Expect("null handle", "lookup_link", $"'{{box:{box}, child:null}}");
-            lines.Add("    lookup_leaf = new; lookup_link.child = lookup_leaf;");
-            lines.Add($"    lookup_leaf.value = {tag};");
-            Expect("leaf", "lookup_leaf", $"'{{value:'h{tag:x}}}");
+            lines.Add($"    lookup_leaf = new({tag}, {id}); lookup_base = lookup_leaf;");
+            lines.Add("    lookup_link.child = lookup_leaf;");
+            string child = $"'{{label_text:\"{name}\", total:'h{tag + id:x}, value:'h{tag:x}}}";
+            Expect("inherited", "lookup_base", child);
+            Expect("leaf", "lookup_leaf", child, "%0p");
             lines.Add("    lookup_holder = new; lookup_holder.link = lookup_link;");
-            string link = $"'{{box:{box}, child:t::LookupLeaf}}";
+            string link = $"'{{box:{box}, child:t::LookupChild}}";
             Expect("object member", "lookup_holder.link", link);
             Expect("object", "lookup_holder", $"'{{link:{link}}}");
         }

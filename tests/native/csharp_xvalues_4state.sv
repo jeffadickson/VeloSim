@@ -40,6 +40,37 @@ module t;
   class Holder; link_t link; endclass
   Holder h;
   Leaf leaf;
+  class BaseItem;
+    int id = 9;
+    logic [7:0] data;
+    function new(logic [7:0] bits = 8'h3x); data = bits; endfunction
+  endclass
+  class DerivedItem extends BaseItem;
+    string name = "ok";
+    int value;
+    function new(int value, logic [7:0] bits);
+      super.new(bits);
+      this.value = value + id;
+    endfunction
+  endclass
+  class DefaultItem extends BaseItem; endclass
+  typedef struct { string descr; BaseItem child; } item_link_t;
+  item_link_t item_link;
+  DerivedItem derived;
+  DefaultItem defaults;
+  class FixedItem extends BaseItem(8'hzf);
+    logic [7:0] copied = data;
+  endclass
+  class ChangedItem extends FixedItem;
+    int total;
+    function new(int n);
+      int k = n + 2;
+      total = k;
+      super.data = 8'h5x;
+    endfunction
+  endclass
+  ChangedItem changed;
+  BaseItem base_item;
   link_t link;
 
   initial begin
@@ -72,6 +103,17 @@ module t;
     link.child = null;
     if ($sformatf("%p", h) != "'{link:'{label_text:\"active\", value:'hZ, child:t::Leaf}}") $stop;
     if ($sformatf("%p", h.link) != "'{label_text:\"active\", value:'hZ, child:t::Leaf}") $stop;
+    derived = new(7, 8'h4z);
+    base_item = derived;
+    item_link.child = base_item;
+    if ($sformatf("%p", base_item) != "'{name:\"ok\", value:'h10, id:'h9, data:'h4z}") $stop;
+    if ($sformatf("%p", item_link) != "'{descr:\"\", child:t::DerivedItem}") $stop;
+    defaults = new;
+    if ($sformatf("%p", defaults) != "'{id:'h9, data:'h3x}") $stop;
+    // Read the initialized base before the last constructor changes it.
+    changed = new(3);
+    base_item = changed;
+    if ($sformatf("%p", base_item) != "'{total:'h5, copied:'hzf, id:'h9, data:'h5x}") $stop;
     item.hi = 8'h3x;
     item.lo = 4'hz;
     if ($sformatf("%p %0h", item, item) != "'{hi:'h3x, lo:'hz} 3xz") $stop;

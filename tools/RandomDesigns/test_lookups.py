@@ -58,7 +58,9 @@ with tempfile.TemporaryDirectory() as directory:
 import os, re, sys
 from pathlib import Path
 file = Path("t.sv")
-if os.environ.get("DROP_CHILD") == "1":
+if os.environ.get("BAD_SUPER") == "1":
+    text, count = re.subn(r"super\.new\(v\)", "super.new(0)", file.read_text())
+elif os.environ.get("DROP_CHILD") == "1":
     text, count = re.subn(r"lookup_link.child = lookup_leaf;", "", file.read_text())
 else:
     text, count = re.subn(r"(localparam int lookup_int[^=]*= '\{'\{)-?\d+", r"\g<1>9999", file.read_text())
@@ -69,7 +71,7 @@ cmd = [os.environ.get("DOTNET", "dotnet"), front] if front.endswith(".dll") else
 os.execvp(cmd[0], cmd + sys.argv[1:])
 ''')
     wrapper.chmod(0o755)
-    env.update(REAL_VFE=env["VFE"], VFE=str(wrapper), DROP_CHILD="0")
+    env.update(REAL_VFE=env["VFE"], VFE=str(wrapper), DROP_CHILD="0", BAD_SUPER="0")
     bad = run("compare", "42", "42", *options, status=1)
     assert "42 velosim lookup failed RULE lookup int" in bad and "got 9999 expected" in bad, bad
     assert "9999" in (root / "s42.sv").read_text()
@@ -77,4 +79,8 @@ os.execvp(cmd[0], cmd + sys.argv[1:])
     dropped = run("compare", "43", "43", *object_options, status=1)
     assert "43 velosim lookup failed RULE lookup object member" in dropped and "child:null" in dropped, dropped
     assert "lookup_link.child = lookup_leaf;" not in (root / "s43.sv").read_text()
-    print(good.strip(), four.strip(), live.strip(), both.strip(), bad.strip(), dropped.strip(), sep="\n")
+    env.update(DROP_CHILD="0", BAD_SUPER="1")
+    wrong = run("compare", "44", "44", *object_options, status=1)
+    assert "44 velosim lookup failed RULE lookup inherited" in wrong and "value:'h0" in wrong, wrong
+    assert "super.new(0)" in (root / "s44.sv").read_text()
+    print(wrong.strip(), good.strip(), four.strip(), live.strip(), both.strip(), bad.strip(), dropped.strip(), sep="\n")

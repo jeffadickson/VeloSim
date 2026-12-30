@@ -20,10 +20,29 @@ these objects as a packed VPI signal. cpp_codegen_patterns.inc and
 integral_pattern_writer print members in declaration order. A direct handle
 shows contents. A nested handle shows null or the class name to avoid cycles.
 
-Four-state construction covers simple data classes with the implicit
-no-argument constructor. Inheritance, user constructors, field initializers
-on classes, method calls, class array properties, resizable record members,
+Four-state new supports concrete data classes with inheritance, input
+arguments and literal defaults. Before this change it refused even a
+simple field initializer. In cpp_codegen_4state.inc call_ctor4 evaluates
+the arguments once in caller scope. gen_ctor4 emits one model helper per
+reachable class, including implicit constructors. It calls the parent
+with extends arguments or the leading super.new, initializes this level's
+properties and then runs the body. Keep the first super.new out of the body.
+The model helper binds _object to the current instance and uses the shared
+subroutine code for locals. ordered_classes emits bases first in both models.
+Keep pattern writers virtual across the whole family. The concrete type
+determines both the label in a record and the derived-first field list
+when printing directly through a base handle.
+
+The xvalues_4state probe passes 8'h4z through super.new, reads an inherited
+initializer from a constructor with a shadowing argument and checks an
+implicit base call with an 8'h3x default. A three-level case copies the
+8'hzf extends argument before super.data changes to 8'h5x and checks a
+constructor local. Run this probe after rebuilding
+velosim_csharp_uhdm. Nonliteral omitted defaults, array and reference formals,
+general class method calls, class array properties, resizable record members,
 scheduled member updates and mixed VPI exposure remain outside this work.
+Keep future constructor tests focused also on dependencies outside the
+object and on calls from combinational processes.
 The native xvalues_4state probe checks X/Z, copy independence, changed strings,
 live and null handles and invalid or postincremented indices in a 2-D table.
 
@@ -35,7 +54,10 @@ environment in tools/RandomDesigns/README.md run
 generator computes literal expected strings. Keep RULE lookup checks and the
 LOOKUPS_DONE marker together on replay. tools/RandomDesigns/test_lookups.py
 also drops a live handle before elaboration. Seed 43 must report child:null
-where t::LookupLeaf was expected and save the design even if models agree.
+where t::LookupChild was expected. Seed 44 changes super.new(v) to
+super.new(0) and must report RULE lookup inherited. Both save the design
+even if the models agree. C# computes the initialized label, the inherited
+value and their companion sum from the seed before generating SV.
 
 ## Four-state record formatting
 
