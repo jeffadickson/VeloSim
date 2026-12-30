@@ -58,7 +58,11 @@ with tempfile.TemporaryDirectory() as directory:
 import os, re, sys
 from pathlib import Path
 file = Path("t.sv")
-if os.environ.get("EXTRA_CALL") == "1":
+if os.environ.get("CALL_FAULT") == "function":
+    text, count = re.subn(r"lookup_answer = lookup_calc\(lookup_take", "lookup_counter++; lookup_answer = lookup_calc(lookup_take", file.read_text())
+elif os.environ.get("CALL_FAULT") == "method":
+    text, count = re.subn(r"int y = x \+ total", "int y = x", file.read_text())
+elif os.environ.get("EXTRA_CALL") == "1":
     text, count = re.subn(r"lookup_counter = lookup_counter \+ 1", "lookup_counter = lookup_counter + 2", file.read_text())
 elif os.environ.get("BAD_DEFAULT") == "1":
     text, count = re.subn(r"int sum = step \+ v", "int sum = step", file.read_text())
@@ -75,7 +79,7 @@ cmd = [os.environ.get("DOTNET", "dotnet"), front] if front.endswith(".dll") else
 os.execvp(cmd[0], cmd + sys.argv[1:])
 ''')
     wrapper.chmod(0o755)
-    env.update(REAL_VFE=env["VFE"], VFE=str(wrapper), DROP_CHILD="0", BAD_SUPER="0", BAD_DEFAULT="0", EXTRA_CALL="0")
+    env.update(REAL_VFE=env["VFE"], VFE=str(wrapper), DROP_CHILD="0", BAD_SUPER="0", BAD_DEFAULT="0", EXTRA_CALL="0", CALL_FAULT="")
     bad = run("compare", "42", "42", *options, status=1)
     assert "42 velosim lookup failed RULE lookup int" in bad and "got 9999 expected" in bad, bad
     assert "9999" in (root / "s42.sv").read_text()
@@ -95,4 +99,11 @@ os.execvp(cmd[0], cmd + sys.argv[1:])
     twice = run("compare", "46", "46", *object_options, status=1)
     assert "46 velosim lookup failed RULE lookup call count" in twice, twice
     assert "lookup_counter = lookup_counter + 2" in (root / "s46.sv").read_text()
+    for seed, fault, label, changed in [("47", "function", "function count", "lookup_counter++; lookup_answer"),
+                                        ("48", "method", "method result", "int y = x,")]:
+        env.update(EXTRA_CALL="0", CALL_FAULT=fault)
+        failed = run("compare", seed, seed, *object_options, status=1)
+        assert f"{seed} velosim lookup failed RULE lookup {label}" in failed, failed
+        assert changed in (root / f"s{seed}.sv").read_text()
+        print(failed.strip())
     print(twice.strip(), default.strip(), wrong.strip(), good.strip(), four.strip(), live.strip(), both.strip(), bad.strip(), dropped.strip(), sep="\n")

@@ -8878,12 +8878,17 @@ protected:
 
     // The marker holds each earlier formal that the default names, followed by its value in this call.
     // They become parameters of the function that evaluates the default.
+    static bool call_marker(Node* n) {
+        return is_default_marker(n) || (n && n->object_type() == OT::SysFuncCall && n->name() == "vfe.call_default.1");
+    }
+
+    using BoundInputs = std::unordered_map<const Sig*, std::string>;
     struct DefaultInputs {
         std::vector<Sig*> formals;
         std::string parameters, values;
     };
 
-    std::optional<DefaultInputs> default_inputs(Node* marker) {
+    std::optional<DefaultInputs> default_inputs(Node* marker, const BoundInputs* bound) {
         DefaultInputs in;
         const auto pairs = lst(marker, "Tf_call_args");
         for (size_t i = 0; i + 1 < pairs.size(); i += 2) {
@@ -8894,7 +8899,14 @@ protected:
             }
             const char* const separator = in.formals.empty() ? "" : ", ";
             in.parameters += separator + sig_cpp_type(formal.sig, false) + " " + formal.sig->cpp;
-            in.values += separator + gen_input_arg(formal.sig, pairs[i + 1]);
+            if (bound) {
+                const auto it = bound->find(formal.sig);
+                if (it == bound->end()) {
+                    unsupported(marker, "default requires an earlier input");
+                    return std::nullopt;
+                }
+                in.values += separator + it->second;
+            } else in.values += separator + gen_input_arg(formal.sig, pairs[i + 1]);
             in.formals.push_back(formal.sig);
         }
         return in;
@@ -8909,9 +8921,9 @@ protected:
         return value;
     }
 
-    std::string default_argument(Sig* param, Node* marker) {
+    std::string default_argument(Sig* param, Node* marker, const BoundInputs* bound = nullptr) {
         Node* const expr = ref1(param->node, "Expr");
-        const auto in = default_inputs(marker);
+        const auto in = default_inputs(marker, bound);
         if (!in) return "{}";
         const std::string receiver = default_receiver_;
         if (receiver.empty()) {
@@ -8946,6 +8958,31 @@ protected:
         }
         default_receiver_ = receiver;
         return receiver + name + "(" + in->values + ")";
+    }
+
+    static bool bind_call_inputs(Fn* f, std::span<Node* const> args) {
+        return !f->is_task && args.size() == f->params.size() && std::ranges::any_of(args, call_marker) &&
+               f->bindings.empty() && std::ranges::all_of(f->param_dirs, [](int d) { return d == 1; }) &&
+               std::ranges::none_of(f->params, [](Sig* p) { return p->parr || p->string_record; });
+    }
+
+    // Materialize the converted values before evaluating any dependent default.
+    // A method's receiver is held for its default helpers and the call itself.
+    std::string bound_call(Fn* f, std::span<Node* const> args, std::string call,
+                           std::string prep = {}, std::string receiver = {}) {
+        BoundInputs bound;
+        const auto saved = std::exchange(default_receiver_, receiver);
+        for (size_t i = 0; i < args.size(); ++i) {
+            Sig* p = f->params[i];
+            const auto value = call_marker(args[i]) ? default_argument(p, args[i], &bound) : gen_input_arg(p, args[i]);
+            const auto name = tmp();
+            prep += sig_cpp_type(p) + " " + name + " = " + value + "; ";
+            bound.emplace(p, name);
+            if (i) call += ", ";
+            call += "std::move(" + name + ")";
+        }
+        default_receiver_ = saved;
+        return "[&] { " + prep + "return " + call + "); }()";
     }
 
     std::string gen_input_arg(Sig* param, Node* arg_expr) {
@@ -9138,20 +9175,19 @@ protected:
     // Use the already converted temporaries instead of replaying the actuals.
     // A nested scope also keeps a base formal a0 distinct from the caller's a0.
     template<class Emit>
-    std::string constructor_default(Fn* fn, Sig* p, Node* marker, const std::vector<std::string>& temps, Emit emit) {
+    std::string bound_default(Fn* fn, Sig* p, Node* marker, const std::vector<std::string>& temps, Emit emit, std::string aliases = {}) {
         Node* expr = ref1(p->node, "Expr");
         const auto pairs = lst(marker, "Tf_call_args");
-        if (!expr || pairs.empty() || pairs.size() % 2) {
-            unsupported(marker, "missing constructor default or bindings");
+        if (!expr || (pairs.empty() && aliases.empty()) || pairs.size() % 2) {
+            unsupported(marker, "missing default or bindings");
             return "{}";
         }
-        std::string aliases;
         for (size_t i = 0; i < pairs.size(); i += 2) {
             Sig* formal = resolve_ref(pairs[i]).sig;
             const auto it = std::ranges::find(fn->params, formal);
             const auto index = static_cast<size_t>(it - fn->params.begin());
             if (!formal || index >= temps.size() || temps[index].empty()) {
-                unsupported(marker, "constructor default requires an earlier input");
+                unsupported(marker, "default requires an earlier input");
                 return "{}";
             }
             aliases += "const auto& " + formal->cpp + " = " + temps[index] + "; ";
@@ -9194,7 +9230,7 @@ protected:
             if (i) al += ", ";
             if (bind && !p->parr && (i >= ctor->param_dirs.size() || ctor->param_dirs[i] == 1)) {
                 const auto value = constructor_marker(arg)
-                    ? constructor_default(ctor, p, arg, temps, [&](Node* expr) { return gen_input_arg(p, expr); })
+                    ? bound_default(ctor, p, arg, temps, [&](Node* expr) { return gen_input_arg(p, expr); })
                     : gen_input_arg(p, arg);
                 temps[i] = tmp();
                 prep += sig_cpp_type(p) + " " + temps[i] + " = " + value + "; ";
@@ -9451,6 +9487,7 @@ protected:
                         return gen(n, 64, false);
                     gen_fn(f);
                     std::string call = callee(f, n) + "(";
+                    if (bind_call_inputs(f, args)) return bound_call(f, args, call);
                     for (size_t i = 0; i < f->params.size(); ++i) {
                         if (i) call += ", ";
                         if (sequence_input(f,i)) {
@@ -11439,6 +11476,13 @@ protected:
                 unsupported(n, "class " + std::string(pc->node->name()) + " has no method " + mname);
                 return "0ULL";
             }
+            if (m && bind_call_inputs(m, args)) {
+                if (m->is_static || is_super)
+                    return bound_call(m, args, pc->cpp + "::" + m->cpp + "(", {}, is_super ? "this->" : "");
+                const auto handle = tmp();
+                const auto prep = "auto " + handle + " = " + checked_instance(n, gen_cls_expr(pfx)) + "; ";
+                return bound_call(m, args, handle + "->" + m->cpp + "(", prep, handle + "->");
+            }
             std::string call;
             if (is_super) call = pc->cpp + "::" + (m ? m->cpp : ("m_" + sanitize(mname))) + "(";
             else if (m && m->is_static) call = pc->cpp + "::" + m->cpp + "(";
@@ -13147,6 +13191,7 @@ protected:
         gen_fn(f);
         std::string call = callee(f, n) + "(";
         auto args = lst(n, "Tf_call_args");
+        if (bind_call_inputs(f, args)) return bound_call(f, args, call);
         for (size_t i = 0; i < f->params.size(); ++i) {
             if (i) call += ", ";
             call += gen_input_arg(f->params[i], i < args.size() ? args[i] : nullptr);
@@ -15470,6 +15515,11 @@ protected:
                 bool any_out = false;
                 for (int d : f->param_dirs) if (d != 1) any_out = true;
                 const std::string fcpp = callee(f, n);
+                if (bind_call_inputs(f, args)) {
+                    const auto call = bound_call(f, args, fcpp + "(");
+                    if (f->ret && f->ret->vkind == 7) return chandle_bits(call);
+                    return (f->ret_str && !str_ret_raw_) ? ("vsim_rt::sv_str_to_u64(" + call + ")") : call;
+                }
                 if (any_out) {
                     std::string lam = "[&]() { ";
                     std::string call = fcpp + "(";
@@ -23148,6 +23198,10 @@ protected:
                 gen_fn(f);
                 auto args = lst(s, "Tf_call_args");
                 const std::string fcpp = callee(f, s);
+                if (bind_call_inputs(f, args)) {
+                    o += I + "(void)" + bound_call(f, args, fcpp + "(") + ";\n";
+                    return;
+                }
                 std::string pre, post, call = fcpp + "(";
                 for (size_t i = 0, emitted = 0; i < f->params.size(); ++i) {
                     if (f->bindings.contains(f->params[i])) continue;

@@ -2,6 +2,34 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Evaluate ordinary function and method inputs once
+
+Pair with velosim-frontend codex/call-defaults. Rebuild the Release C# CLI,
+velosim_csharp_uhdm and RandomDesigns generator together. A function call or
+postincrement used to be refused when a later default named that formal.
+The frontend now emits vfe.call_default.1 for such expressions and shares
+the original actual node. Continue accepting vfe.default_argument.1.
+Never generate the original actual again from a marker pair.
+
+In cpp_codegen.cpp bound_call stages converted scalar inputs in declaration
+order, including intermediate defaults. The default helper on the captured
+receiver sees its current properties. Calls without dependent defaults
+keep their existing argument path. In cpp_codegen_4state.inc call4 emits
+typed temporaries and bound_default supplies local aliases. A call can now
+have setup statements without any output copyback. Keep that setup even
+when discarding the result. Gen4 generates model helpers for concrete
+nonvirtual instance functions with explicit receivers. Class-qualified
+helper names prevent collisions. Virtual dispatch, static class methods,
+task defaults and general array or reference bindings are outside this change.
+
+Run xvalues_4state for narrowing, Z, chained inputs, a named override,
+changing object properties and discarded calls. Hunter --with mixed-records
+uses C# to compute return values and counter changes before running SV.
+Use tools/RandomDesigns/test_lookups.py without Verilator. Seed 47 injects
+an extra increment and must report RULE lookup function count. Seed 48
+removes total from the method default and must report RULE lookup method
+result. Both designs must be saved even if the executions agree.
+
 ## Evaluate a constructor input once
 
 Pair with velosim-frontend codex/ctor-eval-once. Rebuild the C# CLI,
@@ -12,11 +40,10 @@ original expression for every reference. Both readers now accept
 vfe.constructor_default.1 for these calls and the old vfe.default_argument.1
 for existing graphs. In cpp_codegen.cpp constructor_args prepares scalar
 inputs when a dependent default occurs. Both state models use
-constructor_default to alias those values in the declaration expression.
+bound_default to alias those values in the declaration expression.
 Keep the call and its super.new prologue in sync. Ordinary calls without
 dependent defaults retain the original direct two-state argument list.
-Array and non-input default bindings are outside this change. Non-constructor
-functions still have their original side-effect restriction.
+Array and non-input default bindings are outside this change.
 
 Run xvalues_4state for a function call, a postincrement and a second
 postincrement inside super.new. In Hunter --with mixed-records the C#
@@ -32,7 +59,7 @@ frontend already lowers defaults that name earlier formals to
 `vfe.default_argument.1` in direct new, super.new, implied base calls
 and extends arguments. Before this change Gen4 rejected those markers.
 In cpp_codegen_4state.inc call_ctor4 materializes each input in declaration
-order, converted to its formal type. constructor_default binds only the marker's
+order, converted to its formal type. bound_default binds only the marker's
 named formals to these temporaries in a local scope and evaluates the
 declaration expression. Do not evaluate the marker's copies of actuals
 again or move a value before all dependent defaults have been evaluated.

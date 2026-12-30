@@ -394,13 +394,23 @@ private:
             }
             const auto name = tmp();
             const auto value = constructor_marker(arg)
-                ? constructor_default(fn, p, arg, temps, [&](Node* expr) { return field_value4(p, expr); })
+                ? bound_default(fn, p, arg, temps, [&](Node* expr) { return field_value4(p, expr); })
                 : field_value4(p, arg);
             prep += type4(p) + " " + name + " = " + value + "; ";
             temps.push_back(name);
             actuals += ", std::move(" + name + ")";
         }
         return prep + "_construct_" + type->cpp + "(" + object + actuals + "); ";
+    }
+
+    static std::string object_fields4(Cls* type) {
+        std::string o;
+        std::unordered_set<std::string> visible;
+        for (Cls* c = type; c; c = c->base)
+            for (Sig* f : c->fields)
+                if (!f->static_prop && visible.insert(f->cpp).second)
+                    o += "    [[maybe_unused]] auto& " + f->cpp + " = _object->" + f->cpp + ";\n";
+        return o;
     }
 
     void gen_ctor4(Cls* type) {
@@ -412,11 +422,7 @@ private:
         o += "  void _construct_" + type->cpp + "(const std::shared_ptr<" + type->cpp + ">& _object";
         if (fn) for (Sig* p : fn->params) o += ", " + type4(p) + " " + p->cpp;
         o += ") {\n    [[maybe_unused]] auto* _g_top = this;\n";
-        std::unordered_set<std::string> visible;
-        for (Cls* c = type; c; c = c->base)
-            for (Sig* f : c->fields)
-                if (!f->static_prop && visible.insert(f->cpp).second)
-                    o += "    [[maybe_unused]] auto& " + f->cpp + " = _object->" + f->cpp + ";\n";
+        o += object_fields4(type);
         Node* call = first_super(fn);
         if (type->base) {
             auto args = lst(ref1(type->node, "Extends"), "Arguments");
@@ -789,6 +795,8 @@ private:
             case OT::MethodFuncCall:
                 if (Fn* const f = resolve_scope_fn(n)) return made_call4(n, f);
                 if (Node* const type = enum_receiver(n)) return enum_step4(n, type);
+                if (Cls* c = infer_cls(ref1(n, "Prefix")))
+                    if (Fn* f = c->find_method(n->name())) return made_call4(n, f);
                 return reject_value4(n,sw,is_scope_draw(n)
                     ? "std::randomize" : "method "+n->name());
             default:
@@ -1819,7 +1827,10 @@ private:
         const auto args = lst(call, "Tf_call_args");
         if (f->is_dpi_import) return "call of an imported C function";
         if (f->sequence_result || f->return_map) return "function that returns a queue, a dynamic array or a map";
-        if (f->owner_cls || f->interface_inputs) return "call of a method or with an interface argument";
+        if (f->interface_inputs) return "call with an interface argument";
+        if (f->owner_cls && (f->is_task || f->is_virtual || f->is_static || f->owner_cls->is_interface ||
+            !ref1(call, "Prefix") || f->owner_cls->find_method(call->name()) != f))
+            return "unsupported class method call";
         if (args.size() != f->params.size() || std::ranges::any_of(args, [](const Node* a) { return !a; })) return "call with missing arguments";
         if (std::ranges::any_of(f->params, [](const Sig* p) { return p->parr ? p->parr->akind || !p->parr->elem_vif_def.empty() || p->parr->elem_cls || p->parr->elem_is_event || p->parr->elem_mixed_rec : p->vkind && !plain4(p); }))
             return "call with arguments that aren't packed";
@@ -1835,7 +1846,7 @@ private:
         }
         std::string before, after;
         const std::string call = call4(n, f, before, after, in_comb4_, 2);
-        if (after.empty()) return call;
+        if (before.empty() && after.empty()) return call;
         const std::string result = tmp();
         return "[&]() -> " + result4(f) + " {\n" + before + "    const auto " + result + " = " + call + ";\n" + after + "    return " + result + "; }()";
     }
@@ -1849,7 +1860,19 @@ private:
             cur_rw_->reads.insert(f->rwset.reads.begin(), f->rwset.reads.end());
             cur_rw_->writes.insert(f->rwset.writes.begin(), f->rwset.writes.end());
         }
-        std::string call = f->cpp + "(";
+        std::string call = function_name4(f) + "(";
+        std::string receiver;
+        if (f->owner_cls) {
+            receiver = tmp();
+            Node* prefix = ref1(n, "Prefix");
+            before += I + "std::shared_ptr<" + f->owner_cls->cpp + "> " + receiver + " = " +
+                      checked_instance(n, handle4(f->owner_cls, prefix)) + ";\n";
+            call += receiver;
+            if (!args.empty()) call += ", ";
+        }
+        const bool bind = std::ranges::any_of(args, call_marker);
+        std::vector<std::string> temps;
+        if (bind) temps.resize(args.size());
         for (size_t i = 0; i < args.size(); ++i) {
             const Sig* const p = f->params[i];
             const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
@@ -1879,7 +1902,15 @@ private:
                 continue;
             }
             std::string value = initv(p);
-            if (plain4(p)) {
+            if (call_marker(args[i])) {
+                std::string aliases;
+                if (f->owner_cls)
+                    aliases = "auto& _object = " + receiver + "; [[maybe_unused]] auto* _g_top = this; " + object_fields4(f->owner_cls);
+                auto* cls = std::exchange(cur_cls_, f->owner_cls);
+                value = bound_default(f, f->params[i], args[i], temps,
+                    [&](Node* expr) { return field_value4(f->params[i], expr); }, aliases);
+                cur_cls_ = cls;
+            } else if (plain4(p)) {
                 if (dir != 1) {
                     unsupported(args[i], "four-state output argument that is a real or a string");
                     continue;
@@ -1892,7 +1923,11 @@ private:
             }
             if (i) call += ", ";
             if (dir == 1) {
-                call += value;
+                if (bind) {
+                    temps[i] = tmp();
+                    before += I + type4(p) + " " + temps[i] + " = " + value + ";\n";
+                    call += temps[i];
+                } else call += value;
                 continue;
             }
             // Outputs are copied out when the subroutine returns (13.5).
@@ -2181,6 +2216,12 @@ private:
                 return;
             case OT::MethodTaskCall: {
                 if (s == first_super(cur_fn_)) return;
+                if (Cls* c = infer_cls(ref1(s, "Prefix"))) {
+                    if (Fn* f = c->find_method(s->name()); f && !f->is_task && !f->is_ctor) {
+                        o += I + "(void)" + made_call4(s, f) + ";\n";
+                        return;
+                    }
+                }
                 static const std::map<std::string, std::string> writes = {{"putc", "putc_s"}, {"itoa", "itoa_s"}, {"hextoa", "hextoa_s"}, {"octtoa", "octtoa_s"}, {"bintoa", "bintoa_s"}, {"realtoa", "realtoa_s"}};
                 Node* const text = ref1(s, "Prefix");
                 const auto args = lst(s, "Tf_call_args");
@@ -2211,7 +2252,7 @@ private:
                 if (const char* reason = refused_call4(s, f)) { unsupported(s, std::string("four-state ") + reason); return; }
                 std::string before, after;
                 const std::string call = call4(s, f, before, after, comb, in + 1);
-                if (after.empty()) o += I + (f->is_task ? "" : "(void)") + call + ";\n";
+                if (before.empty() && after.empty()) o += I + (f->is_task ? "" : "(void)") + call + ";\n";
                 else o += I + "{\n" + before + I + "  " + (f->is_task ? "" : "(void)") + call + ";\n" + after + I + "}\n";
                 return;
             }
@@ -2612,6 +2653,10 @@ private:
         gen_stmt4(ref1(f->node, "Stmt"), body, 2, false);
     }
 
+    static std::string function_name4(Fn* f) {
+        return f->owner_cls ? "_method_" + f->owner_cls->cpp + "_" + f->cpp : f->cpp;
+    }
+
     void gen_fn4(Fn* f) {
         if (fn_started4_.count(f)) return;
         fn_started4_.insert(f);
@@ -2625,10 +2670,13 @@ private:
         const bool save_continuous = std::exchange(continuous4_, false);
         cur_scope_ = f->node;
         std::string body;
+        auto* cls = std::exchange(cur_cls_, f->owner_cls);
         subroutine_body4(f, body);
-        std::string c = "  " + (f->is_task ? "void" : result4(f)) + " " + f->cpp + "(";
+        cur_cls_ = cls;
+        std::string c = "  " + (f->is_task ? "void" : result4(f)) + " " + function_name4(f) + "(";
+        if (f->owner_cls) c += "const std::shared_ptr<" + f->owner_cls->cpp + ">& _object";
         for (size_t i = 0; i < f->params.size(); ++i) {
-            if (i) c += ", ";
+            if (i || f->owner_cls) c += ", ";
             const auto type = f->params[i]->parr ? array_type4(f->params[i]->parr) : type4(f->params[i]);
             // A body that assigns its input works on a copy.
             const Sig* const p = f->params[i];
@@ -2638,6 +2686,7 @@ private:
             else c += (dir != 1 ? type + "& " : copied ? type + " " : "const " + type + "& ") + p->cpp;
         }
         c += ") {\n";
+        if (f->owner_cls) c += "    [[maybe_unused]] auto* _g_top = this;\n" + object_fields4(f->owner_cls);
         // The arguments of a static task keep their values between calls. The caller reads its outputs from there.
         for (size_t i = 0; i < f->params.size(); ++i) {
             const Sig* const p = f->params[i];
