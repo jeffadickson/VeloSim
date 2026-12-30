@@ -2573,6 +2573,128 @@
      "1848597: if ((_now & 0x2000000000000ULL)) _clocked1073();": 0.1,
      "1411988: if (_run[99]) _settle_part99();": 0.1
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 16.01,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 5.33,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 465595,
+    "only_velosim": 16151,
+    "only_verilator": 3,
+    "bytes": 63028484
+   }
+  },
+  "HummingbirdV2-E203": {
+   "program": "cmark",
+   "started": "01:01",
+   "build": {
+    "velosim": {
+     "elaborate": 1.8,
+     "generate": 8.5,
+     "compile": 11.8
+    },
+    "verilator": {
+     "verilate": 4.4,
+     "compile": 13.2
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    13,
+    13,
+    13,
+    13,
+    8,
+    7,
+    7,
+    7,
+    7
+   ],
+   "check": {
+    "cycles": 5080
+   },
+   "speed": {
+    "velosim": {
+     "rate": 428244.1766072132,
+     "slowest": 377062.588920785,
+     "fastest": 687140.9001655735,
+     "cycles": 2500000,
+     "seconds": 5.838,
+     "start": 0.002,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 338880.4191161317,
+     "slowest": 271054.4045870911,
+     "fastest": 473488.1127329424,
+     "cycles": 2019200,
+     "seconds": 5.958,
+     "start": 0.003,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.09,
+    "windows_before": 28.0,
+    "windows_between": [
+     32.0,
+     57.0,
+     47.0,
+     47.0
+    ],
+    "others": 0.03,
+    "windows_after": 41.0
+   },
+   "hot": {
+    "samples": 920,
+    "functions": {
+     "_settle_part38": 9.6,
+     "_settle_part37": 8.3,
+     "_settle_part39": 6.8,
+     "void vsim_rt::commit_groups<false, Vt::NbaRegs0, 136ul, 1200ul, 993ul>": 6.8,
+     "_settle_part35": 6.5,
+     "_settle_part32": 6.4,
+     "_dispatch0_0": 5.5,
+     "_settle_part40": 5.3,
+     "_settle_after": 5.3,
+     "_settle_part36": 4.1
+    },
+    "lines": {
+     "13836: _settle();": 0.8,
+     "140585: if (!_finishing && _coro_sched.has_timed_at(_now)) { _coro_sched.resume_timed(_now); _coro_settle(); continue; }": 0.8,
+     "89: bool empty() const { return first >= end; }": 0.7,
+     "111087: s5529_read_csr_dat = static_cast<uint32_t>(((((((((((((((((((((((((0x0ULL | ((static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>((static_cast<uint64_t>(s5571_sel_mstatus) & static_cast<uint64_t>(s4486_csr_rd_en))))) * 0xfffffff": 0.5,
+     "114964: }": 0.5,
+     "121063: if (_marked & 0xff0000000000ULL) _now = (_now & 0xffff00ffffffffffULL) | static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>(static_cast<uint64_t>(s16874_clk_out) & 1u))) << 40 | static_cast<uint64_t>(static_cast<uint8_t>(static": 0.5,
+     "13971: _coro_sched.call_after(_coro_now(), 2ULL, [](void* m) { static_cast<_Self*>(m)->_clock_1(); }, this, _clock_1_touches);": 0.5,
+     "114933: if (_run[16]) _settle_part16();": 0.4,
+     "140559: if (!_moved && _coro_sched.clock_alone(_now)) {": 0.4,
+     "113706: const auto _was5439 = s5439_alu_excp_flush_req;": 0.4
+    }
    }
   }
  },

@@ -9,6 +9,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | AXI-Crossbar | random bursts, 8 masters, 8 memories | 287.4K | 266.9K | 1.1x slower (uncertain) | -1% | skipped | same |
 | Servant | cmark | 2.83M | 3.09M | 1.09x faster (uncertain) | -4% | skipped | same |
 | CVFPU | random double and single precision operations | 835.3K | 1.04M | 1.24x faster (uncertain) | -3% | skipped | same |
+| HummingbirdV2-E203 | cmark | 338.9K | 428.2K | 1.26x faster (uncertain) | -39% | skipped | not compared |
 | Ibex | sorting, CRC, matrices, primes | 2.19M | 2.82M | 1.29x faster (uncertain) | -2% | skipped | same |
 | VeeR-EH1 | cmark | 180.4K | 249.1K | 1.38x faster (uncertain) | +0% | skipped | same |
 | XuanTie-E902 | cmark | 333.2K | 468.4K | 1.41x faster (uncertain) | -1% | skipped | same as Verilator -O0 |
@@ -16,7 +17,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | PicoRV32 | Dhrystone | 3.82M | 5.44M | 1.42x faster (uncertain) | -2% | skipped | same |
 | NoC-8x8 | random flits through 64 routers | 48.7K | 71.3K | 1.46x faster (uncertain) | -2% | skipped | same |
 | biRISC-V | sorting, CRC, matrices, primes | 1.13M | 1.68M | 1.48x faster (uncertain) | -2% | skipped | same |
-| XuanTie-C910 | cmark | 4.1K | 6.2K | 1.51x faster (uncertain) | -6% | skipped | not compared |
+| XuanTie-C910 | cmark | 4.1K | 6.2K | 1.51x faster (uncertain) | -6% | skipped | same |
 | JPEG | decodes a 256 x 192 picture | 1.82M | 2.83M | 1.55x faster (uncertain) | -2% | skipped | same |
 | FFT-stream | 1024 points, 1 sample per clock | 3.60M | 6.01M | 1.67x faster (uncertain) | -3% | skipped | same |
 | RV32I | Fibonacci loop | 4.32M | 7.56M | 1.75x faster (uncertain) | +0% | skipped | same |
@@ -69,6 +70,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - AXI-Crossbar (325.9 MB): wavetools same in 2.48 s, WaveForge same in 0.88 s. Values written twice at one time: VeloSim 0, Verilator 0
 - biRISC-V (10.6 MB): wavetools same in 0.17 s, WaveForge same in 0.05 s. Values written twice at one time: VeloSim 0, Verilator 0
 - Ibex (13.1 MB): wavetools same in 0.24 s, WaveForge same in 0.07 s. Values written twice at one time: VeloSim 0, Verilator 0
+- XuanTie-C910 (63.0 MB): wavetools same in 16.01 s, WaveForge same in 5.33 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -164,6 +166,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.4%, line `316: r.w[wi] = (r.w[wi] & ~(m << off)) | (v << off);`
   - 0.2%, line `996847: s151524_r20_preg_expand.set_wide(_t856607, vsim_rt::Wide<96>::zero().put_u64(0, 1, ((static_cast<uint6`
   - 0.2%, line `1852879: if ((((_fell0[0] & 0x10ULL) | (_rose0[1] & 0x200000000000ULL)) != 0)) { try { seq8819(); } catch (con`
+- **HummingbirdV2-E203**: `_settle_part38` 10% (was 7%), `_settle_part37` 8% (was 6%), `_settle_part39` 7% (was 8%), `void vsim_rt::commit_groups<false, Vt::NbaRegs0, 136ul, 1200ul, 993ul>` 7% (was 7%), `_settle_part35` 6% (was 10%)
+  - 0.8%, line `13836: _settle();`
+  - 0.8%, line `140585: if (!_finishing && _coro_sched.has_timed_at(_now)) { _coro_sched.resume_timed(_now); _coro_settle(); c`
+  - 0.7%, line `89: bool empty() const { return first >= end; }`
 
 ## Uncertain timings
 
@@ -190,5 +196,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - Ibex: Windows was 23% busy before the runs, Windows was 16% busy after the runs, Windows was up to 29% busy between the runs
 - XiangShan: Windows was 33% busy before the runs, Windows was 31% busy after the runs, Windows was up to 37% busy between the runs
 - XuanTie-C910: Windows was 35% busy before the runs, Windows was 19% busy after the runs, Windows was up to 35% busy between the runs, Verilator's runs went from 3.5K to 4.3K
+- HummingbirdV2-E203: Windows was 28% busy before the runs, Windows was 41% busy after the runs, Windows was up to 57% busy between the runs, VeloSim's runs went from 377.1K to 687.1K, Verilator's runs went from 271.1K to 473.5K
 
 The run was still going when this was written.
