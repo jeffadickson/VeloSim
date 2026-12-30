@@ -12,10 +12,10 @@
   - Functions: `_settle_after` 6%, `eval_p0` 4%, `library (library)` 2%
   - 1.0%, line `372678: s6977_t_0 = vsim_rt::vsim_stream_rl<65>(vsim_rt::Wide<65>::zero().put_wide(0, s6966_reversed), 1u);`
   - 0.6%, line `452322: const bool t0 = (((_rose & 0x1ULL)) != 0);`
-- **HammerBlade** behind Verilator since 2026-12-26, last run 2026-12-29: 0.40 of Verilator's speed
-  - Functions: `_settle_after` 7%, `eval_p0` 5%, `_settle_part244` 3%
-  - 0.4%, line `30831: }`
-  - 0.4%, line `127856: s15566_r_data_o = vsim_ard_w(a15569_mem, static_cast<int64_t>(static_cast<uint64_t>(static_cast<uint8_`
+- **HammerBlade** behind Verilator since 2026-12-26, last run 2026-12-30: 0.39 of Verilator's speed
+  - Functions: `_settle_after` 7%, `eval_p0` 6%, `_settle_part244` 2%
+  - 0.4%, line `357113: s24098_cache_pkt_4 = static_cast<uint32_t>((s24210_r_data_o).extract_u64(28, 32));`
+  - 0.4%, line `44906: ++_sva_pass_count;`
 - **XiangShan** behind Verilator since 2026-12-25, last run 2026-12-30: 0.86 of Verilator's speed
   - Functions: `mark_readers<unsigned int, 195392UL, 67258UL, 23140UL>` 8%, `void vsim_rt::commit_groups<true, Vt::NbaRegs0, 1130ul, 67258ul, 23140ul>` 6%, `to_ullong` 3%
   - 0.3%, line `1377452: _now83475_ = vsim_rt::WideJoin<4096>().u64(0, 64, (static_cast<uint64_t>(s79265_data_next_0) | (stati`

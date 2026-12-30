@@ -5,7 +5,8 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 
 | Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Unchanged logic | Waveforms |
 |---|---|---|---|---|---|---|---|
-| BlackParrot | cmark | 60.0K | 31.9K | 1.9x slower (uncertain) | +21% | skipped | not compared |
+| HammerBlade | amoadd | 127.9K | 50.4K | 2.5x slower (uncertain) | +9% | skipped | not compared |
+| BlackParrot | cmark | 60.0K | 31.9K | 1.9x slower (uncertain) | +21% | skipped | same |
 | XiangShan | cmark | 4.3K | 3.7K | 1.2x slower (uncertain) | -5% | skipped | not compared |
 | AXI-Crossbar | random bursts, 8 masters, 8 memories | 287.4K | 266.9K | 1.1x slower (uncertain) | -1% | skipped | same |
 | XuanTie-E906 | cmark | 126.6K | 138.1K | 1.09x faster (uncertain) | -1% | skipped | same as Verilator -O0 |
@@ -40,6 +41,13 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 
 ## Where VeloSim is behind, worst first
 
+- **HammerBlade**, 0.39 of Verilator's speed. Functions: `_settle_after` 7%, `eval_p0` 6%, `_settle_part244` 2%
+  - 0.4%, line `357113: s24098_cache_pkt_4 = static_cast<uint32_t>((s24210_r_data_o).extract_u64(28, 32));`
+  - 0.4%, line `44906: ++_sva_pass_count;`
+  - 0.3%, line `358964: s25519_data_i = vsim_rt::Wide<96>::zero().put_u64(0, 32, static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint32_t>(static_cast<uint32_t>((static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>((vsim_slice_shr(static_cast<ui`
+  - 0.3%, line `38450: ++_sva_pass_count;`
+  - 0.3%, line `50019: ++_sva_pass_count;`
+  - 0.3%, line `48566: ++_sva_pass_count;`
 - **BlackParrot**, 0.53 of Verilator's speed. Functions: `_settle_after` 6%, `eval_p0` 4%, `library (library)` 2%
   - 1.0%, line `372678: s6977_t_0 = vsim_rt::vsim_stream_rl<65>(vsim_rt::Wide<65>::zero().put_wide(0, s6966_reversed), 1u);`
   - 0.6%, line `452322: const bool t0 = (((_rose & 0x1ULL)) != 0);`
@@ -97,6 +105,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - XuanTie-C906 (17.5 MB): wavetools same in 1.64 s, WaveForge same in 0.60 s. Values written twice at one time: VeloSim 0, Verilator 0
 - Vortex (26.1 MB): wavetools same in 0.49 s, WaveForge same in 0.19 s. Values written twice at one time: VeloSim 0, Verilator 0
 - Caliptra (103.5 MB): wavetools same in 7.82 s, WaveForge same in 2.32 s. Values written twice at one time: VeloSim 0, Verilator 0
+- BlackParrot (85.2 MB): wavetools same in 3.09 s, WaveForge same in 1.44 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -228,6 +237,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 1.0%, line `372678: s6977_t_0 = vsim_rt::vsim_stream_rl<65>(vsim_rt::Wide<65>::zero().put_wide(0, s6966_reversed), 1u);`
   - 0.6%, line `452322: const bool t0 = (((_rose & 0x1ULL)) != 0);`
   - 0.6%, line `374307: s6496_rs1_rev = vsim_rt::vsim_stream_rl<65>(vsim_rt::Wide<65>::zero().put_wide(0, s5912_val_o), 1u);`
+- **HammerBlade**: `_settle_after` 7% (was 7%), `eval_p0` 6% (was 5%), `_settle_part244` 2% (was 3%), `_settle_part245` 2% (was 2%), `_settle_part330` 1% (was 0%)
+  - 0.4%, line `357113: s24098_cache_pkt_4 = static_cast<uint32_t>((s24210_r_data_o).extract_u64(28, 32));`
+  - 0.4%, line `44906: ++_sva_pass_count;`
+  - 0.3%, line `358964: s25519_data_i = vsim_rt::Wide<96>::zero().put_u64(0, 32, static_cast<uint64_t>(static_cast<uint64_t>(s`
 
 ## Uncertain timings
 
@@ -263,5 +276,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - Caliptra: Windows was 26% busy before the runs, Windows was up to 29% busy between the runs
 - NVDLA: Windows was 33% busy before the runs, Windows was 26% busy after the runs, Windows was up to 30% busy between the runs
 - BlackParrot: Windows was 27% busy after the runs, Windows was up to 30% busy between the runs
+- HammerBlade: Windows was 21% busy before the runs, Windows was 24% busy after the runs, Windows was up to 28% busy between the runs
 
 The run was still going when this was written.

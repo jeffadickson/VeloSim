@@ -3627,6 +3627,126 @@
      "32351: }": 0.4,
      "61467: ++_sva_pass_count;": 0.3
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 3.09,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 1.44,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 99023,
+    "only_velosim": 44391,
+    "only_verilator": 2799,
+    "bytes": 85209335
+   }
+  },
+  "HammerBlade": {
+   "program": "amoadd",
+   "started": "03:03",
+   "build": {
+    "velosim": {
+     "elaborate": 4.4,
+     "generate": 18.6,
+     "compile": 51.6
+    },
+    "verilator": {
+     "verilate": 8.0,
+     "compile": 22.3
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    50,
+    50,
+    50,
+    50,
+    16,
+    16,
+    11
+   ],
+   "check": {
+    "cycles": 1182
+   },
+   "speed": {
+    "velosim": {
+     "rate": 50419.89056875518,
+     "slowest": 48967.69650373423,
+     "fastest": 50647.0855973609,
+     "cycles": 213758,
+     "seconds": 4.24,
+     "start": 0.032,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 127873.10925575653,
+     "slowest": 121841.47544102103,
+     "fastest": 128124.64605528058,
+     "cycles": 507918,
+     "seconds": 3.972,
+     "start": 0.085,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.24,
+    "windows_before": 21.0,
+    "windows_between": [
+     27.0,
+     28.0,
+     27.0,
+     25.0
+    ],
+    "others": 0.05,
+    "windows_after": 24.0
+   },
+   "hot": {
+    "samples": 1078,
+    "functions": {
+     "_settle_after": 6.9,
+     "eval_p0": 6.4,
+     "_settle_part244": 2.5,
+     "_settle_part245": 1.9,
+     "_settle_part330": 1.4,
+     "void vsim_rt::mark_changed<false, Vt::NbaRegs0, 1287ul, 1792ul>": 1.2,
+     "commit0": 1.1,
+     "_settle_part341": 1.0,
+     "_settle_part321": 1.0,
+     "_settle_part77": 1.0
+    },
+    "lines": {
+     "357113: s24098_cache_pkt_4 = static_cast<uint32_t>((s24210_r_data_o).extract_u64(28, 32));": 0.4,
+     "44906: ++_sva_pass_count;": 0.4,
+     "358964: s25519_data_i = vsim_rt::Wide<96>::zero().put_u64(0, 32, static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint32_t>(static_cast<uint32_t>((static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>((vsim_slice_shr(static_cast<ui": 0.3,
+     "38450: ++_sva_pass_count;": 0.3,
+     "50019: ++_sva_pass_count;": 0.3,
+     "48566: ++_sva_pass_count;": 0.3,
+     "363964: if (_live) _apply_live_forces();": 0.3,
+     "56039: }": 0.3,
+     "362592: void _settle_part344() {": 0.3,
+     "49678: if (_ctx->assertions().enabled(2u)) {": 0.3
+    }
    }
   }
  },
