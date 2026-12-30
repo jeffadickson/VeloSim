@@ -323,7 +323,9 @@ sum through both handles. The record must identify the derived class even
 though its child field has the base type. The generator also checks a
 direct constructor default and a base constructor whose last argument
 defaults to the sum of two earlier inputs. It supplies and omits the
-middle input in separate calls and computes both answers in C#.
+middle input in separate calls and computes both answers in C#. One call
+uses a counting function and another uses a postincrement. The generated
+design checks that each changes the counter exactly once.
 
 Use `--against four` to compare with the four-state model. Both models check
 the unpacked fields numerically and compare the entire `%p` result with the
@@ -333,8 +335,8 @@ A successful standalone design prints `LOOKUPS_DONE`. A `RULE lookup` line
 reports the failing operation, indices and values. Hunter and `compare` treat
 this as a VeloSim failure even if another model agrees. The Linux integration
 test independently corrupts a cell, drops a class handle, changes the
-argument to the base constructor and removes a term from the last default
-before elaboration.
+argument to the base constructor, removes a term from the last default
+and doubles the counter increment in separate runs before elaboration.
 It checks the diagnostics, exit codes and saved reproducers. To vary a design, use `$G vary t.sv 43` so that the
 tables and expected answers change together.
 

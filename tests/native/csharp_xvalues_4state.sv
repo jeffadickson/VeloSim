@@ -87,6 +87,18 @@ module t;
     endfunction
   endclass
   class FixedChain extends DefaultChain(8'h6z); endclass
+  int takes;
+  function automatic int take();
+    takes = takes + 1;
+    return takes;
+  endfunction
+  class CountedChain extends DefaultChain;
+    function new(int input_value);
+      super.new(input_value++);
+      result = result + input_value;
+    endfunction
+  endclass
+  CountedChain counted;
   DefaultChain chain;
   ImplicitChain implicit_chain;
   ExplicitChain explicit_chain;
@@ -136,6 +148,11 @@ module t;
     base_item = changed;
     if ($sformatf("%p", base_item) != "'{total:'h5, copied:'hzf, id:'h9, data:'h5x}") $stop;
     // The declaration's earlier inputs have already been narrowed and bound.
+    takes = 31;
+    chain = new(take());
+    if (takes !== 32 || chain.bits !== 8'h20 || chain.result !== 4) $stop;
+    counted = new(takes++);
+    if (takes !== 33 || counted.bits !== 8'h20 || counted.result !== 37) $stop;
     chain = new(12'ha5z);
     if (chain.bits !== 8'h5z || chain.result !== 10) $stop;
     chain = new(.src(8'h2x), .lo(19));
