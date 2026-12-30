@@ -5,10 +5,10 @@
 - **NVDLA** waveforms differ since 2026-12-26, last run 2026-12-29: verilate: stopped after 900 s
 - **OpenTitan** waveforms differ since 2026-12-26, last run 2026-12-29: 0 chip_sim_tb.u_dut.top_earlgrey.spi_device_passthrough_req [12:0] 0010100000001 != 0010100000000 (not compared with Verilator -O0: compile: no time left tonight)
 - **Caliptra** failed since 2026-12-28, last run 2026-12-29: generate: stopped after 600 s
-- **AXI-Crossbar** behind Verilator since 2026-12-25, last run 2026-12-29: 0.92 of Verilator's speed
-  - Functions: `eval_p0` 10%, `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 7%, `_settle_part27` 5%
-  - 0.5%, line `73663: for (int _it = 0; _run[4] | _run[5] | _run[6] | _run[7] | _run[8] | _run[9] | _run[10] | _run[11] | _ru`
-  - 0.5%, line `80449: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x4000ULL)) != 0)) { try { seq748(); } catch (const ModelExit`
+- **AXI-Crossbar** behind Verilator since 2026-12-25, last run 2026-12-30: 0.93 of Verilator's speed
+  - Functions: `eval_p0` 12%, `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 5%, `_settle_after` 4%
+  - 0.6%, line `80447: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x1000ULL)) != 0)) { try { seq745(); } catch (const ModelExit`
+  - 0.5%, line `9849: _settle();`
 - **BlackParrot** behind Verilator since 2026-12-29, last run 2026-12-29: 0.52 of Verilator's speed
   - Functions: `_settle_after` 6%, `eval_p0` 5%, `_settle_part24` 2%
   - 1.3%, line `452322: const bool t0 = (((_rose & 0x1ULL)) != 0);`
