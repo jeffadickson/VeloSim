@@ -2492,6 +2492,88 @@
      "1538514: _now255468_ = static_cast<uint64_t>((static_cast<uint64_t>(((((static_cast<uint64_t>(R0.s58613_outputEntries_0_bits_inst) >> 31) & 1ULL) | (((static_cast<uint64_t>(s255298_cs_decoder_decoded_invInputs) >> 27) & 1ULL) << 1) | (((static_cast<": 0.1
     }
    }
+  },
+  "XuanTie-C910": {
+   "program": "cmark",
+   "started": "00:51",
+   "build": {
+    "velosim": {
+     "elaborate": 29.7,
+     "generate": 102.1,
+     "compile": 185.6
+    },
+    "verilator": {
+     "verilate": 89.6,
+     "compile": 338.5
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 4470
+   },
+   "speed": {
+    "velosim": {
+     "rate": 6196.965593827326,
+     "slowest": 5800.289086408067,
+     "fastest": 6537.8612119285635,
+     "cycles": 50000,
+     "seconds": 8.068,
+     "start": 0.031,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 4098.035586812257,
+     "slowest": 3522.50764735103,
+     "fastest": 4324.567493869312,
+     "cycles": 17515,
+     "seconds": 4.274,
+     "start": 0.144,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.75,
+    "windows_before": 35.0,
+    "windows_between": [
+     35.0,
+     27.0,
+     28.0,
+     31.0
+    ],
+    "others": 0.05,
+    "windows_after": 19.0
+   },
+   "hot": {
+    "samples": 1971,
+    "functions": {
+     "_settle_after": 5.2,
+     "mark_readers<unsigned short, 63808UL, 20391UL, 27628UL>": 4.6,
+     "to_ullong": 2.4,
+     "list_changes<true, Vt::NbaRegs0>": 2.0,
+     "void vsim_rt::mark_changed<true, Vt::NbaRegs0, 20391ul, 27628ul>": 1.6,
+     "_dispatch0_0": 1.5,
+     "void vsim_rt::commit_groups<true, Vt::NbaRegs0, 1725ul, 20391ul, 27628ul>": 1.4,
+     "commit0": 1.4,
+     "eval_p0": 0.7,
+     "library (library)": 0.6
+    },
+    "lines": {
+     "316: r.w[wi] = (r.w[wi] & ~(m << off)) | (v << off);": 0.4,
+     "996847: s151524_r20_preg_expand.set_wide(_t856607, vsim_rt::Wide<96>::zero().put_u64(0, 1, ((static_cast<uint64_t>(0x1ULL) >> 20) & 1ULL)).put_u64(1, 1, ((static_cast<uint64_t>(s151657_x_dreg) >> 20) & 1ULL)).put_u64(2, 1, ((static_cast<uint64_t>(s": 0.2,
+     "1852879: if ((((_fell0[0] & 0x10ULL) | (_rose0[1] & 0x200000000000ULL)) != 0)) { try { seq8819(); } catch (const ModelExit&) { if (_finished) throw; } }": 0.2,
+     "1557969: if (_marked & 0xff0000000000ULL) _now = (_now & 0xffff00ffffffffffULL) | static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>(static_cast<uint64_t>(s427043_kid_clk) & 1u))) << 40 | static_cast<uint64_t>(static_cast<uint8_t>(stati": 0.2,
+     "1852177: if ((((_fell0[0] & 0x10ULL) | (_rose0[6] & 0x20ULL)) != 0)) {": 0.1,
+     "529768: const auto _t936159 = static_cast<uint64_t>(static_cast<uint64_t>(a188415_pipefifo_reg[int64_t{12}]));": 0.1,
+     "331: to[n - 1] = (to[n - 1] & ~below(tail)) | v.w[n - 1];": 0.1,
+     "1611676: if ((static_cast<uint64_t>(!(static_cast<uint64_t>(s191146_idu_rst_b) != 0)) != 0)) {": 0.1,
+     "1848597: if ((_now & 0x2000000000000ULL)) _clocked1073();": 0.1,
+     "1411988: if (_run[99]) _settle_part99();": 0.1
+    }
+   }
   }
  },
  "not_run": [],

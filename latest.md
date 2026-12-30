@@ -16,6 +16,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | PicoRV32 | Dhrystone | 3.82M | 5.44M | 1.42x faster (uncertain) | -2% | skipped | same |
 | NoC-8x8 | random flits through 64 routers | 48.7K | 71.3K | 1.46x faster (uncertain) | -2% | skipped | same |
 | biRISC-V | sorting, CRC, matrices, primes | 1.13M | 1.68M | 1.48x faster (uncertain) | -2% | skipped | same |
+| XuanTie-C910 | cmark | 4.1K | 6.2K | 1.51x faster (uncertain) | -6% | skipped | not compared |
 | JPEG | decodes a 256 x 192 picture | 1.82M | 2.83M | 1.55x faster (uncertain) | -2% | skipped | same |
 | FFT-stream | 1024 points, 1 sample per clock | 3.60M | 6.01M | 1.67x faster (uncertain) | -3% | skipped | same |
 | RV32I | Fibonacci loop | 4.32M | 7.56M | 1.75x faster (uncertain) | +0% | skipped | same |
@@ -159,6 +160,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.3%, line `1377452: _now83475_ = vsim_rt::WideJoin<4096>().u64(0, 64, (static_cast<uint64_t>(s79265_data_next_0) | (stati`
   - 0.3%, line `956331: s208998__rdata_WIRE = static_cast<uint64_t>(((((vsim_slice_shr(static_cast<uint64_t>(s209234__rdata_T_`
   - 0.1%, line `1686870: if (((static_cast<uint64_t>(s323614_enable_5) & static_cast<uint64_t>(static_cast<uint64_t>(R0.s32192`
+- **XuanTie-C910**: `_settle_after` 5% (was 5%), `mark_readers<unsigned short, 63808UL, 20391UL, 27628UL>` 5% (was 2%), `to_ullong` 2% (was 1%), `list_changes<true, Vt::NbaRegs0>` 2% (was 2%), `void vsim_rt::mark_changed<true, Vt::NbaRegs0, 20391ul, 27628ul>` 2% (was 1%)
+  - 0.4%, line `316: r.w[wi] = (r.w[wi] & ~(m << off)) | (v << off);`
+  - 0.2%, line `996847: s151524_r20_preg_expand.set_wide(_t856607, vsim_rt::Wide<96>::zero().put_u64(0, 1, ((static_cast<uint6`
+  - 0.2%, line `1852879: if ((((_fell0[0] & 0x10ULL) | (_rose0[1] & 0x200000000000ULL)) != 0)) { try { seq8819(); } catch (con`
 
 ## Uncertain timings
 
@@ -184,5 +189,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - biRISC-V: Windows was 21% busy before the runs, Windows was 17% busy after the runs, Windows was up to 38% busy between the runs
 - Ibex: Windows was 23% busy before the runs, Windows was 16% busy after the runs, Windows was up to 29% busy between the runs
 - XiangShan: Windows was 33% busy before the runs, Windows was 31% busy after the runs, Windows was up to 37% busy between the runs
+- XuanTie-C910: Windows was 35% busy before the runs, Windows was 19% busy after the runs, Windows was up to 35% busy between the runs, Verilator's runs went from 3.5K to 4.3K
 
 The run was still going when this was written.
