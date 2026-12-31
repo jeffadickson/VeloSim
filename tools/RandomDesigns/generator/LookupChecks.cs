@@ -61,6 +61,7 @@ static class LookupChecks
                 q = {original, q[0]};
                 original = '0;
               endtask
+              int numbered[int], named[string];
               task automatic pair(ref int a, ref int b, output int observed);
                 a += {{delta}}; observed = b; b += 1;
               endtask
@@ -84,6 +85,15 @@ static class LookupChecks
                   $display("RULE lookup queue delete %p", q);
               endtask
               initial begin
+                numbered[{{start}}] = {{front}}; numbered[{{start + 1}}] = {{start}}; i = {{start}};
+                pair(numbered[i++], numbered[{{start}}], seen);
+                if (seen !== {{front + delta}} || numbered[{{start}}] !== {{front + delta + 1}} ||
+                    i !== {{start + 1}} || numbered[{{start + 1}}] !== {{start}})
+                  $display("RULE lookup integer key %0d %0d %0d", seen, numbered[{{start}}], i);
+                named["k{{start}}"] = {{start}};
+                pair(named["k{{start}}"], named["k{{start}}"], seen);
+                if (seen !== {{start + delta}} || named["k{{start}}"] !== {{start + delta + 1}})
+                  $display("RULE lookup string key %0d %0d", seen, named["k{{start}}"]);
                 data = new[2]; data[0] = {{start}}; data[1] = {{start}};
                 i = {{slot}};
                 pair(data[i++], data[{{slot}}], seen);
@@ -155,6 +165,8 @@ static class LookupChecks
             declarations.Add("    return z;");
             declarations.Add("  endfunction");
             declarations.Add("  int lookup_dest, lookup_acc, lookup_other;");
+            declarations.Add("  typedef struct packed {byte guard; int value; byte tail;} lookup_guard_t;");
+            declarations.Add("  lookup_guard_t lookup_guard;");
             declarations.Add("  task automatic lookup_alias(ref int a, ref int b, output int seen);");
             declarations.Add($"    a += {id}; seen = b; b += 1;");
             declarations.Add("  endtask");
@@ -289,6 +301,12 @@ static class LookupChecks
             CheckTask("default slot output", "lookup_dst[1]", id + 1);
             CheckTask("default slot inout", "lookup_src[1]", id + 1);
             lines.Add($"    lookup_acc = {tag}; lookup_other = {tag};");
+            lines.Add($"    lookup_guard = {{8'h5a, 32'd{tag}, 8'h65}};");
+            lines.Add("    lookup_alias(lookup_guard.value, lookup_guard.value, lookup_answer);");
+            CheckTask("packed read", "lookup_answer", tag + id);
+            CheckTask("packed write", "lookup_guard.value", tag + id + 1);
+            CheckTask("packed guard", "lookup_guard.guard", 90);
+            CheckTask("packed tail", "lookup_guard.tail", 101);
             lines.Add("    lookup_alias(lookup_acc, lookup_acc, lookup_answer);");
             CheckTask("alias read", "lookup_answer", tag + id);
             CheckTask("alias write", "lookup_acc", tag + id + 1);

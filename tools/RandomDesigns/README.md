@@ -351,10 +351,18 @@ Mixed-record designs also pass a fixed array and a reference to its first
 element in the same call. The live array sees the scalar write while the
 input array keeps its original value.
 
-For dynamic arrays, nested rows and queues use
+The mixed-record check passes the same named packed field twice. The
+second argument must see the first write, and both adjacent bytes must
+survive. Mutation 66 redirects the second argument to a separate variable
+starting with the same value.
+
+For associative arrays, dynamic arrays, nested rows and queues use
 `$G compare 56 75 --with array-refs --against nofold --jobs 2 --out found`.
 Native Hunter selects this mode for seeds ending in 56. Each design uses
 a C# oracle, so a shared wrong answer fails even with Verilator absent.
+Integer and string keys select the same map entry through two arguments.
+The integer key increments once and the neighboring entry stays unchanged.
+Mutations 67 and 68 remove the increment and change one string key.
 The queue check pushes a new element at the front during the call. The
 reference must still change the original element. A second call inserts
 and deletes in the middle while two references name the same element.
