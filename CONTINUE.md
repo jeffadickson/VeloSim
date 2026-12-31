@@ -2,6 +2,51 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Generator names, independent Hunter checks and $abs
+
+Regenerate C++ models and rebuild hosts. Port identifiers now come from
+port_identifier in cpp_codegen.cpp in both state models. The C++ field
+for a conflicting spelling is vsEsc_ plus two lowercase hex digits per
+source byte, e.g. trace becomes vsEsc_7472616365. This includes model
+API names, leading underscores, reserved helper families (including n_,
+p_ and q_), C++ keywords and names needing escaping. The escape prefix
+itself is escaped. The original SV names remain the lookup keys. Check
+custom hosts using those names directly against the generated header.
+Do not restore an unsafe spelling as a VPI alias. member_identifier is
+also used for non-unique sanitized record, class and interface names.
+
+The audit found that ordinary function argument a0, constructor parameters
+ctx and nm, and edge locals c0 and t0 could hide real ports. The generated
+locals use private names. The c input comparison, trace and save storage
+addresses, archive members and SystemC pins use explicit this-> access.
+When adding a generated local or API, check both state models, split
+registration helpers and VPI aliases. Include a matching port in
+tools/RandomDesigns/generator/NameChecks.cs. Do not rely on a compiler
+error to catch shadowing. Native tests cover idlepins, systemc, savedmodel,
+callmembers, vpiobjects and rootaccess. Keep the forcecopies, earlywrites
+and quietstores checks aligned with the generated clock and trigger names.
+
+Build the Release RandomDesigns generator and Hunter. Seeds ending 60
+and 66 generate a permutation of collision-prone ports and a C# expected
+transcript independent of simulation. Hunter checks the whole transcript,
+runs the extra VPI host in tools/Hunter/name_host.cpp and skips external
+simulator comparisons. It keeps failures whole. Both seeds passed and
+altering one answer in scratch produced a name check failure. See
+tools/RandomDesigns/README.md for direct four, trace, save and nofold runs.
+
+Use velosim-frontend main including PR 156. $abs is an Icarus extension
+with one operand converted to real. The runtime uses std::fabs once.
+mathformats checks side effects, real division, fractions and negative
+zero. Icarus accepted it. Verilator 5.050, Slang 12.3 and Yosys 0.72 did
+not. Questa support is unverified. No standard or vendor mode is implied.
+
+Linux Release passed native CTest (3), contracts (86 + 3) and all 767
+registered probes including repeat runs for updated emitted-text checks.
+Verilog-IP 431d24c passed 36 original benches and all 54 SharpTestBench
+scoreboards (2,032,170 steps). Use isolated filters for Spi and Fabric
+because the available SharpTestBench 8420dee matches substrings, including
+SpiRegisters and FabricContention. Windows and ARM were not run here.
+
 ## VPI and host storage collisions
 
 Regenerate models built with --vpi or root access. Old generated headers
@@ -26,8 +71,7 @@ BoardPorts, Banks and EchoTraffic crashed before and passed after the VPI
 fix with seed argument 1553682. EchoTraffic reuses board_path. A custom
 VPI host for RtlSuite must advance to the earlier of nextTimeSlot() and
 cbNextDeadline() or it skips intervening RTL events on both simulators.
-The separate SV runs still encounter nonstandard $abs in devices/fractions
-and thermal_tb on both engines. Verilator 5.050 also has an internal
+The two $abs benches now pass on VeloSim. Verilator 5.050 has an internal
 error on bch_trial, where VeloSim passes eight comparisons.
 
 ## Order-preserving grouping experiment

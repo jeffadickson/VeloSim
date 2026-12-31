@@ -295,6 +295,22 @@ built or run. Rebuild the generator after a change to its source, and start with
 - Verilator 5.050 fails at many streams into or from a row of an array (C++ that doesn't compile, or wrong bits), and walks the array that
   a function of `real` elements returns in the wrong order. The generator writes few such rows, except with `--known-faults`.
 
+## Name collisions
+
+```sh
+generator 66 --with names
+generator compare 60 62 --with names --against four
+generator compare 65 68 --with names --against trace,save,nofold
+```
+
+Each design permutes output declarations and writes seeded values to
+ports with names like `a0`, `_ret`, `trace`, `_ctx`, `x$y`, `x_y` and
+`vsEsc_782479`. A function uses the ports while its own argument and
+return slot are live. The first comment gives the full expected line,
+computed in C# before compiling the model. Missing, extra or different
+values fail even if all builds agree. Varying a design regenerates the
+values and expected line together. Hunter adds a separate VPI host.
+
 ## Table lookups
 
 With the Release generator, VFE and READER set as above, these checks run without Verilator.

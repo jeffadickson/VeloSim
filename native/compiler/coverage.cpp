@@ -805,7 +805,7 @@ std::string Planner::text(Node* n, uint32_t context, bool real) {
         case OT::FuncCall: case OT::SysFuncCall: {
             std::string out = n->name() + "(";
             // These take real numbers.
-            static const std::set<std::string> math = {"$ln", "$log10", "$exp", "$sqrt", "$pow", "$floor", "$ceil", "$sin", "$cos", "$tan", "$asin",
+            static const std::set<std::string> math = {"$abs", "$ln", "$log10", "$exp", "$sqrt", "$pow", "$floor", "$ceil", "$sin", "$cos", "$tan", "$asin",
                 "$acos", "$atan", "$atan2", "$hypot", "$sinh", "$cosh", "$tanh", "$asinh", "$acosh", "$atanh"};
             const bool reals = math.contains(n->name());
             const uint32_t width = n->name() == "$bitstoreal" ? 64 : 0;

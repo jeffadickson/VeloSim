@@ -8,10 +8,19 @@ module t;
   real level = 100.0;
   int hundred = 100, two = 2;
   int bad = 0;
+  localparam real Magnitude = $abs(-3.75);
+  int calls = 0;
+  function automatic real sample_voltage();
+    calls++;
+    return -0.125;
+  endfunction
   task check(string got, string want);
     if (got != want) begin $display("got '%s' want '%s'", got, want); bad++; end
   endtask
   initial begin
+    // Icarus extension. The result remains real even for integral arguments.
+    check($sformatf("%g %g %g", Magnitude, $abs(-two - 1) / 2, $abs(sample_voltage())), "3.75 1.5 0.125");
+    if (calls != 1 || $realtobits($abs(-0.0)) != 0) bad++;
     check($sformatf("%g %g %g %0d %0d %0d", Log, Power, Long, Whole, Rounded, $bits(sized)), "2 8 5 3 8 8");
     check($sformatf("%g %g %g", $log10(hundred), $pow(two, 3), $sqrt(hundred)), "2 8 10");
     check($sformatf("%6b|%2h|%12b", nine, nine, nine), "001100|0c|000000001100");

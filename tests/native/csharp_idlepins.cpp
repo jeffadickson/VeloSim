@@ -8,12 +8,17 @@ int main() {
     Vt model(&context);
     uint32_t r = 0x1234567, expected = 0;
     model.rst = 1;
+    for (unsigned value : {11u, 27u, 93u}) {
+        model.c = value;
+        model.eval();
+        if (model.observed != value + 1) return 9;
+    }
     model.eval();
     model.rst = 0;
     for (int step = 0; step < 200000 && !context.gotFinish(); ++step) {
         r = r * 1664525 + 1013904223;
         switch ((r >> 16) % 29) {
-            case 0: model.d = r >> 8 & 0xff; break;
+            case 0: model.t0 = r >> 8 & 0xff; break;
             case 1: model.en = !model.en; break;
             case 2: model.at = r >> 12 & 15; break;
             case 3: model.wide[r >> 9 & 1] = r; break;
@@ -22,9 +27,9 @@ int main() {
             default: break;
         }
         if (step % 2) model.eval();
-        const bool rises = !model.clk;
-        model.clk = !model.clk;
-        if (rises) expected = model.d;
+        const bool rises = !model.c0;
+        model.c0 = !model.c0;
+        if (rises) expected = model.t0;
         model.eval();
         context.timeInc(1);
         if (model.q != expected) {

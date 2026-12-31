@@ -233,12 +233,12 @@ void verilator_compat_and_vpi() {
                        "  leaf u(.clk(clk), .d(8'd3), .q(q));\nendmodule\n", "top", o);
     CHECK(r.ok(), "compat/vpi design emits");
     CHECK(contains(r.header_source, "#include \"velosim_verilated.hpp\""), "runtime header included");
-    CHECK(contains(r.header_source, "VerilatedContext* ctx"), "VerilatedContext constructor");
+    CHECK(contains(r.header_source, "VerilatedContext* _vs_ctx"), "VerilatedContext constructor");
     CHECK(contains(r.header_source, "VerilatedContext* contextp() const"), "contextp() accessor");
     CHECK(contains(r.header_source, "bool eventsPending() const") && contains(r.header_source, "nextTimeSlot() const"), "eventsPending/nextTimeSlot");
     CHECK(contains(r.header_source, "void _register_vpi("), "VPI registration emitted");
     CHECK(contains(r.header_source, "rt.add_scope(\"top\"") && contains(r.header_source, "rt.add_scope(\"u\""), "hierarchical scopes registered");
-    CHECK(contains(r.header_source, "\"w\", static_cast<void*>(&w), 200, 1"), "200-bit input port registered with direction");
+    CHECK(contains(r.header_source, "\"w\", static_cast<void*>(&this->w), 200, 1"), "200-bit input port registered with direction");
     CHECK(contains(r.header_source, "rt.add_arr("), "array registered");
     CHECK(contains(r.header_source, "void trace(VerilatedVcdC* tfp"), "trace() emitted");
     // The default (non-compat) output must stay free of the runtime so bare headers stay minimal.
@@ -247,8 +247,8 @@ void verilator_compat_and_vpi() {
     auto rg = emit_text("module rg(input logic clk, input logic [15:8] a, input logic [3:10] b, output logic [15:8] y);\n"
                         "  always_ff @(posedge clk) y <= a;\nendmodule\n", "rg", o);
     CHECK(rg.ok(), "declared-range design emits");
-    CHECK(contains(rg.header_source, "\"a\", static_cast<void*>(&a), 8, 1, false, 15, 8, true"), "range [15:8] registered");
-    CHECK(contains(rg.header_source, "\"b\", static_cast<void*>(&b), 8, 1, false, 3, 10, true"), "range [3:10] registered");
+    CHECK(contains(rg.header_source, "\"a\", static_cast<void*>(&this->a), 8, 1, false, 15, 8, true"), "range [15:8] registered");
+    CHECK(contains(rg.header_source, "\"b\", static_cast<void*>(&this->b), 8, 1, false, 3, 10, true"), "range [3:10] registered");
     // Four-state mode: Lv<W> storage, X initial values, IEEE edge/compare helpers, and plane pointers for VPI.
     velosim::compiler::EmitOptions f4 = o;
     f4.four_state = true;
@@ -258,7 +258,7 @@ void verilator_compat_and_vpi() {
     CHECK(contains(fs.header_source, "vsim_rt::Lv<200> y = vsim_rt::Lv<200>::allx();"), "logic ports start X");
     CHECK(contains(fs.header_source, "vsim_rt::Lv<4> k = vsim_rt::Lv<4>::zero();"), "bit ports start 0");
     CHECK(contains(fs.header_source, "vsim_rt::lv_ceq(") && contains(fs.header_source, "vsim_rt::lv_posedge("), "=== and posedge use IEEE helpers");
-    CHECK(contains(fs.header_source, "static_cast<void*>(&y.b[0])"), "VPI registration passes the unknown plane");
+    CHECK(contains(fs.header_source, "static_cast<void*>(&this->y.b[0])"), "VPI registration passes the unknown plane");
     CHECK(contains(fs.header_source, "#include \"velosim_lv.hpp\""), "four-state runtime header included");
 }
 } // namespace
@@ -620,7 +620,7 @@ void name_resolution() {
                            "reg signed [47:0] s; reg [95:0] w; real r; int i;\n"
                            "initial begin r = real'(s); r = real'(w); w = r; r = 1_00_0.0_1; i = integer'(r); r = r++; i = c(2.5); end endmodule\n", "t");
         CHECK(r.ok(), "real casts, wide conversions, underscore literal, real post-increment");
-        CHECK(contains(r.header_source, "std::bit_cast<double>(static_cast<uint64_t>(static_cast<uint64_t>(a0)))"), "non-ANSI `input n; real n;` types the argument as real");
+        CHECK(contains(r.header_source, "std::bit_cast<double>(static_cast<uint64_t>(static_cast<uint64_t>(_arg0)))"), "non-ANSI `input n; real n;` types the argument as real");
         CHECK(contains(r.header_source, "vsim_sext(static_cast<uint64_t>(static_cast<uint64_t>(s0_s)), 48)"), "real'(signed) sign-extends");
         CHECK(contains(r.header_source, ".to_double(false)") && contains(r.header_source, "::from_double("), "wide <-> real conversions");
         CHECK(contains(r.header_source, "0x408f40147ae147aeULL"), "1_00_0.0_1 is 1000.01");
@@ -681,7 +681,7 @@ void qualification_boundaries() {
     CHECK(base != std::string::npos, "a large saved model inherits its signals");
     if (base != std::string::npos) {
         const size_t name = saved.header_source.find("uint8_t ", base) + 8;
-        const std::string value = "a.value(" + saved.header_source.substr(name, saved.header_source.find(' ', name) - name) + ");";
+        const std::string value = "a.value(this->" + saved.header_source.substr(name, saved.header_source.find(' ', name) - name) + ");";
         CHECK(contains(saved.header_source, value.c_str()),
               "a saved model includes the signals that it inherits");
     }
@@ -8626,7 +8626,7 @@ static void wave265_regressions() {
         des->add_list_ref("TopModules", top);
         auto r = velosim::compiler::emit_cpp26_model(db, mk_opts());
         CHECK(r.ok() && contains(r.header_source, "extern \"C\"") && contains(r.header_source, "SvScopeGuard") &&
-              contains(r.header_source, "_register_dpi_scopes(nm);") && contains(r.dpi_header_source, "c_imp("),
+              contains(r.header_source, "_register_dpi_scopes(_vs_nm);") && contains(r.dpi_header_source, "c_imp("),
               "W265-2: DPI import emits extern C, SvScopeGuard, early scope registration, and Dpi.h");
     });
     // W265-3: DPI export emits global extern "C" trampoline and dpi_header_source entry.
