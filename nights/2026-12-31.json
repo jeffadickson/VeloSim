@@ -1929,6 +1929,118 @@
      "712: if (_moved || _woken) _settle_after(_moved);": 1.8,
      "931: R0.s25_acc = (s27_plus_n).shr(0x1ULL);": 1.8
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.16,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.02,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 32,
+    "only_velosim": 4,
+    "only_verilator": 0,
+    "bytes": 20728106
+   }
+  },
+  "NoC-8x8": {
+   "program": "random flits through 64 routers",
+   "started": "00:30",
+   "build": {
+    "velosim": {
+     "elaborate": 0.5,
+     "generate": 1.5,
+     "compile": 9.4
+    },
+    "verilator": {
+     "verilate": 3.4,
+     "compile": 23.9
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 1028
+   },
+   "speed": {
+    "velosim": {
+     "rate": 72042.25291829904,
+     "slowest": 70988.1950202892,
+     "fastest": 72688.56952844247,
+     "cycles": 328224,
+     "seconds": 4.556,
+     "start": 0.001,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 49357.002382926556,
+     "slowest": 48463.01765434979,
+     "fastest": 49451.33218498278,
+     "cycles": 216262,
+     "seconds": 4.382,
+     "start": 0.002,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.39,
+    "windows_before": 23.0,
+    "windows_between": [
+     44.0,
+     18.0,
+     20.0,
+     16.0
+    ],
+    "others": 0.04,
+    "windows_after": 36.0
+   },
+   "hot": {
+    "samples": 1130,
+    "functions": {
+     "_shared0": 31.6,
+     "_settle_plain0": 20.5,
+     "commit0": 13.7,
+     "library (library)": 1.5,
+     "vsim_pick<unsigned long, unsigned long, unsigned long, unsigned long>": 0.9,
+     "_clocked51": 0.9,
+     "eval": 0.8,
+     "_clocked37": 0.7,
+     "_clocked61": 0.7,
+     "_clocked53": 0.7
+    },
+    "lines": {
+     "98: if constexpr (Whole && sizeof(next) <= 256) now = next;": 8.6,
+     "89: bool empty() const { return first >= end; }": 4.2,
+     "100: first = N;": 0.6,
+     "23554: v16 = static_cast<uint64_t>(((((vsim_slice_shr(static_cast<uint64_t>(v1), static_cast<int64_t>(vsim_sext((static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(2), 32)) * static_cast<uint64_t>(vsim_sext(0x3ULL, 32))), 64))) & 0x7ULL)) == 4U": 0.5,
+     "23628: v17 = static_cast<uint64_t>(((((vsim_slice_shr(static_cast<uint64_t>(v1), static_cast<int64_t>(vsim_sext((static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(3), 32)) * static_cast<uint64_t>(vsim_sext(0x3ULL, 32))), 64))) & 0x7ULL)) == 4U": 0.4,
+     "23702: v18 = static_cast<uint64_t>(((((vsim_slice_shr(static_cast<uint64_t>(v1), static_cast<int64_t>(vsim_sext((static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(4), 32)) * static_cast<uint64_t>(vsim_sext(0x3ULL, 32))), 64))) & 0x7ULL)) == 4U": 0.4,
+     "300: uint64_t extract_u64(int64_t lo, unsigned width) const { const uint64_t v = get64(lo); return width >= 64 ? v : (v & ((1ULL << width) - 1ULL)); }": 0.4,
+     "95645: N0.s3217_last = static_cast<uint16_t>((static_cast<uint64_t>(N0.s3217_last) & ~_t63367) | (((static_cast<uint64_t>((vsim_slice_shr(static_cast<uint64_t>(s3218_grant), static_cast<int64_t>((int64_t{_i63360} * 3))) & 0x7ULL)) >> _t63368) << _": 0.3,
+     "23480: v15 = static_cast<uint64_t>(((((vsim_slice_shr(static_cast<uint64_t>(v1), static_cast<int64_t>(vsim_sext((static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(1), 32)) * static_cast<uint64_t>(vsim_sext(0x3ULL, 32))), 64))) & 0x7ULL)) == 4U": 0.3,
+     "91640: N0.s1927_last = static_cast<uint16_t>((static_cast<uint64_t>(N0.s1927_last) & ~_t57832) | (((static_cast<uint64_t>((vsim_slice_shr(static_cast<uint64_t>(s1928_grant), static_cast<int64_t>((int64_t{_i57825} * 3))) & 0x7ULL)) >> _t57833) << _": 0.2
+    }
    }
   }
  },
