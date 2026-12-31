@@ -5015,6 +5015,13 @@ private:
 struct VScalarRef {
     // Zero bytes with a non-null pointer denotes a call-local element view.
     struct View { VScalarRef (*resolve)(View*) noexcept; };
+    // No scalar storage uses three bytes. Use that tag for a live window
+    // into another scalar, which may itself be a forwarded reference.
+    static constexpr size_t field_tag = 3;
+    struct Field {
+        uint64_t (*read)(const Field*);
+        void (*write)(Field*, uint64_t);
+    };
     void* ptr = nullptr;
     size_t bytes = 0;
 
@@ -5030,6 +5037,7 @@ struct VScalarRef {
             case 2: return static_cast<uint64_t>(*reinterpret_cast<const uint16_t*>(ptr));
             case 4: return static_cast<uint64_t>(*reinterpret_cast<const uint32_t*>(ptr));
             case 8: return *reinterpret_cast<const uint64_t*>(ptr);
+            case field_tag: return static_cast<Field*>(ptr)->read(static_cast<Field*>(ptr));
             case 0: return static_cast<View*>(ptr)->resolve(static_cast<View*>(ptr)).load();
             default: return 0ULL;
         }
@@ -5042,6 +5050,7 @@ struct VScalarRef {
             case 2: *reinterpret_cast<uint16_t*>(ptr) = static_cast<uint16_t>(v); break;
             case 4: *reinterpret_cast<uint32_t*>(ptr) = static_cast<uint32_t>(v); break;
             case 8: *reinterpret_cast<uint64_t*>(ptr) = v; break;
+            case field_tag: static_cast<Field*>(ptr)->write(static_cast<Field*>(ptr), v); break;
             case 0: static_cast<View*>(ptr)->resolve(static_cast<View*>(ptr)).store(v); break;
             default: break;
         }
@@ -5070,6 +5079,69 @@ struct VWideRef {
     template<class Part>
     void set_wide(int64_t lo, const Part& value) const {
         if (auto* p = get()) p->set_wide(lo, value);
+    }
+};
+
+// Keep the selector, never a copy of the containing word. A write through
+// another alias between accesses must survive the read-modify-write.
+template<class Parent>
+struct VPackedField : VScalarRef::Field {
+    Parent parent;
+    int64_t lo;
+    unsigned width;
+
+    VPackedField(Parent p, int64_t offset, unsigned bits)
+        : Field{read_field, write_field}, parent(p), lo(offset), width(bits) {}
+    VScalarRef ref() noexcept { return {static_cast<Field*>(this), VScalarRef::field_tag}; }
+    uint64_t mask() const { return width == 64 ? ~uint64_t{} : (uint64_t{1} << width) - 1; }
+    static uint64_t read_field(const Field* base) {
+        const auto& f = *static_cast<const VPackedField*>(base);
+        if constexpr (std::is_same_v<Parent, VScalarRef>)
+            return (f.parent.load() >> f.lo) & f.mask();
+        else return f.parent.load().extract_u64(f.lo, f.width);
+    }
+    static void write_field(Field* base, uint64_t value) {
+        auto& f = *static_cast<VPackedField*>(base);
+        if constexpr (std::is_same_v<Parent, VScalarRef>) {
+            const auto bits = f.mask() << f.lo;
+            f.parent.store((f.parent.load() & ~bits) | ((value << f.lo) & bits));
+        } else f.parent.set_u64(f.lo, f.width, value);
+    }
+};
+
+// std::map preserves other nodes on insertion and deletion. Track the
+// bound node until it is erased, even when its allocator reuses the slot.
+template<class Map>
+struct VMapRef : VScalarRef::View {
+    using Key = typename Map::key_type;
+    inline static thread_local VMapRef* top = nullptr;
+    VMapRef* previous = top;
+    Map& map;
+    Key key;
+    uintptr_t identity;
+    VMapRef(Map& m, Key k)
+        : View{resolve_entry}, map(m), key(std::move(k)), identity(reinterpret_cast<uintptr_t>(&m[key])) { top = this; }
+    VMapRef(const VMapRef&) = delete;
+    VMapRef& operator=(const VMapRef&) = delete;
+    ~VMapRef() { top = previous; }
+    static VScalarRef resolve_entry(View* base) noexcept {
+        auto& v = *static_cast<VMapRef*>(base);
+        if (v.identity) {
+            auto it = v.map.find(v.key);
+            if (it != v.map.end() && reinterpret_cast<uintptr_t>(&it->second) == v.identity)
+                return VScalarRef::of(it->second);
+            v.identity = 0;
+        }
+        return {};
+    }
+    VScalarRef ref() noexcept { return {static_cast<View*>(this), 0}; }
+    static Map& retire(Map& m, const Key* key = nullptr) {
+        if (!top) return m;
+        auto it = key ? m.find(*key) : m.end();
+        if (key && it == m.end()) return m;
+        for (auto* v = top; v; v = v->previous)
+            if (&v->map == &m && (!key || v->identity == reinterpret_cast<uintptr_t>(&it->second))) v->identity = 0;
+        return m;
     }
 };
 

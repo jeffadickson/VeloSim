@@ -580,6 +580,7 @@ protected:
     bool str_ret_raw_ = false;
     bool any_container_ = false;
     bool any_element_ref_ = false;
+    bool any_map_ref_ = false;
     bool any_queue_edit_ = false;
     std::unordered_map<const Node*, std::unordered_map<std::string, Ref>> scope_names_;
     std::unordered_map<const Node*, std::unordered_map<std::string, Node*>> child_scopes_;
@@ -9015,6 +9016,27 @@ protected:
         return nullptr;
     }
 
+    std::string map_ref(const std::string& storage, const std::string& key, std::string& prep) {
+        any_map_ref_ = true;
+        const auto view = tmp();
+        prep += "vsim_rt::VMapRef " + view + "(" + storage + ", " + key + "); ";
+        return view + ".ref()";
+    }
+
+    // A named packed field has a fixed, in-range position in its parent.
+    std::string packed_ref(Node* dest, const LV& lv, std::string& prep) {
+        if (!dest || dest->object_type() != OT::HierPath || !lv.sig || !lv.slice ||
+            !lv.inner.empty() || lv.w > 64 || lv.sig->vkind) return {};
+        const auto at = constant_index(lv.lo);
+        if (!at || *at < 0 || *at + lv.w > lv.sig->w) return {};
+        if (!lv.sig->local) note_write(lv.sig->id);
+        auto parent = rd_raw(lv.sig);
+        if (!lv.sig->is_scalar_ref) parent = scalar_ref_type(lv.sig) + "{vsim_rt::VScalarRef::of(" + parent + ")}";
+        const auto view = tmp();
+        prep += "vsim_rt::VPackedField " + view + "{" + parent + ", " + lv.lo + ", " + std::to_string(lv.w) + "u}; ";
+        return view + ".ref()";
+    }
+
     // Capture selectors in source order, once. A view lives in the call
     // lambda, never in a suspended task frame or in the container itself.
     std::string element_ref(Node* dest, const LV& lv, std::string& prep) {
@@ -9027,6 +9049,8 @@ protected:
             return view + ".ref()";
         };
         if (lv.sig && lv.sig->place) {
+            if (const auto it = map_places_.find(lv.sig); it != map_places_.end())
+                return map_ref(it->second.first, it->second.second, prep);
             const auto it = element_places_.find(lv.sig);
             if (it != element_places_.end()) return bind(it->second.first, it->second.second);
         }
@@ -9040,10 +9064,10 @@ protected:
                 if (k) path += ", ";
                 path += "static_cast<size_t>(" + axis_offset_at(a, k, rows[k]) + ")";
             }
-        } else if (lv.arr && (lv.arr->akind == 1 || lv.arr->akind == 2) && lv.inner.empty()) {
+        } else if (lv.arr && lv.arr->akind && lv.inner.empty()) {
             a = lv.arr;
             storage = selected_storage(dest, a);
-            path = "static_cast<size_t>(" + lv.idx + ")";
+            path = a->akind == 3 ? array_key(a, lv.idx_node) : "static_cast<size_t>(" + lv.idx + ")";
         } else return {};
         const std::string member = "->" + a->cpp;
         if (storage.ends_with(member) && !storage.starts_with("_g_top->")) {
@@ -9053,7 +9077,7 @@ protected:
         }
         if (cur_rw_) cur_rw_->reads.insert(a->id);
         note_write(a->id);
-        return bind(storage, path);
+        return a->akind == 3 ? map_ref(storage, path, prep) : bind(storage, path);
     }
 
     // Materialize the converted values before evaluating any dependent default.
@@ -9098,7 +9122,7 @@ protected:
                 }
                 if (dir == 4) {
                     if (p->is_scalar_ref && !field) {
-                        const auto view = element_ref(dest, lv, prep);
+                        const auto view = lv.slice ? packed_ref(dest, lv, prep) : element_ref(dest, lv, prep);
                         if (!view.empty()) {
                             prep += scalar_ref_type(p) + " " + name + "{" + view + "}; ";
                             call += name;
@@ -36614,7 +36638,31 @@ template<class... A> void printf(const char* form, A... args) { std::printf(form
   template <class K, class T, bool Signed = false>
   struct VsimMap final : std::map<K, T, VsimOrder<K, Signed>> {
     T fallback{};
-    T& operator[](const K& key) { return this->try_emplace(key, fallback).first->second; }
+)CPP";
+            // Retire views at the storage boundary. This also covers maps
+            // replaced or destroyed through their enclosing record or array.
+            if (any_map_ref_) o += R"CPP(    using Entries = std::map<K, T, VsimOrder<K, Signed>>;
+    using Views = vsim_rt::VMapRef<VsimMap>;
+    VsimMap() = default;
+    VsimMap(const VsimMap&) = default;
+    VsimMap(VsimMap&& src) : Entries(std::move(Views::retire(src))), fallback(std::move(src.fallback)) {}
+    VsimMap& operator=(const VsimMap& src) {
+      Views::retire(*this);
+      Entries::operator=(src);
+      fallback = src.fallback;
+      return *this;
+    }
+    VsimMap& operator=(VsimMap&& src) {
+      Views::retire(*this);
+      Entries::operator=(std::move(Views::retire(src)));
+      fallback = std::move(src.fallback);
+      return *this;
+    }
+    ~VsimMap() { Views::retire(*this); }
+    void clear() { Views::retire(*this); Entries::clear(); }
+    size_t erase(const K& key) { Views::retire(*this, &key); return Entries::erase(key); }
+)CPP";
+            o += R"CPP(    T& operator[](const K& key) { return this->try_emplace(key, fallback).first->second; }
     bool operator==(const VsimMap& rhs) const {
       using Entries = std::map<K, T, VsimOrder<K, Signed>>;
       return static_cast<const Entries&>(*this) == static_cast<const Entries&>(rhs);

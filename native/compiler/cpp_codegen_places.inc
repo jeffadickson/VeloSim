@@ -13,7 +13,7 @@
         bool ok() const { return sig || arr; }
     };
 
-    std::unordered_map<const Sig*, std::pair<std::string, std::string>> element_places_;
+    std::unordered_map<const Sig*, std::pair<std::string, std::string>> element_places_, map_places_;
     std::vector<std::unique_ptr<Sig>> place_sigs_;
     std::vector<std::unique_ptr<Arr>> place_arrs_;
 
@@ -90,6 +90,7 @@
         if (!out.ok()) return {};
         const std::string key = array_key(base.arr, index);
         if (a->akind == 3) {
+            if (use == ElementUse::assign && out.sig) map_places_.emplace(out.sig, std::pair{base.expr, key});
             out.expr = use == ElementUse::read ? "vsim_map_ref(" + base.expr + ", " + key + ")" : base.expr + "[" + subscript(key) + "]";
         } else {
             std::string offset = a->akind ? key : "(" + arr_index_i64(base.arr, index, select) + ") - (" + std::to_string(a->lo) + "LL)";
@@ -524,6 +525,7 @@
                 if (Node* ts = ref1(type, "Typespec")) var->set_ref("Typespec", ts);
             }
             Sig* sig = sig_by_node_[var] = place_sig(std::move(copy));
+            if (const auto it = map_places_.find(place.sig); it != map_places_.end()) map_places_.emplace(sig, it->second);
             if (!place.ref_root.empty()) element_places_.emplace(sig, std::pair{place.ref_root, place.ref_indices});
         } else {
             place_arrs_.push_back(std::make_unique<Arr>(*place.arr));

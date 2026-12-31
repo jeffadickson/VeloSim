@@ -177,6 +177,12 @@ public:
             }
         }
 
+        for (const auto& f : fns_) {
+            for (size_t i = 0; i < f->params.size() && i < f->param_dirs.size(); ++i) {
+                Sig* p = f->params[i];
+                if (f->param_dirs[i] == 4 && !p->parr && !plain4(p)) p->is_scalar_ref = true;
+            }
+        }
         // Pass 1 discovers non-blocking targets and combinationally written state; pass 2 emits with that knowledge.
         for (const auto& f : fns_) for (const Sig* p : f->params) if (p->parr) argument_arrs4_.insert(p->parr);
         for (const auto& f : fns_) if (f->fixed_result) argument_arrs4_.insert(f->fixed_result);
@@ -618,7 +624,11 @@ private:
     std::string read4(const Sig* s) {
         if (s->local) reads_local4_ = true;
         else note_read4(s->id);
-        return s->cpp;
+        return s->cpp + (s->is_scalar_ref ? ".load()" : "");
+    }
+
+    static std::string ref_type4(const Sig* p) {
+        return "vsim_rt::LvRef<" + std::to_string(p->w) + ">";
     }
 
     std::string slice_read4(const std::string& base, uint32_t w, const std::string& idx) {
@@ -1160,6 +1170,8 @@ private:
             const std::string own = held ? unforced4(s) : s->cpp, tgt = shadow ? s->shadow : own;
             const std::string v = stored4(s, val);
             std::string body = lv.slice ? tgt + " = " + tgt + put4(lv, v) + ";" : tgt + " = " + v + ";";
+            if (s->is_scalar_ref)
+                body = tgt + ".store(" + (lv.slice ? tgt + ".load()" + put4(lv, v) : v) + ");";
             if (held) body += " " + show4(s);
             if (continuous4_ && !s->local) continuous_sigs4_.insert(s->id);
             if (!nba && !s->local) stored_at_once4_.insert(s->id);
@@ -1880,7 +1892,8 @@ private:
                 for (size_t i = 0; i < slot->params.size(); ++i) {
                     Sig* p = slot->params[i];
                     const bool input = i >= slot->param_dirs.size() || slot->param_dirs[i] == 1;
-                    params += (input ? ", const " : ", ") + type4(p) + "& " + p->cpp;
+                    if (p->is_scalar_ref) params += ", " + ref_type4(p) + " " + p->cpp;
+                    else params += (input ? ", const " : ", ") + type4(p) + "& " + p->cpp;
                     args += ", " + p->cpp;
                 }
                 code += "    virtual " + (slot->is_task ? std::string("void") : result4(slot)) + " _dispatch" + function_name4(slot) +
@@ -2005,9 +2018,10 @@ private:
                 to.idx = bound_default(f, f->params[i], args[i], temps, [&](Node*) { return to.idx; });
             if (dir == 4 && !plain4(p)) {
                 if (field) target = receiver + "->" + field->cpp;
-                else if (to.sig && (!to.slice || to.w == to.sig->w) && to.inner.empty()) {
+                else if (to.sig && (!to.slice || to.w == to.sig->w || dest->object_type() == OT::HierPath) && to.inner.empty()) {
                     if (cur_rw_) cur_rw_->writes.insert(to.sig->id);
                     target = read4(to.sig);
+                    if (to.sig->is_scalar_ref) target = to.sig->cpp;
                 } else if (to.arr && !to.arr->akind && !to.slice && to.inner.empty()) {
                     note_read4(to.arr->id);
                     if (cur_rw_) cur_rw_->writes.insert(to.arr->id);
@@ -2023,7 +2037,7 @@ private:
                     return "{}";
                 }
                 const auto name = tmp();
-                before += I + "auto& " + name + " = " + target + ";\n";
+                before += I + ref_type4(p) + " " + name + "{" + target + (to.sig && to.slice ? ", " + to.lo : "") + "};\n";
                 if (bind) temps[i] = name;
                 if (i) call += ", ";
                 call += name;
@@ -2846,6 +2860,7 @@ private:
                                          std::ranges::find(f->param_dirs, 4) != f->param_dirs.end()
                                         : f->is_task || f->rwset.writes.contains(p->id) || writes_name(body, p->cpp);
             if (p->is_static_formal) c += "const " + type + "& _in" + std::to_string(i);
+            else if (p->is_scalar_ref) c += ref_type4(p) + " " + p->cpp;
             else c += (dir != 1 ? type + "& " : copied ? type + " " : "const " + type + "& ") + p->cpp;
         }
         c += ") {\n";

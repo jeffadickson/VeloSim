@@ -2,6 +2,43 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Associative element and named packed member references
+
+Use the C# frontend. Rebuild velosim_cc, the native reader, Hunter's
+precompiled headers and the Release RandomDesigns generator. No graph
+change. With m[5]=10, m[6]=11 and i=5, call a task taking m[i++] and
+m[5] by ref. Add 2 through the first argument, read the second and add
+3 through it. The correct i, read, m[5], m[6] are 6,12,15,11. Previously
+they were 7,10,13,12. Two arguments naming the same packed field also
+used separate copies and four-state codegen refused the call.
+
+For ordinary two-state calls cpp_codegen.cpp and cpp_codegen_places.inc
+bind the associative key once. VMapRef inserts a missing key using the
+map fallback and checks the node identity on access. In designs that
+use these views, generated VsimMap retires live views on erase, clear,
+replacement, move and destruction. This matters when an allocator reuses
+a node. Writes through a retired view are discarded. Views are scoped
+to the call and linked per thread and map type. Wide values use VWideRef.
+
+VPackedField reads and updates a named field of up to 64 bits in the
+current scalar or wide parent, including a field crossing bit 64.
+Four-state codegen uses LvRef for packed ref formals and splices both
+planes using slice_idx and put_idx. Plain class handles and array
+formals keep their existing paths. Check csharp_recordrows.sv and
+csharp_xvalues_4state.sv for alias visibility, deletion and replacement,
+a 96-bit map value, default evaluation and adjacent X/Z bits.
+
+Run tools/RandomDesigns/test_lookups.py with VFE and READER set.
+Hunter seeds ending in 50 (--with mixed-records --against four) check
+packed members. Seeds ending in 56 (--with array-refs --against nofold)
+check integer and string keys. The generator computes expected answers
+in C# without Verilator. Mutations 66 through 68 must report RULE lookup
+for task packed read, integer key and string key and save the changed SV.
+
+Next cover named fields wider than 64 in two-state calls and fields of
+array elements, including parent/field aliasing. Four-state resizable
+collections and aliases across suspension remain separate work.
+
 ## Whole queue replacement and wide element aliases
 
 Use the C# frontend on main. Rebuild velosim_cc, the native reader,

@@ -55,7 +55,42 @@ module t;
   task automatic snapshot_only(ref int a, inout int saved[], output int observed);
     a += 1; observed = saved[0]; saved[0] += 2;
   endtask
+  int numbered[int], incoming_keys[int], named[string];
+  word_t indexed_words[int];
+  typedef struct packed {byte guard; int value; bit [47:0] tail;} guarded_t;
+  guarded_t packed_item;
+  task automatic reset_keys(ref int item, ref int live[int], input bit clear_first);
+    if (clear_first) live.delete();
+    live = incoming_keys;
+    item = 99;
+  endtask
+  task automatic replace_key(ref int item, ref int live[int]);
+    item += 1;
+    if (live[5] != 16) $stop;
+    live.delete(5);
+    live[5] = 37;
+    item = 99;
+  endtask
   initial begin
+    numbered[5] = 10; numbered[6] = 11; pos = 5;
+    alter(numbered[pos++], numbered[5], seen);
+    if (pos != 6 || seen != 12 || numbered[5] != 15 || numbered[6] != 11) $stop;
+    replace_key(numbered[5], numbered);
+    if (numbered[5] != 37) $stop;
+    incoming_keys[5] = 18;
+    reset_keys(numbered[5], numbered, 0);
+    if (numbered[5] != 18) $stop;
+    reset_keys(numbered[5], numbered, 1);
+    if (numbered[5] != 18) $stop;
+    alter(named["key"], named["key"], seen);
+    if (seen != 2 || named["key"] != 5) $stop;
+    indexed_words[4] = 96'h2345;
+    change_word(indexed_words[4], indexed_words[4], captured);
+    if (captured !== 96'h8765_4321_0011_2233_4455_2345 ||
+        indexed_words[4] !== 96'h8765_4321_0011_2233_4455_beef) $stop;
+    packed_item = {8'haa, 32'd30, 48'hbb};
+    alter(packed_item.value, packed_item.value, seen);
+    if (seen != 32 || packed_item !== {8'haa, 32'd35, 48'hbb}) $stop;
     r.arr[1] = new[3]; r.arr[1][2][0]=new(10); $display("%0d %0d", r.arr[1].size(), r.arr[1][2].size()); r.arr[1][2].push_back(new(4)); $display("%0d %0d", r.arr[1][2][0].x, r.arr[1][2][1].x);
     k=2; r.arr[1][k][0].x=7; $display("%0d %b", r.arr[1][2][0].x, r.arr[0].size()==0); $display("%0d", bump(r.arr[1][2][0].x)); $display("%0d",r.arr[1][2][0].x);
     r.d=new[2]; r.d[1]=new[3]; r.d[1][2]=5; r.d[1][7]=1; $display("%0d %0d", r.d[1][2], r.d[9][9]); r.s[1].push_back("a"); r.s[1]={r.s[1],"b"}; $display("%p", r.s[1]);

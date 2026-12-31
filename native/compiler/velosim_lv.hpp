@@ -670,6 +670,34 @@ inline bool lv_udp_match_sym(const Lv<1>& bit, char sym) {
     }
 }
 
+// A packed member can alias both its parent and another formal. Keep the
+// original lvalue live and splice both value and unknown planes on writes.
+template<unsigned W> struct LvRef {
+    void* ptr;
+    Idx lo{};
+    Lv<W> (*read)(void*, Idx) = nullptr;
+    void (*write)(void*, Idx, const Lv<W>&) = nullptr;
+
+    LvRef(Lv<W>& v) : ptr(&v) {}
+    template<class Parent> LvRef(Parent& parent, Idx at) : ptr(&parent), lo(at) {
+        read = [](void* raw, Idx offset) {
+            auto& p = *static_cast<Parent*>(raw);
+            if constexpr (requires { p.load(); }) return p.load().template slice_idx<W>(offset);
+            else return p.template slice_idx<W>(offset);
+        };
+        write = [](void* raw, Idx offset, const Lv<W>& v) {
+            auto& p = *static_cast<Parent*>(raw);
+            if constexpr (requires { p.load(); }) p.store(p.load().put_idx(offset, v));
+            else p = p.put_idx(offset, v);
+        };
+    }
+    Lv<W> load() const { return read ? read(ptr, lo) : *static_cast<Lv<W>*>(ptr); }
+    void store(const Lv<W>& v) {
+        if (write) write(ptr, lo, v);
+        else *static_cast<Lv<W>*>(ptr) = v;
+    }
+};
+
 } // namespace vsim_rt
 
 #endif // VELOSIM_LV_HPP
