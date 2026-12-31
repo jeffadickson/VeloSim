@@ -1,0 +1,778 @@
+{
+ "date": "2026-12-31",
+ "started": "2026-12-31T00:07:30",
+ "finished": false,
+ "machine": {
+  "name": "Optiplex7090",
+  "cpu": "Intel(R) Core(TM) i5-10505 CPU @ 3.20GHz",
+  "cores": 12,
+  "load": 1.03
+ },
+ "commits": {
+  "VeloSim": "b61956af78",
+  "velosim-frontend": "7f97ca3c62",
+  "RailwayForge": "13cd00e334",
+  "rtlmeter": "17db338a93",
+  "picorv32": "ef203c2b0a",
+  "aes": "953247a75a",
+  "sha256": "ccb3c08a2e",
+  "chacha": "c853bb3893",
+  "common_cells-1.40": "1281545696",
+  "cvfpu": "e02e0ad8d9",
+  "core_jpeg": "bb03cce45d",
+  "core_sdram_axi4": "c4becd60f0",
+  "verilog-ethernet": "77320a9471",
+  "verilog-axis": "48ff7a7e2e",
+  "common_cells": "1adcbe9310",
+  "axi": "5210dd4345",
+  "biriscv": "6af9c4be5a",
+  "ibex": "35c95d7a13"
+ },
+ "verilator": "5.050",
+ "threads": 1,
+ "compiler": "clang++-19",
+ "options": "-O3 -fvectorize -fslp-vectorize",
+ "runs": 5,
+ "designs": {
+  "FIR-direct": {
+   "program": "64 taps, 1 channel",
+   "started": "00:08",
+   "build": {
+    "velosim": {
+     "elaborate": 0.0,
+     "generate": 0.0,
+     "compile": 13.3
+    },
+    "verilator": {
+     "verilate": 0.3,
+     "compile": 36.9
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 20001
+   },
+   "speed": {
+    "velosim": {
+     "rate": 18628154.41255313,
+     "slowest": 18363195.11781623,
+     "fastest": 18702786.512169275,
+     "cycles": 71054841,
+     "seconds": 3.814,
+     "start": 0.002,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 4144763.8430581572,
+     "slowest": 3276842.2871123985,
+     "fastest": 4160413.9768653256,
+     "cycles": 18190266,
+     "seconds": 4.389,
+     "start": 0.002,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.32,
+    "windows_before": 29.0,
+    "windows_between": [
+     26.0,
+     23.0,
+     29.0,
+     18.0
+    ],
+    "others": 0.04,
+    "windows_after": 34.0
+   },
+   "hot": {
+    "samples": 943,
+    "functions": {
+     "eval_p0": 33.7,
+     "_settle_plain0": 29.2,
+     "_settle_after": 7.1,
+     "seq0": 7.0,
+     "_osc_tick": 5.4,
+     "int exercise<Vt>": 4.3,
+     "commit0": 3.9,
+     "_choose_version": 3.0,
+     "vsim_rt::SettleTimer::step": 2.7,
+     "copy_registers<Vt::NbaRegs0>": 1.9
+    },
+    "lines": {
+     "421: _settle_plain(_moved);": 29.3,
+     "615: commit0();": 11.3,
+     "599: const bool t0 = (c0 && !prev_e0_0);": 5.7,
+     "414: if (const bool _on = _timer.step(!_due && !_woken, _ctx ? _ctx->time() : 0); _on != _checks) _use_checks(_on);": 5.3,
+     "592: void eval_p0() {": 3.2,
+     "602: if (!(t0 || t1)) break;": 2.2,
+     "338: q_a19_line.put((int64_t{_i21}), static_cast<uint64_t>(a19_line[(int64_t{_i21} - 1)]));": 1.9,
+     "302: void seq0() {": 1.7,
+     "618: }": 1.5,
+     "67: void put(int64_t i, uint64_t v) { next[static_cast<size_t>(i)] = static_cast<T>(v); }": 1.5
+    }
+   }
+  },
+  "FIR-bank": {
+   "program": "32 taps, 16 channels",
+   "started": "00:09",
+   "build": {
+    "velosim": {
+     "elaborate": 0.0,
+     "generate": 0.0,
+     "compile": 13.2
+    },
+    "verilator": {
+     "verilate": 0.2,
+     "compile": 10.1
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 20001
+   },
+   "speed": {
+    "velosim": {
+     "rate": 5586891.28461009,
+     "slowest": 5527263.233346687,
+     "fastest": 5742495.428742415,
+     "cycles": 23912107,
+     "seconds": 4.28,
+     "start": 0.001,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 2867914.052901021,
+     "slowest": 2815889.8914376274,
+     "fastest": 2869565.069473504,
+     "cycles": 11808530,
+     "seconds": 4.117,
+     "start": 0.002,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.44,
+    "windows_before": 25.0,
+    "windows_between": [
+     32.0,
+     20.0,
+     30.0,
+     35.0
+    ],
+    "others": 0.04,
+    "windows_after": 25.0
+   },
+   "hot": {
+    "samples": 1053,
+    "functions": {
+     "eval_p0": 57.9,
+     "commit0": 24.5,
+     "_settle_plain0": 5.6,
+     "vsim_rt::SettleTimer::step": 2.5,
+     "put": 2.1,
+     "_settle_after": 2.0,
+     "seq0": 1.4,
+     "int exercise<Vt>": 1.3,
+     "_osc_tick": 1.1,
+     "_choose_version": 0.7
+    },
+    "lines": {
+     "91: if constexpr (Whole && sizeof(next) <= 256) now = next;": 17.7,
+     "93: first = N;": 5.2,
+     "416: q_a7_x.put((int64_t{_i195}), vsim_shr((vsim_shr(static_cast<uint64_t>(R0.s9_random), static_cast<uint64_t>(_i195)) & 0xffffULL), 0x2ULL));": 2.3,
+     "82: bool empty() const { return first >= end; }": 1.0,
+     "1096: _choose_version();": 1.0,
+     "1108: if (_moved || _woken) _settle_after(_moved);": 0.7,
+     "1746: }": 0.6,
+     "414: N0.s9_random = static_cast<uint32_t>(fn3_noise(static_cast<uint64_t>(R0.s9_random)));": 0.6,
+     "1735: try { seq15(); } catch (const ModelExit&) { if (_finished) throw; }": 0.6,
+     "1751: _osc_tick(); if (_finished) return; if (!_finished) eval_p0();": 0.6
+    }
+   }
+  },
+  "FFT-stream": {
+   "program": "1024 points, 1 sample per clock",
+   "started": "00:10",
+   "build": {
+    "velosim": {
+     "elaborate": 0.2,
+     "generate": 0.0,
+     "compile": 2.2
+    },
+    "verilator": {
+     "verilate": 0.2,
+     "compile": 10.1
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 20001
+   },
+   "speed": {
+    "velosim": {
+     "rate": 6092307.029823193,
+     "slowest": 6008325.751942963,
+     "fastest": 6111099.253847009,
+     "cycles": 26456617,
+     "seconds": 4.343,
+     "start": 0.002,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 3619705.263417599,
+     "slowest": 3569563.9649941586,
+     "fastest": 3661662.6132407757,
+     "cycles": 16431938,
+     "seconds": 4.54,
+     "start": 0.001,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.25,
+    "windows_before": 24.0,
+    "windows_between": [
+     19.0,
+     37.0,
+     18.0,
+     24.0
+    ],
+    "others": 0.03,
+    "windows_after": 29.0
+   },
+   "hot": {
+    "samples": 1348,
+    "functions": {
+     "_settle_plain0": 27.3,
+     "void Vt::_seq_group0_0<false>": 24.9,
+     "commit0": 19.2,
+     "eval_p0": 9.4,
+     "_settle_after": 2.7,
+     "seq0": 2.4,
+     "_osc_tick": 2.2,
+     "void Vt::_seq_group0_74<false>": 2.2,
+     "int exercise<Vt>": 2.1,
+     "construct_at<vsim_rt::Nba, vsim_rt::Nba>": 1.6
+    },
+    "lines": {
+     "91: if constexpr (Whole && sizeof(next) <= 256) now = next;": 3.6,
+     "93: first = N;": 2.3,
+     "82: bool empty() const { return first >= end; }": 1.4,
+     "2603: q_a237_delay_r.push_back({static_cast<uint32_t>(_t498), _t499, _t500});": 1.3,
+     "2699: q_a305_delay_r.push_back({static_cast<uint32_t>(_t556), _t557, _t558});": 1.2,
+     "2322: q_a34_delay_i.push_back({static_cast<uint32_t>(_t328), _t329, _t330});": 1.1,
+     "2651: q_a271_delay_r.push_back({static_cast<uint32_t>(_t527), _t528, _t529});": 1.0,
+     "2025: for (const Nba& w : q_a33_delay_r) a33_delay_r[w.idx] = static_cast<uint32_t>((static_cast<uint64_t>(a33_delay_r[w.idx]) & ~w.mask) | w.val);": 1.0,
+     "2055: for (const Nba& w : q_a102_delay_i) a102_delay_i[w.idx] = static_cast<uint32_t>((static_cast<uint64_t>(a102_delay_i[w.idx]) & ~w.mask) | w.val);": 0.9,
+     "2658: q_a272_delay_i.push_back({static_cast<uint32_t>(_t531), _t532, _t533});": 0.8
+    }
+   }
+  },
+  "FFT-parallel": {
+   "program": "64 points, 1 block per clock",
+   "started": "00:11",
+   "build": {
+    "velosim": {
+     "elaborate": 0.2,
+     "generate": 0.4,
+     "compile": 4.3
+    },
+    "verilator": {
+     "verilate": 0.8,
+     "compile": 14.7
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 20001
+   },
+   "speed": {
+    "velosim": {
+     "rate": 687559.1128947311,
+     "slowest": 669668.0294857512,
+     "fastest": 709149.4461542825,
+     "cycles": 2500000,
+     "seconds": 3.636,
+     "start": 0.001,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 496029.2007566806,
+     "slowest": 490296.8995771242,
+     "fastest": 500091.7947880931,
+     "cycles": 2013011,
+     "seconds": 4.058,
+     "start": 0.001,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.1,
+    "windows_before": 31.0,
+    "windows_between": [
+     40.0,
+     31.0,
+     18.0,
+     18.0
+    ],
+    "others": 0.04,
+    "windows_after": 29.0
+   },
+   "hot": {
+    "samples": 889,
+    "functions": {
+     "_settle_plain0": 75.4,
+     "seq0": 7.0,
+     "eval_p0": 6.9,
+     "library (library)": 6.2,
+     "put": 0.9,
+     "_settle_after": 0.7,
+     "_osc_tick": 0.6,
+     "_settle_part3": 0.3,
+     "commit0": 0.3,
+     "vsim_sext_c": 0.2
+    },
+    "lines": {
+     "2594: q_a2_ii.put((int64_t{_i1037}), (static_cast<uint64_t>(vsim_sext((vsim_slice_shr(static_cast<uint64_t>(s12_s), static_cast<int64_t>(16)) & 0xffffULL), 16)) & 0x3ffffULL));": 2.0,
+     "2592: s12_s = static_cast<uint32_t>((static_cast<uint64_t>(s12_s) ^ (vsim_shl(static_cast<uint64_t>(s12_s), 0x5ULL) & 0xffffffffULL)));": 1.9,
+     "2593: q_a1_ir.put((int64_t{_i1037}), (static_cast<uint64_t>(vsim_sext((vsim_slice_shr(static_cast<uint64_t>(s12_s), static_cast<int64_t>(0)) & 0xffffULL), 16)) & 0x3ffffULL));": 0.9,
+     "2591: s12_s = static_cast<uint32_t>((static_cast<uint64_t>(s12_s) ^ vsim_shr(static_cast<uint64_t>(s12_s), 0x11ULL)));": 0.9,
+     "17591: try { seq127(); } catch (const ModelExit&) { if (_finished) throw; }": 0.7,
+     "17521: try { seq57(); } catch (const ModelExit&) { if (_finished) throw; }": 0.3,
+     "17654: try { seq190(); } catch (const ModelExit&) { if (_finished) throw; }": 0.3,
+     "13935: s2627_sr = static_cast<uint32_t>(((static_cast<uint64_t>(vsim_sar(vsim_sext((((static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(s2621_ar), 18)) & 0x7ffffULL) + (static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(s2623_br), 18)) & 0x": 0.2,
+     "16003: s3276_si = static_cast<uint32_t>(((static_cast<uint64_t>(vsim_sar(vsim_sext((((static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(s3270_ai), 18)) & 0x7ffffULL) + (static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(s3272_bi), 18)) & 0x": 0.2,
+     "14025: s3437_sr = static_cast<uint32_t>(((static_cast<uint64_t>(vsim_sar(vsim_sext((((static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(s3431_ar), 18)) & 0x7ffffULL) + (static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(s3433_br), 18)) & 0x": 0.2
+    }
+   }
+  },
+  "RV32I": {
+   "program": "Fibonacci loop",
+   "started": "00:12",
+   "build": {
+    "velosim": {
+     "elaborate": 0.0,
+     "generate": 0.0,
+     "compile": 3.2
+    },
+    "verilator": {
+     "verilate": 0.3,
+     "compile": 42.3
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 70034
+   },
+   "speed": {
+    "velosim": {
+     "rate": 7492219.0821881695,
+     "slowest": 7278484.51152996,
+     "fastest": 7552376.673626988,
+     "cycles": 32309513,
+     "seconds": 4.312,
+     "start": 0.002,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 4572240.249709652,
+     "slowest": 4555706.66757117,
+     "fastest": 4608761.5618467,
+     "cycles": 19609520,
+     "seconds": 4.289,
+     "start": 0.001,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.04,
+    "windows_before": 30.0,
+    "windows_between": [
+     24.0,
+     25.0,
+     30.0,
+     22.0
+    ],
+    "others": 0.03,
+    "windows_after": 25.0
+   },
+   "hot": {
+    "samples": 1090,
+    "functions": {
+     "eval_p0": 17.8,
+     "eval": 13.5,
+     "_settle_plain0": 11.5,
+     "_coro_settle": 7.8,
+     "_coro_check_triggers": 5.0,
+     "_settle": 5.0,
+     "void Vt::_seq_group0_0<false>": 4.9,
+     "vsim_rt::VResumeBatch::resume_all": 4.4,
+     "int exercise<Vt>": 3.9,
+     "call_after": 3.2
+    },
+    "lines": {
+     "409: _coro_sched.call_after(_coro_now(), 5ULL, [](void* m) { static_cast<_Self*>(m)->_clock_0(); }, this, _clock_0_touches);": 6.1,
+     "873: const bool _wait = _held || !_coro_quiet();": 3.8,
+     "680: s65_wb_data = static_cast<uint32_t>(((static_cast<uint64_t>(s49_is_lui) != 0) ? static_cast<uint64_t>(s38_imm_u) : ((static_cast<uint64_t>(s50_is_auipc) != 0) ? ((static_cast<uint64_t>(R0.s20_pc) + static_cast<uint64_t>(s38_imm_u)) & 0xffff": 2.9,
+     "999: if (!_moved && _coro_sched.clock_alone(_now)) {": 2.7,
+     "295: _settle();": 2.6,
+     "1023: if (!_finishing && _coro_sched.has_timed_at(_now)) { _coro_sched.resume_timed(_now); _coro_settle(); continue; }": 2.2,
+     "338: if (_coro_busy() && !_finishing && _coro_resume_triggers()) _s = true;": 2.1,
+     "904: _settle();": 1.9,
+     "288: bool eventsPending() const { return nextTimeSlot() != ~0ULL; }": 1.8,
+     "848: q_a28_regs.commit(a28_regs);": 1.7
+    }
+   }
+  },
+  "PicoRV32": {
+   "program": "Dhrystone",
+   "started": "00:13",
+   "build": {
+    "velosim": {
+     "elaborate": 0.1,
+     "generate": 0.1,
+     "compile": 3.6
+    },
+    "verilator": {
+     "verilate": 0.6,
+     "compile": 37.5
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 201246
+   },
+   "speed": {
+    "velosim": {
+     "rate": 5541075.041372791,
+     "slowest": 5513566.696435295,
+     "fastest": 5641408.8960165335,
+     "cycles": 24676679,
+     "seconds": 4.453,
+     "start": 0.002,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 3819490.1474925685,
+     "slowest": 3778579.5283466135,
+     "fastest": 3843563.391953257,
+     "cycles": 15987767,
+     "seconds": 4.186,
+     "start": 0.003,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 0.88,
+    "windows_before": 42.0,
+    "windows_between": [
+     30.0,
+     29.0,
+     32.0,
+     24.0
+    ],
+    "others": 0.04,
+    "windows_after": 29.0
+   },
+   "hot": {
+    "samples": 1117,
+    "functions": {
+     "_settle_plain0": 17.8,
+     "eval_p0": 14.4,
+     "commit0": 12.3,
+     "eval": 10.6,
+     "seq6": 9.7,
+     "_seq_group0_0": 8.1,
+     "_settle": 7.0,
+     "_coro_check_triggers": 3.9,
+     "int exercise<Vt>": 3.3,
+     "seq0": 2.4
+    },
+    "lines": {
+     "3690: vsim_rt::copy_registers<NbaRegs0>(R0, N0);": 7.9,
+     "928: _coro_sched.call_after(_coro_now(), 5000ULL, [](void* m) { static_cast<_Self*>(m)->_clock_0(); }, this, _clock_0_touches);": 4.5,
+     "3756: _settle();": 4.2,
+     "3725: const bool _wait = _held || !_coro_quiet();": 2.9,
+     "801: _settle();": 2.5,
+     "3691: if (!q_a4_memory.empty()) {": 2.3,
+     "5016: if (!_finishing && _coro_sched.has_timed_at(_now)) { _coro_sched.resume_timed(_now); _coro_settle(); continue; }": 1.9,
+     "4992: if (!_moved && _coro_sched.clock_alone(_now)) {": 1.9,
+     "3718: _seq_group0_83();": 1.8,
+     "795: uint64_t nextTimeSlot() const { return _finished ? ~0ULL : _coro_sched.next_time(_coro_now()); }": 1.2
+    }
+   }
+  },
+  "Servant": {
+   "program": "cmark",
+   "started": "00:14",
+   "build": {
+    "velosim": {
+     "elaborate": 0.1,
+     "generate": 0.1,
+     "compile": 4.1
+    },
+    "verilator": {
+     "verilate": 0.2,
+     "compile": 11.5
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 53738
+   },
+   "speed": {
+    "velosim": {
+     "rate": 3143231.9004121087,
+     "slowest": 3036394.182579406,
+     "fastest": 3156466.8466630126,
+     "cycles": 12944115,
+     "seconds": 4.118,
+     "start": 0.002,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 2869273.740730527,
+     "slowest": 2804674.5253237346,
+     "fastest": 2876668.0867271754,
+     "cycles": 12620337,
+     "seconds": 4.398,
+     "start": 0.002,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.04,
+    "windows_before": 18.0,
+    "windows_between": [
+     31.0,
+     27.0,
+     28.0,
+     25.0
+    ],
+    "others": 0.03,
+    "windows_after": 25.0
+   },
+   "hot": {
+    "samples": 1052,
+    "functions": {
+     "_settle_plain0": 26.3,
+     "commit0": 16.2,
+     "eval_p0": 10.0,
+     "void Vt::_seq_group0_0<false>": 9.3,
+     "eval": 6.7,
+     "_coro_settle": 6.1,
+     "_settle": 4.1,
+     "_settle_part0": 3.1,
+     "_settle_after": 2.3,
+     "_coro_check_triggers": 1.9
+    },
+    "lines": {
+     "2685: vsim_rt::copy_registers<NbaRegs0>(R0, N0);": 11.9,
+     "2686: if (!q_a64_mem.empty()) {": 2.2,
+     "2447: _choose_version();": 1.9,
+     "1011: _coro_sched.call_after(_coro_now(), 31ULL, [](void* m) { static_cast<_Self*>(m)->_clock_0(); }, this, _clock_0_touches);": 1.9,
+     "915: _coro_check_triggers();": 1.7,
+     "2721: const bool _wait = _held || !_coro_quiet();": 1.6,
+     "897: _coro_check_triggers();": 1.5,
+     "884: if (!_coro_sched.busy) {": 1.1,
+     "3228: if (!_finishing && _coro_sched.has_timed_at(_now)) { _coro_sched.resume_timed(_now); _coro_settle(); continue; }": 1.1,
+     "2870: R0.s210_wdata0_r = static_cast<uint8_t>(((vsim_slice_shr(static_cast<uint64_t>(_o210), static_cast<int64_t>(1)) & 0x1ULL) | (static_cast<uint64_t>(s658_o_wdata0) << 1)));": 1.1
+    }
+   }
+  },
+  "VeeR-EH1": {
+   "program": "cmark",
+   "started": "00:15",
+   "build": {
+    "velosim": {
+     "elaborate": 1.8,
+     "generate": 4.1,
+     "compile": 11.3
+    },
+    "verilator": {
+     "verilate": 5.9,
+     "compile": 22.1
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 1044
+   },
+   "speed": {
+    "velosim": {
+     "rate": 254807.60369273796,
+     "slowest": 253897.5139086096,
+     "fastest": 260535.59754106207,
+     "cycles": 1202711,
+     "seconds": 4.72,
+     "start": 0.023,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 184291.1324214099,
+     "slowest": 180409.80161252784,
+     "fastest": 187505.1335350944,
+     "cycles": 830956,
+     "seconds": 4.509,
+     "start": 0.063,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.01,
+    "windows_before": 18.0,
+    "windows_between": [
+     15.0,
+     24.0,
+     17.0,
+     30.0
+    ],
+    "others": 0.05,
+    "windows_after": 26.0
+   },
+   "hot": {
+    "samples": 1197,
+    "functions": {
+     "mark_readers<unsigned short, 3776UL, 1426UL, 1430UL>": 6.3,
+     "_settle_part27": 6.2,
+     "_settle_part10": 3.6,
+     "_settle_part19": 2.9,
+     "_settle_part20": 2.9,
+     "void vsim_rt::commit_groups<false, Vt::NbaRegs0, 163ul, 1426ul, 1430ul>": 2.8,
+     "_settle_part42": 2.8,
+     "eval_p0": 2.7,
+     "_settle_part9": 2.7,
+     "_seq_group0_0": 2.4
+    },
+    "lines": {
+     "69965: N0.s26546_memdata = static_cast<uint64_t>((static_cast<uint64_t>(vsim_map_rd(a26545_mem, static_cast<uint64_t>(static_cast<uint64_t>(s16888_lsu_axi_araddr)))) | (static_cast<uint64_t>(vsim_map_rd(a26545_mem, static_cast<uint64_t>(((static_c": 2.1,
+     "46607: s22352_dec_csr_rddata_d = static_cast<uint32_t>(((static_cast<uint64_t>((((static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>(((((static_cast<uint64_t>(!(((static_cast<uint64_t>(s20656_dec_csr_rdaddr_d) >> 11) & 1ULL) != 0)) & ": 1.9,
+     "41797: s19550_w0v = static_cast<uint32_t>((static_cast<uint64_t>(s19550_w0v) & ~_t27233) | (((static_cast<uint64_t>((static_cast<uint64_t>(s20629_dec_i0_wen_wb) & static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint64_t>(s20628_dec_i0_wadd": 0.7,
+     "544: else return std::less<K>{}(x, y);": 0.4,
+     "68452: _now28045_ = static_cast<uint8_t>(((static_cast<uint64_t>(s22461_mgpmc) * 0x3ULL) & (((static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint64_t>(s22537_mhpme5))) == 0x1ULL) * 0x3ULL) & 0x1ULL) | ((static_cast<u": 0.4,
+     "464: static inline uint64_t vsim_bit(uint64_t v, int64_t i) { return (i >= 0 && i < 64) ? ((v >> i) & 1u) : 0ULL; }": 0.3,
+     "49062: { const vsim_rt::Wide<136> _t29461 = ((((vsim_rt::rep_u64<136>((((static_cast<uint64_t>(s25929_ic_rd_hit_q) >> 0) & 1ULL) | static_cast<uint64_t>(s6070_ic_sel_premux_data)), 1, 136) & ((vsim_rt::Wide<136>::zero().put_u64(0, 32, static_cast<": 0.3,
+     "299: uint64_t get64(int64_t pos) const { if (pos < 0) return pos <= -64 ? 0ULL : (w[0] << static_cast<unsigned>(-pos)); if (pos >= static_cast<int64_t>(Bits)) return 0; const unsigned wi = static_cast<unsigned>(pos >> 6), off = static_cast<unsig": 0.3,
+     "38031: s12492_i0_rs1_d = static_cast<uint32_t>(((static_cast<uint64_t>(((((((~static_cast<uint64_t>(s20636_dec_i0_rs1_bypass_en_d)) & 0x1ULL) * 0xffffffffULL) & ((static_cast<uint64_t>(R0.s20378_dout) != 0) ? static_cast<uint64_t>(static_cast<uint": 0.3,
+     "58646: void eval_p0() {": 0.3
+    }
+   }
+  },
+  "XuanTie-E902": {
+   "program": "cmark",
+   "started": "00:16",
+   "build": {
+    "velosim": {
+     "elaborate": 1.3,
+     "generate": 2.8,
+     "compile": 12.0
+    },
+    "verilator": {
+     "verilate": 5.0,
+     "compile": 14.7
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 5393
+   },
+   "speed": {
+    "velosim": {
+     "rate": 481162.4285296149,
+     "slowest": 478603.67618330516,
+     "fastest": 493602.09735135577,
+     "cycles": 2153505,
+     "seconds": 4.476,
+     "start": 0.009,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 331487.06177101395,
+     "slowest": 324351.52308857685,
+     "fastest": 334688.7446303213,
+     "cycles": 1484530,
+     "seconds": 4.478,
+     "start": 0.014,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 0.91,
+    "windows_before": 27.0,
+    "windows_between": [
+     25.0,
+     18.0,
+     30.0,
+     19.0
+    ],
+    "others": 0.05,
+    "windows_after": 22.0
+   },
+   "hot": {
+    "samples": 1109,
+    "functions": {
+     "eval_p0": 10.0,
+     "_settle_part15": 6.9,
+     "_settle_part0": 6.0,
+     "_settle_part17": 3.8,
+     "_settle_part26": 3.8,
+     "void vsim_rt::commit_groups<false, Vt::NbaRegs0, 89ul, 942ul, 1455ul>": 3.6,
+     "_settle_part16": 3.6,
+     "_settle_part19": 3.4,
+     "_settle_part20": 3.4,
+     "_settle_after": 3.1
+    },
+    "lines": {
+     "92256: if ((_now & 0x20000ULL)) _clocked81();": 0.6,
+     "86308: { const uint64_t _new = -static_cast<uint64_t>((_moved & 0x4000000000000000ULL) != 0); _run[26] |= _new & 0x40ULL; _run[27] |= _new & 0xdULL; _run[28] |= _new & 0x20ULL; }": 0.6,
+     "6541: _settle();": 0.5,
+     "6735: _coro_sched.call_after(_coro_now(), 50ULL, [](void* m) { static_cast<_Self*>(m)->_clock_0(); }, this, _clock_0_touches);": 0.5,
+     "78321: s2185_decd_inst_wfi = static_cast<uint8_t>(static_cast<uint64_t>((static_cast<uint64_t>((static_cast<uint64_t>(s2214_decd_sys) != 0) && (static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint64_t>(s2135_decd_func3)) == 0x0ULL) != 0)) ": 0.5,
+     "78235: s6348_had_ifu_inst_bkpt_dbq_req = static_cast<uint8_t>(static_cast<uint64_t>((static_cast<uint64_t>((static_cast<uint64_t>((static_cast<uint64_t>((static_cast<uint64_t>((static_cast<uint64_t>((static_cast<uint64_t>((static_cast<uint64_t>(s6": 0.5,
+     "91730: int eval_p0() {": 0.5,
+     "91866: if ((_now & 0x4000ULL)) _clocked14();": 0.5,
+     "91752: const uint64_t _levels = static_cast<uint64_t>(c0) | static_cast<uint64_t>(c1) << 1 | static_cast<uint64_t>(c2) << 2 | static_cast<uint64_t>(c3) << 3 | static_cast<uint64_t>(c4) << 4 | static_cast<uint64_t>(c5) << 5 | static_cast<uint64_t>(": 0.5,
+     "106362: if (!_finishing && _coro_sched.has_timed_at(_now)) { _coro_sched.resume_timed(_now); _coro_settle(); continue; }": 0.4
+    }
+   }
+  }
+ },
+ "not_run": [],
+ "notes": []
+}
