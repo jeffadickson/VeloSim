@@ -2,6 +2,48 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Resizable element references and mixed collection calls
+
+Use the existing C# frontend from main. Rebuild velosim_csharp_uhdm,
+velosim_cc, the native Hunter executable, its precompiled headers and
+the Release RandomDesigns generator. A call passing data[i++] and
+data[0] by ref with i initially zero used to increment twice, read an
+old value through the second reference and lose a write on return.
+A push_front in the callee used to redirect a write to the new front.
+
+In cpp_codegen.cpp live_refs requires at least one scalar ref. Collection
+formals use sequence_argument or gen_arr_arg. Copy input arguments at
+binding and keep separate output/inout storage when an element alias can
+also reach the collection. In four-state calls matching whole fixed ref
+arrays bind directly, while input arrays in those calls take snapshots.
+Keep collection-only calling conventions separate.
+
+In the two-state compatibility runtime, element_ref builds a stack-local
+VElementRef. cpp_codegen_places.inc retains the root and selectors when
+nested arrays are turned into synthetic variables. Evaluate each selector
+once, before entering the routine. VScalarRef with a non-null pointer and
+zero byte count resolves the selected element on access. Recheck bounds
+and identity at each dimension. A deque end operation can shift an element
+without moving its storage, so relocate by address only on a mismatch.
+No reference to an erased element is dereferenced. Keep the view in the
+ordinary call lambda and never pass its address beyond that lifetime.
+
+Run compiler_tests element_references plus the recordrows and
+xvalues_4state probes. Hunter seeds ending in 56 use --with array-refs
+--against nofold or another two-state partner. Seeds ending in 50 also
+check a scalar alias with a fixed array ref and an input snapshot in both
+state modes. Run tools/RandomDesigns/test_lookups.py with VFE and READER.
+It hides Verilator and injects faults 57 through 60 for an alias redirected
+to an equal neighbor, a live read instead of a snapshot, a wrong queue
+observation and a lost nested increment. Each must save the failing design.
+
+Scope: ordinary integral scalar references up to 64 bits into dynamic
+arrays and queues. Four-state models still lack resizable collections.
+The view handles end operations on queues, not every possible middle
+insertion or deletion. Address reuse cannot identify a removed and
+recreated element between accesses. Wide elements, packed slices,
+associative elements and references across suspension need separate work.
+
 ## Scalar ref arguments and aliasing
 
 Use velosim-frontend main with task defaults (#154). The C# graph already
@@ -35,10 +77,8 @@ The untimedmailbox probe caught a compile failure when try_get received
 a VScalarRef instead of the native _MbElem& expected by the runtime.
 Run that probe as well as the ordinary task regressions.
 
-Scope is ordinary scalar storage. The two-state fallback for elements
-that can move during a resize still uses copyback. Do not retain a raw
-pointer into a resizable row. Next cover aliases into those rows, packed
-subfields and calls mixing scalar refs with collection formals. Coroutine,
+For resizable elements and calls mixing collection and scalar arguments,
+see the section above. Coroutine,
 DPI and interface call paths have separate calling conventions.
 
 ## Task defaults and output copyback

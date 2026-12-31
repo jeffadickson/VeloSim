@@ -513,6 +513,8 @@ static Args generator(long seed) {
     if (seed % 100 == 6) return csharp() + Args{std::to_string(seed), "--with", "lookups"};
     // Seeds ending in 50 compare both state models, including class handles in records.
     if (seed % 100 == 50) return csharp() + Args{std::to_string(seed), "--with", "mixed-records"};
+    // Dynamic arrays and queues use a two-state partner.
+    if (seed % 100 == 56) return csharp() + Args{std::to_string(seed), "--with", "array-refs"};
     if (hardware(seed)) return csharp() + Args{std::to_string(seed), "--with", "hardware"};
     const Plan p = plan(seed);
     return csharp() + Args{std::to_string(seed), "--size", p.size == 0.9 ? "0.9" : "0.3"} + (p.four ? Args{"--four"} : p.plain ? Args{"--plain"} : Args{});

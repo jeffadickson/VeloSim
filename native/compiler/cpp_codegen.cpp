@@ -8962,7 +8962,7 @@ protected:
     }
 
     // Scalar refs share the caller's storage. Keep the existing specialized
-    // calling conventions for collections, foreign calls and suspended tasks.
+    // calling conventions for foreign calls and suspended tasks.
     bool live_refs(const Fn* f) const {
         // Built-ins such as mailbox.try_get have native C++ signatures.
         const Cls* owner = f->owner_cls;
@@ -8970,11 +8970,14 @@ protected:
         if (std::ranges::find(f->param_dirs, 4) == f->param_dirs.end() || !f->bindings.empty() || f->is_ctor ||
             f->is_dpi_import || f->is_dpi_export || coro_fns_.contains(f) ||
             (!compat() && (f->is_virtual || (f->owner_cls && f->owner_cls->is_interface)))) return false;
+        bool scalar = false;
         for (size_t i = 0; i < f->params.size(); ++i) {
             const Sig* p = f->params[i];
-            if (p->parr || p->string_record || (f->param_dirs[i] != 1 && (p->vkind || p->mixed_record))) return false;
+            if (p->parr) continue;
+            if (p->string_record || (f->param_dirs[i] != 1 && (p->vkind || p->mixed_record))) return false;
+            if (f->param_dirs[i] == 4) scalar = true;
         }
-        return true;
+        return scalar;
     }
 
     bool bind_call_inputs(Fn* f, std::span<Node* const> args) const {
@@ -9006,6 +9009,45 @@ protected:
         return nullptr;
     }
 
+    // Capture selectors in source order, once. A view lives in the call
+    // lambda, never in a suspended task frame or in the container itself.
+    std::string element_ref(Node* dest, const LV& lv, std::string& prep) {
+        if (!dest || lv.slice) return {};
+        const auto bind = [&](const std::string& storage, const std::string& path) {
+            const auto view = tmp();
+            prep += "vsim_rt::VElementRef " + view + "{" + storage + ", std::array{" + path + "}}; ";
+            return view + ".ref()";
+        };
+        if (lv.sig && lv.sig->place) {
+            const auto it = element_places_.find(lv.sig);
+            if (it != element_places_.end()) return bind(it->second.first, it->second.second);
+        }
+        if (dest->object_type() != OT::BitSelect) return {};
+        std::vector<Node*> rows;
+        Arr* a = sequence_chain_arr(dest, rows);
+        std::string storage, path;
+        if (a && rows.size() == a->axes.size()) {
+            storage = acc_arr(a);
+            for (size_t k = 0; k < rows.size(); ++k) {
+                if (k) path += ", ";
+                path += "static_cast<size_t>(" + axis_offset_at(a, k, rows[k]) + ")";
+            }
+        } else if (lv.arr && (lv.arr->akind == 1 || lv.arr->akind == 2) && lv.inner.empty()) {
+            a = lv.arr;
+            storage = selected_storage(dest, a);
+            path = "static_cast<size_t>(" + lv.idx + ")";
+        } else return {};
+        const std::string member = "->" + a->cpp;
+        if (storage.ends_with(member) && !storage.starts_with("_g_top->")) {
+            const auto keep = tmp();
+            prep += "auto " + keep + " = " + storage.substr(0, storage.size() - member.size()) + "; ";
+            storage = keep + member;
+        }
+        if (cur_rw_) cur_rw_->reads.insert(a->id);
+        note_write(a->id);
+        return bind(storage, path);
+    }
+
     // Materialize the converted values before evaluating any dependent default.
     // A method's receiver is held for its default helpers and the call itself.
     std::string bound_call(Fn* f, std::span<Node* const> args, std::string call,
@@ -9018,6 +9060,19 @@ protected:
             const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
             const auto name = tmp();
             if (i) call += ", ";
+            if (p->parr) {
+                const auto arg = sequence_input(f, i) ? sequence_argument(args[i], p, args[i])
+                                                       : gen_arr_arg(args[i], p, dir, args[i]);
+                if (dir == 1) {
+                    prep += array_argument(p->parr) + " " + name + " = " + arg + "; ";
+                    call += "std::move(" + name + ")";
+                } else {
+                    prep += "auto& " + name + " = " + arg + "; ";
+                    call += name;
+                }
+                bound.emplace(p, name);
+                continue;
+            }
             if (dir == 1) {
                 const auto value = call_marker(args[i]) ? default_argument(p, args[i], &bound) : gen_input_arg(p, args[i]);
                 prep += sig_cpp_type(p) + " " + name + " = " + value + "; ";
@@ -9028,12 +9083,21 @@ protected:
                 Node* dest = indexed_default ? ref1(p->node, "Expr") : args[i];
                 LV lv;
                 if (!field) lv = parse_lv(dest);
-                if (indexed_default && lv.arr && !lv.arr->akind && !lv.slice) {
+                if (indexed_default && lv.arr && (!lv.arr->akind || dir == 4) && !lv.slice) {
                     std::vector<std::string> temps;
                     for (size_t k = 0; k < i; ++k) temps.push_back(bound.at(f->params[k]));
                     lv.idx = bound_default(f, p, args[i], temps, [&](Node*) { return lv.idx; });
                 }
                 if (dir == 4) {
+                    if (p->is_scalar_ref && !field) {
+                        const auto view = element_ref(dest, lv, prep);
+                        if (!view.empty()) {
+                            prep += "auto " + name + " = " + view + "; ";
+                            call += name;
+                            bound.emplace(p, name + ".load()");
+                            continue;
+                        }
+                    }
                     std::string target;
                     bool forwarded = false;
                     if (field) target = receiver + field->cpp;
@@ -9060,8 +9124,8 @@ protected:
                         prep += "std::remove_reference_t<decltype(" + array + "[0])> " + scratch + "{}; ";
                         target = "(" + offset + " < " + std::to_string(lv.arr->depth) + "ULL ? " + array + "[" + offset + "] : " + scratch + ")";
                     } else {
-                        // A resizable row can move during the call. Retain the
-                        // previous copyback path until it has a stable view.
+                        // Keep copyback for non-addressable selections such as
+                        // slices and for types without a scalar view.
                         target = tmp();
                         prep += ty(p->w) + " " + target + " = " + gen_input_arg(p, dest) + "; ";
                         emit_store(lv, copy_out_formal(p, dest, target, lv.w), false, comb, post, 0);
@@ -26243,7 +26307,7 @@ protected:
             const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
             return dir == 1 && !p->parr && !p->is_static_formal && (p->vkind == 3 || p->vkind == 2) && writes_name(body, p->cpp);
         };
-        const bool shared = only_way_to_arguments(f, body);
+        const bool shared = !live_refs(f) && only_way_to_arguments(f, body);
         const auto own_array = [&](size_t i) {
             const Sig* p = f->params[i];
             return p->parr && !p->is_static_formal && !shared && (f->param_dirs[i] == 2 || f->param_dirs[i] == 3);
@@ -39058,7 +39122,7 @@ EmitResult Gen::run() {
     if (compat() && !opts_.four_state) for (auto& f : fns_) {
         if (!live_refs(f.get())) continue;
         for (size_t i = 0; i < f->params.size(); ++i)
-            if (f->param_dirs[i] == 4 && f->params[i]->w <= 64) f->params[i]->is_scalar_ref = true;
+            if (f->param_dirs[i] == 4 && !f->params[i]->parr && f->params[i]->w <= 64) f->params[i]->is_scalar_ref = true;
     }
     if ((has_named_events_ || has_ipc_) && !use_coro_) {
         calendar_limit(top_node_, "named events and IPC primitives require two-state coroutine execution");

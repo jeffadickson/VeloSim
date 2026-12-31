@@ -7,9 +7,13 @@
         Arr* arr = nullptr; // Describes an array.
         std::string expr;
         std::string grown; // If a store can append to a queue on the way here: that queue and the indexes, as arguments
+        // Keep the original collection and selectors for ordinary ref calls.
+        // The synthetic scalar alone would hide that the row can move.
+        std::string ref_root, ref_indices;
         bool ok() const { return sig || arr; }
     };
 
+    std::unordered_map<const Sig*, std::pair<std::string, std::string>> element_places_;
     std::vector<std::unique_ptr<Sig>> place_sigs_;
     std::vector<std::unique_ptr<Arr>> place_arrs_;
 
@@ -89,6 +93,10 @@
             out.expr = use == ElementUse::read ? "vsim_map_ref(" + base.expr + ", " + key + ")" : base.expr + "[" + subscript(key) + "]";
         } else {
             std::string offset = a->akind ? key : "(" + arr_index_i64(base.arr, index, select) + ") - (" + std::to_string(a->lo) + "LL)";
+            if (use == ElementUse::assign && (a->akind || a->row || !base.ref_root.empty())) {
+                out.ref_root = base.ref_root.empty() ? base.expr : base.ref_root;
+                out.ref_indices = base.ref_indices + (base.ref_indices.empty() ? "" : ", ") + "static_cast<size_t>(" + offset + ")";
+            }
             const bool append = a->akind == 2 && use == ElementUse::assign;
             if (append || !base.grown.empty()) out.grown = (base.grown.empty() ? base.expr : base.grown) + ", " + offset;
             out.expr = base.grown.empty() ? record_element_ref(base.expr, offset, append) : "vsim_rt::grown_element(" + out.grown + ")";
@@ -515,7 +523,8 @@
                 var->set_int("VpiSize", copy.w);
                 if (Node* ts = ref1(type, "Typespec")) var->set_ref("Typespec", ts);
             }
-            sig_by_node_[var] = place_sig(std::move(copy));
+            Sig* sig = sig_by_node_[var] = place_sig(std::move(copy));
+            if (!place.ref_root.empty()) element_places_.emplace(sig, std::pair{place.ref_root, place.ref_indices});
         } else {
             place_arrs_.push_back(std::make_unique<Arr>(*place.arr));
             Arr* copy = place_arrs_.back().get();

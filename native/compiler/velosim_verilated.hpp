@@ -5013,6 +5013,8 @@ private:
 // Trivially copyable pointer+width view for SystemVerilog `ref` / `const ref`
 // scalar task arguments across coroutine suspension boundaries.
 struct VScalarRef {
+    // Zero bytes with a non-null pointer denotes a call-local element view.
+    struct View { VScalarRef (*resolve)(View*) noexcept; };
     void* ptr = nullptr;
     uint8_t bytes = 0;
 
@@ -5028,6 +5030,7 @@ struct VScalarRef {
             case 2: return static_cast<uint64_t>(*reinterpret_cast<const uint16_t*>(ptr));
             case 4: return static_cast<uint64_t>(*reinterpret_cast<const uint32_t*>(ptr));
             case 8: return *reinterpret_cast<const uint64_t*>(ptr);
+            case 0: return static_cast<View*>(ptr)->resolve(static_cast<View*>(ptr)).load();
             default: return 0ULL;
         }
     }
@@ -5039,8 +5042,50 @@ struct VScalarRef {
             case 2: *reinterpret_cast<uint16_t*>(ptr) = static_cast<uint16_t>(v); break;
             case 4: *reinterpret_cast<uint32_t*>(ptr) = static_cast<uint32_t>(v); break;
             case 8: *reinterpret_cast<uint64_t*>(ptr) = v; break;
+            case 0: static_cast<View*>(ptr)->resolve(static_cast<View*>(ptr)).store(v); break;
             default: break;
         }
+    }
+};
+
+// An ordinary call owns this view until return, including nested calls.
+// Never dereference a cached element pointer. A deque can shift an existing
+// element on push_front/pop_front, and an entire dynamic row can disappear.
+template<class Root, size_t Rank>
+struct VElementRef : VScalarRef::View {
+    Root& root;
+    std::array<size_t, Rank> indices;
+    std::array<uintptr_t, Rank> identities{};
+    bool live = true;
+
+    static VScalarRef resolve_element(View* self) noexcept {
+        auto& view = *static_cast<VElementRef*>(self);
+        return view.template find<0>(view.root);
+    }
+
+    VElementRef(Root& r, std::array<size_t, Rank> path)
+        : View{resolve_element}, root(r), indices(path) { find<0>(root); }
+
+    VScalarRef ref() noexcept { return {static_cast<View*>(this), 0}; }
+
+    template<size_t I, class C>
+    VScalarRef find(C& c) noexcept {
+        if (!live) return {};
+        auto& i = indices[I];
+        auto& identity = identities[I];
+        const auto matches = [&](size_t pos) {
+            return pos < c.size() && (!identity || reinterpret_cast<uintptr_t>(&c[pos]) == identity);
+        };
+        if (!matches(i)) {
+            // End insertions and removals on a deque preserve references.
+            if constexpr (requires { c.pop_front(); }) {
+                if (identity) for (i = 0; i < c.size() && !matches(i); ++i) {}
+            }
+            if (!matches(i)) { live = false; return {}; }
+        }
+        if (!identity) identity = reinterpret_cast<uintptr_t>(&c[i]);
+        if constexpr (I + 1 == Rank) return VScalarRef::of(c[i]);
+        else return find<I + 1>(c[i]);
     }
 };
 

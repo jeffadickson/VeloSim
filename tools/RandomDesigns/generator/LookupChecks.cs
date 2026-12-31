@@ -18,6 +18,56 @@ static class LookupChecks
     public static string Design(BigInteger seed, bool objects = false) =>
         $"// lookup checks, seed {seed}, with {(objects ? "mixed-records" : "lookups")}\nmodule t;\n{Block(new Choices(seed), objects: objects)}\nendmodule\n";
 
+    // Dynamic storage needs a two-state partner. Keep the literal oracle
+    // and the same failure/completion protocol as the fixed lookup checks.
+    public static string ArrayRefs(BigInteger seed)
+    {
+        var random = new Choices(seed);
+        int start = random.Between(1, 60000), delta = random.Between(1, 200);
+        int slot = random.Between(0, 1), other = 1 - slot;
+        int front = random.Between(1, 255);
+        return $$"""
+            // lookup checks, seed {{seed}}, with array-refs
+            module t;
+              int data[], fifo[$], rows[][], i, seen;
+              task automatic pair(ref int a, ref int b, output int observed);
+                a += {{delta}}; observed = b; b += 1;
+              endtask
+              function automatic int mixed(ref int a, ref int live[], input int snapshot[]);
+                a += {{delta}};
+                mixed = live[{{slot}}] + snapshot[{{slot}}];
+                live[{{slot}}] += 1;
+              endfunction
+              task automatic shift(ref int a, ref int q[$], output int observed);
+                q.push_front({{front}});
+                a += {{delta}}; observed = q[1]; q[1] += 1;
+              endtask
+              initial begin
+                data = new[2]; data[0] = {{start}}; data[1] = {{start}};
+                i = {{slot}};
+                pair(data[i++], data[{{slot}}], seen);
+                if (seen !== {{start + delta}} || data[{{slot}}] !== {{start + delta + 1}} ||
+                    data[{{other}}] !== {{start}} || i !== {{slot + 1}})
+                  $display("RULE lookup dynamic alias %0d %0d %0d %0d", seen, data[0], data[1], i);
+                seen = mixed(data[{{slot}}], data, data);
+                if (seen !== {{2 * start + 3 * delta + 2}} || data[{{slot}}] !== {{start + 2 * delta + 2}})
+                  $display("RULE lookup mixed arguments %0d %0d", seen, data[{{slot}}]);
+                fifo.push_back({{start}});
+                shift(fifo[0], fifo, seen);
+                if (seen !== {{start + delta}} || fifo[0] !== {{front}} || fifo[1] !== {{start + delta + 1}})
+                  $display("RULE lookup queue shift %0d %0d %0d", seen, fifo[0], fifo[1]);
+                rows = new[1]; rows[0] = new[2]; rows[0][{{slot}}] = {{start}};
+                i = 0;
+                pair(rows[i++][{{slot}}], rows[0][{{slot}}], seen);
+                if (seen !== {{start + delta}} || rows[0][{{slot}}] !== {{start + delta + 1}} || i !== 1)
+                  $display("RULE lookup nested alias %0d %0d", seen, i);
+                $display("LOOKUPS_DONE");
+                $finish;
+              end
+            endmodule
+            """ + "\n";
+    }
+
     // Expected text is built from the chosen values, before writing any SV.
     static void Mixed(List<string> lines, Choices random, Axis rows, Axis cols, bool objects)
     {
@@ -52,6 +102,9 @@ static class LookupChecks
             declarations.Add("  task automatic lookup_update(input int x, output int dst = lookup_dest, inout int acc = lookup_acc,");
             declarations.Add("                               input int delta = x + acc, input int amount = delta + x);");
             declarations.Add("    dst = amount; acc = acc + delta;");
+            declarations.Add("  endtask");
+            declarations.Add("  task automatic lookup_fixed(ref int a, ref int live[2], input int snapshot[2], output int seen);");
+            declarations.Add($"    a += {tag}; seen = live[0] + snapshot[0]; live[0] += 1;");
             declarations.Add("  endtask");
             declarations.Add("  int lookup_src[2], lookup_dst[2], lookup_i, lookup_j;");
             declarations.Add("  task automatic lookup_slot(input int slot, output int dst = lookup_dst[slot],");
@@ -187,6 +240,10 @@ static class LookupChecks
             CheckTask("ref count", "lookup_i", 1);
             CheckTask("ref element", "lookup_src[0]", id + tag + 1);
             CheckTask("ref neighbor", "lookup_src[1]", id);
+            lines.Add($"    lookup_src[0] = {id};");
+            lines.Add("    lookup_fixed(lookup_src[0], lookup_src, lookup_src, lookup_answer);");
+            CheckTask("fixed snapshot", "lookup_answer", 2 * id + tag);
+            CheckTask("fixed write", "lookup_src[0]", id + tag + 1);
             lines.Add("    lookup_holder = new; lookup_holder.link = lookup_link;");
             string link = $"'{{box:{box}, child:t::LookupChild}}";
             Expect("object member", "lookup_holder.link", link);

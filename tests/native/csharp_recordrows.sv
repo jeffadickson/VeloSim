@@ -8,6 +8,20 @@ module t;
   function automatic int give(output int x); x = 9; return 1; endfunction
   class C; int m[][]; function int take(ref int x); take = x; x = 2; endfunction endclass
   C c;
+  int dyn[], fifo[$], pos, seen;
+  task automatic alter(ref int a, ref int b, output int observed);
+    a += 2; observed = b; b += 3;
+  endtask
+  task automatic change(ref int a, ref int live[], input int snapshot[], output int observed);
+    a += 4; observed = live[0] + snapshot[0]; live[0] += 1;
+  endtask
+  task automatic shift(ref int a, ref int q[$]);
+    q.push_front(10); a += 3;
+    void'(q.pop_front()); a += 2;
+  endtask
+  task automatic snapshot_only(ref int a, inout int saved[], output int observed);
+    a += 1; observed = saved[0]; saved[0] += 2;
+  endtask
   initial begin
     r.arr[1] = new[3]; r.arr[1][2][0]=new(10); $display("%0d %0d", r.arr[1].size(), r.arr[1][2].size()); r.arr[1][2].push_back(new(4)); $display("%0d %0d", r.arr[1][2][0].x, r.arr[1][2][1].x);
     k=2; r.arr[1][k][0].x=7; $display("%0d %b", r.arr[1][2][0].x, r.arr[0].size()==0); $display("%0d", bump(r.arr[1][2][0].x)); $display("%0d",r.arr[1][2][0].x);
@@ -17,5 +31,18 @@ module t;
     c = new; b = c.take(m[0][1]); $display("%0d %0d", b, m[0][1]);
     c.m = new[2]; c.m[1] = new[2]; c.m[1][1] = 3; b = take(c.m[1][1]); $display("%0d %0d", b, c.m[1][1]); void'(give(c.m[1][0])); $display("%0d", c.m[1][0]);
     void'(give(m[0][9]));
+    dyn = new[2]; dyn[0] = 5; dyn[1] = 9; pos = 0;
+    alter(dyn[pos++], dyn[0], seen);
+    if (seen != 7 || dyn[0] != 10 || dyn[1] != 9 || pos != 1) $stop;
+    change(dyn[0], dyn, dyn, seen);
+    if (seen != 24 || dyn[0] != 15) $stop;
+    snapshot_only(dyn[0], dyn, seen);
+    if (seen != 15 || dyn[0] != 17) $stop;
+    fifo.push_back(4); fifo.push_back(11);
+    shift(fifo[0], fifo);
+    if (fifo[0] != 9 || fifo[1] != 11) $stop;
+    pos = 0; m[0][0] = 8;
+    alter(m[pos++][0], m[0][0], seen);
+    if (seen != 10 || m[0][0] != 13 || pos != 1) $stop;
     $display("RECORDROWS_OK"); $finish; end
 endmodule
