@@ -2,6 +2,43 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Whole queue replacement and wide element aliases
+
+Use the C# frontend on main. Rebuild velosim_cc, the native reader,
+the Release RandomDesigns generator and Hunter's precompiled runtime.
+With q={1,2,3}, an ordinary task receiving q[1] by ref and q by ref
+could replace q with {4,5,6} and then write 99 into the new second
+element through the retired alias. Copy assignment of a deque can reuse
+all its storage. Address and size comparisons alone cannot detect this.
+
+cpp_codegen.cpp replacement_target wraps the queue destination with
+vsim_q_replace, retiring old element views through the existing clear
+notification. Stage concatenations and scalar pattern items before the
+replacement so the RHS can still read aliases into q. Keep the helper
+a plain identity in models with no element views. New elements must
+not inherit aliases even if the incoming values and size are identical.
+
+The ordinary compatibility path now passes wide integral references
+as VWideRef<Wide<W>>. It resolves the same VScalarRef binding as narrow
+calls on each access, including forwarded refs, before a whole store
+or a set_u64 or set_wide slice store. Keep the byte count large enough
+for 2048 bits and above. Zero identifies a resolver, so truncating 256
+bytes to uint8_t would treat a value as a callback. A 96-bit array
+argument formerly copied back to a[i++] twice and lost its high bits
+when a second reference also wrote the element.
+
+Run velosim_compiler_tests wide_element_references, the recordrows
+probe, and tools/RandomDesigns/test_lookups.py with VFE and READER set.
+Hunter seeds ending in 56 (--with array-refs --against nofold) exercise
+a seeded 80-bit slice and a low 16-bit write through two references,
+plus queue copies and concatenations. Mutations 63 to 65 corrupt the
+upper bits, self-concatenation and same-size replacement respectively.
+Check for RULE lookup and saved reproducers with Verilator absent.
+
+Scope is ordinary two-state compatibility calls. Four-state resizable
+collections, references across suspension, packed subfield arguments
+and general associative element references still need separate work.
+
 ## Queue references across insert and delete
 
 Use the current C# graph. Rebuild the native reader and velosim_cc, the
@@ -31,8 +68,7 @@ and compute every expected element in a C# list. Run test_lookups.py
 with VFE and READER set. Faults 61 and 62 change the insertion or deletion
 index and must save reproducers with RULE lookup queue insert or delete.
 
-Remaining work includes whole-queue replacement, references to wide
-elements, packed slices and resizable collections in four-state models.
+The section above covers whole-queue replacement and wide elements.
 This change covers ordinary call paths through the generated helpers.
 
 ## Resizable element references and mixed collection calls
@@ -70,10 +106,10 @@ It hides Verilator and injects faults 57 through 60 for an alias redirected
 to an equal neighbor, a live read instead of a snapshot, a wrong queue
 observation and a lost nested increment. Each must save the failing design.
 
-Scope: ordinary integral scalar references up to 64 bits into dynamic
-arrays and queues. Four-state models still lack resizable collections.
+The first implementation handled ordinary integral scalar references
+up to 64 bits into dynamic arrays and queues. Four-state models still lack resizable collections.
 For queue edits see the section above. Address reuse after whole-array
-replacement is still a limitation. Wide elements, packed slices,
+replacement is still a limitation. Packed slices,
 associative elements and references across suspension need separate work.
 
 ## Scalar ref arguments and aliasing

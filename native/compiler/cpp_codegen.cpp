@@ -8963,6 +8963,10 @@ protected:
         return receiver + name + "(" + in->values + ")";
     }
 
+    static std::string scalar_ref_type(const Sig* p) {
+        return p->w <= 64 ? "vsim_rt::VScalarRef" : "vsim_rt::VWideRef<" + ty(p->w) + ">";
+    }
+
     // Scalar refs share the caller's storage. Keep the existing specialized
     // calling conventions for foreign calls and suspended tasks.
     bool live_refs(const Fn* f) const {
@@ -9096,7 +9100,7 @@ protected:
                     if (p->is_scalar_ref && !field) {
                         const auto view = element_ref(dest, lv, prep);
                         if (!view.empty()) {
-                            prep += "auto " + name + " = " + view + "; ";
+                            prep += scalar_ref_type(p) + " " + name + "{" + view + "}; ";
                             call += name;
                             bound.emplace(p, name + ".load()");
                             continue;
@@ -9134,8 +9138,9 @@ protected:
                         prep += ty(p->w) + " " + target + " = " + gen_input_arg(p, dest) + "; ";
                         emit_store(lv, copy_out_formal(p, dest, target, lv.w), false, comb, post, 0);
                     }
-                    if (p->is_scalar_ref && !forwarded) target = "vsim_rt::VScalarRef::of(" + target + ")";
-                    prep += std::string(p->is_scalar_ref ? "auto " : "auto& ") + name + " = " + target + "; ";
+                    if (p->is_scalar_ref && !forwarded)
+                        prep += scalar_ref_type(p) + " " + name + "{vsim_rt::VScalarRef::of(" + target + ")}; ";
+                    else prep += std::string(forwarded ? "auto " : "auto& ") + name + " = " + target + "; ";
                     call += name;
                     bound.emplace(p, name + (p->is_scalar_ref ? ".load()" : ""));
                     continue;
@@ -18168,7 +18173,14 @@ protected:
             if (lv.slice && !constant_index(lv.lo)) note_indexed(s);
             if (s->is_scalar_ref) {
                 const std::string tgt = (cur_cls_ && !s->local) ? ("_g_top->" + s->cpp) : s->cpp;
-                if (!lv.slice) {
+                if (s->w > 64) {
+                    if (!lv.slice) o += I + tgt + ".store(" + val + ");\n";
+                    else {
+                        const auto lo = tmp();
+                        o += I + "const int64_t " + lo + " = " + lv.lo + ";\n";
+                        o += I + tgt + (lv.w <= 64 ? ".set_u64(" + lo + ", " + std::to_string(lv.w) + ", " : ".set_wide(" + lo + ", ") + val + ");\n";
+                    }
+                } else if (!lv.slice) {
                     o += I + tgt + ".store(static_cast<uint64_t>(" + val + ") & " + lit(maskv(s->w)) + ");\n";
                 } else {
                     const std::string l = tmp(), m = tmp(), sh = tmp(), dl = tmp(), vm = tmp();
@@ -20652,7 +20664,7 @@ protected:
             note_write(la->id); // for every form below: a default without it looks like the only driver and would run just once
             if (la->row || has_projection(rhs) || takes_row(rhs)) {
                 if (!blocking || la->queue_limit) unsupported(lhs, "nonblocking or bounded assignment of an array value");
-                const std::string target = arr_expr_cpp(lhs);
+                const std::string target = replacement_target(la, arr_expr_cpp(lhs));
                 if (cur_rw_) cur_rw_->writes.insert(la->id);
                 cur_scope_ = rscope;
                 o += I + target + " = " + array_value(la, rhs) + ";\n";
@@ -20663,7 +20675,7 @@ protected:
                 if (!blocking || la->bounded_queue || (la->akind!=1 && la->akind!=2))
                     unsupported(lhs, "nested sequence reassignment");
                 else {
-                    const auto dst = arr_expr_cpp(lhs);
+                    const auto dst = replacement_target(la, arr_expr_cpp(lhs));
                     if (cur_rw_) cur_rw_->writes.insert(la->id);
                     cur_scope_ = rscope;
                     o += I+dst+" = "+sequence_value(la,rhs,0)+";\n";
@@ -20672,7 +20684,7 @@ protected:
                 return;
             }
             if (la->block_array && !blocking) unsupported(lhs, "nonblocking assignment to automatic map or sequence");
-            std::string ac = arr_expr_cpp(lhs);
+            std::string ac = replacement_target(la, arr_expr_cpp(lhs));
             cur_scope_ = rscope;
             if (emit_stream_to_arr(la, ac, rhs, o, I)) {
                 cur_scope_ = save;
@@ -20774,7 +20786,10 @@ protected:
                     SW rs = self(rhs);
                     uint32_t W = std::max(la->ew, rs.w);
                     std::string v = fit(gen(rhs, W, rs.s), W, false, la->ew);
-                    o += I + ac + ".clear(); " + ac + ".push_back(" + (la->ew > 64 ? v : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + v + ")")) + ");\n";
+                    // The new item can be a reference into the old sequence.
+                    const auto item = tmp();
+                    o += I + "{ const auto " + item + " = " + (la->ew > 64 ? v : ("static_cast<" + arr_elem_cpp_type(la) + ">(" + v + ")")) +
+                         "; " + ac + ".assign(1u, " + item + "); }\n";
                     cur_scope_ = save;
                     return;
                 }
@@ -26219,6 +26234,15 @@ protected:
         return std::ranges::none_of(f->rwset.reads, outside) && std::ranges::none_of(f->rwset.writes, outside);
     }
 
+    // A whole queue assignment retires every old element even if the
+    // implementation reuses deque storage. Wrap the destination only, so
+    // a self-concatenation can finish reading the old queue first.
+    std::string replacement_target(const Arr* a, const std::string& storage) {
+        if (a->akind != 2 || !compat()) return storage;
+        any_queue_edit_ = true;
+        return "vsim_q_replace(" + storage + ")";
+    }
+
     // The variable of an array argument that is copied out at the end. A large one doesn't belong on the stack.
     std::string own_argument(const Arr* a, int dir, const std::string& given) const {
         const std::string type = array_argument(a), value = dir == 3 ? "(" + given + ")" : "()";
@@ -26329,7 +26353,7 @@ protected:
             const std::string aname = f->params[i]->is_static_formal || copied(i) || (f->params[i]->parr && i < f->param_dirs.size() && own_array(i)) ? ("_arg_" + std::to_string(i)) : f->params[i]->cpp;
             if (Arr* pa = f->params[i]->parr) {
                 c += array_argument(pa) + (dir != 1 ? "& " : " ") + aname;
-            } else if (f->params[i]->is_scalar_ref) c += "vsim_rt::VScalarRef " + aname;
+            } else if (f->params[i]->is_scalar_ref) c += scalar_ref_type(f->params[i]) + " " + aname;
             else if (dir == 4 && f->params[i]->w <= 64 && live_refs(f)) c += "auto& " + aname;
             else if (dir != 1) c += pt + "& " + aname;
             // Wide inputs are passed by value: SV functions may assign to their input formals.
@@ -26349,8 +26373,8 @@ protected:
             const std::string given = "_arg_" + std::to_string(i);
             if (own_array(i)) {
                 c += own_argument(p->parr, f->param_dirs[i], given);
-                copy_out += given + " = std::move(" + p->parr->cpp + "); ";
-            } else if (f->param_dirs[i] == 2) c += "    " + p->parr->cpp + " = std::remove_reference_t<decltype(" + p->parr->cpp + ")>{};\n";
+                copy_out += replacement_target(p->parr, given) + " = std::move(" + p->parr->cpp + "); ";
+            } else if (f->param_dirs[i] == 2) c += "    " + replacement_target(p->parr, p->parr->cpp) + " = std::remove_reference_t<decltype(" + p->parr->cpp + ")>{};\n";
         }
         if (!copy_out.empty()) c += "    const vsim_rt::AtExit _copy_out{[&] { " + copy_out + "}};\n";
         if (!f->static_formal_decls.empty()) {
@@ -36061,7 +36085,7 @@ template <unsigned W, class T, size_t Rows> inline T bit_product(const BitProduc
                     pty = (pa->akind == 0 ? local_storage(pa) : pa->akind == 1 ? "std::vector<" + et + ">" : pa->akind == 2 ? "std::deque<" + et + ">" : map_storage(pa)) + (dir != 1 ? "&" : "");
                     arg_use = (dir != 1) ? pn : ("std::move(" + pn + ")");
                 } else if (p->is_scalar_ref) {
-                    pty = "vsim_rt::VScalarRef";
+                    pty = scalar_ref_type(p);
                     arg_use = pn;
                 } else if (dir != 1) {
                     pty = sig_cpp_type(p, false) + "&";
@@ -36496,6 +36520,9 @@ template<class... A> void printf(const char* form, A... args) { std::printf(form
             // Models without element aliases retain the plain container operations.
             const bool track = any_element_ref_ && any_queue_edit_;
             if (any_element_ref_) o += std::string("  static constexpr bool vsim_queue_edits = ") + (track ? "true" : "false") + ";\n";
+            o += "  template <class C> static inline C& vsim_q_replace(C& c) { ";
+            if (track) o += "vsim_rt::VQueueWatch::apply({&c, 0, vsim_rt::VQueueEdit::Clear}, [] {}); ";
+            o += "return c; }\n";
             const auto edit = [track](const std::string& kind, const std::string& index, const std::string& operation) {
                 if (!track) return operation;
                 return "vsim_rt::VQueueWatch::apply({&c, " + index + ", vsim_rt::VQueueEdit::" + kind + "}, [&] { " + operation + "; })";
@@ -39141,7 +39168,7 @@ EmitResult Gen::run() {
     if (compat() && !opts_.four_state) for (auto& f : fns_) {
         if (!live_refs(f.get())) continue;
         for (size_t i = 0; i < f->params.size(); ++i)
-            if (f->param_dirs[i] == 4 && !f->params[i]->parr && f->params[i]->w <= 64) f->params[i]->is_scalar_ref = true;
+            if (f->param_dirs[i] == 4 && !f->params[i]->parr) f->params[i]->is_scalar_ref = true;
     }
     if ((has_named_events_ || has_ipc_) && !use_coro_) {
         calendar_limit(top_node_, "named events and IPC primitives require two-state coroutine execution");

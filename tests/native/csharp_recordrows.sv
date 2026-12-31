@@ -9,6 +9,28 @@ module t;
   class C; int m[][]; function int take(ref int x); take = x; x = 2; endfunction endclass
   C c;
   int dyn[], fifo[$], pos, seen;
+  typedef logic [95:0] word_t;
+  word_t words[], word_queue[$], captured;
+  int source[$];
+  task automatic replace_all(ref int old_item, ref int q[$], input int incoming[$]);
+    q = incoming;
+    // A stale write must never reach a new element in reused storage.
+    old_item = 99;
+  endtask
+  task automatic replace_self(ref int old_item, ref int q[$]);
+    q = {old_item, q[0]};
+    old_item = 77;
+  endtask
+  task automatic change_word(ref word_t a, ref word_t b, output word_t observed);
+    a[95:16] = 80'h8765_4321_0011_2233_4455;
+    observed = b;
+    b[15:0] = 16'hbeef;
+  endtask
+  task automatic relay_word(ref word_t a, ref word_t q[$]);
+    q.push_front(96'h55);
+    change_word(a, q[1], captured);
+    a = captured;
+  endtask
   task automatic alter(ref int a, ref int b, output int observed);
     a += 2; observed = b; b += 3;
   endtask
@@ -56,6 +78,18 @@ module t;
     pos = 3;
     edit_middle(fifo[1], fifo[pos++], fifo[3], fifo);
     if (pos != 4 || fifo.size() != 6 || fifo[1] != 22 || fifo[3] != 44 || fifo[5] != 6) $stop;
+    fifo = '{1,2,3}; source = '{4,5,6};
+    replace_all(fifo[1], fifo, source);
+    if (fifo[0] != 4 || fifo[1] != 5 || fifo[2] != 6) $stop;
+    replace_self(fifo[1], fifo);
+    if (fifo.size() != 2 || fifo[0] != 5 || fifo[1] != 4) $stop;
+    words = new[2]; words[0] = 96'h1234; words[1] = 96'h4321; pos = 0;
+    change_word(words[pos++], words[0], captured);
+    if (captured !== 96'h8765_4321_0011_2233_4455_1234 || pos != 1 ||
+        words[0] !== 96'h8765_4321_0011_2233_4455_beef || words[1] !== 96'h4321) $stop;
+    word_queue.push_back(96'h6789);
+    relay_word(word_queue[0], word_queue);
+    if (word_queue[0] !== 96'h55 || word_queue[1] !== 96'h8765_4321_0011_2233_4455_6789) $stop;
     pos = 0; m[0][0] = 8;
     alter(m[pos++][0], m[0][0], seen);
     if (seen != 10 || m[0][0] != 13 || pos != 1) $stop;

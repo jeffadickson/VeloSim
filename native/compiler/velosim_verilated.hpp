@@ -5016,11 +5016,11 @@ struct VScalarRef {
     // Zero bytes with a non-null pointer denotes a call-local element view.
     struct View { VScalarRef (*resolve)(View*) noexcept; };
     void* ptr = nullptr;
-    uint8_t bytes = 0;
+    size_t bytes = 0;
 
     template <class T>
     static VScalarRef of(T& v) noexcept {
-        return VScalarRef{const_cast<std::remove_cv_t<T>*>(&v), static_cast<uint8_t>(sizeof(T))};
+        return VScalarRef{const_cast<std::remove_cv_t<T>*>(&v), sizeof(T)};
     }
 
     uint64_t load() const noexcept {
@@ -5045,6 +5045,31 @@ struct VScalarRef {
             case 0: static_cast<View*>(ptr)->resolve(static_cast<View*>(ptr)).store(v); break;
             default: break;
         }
+    }
+};
+
+// A wide formal uses the same call-local selector as a narrow one. Resolve
+// after evaluating the RHS, since the RHS can itself move the element.
+template<class T>
+struct VWideRef {
+    VScalarRef binding;
+
+    T* get() const noexcept {
+        auto value = binding;
+        if (value.ptr && !value.bytes) {
+            auto* view = static_cast<VScalarRef::View*>(value.ptr);
+            value = view->resolve(view);
+        }
+        return value.bytes == sizeof(T) ? static_cast<T*>(value.ptr) : nullptr;
+    }
+    T load() const { if (auto* p = get()) return *p; return {}; }
+    void store(const T& value) const { if (auto* p = get()) *p = value; }
+    void set_u64(int64_t lo, unsigned width, uint64_t value) const {
+        if (auto* p = get()) p->set_u64(lo, width, value);
+    }
+    template<class Part>
+    void set_wide(int64_t lo, const Part& value) const {
+        if (auto* p = get()) p->set_wide(lo, value);
     }
 };
 

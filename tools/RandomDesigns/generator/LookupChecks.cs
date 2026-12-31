@@ -40,10 +40,27 @@ static class LookupChecks
         queue[0] += 1;
         queue[at] += delta;
         string removed = Mismatch();
+        int high = random.Between(1, 65535), low = random.Between(1, 65535);
+        string prefix = $"{high:x4}{start:x4}ff008080{delta:x4}";
         return $$"""
             // lookup checks, seed {{seed}}, with array-refs
             module t;
               int data[], fifo[$], rows[][], i, seen;
+              typedef bit [95:0] word_t;
+              word_t words[], observed_word, wide_queue[$];
+              task automatic update_word(ref word_t a, ref word_t b);
+                a[95:16] = 80'h{{prefix}};
+                observed_word = b;
+                b[15:0] = 16'h{{low:x4}};
+              endtask
+              task automatic copy_words(ref word_t retired, ref word_t q[$], input word_t incoming[$]);
+                q = incoming;
+                retired = '0;
+              endtask
+              task automatic replace_words(ref word_t original, ref word_t q[$]);
+                q = {original, q[0]};
+                original = '0;
+              endtask
               task automatic pair(ref int a, ref int b, output int observed);
                 a += {{delta}}; observed = b; b += 1;
               endtask
@@ -90,6 +107,22 @@ static class LookupChecks
                 pair(rows[i++][{{slot}}], rows[0][{{slot}}], seen);
                 if (seen !== {{start + delta}} || rows[0][{{slot}}] !== {{start + delta + 1}} || i !== 1)
                   $display("RULE lookup nested alias %0d %0d", seen, i);
+                words = new[2]; words[0] = {{start}}; words[1] = {{start}};
+                i = {{slot}};
+                update_word(words[i++], words[{{slot}}]);
+                if (i !== {{slot + 1}} || observed_word !== 96'h{{prefix}}{{start:x4}} ||
+                    words[{{slot}}] !== 96'h{{prefix}}{{low:x4}} || words[{{other}}] !== {{start}})
+                  $display("RULE lookup wide alias %h %h %0d", observed_word, words[{{slot}}], i);
+                wide_queue.push_back({{front}}); wide_queue.push_back({{start}});
+                update_word(wide_queue[1], wide_queue[1]);
+                if (observed_word !== 96'h{{prefix}}{{start:x4}} || wide_queue[1] !== 96'h{{prefix}}{{low:x4}})
+                  $display("RULE lookup wide queue %h %h", observed_word, wide_queue[1]);
+                copy_words(wide_queue[1], wide_queue, wide_queue);
+                if (wide_queue.size() !== 2 || wide_queue[1] !== 96'h{{prefix}}{{low:x4}})
+                  $display("RULE lookup queue copy %h", wide_queue[1]);
+                replace_words(wide_queue[1], wide_queue);
+                if (wide_queue.size() !== 2 || wide_queue[0] !== 96'h{{prefix}}{{low:x4}} || wide_queue[1] !== {{front}})
+                  $display("RULE lookup queue replacement %h %h", wide_queue[0], wide_queue[1]);
                 $display("LOOKUPS_DONE");
                 $finish;
               end

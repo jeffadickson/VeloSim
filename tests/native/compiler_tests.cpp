@@ -10566,6 +10566,25 @@ void queue_reference_edits() {
     CHECK(rows[2][2] == 11 && rows[2][1] == 10 && rows[1][0] == 9, "nested edits relocate both axes");
 }
 
+void wide_element_references() {
+    // A 2048-bit value used to overflow the one-byte storage size into
+    // the zero tag reserved for a resolver.
+    using Word = std::array<uint64_t, 32>;
+    Word value{};
+    value.back() = 0xabcdef;
+    std::deque<Word> q(2);
+    vsim_rt::VElementRef path{q, std::array{size_t{1}}};
+    auto watch = vsim_rt::watch_queue<true>(path);
+    vsim_rt::VWideRef<Word> ref{path.ref()};
+    q.push_front({});
+    ref.store(value);
+    CHECK(q[2] == value && ref.load() == value, "wide store follows the original element");
+    vsim_rt::VQueueWatch::apply({&q, 0, vsim_rt::VQueueEdit::Clear}, [] {});
+    q.assign(3, Word{});
+    ref.store(value);
+    CHECK(q[2] == Word{} && ref.load() == Word{}, "retired wide reference cannot write into reused storage");
+}
+
 void element_references() {
     std::deque<std::vector<uint32_t>> rows{{3, 4}};
     vsim_rt::VElementRef path{rows, std::array{size_t{0}, size_t{1}}};
@@ -10599,6 +10618,7 @@ constexpr TestCase kCases[] = {
     TEST_CASE(signed_fir),
     TEST_CASE(functions_arrays),
     TEST_CASE(element_references),
+    TEST_CASE(wide_element_references),
     TEST_CASE(queue_reference_edits),
     TEST_CASE(hierarchy),
     TEST_CASE(wide_signals_and_structs),
