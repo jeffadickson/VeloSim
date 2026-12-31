@@ -5,7 +5,8 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 
 | Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Unchanged logic | Waveforms |
 |---|---|---|---|---|---|---|---|
-| BlackParrot | cmark | 60.4K | 32.6K | 1.9x slower (uncertain) | +2% | skipped | not compared |
+| HammerBlade | amoadd | 127.6K | 49.9K | 2.6x slower (uncertain) | -1% | skipped | not compared |
+| BlackParrot | cmark | 60.4K | 32.6K | 1.9x slower (uncertain) | +2% | skipped | same |
 | XiangShan | cmark | 4.6K | 4.0K | 1.2x slower (uncertain) | +7% | skipped | not compared |
 | AXI-Crossbar | random bursts, 8 masters, 8 memories | 291.8K | 263.6K | 1.1x slower (uncertain) | -1% | skipped | same |
 | XuanTie-E906 | cmark | 129.3K | 139.0K | 1.08x faster (uncertain) | +1% | skipped | same as Verilator -O0 |
@@ -39,6 +40,13 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 
 ## Where VeloSim is behind, worst first
 
+- **HammerBlade**, 0.39 of Verilator's speed. Functions: `_settle_after` 8%, `eval_p0` 5%, `_settle_part244` 2%
+  - 0.4%, line `380078: const bool t4 = (((_fell & 0x4ULL)) != 0);`
+  - 0.4%, line `380077: const bool t3 = (((_rose & 0x4ULL)) != 0);`
+  - 0.4%, line `272688: void _settle_part243() {`
+  - 0.4%, line `29608: ++_sva_pass_count;`
+  - 0.4%, line `33512: }`
+  - 0.3%, line `44908: ++_sva_pass_count;`
 - **BlackParrot**, 0.54 of Verilator's speed. Functions: `_settle_after` 6%, `eval_p0` 5%, `_settle_part336` 2%
   - 0.9%, line `286: Wide sar(uint64_t s) const { const bool neg = top_bit(); if (s >= Bits) return neg ? ones() : Wide(); Wide r = shr(s); if (neg && s > 0) r = r | ones().shl(Bits - s); return r; }`
   - 0.9%, line `452324: const bool t0 = (((_rose & 0x1ULL)) != 0);`
@@ -95,6 +103,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - XuanTie-C906 (17.5 MB): wavetools same in 1.70 s, WaveForge same in 0.57 s. Values written twice at one time: VeloSim 0, Verilator 0
 - Vortex (26.1 MB): wavetools same in 0.48 s, WaveForge same in 0.20 s. Values written twice at one time: VeloSim 0, Verilator 0
 - Caliptra (103.5 MB): wavetools same in 6.80 s, WaveForge same in 2.33 s. Values written twice at one time: VeloSim 0, Verilator 0
+- BlackParrot (85.2 MB): wavetools same in 2.96 s, WaveForge same in 1.40 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -222,6 +231,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.9%, line `286: Wide sar(uint64_t s) const { const bool neg = top_bit(); if (s >= Bits) return neg ? ones() : Wide(); Wid`
   - 0.9%, line `452324: const bool t0 = (((_rose & 0x1ULL)) != 0);`
   - 0.9%, line `87390: s13901_rs1_rev = vsim_rt::vsim_stream_rl<65>(vsim_rt::Wide<65>::zero().put_wide(0, s13858_data_o_325), `
+- **HammerBlade**: `_settle_after` 8% (was 7%), `eval_p0` 5% (was 6%), `_settle_part244` 2% (was 2%), `commit0` 1% (was 1%), `_settle_part245` 1% (was 2%)
+  - 0.4%, line `380078: const bool t4 = (((_fell & 0x4ULL)) != 0);`
+  - 0.4%, line `380077: const bool t3 = (((_rose & 0x4ULL)) != 0);`
+  - 0.4%, line `272688: void _settle_part243() {`
 
 ## Uncertain timings
 
@@ -256,5 +269,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - Caliptra: Windows was 29% busy before the runs, Windows was 26% busy after the runs, Windows was up to 31% busy between the runs, VeloSim's runs went from 1.4K to 1.7K
 - NVDLA: Windows was 33% busy before the runs, Windows was 18% busy after the runs, Windows was up to 34% busy between the runs
 - BlackParrot: Windows was 32% busy before the runs, Windows was up to 46% busy between the runs
+- HammerBlade: Windows was 18% busy before the runs, Windows was 32% busy after the runs, Windows was up to 29% busy between the runs
 
 The run was still going when this was written.
