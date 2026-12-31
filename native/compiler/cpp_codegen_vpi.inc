@@ -139,7 +139,7 @@
         uint64_t hash = 0xcbf29ce484222325ULL;
         for (const unsigned char c : signature) hash = (hash ^ c) * 0x100000001b3ULL;
         std::string o = "  static constexpr uint64_t _archive_key = " + std::to_string(hash) + "ULL;\n  template <class A> void _archive(A& a) {\n";
-        for (const std::string& name : names) o += "    a.value(" + name + ");\n";
+        for (const std::string& name : names) o += "    a.value(this->" + name + ");\n";
         return o + "  }\n";
     }
     // Splits where no bracket is open, which also passes over template arguments and initializers.
@@ -599,7 +599,7 @@
                     if (n->name().empty() || aliased.contains(n->name())) continue;
                     if (n->get_field_bool("VpiConstantVariable") && constants.contains(n->name())) continue;
                     if (const auto it = sig_by_node_.find(n); top && it != sig_by_node_.end() && ports.contains(n->name()) && !it->second->mixed_record)
-                        if (const std::string alias = verilated_name(n->name()); alias != it->second->cpp && port_names.insert(alias).second)
+                        if (const std::string alias = verilated_name(n->name()); alias != it->second->cpp && !reserved_port(alias, cls) && sanitize(alias) == alias && port_names.insert(alias).second)
                             port_aliases += "  decltype(" + it->second->cpp + ")& " + alias + " = " + it->second->cpp + ";\n";
                     const VpiAccess access = vpi_access(n, def, depth, false, ports.contains(n->name()) ? sm.node : nullptr);
                     if (!access.read || !seen.insert(n->name()).second) continue;

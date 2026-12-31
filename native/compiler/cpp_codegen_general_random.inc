@@ -1067,8 +1067,8 @@
         }
         return receiver+instance_flag(block);
     }
-    static std::string instance_flag(Node* block) { return "_rule_on_"+sanitize(block->name()); }
-    static std::string shared_flag(Cls* c, Node* block) { return "_shared_rule_"+c->cpp+"_"+sanitize(block->name()); }
+    static std::string instance_flag(Node* block) { return "_rule_on_"+member_identifier(block->name()); }
+    static std::string shared_flag(Cls* c, Node* block) { return "_shared_rule_"+c->cpp+"_"+member_identifier(block->name()); }
     std::string shared_flags() {
         std::string out;
         std::unordered_set<Cls*> seen;

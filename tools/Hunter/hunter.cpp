@@ -387,9 +387,11 @@ static Outcome velosim(const fs::path& folder, const Model& m, bool outside_cloc
     if (r.code) return fail(r.code == TIMEOUT ? "generator hangs" : r.code < 0 || r.code > 100 ? "generator crashed" : "generator refused", r.text());
     Args defines{"-DVS_TIMING_LOOP=1", "-DVS_SIM_TIME=1100ULL", "-DVS_MULT=1ULL"};
     if (!outside_clock) defines.push_back("-DVS_SELF_DRIVEN=1");
+    const bool names = m.name == "name-vpi";
+    const auto host = source / (names ? "tools/Hunter/name_host.cpp" : "tools/M10Qualification/upstream_host.cpp");
     const bool gcc = m.name == "gcc";
-    r = sh(Args{gcc ? gxx : cxx, "-std=c++26"} + m.flags + Args{"-pthread", "-w", "-I.", "-I" + runtime().string()} + (gcc ? Args{} : m.flags[0] == "-O0" ? velosim_headers : vector_headers) + defines +
-           Args{source / "tools/M10Qualification/upstream_host.cpp"} + (imports(folder) ? Args{velosim_functions} : Args{}) + Args{"-fuse-ld=gold", "-o", "model"}, sub, 600);
+    r = sh(Args{gcc ? gxx : cxx, "-std=c++26"} + m.flags + Args{"-pthread", "-w", "-I.", "-I" + runtime().string()} + (gcc || names ? Args{} : m.flags[0] == "-O0" ? velosim_headers : vector_headers) + defines +
+           Args{host} + (imports(folder) ? Args{velosim_functions} : Args{}) + Args{"-fuse-ld=gold", "-o", "model"}, sub, 600);
     if (r.code) return fail(r.code == TIMEOUT ? "C++ takes too long" : "bad C++", r.text());
     return run_model(sub, m.settle);
 }
@@ -515,6 +517,7 @@ static Args generator(long seed) {
     if (seed % 100 == 50) return csharp() + Args{std::to_string(seed), "--with", "mixed-records"};
     // Dynamic arrays and queues use a two-state partner.
     if (seed % 100 == 56) return csharp() + Args{std::to_string(seed), "--with", "array-refs"};
+    if (seed % 100 == 60 || seed % 100 == 66) return csharp() + Args{std::to_string(seed), "--with", "names"};
     if (hardware(seed)) return csharp() + Args{std::to_string(seed), "--with", "hardware"};
     const Plan p = plan(seed);
     return csharp() + Args{std::to_string(seed), "--size", p.size == 0.9 ? "0.9" : "0.3"} + (p.four ? Args{"--four"} : p.plain ? Args{"--plain"} : Args{});
@@ -531,11 +534,18 @@ static vector<Finding> judge(const fs::path& folder, const Plan& p, bool small =
         const bool refused = p.four && partner == "four" && !certain.contains(kind);
         found.push_back({certain.contains(kind) ? "VELOSIM" : refused ? "REFUSED" : "CHECK", partner, kind, brief(text)});
     };
-    const bool lookups = read(folder / "t.sv").starts_with("// lookup checks,");
+    const auto design = read(folder / "t.sv");
+    const bool lookups = design.starts_with("// lookup checks,");
+    const bool names = design.starts_with("// expected NAMES ");
     const Outcome base = elaborate(folder).and_then([&](const string&) { return velosim(folder, BASE, p.four); });
     const bool works = base.is_ok();
     if (!works) add("velosim", base.error().kind, base.error().text);
     else {
+        if (names) {
+            const auto expected = design.substr(0, design.find('\n')).substr(string("// expected ").size());
+            if (const auto diff = first_difference(base.value(), expected); !diff.empty())
+                return {{"VELOSIM", "velosim", "name check failed", diff}};
+        }
         // These literals come from the generator. Report a wrong lookup even
         // when Verilator refuses the design or makes the very same mistake.
         if (const auto at = base.value().find("RULE lookup "); at != string::npos) {
@@ -552,10 +562,15 @@ static vector<Finding> judge(const fs::path& folder, const Plan& p, bool small =
             return false;
         };
         same("plain", run_model(folder / BASE.name, "plain"));
+        if (names) {
+            const Model vpi{"name-vpi", {"--vpi", "VeloSim", "--public-flat-rw", "--trace"},
+                            {"-O0", "-DVELOSIM_VPI_OBJECTS"}, "plain"};
+            same(vpi.name, velosim(folder, vpi, false));
+        }
         const Model& m = model(p.partner);
         if (same(m.name, velosim(folder, m, p.four)) && m.name == "share") same(m.name, run_model(folder / m.name, "plain"));
     }
-    if (p.four || lookups) return found;
+    if (p.four || lookups || names) return found;
     const auto ask_arcilator = [&](const string& more) {
         const Outcome o = arcilator(folder);
         if (o.is_err()) found.push_back({"REFUSED", "arcilator", o.error().kind, brief(o.error().text)});
@@ -684,6 +699,7 @@ static string reason(const string& text) {   // without place, names and numbers
 static vector<string> kinds_of(const string& design) {
     vector<string> k;
     const string first = design.substr(0, design.find('\n'));
+    if (first.starts_with("// expected NAMES ")) return {"names"};
     if (first.starts_with("// hardware ")) return {words(first)[3]};
     if (const size_t at = first.find(" with "); at != first.npos) k = words(first.substr(at + 6));
     return k;
@@ -1014,12 +1030,12 @@ static bool shrink_one(int lane) {
     const string partner = a->f.partner == "verilator" || a->f.partner == "velosim" ? "verilator-O0" : a->f.partner == "plain" ? "nofold" : a->f.partner;
     // A model whose C++ takes minutes is reported as it is, because every cut would take minutes too.
     // Cutting a table without recomputing its expected literals would invent failures.
-    const bool keep_whole = a->f.kind == "C++ takes too long" || a->f.kind == "lookup failed";
+    const bool keep_whole = a->f.kind == "C++ takes too long" || a->f.kind == "lookup failed" || design.starts_with("// expected NAMES ");
     const auto r = keep_whole ? Result{} : sh(csharp() + Args{"shrink", "big.sv", "--against", partner, "--jobs", std::to_string(processors > 6 ? 8 : 4), "--limit", "1200"}, folder, 1800, false, {}, true);
     if (r.code == STOPPED) return true;   // it starts again after the pause
     Plan p = plan(a->seed);
     if (a->f.partner == "arcilator") p.arcilator = true;
-    else if (a->f.partner != "icarus" && a->f.partner != "verilator" && a->f.partner != "velosim" && a->f.partner != "plain") p.partner = a->f.partner;
+    else if (a->f.partner != "name-vpi" && a->f.partner != "icarus" && a->f.partner != "verilator" && a->f.partner != "velosim" && a->f.partner != "plain") p.partner = a->f.partner;
     bool small = !r.code && fs::exists(folder / "big.min.sv");
     if (!small && !keep_whole) {   // a newer VeloSim may have fixed it while it waited
         const fs::path again = work / ("small" + own);
@@ -1587,7 +1603,7 @@ int main(int argc, char** argv) {
             try {
             for (auto& p : entries(out / "new")) {
                 const auto a = read_about(p.path());
-                if (stopping || !a || a->f.partner == "gpu" || fs::exists(p.path() / "since.txt")) continue;
+                if (stopping || !a || a->f.partner == "gpu" || a->f.partner == "name-vpi" || fs::exists(p.path() / "since.txt")) continue;
                 const string partner = a->f.partner == "verilator" || a->f.partner == "velosim" || a->f.partner == "right output" ? "verilator-O0" : a->f.partner == "plain" ? "nofold" : a->f.partner;
                 Result r;
                 try { r = sh(csharp() + Args{"blame", p.path(), "--root", root, "--against", partner}, work, 12 * 3600, false, {}, true); }

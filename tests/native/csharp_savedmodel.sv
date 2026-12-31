@@ -1,5 +1,5 @@
 // Every kind of state that a saved model holds. Each clock changes all of it.
-module t(input logic clk, output logic [31:0] sum);
+module t(input logic clk, input logic [31:0] a, output logic [31:0] sum);
   logic [31:0] count = 0;
   logic [99:0] wide = 1;
   real r = 0.5;

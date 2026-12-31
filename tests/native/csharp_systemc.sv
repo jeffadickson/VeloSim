@@ -2,13 +2,13 @@
 `timescale 1ns/1ps
 module t (
     input clk,
-    input [4:0] narrow,
+    input [4:0] m,
     input [15:0] half,
     input [39:0] quad,
     input [99:0] wide,
     input real number,
     input shortreal single,
-    input [6:0] rows[3][2],
+    input [6:0] i0[3][2],
     input [3:0] nibbles[5:2],
     input bad,
     output [4:0] narrow_o,
@@ -23,14 +23,14 @@ module t (
     output int count,
     output [4:0] first
 );
-  assign narrow_o = narrow + 5'd1;
+  assign narrow_o = m + 5'd1;
   assign half_o = half ^ 16'h8001;
   assign quad_o = quad - 40'd1;
   assign wide_o = {wide[0], wide[99:1]};
   assign number_o = number * 2.0;
   assign single_o = single;
   for (genvar i = 0; i < 3; ++i)
-    for (genvar j = 0; j < 2; ++j) assign rows_o[i][j] = rows[2-i][1-j];
+    for (genvar j = 0; j < 2; ++j) assign rows_o[i][j] = i0[2-i][1-j];
   assign lowest = nibbles[2];
   initial begin
     phase = 0;
@@ -39,7 +39,7 @@ module t (
   end
   // The pins have their values before the initial blocks run.
   reg [4:0] seen;
-  initial seen = narrow;
+  initial seen = m;
   assign first = seen;
   initial count = 0;
   always @(posedge clk) count <= count + 1;

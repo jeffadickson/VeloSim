@@ -11,6 +11,13 @@ tools/Hunter/hunter.sh --count 100   # this many
 Two of ten designs are working hardware, such as processors, transforms, caches and state machines, with random sizes and a testbench that knows the right answers
 (`--with hardware` in the README of tools/RandomDesigns). A wrong answer is a failure even if all simulators agree.
 
+Seeds ending in 60 and 66 run [name collision checks](../RandomDesigns/README.md#name-collisions).
+The C# generator supplies a complete expected transcript. Hunter checks
+the model against it before comparing builds, then uses name_host.cpp
+to check VPI reads and deferred writes against actual C++ port members.
+Seed 60 also exercises four-state generation. These designs bypass
+Verilator and Icarus comparisons and are kept whole on failure.
+
 Seeds ending in 06 run dedicated [table lookup checks](../RandomDesigns/README.md#table-lookups).
 Seeds ending in 50 add null and live class handles and run both state models.
 Both sets check nested records with strings, reals and logic in 2-D tables.

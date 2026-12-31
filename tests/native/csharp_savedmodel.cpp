@@ -17,6 +17,7 @@ int main(int argc, char** argv) {
     uint32_t want = 0;
     {
         Vt model(&context);
+        model.a = 0x9547312u;
         run(model, 20);
         VerilatedSave file;
         file.open(path);
@@ -33,7 +34,7 @@ int main(int argc, char** argv) {
     file.open(path);
     if (!file.isOpen()) return 3;
     file >> model;
-    if (fresh.time() != 40) return 4;
+    if (fresh.time() != 40 || model.a != 0x9547312u) return 4;
     run(model, 20);
     if (model.sum != want || !want) {
         std::printf("got %u, expected %u\n", model.sum, want);

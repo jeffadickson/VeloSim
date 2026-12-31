@@ -289,9 +289,12 @@ public sealed partial class Simulators
         if (kind != "ok") return [new("velosim", kind, usual)];
         // The generator supplied the expected literals. A matching failure
         // from another simulator cannot vindicate a wrong table read.
+        var firstLine = File.ReadLines(Path.Combine(folder, "t.sv")).FirstOrDefault();
+        if (firstLine?.StartsWith(NameChecks.Prefix, StringComparison.Ordinal) == true && usual.Trim() != firstLine["// expected ".Length..])
+            return [new("velosim", "name check failed", firstLine + "\n" + usual)];
         if (usual.Contains(LookupChecks.Failure))
             return [new("velosim", "lookup failed", usual.Split('\n').First(l => l.Contains(LookupChecks.Failure)))];
-        if (!usual.Contains("LOOKUPS_DONE") && File.ReadLines(Path.Combine(folder, "t.sv")).FirstOrDefault()?.StartsWith("// lookup checks,") == true)
+        if (!usual.Contains("LOOKUPS_DONE") && firstLine?.StartsWith("// lookup checks,") == true)
             return [new("velosim", "lookup failed", "missing LOOKUPS_DONE")];
         List<Found> found = [];
         // A model times two versions of its settled logic while it runs. Both must agree.

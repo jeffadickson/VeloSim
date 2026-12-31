@@ -59,9 +59,23 @@ module t_signs;
 endmodule
 
 module t;
+  typedef struct { string text; int x$y; int x_y; int vsEsc_782479; } fields_t;
+  fields_t pair;
+  class Names;
+    int x$y = 35, x_y = 36;
+    function int f$x(); return x$y; endfunction
+    function int f_x(); return x_y; endfunction
+  endclass
+  Names obj;
+  initial begin
+    obj = new;
+    pair.x$y = 30; pair.x_y = 31; pair.vsEsc_782479 = 32;
+  end
   t_select t_select_i();
   t_signs t_signs_i();
   initial #1000 begin
+    if (pair.x$y != 30 || pair.x_y != 31 || pair.vsEsc_782479 != 32) $fatal(1, "field collision");
+    if (obj.f$x() != 35 || obj.f_x() != 36) $fatal(1, "method collision");
     if (done::count == 2) $display("CALLMEMBERS_OK");
     else $display("%0d of 2 finished", done::count);
     $finish;

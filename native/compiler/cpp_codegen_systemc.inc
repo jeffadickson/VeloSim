@@ -45,7 +45,7 @@
                 for (const auto& axis : a->fixed_axes) dims.push_back(axis.second);
                 if (dims.empty()) dims.push_back(static_cast<uint64_t>(a->depth));
             }
-            std::string extent, pin = name, cell, open, indent = "    ";
+            std::string extent, pin = "this->" + name, cell, open, indent = "    ";
             for (size_t i = 0; i < dims.size(); ++i) {
                 const std::string n = std::to_string(dims[i]), v = "i" + std::to_string(i);
                 extent += "[" + n + "]";

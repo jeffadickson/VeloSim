@@ -49,12 +49,9 @@ public:
             if (tops[ti]) walk_scope(tops[ti], nullptr, true);
         finalize_package_scopes(designs[0]);
         std::unordered_set<Sig*> seen_top_ports;
-        std::unordered_set<std::string> used_port_cpp;
         auto reg_top_port4 = [&](Sig* s, const std::string& pnm, int64_t pd) {
             if (!s || !seen_top_ports.insert(s).second) return;
-            std::string cname = sanitize(pnm);
-            if (!used_port_cpp.insert(cname).second) cname += "_" + std::to_string(s->id);
-            s->cpp = std::move(cname);
+            s->cpp = port_identifier(pnm, cls);
             s->shadow = "n_" + s->cpp;
             s->sv_name = pnm;
             s->scope_idx = 0;
@@ -3407,17 +3404,17 @@ private:
             names.next() += "    rt.add_scope(\"" + cstr(sm.name) + "\", \"" + cstr(sm.def) + "\", " + std::to_string(sm.parent) + (sm.pkg ? ", true, " : ", false, ") + std::to_string(sm.timeunit) + ", " + std::to_string(sm.timeprec) + ");\n";
         for (auto& s : sigs_) {
             if (s->local || s->sv_name.empty() || s->mixed_record || s->vkind == 3) continue;
-            const std::string value = s->vkind == 2 ? "nullptr" : "static_cast<void*>(&" + s->cpp + (s->vkind == 1 ? ")" : ".a[0])");
+            const std::string value = s->vkind == 2 ? "nullptr" : "static_cast<void*>(&this->" + s->cpp + (s->vkind == 1 ? ")" : ".a[0])");
             names.next() += "    rt.add_sig(" + std::to_string(s->scope_idx) + ", \"" + cstr(s->sv_name) + "\", " + value + ", " +
                  std::to_string(s->w) + ", " + std::to_string(s->dir) + ", " + BL(s->sgn) + ", " + std::to_string(s->left_range) + ", " +
-                 std::to_string(s->right_range) + ", " + BL(s->has_range) + (plain4(s.get()) ? ", nullptr);\n" : ", static_cast<void*>(&" + s->cpp + ".b[0]));\n");
+                 std::to_string(s->right_range) + ", " + BL(s->has_range) + (plain4(s.get()) ? ", nullptr);\n" : ", static_cast<void*>(&this->" + s->cpp + ".b[0]));\n");
             if (plain4(s.get())) names.group += "    rt.sigs.back().kind = " + std::to_string(s->vkind) + ";\n";
-            if (s->vkind == 2) names.group += "    rt.sigs.back().str_ptr = &" + s->cpp + ";\n";
+            if (s->vkind == 2) names.group += "    rt.sigs.back().str_ptr = &this->" + s->cpp + ";\n";
             if (s->trace_off) names.group += "    rt.sigs.back().traceable = false;\n";
         }
         for (auto& a : arrs_) {
             if (a->sv_name.empty() || plain4(a.get()) || lasts_one_call4(a.get())) continue;
-            names.next() += "    rt.add_arr(" + std::to_string(a->scope_idx) + ", \"" + cstr(a->sv_name) + "\", static_cast<void*>(&" + a->cpp + "[0].a[0]), " +
+            names.next() += "    rt.add_arr(" + std::to_string(a->scope_idx) + ", \"" + cstr(a->sv_name) + "\", static_cast<void*>(&this->" + a->cpp + "[0].a[0]), " +
                  std::to_string(a->ew) + ", sizeof(" + LT(a->ew) + "), " + std::to_string(a->lo) + ", " + std::to_string(a->depth) + ", " + BL(a->esgn) +
                  ", sizeof(uint64_t) * " + LT(a->ew) + "::N);\n" +
                  "    rt.arrs.back().left = " + std::to_string(a->left) + "; rt.arrs.back().right = " + std::to_string(a->right) + ";\n";
@@ -3537,8 +3534,8 @@ private:
         for (auto& a : arrs_) if (a->nba) o += "    for (const auto& w : q_" + a->cpp + ") " + a->cpp + "[w.idx] = " + (a->nba_parts ? "w.over(" + a->cpp + "[w.idx])" : std::string("w.v")) + ";\n";
         o += "  }\n";
         if (compat4()) {
-            o += "  explicit " + cls + "(const char* nm = \"TOP\") : " + cls + "(nullptr, nm) {}\n";
-            o += "  " + cls + "(VerilatedContext* ctx, const char* nm = \"TOP\") {\n    (void)nm;\n    _ctx = ctx ? ctx : Verilated::threadContextp();\n    _vlSymsp_obj._ctx = _ctx;\n";
+            o += "  explicit " + cls + "(const char* _vs_nm = \"TOP\") : " + cls + "(nullptr, _vs_nm) {}\n";
+            o += "  " + cls + "(VerilatedContext* _vs_ctx, const char* _vs_nm = \"TOP\") {\n    (void)_vs_nm;\n    _ctx = _vs_ctx ? _vs_ctx : Verilated::threadContextp();\n    _vlSymsp_obj._ctx = _ctx;\n";
             o += "    _ctx->timeunit(" + std::to_string(top_tunit_) + "); _ctx->timeprecision(" + std::to_string(top_tprec_) + ");\n";
         } else {
             o += "  " + cls + "() {\n";
@@ -3562,7 +3559,7 @@ private:
         for (size_t i = 0; i < sva_edges_.size(); ++i) o += "    _sva_clk" + std::to_string(i) + " = " + sva_edges_[i].value + ";\n";
         // What the initial blocks scheduled is stored in the first eval, when all processes wait.
         o += "    _pending = true;\n";
-        if (vpi4()) o += "    _register_vpi(nm);\n";
+        if (vpi4()) o += "    _register_vpi(_vs_nm);\n";
         o += "  }\n";
         if (vpi4()) o += "  ~" + cls + "() { vsim_rt::Runtime::instance().detach(this); }\n";
         o += "  void init_var_values() {\n" + init_code4_ + "  }\n";
