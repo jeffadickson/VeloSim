@@ -16,7 +16,7 @@
   - Functions: `_settle_after` 7%, `eval_p0` 6%, `_settle_part244` 2%
   - 0.4%, line `357113: s24098_cache_pkt_4 = static_cast<uint32_t>((s24210_r_data_o).extract_u64(28, 32));`
   - 0.4%, line `44906: ++_sva_pass_count;`
-- **XiangShan** behind Verilator since 2026-12-25, last run 2026-12-30: 0.86 of Verilator's speed
-  - Functions: `mark_readers<unsigned int, 195392UL, 67258UL, 23140UL>` 8%, `void vsim_rt::commit_groups<true, Vt::NbaRegs0, 1130ul, 67258ul, 23140ul>` 6%, `to_ullong` 3%
+- **XiangShan** behind Verilator since 2026-12-25, last run 2026-12-31: 0.86 of Verilator's speed
+  - Functions: `mark_readers<unsigned int, 195392UL, 67258UL, 23140UL>` 8%, `void vsim_rt::commit_groups<true, Vt::NbaRegs0, 1130ul, 67258ul, 23140ul>` 8%, `to_ullong` 3%
   - 0.3%, line `1377452: _now83475_ = vsim_rt::WideJoin<4096>().u64(0, 64, (static_cast<uint64_t>(s79265_data_next_0) | (stati`
-  - 0.3%, line `956331: s208998__rdata_WIRE = static_cast<uint64_t>(((((vsim_slice_shr(static_cast<uint64_t>(s209234__rdata_T_`
+  - 0.2%, line `1538646: _now255702_ = static_cast<uint64_t>((static_cast<uint64_t>(((((static_cast<uint64_t>(R0.s58634_output`
