@@ -1481,6 +1481,118 @@
      "21384: s2756_fmt_of_after_round = static_cast<uint8_t>((static_cast<uint64_t>(s2756_fmt_of_after_round) & ~_t7129) | (((static_cast<uint64_t>(static_cast<uint64_t>((vsim_slice_shr(static_cast<uint64_t>(s2806_abs_rounded_o), static_cast<int64_t>(23": 0.5,
      "20655: s823_is_up_cast = static_cast<uint8_t>(static_cast<uint64_t>(fn3_fp_width(static_cast<uint64_t>(s87_dst_fmt_i)) > fn3_fp_width(static_cast<uint64_t>(s64_fmt))));": 0.5
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.78,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.21,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 3450,
+    "only_velosim": 886,
+    "only_verilator": 13,
+    "bytes": 78798491
+   }
+  },
+  "JPEG": {
+   "program": "decodes a 256 x 192 picture",
+   "started": "00:24",
+   "build": {
+    "velosim": {
+     "elaborate": 0.1,
+     "generate": 0.2,
+     "compile": 2.0
+    },
+    "verilator": {
+     "verilate": 0.5,
+     "compile": 8.7
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 107714
+   },
+   "speed": {
+    "velosim": {
+     "rate": 2862782.523974878,
+     "slowest": 2791013.1379863075,
+     "fastest": 2890638.943347448,
+     "cycles": 11923744,
+     "seconds": 4.165,
+     "start": 0.0,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 1893991.28265481,
+     "slowest": 1859134.9676276906,
+     "fastest": 1912878.0442477514,
+     "cycles": 8399107,
+     "seconds": 4.435,
+     "start": 0.003,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 0.95,
+    "windows_before": 21.0,
+    "windows_between": [
+     24.0,
+     22.0,
+     27.0,
+     38.0
+    ],
+    "others": 0.04,
+    "windows_after": 40.0
+   },
+   "hot": {
+    "samples": 1046,
+    "functions": {
+     "eval_p0": 23.8,
+     "_settle_plain0": 18.5,
+     "commit0": 14.4,
+     "_settle_plain1": 7.7,
+     "void Vt::_seq_group0_3<false>": 7.1,
+     "void Vt::_seq_group0_89<false>": 6.5,
+     "_seq_group0_0": 3.3,
+     "_seq_group0_86": 3.2,
+     "_settle_after": 2.0,
+     "_osc_tick": 1.9
+    },
+    "lines": {
+     "11871: vsim_rt::copy_registers<NbaRegs0>(R0, N0);": 6.5,
+     "82: bool empty() const { return first >= end; }": 2.3,
+     "91: if constexpr (Whole && sizeof(next) <= 256) now = next;": 1.5,
+     "11966: _seq_group0_85();": 1.2,
+     "13842: if ((static_cast<uint64_t>((static_cast<uint64_t>(static_cast<uint64_t>(R0.s848_state_q) == 0x3ULL) != 0) && (static_cast<uint64_t>(static_cast<uint64_t>(R0.s851_coeff_idx_q) == 0x0ULL) != 0)) != 0)) {": 1.1,
+     "11872: q_a289_ram.commit(a289_ram);": 1.0,
+     "2146: N0.s596_dqt_entry_q = static_cast<uint8_t>(vsim_ard(a592_table_dqt_q, static_cast<int64_t>(static_cast<uint64_t>(s610_dqt_table_addr_w)), 0));": 1.0,
+     "14181: _osc_tick(); if (_finished) return; if (!_finished) eval_p0();": 0.9,
+     "11925: const bool t0 = _wait_pc0 == 0ULL && ((!c0 && _wait_last0));": 0.9,
+     "11499: if (const bool _on = _timer.step(!_due && !_woken, _ctx ? _ctx->time() : 0); _on != _checks) _use_checks(_on);": 0.9
+    }
    }
   }
  },
