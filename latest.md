@@ -13,7 +13,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | CVFPU | random double and single precision operations | 849.2K | 1.07M | 1.26x faster (uncertain) | +4% | skipped | same |
 | Ibex | sorting, CRC, matrices, primes | 2.21M | 2.85M | 1.29x faster (uncertain) | +1% | skipped | same |
 | HummingbirdV2-E203 | cmark | 528.7K | 696.4K | 1.32x faster (uncertain) | +63% | skipped | same as Verilator -O0 |
-| Vortex | sgemm | 84.1K | 112.1K | 1.33x faster (uncertain) | -2% | skipped | not compared |
+| Vortex | sgemm | 84.1K | 112.1K | 1.33x faster (uncertain) | -2% | skipped | same |
 | VeeR-EH1 | cmark | 184.3K | 254.8K | 1.38x faster (uncertain) | +2% | skipped | same |
 | FFT-parallel | 64 points, 1 block per clock | 496.0K | 687.6K | 1.39x faster (uncertain) | +0% | skipped | same |
 | VeeR-EL2 | cmark | 118.6K | 170.7K | 1.44x faster (uncertain) | +1% | skipped | same |
@@ -26,6 +26,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | RV32I | Fibonacci loop | 4.57M | 7.49M | 1.64x faster (uncertain) | -1% | skipped | same |
 | FFT-stream | 1024 points, 1 sample per clock | 3.62M | 6.09M | 1.68x faster (uncertain) | +1% | skipped | same |
 | Ethernet10G | random packets, two clocks | 1.52M | 2.82M | 1.86x faster (uncertain) | +4% | skipped | same |
+| Caliptra | sha3 | 835 | 1.6K | 1.94x faster (uncertain) | +3% | skipped | not compared |
 | FIR-bank | 32 taps, 16 channels | 2.87M | 5.59M | 1.95x faster (uncertain) | +0% | skipped | same |
 | AES | encrypts and decrypts blocks | 3.04M | 6.51M | 2.14x faster (uncertain) | +2% | skipped | same |
 | ChaCha20 | key stream blocks | 4.53M | 10.90M | 2.41x faster (uncertain) | -0% | skipped | same |
@@ -79,6 +80,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - VeeR-EH2 (152.3 MB): wavetools same in 6.68 s, WaveForge same in 1.77 s. Values written twice at one time: VeloSim 0, Verilator 0
 - XuanTie-E906 (98.6 MB): wavetools same in 6.47 s, WaveForge same in 1.98 s. Values written twice at one time: VeloSim 0, Verilator 0
 - XuanTie-C906 (17.5 MB): wavetools same in 1.70 s, WaveForge same in 0.57 s. Values written twice at one time: VeloSim 0, Verilator 0
+- Vortex (26.1 MB): wavetools same in 0.48 s, WaveForge same in 0.20 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -194,6 +196,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 1.4%, line `321: w[wi] = (w[wi] & ~(m << off)) | (v << off);`
   - 0.6%, line `488: template <class T, size_t N> static inline uint64_t vsim_ard(const std::array<T, N>& a, int64_t i, int64_`
   - 0.3%, line `157630: if (_stores & 0x40000000000ULL) {`
+- **Caliptra**: `vsim_rt::VProcActiveGuard::VProcActiveGuard` 7% (was 6%), `_settle_after` 6% (was 5%), `commit0` 2% (was 2%), `_sf_clear131956` 2% (was 2%), `_dispatch0_19` 2% (was 1%)
+  - 0.9%, line `1625859: for (int _it = 0; _run[229] | _run[230] | _run[231] | _run[232] | _run[233] | _run[234] | _run[235] |`
+  - 0.6%, line `324: w[wi] = (w[wi] & ~(m << off)) | (v << off);`
+  - 0.5%, line `1037500: if ((static_cast<uint64_t>((static_cast<uint64_t>(((vsim_slice_shr(static_cast<uint64_t>(s151381_fiel`
 
 ## Uncertain timings
 
@@ -225,5 +231,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - XuanTie-E906: Windows was 37% busy before the runs, Windows was 39% busy after the runs, Windows was up to 40% busy between the runs
 - XuanTie-C906: Windows was 21% busy before the runs, Windows was 32% busy after the runs, Windows was up to 47% busy between the runs
 - Vortex: Windows was 29% busy before the runs, Windows was 19% busy after the runs, Windows was up to 41% busy between the runs
+- Caliptra: Windows was 29% busy before the runs, Windows was 26% busy after the runs, Windows was up to 31% busy between the runs, VeloSim's runs went from 1.4K to 1.7K
 
 The run was still going when this was written.
