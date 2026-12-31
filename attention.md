@@ -4,10 +4,10 @@
 
 - **NVDLA** waveforms differ since 2026-12-26, last run 2026-12-30: verilate: stopped after 900 s
 - **OpenTitan** waveforms differ since 2026-12-26, last run 2026-12-29: 0 chip_sim_tb.u_dut.top_earlgrey.spi_device_passthrough_req [12:0] 0010100000001 != 0010100000000 (not compared with Verilator -O0: compile: no time left tonight)
-- **AXI-Crossbar** behind Verilator since 2026-12-25, last run 2026-12-30: 0.93 of Verilator's speed
-  - Functions: `eval_p0` 12%, `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 5%, `_settle_after` 4%
-  - 0.6%, line `80447: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x1000ULL)) != 0)) { try { seq745(); } catch (const ModelExit`
-  - 0.5%, line `9849: _settle();`
+- **AXI-Crossbar** behind Verilator since 2026-12-25, last run 2026-12-31: 0.90 of Verilator's speed
+  - Functions: `eval_p0` 13%, `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 6%, `_settle_part27` 4%
+  - 0.8%, line `79929: bool _launched = _coro_nba_pending; // By a process that suspends`
+  - 0.5%, line `73642: _run[5] &= 0x3fULL;`
 - **BlackParrot** behind Verilator since 2026-12-29, last run 2026-12-30: 0.53 of Verilator's speed
   - Functions: `_settle_after` 6%, `eval_p0` 4%, `library (library)` 2%
   - 1.0%, line `372678: s6977_t_0 = vsim_rt::vsim_stream_rl<65>(vsim_rt::Wide<65>::zero().put_wide(0, s6966_reversed), 1u);`
