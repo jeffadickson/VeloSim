@@ -13,7 +13,7 @@ module leaf(input logic clk, input logic [7:0] in);
   always_comb seen = held + rows[2];
 endmodule
 
-module t(input logic clk, input logic [7:0] in, input logic [79:0] wide, input logic [2:0] step,
+module t(input logic clk, input logic [7:0] in, input logic [79:0] wide, input logic [2:0] step, input logic [31:0] c /*verilator forceable*/,
          output logic [7:0] out, output logic [79:0] wideout);
   leaf u(.clk, .in);
   assign out = in + 8'd1;

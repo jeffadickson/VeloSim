@@ -32,6 +32,15 @@ static void write(vpiHandle h, int x, int flags = vpiNoDelay) {
 static int check(Vt& model) {
     Verilated::fatalOnVpiError(false);
     model.clk = 0;
+    // Registration locals and the instance-name argument must never hide port storage.
+    model.d = 42;
+    CHECK(find("t.d") && read(find("t.d")) == 42);
+    write(find("t.d"), 17, vpiInertialDelay);
+    write(find("t.name"), 18);
+    write(find("t.t0"), 19);
+    write(find("t.s0"), 20);
+    VerilatedVpi::doInertialPuts();
+    CHECK(model.d == 17 && model.name == 18 && model.t0 == 19 && model.s0 == 20);
     model.eval();
     // Only marked declarations can be found.
     CHECK(!find("t.hidden") && find("t.narrow") && find("t.fixed"));

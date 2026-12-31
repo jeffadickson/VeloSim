@@ -2,6 +2,34 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## VPI and host storage collisions
+
+Regenerate models built with --vpi or root access. Old generated headers
+can write to the wrong address. In _register_vpi_objects, a public port
+named d was registered as &d, the local reference to the VPI Design.
+A deferred write corrupted its context pointer. The name argument and
+generated t0 and s0 pointers were also reachable. In _host_sync a
+forceable 32-bit c silently updated a local change mask instead. Use
+this-> for model storage, including the bases used for record offsets
+and array strides. Keep generated local descriptors and constants local.
+No scheduling or model evaluation order changes are required.
+
+Run the registered C# probes vpiobjects and rootaccess. Both failed on
+the old generator and passed on Linux after the fix. Check model members
+directly because reading back through the same bad handle can hide a
+bad write. Keep testing short names whenever adding generated locals.
+
+Reproduction outside the quick suite uses Verilog-IP a271797 verification/
+run.sh source lists and SharpTestBench (tested with available 8420dee).
+Generate with --settle-reads --vpi VeloSim --public-flat-rw. LibraryPorts,
+BoardPorts, Banks and EchoTraffic crashed before and passed after the VPI
+fix with seed argument 1553682. EchoTraffic reuses board_path. A custom
+VPI host for RtlSuite must advance to the earlier of nextTimeSlot() and
+cbNextDeadline() or it skips intervening RTL events on both simulators.
+The separate SV runs still encounter nonstandard $abs in devices/fractions
+and thermal_tb on both engines. Verilator 5.050 also has an internal
+error on bch_trial, where VeloSim passes eight comparisons.
+
 ## Order-preserving grouping experiment
 
 The current scheduler is unchanged. Build tools/SpeedBench/timed_groups.cpp
