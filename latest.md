@@ -10,6 +10,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | Servant | cmark | 2.87M | 3.14M | 1.10x faster (uncertain) | +2% | skipped | same |
 | CVFPU | random double and single precision operations | 849.2K | 1.07M | 1.26x faster (uncertain) | +4% | skipped | same |
 | Ibex | sorting, CRC, matrices, primes | 2.21M | 2.85M | 1.29x faster (uncertain) | +1% | skipped | same |
+| HummingbirdV2-E203 | cmark | 528.7K | 696.4K | 1.32x faster (uncertain) | +63% | skipped | not compared |
 | VeeR-EH1 | cmark | 184.3K | 254.8K | 1.38x faster (uncertain) | +2% | skipped | same |
 | FFT-parallel | 64 points, 1 block per clock | 496.0K | 687.6K | 1.39x faster (uncertain) | +0% | skipped | same |
 | PicoRV32 | Dhrystone | 3.82M | 5.54M | 1.45x faster (uncertain) | +2% | skipped | same |
@@ -159,6 +160,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.3%, line `1377452: _now83475_ = vsim_rt::WideJoin<4096>().u64(0, 64, (static_cast<uint64_t>(s79265_data_next_0) | (stati`
   - 0.2%, line `1538646: _now255702_ = static_cast<uint64_t>((static_cast<uint64_t>(((((static_cast<uint64_t>(R0.s58634_output`
   - 0.2%, line `1285999: _now30554_ = vsim_rt::Wide<288>::zero().put_u64(0, 32, (static_cast<uint64_t>(R0.s27960_ghv_0) | (sta`
+- **HummingbirdV2-E203**: `_settle_part39` 9% (was 7%), `_settle_part35` 8% (was 6%), `_dispatch0_0` 7% (was 6%), `_settle_part38` 7% (was 10%), `_settle_part32` 7% (was 6%)
+  - 0.9%, line `121059: if (_marked & 0xff00ULL) _now = (_now & 0xffffffffffff00ffULL) | static_cast<uint64_t>(static_cast<uin`
+  - 0.8%, line `111087: s5529_read_csr_dat = static_cast<uint32_t>(((((((((((((((((((((((((0x0ULL | ((static_cast<uint64_t>(st`
+  - 0.8%, line `114964: }`
 
 ## Uncertain timings
 
@@ -184,5 +189,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - biRISC-V: Windows was 43% busy before the runs, Windows was 26% busy after the runs, Windows was up to 26% busy between the runs, Verilator's runs went from 980.4K to 1.13M
 - Ibex: Windows was 50% busy before the runs, Windows was 20% busy after the runs, Windows was up to 40% busy between the runs
 - XiangShan: Windows was 24% busy before the runs, Windows was 43% busy after the runs, Windows was up to 27% busy between the runs, VeloSim's runs went from 3.4K to 4.1K, Verilator's runs went from 4.2K to 4.9K
+- HummingbirdV2-E203: Windows was 34% busy before the runs, Windows was 19% busy after the runs, Windows was up to 35% busy between the runs
 
 The run was still going when this was written.
