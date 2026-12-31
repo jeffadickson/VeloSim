@@ -96,6 +96,12 @@ elif os.environ.get("CALL_FAULT") == "insert":
     text, count = re.subn(r"q\.insert\(\d+, -1\)", "q.insert(0, -1)", file.read_text())
 elif os.environ.get("CALL_FAULT") == "delete":
     text, count = re.subn(r"q\.delete\(1\)", "q.delete(q.size() - 1)", file.read_text())
+elif os.environ.get("CALL_FAULT") == "wide":
+    text, count = re.subn(r"a\[95:16\] = 80'h[0-9a-f]+;", "a[95:16] = 80'h0;", file.read_text())
+elif os.environ.get("CALL_FAULT") == "replace":
+    text, count = re.subn(r"original = '0;", "q[1] = '0;", file.read_text())
+elif os.environ.get("CALL_FAULT") == "copy":
+    text, count = re.subn(r"retired = '0;", "q[1] = '0;", file.read_text())
 elif os.environ.get("EXTRA_CALL") == "1":
     text, count = re.subn(r"lookup_counter = lookup_counter \+ 1", "lookup_counter = lookup_counter + 2", file.read_text())
 elif os.environ.get("BAD_DEFAULT") == "1":
@@ -159,7 +165,10 @@ os.execvp(cmd[0], cmd + sys.argv[1:])
             ("59", "queue", "queue shift", "observed = q[1] + 1"),
             ("60", "row", "nested alias", "pair(rows[i]"),
             ("61", "insert", "queue insert", "q.insert(0, -1)"),
-            ("62", "delete", "queue delete", "q.delete(q.size() - 1)")]:
+            ("62", "delete", "queue delete", "q.delete(q.size() - 1)"),
+            ("63", "wide", "wide alias", "a[95:16] = 80'h0;"),
+            ("64", "replace", "queue replacement", "q[1] = '0;"),
+            ("65", "copy", "queue copy", "q[1] = '0;")]:
         env.update(CALL_FAULT=fault)
         failed = run("compare", seed, seed, *ref_options, status=1)
         assert f"{seed} velosim lookup failed RULE lookup {label}" in failed, failed

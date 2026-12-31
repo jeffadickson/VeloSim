@@ -361,7 +361,13 @@ and deletes in the middle while two references name the same element.
 The C# generator checks the full queue and the two aliases after each
 edit. Seeds 61 and 62 change the edit positions. Seeds 57 through 60 in
 the integration test deliberately break aliasing, the input snapshot,
-the queue observation and a nested index increment. Four-state simulation
+the queue observation and a nested index increment.
+
+The generator also checks references into 96-bit arrays and queues.
+It constructs the expected result from a seeded 80-bit prefix and a
+16-bit suffix in C#. A same-size queue copy and a self-concatenation
+check that an old reference cannot change replacement elements. Faults
+63 through 65 exercise the wide write and both replacements. Four-state simulation
 does not support these resizable collection declarations yet.
 
 Use `--against four` to compare fixed lookups with the four-state model. Both models check
