@@ -579,6 +579,8 @@ protected:
     Node* process_site_ = nullptr;
     bool str_ret_raw_ = false;
     bool any_container_ = false;
+    bool any_element_ref_ = false;
+    bool any_queue_edit_ = false;
     std::unordered_map<const Node*, std::unordered_map<std::string, Ref>> scope_names_;
     std::unordered_map<const Node*, std::unordered_map<std::string, Node*>> child_scopes_;
     std::unordered_map<const Node*, std::unordered_map<std::string, Node*>> iface_port_scopes_;
@@ -9016,6 +9018,8 @@ protected:
         const auto bind = [&](const std::string& storage, const std::string& path) {
             const auto view = tmp();
             prep += "vsim_rt::VElementRef " + view + "{" + storage + ", std::array{" + path + "}}; ";
+            any_element_ref_ = true;
+            prep += "[[maybe_unused]] auto " + tmp() + " = vsim_rt::watch_queue<vsim_queue_edits>(" + view + "); ";
             return view + ".ref()";
         };
         if (lv.sig && lv.sig->place) {
@@ -11898,6 +11902,8 @@ protected:
             any_container_ = true;
             if (has_projection(n)) return projection_value(n, nullptr);
             std::string ac = arr_expr_cpp(pfx);
+            if (a->akind == 2 && (mname == "insert" || mname == "delete" || mname == "pop_front" || mname == "pop_back"))
+                any_queue_edit_ = true;
             if (a->row)
                 if (std::string done = row_method(a, n, ac); !done.empty()) return done;
             if (mname.starts_with("vfe.sparse.1.")) {
@@ -12042,6 +12048,7 @@ protected:
                 return "(" + ac + ".push_front(static_cast<" + arr_elem_cpp_type(a) + ">(" + fit(gen(args[0], W, av.s), W, false, a->ew) + ")), 0ULL)";
             }
             if (mname == "delete") {
+                if (args.empty() && a->akind == 2) return "(vsim_q_clear(" + ac + "), 0ULL)";
                 if (args.empty()) return "(" + ac + ".clear(), 0ULL)";
                 if (a->akind == 3) return "(" + ac + ".erase(" + array_key(a, args[0]) + "), 0ULL)";
                 return "(vsim_seq_erase(" + ac + ", " + as_i64(args[0]) + "), 0ULL)";
@@ -36486,10 +36493,22 @@ template<class... A> void printf(const char* form, A... args) { std::printf(form
     else if constexpr (InnerQueue) { if (uint64_t(j)==row.size()) row.push_back(value); }
   }
 )CPP";
-            o += "  template <class C> static inline void vsim_seq_erase(C& c, int64_t i) { if (i >= 0 && static_cast<size_t>(i) < c.size()) c.erase(c.begin() + i); }\n";
-            o += "  template <class C, class V> static inline void vsim_seq_insert(C& c, int64_t i, const V& v) { if (i >= 0 && static_cast<size_t>(i) <= c.size()) c.insert(c.begin() + i, v); }\n";
-            o += "  template <class C> static inline typename C::value_type vsim_q_pop_back(C& c) { if (c.empty()) return {}; auto v = c.back(); c.pop_back(); return v; }\n";
-            o += "  template <class C> static inline typename C::value_type vsim_q_pop_front(C& c) { if (c.empty()) return {}; auto v = c.front(); c.pop_front(); return v; }\n";
+            // Models without element aliases retain the plain container operations.
+            const bool track = any_element_ref_ && any_queue_edit_;
+            if (any_element_ref_) o += std::string("  static constexpr bool vsim_queue_edits = ") + (track ? "true" : "false") + ";\n";
+            const auto edit = [track](const std::string& kind, const std::string& index, const std::string& operation) {
+                if (!track) return operation;
+                return "vsim_rt::VQueueWatch::apply({&c, " + index + ", vsim_rt::VQueueEdit::" + kind + "}, [&] { " + operation + "; })";
+            };
+            o += "  template <class C> static inline void vsim_seq_erase(C& c, int64_t i) { if (i >= 0 && static_cast<size_t>(i) < c.size()) " +
+                 edit("Erase", "static_cast<size_t>(i)", "c.erase(c.begin() + i)") + "; }\n";
+            o += "  template <class C, class V> static inline void vsim_seq_insert(C& c, int64_t i, const V& v) { if (i >= 0 && static_cast<size_t>(i) <= c.size()) " +
+                 edit("Insert", "static_cast<size_t>(i)", "c.insert(c.begin() + i, v)") + "; }\n";
+            o += "  template <class C> static inline void vsim_q_clear(C& c) { " + edit("Clear", "0", "c.clear()") + "; }\n";
+            o += "  template <class C> static inline typename C::value_type vsim_q_pop_back(C& c) { if (c.empty()) return {}; auto v = c.back(); " +
+                 edit("Erase", "c.size() - 1", "c.pop_back()") + "; return v; }\n";
+            o += "  template <class C> static inline typename C::value_type vsim_q_pop_front(C& c) { if (c.empty()) return {}; auto v = c.front(); " +
+                 edit("Erase", "0", "c.pop_front()") + "; return v; }\n";
             o += R"CPP(  // Intersect an inclusive signed range with existing indices.
   // Adding one after clipping keeps even INT64_MAX safe.
   template<class C>

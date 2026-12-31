@@ -10530,6 +10530,42 @@ static void wave300_regressions() {
 
 namespace {
 
+void queue_reference_edits() {
+    using vsim_rt::VQueueEdit;
+    using vsim_rt::VQueueWatch;
+    std::deque<uint32_t> q{1, 2, 3, 4, 5, 6};
+    vsim_rt::VElementRef left{q, std::array{size_t{1}}};
+    vsim_rt::VElementRef right{q, std::array{size_t{3}}};
+    auto watch_left = vsim_rt::watch_queue<true>(left);
+    auto watch_right = vsim_rt::watch_queue<true>(right);
+    {
+        vsim_rt::VElementRef other{q, std::array{size_t{3}}};
+        auto watch_other = vsim_rt::watch_queue<true>(other);
+        VQueueWatch::apply({&q, 3, VQueueEdit::Insert}, [&] { q.insert(q.begin() + 3, 99); });
+        right.ref().store(44);
+        CHECK(other.ref().load() == 44 && q[4] == 44 && q[3] == 99, "two aliases follow an insertion");
+    }
+    q.push_front(7);
+    VQueueWatch::apply({&q, 2, VQueueEdit::Erase}, [&] { q.erase(q.begin() + 2); });
+    VQueueWatch::apply({&q, 2, VQueueEdit::Insert}, [&] { q.insert(q.begin() + 2, 8); });
+    left.ref().store(55);
+    right.ref().store(66);
+    CHECK(left.ref().load() == 0 && q[2] == 8 && q[5] == 66, "a replacement does not inherit an erased reference");
+    VQueueWatch::apply({&q, 0, VQueueEdit::Clear}, [&] { q.clear(); });
+    q.assign(8, 3);
+    right.ref().store(77);
+    CHECK(q[5] == 3 && right.ref().load() == 0, "clearing and refilling invalidates aliases");
+
+    std::deque<std::deque<uint32_t>> rows{{1}, {2, 3}, {4}};
+    vsim_rt::VElementRef nested{rows, std::array{size_t{1}, size_t{1}}};
+    auto watch_nested = vsim_rt::watch_queue<true>(nested);
+    VQueueWatch::apply({&rows, 1, VQueueEdit::Insert}, [&] { rows.insert(rows.begin() + 1, std::deque<uint32_t>{9}); });
+    auto& row = rows[2];
+    VQueueWatch::apply({&row, 1, VQueueEdit::Insert}, [&] { row.insert(row.begin() + 1, 10); });
+    nested.ref().store(11);
+    CHECK(rows[2][2] == 11 && rows[2][1] == 10 && rows[1][0] == 9, "nested edits relocate both axes");
+}
+
 void element_references() {
     std::deque<std::vector<uint32_t>> rows{{3, 4}};
     vsim_rt::VElementRef path{rows, std::array{size_t{0}, size_t{1}}};
@@ -10563,6 +10599,7 @@ constexpr TestCase kCases[] = {
     TEST_CASE(signed_fir),
     TEST_CASE(functions_arrays),
     TEST_CASE(element_references),
+    TEST_CASE(queue_reference_edits),
     TEST_CASE(hierarchy),
     TEST_CASE(wide_signals_and_structs),
     TEST_CASE(partitioned_multithreading),

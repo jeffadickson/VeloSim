@@ -19,6 +19,17 @@ module t;
     q.push_front(10); a += 3;
     void'(q.pop_front()); a += 2;
   endtask
+  task automatic remove_one(ref int q[$]);
+    q.delete(2);
+  endtask
+  task automatic edit_middle(ref int left, ref int right, ref int same, ref int q[$]);
+    q.insert(3, 99);
+    left += 10; right += 20;
+    if (same != 24 || q[1] != 12 || q[3] != 99 || q[4] != 24) $stop;
+    remove_one(q);
+    left += 10; same += 20;
+    if (right != 44 || q[0] != 1 || q[1] != 22 || q[2] != 99 || q[3] != 44) $stop;
+  endtask
   task automatic snapshot_only(ref int a, inout int saved[], output int observed);
     a += 1; observed = saved[0]; saved[0] += 2;
   endtask
@@ -41,6 +52,10 @@ module t;
     fifo.push_back(4); fifo.push_back(11);
     shift(fifo[0], fifo);
     if (fifo[0] != 9 || fifo[1] != 11) $stop;
+    fifo = '{1, 2, 3, 4, 5, 6};
+    pos = 3;
+    edit_middle(fifo[1], fifo[pos++], fifo[3], fifo);
+    if (pos != 4 || fifo.size() != 6 || fifo[1] != 22 || fifo[3] != 44 || fifo[5] != 6) $stop;
     pos = 0; m[0][0] = 8;
     alter(m[pos++][0], m[0][0], seen);
     if (seen != 10 || m[0][0] != 13 || pos != 1) $stop;
