@@ -47,6 +47,8 @@ static class LookupChecks
             module t;
               int data[], fifo[$], rows[][], i, seen;
               typedef bit [95:0] word_t;
+              typedef struct packed {byte guard; word_t value; byte tail;} packet_t;
+              packet_t packet, packets[2];
               word_t words[], observed_word, wide_queue[$];
               task automatic update_word(ref word_t a, ref word_t b);
                 a[95:16] = 80'h{{prefix}};
@@ -123,6 +125,15 @@ static class LookupChecks
                 if (i !== {{slot + 1}} || observed_word !== 96'h{{prefix}}{{start:x4}} ||
                     words[{{slot}}] !== 96'h{{prefix}}{{low:x4}} || words[{{other}}] !== {{start}})
                   $display("RULE lookup wide alias %h %h %0d", observed_word, words[{{slot}}], i);
+                packet = {8'h5a, 96'd{{start}}, 8'ha5};
+                update_word(packet.value, packet.value);
+                if (observed_word !== 96'h{{prefix}}{{start:x4}} || packet !== 112'h5a{{prefix}}{{low:x4}}a5)
+                  $display("RULE lookup wide field %h %h", observed_word, packet);
+                packets[{{slot}}] = {8'h5a, 96'd{{front}}, 8'ha5}; packets[{{other}}] = '1; i = {{slot}};
+                update_word(packets[i++].value, packets[{{slot}}].value);
+                if (observed_word !== 96'h{{prefix}}{{front:x4}} || packets[{{slot}}] !== 112'h5a{{prefix}}{{low:x4}}a5 ||
+                    packets[{{other}}] !== '1 || i !== {{slot + 1}})
+                  $display("RULE lookup array field %h %h %0d", observed_word, packets[{{slot}}], i);
                 wide_queue.push_back({{front}}); wide_queue.push_back({{start}});
                 update_word(wide_queue[1], wide_queue[1]);
                 if (observed_word !== 96'h{{prefix}}{{start:x4}} || wide_queue[1] !== 96'h{{prefix}}{{low:x4}})
@@ -166,7 +177,7 @@ static class LookupChecks
             declarations.Add("  endfunction");
             declarations.Add("  int lookup_dest, lookup_acc, lookup_other;");
             declarations.Add("  typedef struct packed {byte guard; int value; byte tail;} lookup_guard_t;");
-            declarations.Add("  lookup_guard_t lookup_guard;");
+            declarations.Add("  lookup_guard_t lookup_guard, lookup_guards[2];");
             declarations.Add("  task automatic lookup_alias(ref int a, ref int b, output int seen);");
             declarations.Add($"    a += {id}; seen = b; b += 1;");
             declarations.Add("  endtask");
@@ -307,6 +318,12 @@ static class LookupChecks
             CheckTask("packed write", "lookup_guard.value", tag + id + 1);
             CheckTask("packed guard", "lookup_guard.guard", 90);
             CheckTask("packed tail", "lookup_guard.tail", 101);
+            lines.Add("    lookup_guards[0] = lookup_guard; lookup_guards[1] = '1; lookup_i = 0;");
+            lines.Add("    lookup_alias(lookup_guards[lookup_i++].value, lookup_guards[0].value, lookup_answer);");
+            CheckTask("member read", "lookup_answer", tag + 2 * id + 1);
+            CheckTask("member count", "lookup_i", 1);
+            lines.Add("    lookup_guard = lookup_guards[0];");
+            CheckTask("member write", "lookup_guard.value", tag + 2 * id + 2);
             lines.Add("    lookup_alias(lookup_acc, lookup_acc, lookup_answer);");
             CheckTask("alias read", "lookup_answer", tag + id);
             CheckTask("alias write", "lookup_acc", tag + id + 1);

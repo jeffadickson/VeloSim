@@ -5062,6 +5062,13 @@ struct VScalarRef {
 template<class T>
 struct VWideRef {
     VScalarRef binding;
+    struct Field {
+        T (*read)(const Field*);
+        void (*write)(Field*, const T&);
+    };
+    Field* field() const noexcept {
+        return binding.bytes == VScalarRef::field_tag ? static_cast<Field*>(binding.ptr) : nullptr;
+    }
 
     T* get() const noexcept {
         auto value = binding;
@@ -5071,14 +5078,50 @@ struct VWideRef {
         }
         return value.bytes == sizeof(T) ? static_cast<T*>(value.ptr) : nullptr;
     }
-    T load() const { if (auto* p = get()) return *p; return {}; }
-    void store(const T& value) const { if (auto* p = get()) *p = value; }
+    T load() const {
+        if (auto* f = field()) return f->read(f);
+        if (auto* p = get()) return *p;
+        return {};
+    }
+    void store(const T& value) const {
+        if (auto* f = field()) f->write(f, value);
+        else if (auto* p = get()) *p = value;
+    }
     void set_u64(int64_t lo, unsigned width, uint64_t value) const {
         if (auto* p = get()) p->set_u64(lo, width, value);
+        else if (field()) {
+            auto part = load();
+            part.set_u64(lo, width, value);
+            store(part);
+        }
     }
     template<class Part>
     void set_wide(int64_t lo, const Part& value) const {
         if (auto* p = get()) p->set_wide(lo, value);
+        else if (field()) {
+            auto part = load();
+            part.set_wide(lo, value);
+            store(part);
+        }
+    }
+};
+
+// A wide member is not necessarily aligned to a word. Read it from the
+// live parent and limit every write to the declared width of the member.
+template<unsigned W, class Parent, class T = decltype(std::declval<Parent>().load().template extract<W>(0))>
+struct VWideField : VWideRef<T>::Field {
+    using Field = typename VWideRef<T>::Field;
+    Parent parent;
+    int64_t lo;
+    VWideField(Parent p, int64_t offset) : Field{read_field, write_field}, parent(p), lo(offset) {}
+    VScalarRef ref() noexcept { return {static_cast<Field*>(this), VScalarRef::field_tag}; }
+    static T read_field(const Field* base) {
+        const auto& f = *static_cast<const VWideField*>(base);
+        return f.parent.load().template extract<W>(f.lo);
+    }
+    static void write_field(Field* base, const T& value) {
+        auto& f = *static_cast<VWideField*>(base);
+        f.parent.set_wide(f.lo, value);
     }
 };
 

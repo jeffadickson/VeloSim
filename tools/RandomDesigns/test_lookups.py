@@ -108,6 +108,12 @@ elif os.environ.get("CALL_FAULT") == "numbered":
     text, count = re.subn(r"pair\(numbered\[i\+\+\]", "pair(numbered[i]", file.read_text())
 elif os.environ.get("CALL_FAULT") == "named":
     text, count = re.subn(r'pair\(named\["k', 'pair(named["other', file.read_text())
+elif os.environ.get("CALL_FAULT") == "wide-field":
+    text, count = re.subn(r"packet\.value, packet\.value", "packet.value, words[0]", file.read_text())
+elif os.environ.get("CALL_FAULT") == "array-field":
+    text, count = re.subn(r"packets\[i\+\+\]", "packets[i]", file.read_text())
+elif os.environ.get("CALL_FAULT") == "member":
+    text, count = re.subn(r"lookup_guards\[lookup_i\+\+\]", "lookup_guards[lookup_i]", file.read_text())
 elif os.environ.get("EXTRA_CALL") == "1":
     text, count = re.subn(r"lookup_counter = lookup_counter \+ 1", "lookup_counter = lookup_counter + 2", file.read_text())
 elif os.environ.get("BAD_DEFAULT") == "1":
@@ -154,6 +160,7 @@ os.execvp(cmd[0], cmd + sys.argv[1:])
                                         ("53", "task-count", "task count", "lookup_update(lookup_counter);"),
                                         ("54", "index", "task inout index", "lookup_j++]); lookup_j++;"),
                                         ("55", "alias", "task alias read", "lookup_alias(lookup_acc, lookup_other,"),
+                                        ("71", "member", "task member count", "lookup_guards[lookup_i].value"),
                                         ("66", "packed", "task packed read", "lookup_guard.value, lookup_other,"),
                                         ("56", "ref", "task ref result", "lookup_pair(lookup_src[lookup_i++], lookup_src[1]")]:
         env.update(EXTRA_CALL="0", CALL_FAULT=fault)
@@ -175,6 +182,8 @@ os.execvp(cmd[0], cmd + sys.argv[1:])
             ("62", "delete", "queue delete", "q.delete(q.size() - 1)"),
             ("63", "wide", "wide alias", "a[95:16] = 80'h0;"),
             ("64", "replace", "queue replacement", "q[1] = '0;"),
+            ("69", "wide-field", "wide field", "packet.value, words[0]"),
+            ("70", "array-field", "array field", "packets[i].value"),
             ("67", "numbered", "integer key", "pair(numbered[i],"),
             ("68", "named", "string key", 'pair(named["other'),
             ("65", "copy", "queue copy", "q[1] = '0;")]:

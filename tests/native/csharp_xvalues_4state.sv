@@ -224,7 +224,8 @@ module t;
   link_t link;
 
   typedef struct packed {logic [7:0] guard; int value; logic [47:0] tail;} guarded_t;
-  guarded_t packed_item;
+  guarded_t packed_item, guarded_rows[3];
+  int guard_index;
   initial begin
     // Mixed records keep native string and real values alongside logic planes.
     if ($sformatf("%p", box) != "'{id:'h0, entry:'{name:\"\", weight:0, data:'hxx}, flag:'h0}") $stop;
@@ -362,6 +363,10 @@ module t;
     packed_item = {8'hxz, 32'd30, 48'hzzxx_12ab_34cd};
     answer = combine_refs(packed_item.value, packed_item.value);
     if (answer !== 63 || packed_item !== {8'hxz, 32'd33, 48'hzzxx_12ab_34cd}) $stop;
+    guarded_rows[1] = packed_item; guarded_rows[2] = 'z; guard_index = 1;
+    answer = combine_refs(guarded_rows[guard_index++].value, guarded_rows[1].value);
+    if (answer !== 69 || guard_index != 2 || guarded_rows[2] !== 'z ||
+        guarded_rows[1] !== {8'hxz, 32'd36, 48'hzzxx_12ab_34cd}) $stop;
     takes = 31;
     chain = new(take());
     if (takes !== 32 || chain.bits !== 8'h20 || chain.result !== 4) $stop;

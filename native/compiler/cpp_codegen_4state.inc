@@ -1060,6 +1060,15 @@ private:
                 return lv;
             }
             case OT::HierPath: {
+                if (const auto path = quietly([&] { return resolve_path(n); });
+                    path.kind == RK::ArrElemSlice && !path.arr->akind) {
+                    lv = parse_lv4(path.sel);
+                    if (lv.arr != path.arr) return {};
+                    lv.slice = true;
+                    lv.lo = "vsim_rt::lv_idx_const(" + std::to_string(path.sl.lo) + ")";
+                    lv.w = path.sl.w;
+                    return lv;
+                }
                 Slice s = resolve_hier(n);
                 if (!s.ok) return lv;
                 if (!s.sig) { err("unresolved assignment target '" + n->name() + "'"); return lv; }
@@ -2022,14 +2031,16 @@ private:
                     if (cur_rw_) cur_rw_->writes.insert(to.sig->id);
                     target = read4(to.sig);
                     if (to.sig->is_scalar_ref) target = to.sig->cpp;
-                } else if (to.arr && !to.arr->akind && !to.slice && to.inner.empty()) {
+                } else if (to.arr && !to.arr->akind && to.inner.empty() &&
+                           (!to.slice || (to.w == p->w && (dest->object_type() == OT::HierPath ||
+                                                          dest->object_type() == OT::PartSelect)))) {
                     note_read4(to.arr->id);
                     if (cur_rw_) cur_rw_->writes.insert(to.arr->id);
                     const auto index = tmp(), offset = tmp(), scratch = tmp();
                     before += I + "const auto " + index + " = " + to.idx + ";\n";
                     before += I + "const auto " + offset + " = static_cast<uint64_t>(" + index + ".v) - static_cast<uint64_t>(" +
                               std::to_string(to.arr->lo) + ");\n";
-                    before += I + type4(p) + " " + scratch + " = " + initv(p) + ";\n";
+                    before += I + type4(to.arr) + " " + scratch + " = " + initv(to.arr) + ";\n";
                     target = "(!" + index + ".x && " + offset + " < " + std::to_string(to.arr->depth) + "ULL ? " +
                              to.arr->cpp + "[" + offset + "] : " + scratch + ")";
                 } else if (target.empty()) {
@@ -2037,7 +2048,7 @@ private:
                     return "{}";
                 }
                 const auto name = tmp();
-                before += I + ref_type4(p) + " " + name + "{" + target + (to.sig && to.slice ? ", " + to.lo : "") + "};\n";
+                before += I + ref_type4(p) + " " + name + "{" + target + (to.slice ? ", " + to.lo : "") + "};\n";
                 if (bind) temps[i] = name;
                 if (i) call += ", ";
                 call += name;

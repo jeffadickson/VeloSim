@@ -57,6 +57,12 @@ module t;
   endtask
   int numbered[int], incoming_keys[int], named[string];
   word_t indexed_words[int];
+  typedef struct packed {byte guard; word_t value; byte tail;} packet_t;
+  packet_t packet, packets[3], moved[$];
+  task automatic move_packet(ref word_t item, ref packet_t q[$]);
+    q.push_front('0);
+    change_word(item, q[1].value, captured);
+  endtask
   typedef struct packed {byte guard; int value; bit [47:0] tail;} guarded_t;
   guarded_t packed_item;
   task automatic reset_keys(ref int item, ref int live[int], input bit clear_first);
@@ -88,6 +94,17 @@ module t;
     change_word(indexed_words[4], indexed_words[4], captured);
     if (captured !== 96'h8765_4321_0011_2233_4455_2345 ||
         indexed_words[4] !== 96'h8765_4321_0011_2233_4455_beef) $stop;
+    packet = {8'haa, 96'h1234, 8'hbb};
+    change_word(packet.value, packet.value, captured);
+    if (captured !== 96'h8765_4321_0011_2233_4455_1234 ||
+        packet !== 112'haa87_6543_2100_1122_3344_55be_efbb) $stop;
+    packets[1] = {8'haa, 96'h6789, 8'hbb}; packets[2] = '1; pos = 1;
+    change_word(packets[pos++].value, packets[1].value, captured);
+    if (pos != 2 || captured !== 96'h8765_4321_0011_2233_4455_6789 ||
+        packets[1] !== packet || packets[2] !== '1) $stop;
+    moved.push_back({8'haa, 96'h4321, 8'hbb});
+    move_packet(moved[0].value, moved);
+    if (moved[0] !== '0 || moved[1] !== packet || captured !== 96'h8765_4321_0011_2233_4455_4321) $stop;
     packed_item = {8'haa, 32'd30, 48'hbb};
     alter(packed_item.value, packed_item.value, seen);
     if (seen != 32 || packed_item !== {8'haa, 32'd35, 48'hbb}) $stop;
