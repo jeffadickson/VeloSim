@@ -24,7 +24,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | XuanTie-E902 | cmark | 331.5K | 481.2K | 1.45x faster (uncertain) | +3% | skipped | same as Verilator -O0 |
 | NoC-8x8 | random flits through 64 routers | 49.4K | 72.0K | 1.46x faster (uncertain) | +1% | skipped | same |
 | JPEG | decodes a 256 x 192 picture | 1.89M | 2.86M | 1.51x faster (uncertain) | +1% | skipped | same |
-| XuanTie-C910 | cmark | 4.6K | 7.0K | 1.52x faster (uncertain) | +13% | skipped | not compared |
+| XuanTie-C910 | cmark | 4.6K | 7.0K | 1.52x faster (uncertain) | +13% | skipped | same |
 | biRISC-V | sorting, CRC, matrices, primes | 1.12M | 1.74M | 1.55x faster (uncertain) | +3% | skipped | same |
 | VeeR-EH2 | cmark | 52.1K | 82.4K | 1.58x faster (uncertain) | +4% | skipped | same |
 | RV32I | Fibonacci loop | 4.57M | 7.49M | 1.64x faster (uncertain) | -1% | skipped | same |
@@ -110,6 +110,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - HammerBlade (82.6 MB): wavetools same in 1.43 s, WaveForge same in 0.70 s. Values written twice at one time: VeloSim 0, Verilator 0
 - OpenPiton (24.5 MB): wavetools same in 1.07 s, WaveForge same in 0.44 s. Values written twice at one time: VeloSim 0, Verilator 0
 - OpenTitan (164.6 MB): wavetools same in 10.48 s, WaveForge same in 5.42 s. Values written twice at one time: VeloSim 0, Verilator 0
+- XuanTie-C910 (63.0 MB): wavetools same in 15.99 s, WaveForge same in 4.97 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -291,5 +292,3 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - OpenPiton: Windows was 31% busy before the runs, Windows was 19% busy after the runs, Windows was up to 34% busy between the runs
 - OpenTitan: Windows was 22% busy before the runs, Windows was 23% busy after the runs, Windows was up to 43% busy between the runs
 - XuanTie-C910: Windows was 25% busy before the runs, Windows was 37% busy after the runs, Windows was up to 33% busy between the runs
-
-The run was still going when this was written.

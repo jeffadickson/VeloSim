@@ -1,7 +1,7 @@
 {
  "date": "2026-12-31",
  "started": "2026-12-31T00:07:30",
- "finished": false,
+ "finished": true,
  "machine": {
   "name": "Optiplex7090",
   "cpu": "Intel(R) Core(TM) i5-10505 CPU @ 3.20GHz",
@@ -4018,11 +4018,42 @@
      "82: wrote(w.idx, w.idx);": 0.1,
      "1412757: if (_run[868]) _settle_part868();": 0.1
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 15.99,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 4.97,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 465595,
+    "only_velosim": 16151,
+    "only_verilator": 3,
+    "bytes": 63028484
    }
   }
  },
  "not_run": [],
  "notes": [
   "NVDLA waveforms: verilate: stopped after 900 s"
- ]
+ ],
+ "ended": "2026-12-31T03:15:22"
 }
