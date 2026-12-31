@@ -5,6 +5,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 
 | Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Unchanged logic | Waveforms |
 |---|---|---|---|---|---|---|---|
+| BlackParrot | cmark | 60.4K | 32.6K | 1.9x slower (uncertain) | +2% | skipped | not compared |
 | XiangShan | cmark | 4.6K | 4.0K | 1.2x slower (uncertain) | +7% | skipped | not compared |
 | AXI-Crossbar | random bursts, 8 masters, 8 memories | 291.8K | 263.6K | 1.1x slower (uncertain) | -1% | skipped | same |
 | XuanTie-E906 | cmark | 129.3K | 139.0K | 1.08x faster (uncertain) | +1% | skipped | same as Verilator -O0 |
@@ -34,10 +35,17 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | SHA256 | hashes blocks | 4.88M | 12.41M | 2.54x faster (uncertain) | -0% | skipped | same |
 | ModExp | 1,024-bit exponentiations | 2.98M | 11.09M | 3.72x faster (uncertain) | +1% | skipped | same |
 | FIR-direct | 64 taps, 1 channel | 4.14M | 18.63M | 4.49x faster (uncertain) | -0% | skipped | same |
-| NVDLA | conv | 1.2K | 9.3K | 7.48x faster (uncertain) | +3% | skipped | not compared |
+| NVDLA | conv | 1.2K | 9.3K | 7.48x faster (uncertain) | +3% | skipped | differ |
 
 ## Where VeloSim is behind, worst first
 
+- **BlackParrot**, 0.54 of Verilator's speed. Functions: `_settle_after` 6%, `eval_p0` 5%, `_settle_part336` 2%
+  - 0.9%, line `286: Wide sar(uint64_t s) const { const bool neg = top_bit(); if (s >= Bits) return neg ? ones() : Wide(); Wide r = shr(s); if (neg && s > 0) r = r | ones().shl(Bits - s); return r; }`
+  - 0.9%, line `452324: const bool t0 = (((_rose & 0x1ULL)) != 0);`
+  - 0.9%, line `87390: s13901_rs1_rev = vsim_rt::vsim_stream_rl<65>(vsim_rt::Wide<65>::zero().put_wide(0, s13858_data_o_325), 1u);`
+  - 0.4%, line `544: else return std::less<K>{}(x, y);`
+  - 0.4%, line `374309: s6496_rs1_rev = vsim_rt::vsim_stream_rl<65>(vsim_rt::Wide<65>::zero().put_wide(0, s5912_val_o), 1u);`
+  - 0.3%, line `453954: try { seq2294(); } catch (const ModelExit&) { if (_finished) throw; }`
 - **XiangShan**, 0.86 of Verilator's speed. Functions: `mark_readers<unsigned int, 195392UL, 67258UL, 23140UL>` 8%, `void vsim_rt::commit_groups<true, Vt::NbaRegs0, 1130ul, 67258ul, 23140ul>` 8%, `to_ullong` 3%
   - 0.3%, line `1377452: _now83475_ = vsim_rt::WideJoin<4096>().u64(0, 64, (static_cast<uint64_t>(s79265_data_next_0) | (static_cast<uint64_t>(s79266_data_next_1) << 1) | (static_cast<uint64_t>(s79267_data_next_2) << 2) | (static_cast<uint64_t>(s79268_data_next_3) `
   - 0.2%, line `1538646: _now255702_ = static_cast<uint64_t>((static_cast<uint64_t>(((((static_cast<uint64_t>(R0.s58634_outputEntries_1_bits_inst) >> 30) & 1ULL) | (((static_cast<uint64_t>(R0.s58634_outputEntries_1_bits_inst) >> 29) & 1ULL) << 1) | (((static_cast<u`
@@ -52,6 +60,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.5%, line `80439: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x10ULL)) != 0)) { try { seq733(); } catch (const ModelExit&) { if (_finished) throw; } }`
   - 0.4%, line `80262: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x80ULL)) != 0)) {`
   - 0.4%, line `73683: if (_run[22]) _settle_part22();`
+
+## Notes
+
+- NVDLA waveforms: verilate: stopped after 900 s
 
 ## Waveform tools
 
@@ -206,6 +218,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 2.1%, line `213: uint64_t bit(int64_t i) const { return (i >= 0 && i < static_cast<int64_t>(Bits)) ? ((w[i >> 6] >> (i & 6`
   - 1.4%, line `236: friend Wide operator~(const Wide& a) { Wide r; for (unsigned i = 0; i < Words; ++i) r.w[i] = ~a.w[i]; r.n`
   - 1.1%, line `2641046: s334081_r0_dout_tmp.set_u64(_t784427, 1, ((((R0.s334080_collision_ff).bit(vsim_sext(static_cast<uint6`
+- **BlackParrot**: `_settle_after` 6% (was 6%), `eval_p0` 5% (was 4%), `_settle_part336` 2% (was 2%), `_settle_part334` 2% (was 1%), `_settle_part24` 2% (was 1%)
+  - 0.9%, line `286: Wide sar(uint64_t s) const { const bool neg = top_bit(); if (s >= Bits) return neg ? ones() : Wide(); Wid`
+  - 0.9%, line `452324: const bool t0 = (((_rose & 0x1ULL)) != 0);`
+  - 0.9%, line `87390: s13901_rs1_rev = vsim_rt::vsim_stream_rl<65>(vsim_rt::Wide<65>::zero().put_wide(0, s13858_data_o_325), `
 
 ## Uncertain timings
 
@@ -239,5 +255,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - Vortex: Windows was 29% busy before the runs, Windows was 19% busy after the runs, Windows was up to 41% busy between the runs
 - Caliptra: Windows was 29% busy before the runs, Windows was 26% busy after the runs, Windows was up to 31% busy between the runs, VeloSim's runs went from 1.4K to 1.7K
 - NVDLA: Windows was 33% busy before the runs, Windows was 18% busy after the runs, Windows was up to 34% busy between the runs
+- BlackParrot: Windows was 32% busy before the runs, Windows was up to 46% busy between the runs
 
 The run was still going when this was written.
