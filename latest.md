@@ -13,12 +13,13 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | HummingbirdV2-E203 | cmark | 528.7K | 696.4K | 1.32x faster (uncertain) | +63% | skipped | same as Verilator -O0 |
 | VeeR-EH1 | cmark | 184.3K | 254.8K | 1.38x faster (uncertain) | +2% | skipped | same |
 | FFT-parallel | 64 points, 1 block per clock | 496.0K | 687.6K | 1.39x faster (uncertain) | +0% | skipped | same |
-| VeeR-EL2 | cmark | 118.6K | 170.7K | 1.44x faster (uncertain) | +1% | skipped | not compared |
+| VeeR-EL2 | cmark | 118.6K | 170.7K | 1.44x faster (uncertain) | +1% | skipped | same |
 | PicoRV32 | Dhrystone | 3.82M | 5.54M | 1.45x faster (uncertain) | +2% | skipped | same |
 | XuanTie-E902 | cmark | 331.5K | 481.2K | 1.45x faster (uncertain) | +3% | skipped | same as Verilator -O0 |
 | NoC-8x8 | random flits through 64 routers | 49.4K | 72.0K | 1.46x faster (uncertain) | +1% | skipped | same |
 | JPEG | decodes a 256 x 192 picture | 1.89M | 2.86M | 1.51x faster (uncertain) | +1% | skipped | same |
 | biRISC-V | sorting, CRC, matrices, primes | 1.12M | 1.74M | 1.55x faster (uncertain) | +3% | skipped | same |
+| VeeR-EH2 | cmark | 52.1K | 82.4K | 1.58x faster (uncertain) | +4% | skipped | not compared |
 | RV32I | Fibonacci loop | 4.57M | 7.49M | 1.64x faster (uncertain) | -1% | skipped | same |
 | FFT-stream | 1024 points, 1 sample per clock | 3.62M | 6.09M | 1.68x faster (uncertain) | +1% | skipped | same |
 | Ethernet10G | random packets, two clocks | 1.52M | 2.82M | 1.86x faster (uncertain) | +4% | skipped | same |
@@ -71,6 +72,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - biRISC-V (10.6 MB): wavetools same in 0.17 s, WaveForge same in 0.05 s. Values written twice at one time: VeloSim 0, Verilator 0
 - Ibex (13.1 MB): wavetools same in 0.20 s, WaveForge same in 0.05 s. Values written twice at one time: VeloSim 0, Verilator 0
 - HummingbirdV2-E203 (3.8 MB): wavetools same in 0.51 s, WaveForge same in 0.27 s. Values written twice at one time: VeloSim 0, Verilator 0
+- VeeR-EL2 (62.2 MB): wavetools same in 3.12 s, WaveForge same in 0.72 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -170,6 +172,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 2.5%, line `111479: N0.s41844_rdata = static_cast<uint64_t>((static_cast<uint64_t>(vsim_map_rd(a41863_mem, static_cast<uin`
   - 1.1%, line `49898: for (int32_t _i27679 = 0; _i27679 <= 255; _i27679 += 1) {`
   - 1.0%, line `49921: for (int32_t _i27678 = 0; _i27678 <= 255; _i27678 += 1) {`
+- **VeeR-EH2**: `_settle_part77` 6% (was 6%), `eval_p0` 5% (was 4%), `mark_readers<unsigned short, 9728UL, 4227UL, 4427UL>` 4% (was 3%), `_settle_part79` 3% (was 3%), `_settle_after` 3% (was 2%)
+  - 0.9%, line `204217: N0.s73490_memdata = static_cast<uint64_t>((static_cast<uint64_t>(vsim_map_rd(a73489_mem, static_cast<u`
+  - 0.6%, line `321: w[wi] = (w[wi] & ~(m << off)) | (v << off);`
+  - 0.5%, line `544: else return std::less<K>{}(x, y);`
 
 ## Uncertain timings
 
@@ -197,5 +203,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - XiangShan: Windows was 24% busy before the runs, Windows was 43% busy after the runs, Windows was up to 27% busy between the runs, VeloSim's runs went from 3.4K to 4.1K, Verilator's runs went from 4.2K to 4.9K
 - HummingbirdV2-E203: Windows was 34% busy before the runs, Windows was 19% busy after the runs, Windows was up to 35% busy between the runs
 - VeeR-EL2: Windows was 21% busy before the runs, Windows was 29% busy after the runs, Windows was up to 21% busy between the runs
+- VeeR-EH2: Windows was 33% busy before the runs, Windows was up to 38% busy between the runs
 
 The run was still going when this was written.
