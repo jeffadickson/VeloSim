@@ -1,9 +1,8 @@
 # To look at after the speed run 2026-12-31
 
-6 open. The run is still going.
+5 open. The run is still going.
 
 - **NVDLA** waveforms differ since 2026-12-26, last run 2026-12-31: verilate: stopped after 900 s
-- **OpenTitan** waveforms differ since 2026-12-26, last run 2026-12-29: 0 chip_sim_tb.u_dut.top_earlgrey.spi_device_passthrough_req [12:0] 0010100000001 != 0010100000000 (not compared with Verilator -O0: compile: no time left tonight)
 - **AXI-Crossbar** behind Verilator since 2026-12-25, last run 2026-12-31: 0.90 of Verilator's speed
   - Functions: `eval_p0` 13%, `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 6%, `_settle_part27` 4%
   - 0.8%, line `79929: bool _launched = _coro_nba_pending; // By a process that suspends`

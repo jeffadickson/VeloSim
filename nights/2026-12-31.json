@@ -3906,6 +3906,118 @@
      "1219446: for (int32_t _i990627 = 0; _i990627 <= 23; _i990627 += 1) {": 0.2,
      "1265085: s127914_clk_io_peri_combined_en = static_cast<uint8_t>((static_cast<uint64_t>(R0.s135778_q_o) & static_cast<uint64_t>(R0.s133052_q_o)));": 0.2
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 10.48,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 5.42,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 452374,
+    "only_velosim": 49717,
+    "only_verilator": 2100,
+    "bytes": 164573435
+   }
+  },
+  "XuanTie-C910": {
+   "program": "cmark",
+   "started": "03:06",
+   "build": {
+    "velosim": {
+     "elaborate": 28.7,
+     "generate": 99.9,
+     "compile": 180.1
+    },
+    "verilator": {
+     "verilate": 89.6,
+     "compile": 338.5
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 4470
+   },
+   "speed": {
+    "velosim": {
+     "rate": 7007.42366463031,
+     "slowest": 6679.778626792485,
+     "fastest": 7146.870621201706,
+     "cycles": 50000,
+     "seconds": 7.135,
+     "start": 0.033,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 4619.537729299995,
+     "slowest": 4417.166861015643,
+     "fastest": 4715.604571705619,
+     "cycles": 21281,
+     "seconds": 4.607,
+     "start": 0.144,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.78,
+    "windows_before": 25.0,
+    "windows_between": [
+     33.0,
+     23.0,
+     29.0,
+     26.0
+    ],
+    "others": 0.04,
+    "windows_after": 37.0
+   },
+   "hot": {
+    "samples": 1848,
+    "functions": {
+     "_settle_after": 5.8,
+     "void vsim_rt::commit_groups<true, Vt::NbaRegs0, 1725ul, 20391ul, 27628ul>": 3.5,
+     "mark_readers<unsigned short, 63808UL, 20391UL, 27628UL>": 2.9,
+     "list_changes<true, Vt::NbaRegs0>": 2.2,
+     "to_ullong": 1.8,
+     "_dispatch0_0": 1.7,
+     "commit0": 1.5,
+     "void vsim_rt::mark_changed<true, Vt::NbaRegs0, 20391ul, 27628ul>": 1.2,
+     "eval_p0": 0.6,
+     "_seq_group0_130": 0.5
+    },
+    "lines": {
+     "1850080: if (const uint64_t _now = _run[900] & 0x3e0000001fbfffULL; _now) {": 0.2,
+     "1708036: if ((static_cast<uint64_t>(!(static_cast<uint64_t>(s191146_idu_rst_b) != 0)) != 0)) {": 0.2,
+     "321: w[wi] = (w[wi] & ~(m << off)) | (v << off);": 0.2,
+     "1412404: if (_run[515]) _settle_part515();": 0.2,
+     "1559615: N0.s4622_PortADataOut = static_cast<uint8_t>(vsim_ard(a4621_mem, static_cast<int64_t>(static_cast<uint64_t>(s4619_addr)), 0));": 0.2,
+     "1843321: N0.s432801_PortADataOut = static_cast<uint8_t>(vsim_ard(a432800_mem, static_cast<int64_t>(static_cast<uint64_t>(s432751_addr)), 0));": 0.2,
+     "1809002: _now422871_ = static_cast<uint8_t>(static_cast<uint64_t>(static_cast<uint64_t>(R0.s422822_icc_all_state) == 0xbULL));": 0.2,
+     "918930: s73688_sdiq_entry_ready = static_cast<uint16_t>(((static_cast<uint64_t>((static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>(static_cast<uint64_t>((static_cast<uint64_t>((static_cast<uint64_t>((static_cast<uint64_t>((static_cast": 0.2,
+     "82: wrote(w.idx, w.idx);": 0.1,
+     "1412757: if (_run[868]) _settle_part868();": 0.1
+    }
    }
   }
  },
