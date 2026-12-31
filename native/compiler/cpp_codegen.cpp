@@ -9023,22 +9023,56 @@ protected:
         return view + ".ref()";
     }
 
-    // A named packed field has a fixed, in-range position in its parent.
+    std::string fixed_ref_target(Node* dest, const LV& lv, std::string& prep) {
+        const auto array = selected_storage(dest, lv.arr);
+        const auto offset = tmp(), scratch = tmp();
+        if (cur_rw_) cur_rw_->reads.insert(lv.arr->id);
+        note_write(lv.arr->id);
+        prep += "const auto " + offset + " = static_cast<uint64_t>(" + lv.idx + ") - static_cast<uint64_t>(" +
+                std::to_string(lv.arr->lo) + "); ";
+        prep += "std::remove_reference_t<decltype(" + array + "[0])> " + scratch + "{}; ";
+        return "(" + offset + " < " + std::to_string(lv.arr->depth) + "ULL ? " + array + "[" + offset + "] : " + scratch + ")";
+    }
+
+    // Bind the containing variable once. A field of a moving element
+    // uses the same selector and lifetime tracking as a whole-element ref.
     std::string packed_ref(Node* dest, const LV& lv, std::string& prep) {
-        if (!dest || dest->object_type() != OT::HierPath || !lv.sig || !lv.slice ||
-            !lv.inner.empty() || lv.w > 64 || lv.sig->vkind) return {};
+        if (!dest || !lv.slice || !lv.inner.empty()) return {};
+        // The C# graph lowers a named member on an indexed row to a
+        // constant part select whose base is the element selection.
+        if (dest->object_type() != OT::HierPath && !(lv.arr && dest->object_type() == OT::PartSelect)) return {};
         const auto at = constant_index(lv.lo);
-        if (!at || *at < 0 || *at + lv.w > lv.sig->w) return {};
-        if (!lv.sig->local) note_write(lv.sig->id);
-        auto parent = rd_raw(lv.sig);
-        if (!lv.sig->is_scalar_ref) parent = scalar_ref_type(lv.sig) + "{vsim_rt::VScalarRef::of(" + parent + ")}";
+        const auto width = lv.arr ? lv.arr->ew : lv.sig ? lv.sig->w : 0;
+        if (!at || *at < 0 || *at + lv.w > width) return {};
+        std::string parent;
+        if (lv.arr) {
+            Node* row = dest->object_type() == OT::PartSelect ? base_of(dest).expr : resolve_path(dest).sel;
+            if (!row || row->object_type() != OT::BitSelect) return {};
+            if (lv.arr->akind) {
+                LV whole = lv;
+                whole.slice = false;
+                parent = element_ref(row, whole, prep);
+                if (parent.empty()) return {};
+            } else parent = "vsim_rt::VScalarRef::of(" + fixed_ref_target(row, lv, prep) + ")";
+            if (width > 64) parent = "vsim_rt::VWideRef<" + ty(width) + ">{" + parent + "}";
+        } else {
+            if (!lv.sig || lv.sig->vkind) return {};
+            if (!lv.sig->local) note_write(lv.sig->id);
+            parent = rd_raw(lv.sig);
+            if (!lv.sig->is_scalar_ref) parent = scalar_ref_type(lv.sig) + "{vsim_rt::VScalarRef::of(" + parent + ")}";
+        }
         const auto view = tmp();
-        prep += "vsim_rt::VPackedField " + view + "{" + parent + ", " + lv.lo + ", " + std::to_string(lv.w) + "u}; ";
+        if (lv.w > 64) {
+            const auto owner = tmp();
+            prep += "auto " + owner + " = " + parent + "; ";
+            prep += "vsim_rt::VWideField<" + std::to_string(lv.w) + ", decltype(" + owner + ")> " + view +
+                    "{" + owner + ", " + lv.lo + "}; ";
+        } else {
+            prep += "vsim_rt::VPackedField " + view + "{" + parent + ", " + lv.lo + ", " + std::to_string(lv.w) + "u}; ";
+        }
         return view + ".ref()";
     }
 
-    // Capture selectors in source order, once. A view lives in the call
-    // lambda, never in a suspended task frame or in the container itself.
     std::string element_ref(Node* dest, const LV& lv, std::string& prep) {
         if (!dest || lv.slice) return {};
         const auto bind = [&](const std::string& storage, const std::string& path) {
@@ -9122,7 +9156,7 @@ protected:
                 }
                 if (dir == 4) {
                     if (p->is_scalar_ref && !field) {
-                        const auto view = lv.slice ? packed_ref(dest, lv, prep) : element_ref(dest, lv, prep);
+                        const auto view = lv.slice && lv.w == p->w ? packed_ref(dest, lv, prep) : element_ref(dest, lv, prep);
                         if (!view.empty()) {
                             prep += scalar_ref_type(p) + " " + name + "{" + view + "}; ";
                             call += name;
@@ -9147,14 +9181,7 @@ protected:
                             target = keep + target.substr(lv.owner.size());
                         }
                     } else if (lv.arr && !lv.arr->akind && !lv.slice && lv.inner.empty()) {
-                        const auto array = selected_storage(dest, lv.arr);
-                        const auto offset = tmp(), scratch = tmp();
-                        if (cur_rw_) cur_rw_->reads.insert(lv.arr->id);
-                        note_write(lv.arr->id);
-                        prep += "const auto " + offset + " = static_cast<uint64_t>(" + lv.idx + ") - static_cast<uint64_t>(" +
-                                std::to_string(lv.arr->lo) + "); ";
-                        prep += "std::remove_reference_t<decltype(" + array + "[0])> " + scratch + "{}; ";
-                        target = "(" + offset + " < " + std::to_string(lv.arr->depth) + "ULL ? " + array + "[" + offset + "] : " + scratch + ")";
+                        target = fixed_ref_target(dest, lv, prep);
                     } else {
                         // Keep copyback for non-addressable selections such as
                         // slices and for types without a scalar view.

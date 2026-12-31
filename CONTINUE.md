@@ -2,6 +2,41 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Wide packed references and fields of array elements
+
+Use the C# frontend on main. Rebuild velosim_cc, velosim_csharp_uhdm,
+Hunter's runtime headers and the Release RandomDesigns generator. The
+graph format is unchanged. For a packed record containing byte, logic
+[95:0] value, byte, pass value twice by ref. Write bits 95:16 through
+the first formal, observe the second, then write 15:0 through it. Old
+copyback lost all 80 high bits. Passing rows[i++].value also advanced
+i twice. Four-state codegen refused this fixed array argument.
+
+cpp_codegen.cpp packed_ref now binds the parent, then the constant
+member position. In the C# graph r.value is HierPath while rows[i].value
+can be PartSelect over BitSelect. fixed_ref_target captures the index
+once with private storage for invalid rows. Resizable two-state rows
+reuse element_ref, including queue edit tracking. In velosim_verilated.hpp
+VWideRef recognizes the field tag before accessing contiguous storage.
+VWideField extracts from the current parent and writes just the member.
+Partial writes through the formal update this view. The four-state path
+uses LvRef over the full row with a captured offset and full-width scratch.
+
+Check csharp_recordrows.sv for a 96-bit field, fixed rows and push_front
+while a field is live. Check csharp_xvalues_4state.sv for X/Z guards,
+an incrementing index and a default snapshot. In tools/RandomDesigns run
+test_lookups.py with VFE and READER set. Hunter endings 56 (array-refs)
+and 50 (mixed-records) use C# expected values. Faults 69, 70 and 71
+must fail with wide field, array field and task member count respectively
+even when both comparison runs make the same mistake.
+
+Next check aliases that pair a whole parent with its member, nested
+selections and invalid indices. Four-state resizable arrays and refs
+across suspension are still separate. For grouping experiments first
+inspect existing --learn-groups in velosim_groups.hpp and clocked grouping
+in cpp_codegen.cpp. Keep the scheduler's visible order, check traces
+and compare single-thread timings before enabling new grouping.
+
 ## Associative element and named packed member references
 
 Use the C# frontend. Rebuild velosim_cc, the native reader, Hunter's

@@ -356,6 +356,9 @@ second argument must see the first write, and both adjacent bytes must
 survive. Mutation 66 redirects the second argument to a separate variable
 starting with the same value.
 
+Mixed records also pass a field of a fixed array element twice. The
+first index increments once. Mutation 71 removes the increment.
+
 For associative arrays, dynamic arrays, nested rows and queues use
 `$G compare 56 75 --with array-refs --against nofold --jobs 2 --out found`.
 Native Hunter selects this mode for seeds ending in 56. Each design uses
@@ -363,6 +366,10 @@ a C# oracle, so a shared wrong answer fails even with Verilator absent.
 Integer and string keys select the same map entry through two arguments.
 The integer key increments once and the neighboring entry stays unchanged.
 Mutations 67 and 68 remove the increment and change one string key.
+Two calls write a 96-bit field surrounded by guard bytes, first on a
+standalone record and then on a selected row. C# predicts the value
+seen between writes and the entire final record. Mutation 69 redirects
+one reference and mutation 70 removes the row index increment.
 The queue check pushes a new element at the front during the call. The
 reference must still change the original element. A second call inserts
 and deletes in the middle while two references name the same element.
