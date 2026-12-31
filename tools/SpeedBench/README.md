@@ -192,3 +192,55 @@ the scan reduces work for many balanced groups, but a single hot callback
 still requires a long scan. Keep this experimental until measured on
 real traces including skewed populations, interactions with timed
 coroutines and newly added callback kinds.
+
+### Replaying model callbacks
+
+Capture with a scratch copy of the header. From the repository root
+
+```sh
+mkdir -p /tmp/capture
+python3 tools/SpeedBench/trace_header.py native/compiler/velosim_verilated.hpp /tmp/capture/velosim_verilated.hpp
+```
+
+Recompile a self-driven model using that directory **before** native/compiler
+in the include path, without a precompiled header or a local runtime copy.
+Use a clean working directory per run with the same fixtures as the original.
+Check the model transcript against the normal run. A single model and thread
+write calls.trace in the working directory, replacing any previous trace.
+A model with no timed calls produces no file. Pass one or more trace paths
+to the uninstrumented benchmark built above.
+
+```sh
+taskset -c 2 /tmp/timed_groups calls.trace
+```
+
+Lines give + (insert) or - (dispatch), deadline, turn, callback ordinal
+by first appearance and touch mask. The turn uniquely identifies the
+scheduled invocation even when two callbacks have the same function.
+Capture stops after 200,000 dispatches. Replay supports up to 256 kinds.
+It checks every winning deadline, turn, function and touch mask, leaving
+any pending calls at the end alone. It also checks aggregate touch counts
+and dispatch checksums across variants. To exercise the failure path, try
+two entries at the same deadline and deliberately dispatch the newer one
+first. The benchmark must exit nonzero.
+
+Replay times include queue construction, insertion, stub callback dispatch
+and teardown. File reading and the initial full comparison are untimed.
+Each of nine rotating-order samples after warmup replays the whole trace
+enough times to reach 200,000 dispatches. The table gives the median of
+three such runs on one pinned Linux x86-64 thread with Clang 19. Times
+vary on the shared machine. Each grouped result was slower than its paired
+current result. Ties count consecutive dispatches at the same deadline.
+
+| Verilog-IP a271797 | Calls | Peak pending | Kinds | Ties | Current ns | Flat ns | Grouped ns |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| bch_trial | 14176 | 2 | 6 | 0 | 19.3 | 24.5 | 33.3 |
+| fabric/tb | 23332 | 3 | 3 | 8234 | 27.6 | 32.1 | 40.6 |
+| verification/line_pressure | 1738 | 1 | 1 | 0 | 13.7 | 26.0 | 25.8 |
+| verification/pcs_tb | 200000 | 1 | 1 | 0 | 17.8 | 26.4 | 27.9 |
+| verification/ports_tb | 7370 | 1 | 1 | 0 | 15.9 | 29.9 | 32.7 |
+
+These are VTimedCalls queue costs only. Coroutine execution and RTL are
+absent during replay. Their effects on insertion order remain in the trace.
+The FIFO echo bench completed without using this queue. Keep the current
+queue for these workloads.

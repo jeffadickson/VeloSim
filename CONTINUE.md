@@ -15,9 +15,17 @@ other groups again. Earliest deadline wins, then earliest turn globally.
 All 12 workloads matched. With 256 pending calls and 16 kinds the grouped
 queue took 208 vs 424 ns per dispatch for varied delays, but with 64
 pending and one kind it took 269 vs 97 ns. Do not enable by default.
-Next capture pending counts, callback diversity and skew from real
-models outside timed runs. Replay them before considering a runtime
-change. Compare complete traces across the timed coroutine queue too.
+Use tools/SpeedBench/trace_header.py on a scratch runtime header only
+and follow the README to replay model calls with timed_groups. Five
+Verilog-IP a271797 traces (BCH, fabric, line pressure, PCS and ports)
+matched every dispatch across all three queues. All capture transcripts
+matched normal runs. Peak occupancy was 1 to 3 calls. Grouped storage
+lost all five comparisons in each of three runs. Echo produced no calls.
+Keep the current queue and avoid a Boost dependency. The next useful
+sample would be a real many-clock design with high queue occupancy.
+Replay preserves the insertions caused by coroutines but does not test
+the merged coroutine and callback scheduler. Verify full model traces
+before changing either scheduler.
 Frontend graph allocations are measured separately in the sibling
 velosim-frontend/csharp/tools/GraphBench. No graph format change.
 
