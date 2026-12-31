@@ -2,6 +2,39 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Queue references across insert and delete
+
+Use the current C# graph. Rebuild the native reader and velosim_cc, the
+Release RandomDesigns generator and Hunter's precompiled runtime headers.
+An ordinary call passed q[1] and q[3] by ref from {1,2,3,4,5,6}, then
+inserted 99 at 3 and added 10 and 20 through the aliases. This used to
+add 20 to the inserted 99. After delete(2) and the same two additions
+the final queue must be {1,22,99,44,5,6}. Tracking addresses alone fails
+because deque can move either side and reuse an address for a neighbor.
+
+cpp_codegen.cpp emits a call-local watch beside each VElementRef when
+the design has queue edits. watch_queue compiles away for paths without
+queues. The generated insert, erase, clear and pop helpers keep their
+plain operations when there are no element refs. In velosim_verilated.hpp
+VQueueWatch links ordinary calls on the current thread without heap
+allocation. Before an edit, resolve any earlier end shift, identify the
+edited dimension by the queue object, adjust surviving indices and
+invalidate a deleted target. After the operation refresh identities at
+and below that dimension before another push can shift them. Do not
+retain a watch beyond the synchronous call or across suspension.
+
+Run velosim_compiler_tests queue_reference_edits for nested edits,
+removal, reuse and clear, plus the recordrows probe for two aliases
+to one element, edits in a helper and a postincrement. Hunter's
+--with array-refs designs now choose queue lengths and insertion points
+and compute every expected element in a C# list. Run test_lookups.py
+with VFE and READER set. Faults 61 and 62 change the insertion or deletion
+index and must save reproducers with RULE lookup queue insert or delete.
+
+Remaining work includes whole-queue replacement, references to wide
+elements, packed slices and resizable collections in four-state models.
+This change covers ordinary call paths through the generated helpers.
+
 ## Resizable element references and mixed collection calls
 
 Use the existing C# frontend from main. Rebuild velosim_csharp_uhdm,
@@ -39,9 +72,8 @@ observation and a lost nested increment. Each must save the failing design.
 
 Scope: ordinary integral scalar references up to 64 bits into dynamic
 arrays and queues. Four-state models still lack resizable collections.
-The view handles end operations on queues, not every possible middle
-insertion or deletion. Address reuse cannot identify a removed and
-recreated element between accesses. Wide elements, packed slices,
+For queue edits see the section above. Address reuse after whole-array
+replacement is still a limitation. Wide elements, packed slices,
 associative elements and references across suspension need separate work.
 
 ## Scalar ref arguments and aliasing

@@ -26,6 +26,20 @@ static class LookupChecks
         int start = random.Between(1, 60000), delta = random.Between(1, 200);
         int slot = random.Between(0, 1), other = 1 - slot;
         int front = random.Between(1, 255);
+        // Keep track of the original elements, independently of how a
+        // particular deque implementation chooses to move its storage.
+        int length = random.Between(5, 10), at = random.Between(1, length - 2);
+        var queue = Enumerable.Range(start, length).ToList();
+        string initial = string.Join(", ", queue);
+        string Mismatch() => string.Join(" || ", queue.Select((value, i) => $"q[{i}] !== {value}"));
+        queue.Insert(at, -1);
+        queue[0] += delta;
+        queue[at + 1] += 2 * delta;
+        string inserted = Mismatch();
+        queue.RemoveAt(1);
+        queue[0] += 1;
+        queue[at] += delta;
+        string removed = Mismatch();
         return $$"""
             // lookup checks, seed {{seed}}, with array-refs
             module t;
@@ -42,6 +56,16 @@ static class LookupChecks
                 q.push_front({{front}});
                 a += {{delta}}; observed = q[1]; q[1] += 1;
               endtask
+              task automatic edit(ref int left, ref int right, ref int same, ref int q[$]);
+                q.insert({{at}}, -1);
+                left += {{delta}}; right += {{2 * delta}};
+                if (q.size() !== {{length + 1}} || same !== {{start + at + 2 * delta}} || {{inserted}})
+                  $display("RULE lookup queue insert %p", q);
+                q.delete(1);
+                left += 1; same += {{delta}};
+                if (q.size() !== {{length}} || right !== {{start + at + 3 * delta}} || {{removed}})
+                  $display("RULE lookup queue delete %p", q);
+              endtask
               initial begin
                 data = new[2]; data[0] = {{start}}; data[1] = {{start}};
                 i = {{slot}};
@@ -56,6 +80,11 @@ static class LookupChecks
                 shift(fifo[0], fifo, seen);
                 if (seen !== {{start + delta}} || fifo[0] !== {{front}} || fifo[1] !== {{start + delta + 1}})
                   $display("RULE lookup queue shift %0d %0d %0d", seen, fifo[0], fifo[1]);
+                fifo = '{ {{initial}} };
+                i = {{at}};
+                edit(fifo[0], fifo[i++], fifo[{{at}}], fifo);
+                if (i !== {{at + 1}} || fifo[{{at}}] !== {{start + at + 3 * delta}})
+                  $display("RULE lookup queue return %0d %p", i, fifo);
                 rows = new[1]; rows[0] = new[2]; rows[0][{{slot}}] = {{start}};
                 i = 0;
                 pair(rows[i++][{{slot}}], rows[0][{{slot}}], seen);

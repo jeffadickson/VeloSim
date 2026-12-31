@@ -5048,6 +5048,40 @@ struct VScalarRef {
     }
 };
 
+// Middle edits of a deque may move either side of the edit. The same
+// address can then name a different element. Only ordinary calls with
+// element references need watches, scoped to their calling thread.
+struct VQueueEdit {
+    const void* queue;
+    size_t index;
+    enum Kind { Insert, Erase, Clear } kind;
+};
+
+struct VQueueWatch {
+    inline static thread_local VQueueWatch* top = nullptr;
+    VQueueWatch* previous = top;
+    VScalarRef::View* view;
+    void (*prepare)(VScalarRef::View*, const VQueueEdit&);
+
+    template<class T>
+    explicit VQueueWatch(T& v) noexcept : view(&v), prepare([](VScalarRef::View* base, const VQueueEdit& edit) {
+        auto& path = *static_cast<T*>(base);
+        path.template find<0>(path.root, &edit);
+    }) { top = this; }
+    VQueueWatch(const VQueueWatch&) = delete;
+    VQueueWatch& operator=(const VQueueWatch&) = delete;
+    ~VQueueWatch() { top = previous; }
+
+    template<class F>
+    static void apply(const VQueueEdit& edit, F operation) {
+        for (auto* w = top; w; w = w->previous) w->prepare(w->view, edit);
+        operation();
+        // Establish the new identities before the next operation. A later
+        // push_front may shift the selected element again before its first read.
+        for (auto* w = top; w; w = w->previous) w->view->resolve(w->view);
+    }
+};
+
 // An ordinary call owns this view until return, including nested calls.
 // Never dereference a cached element pointer. A deque can shift an existing
 // element on push_front/pop_front, and an entire dynamic row can disappear.
@@ -5069,7 +5103,7 @@ struct VElementRef : VScalarRef::View {
     VScalarRef ref() noexcept { return {static_cast<View*>(this), 0}; }
 
     template<size_t I, class C>
-    VScalarRef find(C& c) noexcept {
+    VScalarRef find(C& c, const VQueueEdit* edit = nullptr) noexcept {
         if (!live) return {};
         auto& i = indices[I];
         auto& identity = identities[I];
@@ -5084,10 +5118,36 @@ struct VElementRef : VScalarRef::View {
             if (!matches(i)) { live = false; return {}; }
         }
         if (!identity) identity = reinterpret_cast<uintptr_t>(&c[i]);
-        if constexpr (I + 1 == Rank) return VScalarRef::of(c[i]);
-        else return find<I + 1>(c[i]);
+        VScalarRef value;
+        if constexpr (I + 1 == Rank) value = VScalarRef::of(c[i]);
+        else value = find<I + 1>(c[i], edit);
+        if constexpr (requires { c.pop_front(); }) {
+            if (edit && edit->queue == &c && live) {
+                if (edit->kind == VQueueEdit::Clear || (edit->kind == VQueueEdit::Erase && i == edit->index))
+                    live = false;
+                else {
+                    if (edit->kind == VQueueEdit::Insert && i >= edit->index) ++i;
+                    if (edit->kind == VQueueEdit::Erase && i > edit->index) --i;
+                    std::fill(identities.begin() + I, identities.end(), uintptr_t{});
+                }
+            }
+        }
+        return value;
+    }
+
+    template<class C = Root, size_t Remaining = Rank>
+    static constexpr bool contains_queue() {
+        if constexpr (requires(C& c) { c.pop_front(); }) return true;
+        else if constexpr (Remaining > 1) return contains_queue<typename C::value_type, Remaining - 1>();
+        else return false;
     }
 };
+
+template<bool Edits, class T>
+inline auto watch_queue(T& path) {
+    if constexpr (Edits && T::contains_queue()) return VQueueWatch(path);
+    else return 0;
+}
 
 struct VTriggerSched {
     VWaitList waiting;

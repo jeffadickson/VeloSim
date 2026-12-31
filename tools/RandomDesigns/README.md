@@ -356,7 +356,10 @@ For dynamic arrays, nested rows and queues use
 Native Hunter selects this mode for seeds ending in 56. Each design uses
 a C# oracle, so a shared wrong answer fails even with Verilator absent.
 The queue check pushes a new element at the front during the call. The
-reference must still change the original element. Seeds 57 through 60 in
+reference must still change the original element. A second call inserts
+and deletes in the middle while two references name the same element.
+The C# generator checks the full queue and the two aliases after each
+edit. Seeds 61 and 62 change the edit positions. Seeds 57 through 60 in
 the integration test deliberately break aliasing, the input snapshot,
 the queue observation and a nested index increment. Four-state simulation
 does not support these resizable collection declarations yet.
