@@ -148,6 +148,11 @@ module t;
     b += 1;
     return a + snapshot;
   endfunction
+  task automatic fixed_alias(ref int a, ref int live[3], input int snapshot[3], output int seen);
+    a += 4;
+    seen = live[1] + snapshot[1];
+    live[1] += 2;
+  endtask
   task automatic ref_defaults(ref int a = task_other, ref int b = task_other);
     a += 2;
     b += 3;
@@ -349,6 +354,9 @@ module t;
     if (task_other !== 9) $stop;
     answer = combine_refs(task_other, task_other, task_other);
     if (task_other !== 12 || answer !== 21) $stop;
+    task_src[1] = 8;
+    fixed_alias(task_src[1], task_src, task_src, answer);
+    if (answer !== 20 || task_src[1] !== 14) $stop;
     takes = 31;
     chain = new(take());
     if (takes !== 32 || chain.bits !== 8'h20 || chain.result !== 4) $stop;

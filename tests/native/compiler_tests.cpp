@@ -10530,6 +10530,26 @@ static void wave300_regressions() {
 
 namespace {
 
+void element_references() {
+    std::deque<std::vector<uint32_t>> rows{{3, 4}};
+    vsim_rt::VElementRef path{rows, std::array{size_t{0}, size_t{1}}};
+    auto alias = path.ref();
+    rows.push_front({5, 6});
+    alias.store(9);
+    CHECK(rows[0][1] == 6 && rows[1][1] == 9 && alias.load() == 9, "follow the selected queue row");
+    rows[1] = std::vector<uint32_t>{10, 11};
+    alias.store(12);
+    CHECK(rows[1][1] == 11 && alias.load() == 0, "discard access to a replaced dynamic row");
+    vsim_rt::VElementRef removed{rows, std::array{size_t{1}, size_t{1}}};
+    rows.pop_back();
+    removed.ref().store(1);
+    CHECK(removed.ref().load() == 0 && rows.front()[1] == 6, "removed row cannot redirect a reference");
+    vsim_rt::VElementRef invalid{rows.front(), std::array{size_t{2}}};
+    rows.front().push_back(7);
+    invalid.ref().store(8);
+    CHECK(rows.front()[2] == 7, "an invalid selection stays invalid after growth");
+}
+
 struct TestCase {
     const char* name;
     void (*run)();
@@ -10542,6 +10562,7 @@ constexpr TestCase kCases[] = {
     TEST_CASE(name_resolution),
     TEST_CASE(signed_fir),
     TEST_CASE(functions_arrays),
+    TEST_CASE(element_references),
     TEST_CASE(hierarchy),
     TEST_CASE(wide_signals_and_structs),
     TEST_CASE(partitioned_multithreading),

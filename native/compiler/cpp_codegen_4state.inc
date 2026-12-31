@@ -1951,6 +1951,17 @@ private:
             if (p->parr) {
                 if (i) call += ", ";
                 Arr* const formal = p->parr;
+                if (dir == 4) {
+                    Arr* actual = resolve_arr_expr(args[i]);
+                    if (!actual || !same_layout4(actual, formal)) {
+                        unsupported(args[i], "four-state ref requires a matching whole array");
+                        return "{}";
+                    }
+                    note_read4(actual->id);
+                    if (cur_rw_) cur_rw_->writes.insert(actual->id);
+                    call += actual->cpp;
+                    continue;
+                }
                 const std::string given = dir == 2 ? "" : array_argument4(formal, args[i]);
                 if (dir != 2 && given.empty()) {
                     unsupported(args[i], "four-state value of an array argument");
@@ -2831,7 +2842,9 @@ private:
             // A body that assigns its input works on a copy.
             const Sig* const p = f->params[i];
             const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
-            const bool copied = p->parr ? f->rwset.writes.contains(p->parr->id) : f->is_task || f->rwset.writes.contains(p->id) || writes_name(body, p->cpp);
+            const bool copied = p->parr ? f->rwset.writes.contains(p->parr->id) ||
+                                         std::ranges::find(f->param_dirs, 4) != f->param_dirs.end()
+                                        : f->is_task || f->rwset.writes.contains(p->id) || writes_name(body, p->cpp);
             if (p->is_static_formal) c += "const " + type + "& _in" + std::to_string(i);
             else c += (dir != 1 ? type + "& " : copied ? type + " " : "const " + type + "& ") + p->cpp;
         }

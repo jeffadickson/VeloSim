@@ -14,6 +14,9 @@ Two of ten designs are working hardware, such as processors, transforms, caches 
 Seeds ending in 06 run dedicated [table lookup checks](../RandomDesigns/README.md#table-lookups).
 Seeds ending in 50 add null and live class handles and run both state models.
 Both sets check nested records with strings, reals and logic in 2-D tables.
+Seeds ending in 56 exercise dynamic array and queue aliases with a second
+two-state model. The generator supplies literal answers for reads during
+the call, input snapshots, index side effects and writes after queue shifts.
 Mixed designs with tables also check the values unless generated for Icarus.
 The C# generator computes the expected answers. Hunter saves a failing lookup
 whole so a cut cannot change a table independently of its expected values.

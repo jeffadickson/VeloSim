@@ -51,6 +51,12 @@ with tempfile.TemporaryDirectory() as directory:
                "--jobs", "2", "--out", root)
     assert "four: same 4" in both, both
 
+    refs = run("56", "--with", "array-refs")
+    original.write_text(refs)
+    assert run("vary", original, "57") == run("57", "--with", "array-refs")
+    ref_options = ["--with", "array-refs", "--against", "nofold", "--jobs", "2", "--out", root]
+    assert "nofold: same 4" in run("compare", "56", "59", *ref_options)
+
     # Corrupt one table entry before elaboration. Both models see the same
     # bad data, so a transcript comparison alone would accept this design.
     wrapper = root / "change-cell"
@@ -78,6 +84,14 @@ elif os.environ.get("CALL_FAULT") == "alias":
     text, count = re.subn(r"lookup_alias\(lookup_acc, lookup_acc,", "lookup_alias(lookup_acc, lookup_other,", file.read_text())
 elif os.environ.get("CALL_FAULT") == "ref":
     text, count = re.subn(r"lookup_pair\(lookup_src\[lookup_i\+\+\], lookup_src\[0\]", "lookup_pair(lookup_src[lookup_i++], lookup_src[1]", file.read_text())
+elif os.environ.get("CALL_FAULT") == "dynamic":
+    text, count = re.subn(r"pair\(data\[i\+\+\], data\[(\d)\]", lambda m: "pair(data[i++], data[%d]" % (1 - int(m[1])), file.read_text())
+elif os.environ.get("CALL_FAULT") == "snapshot":
+    text, count = re.subn(r"\+ snapshot\[", "+ live[", file.read_text())
+elif os.environ.get("CALL_FAULT") == "queue":
+    text, count = re.subn(r"observed = q\[1\]", "observed = q[1] + 1", file.read_text())
+elif os.environ.get("CALL_FAULT") == "row":
+    text, count = re.subn(r"pair\(rows\[i\+\+\]", "pair(rows[i]", file.read_text())
 elif os.environ.get("EXTRA_CALL") == "1":
     text, count = re.subn(r"lookup_counter = lookup_counter \+ 1", "lookup_counter = lookup_counter + 2", file.read_text())
 elif os.environ.get("BAD_DEFAULT") == "1":
@@ -134,5 +148,16 @@ os.execvp(cmd[0], cmd + sys.argv[1:])
             assert saved.count(changed) == 2 and "lookup_alias(lookup_acc, lookup_acc," not in saved
         if fault == "dispatch":
             assert "virtual function int score" not in saved
+        print(failed.strip())
+    for seed, fault, label, changed in [
+            ("57", "dynamic", "dynamic alias", "pair(data[i++], data["),
+            ("58", "snapshot", "mixed arguments", "+ live["),
+            ("59", "queue", "queue shift", "observed = q[1] + 1"),
+            ("60", "row", "nested alias", "pair(rows[i]")]:
+        env.update(CALL_FAULT=fault)
+        failed = run("compare", seed, seed, *ref_options, status=1)
+        assert f"{seed} velosim lookup failed RULE lookup {label}" in failed, failed
+        saved = (root / f"s{seed}.sv").read_text()
+        assert changed in saved and saved != run(seed, "--with", "array-refs")
         print(failed.strip())
     print(twice.strip(), default.strip(), wrong.strip(), good.strip(), four.strip(), live.strip(), both.strip(), bad.strip(), dropped.strip(), sep="\n")

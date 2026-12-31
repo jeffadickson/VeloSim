@@ -347,7 +347,21 @@ original value. C# checks the return, element, neighbor and index. Seeds 55
 and 56 deliberately break each alias by substituting a different variable
 or element with the same initial value.
 
-Use `--against four` to compare with the four-state model. Both models check
+Mixed-record designs also pass a fixed array and a reference to its first
+element in the same call. The live array sees the scalar write while the
+input array keeps its original value.
+
+For dynamic arrays, nested rows and queues use
+`$G compare 56 75 --with array-refs --against nofold --jobs 2 --out found`.
+Native Hunter selects this mode for seeds ending in 56. Each design uses
+a C# oracle, so a shared wrong answer fails even with Verilator absent.
+The queue check pushes a new element at the front during the call. The
+reference must still change the original element. Seeds 57 through 60 in
+the integration test deliberately break aliasing, the input snapshot,
+the queue observation and a nested index increment. Four-state simulation
+does not support these resizable collection declarations yet.
+
+Use `--against four` to compare fixed lookups with the four-state model. Both models check
 the unpacked fields numerically and compare the entire `%p` result with the
 text computed by the generator.
 

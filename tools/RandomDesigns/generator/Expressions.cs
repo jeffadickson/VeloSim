@@ -66,6 +66,7 @@ public sealed partial class Gen
     static List<T> Times<T>(int n, Func<T> make) { var x = new List<T>(n); for (var i = 0; i < n; i++) x.Add(make()); return x; }
     /// <summary>The design of a seed. The same arguments always give the same design.</summary>
     public static string Make(BigInteger seed, double size, bool four, bool knownFaults, bool plain, string with = "") =>
+        with == "array-refs" ? LookupChecks.ArrayRefs(seed) :
         with is "lookups" or "mixed-records" ? LookupChecks.Design(seed, with == "mixed-records") :
         with.StartsWith("hardware") ? Hardware.Make((long)seed, with) : new Gen(new Choices(seed), seed, size, four, knownFaults, plain, with).Design();
 
