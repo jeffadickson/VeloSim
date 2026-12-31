@@ -2,6 +2,25 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Order-preserving grouping experiment
+
+The current scheduler is unchanged. Build tools/SpeedBench/timed_groups.cpp
+as described in tools/SpeedBench/README.md. This one-thread experiment
+compares VTimedCalls against flat and callback-grouped storage with the
+same rescheduling workload. It exits on the first differing trace,
+touch count or timed checksum. A callback kind means a function pointer,
+not an SV process instance. Never drain one group before checking the
+other groups again. Earliest deadline wins, then earliest turn globally.
+
+All 12 workloads matched. With 256 pending calls and 16 kinds the grouped
+queue took 208 vs 424 ns per dispatch for varied delays, but with 64
+pending and one kind it took 269 vs 97 ns. Do not enable by default.
+Next capture pending counts, callback diversity and skew from real
+models outside timed runs. Replay them before considering a runtime
+change. Compare complete traces across the timed coroutine queue too.
+Frontend graph allocations are measured separately in the sibling
+velosim-frontend/csharp/tools/GraphBench. No graph format change.
+
 ## Wide packed references and fields of array elements
 
 Use the C# frontend on main. Rebuild velosim_cc, velosim_csharp_uhdm,

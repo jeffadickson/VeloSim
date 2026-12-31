@@ -142,3 +142,53 @@ of the logic, the reader says so and makes the usual model. So it does for small
 
 `learn_groups.py` does all of this for one design, times the result against the usual model in turns, and keeps the
 learned groups only if they are faster. Its `--help` has an example.
+
+## Timed callback grouping experiment
+
+Build from the VeloSim root and run on one idle core. For example, on Linux
+
+```sh
+clang++ -O3 -DNDEBUG -std=c++26 -pthread -Inative/compiler tools/SpeedBench/timed_groups.cpp -o /tmp/timed_groups
+taskset -c 2 /tmp/timed_groups
+```
+
+The program compares the real VTimedCalls with two standalone queues.
+The flat control keeps all entries together. The grouped variant stores
+entries with the same callback in a contiguous vector and caches a
+minimum per vector. Each dispatch chooses the lowest deadline and
+insertion turn across all heads. It removes exactly one entry before
+calling it. The callback can immediately schedule another event.
+No Boost dependency or model runtime change is involved.
+
+Each case starts with N pending processes assigned round-robin to K
+callbacks. Delays are either all one tick (ties) or vary from 1 to 31.
+The test compares every time, turn, process ID, callback ID and active
+touch mask against VTimedCalls for 16,384 calls per case. It also checks
+touch counts and an order-sensitive checksum on timed runs. The CSV
+reports median ns per dispatch including rescheduling, after one warmup
+and nine rotating-order runs of 200,000 events. Initial queue setup
+and full trace collection are outside the timing interval.
+
+Linux x86-64, Xeon Platinum 8573C, Clang 19.1.7, one pinned thread.
+These are synthetic dispatch costs, not whole-design throughput.
+
+| N | K | Delays | Current ns | Flat ns | Grouped ns |
+|---:|---:|:---|---:|---:|---:|
+| 1 | 1 | varied | 7.7 | 16.3 | 11.0 |
+| 1 | 1 | tied | 7.2 | 15.4 | 16.3 |
+| 8 | 4 | varied | 55.8 | 64.0 | 56.6 |
+| 8 | 4 | tied | 18.6 | 17.6 | 21.1 |
+| 64 | 1 | varied | 97.2 | 238.0 | 268.9 |
+| 64 | 1 | tied | 101.6 | 120.6 | 119.4 |
+| 64 | 4 | varied | 89.5 | 255.0 | 157.3 |
+| 64 | 4 | tied | 95.4 | 126.7 | 52.7 |
+| 64 | 16 | varied | 89.9 | 256.1 | 62.5 |
+| 64 | 16 | tied | 98.0 | 138.9 | 48.6 |
+| 256 | 16 | varied | 423.8 | 424.5 | 208.1 |
+| 256 | 16 | tied | 368.8 | 329.3 | 109.3 |
+
+The win depends on callback diversity as well as queue size. Splitting
+the scan reduces work for many balanced groups, but a single hot callback
+still requires a long scan. Keep this experimental until measured on
+real traces including skewed populations, interactions with timed
+coroutines and newly added callback kinds.
