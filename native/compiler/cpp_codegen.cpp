@@ -87,7 +87,7 @@ struct Sig {
     std::string sv_name; // HDL name (for VPI / tracing)
     int scope_idx = 0;
     int dir = 0; // 0 internal, 1 input, 2 output, 3 inout, 4 ref
-    bool is_scalar_ref = false; // coroutine scalar `ref`/`const ref` passed as vsim_rt::VScalarRef
+    bool is_scalar_ref = false; // scalar `ref`/`const ref` passed as vsim_rt::VScalarRef
     int32_t left_range = 0, right_range = 0;
     bool has_range = false;
     std::vector<std::pair<int32_t, int32_t>> packed_ranges;
@@ -319,6 +319,7 @@ struct LV {
     Sig* mixed_root = nullptr;
     uint32_t mixed_field_w = 0;
     std::string owner; // The object that holds `mixed_lval`
+    bool sequence_row = false; // Resizable nested element, unsuitable for a persistent pointer
     bool moves = false; // `mixed_lval` is in a sequence that can move or drop it before a later store
     Node* target = nullptr;
     Node* record = nullptr; // `mixed_lval` is a structure stored field by field that is assigned as bits
@@ -8960,8 +8961,25 @@ protected:
         return receiver + name + "(" + in->values + ")";
     }
 
-    static bool bind_call_inputs(Fn* f, std::span<Node* const> args) {
+    // Scalar refs share the caller's storage. Keep the existing specialized
+    // calling conventions for collections, foreign calls and suspended tasks.
+    bool live_refs(const Fn* f) const {
+        // Built-ins such as mailbox.try_get have native C++ signatures.
+        const Cls* owner = f->owner_cls;
+        if (owner && (owner->is_mailbox || owner->is_semaphore || owner->is_process)) return false;
+        if (std::ranges::find(f->param_dirs, 4) == f->param_dirs.end() || !f->bindings.empty() || f->is_ctor ||
+            f->is_dpi_import || f->is_dpi_export || coro_fns_.contains(f) ||
+            (!compat() && (f->is_virtual || (f->owner_cls && f->owner_cls->is_interface)))) return false;
+        for (size_t i = 0; i < f->params.size(); ++i) {
+            const Sig* p = f->params[i];
+            if (p->parr || p->string_record || (f->param_dirs[i] != 1 && (p->vkind || p->mixed_record))) return false;
+        }
+        return true;
+    }
+
+    bool bind_call_inputs(Fn* f, std::span<Node* const> args) const {
         if (args.size() != f->params.size() || !f->bindings.empty()) return false;
+        if (live_refs(f)) return true;
         bool bind = std::ranges::any_of(args, call_marker);
         if (!bind && !f->is_task) return false;
         for (size_t i = 0; i < args.size(); ++i) {
@@ -9010,14 +9028,53 @@ protected:
                 Node* dest = indexed_default ? ref1(p->node, "Expr") : args[i];
                 LV lv;
                 if (!field) lv = parse_lv(dest);
+                if (indexed_default && lv.arr && !lv.arr->akind && !lv.slice) {
+                    std::vector<std::string> temps;
+                    for (size_t k = 0; k < i; ++k) temps.push_back(bound.at(f->params[k]));
+                    lv.idx = bound_default(f, p, args[i], temps, [&](Node*) { return lv.idx; });
+                }
+                if (dir == 4) {
+                    std::string target;
+                    bool forwarded = false;
+                    if (field) target = receiver + field->cpp;
+                    else if (lv.sig && (!lv.slice || (lv.w == lv.sig->w && lv.lo == "0")) && lv.inner.empty()) {
+                        if (!lv.sig->local) note_write(lv.sig->id);
+                        target = rd_raw(lv.sig);
+                        forwarded = lv.sig->is_scalar_ref;
+                    } else if (!lv.mixed_lval.empty() && !lv.moves && !lv.sequence_row && !lv.slice && !lv.record &&
+                               lv.inner.empty()) {
+                        if (lv.mixed_root && !lv.mixed_root->local) note_write(lv.mixed_root->id);
+                        target = lv.mixed_lval;
+                        if (!lv.owner.empty() && lv.owner != "this" && target.starts_with(lv.owner)) {
+                            const auto keep = tmp();
+                            prep += "auto " + keep + " = " + lv.owner + "; ";
+                            target = keep + target.substr(lv.owner.size());
+                        }
+                    } else if (lv.arr && !lv.arr->akind && !lv.slice && lv.inner.empty()) {
+                        const auto array = selected_storage(dest, lv.arr);
+                        const auto offset = tmp(), scratch = tmp();
+                        if (cur_rw_) cur_rw_->reads.insert(lv.arr->id);
+                        note_write(lv.arr->id);
+                        prep += "const auto " + offset + " = static_cast<uint64_t>(" + lv.idx + ") - static_cast<uint64_t>(" +
+                                std::to_string(lv.arr->lo) + "); ";
+                        prep += "std::remove_reference_t<decltype(" + array + "[0])> " + scratch + "{}; ";
+                        target = "(" + offset + " < " + std::to_string(lv.arr->depth) + "ULL ? " + array + "[" + offset + "] : " + scratch + ")";
+                    } else {
+                        // A resizable row can move during the call. Retain the
+                        // previous copyback path until it has a stable view.
+                        target = tmp();
+                        prep += ty(p->w) + " " + target + " = " + gen_input_arg(p, dest) + "; ";
+                        emit_store(lv, copy_out_formal(p, dest, target, lv.w), false, comb, post, 0);
+                    }
+                    if (p->is_scalar_ref && !forwarded) target = "vsim_rt::VScalarRef::of(" + target + ")";
+                    prep += std::string(p->is_scalar_ref ? "auto " : "auto& ") + name + " = " + target + "; ";
+                    call += name;
+                    bound.emplace(p, name + (p->is_scalar_ref ? ".load()" : ""));
+                    continue;
+                }
                 std::string value = zeroc(p->w);
                 if (lv.arr && !lv.arr->akind && !lv.slice && !lv.arr->elem_is_real && !lv.arr->elem_is_str) {
                     // Keep the same element for copy-in and copy-out, even for a[i++].
-                    if (indexed_default) {
-                        std::vector<std::string> temps;
-                        for (size_t k = 0; k < i; ++k) temps.push_back(bound.at(f->params[k]));
-                        lv.idx = bound_default(f, p, args[i], temps, [&](Node*) { return lv.idx; });
-                    }
                     const auto index = tmp();
                     prep += "const int64_t " + index + " = " + lv.idx + "; ";
                     lv.idx = index;
@@ -9053,6 +9110,7 @@ protected:
         }
         default_receiver_ = saved;
         if (f->is_task) return "[&] { " + prep + call + "); " + post + "}()";
+        if (!post.empty()) return "[&] { " + prep + "auto _result = " + call + "); " + post + "return _result; }()";
         return "[&] { " + prep + "return " + call + "); }()";
     }
 
@@ -17555,6 +17613,7 @@ protected:
                     if (a->bounded_queue) unsupported(n, "bounded queue element as an output argument");
                     note_write(a->id);
                     lv.mixed_lval = acc_arr(a);
+                    lv.sequence_row = true;
                     for (size_t k = 0; k < rows.size(); ++k) lv.mixed_lval = "vsim_at(" + lv.mixed_lval + ", " + axis_offset_at(a, k, rows[k]) + ")";
                     lv.w = lv.mixed_field_w = a->ew;
                     return lv;
@@ -26199,7 +26258,9 @@ protected:
             const std::string aname = f->params[i]->is_static_formal || copied(i) || (f->params[i]->parr && i < f->param_dirs.size() && own_array(i)) ? ("_arg_" + std::to_string(i)) : f->params[i]->cpp;
             if (Arr* pa = f->params[i]->parr) {
                 c += array_argument(pa) + (dir != 1 ? "& " : " ") + aname;
-            } else if (dir != 1) c += pt + "& " + aname;
+            } else if (f->params[i]->is_scalar_ref) c += "vsim_rt::VScalarRef " + aname;
+            else if (dir == 4 && f->params[i]->w <= 64 && live_refs(f)) c += "auto& " + aname;
+            else if (dir != 1) c += pt + "& " + aname;
             // Wide inputs are passed by value: SV functions may assign to their input formals.
             else c += ((f->params[i]->vkind == 3 || f->params[i]->vkind == 2) ? "const " + pt + "& " : pt + " ") + aname;
         }
@@ -38992,6 +39053,13 @@ EmitResult Gen::run() {
     count_delays();
     plan_coverage_points();
     detect_coro_mode();
+    // Storage can be narrower than the uint64_t used for arguments. The
+    // compatibility runtime also supports forwarding a coroutine's view.
+    if (compat() && !opts_.four_state) for (auto& f : fns_) {
+        if (!live_refs(f.get())) continue;
+        for (size_t i = 0; i < f->params.size(); ++i)
+            if (f->param_dirs[i] == 4 && f->params[i]->w <= 64) f->params[i]->is_scalar_ref = true;
+    }
     if ((has_named_events_ || has_ipc_) && !use_coro_) {
         calendar_limit(top_node_, "named events and IPC primitives require two-state coroutine execution");
     }

@@ -171,7 +171,7 @@ public:
             if (!f->node || f->owner_cls || f->node->get_field_bool("VpiAutomatic") || std::ranges::find(f->param_dirs, 2) == f->param_dirs.end()) continue;
             for (size_t i = 0; i < f->params.size(); ++i) {
                 Sig* const p = f->params[i];
-                if (p->vkind || p->parr) continue;
+                if (p->vkind || p->parr || f->param_dirs[i] == 4) continue;
                 p->is_static_formal = true;
                 p->cpp = "_sf_" + std::to_string(f->id) + "_" + std::to_string(i) + "_" + sanitize(p->sv_name);
             }
@@ -1919,7 +1919,7 @@ private:
                 if (it == c->method_map.end()) continue;
                 Fn* impl = it->second;
                 if (refused_call4(n, impl) || impl->fixed_result || result4(impl) != result4(f) ||
-                    impl->param_dirs != f->param_dirs || std::ranges::any_of(impl->param_dirs, [](int d) { return d > 3; }) ||
+                    impl->param_dirs != f->param_dirs || std::ranges::any_of(impl->param_dirs, [](int d) { return d > 4; }) ||
                     std::ranges::any_of(impl->params, [](Sig* p) { return p->parr; })) {
                     unsupported(n, "four-state virtual function requires compatible scalar inputs and result");
                     return "{}";
@@ -1940,7 +1940,9 @@ private:
             call += receiver;
             if (!args.empty()) call += ", ";
         }
-        const bool bind = std::ranges::any_of(args, call_marker);
+        // An input sharing an actual with a ref still takes a snapshot.
+        const bool bind = std::ranges::any_of(args, call_marker) ||
+                          std::ranges::find(f->param_dirs, 4) != f->param_dirs.end();
         std::vector<std::string> temps;
         if (bind) temps.resize(args.size());
         for (size_t i = 0; i < args.size(); ++i) {
@@ -1975,11 +1977,49 @@ private:
             Sig* field = dir == 1 ? nullptr : task_field_default(f, p, args[i]);
             const bool indexed_default = dir != 1 && call_marker(args[i]) && !field;
             LV4 to;
-            if (dir != 1 && !field) to = parse_lv4(indexed_default ? ref1(p->node, "Expr") : args[i]);
+            Node* dest = indexed_default ? ref1(p->node, "Expr") : args[i];
+            std::string target;
+            if (dir == 4 && !plain4(p) && !field && dest && dest->object_type() == OT::HierPath && !classes_.empty()) {
+                if (auto ca = resolve_cls_hier(dest); ca.ok && ca.field_sig && !ca.is_slice && !plain4(ca.field_sig)) {
+                    target = ca.expr;
+                    if (ca.field_receiver.ends_with("->") && target.starts_with(ca.field_receiver)) {
+                        const auto keep = tmp();
+                        before += I + "auto " + keep + " = " + ca.field_receiver.substr(0, ca.field_receiver.size() - 2) + ";\n";
+                        target = keep + "->" + target.substr(ca.field_receiver.size());
+                    }
+                }
+            }
+            if (dir != 1 && !field && target.empty()) to = parse_lv4(dest);
+            if (indexed_default && to.arr && !to.arr->akind && !to.slice)
+                to.idx = bound_default(f, f->params[i], args[i], temps, [&](Node*) { return to.idx; });
+            if (dir == 4 && !plain4(p)) {
+                if (field) target = receiver + "->" + field->cpp;
+                else if (to.sig && (!to.slice || to.w == to.sig->w) && to.inner.empty()) {
+                    if (cur_rw_) cur_rw_->writes.insert(to.sig->id);
+                    target = read4(to.sig);
+                } else if (to.arr && !to.arr->akind && !to.slice && to.inner.empty()) {
+                    note_read4(to.arr->id);
+                    if (cur_rw_) cur_rw_->writes.insert(to.arr->id);
+                    const auto index = tmp(), offset = tmp(), scratch = tmp();
+                    before += I + "const auto " + index + " = " + to.idx + ";\n";
+                    before += I + "const auto " + offset + " = static_cast<uint64_t>(" + index + ".v) - static_cast<uint64_t>(" +
+                              std::to_string(to.arr->lo) + ");\n";
+                    before += I + type4(p) + " " + scratch + " = " + initv(p) + ";\n";
+                    target = "(!" + index + ".x && " + offset + " < " + std::to_string(to.arr->depth) + "ULL ? " +
+                             to.arr->cpp + "[" + offset + "] : " + scratch + ")";
+                } else if (target.empty()) {
+                    unsupported(args[i], "four-state ref argument requires addressable storage");
+                    return "{}";
+                }
+                const auto name = tmp();
+                before += I + "auto& " + name + " = " + target + ";\n";
+                if (bind) temps[i] = name;
+                if (i) call += ", ";
+                call += name;
+                continue;
+            }
             if (to.arr && !to.arr->akind && !to.slice && !plain4(to.arr)) {
                 // Capture the selected destination once, retaining an unknown index.
-                if (indexed_default)
-                    to.idx = bound_default(f, f->params[i], args[i], temps, [&](Node*) { return to.idx; });
                 const auto index = tmp();
                 before += I + "const auto " + index + " = " + to.idx + ";\n";
                 to.idx = index;
@@ -2791,7 +2831,7 @@ private:
             // A body that assigns its input works on a copy.
             const Sig* const p = f->params[i];
             const int dir = i < f->param_dirs.size() ? f->param_dirs[i] : 1;
-            const bool copied = p->parr ? f->rwset.writes.contains(p->parr->id) : f->is_task || writes_name(body, p->cpp);
+            const bool copied = p->parr ? f->rwset.writes.contains(p->parr->id) : f->is_task || f->rwset.writes.contains(p->id) || writes_name(body, p->cpp);
             if (p->is_static_formal) c += "const " + type + "& _in" + std::to_string(i);
             else c += (dir != 1 ? type + "& " : copied ? type + " " : "const " + type + "& ") + p->cpp;
         }

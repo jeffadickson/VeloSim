@@ -74,6 +74,10 @@ elif os.environ.get("CALL_FAULT") == "task-count":
     text, count = re.subn(r"lookup_update\(lookup_counter\+\+\);", "lookup_update(lookup_counter);", file.read_text())
 elif os.environ.get("CALL_FAULT") == "index":
     text, count = re.subn(r"lookup_src\[lookup_j\+\+\]\);", "lookup_src[lookup_j++]); lookup_j++;", file.read_text())
+elif os.environ.get("CALL_FAULT") == "alias":
+    text, count = re.subn(r"lookup_alias\(lookup_acc, lookup_acc,", "lookup_alias(lookup_acc, lookup_other,", file.read_text())
+elif os.environ.get("CALL_FAULT") == "ref":
+    text, count = re.subn(r"lookup_pair\(lookup_src\[lookup_i\+\+\], lookup_src\[0\]", "lookup_pair(lookup_src[lookup_i++], lookup_src[1]", file.read_text())
 elif os.environ.get("EXTRA_CALL") == "1":
     text, count = re.subn(r"lookup_counter = lookup_counter \+ 1", "lookup_counter = lookup_counter + 2", file.read_text())
 elif os.environ.get("BAD_DEFAULT") == "1":
@@ -118,12 +122,16 @@ os.execvp(cmd[0], cmd + sys.argv[1:])
                                         ("51", "output", "task output", "dst = delta; acc = acc + delta;"),
                                         ("52", "inout", "task inout", "acc = delta;"),
                                         ("53", "task-count", "task count", "lookup_update(lookup_counter);"),
-                                        ("54", "index", "task inout index", "lookup_j++]); lookup_j++;")]:
+                                        ("54", "index", "task inout index", "lookup_j++]); lookup_j++;"),
+                                        ("55", "alias", "task alias read", "lookup_alias(lookup_acc, lookup_other,"),
+                                        ("56", "ref", "task ref result", "lookup_pair(lookup_src[lookup_i++], lookup_src[1]")]:
         env.update(EXTRA_CALL="0", CALL_FAULT=fault)
         failed = run("compare", seed, seed, *object_options, status=1)
         assert f"{seed} velosim lookup failed RULE lookup {label}" in failed, failed
         saved = (root / f"s{seed}.sv").read_text()
         assert changed in saved
+        if fault == "alias":
+            assert saved.count(changed) == 2 and "lookup_alias(lookup_acc, lookup_acc," not in saved
         if fault == "dispatch":
             assert "virtual function int score" not in saved
         print(failed.strip())
