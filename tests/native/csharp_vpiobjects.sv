@@ -4,7 +4,9 @@ package limits;
   parameter int DEPTH = 5;
 endpackage
 
-module t(input clk);
+module t(input clk, input [7:0] d /*verilator public_flat_rw*/,
+         input [7:0] name /*verilator public_flat_rw*/, input [7:0] t0 /*verilator public_flat_rw*/,
+         input [7:0] s0 /*verilator public_flat_rw*/);
   typedef struct {
     logic [7:0] low;
     logic [15:0] high;

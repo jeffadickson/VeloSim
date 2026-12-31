@@ -214,16 +214,16 @@
         std::string o = "  void _host_sync() {\n    unsigned c = 0;\n";
         for (const auto& s : sigs_)
             if (s->top_port && s->dir == 1 && !s->vkind && !s->mixed_record && s->w < 64 && s->w != 32 && s->w != 16 && s->w != 8)
-                o += "    vsim_rt::host_input(" + s->cpp + ", " + lit(maskv(s->w)) + ", " + vpi_text(s->sv_name.empty() ? s->cpp : s->sv_name) + ");\n";
+                o += "    vsim_rt::host_input(this->" + s->cpp + ", " + lit(maskv(s->w)) + ", " + vpi_text(s->sv_name.empty() ? s->cpp : s->sv_name) + ");\n";
         for (const auto& s : sigs_) {
             if (!host_forced(s.get())) continue;
             const std::string n = std::to_string(s->id);
-            o += "    c |= vsim_rt::host_force(" + s->cpp + ", fz" + n + ", fv" + n + ", _hb" + n + ", _he" + n + ", _hv" + n + ", _ho" + n + ");\n";
+            o += "    c |= vsim_rt::host_force(this->" + s->cpp + ", fz" + n + ", fv" + n + ", _hb" + n + ", _he" + n + ", _hv" + n + ", _ho" + n + ");\n";
         }
         for (const auto& a : arrs_) {
             if (!host_forced(a.get())) continue;
             const std::string n = std::to_string(a->id);
-            o += "    for (size_t i = 0; i < " + std::to_string(a->depth) + "; ++i) c |= vsim_rt::host_force(" + a->cpp + "[i], _afm_" + n + "[i], _afv_" + n +
+            o += "    for (size_t i = 0; i < " + std::to_string(a->depth) + "; ++i) c |= vsim_rt::host_force(this->" + a->cpp + "[i], _afm_" + n + "[i], _afv_" + n +
                  "[i], _hb" + n + "[i], _he" + n + "[i], _hv" + n + "[i], _ho" + n + "[i]);\n";
         }
         // A plain write through a name leaves no trace, so a model with writable names always looks again.
@@ -439,21 +439,23 @@
             if (attr_val(n, "vfe.net.1") == "1") flags |= 4u;
             if (a->akind || !a->axes.empty() || a->elem_cls || a->elem_is_event || !a->elem_vif_def.empty() || a->function_local || a->block_array || a->string_record)
                 return {};
+            // Top-level ports can share names with registration locals (d, t0, s0, ...) or the name argument.
+            const std::string storage = "this->" + a->cpp;
             Node* leaf = n;
             while (leaf->object_type() == OT::ArrayVar && !lst(leaf, "Variables").empty()) leaf = lst(leaf, "Variables")[0];
             std::string type;
             if (a->elem_is_str) type = vpi_new_type("String", 64, false, false, {}, o);
-            else if (a->elem_mixed_rec) type = vpi_record_type(a->elem_mixed_rec, a->cpp + ".data()[0]", o);
+            else if (a->elem_mixed_rec) type = vpi_record_type(a->elem_mixed_rec, storage + ".data()[0]", o);
             else if (a->elem_is_real) type = vpi_new_type(a->elem_is_shortreal ? "ShortReal" : "Real", a->ew, true, false, {}, o);
             else type = vpi_vector_type(a->ets, a->ew, a->esgn, leaf->object_type() == OT::BitVar, o);
             std::vector<std::string> dims;
             int64_t inner = 1;
             for (auto b = a->fixed_bounds.rbegin(); b != a->fixed_bounds.rend(); ++b) {
                 dims.push_back("{{" + std::to_string(b->first) + ", " + std::to_string(b->second) + "}, 0, " + std::to_string(inner) +
-                               " * static_cast<int64_t>(8 * sizeof(" + a->cpp + ".data()[0]))}");
+                               " * static_cast<int64_t>(8 * sizeof(" + storage + ".data()[0]))}");
                 inner *= std::llabs(b->first - b->second) + 1;
             }
-            add(type, vpi_join(dims), a->cpp + ".data()", {});
+            add(type, vpi_join(dims), storage + ".data()", {});
             return a->cpp;
         }
         const auto it = sig_by_node_.find(n);
@@ -463,7 +465,8 @@
         if (s->local || (s->vkind && s->vkind != 1 && s->vkind != 2)) return {};
         std::string type, tail;
         Node* ts = ref1(n, "Typespec");
-        if (s->mixed_record) type = vpi_record_type(s->mixed_record, s->cpp, o);
+        const std::string storage = "this->" + s->cpp;
+        if (s->mixed_record) type = vpi_record_type(s->mixed_record, storage, o);
         else if (s->vkind == 2) type = vpi_new_type("String", 64, false, false, {}, o);
         else if (s->vkind == 1) type = vpi_new_type(s->is_shortreal ? "ShortReal" : "Real", s->w, true, false, {}, o);
         else type = vpi_vector_type(ts, s->w, s->sgn, n->object_type() == OT::BitVar, o);
@@ -479,7 +482,7 @@
                 unlink += " _sf_clear" + id + "(0, " + std::to_string(s->w) + ");";
             if (!unlink.empty()) tail += " v.force_unlink = [this] {" + unlink + " };";
         }
-        add(type, {}, "&" + s->cpp, tail);
+        add(type, {}, "&" + storage, tail);
         return s->cpp;
     }
     static std::string vpi_bytes(const ConstVal& c) {

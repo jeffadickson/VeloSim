@@ -24,10 +24,18 @@ static int check(Vt& m) {
     auto& stage = root->t__DOT__u__DOT__stage;
     auto& held = root->t__DOT__u__DOT__held;
     auto& seen = root->t__DOT__u__DOT__seen;
+    // A port named like the change accumulator in _host_sync must still be forced and released.
+    m.c = 1;
+    root->t__DOT__c__VforceEn = 7;
+    root->t__DOT__c__VforceVal = 5;
     m.in = 0x20;
     m.wide.w[0] = 0x100;
     m.wide.w[1] = 0;
     tick(m, 0);
+    CHECK(m.c == 5);
+    root->t__DOT__c__VforceEn = 0;
+    m.eval();
+    CHECK(m.c == 1);
     CHECK(stage == 0x20 && held == 0x2f && seen == 0x2f && m.out == 0x21);
 
     // Subscripts count from the lowest index. A write is seen by the next evaluation.
