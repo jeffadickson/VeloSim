@@ -3077,6 +3077,123 @@
      "280902: if (((static_cast<uint64_t>(s19785_lfb_create_en_gate_x) | static_cast<uint64_t>(s4824_vec_sm_warm_up)) != 0)) {": 0.2,
      "295790: N0.s25388_PortADataOut = static_cast<uint8_t>(vsim_ard(a25387_mem, static_cast<int64_t>(static_cast<uint64_t>(s25355_addr)), 0));": 0.2
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 1.66,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.62,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 55109,
+    "only_velosim": 8462,
+    "only_verilator": 3,
+    "bytes": 17507316
+   }
+  },
+  "Vortex": {
+   "program": "sgemm",
+   "started": "01:01",
+   "build": {
+    "velosim": {
+     "elaborate": 2.6,
+     "generate": 29.3,
+     "compile": 23.6
+    },
+    "verilator": {
+     "verilate": 26.0,
+     "compile": 76.7
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    507,
+    507,
+    507,
+    507
+   ],
+   "check": {
+    "cycles": 40897
+   },
+   "speed": {
+    "velosim": {
+     "rate": 109922.36394049697,
+     "slowest": 108807.61612776933,
+     "fastest": 112615.31335200022,
+     "cycles": 526108,
+     "seconds": 4.786,
+     "start": 0.067,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 80086.94886810122,
+     "slowest": 79018.24871862933,
+     "fastest": 80833.019511891,
+     "cycles": 353953,
+     "seconds": 4.42,
+     "start": 0.002,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.95,
+    "windows_before": 41.0,
+    "windows_between": [
+     29.0,
+     40.0,
+     26.0,
+     37.0
+    ],
+    "others": 0.06,
+    "windows_after": 30.0
+   },
+   "hot": {
+    "samples": 1197,
+    "functions": {
+     "mark_readers<unsigned short, 12672UL, 1209UL, 1116UL>": 4.3,
+     "library (library)": 3.1,
+     "snap0": 2.9,
+     "eval_p0": 2.8,
+     "_settle_after": 2.1,
+     "void vsim_rt::commit_groups<false, Vt::NbaRegs0, 76ul, 1209ul, 1116ul>": 2.0,
+     "_settle_part7": 2.0,
+     "to_ullong": 1.9,
+     "operator": 1.9,
+     "_settle_part15": 1.8
+    },
+    "lines": {
+     "321: w[wi] = (w[wi] & ~(m << off)) | (v << off);": 1.1,
+     "164765: void _clocked30() {": 0.4,
+     "40: [[gnu::always_inline]] void push_back(T&& w) { word_ |= bit_; std::vector<T>::push_back(std::move(w)); }": 0.3,
+     "299: uint64_t get64(int64_t pos) const { if (pos < 0) return pos <= -64 ? 0ULL : (w[0] << static_cast<unsigned>(-pos)); if (pos >= static_cast<int64_t>(Bits)) return 0; const unsigned wi = static_cast<unsigned>(pos >> 6), off = static_cast<unsig": 0.3,
+     "343: template <unsigned B> Wide put_wide(int64_t lo, const Wide<B>& v) const { Wide r = *this; for (unsigned k = 0; k < Wide<B>::Words; ++k) { const unsigned wd = (k + 1 < Wide<B>::Words) ? 64u : (B - 64u * k); r.set_bits(lo + 64 * static_cast<i": 0.3,
+     "157725: }": 0.3,
+     "331: to[n - 1] = (to[n - 1] & ~below(tail)) | v.w[n - 1];": 0.3,
+     "181141: void _seq_group0_54() {": 0.3,
+     "126417: s11000_operands_i = static_cast<uint32_t>((s10994_local_operands).extract_u64(0, 32));": 0.3,
+     "170854: if ((static_cast<uint64_t>(_now16250_) != 0)) {": 0.3
+    }
    }
   }
  },
