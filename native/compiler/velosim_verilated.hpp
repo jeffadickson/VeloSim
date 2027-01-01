@@ -3299,7 +3299,13 @@ struct Runtime {
     // The model mask owns both SV and VPI forces on tracked nets. Never
     // replay a second host snapshot over a later SV replacement or release.
     // A negative offset denotes the whole net. Key by storage for aliases.
-    std::unordered_map<void*, std::function<void(int, int64_t)>> net_forces;
+    struct NetForce {
+        std::function<void(int, int64_t)> apply;
+        // The unmasked four-state path writes directly to the visible net.
+        // Save its last driven value before the first host force replaces it.
+        std::function<void()> capture;
+    };
+    std::unordered_map<void*, NetForce> net_forces;
     std::unordered_map<uint64_t, std::unique_ptr<H>> bit_h;
     H* net_bit(int32_t id, int32_t index) {
         const auto& s = sigs[static_cast<size_t>(id)];
@@ -3333,7 +3339,7 @@ struct Runtime {
             v_write_ab(v, data.a, data.b);
         }
         if (!net_forces.empty())
-            if (auto it = net_forces.find(v.ptr); it != net_forces.end()) it->second(flags, bit);
+            if (auto it = net_forces.find(v.ptr); it != net_forces.end()) it->second.apply(flags, bit);
     }
     std::vector<ArrDesc> arrs;
     std::unordered_map<std::string, int32_t> sig_names;
@@ -6296,7 +6302,7 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
     if (h && flags == vpiReleaseFlag && (h->kind == HK_SIG || h->kind == HK_NET_BIT)) {
         const auto& sd = rt.sigs[static_cast<size_t>(h->a)];
         if (auto it = rt.net_forces.find(sd.ptr); it != rt.net_forces.end()) {
-            it->second(flags, h->kind == HK_SIG ? -1 : h->b);
+            it->second.apply(flags, h->kind == HK_SIG ? -1 : h->b);
             if (value && value->format != vpiSuppressVal) vpi_get_value(object, value);
             return nullptr;
         }
@@ -6312,7 +6318,13 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
         if (flags == vpiInertialDelay) {
             Runtime::Pend pd; pd.v = parent; pd.bit = h->b; pd.a = {a}; pd.b = {b};
             rt.pending.push_back(std::move(pd));
-        } else rt.write_value(parent, &a, &b, h->b, flags);
+        } else {
+            if (flags == vpiForceFlag) {
+                auto& hook = rt.net_forces.at(parent.ptr);
+                if (hook.capture) hook.capture();
+            }
+            rt.write_value(parent, &a, &b, h->b, flags);
+        }
         return nullptr;
     }
     if (!h || (h->kind != HK_SIG && h->kind != HK_WORD)) { set_err("signal handle required"); return nullptr; }
@@ -6372,7 +6384,8 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
         if (flags == vpiForceFlag) {
             const uint32_t n = nwords(v.width);
             if (auto it = rt.net_forces.find(sd.ptr); it != rt.net_forces.end()) {
-                if (put_value(v, value)) it->second(flags, -1);
+                if (it->second.capture) it->second.capture();
+                if (put_value(v, value)) it->second.apply(flags, -1);
                 return nullptr;
             }
             sd.force_a.assign(n + 1, 0); sd.force_b.assign(n + 1, 0);
@@ -6384,7 +6397,7 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
         }
     }
     if (put_value(v, value) && !rt.net_forces.empty())
-        if (auto it = rt.net_forces.find(v.ptr); it != rt.net_forces.end()) it->second(vpiNoDelay, -1);
+        if (auto it = rt.net_forces.find(v.ptr); it != rt.net_forces.end()) it->second.apply(vpiNoDelay, -1);
     return nullptr;
 }
 
