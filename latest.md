@@ -13,7 +13,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | CVFPU | random double and single precision operations | 809.9K | 1.03M | 1.27x faster (uncertain) | -4% | skipped | same |
 | Ibex | sorting, CRC, matrices, primes | 2.11M | 2.76M | 1.31x faster (uncertain) | -3% | skipped | same |
 | HummingbirdV2-E203 | cmark | 502.4K | 663.2K | 1.32x faster (uncertain) | -5% | skipped | same as Verilator -O0 |
-| Vortex | sgemm | 80.1K | 109.9K | 1.37x faster (uncertain) | -2% | skipped | not compared |
+| Vortex | sgemm | 80.1K | 109.9K | 1.37x faster (uncertain) | -2% | skipped | same |
 | VeeR-EH1 | cmark | 175.4K | 242.5K | 1.38x faster (uncertain) | -5% | skipped | same |
 | XuanTie-E902 | cmark | 331.5K | 458.9K | 1.38x faster (uncertain) | -5% | skipped | same as Verilator -O0 |
 | FFT-parallel | 64 points, 1 block per clock | 475.4K | 674.6K | 1.42x faster (uncertain) | -2% | skipped | same |
@@ -25,6 +25,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | VeeR-EH2 | cmark | 49.5K | 76.9K | 1.55x faster (uncertain) | -7% | skipped | same |
 | FFT-stream | 1024 points, 1 sample per clock | 3.47M | 5.87M | 1.69x faster (uncertain) | -4% | skipped | same |
 | RV32I | Fibonacci loop | 4.29M | 7.30M | 1.70x faster (uncertain) | -3% | skipped | same |
+| Caliptra | sha3 | 732 | 1.3K | 1.81x faster (uncertain) | -19% | skipped | not compared |
 | Ethernet10G | random packets, two clocks | 1.48M | 2.73M | 1.84x faster (uncertain) | -3% | skipped | same |
 | FIR-bank | 32 taps, 16 channels | 2.72M | 5.49M | 2.02x faster (uncertain) | -2% | skipped | same |
 | AES | encrypts and decrypts blocks | 2.89M | 6.29M | 2.17x faster (uncertain) | -3% | skipped | same |
@@ -33,6 +34,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | SHA256 | hashes blocks | 4.66M | 12.03M | 2.58x faster (uncertain) | -3% | skipped | same |
 | ModExp | 1,024-bit exponentiations | 2.81M | 10.66M | 3.79x faster (uncertain) | -4% | skipped | same |
 | FIR-direct | 64 taps, 1 channel | 3.90M | 18.21M | 4.67x faster (uncertain) | -2% | skipped | same |
+
+## Slower than the last time
+
+- **Caliptra**: 1.81 of Verilator's speed, 1.94 the last time
 
 ## Where VeloSim is behind, worst first
 
@@ -79,6 +84,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - VeeR-EH2 (152.3 MB): wavetools same in 6.76 s, WaveForge same in 1.89 s. Values written twice at one time: VeloSim 0, Verilator 0
 - XuanTie-E906 (98.6 MB): wavetools same in 6.49 s, WaveForge same in 1.96 s. Values written twice at one time: VeloSim 0, Verilator 0
 - XuanTie-C906 (17.5 MB): wavetools same in 1.66 s, WaveForge same in 0.62 s. Values written twice at one time: VeloSim 0, Verilator 0
+- Vortex (26.1 MB): wavetools same in 0.51 s, WaveForge same in 0.23 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -194,6 +200,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 1.1%, line `321: w[wi] = (w[wi] & ~(m << off)) | (v << off);`
   - 0.4%, line `164765: void _clocked30() {`
   - 0.3%, line `40: [[gnu::always_inline]] void push_back(T&& w) { word_ |= bit_; std::vector<T>::push_back(std::move(w)); }`
+- **Caliptra**: `vsim_rt::VProcActiveGuard::VProcActiveGuard` 6% (was 7%), `_settle_after` 4% (was 6%), `void vsim_rt::commit_groups<true, Vt::NbaRegs0, 3308ul, 9697ul, 7426ul>` 4% (was 2%), `_sva_tick` 2% (was 1%), `seq2730` 1% (was 0%)
+  - 0.5%, line `1625859: for (int _it = 0; _run[229] | _run[230] | _run[231] | _run[232] | _run[233] | _run[234] | _run[235] |`
+  - 0.5%, line `856314: if ((static_cast<uint64_t>((static_cast<uint64_t>(((vsim_slice_shr(static_cast<uint64_t>(s151381_field`
+  - 0.5%, line `996547: if ((static_cast<uint64_t>((static_cast<uint64_t>(((vsim_slice_shr(static_cast<uint64_t>(s151381_field`
 
 ## Uncertain timings
 
@@ -225,5 +235,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - XuanTie-E906: Windows was 43% busy before the runs, Windows was 40% busy after the runs, Windows was up to 43% busy between the runs
 - XuanTie-C906: Windows was 29% busy before the runs, Windows was 43% busy after the runs, Windows was up to 44% busy between the runs
 - Vortex: Windows was 41% busy before the runs, Windows was 30% busy after the runs, Windows was up to 40% busy between the runs
+- Caliptra: Windows was 87% busy before the runs, Windows was 55% busy after the runs, Windows was up to 47% busy between the runs, VeloSim's runs went from 1.2K to 1.5K, Verilator's runs went from 669 to 773
 
 The run was still going when this was written.
