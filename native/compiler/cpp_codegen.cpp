@@ -23990,6 +23990,8 @@ protected:
                 // A later force or release of some of the same bits ends an earlier live force of a part.
                 auto clear_slice_forces = [&](const LV& part) {
                     slice_force_clears_.insert(part.sig->id);
+                    // A VPI bit handle can also break a whole live force on just one bit.
+                    if (opts_.emit_vpi && part.sig->is_net && part.sig->w > 1) part_forced_.insert(part.sig->id);
                     if (part.slice && part.w < part.sig->w) part_forced_.insert(part.sig->id);
                     else if (part.slice && (force_links_.contains(part.sig->id) || force_exprs_.contains(part.sig->id)))
                         o += I + P + "_force_from" + std::to_string(part.sig->id) + " = -1;\n";
@@ -38693,17 +38695,22 @@ template<class... A> void printf(const char* form, A... args) { std::printf(form
             names.next() += "    rt.add_sig(" + std::to_string(s->scope_idx) + ", \"" + cstr(s->sv_name) + "\", " + ptr_arg + ", " +
                  std::to_string(s->w) + ", " + std::to_string(s->dir) + ", " + (s->sgn ? "true" : "false") + ", " + std::to_string(s->left_range) + ", " +
                  std::to_string(s->right_range) + ", " + (s->has_range ? "true" : "false") + ", nullptr, " + (s->top_port ? "false" : "true") + ");\n";
-            if (!state && opts_.emit_vpi && target->forced && sampled_drivers_.contains(target)) {
-                const std::string id = std::to_string(target->id);
+            if (!state && opts_.emit_vpi && target->forced && target->is_net && !target->vkind) {
+                const std::string id = std::to_string(target->id), val = "this->" + target->cpp;
                 const std::string all = target->w > 64 ? "~" + ty(target->w) + "{}" : lit(maskv(target->w));
-                names.group += "    rt.net_forces[rt.sigs.back().ptr] = [this](bool on) {\n";
+                names.group += "    rt.net_forces[rt.sigs.back().ptr] = [this](int _op, int64_t _bit) {\n"
+                    "      if (_op == vpiNoDelay) { " + val + " = (" + val + " & ~fz" + id + ") | (fv" + id + " & fz" + id + "); return; }\n"
+                    "      auto _mask = " + all + ";\n";
+                if (target->w > 64)
+                    names.group += "      if (_bit >= 0) { _mask = {}; _mask.w[_bit / 64] = 1ULL << (_bit % 64); }\n";
+                else names.group += "      if (_bit >= 0) _mask = 1ULL << _bit;\n";
                 if (force_links_.contains(target->id) || force_exprs_.contains(target->id))
-                    names.group += "      _force_from" + id + " = -1;\n";
-                if (force_slice_ids_by_sig_.contains(target->id) && slice_force_clears_.contains(target->id))
-                    names.group += "      _sf_clear" + id + "(0, " + std::to_string(target->w) + ");\n";
+                    names.group += std::string("      ") + (target->w == 1 ? "" : "if (_bit < 0) ") + "_force_from" + id + " = -1;\n";
+                if (slice_force_clears_.contains(target->id))
+                    names.group += "      _sf_clear" + id + "(_bit < 0 ? 0 : _bit, _bit < 0 ? " + std::to_string(target->w) + " : 1);\n";
                 names.group += "      _force_set = true; ++vsim_rt::g_host_writes;\n"
-                    "      if (on) { fv" + id + " = this->" + target->cpp + "; fz" + id + " = " + all + "; }\n"
-                    "      else { fz" + id + " = {}; _force_settle(); }\n    };\n";
+                    "      if (_op == vpiForceFlag) { fv" + id + " = (fv" + id + " & ~_mask) | (" + val + " & _mask); fz" + id + " = fz" + id + " | _mask; }\n"
+                    "      else { fz" + id + " = fz" + id + " & ~_mask; _force_settle(); }\n    };\n";
             }
             if (s->trace_off) names.group += "    rt.sigs.back().traceable = false;\n";
             if (s->vkind) names.group += "    rt.sigs.back().kind = " + std::to_string(s->vkind) + ";\n";

@@ -19,7 +19,13 @@ static class DriverChecks
         var text = new StringBuilder();
         text.AppendLine($"// driver checks, seed {seed}");
         text.AppendLine("`timescale 1ps/1ps");
-        text.AppendLine("module t;");
+        text.AppendLine("""
+            `ifdef HUNTER_DRIVER_VPI
+            module t(input bit clk);
+            `else
+            module t;
+            `endif
+            """);
         text.AppendLine($"  reg [{count-1}:0] enabled, data; tri bus;");
         for (int i = 0; i < count; i++)
             text.AppendLine($"  assign bus = enabled[{i}] ? data[{i}] : 1'bz;");
@@ -87,8 +93,27 @@ static class DriverChecks
         text.AppendLine("  end");
         text.AppendLine("""
             `else
+              // Replay the same drivers on one bit with mixed SV and VPI
+              // ownership. The adjacent bit is a guard against whole writes.
+              tri [1:0] pair;
+              assign pair[0] = 1'b1;
+            """);
+        for (int i = 0; i < count; i++)
+            text.AppendLine($"  assign pair[1] = enabled[{i}] ? data[{i}] : 1'bz;");
+        text.AppendLine("""
               bit [3:0] step;
-              integer host_op;
+              integer host_op, pair_flag, pair_total, pair_zeros, pair_ones, pair_unknowns;
+              bit pair_multiple;
+              always_comb pair_multiple = $countdrivers(pair[1], pair_flag, pair_total, pair_zeros, pair_ones, pair_unknowns);
+              always @(posedge clk) begin
+                case (host_op)
+                  48: force pair[1] = 1'b0;
+                  49: force pair[1] = 1'b1;
+                  120: force pair[1] = 1'bx;
+                  122: force pair[1] = 1'bz;
+                  default: release pair[1];
+                endcase
+              end
               always_comb multiple = $countdrivers(bus, flag, total, zeros, ones, unknowns);
               always_comb begin
                 case (step)

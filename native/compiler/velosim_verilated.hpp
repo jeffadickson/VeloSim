@@ -3269,7 +3269,7 @@ private:
 };
 }  // namespace sva
 
-enum HK { HK_SCOPE, HK_SIG, HK_ARR, HK_WORD, HK_RANGE, HK_DIM, HK_ITER, HK_CB };
+enum HK { HK_SCOPE, HK_SIG, HK_ARR, HK_WORD, HK_NET_BIT, HK_RANGE, HK_DIM, HK_ITER, HK_CB };
 
 struct H {
     using TimerHeap = heapforge::static_indexed_heap<H*, uint64_t, 4096, 4, true>;
@@ -3296,9 +3296,45 @@ struct Runtime {
     std::set<int32_t> dump_roots; // Scopes named by $dumpvars. Empty means the whole design.
     std::string model_name; // Host-chosen name of the C++ model, or empty.
     std::vector<SigDesc> sigs;
-    // Only nets observed by $countdrivers need to forward flat VPI forces
-    // to the resolver. Key by storage so hierarchical aliases share the hook.
-    std::unordered_map<void*, std::function<void(bool)>> net_forces;
+    // The model mask owns both SV and VPI forces on tracked nets. Never
+    // replay a second host snapshot over a later SV replacement or release.
+    // A negative offset denotes the whole net. Key by storage for aliases.
+    std::unordered_map<void*, std::function<void(int, int64_t)>> net_forces;
+    std::unordered_map<uint64_t, std::unique_ptr<H>> bit_h;
+    H* net_bit(int32_t id, int32_t index) {
+        const auto& s = sigs[static_cast<size_t>(id)];
+        if (!s.has_range || s.packed_ranges.size() > 1 || !net_forces.contains(s.ptr)) return nullptr;
+        if (std::abs(int64_t(s.left) - s.right) + 1 != s.width) return nullptr;
+        const int64_t offset = s.left >= s.right ? int64_t(index) - s.right : int64_t(s.right) - index;
+        if (offset < 0 || offset >= s.width) return nullptr;
+        const uint64_t key = (uint64_t(id) << 32) | uint32_t(offset);
+        auto& h = bit_h[key];
+        if (!h) {
+            h = std::make_unique<H>();
+            h->kind = HK_NET_BIT; h->a = id; h->b = offset;
+            canon.insert(h.get());
+        }
+        return h.get();
+    }
+    int64_t net_index(const H* h) const {
+        const auto& s = sigs[static_cast<size_t>(h->a)];
+        return s.left >= s.right ? s.right + h->b : s.right - h->b;
+    }
+    void write_value(const View& v, const uint64_t* a, const uint64_t* b, int64_t bit, int flags) {
+        if (bit < 0) v_write_ab(v, a, b);
+        else {
+            // Merge at commit time, so queued writes to adjacent bits compose.
+            Planes data(nwords(v.width));
+            v_read_ab(v, data.a, data.b);
+            const uint64_t mask = 1ULL << (bit % 64);
+            const auto word = bit / 64;
+            data.a[word] = (data.a[word] & ~mask) | ((*a & 1) ? mask : 0);
+            data.b[word] = (data.b[word] & ~mask) | ((*b & 1) ? mask : 0);
+            v_write_ab(v, data.a, data.b);
+        }
+        if (!net_forces.empty())
+            if (auto it = net_forces.find(v.ptr); it != net_forces.end()) it->second(flags, bit);
+    }
     std::vector<ArrDesc> arrs;
     std::unordered_map<std::string, int32_t> sig_names;
     std::unordered_map<std::string, int32_t> arr_names;
@@ -3309,7 +3345,7 @@ struct Runtime {
     std::vector<H*> cbs;
     heapforge::ownership_domain timer_domain;
     H::TimerHeap timer_heap{timer_domain};
-    struct Pend { View v; std::vector<uint64_t> a, b; int32_t sig_idx = -1; std::string str_val; bool has_str = false; };
+    struct Pend { int64_t bit = -1; View v; std::vector<uint64_t> a, b; int32_t sig_idx = -1; std::string str_val; bool has_str = false; };
     std::vector<Pend> pending;
     std::string err, sbuf;
     std::vector<s_vpi_vecval> vbuf;
@@ -3326,7 +3362,7 @@ struct Runtime {
         eval_fn = std::move(ev);
         owner = who;
         product = prod ? prod : "VeloSim";
-        net_forces.clear(); scopes.clear(); sigs.clear(); arrs.clear(); sig_names.clear(); arr_names.clear(); scope_names.clear();
+        bit_h.clear(); net_forces.clear(); scopes.clear(); sigs.clear(); arrs.clear(); sig_names.clear(); arr_names.clear(); scope_names.clear();
         // The heap holds raw pointers into dyn, including callbacks registered before any model attached.
         static_cast<void>(timer_heap.try_clear());
         sig_h.clear(); scope_h.clear(); arr_h.clear(); word_h.clear(); canon.clear(); dyn.clear(); cbs.clear(); pending.clear(); err.clear();
@@ -3335,7 +3371,7 @@ struct Runtime {
         if (owner != who) return;
         owner = nullptr; ctx = nullptr; eval_fn = nullptr; model_name.clear(); dump_roots.clear(); dyn.clear(); cbs.clear(); pending.clear(); static_cast<void>(timer_heap.try_clear());
         sig_h.clear(); scope_h.clear(); arr_h.clear(); word_h.clear(); canon.clear(); sigs.clear(); arrs.clear(); scopes.clear();
-        net_forces.clear(); sig_names.clear(); arr_names.clear(); scope_names.clear();
+        bit_h.clear(); net_forces.clear(); sig_names.clear(); arr_names.clear(); scope_names.clear();
     }
     int32_t add_scope(const char* name, const char* def, int32_t parent, bool is_pkg = false, int32_t timeunit = INT32_MIN, int32_t timeprec = INT32_MIN) {
         ScopeDesc s; s.name = name; s.def = def; s.parent = parent; s.is_pkg = is_pkg;
@@ -6016,6 +6052,17 @@ inline VS_VPI_EXPORT vpiHandle vpi_handle_by_name(PLI_BYTE8* name, vpiHandle sco
     for (const std::string& cand : {prefix + n, n, "TOP." + prefix + n}) {
         auto s = rt.sig_names.find(cand); if (s != rt.sig_names.end()) return reinterpret_cast<vpiHandle>(rt.sig_h[static_cast<size_t>(s->second)].get());
         auto a = rt.arr_names.find(cand); if (a != rt.arr_names.end()) return reinterpret_cast<vpiHandle>(rt.arr_h[static_cast<size_t>(a->second)].get());
+        if (cand.ends_with(']')) {
+            const auto pos = cand.rfind('[');
+            if (pos != std::string::npos) {
+                auto parent = rt.sig_names.find(cand.substr(0, pos));
+                int32_t index;
+                const char* end = cand.data() + cand.size() - 1;
+                auto result = std::from_chars(cand.data() + pos + 1, end, index);
+                if (parent != rt.sig_names.end() && result.ec == std::errc{} && result.ptr == end)
+                    if (auto* bit = rt.net_bit(parent->second, index)) return reinterpret_cast<vpiHandle>(bit);
+            }
+        }
         auto m = rt.scope_names.find(cand); if (m != rt.scope_names.end()) return reinterpret_cast<vpiHandle>(rt.scope_h[static_cast<size_t>(m->second)].get());
     }
     return nullptr;
@@ -6025,6 +6072,7 @@ inline VS_VPI_EXPORT vpiHandle vpi_handle_by_index(vpiHandle object, PLI_INT32 i
     using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
     H* h = rt.find(object);
     if (!h) { set_err("invalid handle"); return nullptr; }
+    if (h->kind == HK_SIG) return reinterpret_cast<vpiHandle>(rt.net_bit(h->a, index));
     if (h->kind == HK_ARR) {
         const ArrDesc& a = rt.arrs[static_cast<size_t>(h->a)];
         const int64_t k = static_cast<int64_t>(index) - a.lo;
@@ -6038,9 +6086,13 @@ inline VS_VPI_EXPORT vpiHandle vpi_handle(PLI_INT32 relation, vpiHandle object) 
     using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
     H* h = rt.find(object);
     if (!h) { set_err("invalid handle"); return nullptr; }
+    if (h->kind == HK_NET_BIT) {
+        if (relation == vpiParent) return reinterpret_cast<vpiHandle>(rt.sig_h[static_cast<size_t>(h->a)].get());
+        if (relation == vpiIndex) return reinterpret_cast<vpiHandle>(rt.make(HK_RANGE, 0, rt.net_index(h)));
+    }
     if (relation == vpiScope || relation == vpiModule) {
         int32_t sc = -1;
-        if (h->kind == HK_SIG) sc = rt.sigs[static_cast<size_t>(h->a)].scope;
+        if (h->kind == HK_SIG || h->kind == HK_NET_BIT) sc = rt.sigs[static_cast<size_t>(h->a)].scope;
         else if (h->kind == HK_ARR || h->kind == HK_WORD) sc = rt.arrs[static_cast<size_t>(h->a)].scope;
         else if (h->kind == HK_SCOPE) sc = rt.scopes[static_cast<size_t>(h->a)].parent;
         return sc < 0 ? nullptr : reinterpret_cast<vpiHandle>(rt.scope_h[static_cast<size_t>(sc)].get());
@@ -6156,10 +6208,13 @@ inline VS_VPI_EXPORT PLI_INT32 vpi_get(PLI_INT32 prop, vpiHandle object) {
         case vpiTimeUnit: return h->kind == HK_SCOPE ? rt.scopes[static_cast<size_t>(h->a)].timeunit : (rt.ctx ? rt.ctx->timeunit() : -12);
         case vpiTimePrecision: return h->kind == HK_SCOPE ? rt.scopes[static_cast<size_t>(h->a)].timeprec : (rt.ctx ? rt.ctx->timeprecision() : -12);
         case vpiType:
+            if (h->kind == HK_NET_BIT) return vpiNetBit;
+            if (h->kind == HK_SIG && rt.net_forces.contains(rt.sigs[static_cast<size_t>(h->a)].ptr)) return vpiNet;
             switch (h->kind) { case HK_SCOPE: return rt.scopes[static_cast<size_t>(h->a)].is_pkg ? vpiPackage : vpiModule; case HK_SIG: { const SigDesc& sd = rt.sigs[static_cast<size_t>(h->a)]; return sd.is_param ? vpiParameter : sd.kind == 1 ? vpiRealVar : sd.kind == 2 ? vpiStringVar : vpiReg; } case HK_ARR: return vpiMemory; case HK_WORD: return vpiMemoryWord; case HK_RANGE: return vpiConstant; case HK_ITER: return vpiIterator; default: return vpiCallback; }
         case vpiConstType: if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].is_param) return vpiDecConst; return h->kind == HK_RANGE ? vpiIntConst : 0;
         case vpiTopModule: return h->kind == HK_SCOPE && rt.scopes[static_cast<size_t>(h->a)].parent < 0 && !rt.scopes[static_cast<size_t>(h->a)].is_pkg;
         case vpiSize:
+            if (h->kind == HK_NET_BIT) return 1;
             if (h->kind == HK_SIG) return static_cast<PLI_INT32>(rt.sigs[static_cast<size_t>(h->a)].width);
             if (h->kind == HK_ARR) return static_cast<PLI_INT32>(rt.arrs[static_cast<size_t>(h->a)].depth);
             if (h->kind == HK_WORD) return static_cast<PLI_INT32>(rt.arrs[static_cast<size_t>(h->a)].ew);
@@ -6167,7 +6222,7 @@ inline VS_VPI_EXPORT PLI_INT32 vpi_get(PLI_INT32 prop, vpiHandle object) {
             return 0;
         case vpiDirection: return h->kind == HK_SIG ? rt.sigs[static_cast<size_t>(h->a)].dir : 0;
         case vpiSigned: if (h->kind == HK_SIG || h->kind == HK_WORD) return rt.view(h).sgn; return 0;
-        case vpiScalar: if (h->kind == HK_SIG || h->kind == HK_WORD) return rt.view(h).width == 1; return 0;
+        case vpiScalar: if (h->kind == HK_NET_BIT) return 1; if (h->kind == HK_SIG || h->kind == HK_WORD) return rt.view(h).width == 1; return 0;
         case vpiVector: if (h->kind == HK_SIG || h->kind == HK_WORD) return rt.view(h).width > 1; return 0;
         default: return 0;
     }
@@ -6182,6 +6237,11 @@ inline VS_VPI_EXPORT PLI_BYTE8* vpi_get_str(PLI_INT32 prop, vpiHandle object) {
         case HK_SCOPE: { const ScopeDesc& s = rt.scopes[static_cast<size_t>(h->a)]; name = s.name; full = s.full; def = s.def; break; }
         case HK_SIG: { const SigDesc& s = rt.sigs[static_cast<size_t>(h->a)]; name = s.name; full = s.full; break; }
         case HK_ARR: { const ArrDesc& s = rt.arrs[static_cast<size_t>(h->a)]; name = s.name; full = s.full; break; }
+        case HK_NET_BIT: {
+            const auto& s = rt.sigs[static_cast<size_t>(h->a)];
+            const auto ix = "[" + std::to_string(rt.net_index(h)) + "]";
+            name = s.name + ix; full = s.full + ix; break;
+        }
         case HK_WORD: { const ArrDesc& s = rt.arrs[static_cast<size_t>(h->a)]; const std::string ix = "[" + std::to_string(s.lo + h->b) + "]"; name = s.name + ix; full = s.full + ix; break; }
         default: set_err("named object required"); return nullptr;
     }
@@ -6189,7 +6249,11 @@ inline VS_VPI_EXPORT PLI_BYTE8* vpi_get_str(PLI_INT32 prop, vpiHandle object) {
         case vpiName: rt.sbuf = name; break;
         case vpiFullName: rt.sbuf = full; break;
         case vpiDefName: rt.sbuf = def.empty() ? name : def; break;
-        case vpiType: rt.sbuf = h->kind == HK_SCOPE ? "vpiModule" : h->kind == HK_ARR ? "vpiMemory" : "vpiReg"; break;
+        case vpiType:
+            if (h->kind == HK_NET_BIT) rt.sbuf = "vpiNetBit";
+            else if (h->kind == HK_SIG && rt.net_forces.contains(rt.sigs[static_cast<size_t>(h->a)].ptr)) rt.sbuf = "vpiNet";
+            else rt.sbuf = h->kind == HK_SCOPE ? "vpiModule" : h->kind == HK_ARR ? "vpiMemory" : "vpiReg";
+            break;
         case vpiFile: case vpiDefFile: rt.sbuf = ""; break;
         default: set_err("unsupported VPI string property"); return nullptr;
     }
@@ -6202,6 +6266,15 @@ inline VS_VPI_EXPORT void vpi_get_value(vpiHandle object, p_vpi_value value) {
     H* h = rt.find(object);
     if (!h) { set_err("invalid handle"); return; }
     if (h->kind == HK_RANGE) { if (value->format == vpiIntVal) value->value.integer = static_cast<PLI_INT32>(h->b); else set_err("range supports vpiIntVal"); return; }
+    if (h->kind == HK_NET_BIT) {
+        const auto parent = view_of(rt.sigs[static_cast<size_t>(h->a)]);
+        Planes data(nwords(parent.width));
+        v_read_ab(parent, data.a, data.b);
+        uint64_t a = (data.a[h->b / 64] >> (h->b % 64)) & 1;
+        uint64_t b = (data.b[h->b / 64] >> (h->b % 64)) & 1;
+        get_value(View{&a, 1, false, &b}, value);
+        return;
+    }
     if (h->kind != HK_SIG && h->kind != HK_WORD) { set_err("signal handle required"); return; }
     if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].kind == 1 && value->format == vpiRealVal) { uint64_t bits = v_read64(rt.view(h)); double d; std::memcpy(&d, &bits, 8); value->value.real = d; return; }
     if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].kind == 2) {
@@ -6219,8 +6292,29 @@ inline VS_VPI_EXPORT void vpi_get_value(vpiHandle object, p_vpi_value value) {
 inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value, p_vpi_time time, PLI_INT32 flags) {
     using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
     (void)time;
-    if (!value) { set_err("null VPI value"); return nullptr; }
     H* h = rt.find(object);
+    if (h && flags == vpiReleaseFlag && (h->kind == HK_SIG || h->kind == HK_NET_BIT)) {
+        const auto& sd = rt.sigs[static_cast<size_t>(h->a)];
+        if (auto it = rt.net_forces.find(sd.ptr); it != rt.net_forces.end()) {
+            it->second(flags, h->kind == HK_SIG ? -1 : h->b);
+            if (value && value->format != vpiSuppressVal) vpi_get_value(object, value);
+            return nullptr;
+        }
+    }
+    if (!value) { set_err("null VPI value"); return nullptr; }
+    if (h && h->kind == HK_NET_BIT) {
+        const auto parent = view_of(rt.sigs[static_cast<size_t>(h->a)]);
+        if (flags != vpiForceFlag && flags != vpiNoDelay && flags != vpiInertialDelay) {
+            set_err("unsupported VPI put flag"); return nullptr;
+        }
+        uint64_t a = 0, b = 0;
+        if (!put_value(View{&a, 1, false, &b}, value)) return nullptr;
+        if (flags == vpiInertialDelay) {
+            Runtime::Pend pd; pd.v = parent; pd.bit = h->b; pd.a = {a}; pd.b = {b};
+            rt.pending.push_back(std::move(pd));
+        } else rt.write_value(parent, &a, &b, h->b, flags);
+        return nullptr;
+    }
     if (!h || (h->kind != HK_SIG && h->kind != HK_WORD)) { set_err("signal handle required"); return nullptr; }
     View v = rt.view(h);
     if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].kind == 1 && value->format == vpiRealVal) {
@@ -6247,12 +6341,7 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
     }
     if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].is_param) { set_err("cannot write a parameter"); return nullptr; }
     if (flags == vpiReleaseFlag) {
-        if (h->kind == HK_SIG) {
-            auto& sd = rt.sigs[static_cast<size_t>(h->a)];
-            if (std::exchange(sd.forced, false)) {
-                if (auto it = rt.net_forces.find(sd.ptr); it != rt.net_forces.end()) it->second(false);
-            }
-        }
+        if (h->kind == HK_SIG) rt.sigs[static_cast<size_t>(h->a)].forced = false;
         return nullptr;
     }
     if (flags == vpiInertialDelay) {
@@ -6282,16 +6371,20 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
         }
         if (flags == vpiForceFlag) {
             const uint32_t n = nwords(v.width);
+            if (auto it = rt.net_forces.find(sd.ptr); it != rt.net_forces.end()) {
+                if (put_value(v, value)) it->second(flags, -1);
+                return nullptr;
+            }
             sd.force_a.assign(n + 1, 0); sd.force_b.assign(n + 1, 0);
             View sv; sv.ptr = sd.force_a.data(); sv.b_ptr = sd.force_b.data(); sv.width = v.width; sv.sgn = v.sgn;
             if (!put_value(sv, value)) return nullptr;
             sd.forced = true;
             v_write_ab(v, sd.force_a.data(), sd.force_b.data());
-            if (auto it = rt.net_forces.find(sd.ptr); it != rt.net_forces.end()) it->second(true);
             return nullptr;
         }
     }
-    put_value(v, value);
+    if (put_value(v, value) && !rt.net_forces.empty())
+        if (auto it = rt.net_forces.find(v.ptr); it != rt.net_forces.end()) it->second(vpiNoDelay, -1);
     return nullptr;
 }
 
@@ -7751,7 +7844,7 @@ struct VerilatedVpi {
                     sd.str_val = p.str_val; sd.has_str = true;
                 }
             }
-            v_write_ab(p.v, p.a.data(), p.b.data());
+            rt.write_value(p.v, p.a.data(), p.b.data(), p.bit, vpiNoDelay);
         }
         for (auto& sd : rt.sigs) {
             if (sd.forced && sd.ptr && !sd.force_a.empty()) {

@@ -1254,9 +1254,9 @@ private:
         };
         flat(all);
         for (const auto& [lv, from] : parts)
-            if (!lv.sig || lv.sig->local || plain4(lv.sig) || (lv.sig->top_port && lv.sig->dir != 2) || opts_.emit_vpi) {
+            if (!lv.sig || lv.sig->local || plain4(lv.sig) || (lv.sig->top_port && lv.sig->dir != 2) || (opts_.emit_vpi && !lv.sig->is_net)) {
                 unsupported(s, !lv.sig ? "four-state force of an array element" : lv.sig->local ? "four-state force of a local variable" :
-                               plain4(lv.sig) ? "four-state force of a string or real" : opts_.emit_vpi ? "four-state force with VPI" : "four-state force of an input of the model");
+                               plain4(lv.sig) ? "four-state force of a string or real" : opts_.emit_vpi && !lv.sig->is_net ? "four-state variable force with VPI" : "four-state force of an input of the model");
                 return;
             }
         std::string value;
@@ -3444,13 +3444,20 @@ private:
             names.next() += "    rt.add_sig(" + std::to_string(s->scope_idx) + ", \"" + cstr(s->sv_name) + "\", " + value + ", " +
                  std::to_string(s->w) + ", " + std::to_string(s->dir) + ", " + BL(s->sgn) + ", " + std::to_string(s->left_range) + ", " +
                  std::to_string(s->right_range) + ", " + BL(s->has_range) + (plain4(s.get()) ? ", nullptr);\n" : ", static_cast<void*>(&this->" + s->cpp + ".b[0]));\n");
-            if (opts_.emit_vpi && s->forced && sampled_drivers_.contains(s.get())) {
-                const std::string all = LT(s->w) + "::ones()";
-                names.group += "    rt.net_forces[rt.sigs.back().ptr] = [this](bool on) {\n"
-                    "      _unfollow" + std::to_string(s->id) + "(" + all + ");\n"
-                    "      " + forced_bits4(s.get()) + " = on ? " + all + " : " + LT(s->w) + "::zero();\n"
-                    "      if (on) " + forced_value4(s.get()) + " = this->" + s->cpp + ";\n"
-                    "      else this->" + s->cpp + " = " + unforced4(s.get()) + ";\n    };\n";
+            if (opts_.emit_vpi && s->forced && s->is_net) {
+                const std::string mask = forced_bits4(s.get()), held = forced_value4(s.get()), val = "this->" + s->cpp;
+                names.group += "    rt.net_forces[rt.sigs.back().ptr] = [this](int _op, int64_t _bit) {\n"
+                    "      if (_op == vpiNoDelay) { " + val + " = vsim_rt::lv_under(" + val + ", " + mask + ", " + held + "); return; }\n"
+                    "      auto _bits = " + LT(s->w) + "::ones();\n"
+                    "      if (_bit >= 0) { _bits = " + LT(s->w) + "::zero(); _bits.set_bit(_bit, 1, 0); }\n"
+                    "      _unfollow" + std::to_string(s->id) + "(_bits);\n"
+                    "      if (_op == vpiForceFlag) {\n"
+                    "        " + mask + " = vsim_rt::lv_or(" + mask + ", _bits);\n"
+                    "        " + held + " = vsim_rt::lv_under(" + held + ", _bits, " + val + ");\n"
+                    "      } else {\n"
+                    "        " + mask + " = vsim_rt::lv_and(" + mask + ", vsim_rt::lv_not(_bits));\n"
+                    "        " + val + " = vsim_rt::lv_under(" + val + ", _bits, " + unforced4(s.get()) + ");\n"
+                    "      }\n    };\n";
             }
             if (plain4(s.get())) names.group += "    rt.sigs.back().kind = " + std::to_string(s->vkind) + ";\n";
             if (s->vkind == 2) names.group += "    rt.sigs.back().str_ptr = &this->" + s->cpp + ";\n";
