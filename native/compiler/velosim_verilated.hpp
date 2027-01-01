@@ -3269,13 +3269,17 @@ private:
 };
 }  // namespace sva
 
-enum HK { HK_SCOPE, HK_SIG, HK_ARR, HK_WORD, HK_NET_BIT, HK_RANGE, HK_DIM, HK_ITER, HK_CB };
+enum HK { HK_SCOPE, HK_SIG, HK_ARR, HK_WORD, HK_NET_BIT, HK_ROW, HK_RANGE, HK_DIM, HK_ITER, HK_CB };
 
 struct H {
     using TimerHeap = heapforge::static_indexed_heap<H*, uint64_t, 4096, 4, true>;
     int kind = HK_SIG;
     int32_t a = 0;      // scope / sig / arr index
     int64_t b = 0;      // word element index or range value
+    // A packed selection retains the declared path and a storage interval.
+    H* parent = nullptr;
+    uint32_t depth = 0, width = 1;
+    int32_t index = 0;
     bool dyn = false;   // user-owned (must be freed)
     // iterator
     std::vector<H*> items; size_t cursor = 0;
@@ -3302,42 +3306,56 @@ struct Runtime {
     // replay a second host snapshot over a later SV replacement or release.
     // A negative offset denotes the whole net. Key by storage for aliases.
     struct NetForce {
-        std::function<void(int, int64_t)> apply;
+        std::function<void(int, int64_t, uint32_t)> apply;
         // The unmasked four-state path writes directly to the visible net.
         // Save its last driven value before the first host force replaces it.
         std::function<void()> capture;
     };
     std::unordered_map<void*, NetForce> net_forces;
-    std::unordered_map<uint64_t, std::unique_ptr<H>> bit_h;
+    std::map<std::tuple<int32_t, uint32_t, uint32_t>, std::unique_ptr<H>> selections;
     static size_t rank(const SigDesc& s) { return s.packed_ranges.empty() ? 1 : s.packed_ranges.size(); }
     static std::pair<int32_t, int32_t> axis(const SigDesc& s, size_t d) {
         return s.packed_ranges.empty() ? std::pair{s.left, s.right} : s.packed_ranges[d];
     }
-    H* net_bit(int32_t id, std::span<const int32_t> indices) {
-        const auto& s = sigs[static_cast<size_t>(id)];
-        if (!s.has_range || indices.size() != rank(s) || !net_forces.contains(s.ptr)) return nullptr;
-        // Each right bound is the low bit of its dimension. Validate the
-        // entire shape before caching a handle, even for an all-zero offset.
-        int64_t offset = 0, width = 1;
-        for (size_t d = 0; d < indices.size(); ++d) {
-            const auto [left, right] = axis(s, d);
+    H* select_net(H* h, std::span<const int32_t> indices) {
+        if (!h || (h->kind != HK_SIG && h->kind != HK_ROW)) return nullptr;
+        const auto& s = sigs[static_cast<size_t>(h->a)];
+        if (!s.has_range || indices.size() > rank(s) - h->depth || !net_forces.contains(s.ptr)) return nullptr;
+        // Each selected element covers the product of the remaining axes.
+        // Verify the entire shape before returning even a partial handle.
+        uint32_t width = h->depth ? h->width : s.width;
+        uint32_t offset = h->depth ? static_cast<uint32_t>(h->b) : 0;
+        if (!h->depth) {
+            int64_t remaining = width;
+            for (size_t d = 0; d < rank(s); ++d) {
+                const auto [left, right] = axis(s, d);
+                const auto extent = std::abs(int64_t(left) - right) + 1;
+                if (remaining % extent) return nullptr;
+                remaining /= extent;
+            }
+            if (remaining != 1) return nullptr;
+        }
+        for (int32_t index : indices) {
+            const auto [left, right] = axis(s, h->depth);
             const int64_t extent = std::abs(int64_t(left) - right) + 1;
-            const int64_t digit = left >= right ? int64_t(indices[d]) - right : int64_t(right) - indices[d];
-            if (digit < 0 || digit >= extent || width > s.width / extent) return nullptr;
-            width *= extent;
-            offset = offset * extent + digit;
+            const int64_t digit = left >= right ? int64_t(index) - right : int64_t(right) - index;
+            if (digit < 0 || digit >= extent) return nullptr;
+            width /= extent;
+            offset += digit * width;
+            auto& child = selections[{h->a, h->depth + 1, offset}];
+            if (!child) {
+                child = std::make_unique<H>();
+                child->depth = h->depth + 1;
+                child->kind = child->depth == rank(s) ? HK_NET_BIT : HK_ROW;
+                child->parent = h; child->index = index;
+                child->a = h->a; child->b = offset; child->width = width;
+                canon.insert(child.get());
+            }
+            h = child.get();
         }
-        if (width != s.width) return nullptr;
-        const uint64_t key = (uint64_t(id) << 32) | uint32_t(offset);
-        auto& h = bit_h[key];
-        if (!h) {
-            h = std::make_unique<H>();
-            h->kind = HK_NET_BIT; h->a = id; h->b = offset;
-            canon.insert(h.get());
-        }
-        return h.get();
+        return h;
     }
-    // net_bit validated the offset. Narrow two-state storage can be as
+    // Narrow two-state storage can be as
     // small as a byte. Wide values and both four-state planes use words.
     uint8_t read_net_bit(const H* h) const {
         const View v = view_of(sigs[static_cast<size_t>(h->a)]);
@@ -3350,27 +3368,43 @@ struct Runtime {
         };
         return static_cast<uint8_t>(plane(v.ptr) | (v.b_ptr ? plane(v.b_ptr) << 1 : 0));
     }
-    static int64_t net_index(const SigDesc& s, size_t d, int64_t& offset) {
-        const auto [left, right] = axis(s, d);
-        const int64_t extent = std::abs(int64_t(left) - right) + 1;
-        const auto digit = offset % extent;
-        offset /= extent;
-        return left >= right ? right + digit : right - digit;
+    // Copy an arbitrary interval between non-overlapping bit planes.
+    static void copy_interval(uint64_t* dst, uint32_t to, const uint64_t* src, uint32_t from, uint32_t count) {
+        while (count) {
+            const uint32_t n = std::min({count, 64u - to % 64, 64u - from % 64});
+            const uint64_t mask = mask64(n) << (to % 64);
+            auto& word = dst[to / 64];
+            word = (word & ~mask) | (((src[from / 64] >> (from % 64)) << (to % 64)) & mask);
+            to += n; from += n; count -= n;
+        }
     }
-    void write_value(const View& v, const uint64_t* a, const uint64_t* b, int64_t bit, int flags) {
+    void read_row(const H* h, uint64_t* a, uint64_t* b) const {
+        const auto v = view_of(sigs[static_cast<size_t>(h->a)]);
+        Planes data(nwords(v.width));
+        v_read_ab(v, data.a, data.b);
+        copy_interval(a, 0, data.a, h->b, h->width);
+        copy_interval(b, 0, data.b, h->b, h->width);
+    }
+    void snapshot(H* obj, std::vector<uint64_t>& out) {
+        const bool row = obj->kind == HK_ROW;
+        const View v = row ? View{} : view(obj);
+        const uint32_t n = nwords(row ? obj->width : v.width);
+        out.assign(2u * n, 0);
+        if (row) read_row(obj, out.data(), out.data() + n);
+        else v_read_ab(v, out.data(), out.data() + n);
+    }
+    void write_value(const View& v, const uint64_t* a, const uint64_t* b, int64_t bit, int flags, uint32_t count) {
         if (bit < 0) v_write_ab(v, a, b);
         else {
             // Merge at commit time, so queued writes to adjacent bits compose.
             Planes data(nwords(v.width));
             v_read_ab(v, data.a, data.b);
-            const uint64_t mask = 1ULL << (bit % 64);
-            const auto word = bit / 64;
-            data.a[word] = (data.a[word] & ~mask) | ((*a & 1) ? mask : 0);
-            data.b[word] = (data.b[word] & ~mask) | ((*b & 1) ? mask : 0);
+            copy_interval(data.a, bit, a, 0, count);
+            copy_interval(data.b, bit, b, 0, count);
             v_write_ab(v, data.a, data.b);
         }
         if (!net_forces.empty())
-            if (auto it = net_forces.find(v.ptr); it != net_forces.end()) it->second.apply(flags, bit);
+            if (auto it = net_forces.find(v.ptr); it != net_forces.end()) it->second.apply(flags, bit, count);
     }
     std::vector<ArrDesc> arrs;
     std::unordered_map<std::string, int32_t> sig_names;
@@ -3382,7 +3416,7 @@ struct Runtime {
     std::vector<H*> cbs;
     heapforge::ownership_domain timer_domain;
     H::TimerHeap timer_heap{timer_domain};
-    struct Pend { int64_t bit = -1; View v; std::vector<uint64_t> a, b; int32_t sig_idx = -1; std::string str_val; bool has_str = false; };
+    struct Pend { int64_t bit = -1; uint32_t count = 1; View v; std::vector<uint64_t> a, b; int32_t sig_idx = -1; std::string str_val; bool has_str = false; };
     std::vector<Pend> pending;
     std::string err, sbuf;
     std::vector<s_vpi_vecval> vbuf;
@@ -3399,7 +3433,7 @@ struct Runtime {
         eval_fn = std::move(ev);
         owner = who;
         product = prod ? prod : "VeloSim";
-        bit_h.clear(); net_forces.clear(); scopes.clear(); sigs.clear(); arrs.clear(); sig_names.clear(); arr_names.clear(); scope_names.clear();
+        selections.clear(); net_forces.clear(); scopes.clear(); sigs.clear(); arrs.clear(); sig_names.clear(); arr_names.clear(); scope_names.clear();
         // The heap holds raw pointers into dyn, including callbacks registered before any model attached.
         static_cast<void>(timer_heap.try_clear());
         sig_h.clear(); scope_h.clear(); arr_h.clear(); word_h.clear(); canon.clear(); dyn.clear(); cbs.clear(); pending.clear(); err.clear();
@@ -3408,7 +3442,7 @@ struct Runtime {
         if (owner != who) return;
         owner = nullptr; ctx = nullptr; eval_fn = nullptr; model_name.clear(); dump_roots.clear(); dyn.clear(); cbs.clear(); pending.clear(); static_cast<void>(timer_heap.try_clear());
         sig_h.clear(); scope_h.clear(); arr_h.clear(); word_h.clear(); canon.clear(); sigs.clear(); arrs.clear(); scopes.clear();
-        bit_h.clear(); net_forces.clear(); sig_names.clear(); arr_names.clear(); scope_names.clear();
+        selections.clear(); net_forces.clear(); sig_names.clear(); arr_names.clear(); scope_names.clear();
     }
     int32_t add_scope(const char* name, const char* def, int32_t parent, bool is_pkg = false, int32_t timeunit = INT32_MIN, int32_t timeprec = INT32_MIN) {
         ScopeDesc s; s.name = name; s.def = def; s.parent = parent; s.is_pkg = is_pkg;
@@ -3713,6 +3747,8 @@ inline void fill_cb_value(H* h) {
     if (h->cb.value && h->cb.obj) {
         H* obj = reinterpret_cast<H*>(h->cb.obj);
         if (obj->kind == HK_NET_BIT) get_bit_value(h->snap_bit, &h->cbv);
+        else if (obj->kind == HK_ROW)
+            get_value(View{h->snap.data(), obj->width, false, h->snap.data() + nwords(obj->width)}, &h->cbv);
         else get_value(rt.view(obj), &h->cbv);
     }
 }
@@ -6112,7 +6148,7 @@ inline VS_VPI_EXPORT vpiHandle vpi_handle_by_name(PLI_BYTE8* name, vpiHandle sco
             auto parent = rt.sig_names.find(cand.substr(0, pos));
             if (parent != rt.sig_names.end()) {
                 std::reverse(indices.begin(), indices.end());
-                if (auto* bit = rt.net_bit(parent->second, indices)) return reinterpret_cast<vpiHandle>(bit);
+                if (auto* bit = rt.select_net(rt.sig_h[parent->second].get(), indices)) return reinterpret_cast<vpiHandle>(bit);
                 break;
             }
             end = pos;
@@ -6126,7 +6162,7 @@ inline VS_VPI_EXPORT vpiHandle vpi_handle_by_index(vpiHandle object, PLI_INT32 i
     using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
     H* h = rt.find(object);
     if (!h) { set_err("invalid handle"); return nullptr; }
-    if (h->kind == HK_SIG) return reinterpret_cast<vpiHandle>(rt.net_bit(h->a, {&index, 1}));
+    if (h->kind == HK_SIG || h->kind == HK_ROW) return reinterpret_cast<vpiHandle>(rt.select_net(h, {&index, 1}));
     if (h->kind == HK_ARR) {
         const ArrDesc& a = rt.arrs[static_cast<size_t>(h->a)];
         const int64_t k = static_cast<int64_t>(index) - a.lo;
@@ -6141,30 +6177,31 @@ inline VS_VPI_EXPORT vpiHandle vpi_handle_by_multi_index(vpiHandle object, PLI_I
     if (!indices || count <= 0) return nullptr;
     if (count == 1) return vpi_handle_by_index(object, indices[0]);
     H* h = rt.find(object);
-    if (!h || h->kind != HK_SIG || static_cast<size_t>(count) != Runtime::rank(rt.sigs[h->a])) return nullptr;
-    return reinterpret_cast<vpiHandle>(rt.net_bit(h->a, {indices, static_cast<size_t>(count)}));
+    if (!h || (h->kind != HK_SIG && h->kind != HK_ROW) ||
+        static_cast<size_t>(count) > Runtime::rank(rt.sigs[h->a]) - h->depth) return nullptr;
+    return reinterpret_cast<vpiHandle>(rt.select_net(h, {indices, static_cast<size_t>(count)}));
 }
 
 inline VS_VPI_EXPORT vpiHandle vpi_handle(PLI_INT32 relation, vpiHandle object) {
     using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
     H* h = rt.find(object);
     if (!h) { set_err("invalid handle"); return nullptr; }
-    if (h->kind == HK_NET_BIT) {
-        if (relation == vpiParent) return reinterpret_cast<vpiHandle>(rt.sig_h[static_cast<size_t>(h->a)].get());
-        if (relation == vpiIndex) {
-            const auto& s = rt.sigs[static_cast<size_t>(h->a)];
-            int64_t offset = h->b;
-            return reinterpret_cast<vpiHandle>(rt.make(HK_RANGE, 0, Runtime::net_index(s, Runtime::rank(s) - 1, offset)));
-        }
+    if (h->kind == HK_NET_BIT || h->kind == HK_ROW) {
+        if (relation == vpiParent) return reinterpret_cast<vpiHandle>(h->parent);
+        if (relation == vpiIndex) return reinterpret_cast<vpiHandle>(rt.make(HK_RANGE, 0, h->index));
     }
     if (relation == vpiScope || relation == vpiModule) {
         int32_t sc = -1;
-        if (h->kind == HK_SIG || h->kind == HK_NET_BIT) sc = rt.sigs[static_cast<size_t>(h->a)].scope;
+        if (h->kind == HK_SIG || h->kind == HK_NET_BIT || h->kind == HK_ROW) sc = rt.sigs[static_cast<size_t>(h->a)].scope;
         else if (h->kind == HK_ARR || h->kind == HK_WORD) sc = rt.arrs[static_cast<size_t>(h->a)].scope;
         else if (h->kind == HK_SCOPE) sc = rt.scopes[static_cast<size_t>(h->a)].parent;
         return sc < 0 ? nullptr : reinterpret_cast<vpiHandle>(rt.scope_h[static_cast<size_t>(sc)].get());
     }
     if (relation == vpiLeftRange || relation == vpiRightRange) {
+        if (h->kind == HK_ROW) {
+            const auto [left, right] = Runtime::axis(rt.sigs[h->a], h->depth);
+            return reinterpret_cast<vpiHandle>(rt.make(HK_RANGE, 0, relation == vpiLeftRange ? left : right));
+        }
         if (h->kind == HK_DIM) {
             const SigDesc& s = rt.sigs[static_cast<size_t>(h->a)];
             if (h->b < 0 || static_cast<size_t>(h->b) >= s.packed_ranges.size()) return nullptr;
@@ -6208,10 +6245,10 @@ inline VS_VPI_EXPORT vpiHandle vpi_iterate(PLI_INT32 kind, vpiHandle scope) {
             H* it = rt.make(HK_ITER, 0, 0); it->items = std::move(items);
             return reinterpret_cast<vpiHandle>(it);
         }
-        if (h && h->kind == HK_SIG && kind == vpiRange) {
+        if (h && (h->kind == HK_SIG || h->kind == HK_ROW) && kind == vpiRange) {
             const SigDesc& sd = rt.sigs[static_cast<size_t>(h->a)];
             if (sd.packed_ranges.size() > 1) {
-                for (size_t d = 0; d < sd.packed_ranges.size(); ++d) items.push_back(rt.make(HK_DIM, h->a, static_cast<int64_t>(d)));
+                for (size_t d = h->depth; d < sd.packed_ranges.size(); ++d) items.push_back(rt.make(HK_DIM, h->a, static_cast<int64_t>(d)));
             } else {
                 if (!sd.has_range && sd.width <= 1) return nullptr;
                 items.push_back(h);  // the signal handle answers vpiLeftRange / vpiRightRange
@@ -6275,13 +6312,14 @@ inline VS_VPI_EXPORT PLI_INT32 vpi_get(PLI_INT32 prop, vpiHandle object) {
         case vpiTimeUnit: return h->kind == HK_SCOPE ? rt.scopes[static_cast<size_t>(h->a)].timeunit : (rt.ctx ? rt.ctx->timeunit() : -12);
         case vpiTimePrecision: return h->kind == HK_SCOPE ? rt.scopes[static_cast<size_t>(h->a)].timeprec : (rt.ctx ? rt.ctx->timeprecision() : -12);
         case vpiType:
+            if (h->kind == HK_ROW) return vpiPartSelect;
             if (h->kind == HK_NET_BIT) return vpiNetBit;
             if (h->kind == HK_SIG && rt.net_forces.contains(rt.sigs[static_cast<size_t>(h->a)].ptr)) return vpiNet;
             switch (h->kind) { case HK_SCOPE: return rt.scopes[static_cast<size_t>(h->a)].is_pkg ? vpiPackage : vpiModule; case HK_SIG: { const SigDesc& sd = rt.sigs[static_cast<size_t>(h->a)]; return sd.is_param ? vpiParameter : sd.kind == 1 ? vpiRealVar : sd.kind == 2 ? vpiStringVar : vpiReg; } case HK_ARR: return vpiMemory; case HK_WORD: return vpiMemoryWord; case HK_RANGE: return vpiConstant; case HK_ITER: return vpiIterator; default: return vpiCallback; }
         case vpiConstType: if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].is_param) return vpiDecConst; return h->kind == HK_RANGE ? vpiIntConst : 0;
         case vpiTopModule: return h->kind == HK_SCOPE && rt.scopes[static_cast<size_t>(h->a)].parent < 0 && !rt.scopes[static_cast<size_t>(h->a)].is_pkg;
         case vpiSize:
-            if (h->kind == HK_NET_BIT) return 1;
+            if (h->kind == HK_NET_BIT || h->kind == HK_ROW) return h->width;
             if (h->kind == HK_SIG) return static_cast<PLI_INT32>(rt.sigs[static_cast<size_t>(h->a)].width);
             if (h->kind == HK_ARR) return static_cast<PLI_INT32>(rt.arrs[static_cast<size_t>(h->a)].depth);
             if (h->kind == HK_WORD) return static_cast<PLI_INT32>(rt.arrs[static_cast<size_t>(h->a)].ew);
@@ -6290,7 +6328,7 @@ inline VS_VPI_EXPORT PLI_INT32 vpi_get(PLI_INT32 prop, vpiHandle object) {
         case vpiDirection: return h->kind == HK_SIG ? rt.sigs[static_cast<size_t>(h->a)].dir : 0;
         case vpiSigned: if (h->kind == HK_SIG || h->kind == HK_WORD) return rt.view(h).sgn; return 0;
         case vpiScalar: if (h->kind == HK_NET_BIT) return 1; if (h->kind == HK_SIG || h->kind == HK_WORD) return rt.view(h).width == 1; return 0;
-        case vpiVector: if (h->kind == HK_SIG || h->kind == HK_WORD) return rt.view(h).width > 1; return 0;
+        case vpiVector: if (h->kind == HK_ROW) return 1; if (h->kind == HK_SIG || h->kind == HK_WORD) return rt.view(h).width > 1; return 0;
         default: return 0;
     }
 }
@@ -6304,12 +6342,12 @@ inline VS_VPI_EXPORT PLI_BYTE8* vpi_get_str(PLI_INT32 prop, vpiHandle object) {
         case HK_SCOPE: { const ScopeDesc& s = rt.scopes[static_cast<size_t>(h->a)]; name = s.name; full = s.full; def = s.def; break; }
         case HK_SIG: { const SigDesc& s = rt.sigs[static_cast<size_t>(h->a)]; name = s.name; full = s.full; break; }
         case HK_ARR: { const ArrDesc& s = rt.arrs[static_cast<size_t>(h->a)]; name = s.name; full = s.full; break; }
+        case HK_ROW:
         case HK_NET_BIT: {
             const auto& s = rt.sigs[static_cast<size_t>(h->a)];
             std::string ix;
-            int64_t offset = h->b;
-            for (size_t d = Runtime::rank(s); d-- > 0;)
-                ix = "[" + std::to_string(Runtime::net_index(s, d, offset)) + "]" + ix;
+            for (auto* at = h; at->parent; at = at->parent)
+                ix = "[" + std::to_string(at->index) + "]" + ix;
             name = s.name + ix; full = s.full + ix; break;
         }
         case HK_WORD: { const ArrDesc& s = rt.arrs[static_cast<size_t>(h->a)]; const std::string ix = "[" + std::to_string(s.lo + h->b) + "]"; name = s.name + ix; full = s.full + ix; break; }
@@ -6320,7 +6358,8 @@ inline VS_VPI_EXPORT PLI_BYTE8* vpi_get_str(PLI_INT32 prop, vpiHandle object) {
         case vpiFullName: rt.sbuf = full; break;
         case vpiDefName: rt.sbuf = def.empty() ? name : def; break;
         case vpiType:
-            if (h->kind == HK_NET_BIT) rt.sbuf = "vpiNetBit";
+            if (h->kind == HK_ROW) rt.sbuf = "vpiPartSelect";
+            else if (h->kind == HK_NET_BIT) rt.sbuf = "vpiNetBit";
             else if (h->kind == HK_SIG && rt.net_forces.contains(rt.sigs[static_cast<size_t>(h->a)].ptr)) rt.sbuf = "vpiNet";
             else rt.sbuf = h->kind == HK_SCOPE ? "vpiModule" : h->kind == HK_ARR ? "vpiMemory" : "vpiReg";
             break;
@@ -6336,6 +6375,12 @@ inline VS_VPI_EXPORT void vpi_get_value(vpiHandle object, p_vpi_value value) {
     H* h = rt.find(object);
     if (!h) { set_err("invalid handle"); return; }
     if (h->kind == HK_RANGE) { if (value->format == vpiIntVal) value->value.integer = static_cast<PLI_INT32>(h->b); else set_err("range supports vpiIntVal"); return; }
+    if (h->kind == HK_ROW) {
+        Planes data(nwords(h->width));
+        rt.read_row(h, data.a, data.b);
+        get_value(View{data.a, h->width, false, data.b}, value);
+        return;
+    }
     if (h->kind == HK_NET_BIT) {
         get_bit_value(rt.read_net_bit(h), value);
         return;
@@ -6358,31 +6403,33 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
     using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
     (void)time;
     H* h = rt.find(object);
-    if (h && flags == vpiReleaseFlag && (h->kind == HK_SIG || h->kind == HK_NET_BIT)) {
+    if (h && flags == vpiReleaseFlag && (h->kind == HK_SIG || h->kind == HK_NET_BIT || h->kind == HK_ROW)) {
         const auto& sd = rt.sigs[static_cast<size_t>(h->a)];
         if (auto it = rt.net_forces.find(sd.ptr); it != rt.net_forces.end()) {
-            it->second.apply(flags, h->kind == HK_SIG ? -1 : h->b);
+            it->second.apply(flags, h->kind == HK_SIG ? -1 : h->b, h->width);
             if (value && value->format != vpiSuppressVal) vpi_get_value(object, value);
             return nullptr;
         }
     }
     if (!value) { set_err("null VPI value"); return nullptr; }
-    if (h && h->kind == HK_NET_BIT) {
+    if (h && (h->kind == HK_NET_BIT || h->kind == HK_ROW)) {
         const auto parent = view_of(rt.sigs[static_cast<size_t>(h->a)]);
         if (flags != vpiForceFlag && flags != vpiNoDelay && flags != vpiInertialDelay) {
             set_err("unsupported VPI put flag"); return nullptr;
         }
-        uint64_t a = 0, b = 0;
-        if (!put_value(View{&a, 1, false, &b}, value)) return nullptr;
+        const auto n = nwords(h->width);
+        Planes data(n);
+        if (!put_value(View{data.a, h->width, false, data.b}, value)) return nullptr;
         if (flags == vpiInertialDelay) {
-            Runtime::Pend pd; pd.v = parent; pd.bit = h->b; pd.a = {a}; pd.b = {b};
+            Runtime::Pend pd; pd.v = parent; pd.bit = h->b; pd.count = h->width;
+            pd.a.assign(data.a, data.a + n); pd.b.assign(data.b, data.b + n);
             rt.pending.push_back(std::move(pd));
         } else {
             if (flags == vpiForceFlag) {
                 auto& hook = rt.net_forces.at(parent.ptr);
                 if (hook.capture) hook.capture();
             }
-            rt.write_value(parent, &a, &b, h->b, flags);
+            rt.write_value(parent, data.a, data.b, h->b, flags, h->width);
         }
         return nullptr;
     }
@@ -6444,7 +6491,7 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
             const uint32_t n = nwords(v.width);
             if (auto it = rt.net_forces.find(sd.ptr); it != rt.net_forces.end()) {
                 if (it->second.capture) it->second.capture();
-                if (put_value(v, value)) it->second.apply(flags, -1);
+                if (put_value(v, value)) it->second.apply(flags, -1, v.width);
                 return nullptr;
             }
             sd.force_a.assign(n + 1, 0); sd.force_b.assign(n + 1, 0);
@@ -6456,7 +6503,7 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
         }
     }
     if (put_value(v, value) && !rt.net_forces.empty())
-        if (auto it = rt.net_forces.find(v.ptr); it != rt.net_forces.end()) it->second.apply(vpiNoDelay, -1);
+        if (auto it = rt.net_forces.find(v.ptr); it != rt.net_forces.end()) it->second.apply(vpiNoDelay, -1, v.width);
     return nullptr;
 }
 
@@ -6489,7 +6536,7 @@ inline VS_VPI_EXPORT vpiHandle vpi_register_cb(p_cb_data data) {
     H* obj = nullptr;
     if (data->reason == cbValueChange) {
         obj = rt.find(data->obj);
-        if (!obj || (obj->kind != HK_SIG && obj->kind != HK_WORD && obj->kind != HK_NET_BIT)) { set_err("value-change callback requires a signal"); return nullptr; }
+        if (!obj || (obj->kind != HK_SIG && obj->kind != HK_WORD && obj->kind != HK_NET_BIT && obj->kind != HK_ROW)) { set_err("value-change callback requires a signal"); return nullptr; }
     }
     H* h = rt.make(HK_CB, 0, 0);
     h->cb = *data; h->cb.obj = reinterpret_cast<vpiHandle>(obj);
@@ -6510,7 +6557,7 @@ inline VS_VPI_EXPORT vpiHandle vpi_register_cb(p_cb_data data) {
         } else if (obj->kind == HK_NET_BIT) {
             h->snap_bit = rt.read_net_bit(obj);
         } else {
-            View v = rt.view(obj); const uint32_t sn = nwords(v.width); h->snap.assign(2u * sn, 0); v_read_ab(v, h->snap.data(), h->snap.data() + sn);
+            rt.snapshot(obj, h->snap);
         }
     }
     rt.cbs.push_back(h);
@@ -7895,10 +7942,7 @@ struct VerilatedVpi {
                 }
                 continue;
             }
-            View v = rt.view(obj);
-            const uint32_t sn = nwords(v.width);
-            cur.assign(2u * sn, 0);
-            v_read_ab(v, cur.data(), cur.data() + sn);
+            rt.snapshot(obj, cur);
             if (cur != h->snap) { h->snap = cur; invoke_cb(h); any = true; }
         }
         return any;
@@ -7927,7 +7971,7 @@ struct VerilatedVpi {
                     sd.str_val = p.str_val; sd.has_str = true;
                 }
             }
-            rt.write_value(p.v, p.a.data(), p.b.data(), p.bit, vpiNoDelay);
+            rt.write_value(p.v, p.a.data(), p.b.data(), p.bit, vpiNoDelay, p.count);
         }
         for (auto& sd : rt.sigs) {
             if (sd.forced && sd.ptr && !sd.force_a.empty()) {

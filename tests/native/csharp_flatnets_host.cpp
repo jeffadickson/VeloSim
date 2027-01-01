@@ -10,6 +10,7 @@ struct Watch {
     int format = vpiScalarVal;
     int count = 0;
     int level = -1;
+    uint32_t aval = 0, bval = 0;
     uint64_t time = 0;
 };
 
@@ -23,6 +24,7 @@ static PLI_INT32 changed(p_cb_data cb) {
         if (watch.format == vpiScalarVal) watch.level = cb->value->value.scalar;
         if (watch.format == vpiVectorVal && cb->value->value.vector) {
             const auto data = cb->value->value.vector[0];
+            watch.aval = data.aval; watch.bval = data.bval;
             watch.level = data.bval ? (data.aval ? vpiX : vpiZ) : (data.aval ? vpi1 : vpi0);
         }
     }
@@ -157,13 +159,17 @@ int main() {
     // Right bounds select the least significant bit at each level.
     const auto matrix = signal("t.matrix");
     PLI_INT32 ij[] = {2, 5};
+    const auto row = signal("t.matrix[2]");
+    if (!row || row != vpi_handle_by_index(matrix, 2) || row != vpi_handle_by_multi_index(matrix, 1, ij) ||
+        vpi_handle(vpiParent, row) != matrix || vpi_get(vpiSize, row) != 4 || vpi_get(vpiType, row) != vpiPartSelect ||
+        std::string(vpi_get_str(vpiFullName, row)) != "t.matrix[2]") return 93;
     const auto cell = signal("t.matrix[2][5]");
     if (!cell || cell != vpi_handle_by_multi_index(matrix, 2, ij) ||
-        vpi_handle(vpiParent, cell) != matrix || vpi_get(vpiType, cell) != vpiNetBit ||
+        vpi_handle(vpiParent, cell) != row || cell != vpi_handle_by_index(row, 5) || vpi_get(vpiType, cell) != vpiNetBit ||
         std::string(vpi_get_str(vpiName, cell)) != "matrix[2][5]") return 83;
-    if (signal("t.matrix[2]") || signal("t.matrix[0][4]") || signal("t.matrix[2][7]") ||
+    if (signal("t.matrix[3]") || signal("t.matrix[0][4]") || signal("t.matrix[2][7]") ||
         signal("t.matrix[2][5x]") || signal("t.matrix[2][5][0]") ||
-        vpi_handle_by_multi_index(matrix, 1, ij) || vpi_handle_by_multi_index(matrix, 2, nullptr)) return 84;
+        vpi_handle_by_multi_index(row, 2, ij) || vpi_handle_by_multi_index(matrix, 2, nullptr)) return 84;
     if (!put("t.matrix[2][5]", 0, vpiForceFlag) || !poll(false) || get("t.mirror") != 0xdf ||
         !put("t.matrix[2][5]", 0, vpiReleaseFlag) || !poll(false) || get("t.mirror") != 0xff) return 85;
     PLI_INT32 ijk[] = {-1, 3, 8}; // storage bit 87
@@ -201,6 +207,41 @@ int main() {
             if (vpi_chk_error(nullptr) || value.value.integer != (bit == k)) return 92;
         }
     }
+    Watch rows{row, vpiVectorVal};
+    const auto watch = subscribe(rows);
+    if (!watch || !put("t.matrix[1]", 3, vpiForceFlag) || !poll(false) ||
+        !put("t.matrix[2]", 5, vpiForceFlag) || !poll(true) || rows.aval != 5 || rows.bval ||
+        get("t.mirror") != 0x53 || get("t.matrix[2]") != 5) return 94;
+    if (!put("t.internal_byte", 0xca, vpiNoDelay) || !poll(false) ||
+        !put("t.matrix[2][5]", 1, vpiForceFlag) || !poll(true) || get("t.mirror") != 0x73 ||
+        !put("t.matrix[2]", 0, vpiReleaseFlag) || !poll(true) || get("t.mirror") != 0xc3 ||
+        rows.count != 3 || rows.aval != 12 || rows.bval || !vpi_remove_cb(watch) ||
+        !put("t.matrix[1]", 0, vpiReleaseFlag) || !poll(false) || get("t.mirror") != 0xca) return 95;
+    if (!put("t.matrix[1]", 1, vpiInertialDelay) || !put("t.matrix[2]", 2, vpiInertialDelay)) return 96;
+    VerilatedVpi::doInertialPuts();
+    if (get("t.matrix") != 0x21) return 97;
+    // The high 48-bit row starts in one storage word and ends in another.
+    auto slab = signal("t.cube[-1]");
+    if (!slab || vpi_get(vpiSize, slab) != 48 || vpi_handle_by_multi_index(slab, 2, ijk + 1) != cube.bit ||
+        vpi_handle_by_index(slab, 3) != signal("t.cube[-1][3]")) return 98;
+    s_vpi_vecval words[2]{};
+    words[0].aval = 0x87654321u;
+    words[1].aval = 0xfedc;
+#ifdef TEST_FLAT_FOUR_STATE
+    words[0].bval = 0x01010001;
+    words[1].bval = 0x8080;
+#endif
+    s_vpi_value vec{};
+    vec.format = vpiVectorVal;
+    vec.value.vector = words;
+    vpi_put_value(slab, &vec, nullptr, vpiForceFlag);
+    if (vpi_chk_error(nullptr) || !poll(false)) return 99;
+    vpi_get_value(slab, &vec);
+    if (vpi_chk_error(nullptr) || !vec.value.vector) return 100;
+    for (int k = 0; k < 2; ++k)
+        if (vec.value.vector[k].aval != words[k].aval || vec.value.vector[k].bval != words[k].bval) return 101;
+    if (get("t.cube[0][3]") != 0xcaca || !put("t.cube[-1]", 0, vpiReleaseFlag) ||
+        !poll(false) || get("t.cube[-1][3]") != 0xcaca) return 102;
     model.final();
     std::puts("FLAT_OK");
 }

@@ -104,6 +104,7 @@ static class DriverChecks
         // without any SV force statement or driver-count query on the net.
         text.AppendLine($"  wire [1:{count}] observed = enabled;");
         text.AppendLine($$"""  wire [2:1][1:{{count}}] table_bits = {enabled, ~enabled};""");
+        text.AppendLine($"  wire [{count - 1}:0] row_tap = table_bits[1];");
         text.AppendLine("""
               wire table_bit = table_bits[2][2];
               wire observed_bit = observed[2];

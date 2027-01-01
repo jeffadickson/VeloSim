@@ -2,6 +2,44 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Partial packed selections and chained indexing in flat VPI
+
+Rebuild the compiler, C# UHDM reader, runtime PCH, generated models
+and hosts together. NetForce::apply now accepts a count in addition
+to the starting offset. An old generated header will fail to compile
+with the new runtime. Use --public-flat-rw, adding --four-state for
+Gen4. No front-end or UHDM change.
+
+On a tracked driven net, t.matrix[2] for wire [2:1][3:6] matrix is a
+four-bit unsigned vpiPartSelect with bounds [3:6]. Names, index tuples
+and chained vpi_handle_by_index calls resolve through Runtime::select_net.
+The cache key includes depth so that even singleton axes remain distinct.
+vpiParent now steps back ONE axis, including from a fully selected bit.
+Follow it repeatedly for the owning signal. vpiIndex is the last declared
+index on that path. The model owns the handles until detach.
+
+Offset and width identify a contiguous interval. Copy both value planes
+and merge queued deposits at commit time. Both force generators mask
+the interval in one operation, including links to live SV sources.
+The normal eval path is unchanged. Row callbacks compare only the
+selected planes on explicit polling. A row read currently stages the
+parent in Planes. Consider reading just the overlapping words next
+for very large parents, with narrow two-state storage handled separately.
+This does not extend unpacked arrays, arbitrary [msb:lsb] part-select
+strings, untracked nets or the separate object VPI implementation.
+
+Run flatnets and flatnets_4state for chained handles, a force on each
+row, a nested bit replacement, release, queued writes, callback payloads
+and a 48-bit row crossing bit 64. Both passed GCC ASan and UBSan on
+Linux x86-64. Hunter driver seeds ending in 30 or 36 exercise row_tap
+without Verilator. The host predicts the low row from its held pattern
+or inverted enabled mask and checks every high bit independently.
+Changing row_tap to the other row produced driver-vpi exit 26 for
+both seeds. Injecting a neighboring bit force produced exit 27 in
+both modes. All eight unmodified seeds listed below passed.
+Older generated tables without row_tap skip row forces.
+Native Windows and ARM have not been exercised here.
+
 ## Fully indexed packed nets in flat VPI
 
 Rebuild the compiler, C# UHDM reader, generated models, hosts and
@@ -15,14 +53,10 @@ For tracked driven nets, vpi_handle_by_name("t.matrix[2][5]", ...)
 and vpi_handle_by_multi_index(matrix, 2, indices) with indices {2,5}
 share one HK_NET_BIT. The leftmost dimension comes first. Each right
 bound maps to zero, so [2:1][3:6] gives offset 5 for that example.
-Runtime::net_bit checks every bound and the product against storage
-width. Names reverse the calculation. vpiParent is the whole signal
-and vpiIndex is the final declared index. Reads, writes, force masks
-and callbacks use the existing flattened offset. No new eval work.
-Partial rows and chained vpi_handle_by_index calls on those rows are
-still unsupported. Consider those next, with explicit tests of slice
-width, parent, reads and force masks. Unpacked arrays and the separate
-object VPI runtime are unchanged.
+Runtime::select_net checks each index and the shape against storage
+width. See above for the parent and index semantics. Reads, writes,
+force masks and callbacks use the flattened offset. Unpacked arrays
+and the separate object VPI runtime are unchanged.
 
 Run flatnets and flatnets_4state for the one-hot sweep and a negative
 3-D index selecting bit 87, including callback levels and release.
@@ -78,7 +112,7 @@ resolver now marks named, driven nets for --public-flat-rw even when
 SV never forces or queries them. The scope is the resolver's known
 drivers and fully indexed packed bits. This does
 not cover arbitrary undriven nets, delayed or otherwise blocked sources,
-partial packed rows, or the separate VPI object interface.
+or the separate VPI object interface.
 
 The first implementation roughly doubled time on an unforced chain of
 64 wires. The generated combinational blocks now select the masked
@@ -126,7 +160,7 @@ one-dimensional packed vectors on these tracked nets. Test publicflat
 and publicflat_4state for mixed replacement and release, live sources,
 ascending indices, [4:4], bits 77 through 79, X/Z, immediate and
 queued writes. The object API is separate. This does not implement
-part selects, partial packed rows, VPI bit
+arbitrary part selects, VPI bit
 access on arbitrary untracked nets, or four-state variable forces and
 timed startup with VPI.
 

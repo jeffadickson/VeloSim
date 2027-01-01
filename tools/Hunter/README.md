@@ -153,5 +153,8 @@ notification and 19 if removal fails. Hunter files these as `driver-vpi`.
 The packed table replay resolves `table_bits[2][2]` by name and by
 index tuple (exit 20), applies the same force (21), checks the SV
 consumer against the predicted level (22) and checks that the opposite
-row still follows the inverted source (23). No Verilator run is needed.
+row’s selected bit (23). It checks chained handles (24), forces and
+releases that entire row (25), compares the row and its SV consumer
+with the held pattern or inverted source (26), and checks every
+unforced bit in the adjacent row (27). No Verilator run is needed.
 Saved designs from before the command channel still run the SV check.
