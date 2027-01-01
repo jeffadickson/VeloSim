@@ -2,6 +2,42 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Mixed SV and flat VPI net forces
+
+Rebuild the native reader, compiler, precompiled headers, models,
+RandomDesigns and Hunter together. Generated net callbacks changed
+signature. The C# front end and schema are unchanged. The original
+two-state publicflat reproducer exited 22 on VPI release of a live SV
+force. Gen4 refused the net force. A separate [4:4] test exited 50
+until selecting the sole bit also disconnected the whole live source.
+
+With --public-flat-rw the model's mask is now authoritative for nets
+that already have force tracking through SV force/release or a
+$countdrivers query. Do not set SigDesc::forced for them. Otherwise
+doInertialPuts can replay stale host data over a later SV force or
+release. velosim_verilated.hpp indexes the hook by storage. A negative
+offset means whole net. The hook updates only the selected bits, drops
+their live links and reapplies remaining forced bits on deposits. Gen4
+uses _unfollow and the unforced plane. Two-state uses _sf_clear and
+the existing partial follow mask, including when only VPI selects bits.
+
+The flat API provides canonical handles by index and by name for
+one-dimensional packed vectors on these tracked nets. Test publicflat
+and publicflat_4state for mixed replacement and release, live sources,
+ascending indices, [4:4], bits 77 through 79, X/Z, immediate and
+queued writes. The object API is separate. This does not implement
+general bit callbacks, part selects, multidimensional handles, VPI bit
+access on arbitrary untracked nets, or four-state variable forces and
+timed startup with VPI.
+
+Hunter driver seeds also replay the sources on pair[1]. SV takes the
+bit at steps 3 and 8, VPI replaces at 6 and releases at 9. pair[0]
+must stay one. A missing clock denotes a saved scalar-only replay.
+With Verilator absent the Linux Hunter judge caught an injected zero
+on pair[0] for 30 and 36, and caught changing SV takeovers to releases
+for 130 and 136. The two publicflat probes and test_system_functions.py
+passed locally. Windows and ARM remain untested here.
+
 ## Host force and release on nets observed by $countdrivers
 
 Rebuild the native compiler and C# UHDM reader, precompiled runtime
@@ -10,17 +46,14 @@ the same C# CLI as below. No schema change. With --public-flat-rw,
 vpiForceFlag used to write the visible bits while the resolver could
 overwrite them and $countdrivers reported forced=0. The flat VPI runtime
 now calls the model's force hook for the storage of a queried net after
-a successful whole-signal force or on release. Only queried nets in VPI
-models get this extra force tracking. Gen4 restores the unforced plane.
+a successful force or on release. Nets with SV force also have this
+hook. Gen4 restores the unforced plane.
 Two-state reruns force settling. The object VPI interface already used
 the model force mask for forceable nets.
 
 Run publicflat, publicflat_4state and vpiobjects in the native C# probes.
 Check a change of sources during force, identical-value force, re-force,
-release, bit 78 and four-state X/Z. These are whole-net VPI writes.
-Separate tests cover SV force. Four-state VPI still rejects procedural
-force and timed startup. Mixed SV and VPI ownership of a force and
-forcing a selected bit handle have not been qualified.
+release, bit 78 and four-state X/Z. See the mixed tests above.
 
 Hunter seeds ending in 30 and 36 also build a second copy of the same
 design in host/ with HUNTER_DRIVER_VPI defined. DriverChecks emits a

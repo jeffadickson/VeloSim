@@ -19,6 +19,11 @@ int main() {
     };
     const auto bus = signal("t.bus"), step = signal("t.step");
     if (!bus || !step) return 1;
+    // Older saved examples contain just the scalar replay.
+    const auto clk = signal("t.clk");
+    const auto bit = clk ? vpi_handle_by_index(signal("t.pair"), 1) : nullptr;
+    if (clk && !bit) return 7;
+    int forced = -1;
 #ifdef DRIVER_FOUR
     std::printf("DRIVERS4");
 #else
@@ -44,7 +49,35 @@ int main() {
             }
             vpi_put_value(bus, &v, nullptr, action == 'r' ? vpiReleaseFlag : vpiForceFlag);
             if (vpi_chk_error(nullptr)) return 4;
+            if (bit) {
+                forced = action == 'r' ? -1 : v.value.scalar;
+                if (i == 3 || i == 8) {
+                    // SV starts the force and later takes it back from VPI.
+                    for (int level : {vpi1, vpi0}) {
+                        v.value.scalar = level;
+                        vpi_put_value(clk, &v, nullptr, vpiNoDelay);
+                        if (vpi_chk_error(nullptr)) return 8;
+                        model.eval();
+                    }
+                } else {
+                    vpi_put_value(bit, &v, nullptr, action == 'r' ? vpiReleaseFlag : vpiForceFlag);
+                    if (vpi_chk_error(nullptr)) return 9;
+                }
+            }
             model.eval();
+            VerilatedVpi::doInertialPuts();
+        }
+        if (bit) {
+            if (get("t.pair[0]") != 1 || get("t.pair_flag") != (forced >= 0) ||
+                get("t.pair_multiple") != get("t.multiple") || get("t.pair_total") != get("t.total") ||
+                get("t.pair_zeros") != get("t.zeros") || get("t.pair_ones") != get("t.ones") ||
+                get("t.pair_unknowns") != get("t.unknowns")) return 10;
+            v.format = vpiScalarVal;
+            vpi_get_value(bit, &v);
+            if (vpi_chk_error(nullptr) || (forced >= 0 && v.value.scalar != forced)) return 11;
+            const auto visible = v.value.scalar;
+            vpi_get_value(bus, &v);
+            if (vpi_chk_error(nullptr) || v.value.scalar != visible) return 12;
         }
         std::printf(" %d%d%d%d%d%d%d", get("t.multiple"), get("t.flag"), get("t.total"),
                     get("t.zeros"), get("t.ones"), get("t.unknowns"), get("t.busy"));
