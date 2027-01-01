@@ -2,6 +2,38 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Fully indexed packed nets in flat VPI
+
+Rebuild the compiler, C# UHDM reader, generated models, hosts and
+runtime precompiled headers together. No front-end change. Use
+--public-flat-rw and add --four-state for Gen4. Previously flat VPI
+rejected multidimensional packed bit names in two-state models. Gen4
+omitted the declared axes, exposing a misleading flattened vector.
+Both generators now use register_packed_ranges at registration.
+
+For tracked driven nets, vpi_handle_by_name("t.matrix[2][5]", ...)
+and vpi_handle_by_multi_index(matrix, 2, indices) with indices {2,5}
+share one HK_NET_BIT. The leftmost dimension comes first. Each right
+bound maps to zero, so [2:1][3:6] gives offset 5 for that example.
+Runtime::net_bit checks every bound and the product against storage
+width. Names reverse the calculation. vpiParent is the whole signal
+and vpiIndex is the final declared index. Reads, writes, force masks
+and callbacks use the existing flattened offset. No new eval work.
+Partial rows and chained vpi_handle_by_index calls on those rows are
+still unsupported. Consider those next, with explicit tests of slice
+width, parent, reads and force masks. Unpacked arrays and the separate
+object VPI runtime are unchanged.
+
+Run flatnets and flatnets_4state for the one-hot sweep and a negative
+3-D index selecting bit 87, including callback levels and release.
+Both passed GCC ASan and UBSan on Linux x86-64. Hunter driver seeds
+30,36,130,136,230,236,330,336 passed without Verilator. The host
+uses enabled and its current force to predict the high row and checks
+the complementary low row independently. Changing the generated SV
+tap from table_bits[2][2] to table_bits[1][2] gave driver-vpi exit
+22 for both 30 and 36. Old replays without a table still work through
+the previous checks. Windows and ARM are untested here.
+
 ## Value-change callbacks on flat VPI net bits
 
 Rebuild C++ models, hosts and runtime precompiled headers against the
@@ -44,9 +76,9 @@ plain[5] unless the model already tracked force on that net. Both
 backends exited 51 on the original test. In cpp_codegen_nets.inc the
 resolver now marks named, driven nets for --public-flat-rw even when
 SV never forces or queries them. The scope is the resolver's known
-drivers and the existing one-dimensional packed bit API. This does
+drivers and fully indexed packed bits. This does
 not cover arbitrary undriven nets, delayed or otherwise blocked sources,
-multidimensional handles, or the separate VPI object interface.
+partial packed rows, or the separate VPI object interface.
 
 The first implementation roughly doubled time on an unforced chain of
 64 wires. The generated combinational blocks now select the masked
@@ -94,7 +126,7 @@ one-dimensional packed vectors on these tracked nets. Test publicflat
 and publicflat_4state for mixed replacement and release, live sources,
 ascending indices, [4:4], bits 77 through 79, X/Z, immediate and
 queued writes. The object API is separate. This does not implement
-part selects, multidimensional handles, VPI bit
+part selects, partial packed rows, VPI bit
 access on arbitrary untracked nets, or four-state variable forces and
 timed startup with VPI.
 

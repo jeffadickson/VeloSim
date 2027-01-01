@@ -103,7 +103,9 @@ static class DriverChecks
         // Only the host forces this vector. Its consumer must see the force
         // without any SV force statement or driver-count query on the net.
         text.AppendLine($"  wire [1:{count}] observed = enabled;");
+        text.AppendLine($$"""  wire [2:1][1:{{count}}] table_bits = {enabled, ~enabled};""");
         text.AppendLine("""
+              wire table_bit = table_bits[2][2];
               wire observed_bit = observed[2];
               bit [3:0] step;
               integer host_op, pair_flag, pair_total, pair_zeros, pair_ones, pair_unknowns;

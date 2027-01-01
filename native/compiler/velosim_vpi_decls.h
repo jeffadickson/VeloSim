@@ -928,9 +928,9 @@ PLI_INT32 vpi_chk_error(p_vpi_error_info info);
 PLI_INT32 vpi_control(PLI_INT32 operation, ...);
 PLI_INT32 vpi_printf(PLI_BYTE8* fmt, ...);
 PLI_INT32 vpi_get_vlog_info(p_vpi_vlog_info info);
+vpiHandle vpi_handle_by_multi_index(vpiHandle object, PLI_INT32 count, PLI_INT32* indices);
 // Defined only by models generated with the full object model (velosim_vpi_objects.hpp).
 PLI_INT32 vpi_release_handle(vpiHandle object);
-vpiHandle vpi_handle_by_multi_index(vpiHandle object, PLI_INT32 count, PLI_INT32* indices);
 vpiHandle vpi_handle_multi(PLI_INT32 relation, vpiHandle first, vpiHandle second, ...);
 PLI_INT64 vpi_get64(PLI_INT32 prop, vpiHandle object);
 void vpi_get_cb_info(vpiHandle object, p_cb_data data);

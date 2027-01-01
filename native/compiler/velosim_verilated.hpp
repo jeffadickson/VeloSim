@@ -3309,12 +3309,25 @@ struct Runtime {
     };
     std::unordered_map<void*, NetForce> net_forces;
     std::unordered_map<uint64_t, std::unique_ptr<H>> bit_h;
-    H* net_bit(int32_t id, int32_t index) {
+    static size_t rank(const SigDesc& s) { return s.packed_ranges.empty() ? 1 : s.packed_ranges.size(); }
+    static std::pair<int32_t, int32_t> axis(const SigDesc& s, size_t d) {
+        return s.packed_ranges.empty() ? std::pair{s.left, s.right} : s.packed_ranges[d];
+    }
+    H* net_bit(int32_t id, std::span<const int32_t> indices) {
         const auto& s = sigs[static_cast<size_t>(id)];
-        if (!s.has_range || s.packed_ranges.size() > 1 || !net_forces.contains(s.ptr)) return nullptr;
-        if (std::abs(int64_t(s.left) - s.right) + 1 != s.width) return nullptr;
-        const int64_t offset = s.left >= s.right ? int64_t(index) - s.right : int64_t(s.right) - index;
-        if (offset < 0 || offset >= s.width) return nullptr;
+        if (!s.has_range || indices.size() != rank(s) || !net_forces.contains(s.ptr)) return nullptr;
+        // Each right bound is the low bit of its dimension. Validate the
+        // entire shape before caching a handle, even for an all-zero offset.
+        int64_t offset = 0, width = 1;
+        for (size_t d = 0; d < indices.size(); ++d) {
+            const auto [left, right] = axis(s, d);
+            const int64_t extent = std::abs(int64_t(left) - right) + 1;
+            const int64_t digit = left >= right ? int64_t(indices[d]) - right : int64_t(right) - indices[d];
+            if (digit < 0 || digit >= extent || width > s.width / extent) return nullptr;
+            width *= extent;
+            offset = offset * extent + digit;
+        }
+        if (width != s.width) return nullptr;
         const uint64_t key = (uint64_t(id) << 32) | uint32_t(offset);
         auto& h = bit_h[key];
         if (!h) {
@@ -3337,9 +3350,12 @@ struct Runtime {
         };
         return static_cast<uint8_t>(plane(v.ptr) | (v.b_ptr ? plane(v.b_ptr) << 1 : 0));
     }
-    int64_t net_index(const H* h) const {
-        const auto& s = sigs[static_cast<size_t>(h->a)];
-        return s.left >= s.right ? s.right + h->b : s.right - h->b;
+    static int64_t net_index(const SigDesc& s, size_t d, int64_t& offset) {
+        const auto [left, right] = axis(s, d);
+        const int64_t extent = std::abs(int64_t(left) - right) + 1;
+        const auto digit = offset % extent;
+        offset /= extent;
+        return left >= right ? right + digit : right - digit;
     }
     void write_value(const View& v, const uint64_t* a, const uint64_t* b, int64_t bit, int flags) {
         if (bit < 0) v_write_ab(v, a, b);
@@ -6082,16 +6098,24 @@ inline VS_VPI_EXPORT vpiHandle vpi_handle_by_name(PLI_BYTE8* name, vpiHandle sco
     for (const std::string& cand : {prefix + n, n, "TOP." + prefix + n}) {
         auto s = rt.sig_names.find(cand); if (s != rt.sig_names.end()) return reinterpret_cast<vpiHandle>(rt.sig_h[static_cast<size_t>(s->second)].get());
         auto a = rt.arr_names.find(cand); if (a != rt.arr_names.end()) return reinterpret_cast<vpiHandle>(rt.arr_h[static_cast<size_t>(a->second)].get());
-        if (cand.ends_with(']')) {
-            const auto pos = cand.rfind('[');
-            if (pos != std::string::npos) {
-                auto parent = rt.sig_names.find(cand.substr(0, pos));
-                int32_t index;
-                const char* end = cand.data() + cand.size() - 1;
-                auto result = std::from_chars(cand.data() + pos + 1, end, index);
-                if (parent != rt.sig_names.end() && result.ec == std::errc{} && result.ptr == end)
-                    if (auto* bit = rt.net_bit(parent->second, index)) return reinterpret_cast<vpiHandle>(bit);
+        // Peel only trailing selects. A scope in the parent name may
+        // itself contain brackets, e.g. t.gen[1].bus[2][3].
+        std::vector<int32_t> indices;
+        for (size_t end = cand.size(); end && cand[end - 1] == ']';) {
+            const auto pos = cand.rfind('[', end - 1);
+            if (pos == std::string::npos) break;
+            int32_t index;
+            const char* last = cand.data() + end - 1;
+            const auto result = std::from_chars(cand.data() + pos + 1, last, index);
+            if (result.ec != std::errc{} || result.ptr != last) break;
+            indices.push_back(index);
+            auto parent = rt.sig_names.find(cand.substr(0, pos));
+            if (parent != rt.sig_names.end()) {
+                std::reverse(indices.begin(), indices.end());
+                if (auto* bit = rt.net_bit(parent->second, indices)) return reinterpret_cast<vpiHandle>(bit);
+                break;
             }
+            end = pos;
         }
         auto m = rt.scope_names.find(cand); if (m != rt.scope_names.end()) return reinterpret_cast<vpiHandle>(rt.scope_h[static_cast<size_t>(m->second)].get());
     }
@@ -6102,7 +6126,7 @@ inline VS_VPI_EXPORT vpiHandle vpi_handle_by_index(vpiHandle object, PLI_INT32 i
     using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
     H* h = rt.find(object);
     if (!h) { set_err("invalid handle"); return nullptr; }
-    if (h->kind == HK_SIG) return reinterpret_cast<vpiHandle>(rt.net_bit(h->a, index));
+    if (h->kind == HK_SIG) return reinterpret_cast<vpiHandle>(rt.net_bit(h->a, {&index, 1}));
     if (h->kind == HK_ARR) {
         const ArrDesc& a = rt.arrs[static_cast<size_t>(h->a)];
         const int64_t k = static_cast<int64_t>(index) - a.lo;
@@ -6112,13 +6136,26 @@ inline VS_VPI_EXPORT vpiHandle vpi_handle_by_index(vpiHandle object, PLI_INT32 i
     return nullptr;
 }
 
+inline VS_VPI_EXPORT vpiHandle vpi_handle_by_multi_index(vpiHandle object, PLI_INT32 count, PLI_INT32* indices) {
+    using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
+    if (!indices || count <= 0) return nullptr;
+    if (count == 1) return vpi_handle_by_index(object, indices[0]);
+    H* h = rt.find(object);
+    if (!h || h->kind != HK_SIG || static_cast<size_t>(count) != Runtime::rank(rt.sigs[h->a])) return nullptr;
+    return reinterpret_cast<vpiHandle>(rt.net_bit(h->a, {indices, static_cast<size_t>(count)}));
+}
+
 inline VS_VPI_EXPORT vpiHandle vpi_handle(PLI_INT32 relation, vpiHandle object) {
     using namespace vsim_rt; Runtime& rt = Runtime::instance(); rt.err.clear();
     H* h = rt.find(object);
     if (!h) { set_err("invalid handle"); return nullptr; }
     if (h->kind == HK_NET_BIT) {
         if (relation == vpiParent) return reinterpret_cast<vpiHandle>(rt.sig_h[static_cast<size_t>(h->a)].get());
-        if (relation == vpiIndex) return reinterpret_cast<vpiHandle>(rt.make(HK_RANGE, 0, rt.net_index(h)));
+        if (relation == vpiIndex) {
+            const auto& s = rt.sigs[static_cast<size_t>(h->a)];
+            int64_t offset = h->b;
+            return reinterpret_cast<vpiHandle>(rt.make(HK_RANGE, 0, Runtime::net_index(s, Runtime::rank(s) - 1, offset)));
+        }
     }
     if (relation == vpiScope || relation == vpiModule) {
         int32_t sc = -1;
@@ -6269,7 +6306,10 @@ inline VS_VPI_EXPORT PLI_BYTE8* vpi_get_str(PLI_INT32 prop, vpiHandle object) {
         case HK_ARR: { const ArrDesc& s = rt.arrs[static_cast<size_t>(h->a)]; name = s.name; full = s.full; break; }
         case HK_NET_BIT: {
             const auto& s = rt.sigs[static_cast<size_t>(h->a)];
-            const auto ix = "[" + std::to_string(rt.net_index(h)) + "]";
+            std::string ix;
+            int64_t offset = h->b;
+            for (size_t d = Runtime::rank(s); d-- > 0;)
+                ix = "[" + std::to_string(Runtime::net_index(s, d, offset)) + "]" + ix;
             name = s.name + ix; full = s.full + ix; break;
         }
         case HK_WORD: { const ArrDesc& s = rt.arrs[static_cast<size_t>(h->a)]; const std::string ix = "[" + std::to_string(s.lo + h->b) + "]"; name = s.name + ix; full = s.full + ix; break; }
@@ -7786,7 +7826,7 @@ inline void vsim_rt::DpiRuntime::keep_exports() {
 inline void vsim_rt::Runtime::keep_exports() {
     static const void* const keep[] = {
 #ifndef VELOSIM_VPI_OBJECTS
-        reinterpret_cast<const void*>(&vpi_handle_by_name), reinterpret_cast<const void*>(&vpi_handle_by_index), reinterpret_cast<const void*>(&vpi_handle),
+        reinterpret_cast<const void*>(&vpi_handle_by_name), reinterpret_cast<const void*>(&vpi_handle_by_index), reinterpret_cast<const void*>(&vpi_handle_by_multi_index), reinterpret_cast<const void*>(&vpi_handle),
         reinterpret_cast<const void*>(&vpi_iterate), reinterpret_cast<const void*>(&vpi_scan), reinterpret_cast<const void*>(&vpi_free_object),
         reinterpret_cast<const void*>(&vpi_compare_objects), reinterpret_cast<const void*>(&vpi_get), reinterpret_cast<const void*>(&vpi_get_str),
         reinterpret_cast<const void*>(&vpi_get_value), reinterpret_cast<const void*>(&vpi_put_value), reinterpret_cast<const void*>(&vpi_get_time),

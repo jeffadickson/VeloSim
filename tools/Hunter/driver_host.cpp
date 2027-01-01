@@ -41,6 +41,11 @@ int main() {
     const auto selected = observed ? vpi_handle_by_index(observed, 2) : nullptr;
     const int width = observed ? vpi_get(vpiSize, observed) : 0;
     if ((consumer || observed) && (!consumer || !selected || width < 3 || width > 7)) return 13;
+    // The low row is the complement, so swapping rows is observable.
+    const auto table = signal("t.table_bits"), tap = signal("t.table_bit");
+    PLI_INT32 indices[] = {2, 2};
+    const auto cell = table ? vpi_handle_by_multi_index(table, 2, indices) : nullptr;
+    if ((table || tap) && (!selected || !tap || !cell || signal("t.table_bits[2][2]") != cell)) return 20;
     BitChanges changes;
     int previous = vpi0; // The first stimulus disables every source.
     vpiHandle subscription = nullptr;
@@ -87,6 +92,10 @@ int main() {
                 vpi_put_value(selected, &v, nullptr, action == 'r' ? vpiReleaseFlag : vpiForceFlag);
                 if (vpi_chk_error(nullptr)) return 14;
             }
+            if (cell) {
+                vpi_put_value(cell, &v, nullptr, action == 'r' ? vpiReleaseFlag : vpiForceFlag);
+                if (vpi_chk_error(nullptr)) return 21;
+            }
             if (bit) {
                 if (i == 3 || i == 8) {
                     // SV starts the force and later takes it back from VPI.
@@ -123,6 +132,11 @@ int main() {
             v.format = vpiScalarVal;
             vpi_get_value(consumer, &v);
             if (vpi_chk_error(nullptr) || v.value.scalar != expected) return 16;
+            if (cell) {
+                vpi_get_value(tap, &v);
+                if (vpi_chk_error(nullptr) || v.value.scalar != expected) return 22;
+                if (get("t.table_bits[1][2]") != (1 ^ ((enabled >> (width - 2)) & 1))) return 23;
+            }
             // Poll only at the report boundary. Intermediate driver changes
             // beneath a force must not become visible bit notifications.
             const bool changed = expected != previous;
