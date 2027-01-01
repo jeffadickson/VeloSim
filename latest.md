@@ -5,13 +5,14 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 
 | Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Unchanged logic | Waveforms |
 |---|---|---|---|---|---|---|---|
+| AXI-Crossbar | random bursts, 8 masters, 8 memories | 279.2K | 252.3K | 1.1x slower (uncertain) | -4% | skipped | not compared |
 | Servant | cmark | 2.74M | 3.07M | 1.12x faster (uncertain) | -2% | skipped | same |
 | CVFPU | random double and single precision operations | 809.9K | 1.03M | 1.27x faster (uncertain) | -4% | skipped | same |
 | VeeR-EH1 | cmark | 175.4K | 242.5K | 1.38x faster (uncertain) | -5% | skipped | same |
 | XuanTie-E902 | cmark | 331.5K | 458.9K | 1.38x faster (uncertain) | -5% | skipped | same as Verilator -O0 |
 | FFT-parallel | 64 points, 1 block per clock | 475.4K | 674.6K | 1.42x faster (uncertain) | -2% | skipped | same |
 | PicoRV32 | Dhrystone | 3.69M | 5.42M | 1.47x faster (uncertain) | -2% | skipped | same |
-| NoC-8x8 | random flits through 64 routers | 47.5K | 69.8K | 1.47x faster (uncertain) | -3% | skipped | not compared |
+| NoC-8x8 | random flits through 64 routers | 47.5K | 69.8K | 1.47x faster (uncertain) | -3% | skipped | same |
 | JPEG | decodes a 256 x 192 picture | 1.81M | 2.74M | 1.51x faster (uncertain) | -4% | skipped | same |
 | FFT-stream | 1024 points, 1 sample per clock | 3.47M | 5.87M | 1.69x faster (uncertain) | -4% | skipped | same |
 | RV32I | Fibonacci loop | 4.29M | 7.30M | 1.70x faster (uncertain) | -3% | skipped | same |
@@ -23,6 +24,16 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | SHA256 | hashes blocks | 4.66M | 12.03M | 2.58x faster (uncertain) | -3% | skipped | same |
 | ModExp | 1,024-bit exponentiations | 2.81M | 10.66M | 3.79x faster (uncertain) | -4% | skipped | same |
 | FIR-direct | 64 taps, 1 channel | 3.90M | 18.21M | 4.67x faster (uncertain) | -2% | skipped | same |
+
+## Where VeloSim is behind, worst first
+
+- **AXI-Crossbar**, 0.90 of Verilator's speed. Functions: `eval_p0` 12%, `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 7%, `_settle_after` 6%
+  - 0.6%, line `80447: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x1000ULL)) != 0)) { try { seq745(); } catch (const ModelExit&) { if (_finished) throw; } }`
+  - 0.5%, line `73663: for (int _it = 0; _run[4] | _run[5] | _run[6] | _run[7] | _run[8] | _run[9] | _run[10] | _run[11] | _run[12] | _run[13] | _run[14] | _run[15] | _run[16] | _run[17] | _run[18] | _run[19] | _run[20] | _run[21] | _run[22] | _run[23] | _run[24]`
+  - 0.5%, line `80449: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x4000ULL)) != 0)) { try { seq748(); } catch (const ModelExit&) { if (_finished) throw; } }`
+  - 0.5%, line `9849: _settle();`
+  - 0.4%, line `79929: bool _launched = _coro_nba_pending; // By a process that suspends`
+  - 0.4%, line `80441: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x40ULL)) != 0)) { try { seq736(); } catch (const ModelExit&) { if (_finished) throw; } }`
 
 ## Waveform tools
 
@@ -43,6 +54,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - SDRAM (0.2 MB): wavetools same in 0.05 s, WaveForge same in 0.01 s. Values written twice at one time: VeloSim 0, Verilator 0
 - Ethernet10G (12.9 MB): wavetools same in 0.21 s, WaveForge same in 0.05 s. Values written twice at one time: VeloSim 0, Verilator 0
 - ModExp (20.7 MB): wavetools same in 0.17 s, WaveForge same in 0.02 s. Values written twice at one time: VeloSim 0, Verilator 0
+- NoC-8x8 (170.2 MB): wavetools same in 1.98 s, WaveForge same in 0.77 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -118,6 +130,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 6.2%, line `98: if constexpr (Whole && sizeof(next) <= 256) now = next;`
   - 3.2%, line `89: bool empty() const { return first >= end; }`
   - 0.7%, line `23628: v17 = static_cast<uint64_t>(((((vsim_slice_shr(static_cast<uint64_t>(v1), static_cast<int64_t>(vsim_sex`
+- **AXI-Crossbar**: `eval_p0` 12% (was 13%), `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 7% (was 6%), `_settle_after` 6% (was 4%), `_settle_part27` 3% (was 4%), `_settle_part20` 3% (was 3%)
+  - 0.6%, line `80447: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x1000ULL)) != 0)) { try { seq745(); } catch (const ModelExit`
+  - 0.5%, line `73663: for (int _it = 0; _run[4] | _run[5] | _run[6] | _run[7] | _run[8] | _run[9] | _run[10] | _run[11] | _ru`
+  - 0.5%, line `80449: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x4000ULL)) != 0)) { try { seq748(); } catch (const ModelExit`
 
 ## Uncertain timings
 
@@ -139,5 +155,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - Ethernet10G: Windows was 27% busy before the runs, Windows was 38% busy after the runs, Windows was up to 33% busy between the runs
 - ModExp: Windows was 34% busy before the runs, Windows was 29% busy after the runs, Windows was up to 39% busy between the runs
 - NoC-8x8: Windows was 30% busy before the runs, Windows was 36% busy after the runs, Windows was up to 58% busy between the runs
+- AXI-Crossbar: Windows was 29% busy before the runs, Windows was 38% busy after the runs, Windows was up to 39% busy between the runs
 
 The run was still going when this was written.

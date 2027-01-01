@@ -3,10 +3,10 @@
 5 open. The run is still going.
 
 - **NVDLA** waveforms differ since 2026-12-26, last run 2026-12-31: verilate: stopped after 900 s
-- **AXI-Crossbar** behind Verilator since 2026-12-25, last run 2026-12-31: 0.90 of Verilator's speed
-  - Functions: `eval_p0` 13%, `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 6%, `_settle_part27` 4%
-  - 0.8%, line `79929: bool _launched = _coro_nba_pending; // By a process that suspends`
-  - 0.5%, line `73642: _run[5] &= 0x3fULL;`
+- **AXI-Crossbar** behind Verilator since 2026-12-25, last run 2027-01-01: 0.90 of Verilator's speed
+  - Functions: `eval_p0` 12%, `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 7%, `_settle_after` 6%
+  - 0.6%, line `80447: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x1000ULL)) != 0)) { try { seq745(); } catch (const ModelExit`
+  - 0.5%, line `73663: for (int _it = 0; _run[4] | _run[5] | _run[6] | _run[7] | _run[8] | _run[9] | _run[10] | _run[11] | _ru`
 - **BlackParrot** behind Verilator since 2026-12-29, last run 2026-12-31: 0.54 of Verilator's speed
   - Functions: `_settle_after` 6%, `eval_p0` 5%, `_settle_part336` 2%
   - 0.9%, line `286: Wide sar(uint64_t s) const { const bool neg = top_bit(); if (s >= Bits) return neg ? ones() : Wide(); Wid`
