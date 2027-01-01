@@ -590,6 +590,21 @@ std::string count_drivers(Node* n) {
     return body + "return _g_active > 1; }()";
 }
 
+// Specialize each combinational block for the common case of no host
+// forces. The discovery pass removes SV targets, whose masks can change
+// within a block. Stores outside the specialized blocks always use masks.
+std::unordered_set<const Sig*> host_only_nets_;
+bool flat_paths() const { return !host_only_nets_.empty(); }
+std::string flat_members() const {
+    return flat_paths() ? "  unsigned _g_flat_active = 0;\n  static constexpr bool _g_flat_masked = true;\n" : "";
+}
+std::string flat_block(const std::string& code) const {
+    if (!flat_paths() || code.find("_g_flat_masked") == std::string::npos) return code;
+    return "    auto _g_flat_run = [&]<bool _g_flat_masked>() {\n" + code +
+           "    };\n    if (_g_flat_active) [[unlikely]] _g_flat_run.template operator()<true>();\n"
+           "    else _g_flat_run.template operator()<false>();\n";
+}
+
 void resolve_nets() {
     find_counted_nets();
     struct Use { Item* item; std::vector<NetTarget> targets; std::vector<Sig*> sigs; uint32_t w = 0; bool ok = true; };
@@ -767,6 +782,13 @@ void resolve_nets() {
     for (const auto& s : sigs_)
         if (auto it = drivers.find(s.get()); it != drivers.end() && !it->second.empty() && !blocked.contains(s.get())) order.push_back(s.get());
     for (Sig* s : order) {
+        // A flat VPI host can force a driven net without any SV force or
+        // $countdrivers call. Only mark named nets with known drivers here,
+        // so release can restore their values without inventing a source.
+        if (opts_.emit_vpi && s->is_net && !s->forced && !s->sv_name.empty() && !s->alias_of) {
+            host_only_nets_.insert(s);
+            s->forced = any_force_ = true;
+        }
         const auto& ds = drivers[s];
         if (ds.size() != 1 || !ds[0].rhs || ds[0].rhs->object_type() != OT::RefObj || ds[0].w != s->w) continue;
         cur_scope_ = ds[0].scope;

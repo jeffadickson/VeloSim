@@ -18449,13 +18449,15 @@ protected:
             const bool tr = track_ && comb && !s->local;
             const bool fgd = s->forced && !s->local && !in_force_;
             const std::string pfx = cur_cls_ ? "_g_top->" : "";
-            const std::string fzn = pfx + "fz" + std::to_string(s->id);
+            std::string fzn = pfx + "fz" + std::to_string(s->id);
+            const bool flat = fgd && comb && !cur_cls_ && host_only_nets_.contains(s);
+            if (flat && !swide) fzn = "(_g_flat_masked ? " + fzn + " : 0ULL)";
             const std::string fvn = pfx + "fv" + std::to_string(s->id);
             std::string fpre, fpost;
             if (fgd && s->vkind != 0) fpre = I + "if (!" + fzn + ") {\n";
             else if (fgd && swide && !shadow) {
                 // Only what was written can differ from the forced bits.
-                fpost = I + "vsim_rt::hold_forced(" + tgt + ", " + fzn + ", " + fvn + (lv.slice ? ", " + wl + ", " + std::to_string(lv.w) : "") + ");\n";
+                fpost = I + (flat ? "if (_g_flat_masked) " : "") + "vsim_rt::hold_forced(" + tgt + ", " + fzn + ", " + fvn + (lv.slice ? ", " + wl + ", " + std::to_string(lv.w) : "") + ");\n";
             } else if (fgd && !swide && !shadow) nv = "static_cast<" + T + ">((static_cast<uint64_t>(" + nv + ") & ~" + fzn + ") | (static_cast<uint64_t>(" + fvn + ") & " + fzn + "))";
             std::string body;
             if (tr) {
@@ -24125,6 +24127,7 @@ protected:
                     if (x->sig) {
                         Sig* fs = x->sig;
                         fs->forced = true;
+                        host_only_nets_.erase(fs);
                         settle_needed = settle_needed || (!isf && (fs->is_net || continuously_driven(fs)));
                         const std::string fz = P + "fz" + std::to_string(fs->id);
                         const std::string fv = P + "fv" + std::to_string(fs->id);
@@ -34610,7 +34613,7 @@ protected:
             // The marks of its own cells stay in a local variable, because each test waits for the marks before it.
             const std::string run = "_run[" + std::to_string(n) + "]";
             for (size_t at = 0; (at = parts[n].find(run, at)) != std::string::npos;) parts[n].replace(at, run.size(), "_own");
-            o += "  void _settle_part" + std::to_string(n) + "() {\n    uint64_t _own = " + run + ";\n" + parts[n] +
+            o += "  void _settle_part" + std::to_string(n) + "() {\n    uint64_t _own = " + run + ";\n" + (flat_paths() ? flat_block(parts[n]) : parts[n]) +
                  (cov_active_ ? "    _vcov_cells[" + std::to_string(n) + "] |= _own;\n" : std::string()) +
                  "    " + run + " = " + (repeats[n] >= 0 ? "_own" : "0") + ";\n  }\n";
         }
@@ -34642,7 +34645,7 @@ protected:
             }
             std::string calls;
             for (size_t n = 0; n < blocks.size(); ++n) {
-                o += "  void _settle_plain" + std::to_string(n) + "(const uint64_t _moved) {\n" + blocks[n] + "  }\n";
+                o += "  void _settle_plain" + std::to_string(n) + "(const uint64_t _moved) {\n" + (flat_paths() ? flat_block(blocks[n]) : blocks[n]) + "  }\n";
                 calls += "    _settle_plain" + std::to_string(n) + "(_moved);\n";
             }
             o += "  void _settle_plain(const uint64_t _moved) {\n" + calls + "  }\n";
@@ -37154,6 +37157,7 @@ template<class... A> void printf(const char* form, A... args) { std::printf(form
             if (!s->mixed_record && s->vkind == 0 && s->w <= 64) plain.push_back(std::move(text));
             else others += text;
         }
+        o += flat_members();
         for (auto& s : sigs_) {
             if (!s->forced) continue;
             if (s->w > 64 && s->vkind == 0) o += "  " + ty(s->w) + " fz" + std::to_string(s->id) + "{}, fv" + std::to_string(s->id) + "{};\n";
@@ -37653,7 +37657,9 @@ template<class... A> void printf(const char* form, A... args) { std::printf(form
                 return "_comb_part" + K + "_" + std::to_string(n) + "()";
             };
             if (ends.empty()) {
-                for (size_t j = 0; j < bodies.size(); ++j) o += body(j);
+                std::string block;
+                for (size_t j = 0; j < bodies.size(); ++j) (flat_paths() ? block : o) += body(j);
+                if (flat_paths()) o += flat_block(block);
             } else {
                 for (size_t n = 0; n < ends.size(); ++n) o += "    " + helper(n) + ";\n";
             }
@@ -37665,7 +37671,9 @@ template<class... A> void printf(const char* form, A... args) { std::printf(form
             size_t first = 0;
             for (size_t n = 0; n < ends.size(); ++n) {
                 o += "  void " + helper(n) + " {\n";
-                while (first < ends[n]) o += body(first++);
+                std::string block;
+                while (first < ends[n]) (flat_paths() ? block : o) += body(first++);
+                if (flat_paths()) o += flat_block(block);
                 o += "  }\n";
             }
             o += loop_parts;
@@ -38698,7 +38706,7 @@ template<class... A> void printf(const char* form, A... args) { std::printf(form
             if (!state && opts_.emit_vpi && target->forced && target->is_net && !target->vkind) {
                 const std::string id = std::to_string(target->id), val = "this->" + target->cpp;
                 const std::string all = target->w > 64 ? "~" + ty(target->w) + "{}" : lit(maskv(target->w));
-                names.group += "    rt.net_forces[rt.sigs.back().ptr] = [this](int _op, int64_t _bit) {\n"
+                names.group += "    rt.net_forces[rt.sigs.back().ptr].apply = [this](int _op, int64_t _bit) {\n"
                     "      if (_op == vpiNoDelay) { " + val + " = (" + val + " & ~fz" + id + ") | (fv" + id + " & fz" + id + "); return; }\n"
                     "      auto _mask = " + all + ";\n";
                 if (target->w > 64)
@@ -38708,9 +38716,13 @@ template<class... A> void printf(const char* form, A... args) { std::printf(form
                     names.group += std::string("      ") + (target->w == 1 ? "" : "if (_bit < 0) ") + "_force_from" + id + " = -1;\n";
                 if (slice_force_clears_.contains(target->id))
                     names.group += "      _sf_clear" + id + "(_bit < 0 ? 0 : _bit, _bit < 0 ? " + std::to_string(target->w) + " : 1);\n";
+                const std::string active = nz("fz" + id, target->w);
+                if (host_only_nets_.contains(target)) names.group += "      const bool _was = " + active + ";\n";
                 names.group += "      _force_set = true; ++vsim_rt::g_host_writes;\n"
                     "      if (_op == vpiForceFlag) { fv" + id + " = (fv" + id + " & ~_mask) | (" + val + " & _mask); fz" + id + " = fz" + id + " | _mask; }\n"
-                    "      else { fz" + id + " = fz" + id + " & ~_mask; _force_settle(); }\n    };\n";
+                    "      else { fz" + id + " = fz" + id + " & ~_mask; }\n";
+                if (host_only_nets_.contains(target)) names.group += "      _g_flat_active += " + active + " - _was;\n";
+                names.group += "      if (_op == vpiReleaseFlag) _force_settle();\n    };\n";
             }
             if (s->trace_off) names.group += "    rt.sigs.back().traceable = false;\n";
             if (s->vkind) names.group += "    rt.sigs.back().kind = " + std::to_string(s->vkind) + ";\n";

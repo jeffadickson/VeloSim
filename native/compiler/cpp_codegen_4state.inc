@@ -1176,12 +1176,15 @@ private:
             if (nba && !s->local) s->nba = true;
             const bool shadow = nba && !s->local;
             const bool held = s->forced && !s->local && !shadow; // The value without the force changes, and shows where no bit is forced
-            const std::string own = held ? unforced4(s) : s->cpp, tgt = shadow ? s->shadow : own;
+            const bool flat = held && comb && host_only_nets_.contains(s);
+            const std::string own = held ? unforced4(s) : s->cpp;
+            const std::string tgt = flat ? "(_g_flat_masked ? " + own + " : " + s->cpp + ")" : shadow ? s->shadow : own;
             const std::string v = stored4(s, val);
             std::string body = lv.slice ? tgt + " = " + tgt + put4(lv, v) + ";" : tgt + " = " + v + ";";
             if (s->is_scalar_ref)
                 body = tgt + ".store(" + (lv.slice ? tgt + ".load()" + put4(lv, v) : v) + ");";
-            if (held) body += " " + show4(s);
+            if (flat) body += " if (_g_flat_masked) " + show4(s);
+            else if (held) body += " " + show4(s);
             if (continuous4_ && !s->local) continuous_sigs4_.insert(s->id);
             if (!nba && !s->local) stored_at_once4_.insert(s->id);
             if (shadow && mixed4(s)) body += " " + scheduled4(s) + " = " + (lv.slice ? scheduled4(s) + put4(lv, LT(lv.w) + "::ones()") : LT(s->w) + "::ones()") + ";";
@@ -1282,6 +1285,7 @@ private:
         for (const auto& [lv, from] : parts) {
             Sig* const sig = lv.sig;
             sig->forced = true;
+            host_only_nets_.erase(sig);
             if (cur_rw_) cur_rw_->writes.insert(sig->id);
             comb_sigs_.insert(sig);
             const auto placed = [&](const std::string& v) { return lv.slice ? LT(sig->w) + "::zero()" + put4(lv, v) : v; };
@@ -3446,18 +3450,25 @@ private:
                  std::to_string(s->right_range) + ", " + BL(s->has_range) + (plain4(s.get()) ? ", nullptr);\n" : ", static_cast<void*>(&this->" + s->cpp + ".b[0]));\n");
             if (opts_.emit_vpi && s->forced && s->is_net) {
                 const std::string mask = forced_bits4(s.get()), held = forced_value4(s.get()), val = "this->" + s->cpp;
-                names.group += "    rt.net_forces[rt.sigs.back().ptr] = [this](int _op, int64_t _bit) {\n"
+                const bool flat = host_only_nets_.contains(s.get());
+                if (flat)
+                    names.group += "    rt.net_forces[rt.sigs.back().ptr].capture = [this] { if (!" + mask + ".any_one()) " + unforced4(s.get()) + " = " + val + "; };\n";
+                names.group += "    rt.net_forces[rt.sigs.back().ptr].apply = [this](int _op, int64_t _bit) {\n"
                     "      if (_op == vpiNoDelay) { " + val + " = vsim_rt::lv_under(" + val + ", " + mask + ", " + held + "); return; }\n"
                     "      auto _bits = " + LT(s->w) + "::ones();\n"
                     "      if (_bit >= 0) { _bits = " + LT(s->w) + "::zero(); _bits.set_bit(_bit, 1, 0); }\n"
-                    "      _unfollow" + std::to_string(s->id) + "(_bits);\n"
-                    "      if (_op == vpiForceFlag) {\n"
+                    "      _unfollow" + std::to_string(s->id) + "(_bits);\n";
+                if (flat) names.group += "      const bool _was = " + mask + ".any_one();\n"
+                                         "      if (!_was && _op == vpiReleaseFlag) return;\n";
+                names.group += "      if (_op == vpiForceFlag) {\n"
                     "        " + mask + " = vsim_rt::lv_or(" + mask + ", _bits);\n"
                     "        " + held + " = vsim_rt::lv_under(" + held + ", _bits, " + val + ");\n"
                     "      } else {\n"
                     "        " + mask + " = vsim_rt::lv_and(" + mask + ", vsim_rt::lv_not(_bits));\n"
                     "        " + val + " = vsim_rt::lv_under(" + val + ", _bits, " + unforced4(s.get()) + ");\n"
-                    "      }\n    };\n";
+                    "      }\n";
+                if (flat) names.group += "      _g_flat_active += " + mask + ".any_one() - _was;\n";
+                names.group += "    };\n";
             }
             if (plain4(s.get())) names.group += "    rt.sigs.back().kind = " + std::to_string(s->vkind) + ";\n";
             if (s->vkind == 2) names.group += "    rt.sigs.back().str_ptr = &this->" + s->cpp + ";\n";
@@ -3528,7 +3539,7 @@ private:
         for (const Arr* a : comb_arrs_) o += "  std::vector<" + type4(a) + "> p_" + a->cpp + ";\n";
         for (size_t i = 0; i < edge_code4_.size(); ++i) o += "  uint8_t prev_e" + std::to_string(i) + " = 2;\n";
         for (size_t i = 0; i < watch4_.size(); ++i) o += "  " + watch4_[i].first + " prev_w" + std::to_string(i) + "{};\n";
-        o += kept4_ + force_members4();
+        o += kept4_ + flat_members() + force_members4();
         // `always @(a)` runs when a changes. Before the host sets the inputs it would only spread their x,
         // and a clock made there would then rise at time 0.
         if (std::ranges::any_of(items_, [](const auto& it) { return it->waits_first || it->runs_once; })) o += "  bool _started = false;\n";
@@ -3549,8 +3560,10 @@ private:
              (compat4() ? "    _ctx->recordError();\n    _ctx->gotFinish(true);\n" : "") + "    throw ModelExit{};\n  }\n";
         o += "  void settle() {\n    for (int _it = 0;; ++_it) {\n      if (_it > 10000) unsettled();\n";
         const auto run_logic = [&](bool acting) {
+            std::string block;
             for (auto& it : items_)
-                if ((it->k == IK::Cont || it->k == IK::Bind || it->k == IK::Comb) && it->acts == acting) o += it->code;
+                if ((it->k == IK::Cont || it->k == IK::Bind || it->k == IK::Comb) && it->acts == acting) (flat_paths() ? block : o) += it->code;
+            if (flat_paths()) o += flat_block(block);
         };
         const auto note_changes = [&] {
             for (const Sig* s : comb_sigs_) o += "      if (" + (plain4(s) ? s->cpp + " != p_" + s->cpp : "!" + s->cpp + ".same(p_" + s->cpp + ")") + ") { p_" + s->cpp + " = " + s->cpp + "; _c = true; }\n";

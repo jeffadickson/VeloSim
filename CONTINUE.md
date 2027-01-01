@@ -2,6 +2,45 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Flat VPI forces on ordinary driven nets
+
+Use velosim-frontend main. Rebuild the reader, compiler, runtime
+precompiled headers and models together. NetForce now has an apply
+callback and an optional capture callback. Rebuild the RandomDesigns
+generator and Hunter too. No UHDM change.
+
+Previously a flat host could find the whole wire yet got no handle for
+plain[5] unless the model already tracked force on that net. Both
+backends exited 51 on the original test. In cpp_codegen_nets.inc the
+resolver now marks named, driven nets for --public-flat-rw even when
+SV never forces or queries them. The scope is the resolver's known
+drivers and the existing one-dimensional packed bit API. This does
+not cover arbitrary undriven nets, delayed or otherwise blocked sources,
+multidimensional handles, or the separate VPI object interface.
+
+The first implementation roughly doubled time on an unforced chain of
+64 wires. The generated combinational blocks now select the masked
+version only when a net in host_only_nets_ has forced bits. Count nets
+on transitions between empty and nonempty masks, including a partial
+release and repeated forces. Discovery removes SV force and release
+targets from that set. They need their usual mask checks even within a
+block. A $countdrivers query also keeps its existing force handling.
+Gen4 writes straight to visible storage on the fast path. Capture the
+old value *before* a first force so even a release without an intervening
+eval can restore it. A repeated force must preserve that original value.
+
+Run flatnets and flatnets_4state alongside publicflat, publicflat_4state
+and vpiobjects. The new tests cover ascending and offset declarations,
+a constant, a scalar, bit 87, consumers, X/Z, partial release, repeated
+release and writes between evaluations. Linux GCC ASan/UBSan also
+passed both focused probes. Hunter's driver replay now forces
+observed[2] without SV instrumentation on that wire. To check detection
+change observed_bit = observed[2] to observed_bit = observed[1] in the
+generated test. With Verilator absent, the judge detected this as
+driver-vpi on seeds 30 and 36 (host exit 16). Older saved designs
+without either observed signal skip that part. Windows and ARM remain
+untested here.
+
 ## Mixed SV and flat VPI net forces
 
 Rebuild the native reader, compiler, precompiled headers, models,
@@ -11,9 +50,8 @@ two-state publicflat reproducer exited 22 on VPI release of a live SV
 force. Gen4 refused the net force. A separate [4:4] test exited 50
 until selecting the sole bit also disconnected the whole live source.
 
-With --public-flat-rw the model's mask is now authoritative for nets
-that already have force tracking through SV force/release or a
-$countdrivers query. Do not set SigDesc::forced for them. Otherwise
+With --public-flat-rw the model's mask is authoritative for tracked
+nets, including those with SV force/release or a $countdrivers query. Do not set SigDesc::forced for them. Otherwise
 doInertialPuts can replay stale host data over a later SV force or
 release. velosim_verilated.hpp indexes the hook by storage. A negative
 offset means whole net. The hook updates only the selected bits, drops

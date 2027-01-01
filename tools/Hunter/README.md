@@ -142,6 +142,8 @@ line. In the second build it defines `HUNTER_DRIVER_VPI`. The design
 publishes commands and the host in `driver_host.cpp` forces and releases
 the scalar bus. On `pair[1]` the same drivers run with alternating SV
 and VPI forces. Hunter checks the bit, flag and counts against the
-scalar replay and verifies that `pair[0]` remains one. It files failures
-as `driver-vpi`.
+scalar replay and verifies that `pair[0]` remains one. The host also
+forces `observed[2]` on an ordinary ascending wire, checks its consumer
+against the source or the forced level, and verifies that `observed[1]`
+still follows the source. It files failures as `driver-vpi`.
 Saved designs from before the command channel still run the SV check.

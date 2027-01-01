@@ -23,6 +23,12 @@ int main() {
     const auto clk = signal("t.clk");
     const auto bit = clk ? vpi_handle_by_index(signal("t.pair"), 1) : nullptr;
     if (clk && !bit) return 7;
+    // Saved scalar and mixed-force designs predate the ordinary wire.
+    const auto consumer = signal("t.observed_bit");
+    const auto observed = signal("t.observed");
+    const auto selected = observed ? vpi_handle_by_index(observed, 2) : nullptr;
+    const int width = observed ? vpi_get(vpiSize, observed) : 0;
+    if ((consumer || observed) && (!consumer || !selected || width < 3 || width > 7)) return 13;
     int forced = -1;
 #ifdef DRIVER_FOUR
     std::printf("DRIVERS4");
@@ -49,8 +55,12 @@ int main() {
             }
             vpi_put_value(bus, &v, nullptr, action == 'r' ? vpiReleaseFlag : vpiForceFlag);
             if (vpi_chk_error(nullptr)) return 4;
+            forced = action == 'r' ? -1 : v.value.scalar;
+            if (selected) {
+                vpi_put_value(selected, &v, nullptr, action == 'r' ? vpiReleaseFlag : vpiForceFlag);
+                if (vpi_chk_error(nullptr)) return 14;
+            }
             if (bit) {
-                forced = action == 'r' ? -1 : v.value.scalar;
                 if (i == 3 || i == 8) {
                     // SV starts the force and later takes it back from VPI.
                     for (int level : {vpi1, vpi0}) {
@@ -78,6 +88,14 @@ int main() {
             const auto visible = v.value.scalar;
             vpi_get_value(bus, &v);
             if (vpi_chk_error(nullptr) || v.value.scalar != visible) return 12;
+        }
+        if (selected) {
+            const int enabled = get("t.enabled");
+            if (enabled < 0 || get("t.observed[1]") != (enabled >> (width - 1))) return 15;
+            const int expected = forced >= 0 ? forced : (enabled & (1 << (width - 2))) ? vpi1 : vpi0;
+            v.format = vpiScalarVal;
+            vpi_get_value(consumer, &v);
+            if (vpi_chk_error(nullptr) || v.value.scalar != expected) return 16;
         }
         std::printf(" %d%d%d%d%d%d%d", get("t.multiple"), get("t.flag"), get("t.total"),
                     get("t.zeros"), get("t.ones"), get("t.unknowns"), get("t.busy"));

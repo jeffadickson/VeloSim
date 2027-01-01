@@ -100,7 +100,11 @@ static class DriverChecks
             """);
         for (int i = 0; i < count; i++)
             text.AppendLine($"  assign pair[1] = enabled[{i}] ? data[{i}] : 1'bz;");
+        // Only the host forces this vector. Its consumer must see the force
+        // without any SV force statement or driver-count query on the net.
+        text.AppendLine($"  wire [1:{count}] observed = enabled;");
         text.AppendLine("""
+              wire observed_bit = observed[2];
               bit [3:0] step;
               integer host_op, pair_flag, pair_total, pair_zeros, pair_ones, pair_unknowns;
               bit pair_multiple;
