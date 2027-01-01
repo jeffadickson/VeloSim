@@ -12,10 +12,10 @@
   - Functions: `eval_p0` 6%, `_settle_after` 4%, `void vsim_rt::mark_changed<false, Vt::NbaRegs0, 1717ul, 1716ul>` 2%
   - 1.2%, line `452325: const bool _vsTrig1 = (((_fell & 0x1ULL)) != 0);`
   - 0.7%, line `87390: s13901_rs1_rev = vsim_rt::vsim_stream_rl<65>(vsim_rt::Wide<65>::zero().put_wide(0, s13858_data_o_325), `
-- **HammerBlade** behind Verilator since 2026-12-26, last run 2026-12-31: 0.39 of Verilator's speed
-  - Functions: `_settle_after` 8%, `eval_p0` 5%, `_settle_part244` 2%
-  - 0.4%, line `380078: const bool t4 = (((_fell & 0x4ULL)) != 0);`
-  - 0.4%, line `380077: const bool t3 = (((_rose & 0x4ULL)) != 0);`
+- **HammerBlade** behind Verilator since 2026-12-26, last run 2027-01-01: 0.40 of Verilator's speed
+  - Functions: `_settle_after` 8%, `eval_p0` 4%, `_settle_part245` 2%
+  - 0.6%, line `363822: for (int _it = 0; _run[244] | _run[245] | _run[246] | _run[247] | _run[248] | _run[249] | _run[250] | `
+  - 0.4%, line `31465: ++_sva_pass_count;`
 - **XiangShan** behind Verilator since 2026-12-25, last run 2027-01-01: 0.82 of Verilator's speed
   - Functions: `void vsim_rt::commit_groups<true, Vt::NbaRegs0, 1130ul, 67258ul, 23140ul>` 12%, `mark_readers<unsigned int, 195392UL, 67258UL, 23140UL>` 3%, `to_ullong` 2%
   - 0.4%, line `1538502: _now255320_ = static_cast<uint8_t>(static_cast<uint64_t>(((static_cast<uint64_t>((static_cast<uint64_`
