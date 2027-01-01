@@ -16,9 +16,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | FFT-parallel | 64 points, 1 block per clock | 475.4K | 674.6K | 1.42x faster (uncertain) | -2% | skipped | same |
 | PicoRV32 | Dhrystone | 3.69M | 5.42M | 1.47x faster (uncertain) | -2% | skipped | same |
 | NoC-8x8 | random flits through 64 routers | 47.5K | 69.8K | 1.47x faster (uncertain) | -3% | skipped | same |
-| VeeR-EL2 | cmark | 112.3K | 165.8K | 1.48x faster (uncertain) | -3% | skipped | not compared |
+| VeeR-EL2 | cmark | 112.3K | 165.8K | 1.48x faster (uncertain) | -3% | skipped | same |
 | biRISC-V | sorting, CRC, matrices, primes | 1.11M | 1.64M | 1.48x faster (uncertain) | -6% | skipped | same |
 | JPEG | decodes a 256 x 192 picture | 1.81M | 2.74M | 1.51x faster (uncertain) | -4% | skipped | same |
+| VeeR-EH2 | cmark | 49.5K | 76.9K | 1.55x faster (uncertain) | -7% | skipped | not compared |
 | FFT-stream | 1024 points, 1 sample per clock | 3.47M | 5.87M | 1.69x faster (uncertain) | -4% | skipped | same |
 | RV32I | Fibonacci loop | 4.29M | 7.30M | 1.70x faster (uncertain) | -3% | skipped | same |
 | Ethernet10G | random packets, two clocks | 1.48M | 2.73M | 1.84x faster (uncertain) | -3% | skipped | same |
@@ -71,6 +72,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - biRISC-V (10.6 MB): wavetools same in 0.20 s, WaveForge same in 0.07 s. Values written twice at one time: VeloSim 0, Verilator 0
 - Ibex (13.1 MB): wavetools same in 0.20 s, WaveForge same in 0.06 s. Values written twice at one time: VeloSim 0, Verilator 0
 - HummingbirdV2-E203 (3.8 MB): wavetools same in 0.52 s, WaveForge same in 0.31 s. Values written twice at one time: VeloSim 0, Verilator 0
+- VeeR-EL2 (62.2 MB): wavetools same in 3.16 s, WaveForge same in 0.78 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -170,6 +172,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 2.7%, line `111479: N0.s41844_rdata = static_cast<uint64_t>((static_cast<uint64_t>(vsim_map_rd(a41863_mem, static_cast<uin`
   - 0.8%, line `49921: for (int32_t _i27678 = 0; _i27678 <= 255; _i27678 += 1) {`
   - 0.7%, line `49898: for (int32_t _i27679 = 0; _i27679 <= 255; _i27679 += 1) {`
+- **VeeR-EH2**: `_settle_part77` 6% (was 6%), `mark_readers<unsigned short, 9728UL, 4227UL, 4427UL>` 3% (was 4%), `void vsim_rt::commit_groups<false, Vt::NbaRegs0, 594ul, 4227ul, 4427ul>` 3% (was 2%), `_settle_after` 3% (was 3%), `eval_p0` 3% (was 5%)
+  - 0.8%, line `204217: N0.s73490_memdata = static_cast<uint64_t>((static_cast<uint64_t>(vsim_map_rd(a73489_mem, static_cast<u`
+  - 0.5%, line `184578: _now75548_ = static_cast<uint8_t>(((((~((static_cast<uint64_t>(s39730_mcountinhibit) >> 3) & 1ULL)) & `
+  - 0.4%, line `184037: _now40472_ = static_cast<uint32_t>((static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>(((`
 
 ## Uncertain timings
 
@@ -197,5 +203,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - XiangShan: Windows was 36% busy before the runs, Windows was 43% busy after the runs, Windows was up to 36% busy between the runs
 - HummingbirdV2-E203: Windows was 29% busy before the runs, Windows was 31% busy after the runs, Windows was up to 40% busy between the runs
 - VeeR-EL2: Windows was 43% busy before the runs, Windows was 38% busy after the runs, Windows was up to 41% busy between the runs
+- VeeR-EH2: Windows was 34% busy before the runs, Windows was 32% busy after the runs, Windows was up to 40% busy between the runs
 
 The run was still going when this was written.
