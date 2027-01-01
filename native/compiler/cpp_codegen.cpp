@@ -38693,6 +38693,18 @@ template<class... A> void printf(const char* form, A... args) { std::printf(form
             names.next() += "    rt.add_sig(" + std::to_string(s->scope_idx) + ", \"" + cstr(s->sv_name) + "\", " + ptr_arg + ", " +
                  std::to_string(s->w) + ", " + std::to_string(s->dir) + ", " + (s->sgn ? "true" : "false") + ", " + std::to_string(s->left_range) + ", " +
                  std::to_string(s->right_range) + ", " + (s->has_range ? "true" : "false") + ", nullptr, " + (s->top_port ? "false" : "true") + ");\n";
+            if (!state && opts_.emit_vpi && target->forced && sampled_drivers_.contains(target)) {
+                const std::string id = std::to_string(target->id);
+                const std::string all = target->w > 64 ? "~" + ty(target->w) + "{}" : lit(maskv(target->w));
+                names.group += "    rt.net_forces[rt.sigs.back().ptr] = [this](bool on) {\n";
+                if (force_links_.contains(target->id) || force_exprs_.contains(target->id))
+                    names.group += "      _force_from" + id + " = -1;\n";
+                if (force_slice_ids_by_sig_.contains(target->id) && slice_force_clears_.contains(target->id))
+                    names.group += "      _sf_clear" + id + "(0, " + std::to_string(target->w) + ");\n";
+                names.group += "      _force_set = true; ++vsim_rt::g_host_writes;\n"
+                    "      if (on) { fv" + id + " = this->" + target->cpp + "; fz" + id + " = " + all + "; }\n"
+                    "      else { fz" + id + " = {}; _force_settle(); }\n    };\n";
+            }
             if (s->trace_off) names.group += "    rt.sigs.back().traceable = false;\n";
             if (s->vkind) names.group += "    rt.sigs.back().kind = " + std::to_string(s->vkind) + ";\n";
             if (s->vkind == 2) names.group += "    rt.sigs.back().str_ptr = &this->" + target->cpp + ";\n";

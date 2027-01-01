@@ -27,6 +27,7 @@ static class DriverChecks
         text.AppendLine($$"""
               wire busy = $countdrivers(bus);
               integer flag, total, zeros, ones, unknowns, multiple;
+            `ifndef HUNTER_DRIVER_VPI
               task report;
                 begin
                   multiple = $countdrivers(bus, flag, total, zeros, ones, unknowns);
@@ -37,18 +38,24 @@ static class DriverChecks
               initial begin
             """);
         text.AppendLine(four ? "    $write(\"DRIVERS4\");" : "    $write(\"DRIVERS\");");
+        // Timed four-state processes cannot run with VPI. Let the host
+        // advance the same stimuli through a combinational table instead.
+        var replay = new StringBuilder();
         char? forced = null;
         for (int step = 0; step < 12; step++)
         {
+            int command = 0;
             if (step is 3 or 6 or 8)
             {
                 char force = four && step == 6 ? 'x' : four && step == 8 ? 'z' : (char)('0' + random.Between(0, 1));
                 text.AppendLine($"    force bus = 1'b{force};");
+                command = force;
                 forced = force;
             }
             if (step == 9)
             {
                 text.AppendLine("    release bus;");
+                command = 'r';
                 forced = null;
             }
             string values = new(Enumerable.Range(0, count).Select(i => step switch
@@ -71,12 +78,29 @@ static class DriverChecks
                 expected.Append(forced ?? resolved);
             }
             string mask = new(values.Select(v => v == 'z' ? '0' : '1').ToArray());
-            text.AppendLine($"    enabled = {count}'b{mask}; data = {count}'b{values.Replace('z','0')};");
+            string drive = $"enabled = {count}'b{mask}; data = {count}'b{values.Replace('z','0')};";
+            text.AppendLine($"    {drive}");
+            replay.AppendLine($"      {step}: begin {drive} host_op = {command}; end");
             text.AppendLine("    #1; report();");
         }
         text.AppendLine("    $display; $finish;");
         text.AppendLine("  end");
-        text.AppendLine("endmodule");
+        text.AppendLine("""
+            `else
+              bit [3:0] step;
+              integer host_op;
+              always_comb multiple = $countdrivers(bus, flag, total, zeros, ones, unknowns);
+              always_comb begin
+                case (step)
+            """);
+        text.Append(replay);
+        text.AppendLine("""
+                  default: begin enabled = 0; data = 0; host_op = 0; end
+                endcase
+              end
+            `endif
+            endmodule
+            """);
         return expected.AppendLine().Append(text).ToString();
     }
 }

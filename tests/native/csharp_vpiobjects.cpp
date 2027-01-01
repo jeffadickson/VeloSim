@@ -97,12 +97,19 @@ static int check(Vt& model) {
     CHECK(array.value.integers[0] == 1 && array.value.integers[1] == 2);
 
     vpiHandle net = find("t.net");
+    CHECK(read(find("t.net_forced")) == 0);
     write(net, 0xf0, vpiForceFlag);
     CHECK(!vpi_chk_error(nullptr));
     write(narrow, 1, vpiForceFlag);
     CHECK(vpi_chk_error(nullptr));
     model.eval();
     CHECK(read(net) == 0xf0);
+    CHECK(read(find("t.net_forced")) == 1 && read(find("t.sources")) == 1 && read(find("t.drive_one")) == 1);
+    write(find("t.driver"), 0);
+    model.eval();
+    CHECK(read(net) == 0xf0 && read(find("t.net_forced")) == 1 && read(find("t.drive_zero")) == 1);
+    write(find("t.driver"), 0x0f);
+    model.eval();
     model.clk = 1;
     model.eval();
     CHECK(read(find("t.seen")) == 1 && read(find("t.assigned")) == 0x0f);
@@ -111,6 +118,8 @@ static int check(Vt& model) {
     vpi_put_value(net, &back, nullptr, vpiReleaseFlag);
     CHECK(read(net) == 0x0f && back.value.integer == 0x0f);
 
+    model.eval();
+    CHECK(read(find("t.net_forced")) == 0 && read(find("t.drive_one")) == 1);
     CHECK(read(find("limits::DEPTH")) == 5);
     v.format = vpiStringVal;
     vpi_get_value(find("t.NAME"), &v);

@@ -136,3 +136,10 @@ Endings in 36 check two-state drive enables and a VeloSim partner.
 Both compare with counts calculated by the generator, skip external
 simulators and keep the whole design on failure. The expected line starts
 with DRIVERS4 or DRIVERS. See tools/RandomDesigns/README.md for its fields.
+
+Hunter also replays these designs through flat VPI with the same expected
+line. In the second build it defines `HUNTER_DRIVER_VPI` so the design
+publishes commands instead of executing SV force and release. The host
+in `driver_host.cpp` applies the command between a source change and the
+next report. A difference in this replay is filed as `driver-vpi`.
+Saved designs from before the command channel still run the SV check.
