@@ -10,6 +10,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | Servant | cmark | 2.74M | 3.07M | 1.12x faster (uncertain) | -2% | skipped | same |
 | CVFPU | random double and single precision operations | 809.9K | 1.03M | 1.27x faster (uncertain) | -4% | skipped | same |
 | Ibex | sorting, CRC, matrices, primes | 2.11M | 2.76M | 1.31x faster (uncertain) | -3% | skipped | same |
+| HummingbirdV2-E203 | cmark | 502.4K | 663.2K | 1.32x faster (uncertain) | -5% | skipped | not compared |
 | VeeR-EH1 | cmark | 175.4K | 242.5K | 1.38x faster (uncertain) | -5% | skipped | same |
 | XuanTie-E902 | cmark | 331.5K | 458.9K | 1.38x faster (uncertain) | -5% | skipped | same as Verilator -O0 |
 | FFT-parallel | 64 points, 1 block per clock | 475.4K | 674.6K | 1.42x faster (uncertain) | -2% | skipped | same |
@@ -159,6 +160,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.4%, line `1538502: _now255320_ = static_cast<uint8_t>(static_cast<uint64_t>(((static_cast<uint64_t>((static_cast<uint64_`
   - 0.3%, line `1377452: _now83475_ = vsim_rt::WideJoin<4096>().u64(0, 64, (static_cast<uint64_t>(s79265_data_next_0) | (stati`
   - 0.2%, line `1375649: _now83442_ = static_cast<uint8_t>(((((((((((((((((((((((R0.s78839_data).bit(static_cast<int64_t>(stat`
+- **HummingbirdV2-E203**: `_settle_part38` 9% (was 7%), `_settle_part35` 8% (was 8%), `_settle_part37` 8% (was 6%), `_settle_part39` 7% (was 9%), `_dispatch0_0` 7% (was 7%)
+  - 1.0%, line `13971: _coro_sched.call_after(_coro_now(), 2ULL, [](void* m) { static_cast<_Self*>(m)->_clock_1(); }, this, _c`
+  - 0.7%, line `13836: _settle();`
+  - 0.7%, line `140567: if ((_left != 1 && (_left || _coro_nba_pending || _coro_sched.busy)) || _sva_ticked || _sva_pending) _`
 
 ## Uncertain timings
 
@@ -184,5 +189,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - biRISC-V: Windows was 32% busy before the runs, Windows was 39% busy after the runs, Windows was up to 54% busy between the runs
 - Ibex: Windows was 33% busy before the runs, Windows was 32% busy after the runs, Windows was up to 40% busy between the runs
 - XiangShan: Windows was 36% busy before the runs, Windows was 43% busy after the runs, Windows was up to 36% busy between the runs
+- HummingbirdV2-E203: Windows was 29% busy before the runs, Windows was 31% busy after the runs, Windows was up to 40% busy between the runs
 
 The run was still going when this was written.
