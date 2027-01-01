@@ -46,6 +46,13 @@ int main() {
     PLI_INT32 indices[] = {2, 2};
     const auto cell = table ? vpi_handle_by_multi_index(table, 2, indices) : nullptr;
     if ((table || tap) && (!selected || !tap || !cell || signal("t.table_bits[2][2]") != cell)) return 20;
+    const auto low = table ? vpi_handle_by_index(table, 1) : nullptr;
+    const auto high = table ? vpi_handle_by_index(table, 2) : nullptr;
+    if (table && (!low || !high || low != signal("t.table_bits[1]") || vpi_get(vpiSize, low) != width ||
+                  vpi_handle_by_index(high, 2) != cell || vpi_handle(vpiParent, cell) != high)) return 24;
+    const auto row_tap = signal("t.row_tap"); // Absent on older replays.
+    if (row_tap && !low) return 24;
+    int held_row = -1;
     BitChanges changes;
     int previous = vpi0; // The first stimulus disables every source.
     vpiHandle subscription = nullptr;
@@ -74,6 +81,15 @@ int main() {
         vpi_put_value(step, &v, nullptr, vpiNoDelay);
         if (vpi_chk_error(nullptr)) return 2;
         model.eval();
+        // Drive a different pattern on each force and hold it across
+        // source changes, independently of the upper row's bit force.
+        if (row_tap && i % 3 != 1) {
+            held_row = i % 3 == 0 ? ((i * 7 + 1) & ((1 << width) - 1)) : -1;
+            v.value.integer = held_row;
+            vpi_put_value(low, &v, nullptr, held_row < 0 ? vpiReleaseFlag : vpiForceFlag);
+            if (vpi_chk_error(nullptr)) return 25;
+            model.eval();
+        }
         const int action = get("t.host_op");
         if (action) {
             v.format = vpiScalarVal;
@@ -135,7 +151,16 @@ int main() {
             if (cell) {
                 vpi_get_value(tap, &v);
                 if (vpi_chk_error(nullptr) || v.value.scalar != expected) return 22;
-                if (get("t.table_bits[1][2]") != (1 ^ ((enabled >> (width - 2)) & 1))) return 23;
+                const int expected_row = held_row >= 0 ? held_row : (~enabled & ((1 << width) - 1));
+                if (get("t.table_bits[1][2]") != ((expected_row >> (width - 2)) & 1)) return 23;
+                if (get("t.table_bits[1]") != expected_row || (row_tap && get("t.row_tap") != expected_row)) return 26;
+                // Every other upper bit must follow its source, even when
+                // the selected bit is forced to X or Z.
+                for (int k = 1; k <= width; ++k) {
+                    if (k == 2) continue;
+                    vpi_get_value(vpi_handle_by_index(high, k), &v);
+                    if (vpi_chk_error(nullptr) || v.value.scalar != ((enabled >> (width - k)) & 1)) return 27;
+                }
             }
             // Poll only at the report boundary. Intermediate driver changes
             // beneath a force must not become visible bit notifications.

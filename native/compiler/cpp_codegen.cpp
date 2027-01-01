@@ -38717,16 +38717,16 @@ template<class... A> void printf(const char* form, A... args) { std::printf(form
             if (!state && opts_.emit_vpi && target->forced && target->is_net && !target->vkind) {
                 const std::string id = std::to_string(target->id), val = "this->" + target->cpp;
                 const std::string all = target->w > 64 ? "~" + ty(target->w) + "{}" : lit(maskv(target->w));
-                names.group += "    rt.net_forces[rt.sigs.back().ptr].apply = [this](int _op, int64_t _bit) {\n"
+                names.group += "    rt.net_forces[rt.sigs.back().ptr].apply = [this](int _op, int64_t _bit, uint32_t _count) {\n"
                     "      if (_op == vpiNoDelay) { " + val + " = (" + val + " & ~fz" + id + ") | (fv" + id + " & fz" + id + "); return; }\n"
                     "      auto _mask = " + all + ";\n";
                 if (target->w > 64)
-                    names.group += "      if (_bit >= 0) { _mask = {}; _mask.w[_bit / 64] = 1ULL << (_bit % 64); }\n";
-                else names.group += "      if (_bit >= 0) _mask = 1ULL << _bit;\n";
+                    names.group += "      if (_bit >= 0) { _mask = {}; for (uint32_t _i = 0; _i < _count; ++_i) _mask.w[(_bit + _i) / 64] |= 1ULL << ((_bit + _i) % 64); }\n";
+                else names.group += "      if (_bit >= 0) _mask = (~0ULL >> (64 - _count)) << _bit;\n";
                 if (force_links_.contains(target->id) || force_exprs_.contains(target->id))
                     names.group += std::string("      ") + (target->w == 1 ? "" : "if (_bit < 0) ") + "_force_from" + id + " = -1;\n";
                 if (slice_force_clears_.contains(target->id))
-                    names.group += "      _sf_clear" + id + "(_bit < 0 ? 0 : _bit, _bit < 0 ? " + std::to_string(target->w) + " : 1);\n";
+                    names.group += "      _sf_clear" + id + "(_bit < 0 ? 0 : _bit, _bit < 0 ? " + std::to_string(target->w) + " : _count);\n";
                 const std::string active = nz("fz" + id, target->w);
                 if (host_only_nets_.contains(target)) names.group += "      const bool _was = " + active + ";\n";
                 names.group += "      _force_set = true; ++vsim_rt::g_host_writes;\n"
