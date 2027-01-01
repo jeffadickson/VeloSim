@@ -49,6 +49,7 @@ public static class Variation
 
     public static string Of(string s, BigInteger seed)
     {
+        if (s.StartsWith(SystemChecks.Prefix, StringComparison.Ordinal)) return SystemChecks.Design(seed, s.Contains("// system functions, four-state", StringComparison.Ordinal));
         if (s.StartsWith(NameChecks.Prefix, StringComparison.Ordinal)) return NameChecks.Design(seed);
         // Vary the table and its expected literals together.
         if (s.StartsWith("// lookup checks,") && s.Contains(", with array-refs", StringComparison.Ordinal)) return LookupChecks.ArrayRefs(seed);

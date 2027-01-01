@@ -486,7 +486,7 @@ bool Planner::can_cover(Node* n) {
     }
     if (n->object_type() == OT::MethodFuncCall) return false;
     if (n->object_type() == OT::SysFuncCall) {
-        static const std::set<std::string> varying = {"$time", "$stime", "$realtime", "$random", "$urandom", "$urandom_range"};
+        static const std::set<std::string> varying = {"$mti_random", "$mti_dist_uniform", "$simtime", "$abstime", "$time", "$stime", "$realtime", "$random", "$urandom", "$urandom_range"};
         if (varying.contains(n->name())) return false;
     }
     if (const Node* actual = ref(n, "Actual_group")) {
@@ -805,7 +805,7 @@ std::string Planner::text(Node* n, uint32_t context, bool real) {
         case OT::FuncCall: case OT::SysFuncCall: {
             std::string out = n->name() + "(";
             // These take real numbers.
-            static const std::set<std::string> math = {"$abs", "$ln", "$log10", "$exp", "$sqrt", "$pow", "$floor", "$ceil", "$sin", "$cos", "$tan", "$asin",
+            static const std::set<std::string> math = {"$min", "$max", "$abs", "$ln", "$log10", "$exp", "$sqrt", "$pow", "$floor", "$ceil", "$sin", "$cos", "$tan", "$asin",
                 "$acos", "$atan", "$atan2", "$hypot", "$sinh", "$cosh", "$tanh", "$asinh", "$acosh", "$atanh"};
             const bool reals = math.contains(n->name());
             const uint32_t width = n->name() == "$bitstoreal" ? 64 : 0;

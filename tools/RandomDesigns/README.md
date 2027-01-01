@@ -423,3 +423,21 @@ that use tables include the same checks unless generated with `--plain`.
 Verilator runs the portable subset in mixed comparisons. The unpacked record,
 bounds and side-effect checks run on VeloSim only because Verilator 5.050
 can crash on the unpacked lookup or wrap out-of-range indices.
+
+### Icarus system functions
+
+Run `generator compare 16 19 --with system-functions --against trace,save,nofold`.
+The C# generator writes one expected SYSTEM line as a comment. The checker
+compares the entire transcript, including missing or extra output. To vary
+a case, use `generator vary t.sv 116` to recompute both inputs and answers.
+
+The answers use integer arithmetic for quarter units and picosecond ticks,
+the generated width and declared signedness, the bytes written and expected
+EOF, and direct modular powers for the first two legacy MT19937 draws.
+No simulator supplies expected values. Each model writes and reopens
+`system.dat` in its own run directory. Run standalone designs in a scratch
+directory because opening for write truncates that file.
+
+On Linux run `python3 test_system_functions.py` with VFE and READER set.
+It disables Verilator, checks variation, then injects faults in the math,
+time, append, random, type and transcript checks and verifies the saved cases.
