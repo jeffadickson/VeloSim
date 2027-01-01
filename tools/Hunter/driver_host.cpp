@@ -4,6 +4,18 @@
 #include "Vt.h"
 #include <cstdio>
 
+struct BitChanges {
+    int count = 0;
+    int level = -1;
+};
+
+static PLI_INT32 bit_changed(p_cb_data data) {
+    auto& changes = *reinterpret_cast<BitChanges*>(data->user_data);
+    ++changes.count;
+    changes.level = data->value && data->value->format == vpiScalarVal ? data->value->value.scalar : -1;
+    return 0;
+}
+
 int main() {
     VerilatedContext context;
     Vt model(&context);
@@ -29,6 +41,21 @@ int main() {
     const auto selected = observed ? vpi_handle_by_index(observed, 2) : nullptr;
     const int width = observed ? vpi_get(vpiSize, observed) : 0;
     if ((consumer || observed) && (!consumer || !selected || width < 3 || width > 7)) return 13;
+    BitChanges changes;
+    int previous = vpi0; // The first stimulus disables every source.
+    vpiHandle subscription = nullptr;
+    if (selected) {
+        s_vpi_value value{};
+        value.format = vpiScalarVal;
+        s_cb_data cb{};
+        cb.reason = cbValueChange;
+        cb.obj = selected;
+        cb.cb_rtn = bit_changed;
+        cb.value = &value;
+        cb.user_data = reinterpret_cast<PLI_BYTE8*>(&changes);
+        subscription = vpi_register_cb(&cb);
+        if (!subscription || vpi_chk_error(nullptr)) return 17;
+    }
     int forced = -1;
 #ifdef DRIVER_FOUR
     std::printf("DRIVERS4");
@@ -96,6 +123,13 @@ int main() {
             v.format = vpiScalarVal;
             vpi_get_value(consumer, &v);
             if (vpi_chk_error(nullptr) || v.value.scalar != expected) return 16;
+            // Poll only at the report boundary. Intermediate driver changes
+            // beneath a force must not become visible bit notifications.
+            const bool changed = expected != previous;
+            if (VerilatedVpi::callValueCbs() != changed || VerilatedVpi::callValueCbs() ||
+                changes.count != int(changed) || (changed && changes.level != expected)) return 18;
+            previous = expected;
+            changes = {};
         }
         std::printf(" %d%d%d%d%d%d%d", get("t.multiple"), get("t.flag"), get("t.total"),
                     get("t.zeros"), get("t.ones"), get("t.unknowns"), get("t.busy"));
@@ -113,6 +147,7 @@ int main() {
 #endif
     }
     std::puts("");
+    if (subscription && !vpi_remove_cb(subscription)) return 19;
     model.final();
     return context.gotError();
 }

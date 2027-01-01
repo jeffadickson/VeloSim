@@ -4,6 +4,46 @@
 #include <cstdio>
 #include <cstdint>
 
+struct Watch {
+    vpiHandle bit;
+    int format = vpiScalarVal;
+    int count = 0;
+    int level = -1;
+    uint64_t time = 0;
+};
+
+static PLI_INT32 changed(p_cb_data cb) {
+    auto& watch = *reinterpret_cast<Watch*>(cb->user_data);
+    ++watch.count;
+    watch.level = -1;
+    if (cb->obj != watch.bit) return 0;
+    if (!cb->value && !watch.format) watch.level = vpiSuppressVal;
+    if (cb->value && cb->value->format == watch.format) {
+        if (watch.format == vpiScalarVal) watch.level = cb->value->value.scalar;
+        if (watch.format == vpiVectorVal && cb->value->value.vector) {
+            const auto data = cb->value->value.vector[0];
+            watch.level = data.bval ? (data.aval ? vpiX : vpiZ) : (data.aval ? vpi1 : vpi0);
+        }
+    }
+    if (cb->time) watch.time = (uint64_t(cb->time->high) << 32) | cb->time->low;
+    return 0;
+}
+
+static vpiHandle subscribe(Watch& watch) {
+    s_vpi_value value{};
+    value.format = watch.format;
+    s_vpi_time time{};
+    time.type = vpiSimTime;
+    s_cb_data cb{};
+    cb.reason = cbValueChange;
+    cb.cb_rtn = changed;
+    cb.obj = watch.bit;
+    cb.user_data = reinterpret_cast<PLI_BYTE8*>(&watch);
+    cb.value = watch.format ? &value : nullptr;
+    cb.time = &time;
+    return vpi_register_cb(&cb);
+}
+
 int main() {
     VerilatedContext context;
     Vt model(&context);
@@ -75,6 +115,44 @@ int main() {
     if (!put("t.internal_byte", 0x33, vpiNoDelay)) return 70;
     model.eval();
     if (!put("t.plain", 0, vpiReleaseFlag) || get("t.plain") != 0x33) return 71;
+    Watch high{signal("t.plain_wide[87]")}, ascending{signal("t.fixed_value[2]")};
+    Watch vector{high.bit, vpiVectorVal}, notify{high.bit, 0};
+    const auto first = subscribe(high);
+    if (!first || vpi_chk_error(nullptr)) return 72;
+    const auto second = subscribe(ascending);
+    if (!second || vpi_chk_error(nullptr) || VerilatedVpi::callValueCbs()) return 73;
+    const auto third = subscribe(vector);
+    const auto fourth = subscribe(notify);
+    if (!third || !fourth) return 82;
+    context.time(0x100000007ULL);
+    auto poll = [&](bool expected) {
+        model.eval();
+        if (VerilatedVpi::callValueCbs() != expected || VerilatedVpi::callValueCbs()) return false;
+        return vector.count == high.count && vector.level == high.level &&
+               notify.count == high.count && (!notify.count || notify.level == vpiSuppressVal);
+    };
+    // Bit 86 changes. Watching 87 must stay quiet.
+    if (!put("t.internal_byte", 0x73, vpiNoDelay) || !poll(false)) return 74;
+    if (!put("t.plain_wide[87]", 1, vpiForceFlag) || !poll(true) ||
+        high.count != 1 || high.level != vpi1 || high.time != context.time() || ascending.count) return 75;
+    if (!put("t.internal_byte", 0xb3, vpiNoDelay) || !poll(false) ||
+        !put("t.plain_wide[87]", 0, vpiReleaseFlag) || !poll(false)) return 76;
+    if (!put("t.internal_byte", 0x33, vpiNoDelay) || !poll(true) || high.count != 2 || high.level != vpi0) return 77;
+#ifdef TEST_FLAT_FOUR_STATE
+    for (int level : {vpiZ, vpiX, vpi1, vpiX, vpiZ}) {
+        s_vpi_value v{};
+        v.format = vpiScalarVal;
+        v.value.scalar = level;
+        vpi_put_value(high.bit, &v, nullptr, vpiForceFlag);
+        if (vpi_chk_error(nullptr) || !poll(true) || high.level != level) return 78;
+    }
+    if (!put("t.plain_wide[87]", 0, vpiReleaseFlag) || !poll(true) || high.level != vpi0 || high.count != 8) return 79;
+#endif
+    const int before = high.count;
+    if (!vpi_remove_cb(third) || !vpi_remove_cb(fourth) || !vpi_remove_cb(first) || !put("t.internal_byte", 0xff, vpiNoDelay) || !poll(false) ||
+        !put("t.fixed_value[2]", 0, vpiForceFlag) || !poll(true) || ascending.count != 1 ||
+        ascending.level != vpi0 || high.count != before) return 80;
+    if (!vpi_remove_cb(second) || !put("t.fixed_value[2]", 0, vpiReleaseFlag) || !poll(false)) return 81;
     model.final();
     std::puts("FLAT_OK");
 }

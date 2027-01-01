@@ -2,6 +2,36 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Value-change callbacks on flat VPI net bits
+
+Rebuild C++ models, hosts and runtime precompiled headers against the
+same velosim_verilated.hpp. No UHDM, front-end or generator change.
+Hunter compiles tools/Hunter/driver_host.cpp for driver replay. Keep
+that source in sync with the runtime on each test machine.
+
+The old vpi_register_cb rejected HK_NET_BIT on both backends (exit 72
+in the new test). Runtime::read_net_bit uses the already checked storage
+offset from the canonical bit handle. Narrow two-state values may occupy
+only one byte. Wider storage and Gen4 planes use 64-bit words. Read just
+the selected word, encode the two state planes as A | (B << 1), and use
+that same encoding for vpi_get_value and callback payloads. This keeps
+X distinct from Z. Capture a baseline at registration, then update it
+before calling user code. An explicit VerilatedVpi::callValueCbs poll
+reports only the visible change since the last sample. It cannot see
+a pulse that starts and ends between polls. This applies to existing
+flat net-bit handles. The separate object VPI API is unchanged.
+
+Run the native flatnets and flatnets_4state probes for scalar, vector
+and no-value subscriptions on bit 87, adjacent changes, ascending
+indices, high time words, removal, force and release. Both passed
+GCC address and undefined-behavior sanitizers on Linux. To exercise
+Hunter, use endings 30 and 36 without Verilator. At each report the
+host predicts the change on observed[2] from enabled and the current
+force, then polls twice. Expect at most one delivery. An inverted
+callback payload injected in a scratch runtime caused host exit 18
+for both seeds. Older designs with no observed wire skip this check.
+Windows and ARM have not been exercised here.
+
 ## Flat VPI forces on ordinary driven nets
 
 Use velosim-frontend main. Rebuild the reader, compiler, runtime
@@ -64,7 +94,7 @@ one-dimensional packed vectors on these tracked nets. Test publicflat
 and publicflat_4state for mixed replacement and release, live sources,
 ascending indices, [4:4], bits 77 through 79, X/Z, immediate and
 queued writes. The object API is separate. This does not implement
-general bit callbacks, part selects, multidimensional handles, VPI bit
+part selects, multidimensional handles, VPI bit
 access on arbitrary untracked nets, or four-state variable forces and
 timed startup with VPI.
 
