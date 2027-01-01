@@ -520,7 +520,10 @@ void find_counted_nets() {
         const auto args = lst(call, "Tf_call_args");
         if (args.empty()) continue;
         cur_scope_ = call->parent;
-        if (Sig* s = quietly([&] { return z_base(args[0]); })) sampled_drivers_.try_emplace(s);
+        if (Sig* s = quietly([&] { return z_base(args[0]); })) {
+            sampled_drivers_.try_emplace(s);
+            if (opts_.emit_vpi && !s->local && s->is_net) s->forced = any_force_ = true;
+        }
     }
     cur_scope_ = saved;
 }

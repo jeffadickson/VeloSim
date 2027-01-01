@@ -3296,6 +3296,9 @@ struct Runtime {
     std::set<int32_t> dump_roots; // Scopes named by $dumpvars. Empty means the whole design.
     std::string model_name; // Host-chosen name of the C++ model, or empty.
     std::vector<SigDesc> sigs;
+    // Only nets observed by $countdrivers need to forward flat VPI forces
+    // to the resolver. Key by storage so hierarchical aliases share the hook.
+    std::unordered_map<void*, std::function<void(bool)>> net_forces;
     std::vector<ArrDesc> arrs;
     std::unordered_map<std::string, int32_t> sig_names;
     std::unordered_map<std::string, int32_t> arr_names;
@@ -3323,7 +3326,7 @@ struct Runtime {
         eval_fn = std::move(ev);
         owner = who;
         product = prod ? prod : "VeloSim";
-        scopes.clear(); sigs.clear(); arrs.clear(); sig_names.clear(); arr_names.clear(); scope_names.clear();
+        net_forces.clear(); scopes.clear(); sigs.clear(); arrs.clear(); sig_names.clear(); arr_names.clear(); scope_names.clear();
         // The heap holds raw pointers into dyn, including callbacks registered before any model attached.
         static_cast<void>(timer_heap.try_clear());
         sig_h.clear(); scope_h.clear(); arr_h.clear(); word_h.clear(); canon.clear(); dyn.clear(); cbs.clear(); pending.clear(); err.clear();
@@ -3332,7 +3335,7 @@ struct Runtime {
         if (owner != who) return;
         owner = nullptr; ctx = nullptr; eval_fn = nullptr; model_name.clear(); dump_roots.clear(); dyn.clear(); cbs.clear(); pending.clear(); static_cast<void>(timer_heap.try_clear());
         sig_h.clear(); scope_h.clear(); arr_h.clear(); word_h.clear(); canon.clear(); sigs.clear(); arrs.clear(); scopes.clear();
-        sig_names.clear(); arr_names.clear(); scope_names.clear();
+        net_forces.clear(); sig_names.clear(); arr_names.clear(); scope_names.clear();
     }
     int32_t add_scope(const char* name, const char* def, int32_t parent, bool is_pkg = false, int32_t timeunit = INT32_MIN, int32_t timeprec = INT32_MIN) {
         ScopeDesc s; s.name = name; s.def = def; s.parent = parent; s.is_pkg = is_pkg;
@@ -6244,7 +6247,12 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
     }
     if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].is_param) { set_err("cannot write a parameter"); return nullptr; }
     if (flags == vpiReleaseFlag) {
-        if (h->kind == HK_SIG) rt.sigs[static_cast<size_t>(h->a)].forced = false;
+        if (h->kind == HK_SIG) {
+            auto& sd = rt.sigs[static_cast<size_t>(h->a)];
+            if (std::exchange(sd.forced, false)) {
+                if (auto it = rt.net_forces.find(sd.ptr); it != rt.net_forces.end()) it->second(false);
+            }
+        }
         return nullptr;
     }
     if (flags == vpiInertialDelay) {
@@ -6279,6 +6287,7 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
             if (!put_value(sv, value)) return nullptr;
             sd.forced = true;
             v_write_ab(v, sd.force_a.data(), sd.force_b.data());
+            if (auto it = rt.net_forces.find(sd.ptr); it != rt.net_forces.end()) it->second(true);
             return nullptr;
         }
     }

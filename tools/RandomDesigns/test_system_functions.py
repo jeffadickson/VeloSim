@@ -66,7 +66,7 @@ os.execvp(cmd[0], cmd + sys.argv[1:])
         print(seed, "detected", new)
 
     for seed, partner, old, new in [
-        ("30", "four", "zeros, ones, unknowns);", "zeros, unknowns, ones);"),
+        ("30", "four", "zeros, ones, unknowns);\n      $write", "zeros, unknowns, ones);\n      $write"),
         ("31", "four", "release bus;", "force bus = 1'b1;"),
         ("32", "four", "force bus = 1'bz;", "force bus = 1'bx;"),
         ("36", "nofold", "wire busy = $countdrivers(bus);", "wire busy = 0;"),

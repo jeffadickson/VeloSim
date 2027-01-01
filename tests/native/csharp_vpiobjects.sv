@@ -25,7 +25,13 @@ module t(input clk, input [7:0] d /*verilator public_flat_rw*/,
   wire [7:0] net /*verilator public_flat_rw*/ /*verilator forceable*/;
   logic [7:0] assigned /*verilator public_flat_rw*/;
   int seen /*verilator public_flat_rd*/ = 0;
+  int net_forced /*verilator public_flat_rd*/;
+  int sources /*verilator public_flat_rd*/;
+  int drive_zero /*verilator public_flat_rd*/;
+  int drive_one /*verilator public_flat_rd*/;
+  bit multiple;
   assign net = driver;
+  always_comb multiple = $countdrivers(net[0], net_forced, sources, drive_zero, drive_one);
   assign assigned = driver;
 
   initial begin

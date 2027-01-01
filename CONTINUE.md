@@ -2,6 +2,39 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Host force and release on nets observed by $countdrivers
+
+Rebuild the native compiler and C# UHDM reader, precompiled runtime
+headers, generated models, Hunter and the RandomDesigns generator. Use
+the same C# CLI as below. No schema change. With --public-flat-rw,
+vpiForceFlag used to write the visible bits while the resolver could
+overwrite them and $countdrivers reported forced=0. The flat VPI runtime
+now calls the model's force hook for the storage of a queried net after
+a successful whole-signal force or on release. Only queried nets in VPI
+models get this extra force tracking. Gen4 restores the unforced plane.
+Two-state reruns force settling. The object VPI interface already used
+the model force mask for forceable nets.
+
+Run publicflat, publicflat_4state and vpiobjects in the native C# probes.
+Check a change of sources during force, identical-value force, re-force,
+release, bit 78 and four-state X/Z. These are whole-net VPI writes.
+Separate tests cover SV force. Four-state VPI still rejects procedural
+force and timed startup. Mixed SV and VPI ownership of a force and
+forcing a selected bit handle have not been qualified.
+
+Hunter seeds ending in 30 and 36 also build a second copy of the same
+design in host/ with HUNTER_DRIVER_VPI defined. DriverChecks emits a
+combinational table using the very same source literals. driver_host.cpp
+advances step through VPI, reads host_op (ASCII 0, 1, x, z or r, integer
+zero for no change), applies the force or release and reads the counts.
+Hunter first checks the SV run against the C# answer, then compares the
+host transcript with that checked run. Verilator is unnecessary. Keep
+both branches and the expected line in saved examples. To exercise the
+failure path, replace host_op = 114 with host_op = 48 in the replay
+only. On Linux both seeds 30 and 36 passed unmodified and both reported
+driver-vpi DIFFERENT at field 10 after this change. All three focused
+probes passed. Windows and ARM remain untested here.
+
 ## $countdrivers in both native backends
 
 Use velosim-frontend main at caf42db (PR #158) or later. Rebuild the CLI,
@@ -22,8 +55,8 @@ drive plane, including tristate enables. Select --four-state for actual
 X/Z data, X/Z forces and X counts. Gen4 uses the existing A/B planes
 and force mask. The query takes one snapshot before writing any outputs.
 A driver outside the resolver, such as a delayed assignment it cannot
-observe, must be diagnosed instead of guessed. These tests cover SV
-force/release. VPI force reporting has not been qualified.
+observe, must be diagnosed instead of guessed. See below for the separate
+host and SV force tests.
 
 Run the native tristate and netdrivers_4state probes for indexed wide
 nets, undriven nets, optional arguments, X, Z, equal drivers and release.

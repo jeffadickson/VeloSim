@@ -3444,6 +3444,14 @@ private:
             names.next() += "    rt.add_sig(" + std::to_string(s->scope_idx) + ", \"" + cstr(s->sv_name) + "\", " + value + ", " +
                  std::to_string(s->w) + ", " + std::to_string(s->dir) + ", " + BL(s->sgn) + ", " + std::to_string(s->left_range) + ", " +
                  std::to_string(s->right_range) + ", " + BL(s->has_range) + (plain4(s.get()) ? ", nullptr);\n" : ", static_cast<void*>(&this->" + s->cpp + ".b[0]));\n");
+            if (opts_.emit_vpi && s->forced && sampled_drivers_.contains(s.get())) {
+                const std::string all = LT(s->w) + "::ones()";
+                names.group += "    rt.net_forces[rt.sigs.back().ptr] = [this](bool on) {\n"
+                    "      _unfollow" + std::to_string(s->id) + "(" + all + ");\n"
+                    "      " + forced_bits4(s.get()) + " = on ? " + all + " : " + LT(s->w) + "::zero();\n"
+                    "      if (on) " + forced_value4(s.get()) + " = this->" + s->cpp + ";\n"
+                    "      else this->" + s->cpp + " = " + unforced4(s.get()) + ";\n    };\n";
+            }
             if (plain4(s.get())) names.group += "    rt.sigs.back().kind = " + std::to_string(s->vkind) + ";\n";
             if (s->vkind == 2) names.group += "    rt.sigs.back().str_ptr = &this->" + s->cpp + ";\n";
             if (s->trace_off) names.group += "    rt.sigs.back().traceable = false;\n";
