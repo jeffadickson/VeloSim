@@ -150,4 +150,8 @@ level with the preceding one and checks the count and value of
 `cbValueChange` notifications on `observed[2]`. A second poll must be
 quiet. The host returns 17 if registration fails, 18 for an incorrect
 notification and 19 if removal fails. Hunter files these as `driver-vpi`.
+The packed table replay resolves `table_bits[2][2]` by name and by
+index tuple (exit 20), applies the same force (21), checks the SV
+consumer against the predicted level (22) and checks that the opposite
+row still follows the inverted source (23). No Verilator run is needed.
 Saved designs from before the command channel still run the SV check.

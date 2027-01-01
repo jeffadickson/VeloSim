@@ -3,6 +3,7 @@
 #include "Vt.h"
 #include <cstdio>
 #include <cstdint>
+#include <string>
 
 struct Watch {
     vpiHandle bit;
@@ -153,6 +154,53 @@ int main() {
         !put("t.fixed_value[2]", 0, vpiForceFlag) || !poll(true) || ascending.count != 1 ||
         ascending.level != vpi0 || high.count != before) return 80;
     if (!vpi_remove_cb(second) || !put("t.fixed_value[2]", 0, vpiReleaseFlag) || !poll(false)) return 81;
+    // Right bounds select the least significant bit at each level.
+    const auto matrix = signal("t.matrix");
+    PLI_INT32 ij[] = {2, 5};
+    const auto cell = signal("t.matrix[2][5]");
+    if (!cell || cell != vpi_handle_by_multi_index(matrix, 2, ij) ||
+        vpi_handle(vpiParent, cell) != matrix || vpi_get(vpiType, cell) != vpiNetBit ||
+        std::string(vpi_get_str(vpiName, cell)) != "matrix[2][5]") return 83;
+    if (signal("t.matrix[2]") || signal("t.matrix[0][4]") || signal("t.matrix[2][7]") ||
+        signal("t.matrix[2][5x]") || signal("t.matrix[2][5][0]") ||
+        vpi_handle_by_multi_index(matrix, 1, ij) || vpi_handle_by_multi_index(matrix, 2, nullptr)) return 84;
+    if (!put("t.matrix[2][5]", 0, vpiForceFlag) || !poll(false) || get("t.mirror") != 0xdf ||
+        !put("t.matrix[2][5]", 0, vpiReleaseFlag) || !poll(false) || get("t.mirror") != 0xff) return 85;
+    PLI_INT32 ijk[] = {-1, 3, 8}; // storage bit 87
+    Watch cube{vpi_handle_by_multi_index(signal("t.cube"), 3, ijk)};
+    if (!cube.bit || cube.bit != signal("t.cube[-1][3][8]") ||
+        std::string(vpi_get_str(vpiFullName, cube.bit)) != "t.cube[-1][3][8]") return 86;
+    s_vpi_value index{};
+    index.format = vpiIntVal;
+    vpi_get_value(vpi_handle(vpiIndex, cube.bit), &index);
+    if (vpi_chk_error(nullptr) || index.value.integer != 8) return 90;
+    const auto sub = subscribe(cube);
+    if (!sub || !put("t.cube[-1][3][8]", 0, vpiForceFlag) || !poll(true) ||
+        cube.count != 1 || cube.level != vpi0 || get("t.cube_tap") || get("t.cube[-1][3][9]") != 1) return 87;
+#ifdef TEST_FLAT_FOUR_STATE
+    for (int level : {vpiZ, vpiX}) {
+        s_vpi_value v{};
+        v.format = vpiScalarVal;
+        v.value.scalar = level;
+        vpi_put_value(cube.bit, &v, nullptr, vpiForceFlag);
+        if (vpi_chk_error(nullptr) || !poll(true) || cube.level != level) return 88;
+    }
+#endif
+    if (!put("t.cube[-1][3][8]", 0, vpiReleaseFlag) || !poll(true) ||
+        cube.level != vpi1 || get("t.cube_tap") != 1 || !vpi_remove_cb(sub)) return 89;
+    // Sweep every storage position with a one-hot driver to catch
+    // swapped axes, reversed ranges and accidental handle aliasing.
+    for (int bit = 0; bit < 8; ++bit) {
+        if (!put("t.internal_byte", 1 << bit, vpiNoDelay) || !poll(false)) return 91;
+        for (int k = 0; k < 8; ++k) {
+            PLI_INT32 axes[] = {1 + k / 4, 6 - k % 4};
+            const auto handle = vpi_handle_by_multi_index(matrix, 2, axes);
+            s_vpi_value value{};
+            value.format = vpiIntVal;
+            vpi_get_value(handle, &value);
+            if (vpi_chk_error(nullptr) || value.value.integer != (bit == k)) return 92;
+        }
+    }
     model.final();
     std::puts("FLAT_OK");
 }

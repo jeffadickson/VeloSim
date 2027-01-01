@@ -3448,6 +3448,7 @@ private:
             names.next() += "    rt.add_sig(" + std::to_string(s->scope_idx) + ", \"" + cstr(s->sv_name) + "\", " + value + ", " +
                  std::to_string(s->w) + ", " + std::to_string(s->dir) + ", " + BL(s->sgn) + ", " + std::to_string(s->left_range) + ", " +
                  std::to_string(s->right_range) + ", " + BL(s->has_range) + (plain4(s.get()) ? ", nullptr);\n" : ", static_cast<void*>(&this->" + s->cpp + ".b[0]));\n");
+            register_packed_ranges(names, s.get());
             if (opts_.emit_vpi && s->forced && s->is_net) {
                 const std::string mask = forced_bits4(s.get()), held = forced_value4(s.get()), val = "this->" + s->cpp;
                 const bool flat = host_only_nets_.contains(s.get());

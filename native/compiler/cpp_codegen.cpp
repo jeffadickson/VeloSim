@@ -38691,6 +38691,17 @@ template<class... A> void printf(const char* form, A... args) { std::printf(form
     bool compat() const { return opts_.verilator_compat || vpi(); }
 
     // Tells the runtime every name that a waveform can show, or with `state` those whose value is up to date.
+    static void register_packed_ranges(Registrations& names, const Sig* s) {
+        if (s->packed_ranges.size() > 1) {
+            names.group += "    rt.sigs.back().packed_ranges = {";
+            for (size_t ri = 0; ri < s->packed_ranges.size(); ++ri) {
+                if (ri) names.group += ", ";
+                names.group += "{" + std::to_string(s->packed_ranges[ri].first) + ", " + std::to_string(s->packed_ranges[ri].second) + "}";
+            }
+            names.group += "};\n";
+        }
+    }
+
     void register_names(Registrations& names, bool state) {
         for (const ScopeMeta& sm : scope_meta_)
             names.next() += "    rt.add_scope(\"" + cstr(sm.name) + "\", \"" + cstr(sm.def) + "\", " + std::to_string(sm.parent) + (sm.pkg ? ", true, " : ", false, ") + std::to_string(sm.timeunit) + ", " + std::to_string(sm.timeprec) + ");\n";
@@ -38727,14 +38738,7 @@ template<class... A> void printf(const char* form, A... args) { std::printf(form
             if (s->trace_off) names.group += "    rt.sigs.back().traceable = false;\n";
             if (s->vkind) names.group += "    rt.sigs.back().kind = " + std::to_string(s->vkind) + ";\n";
             if (s->vkind == 2) names.group += "    rt.sigs.back().str_ptr = &this->" + target->cpp + ";\n";
-            if (s->packed_ranges.size() > 1) {
-                names.group += "    rt.sigs.back().packed_ranges = {";
-                for (size_t ri = 0; ri < s->packed_ranges.size(); ++ri) {
-                    if (ri) names.group += ", ";
-                    names.group += "{" + std::to_string(s->packed_ranges[ri].first) + ", " + std::to_string(s->packed_ranges[ri].second) + "}";
-                }
-                names.group += "};\n";
-            }
+            register_packed_ranges(names, s.get());
         }
         for (auto& a : arrs_) {
             if (a->sv_name.empty() || a->akind != 0 || a->elem_cls || a->elem_is_str || a->elem_is_event || a->cpp.rfind("f_", 0) == 0) continue;
