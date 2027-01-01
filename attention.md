@@ -3,15 +3,15 @@
 6 open. The run is still going.
 
 - **Caliptra** waveforms differ since 2027-01-01, last run 2027-01-01: elaborate: stopped after 300 s
-- **NVDLA** waveforms differ since 2026-12-26, last run 2026-12-31: verilate: stopped after 900 s
+- **NVDLA** waveforms differ since 2026-12-26, last run 2027-01-01: verilate: stopped after 900 s
 - **AXI-Crossbar** behind Verilator since 2026-12-25, last run 2027-01-01: 0.90 of Verilator's speed
   - Functions: `eval_p0` 12%, `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 7%, `_settle_after` 6%
   - 0.6%, line `80447: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x1000ULL)) != 0)) { try { seq745(); } catch (const ModelExit`
   - 0.5%, line `73663: for (int _it = 0; _run[4] | _run[5] | _run[6] | _run[7] | _run[8] | _run[9] | _run[10] | _run[11] | _ru`
-- **BlackParrot** behind Verilator since 2026-12-29, last run 2026-12-31: 0.54 of Verilator's speed
-  - Functions: `_settle_after` 6%, `eval_p0` 5%, `_settle_part336` 2%
-  - 0.9%, line `286: Wide sar(uint64_t s) const { const bool neg = top_bit(); if (s >= Bits) return neg ? ones() : Wide(); Wid`
-  - 0.9%, line `452324: const bool t0 = (((_rose & 0x1ULL)) != 0);`
+- **BlackParrot** behind Verilator since 2026-12-29, last run 2027-01-01: 0.53 of Verilator's speed
+  - Functions: `eval_p0` 6%, `_settle_after` 4%, `void vsim_rt::mark_changed<false, Vt::NbaRegs0, 1717ul, 1716ul>` 2%
+  - 1.2%, line `452325: const bool _vsTrig1 = (((_fell & 0x1ULL)) != 0);`
+  - 0.7%, line `87390: s13901_rs1_rev = vsim_rt::vsim_stream_rl<65>(vsim_rt::Wide<65>::zero().put_wide(0, s13858_data_o_325), `
 - **HammerBlade** behind Verilator since 2026-12-26, last run 2026-12-31: 0.39 of Verilator's speed
   - Functions: `_settle_after` 8%, `eval_p0` 5%, `_settle_part244` 2%
   - 0.4%, line `380078: const bool t4 = (((_fell & 0x4ULL)) != 0);`
