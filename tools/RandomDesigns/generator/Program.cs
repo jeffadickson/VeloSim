@@ -8,6 +8,7 @@ const string Help = """
     generator SEED [--size 1.0] [--four] [--plain] [--known-faults] [--with KINDS] > t.sv     one design
     generator SEED --count N --to FOLDER                                        N designs from SEED on, as FOLDER/SEED.sv
     generator compare FROM TO [--against verilator] [--size 0.3] [--jobs 4] [--out random-found] [--seeds 5,17] [--with KINDS]
+    generator compare FROM TO --with drivers --against four                    check driver counts including X/Z and force
     generator compare FROM TO --with system-functions --against nofold           check Icarus extensions
     generator compare FROM TO --with names --against nofold                      check generated C++ identifiers
     generator compare FROM TO --with lookups --against nofold                    check table reads without Verilator

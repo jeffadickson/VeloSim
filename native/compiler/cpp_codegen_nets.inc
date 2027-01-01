@@ -504,7 +504,91 @@ void drop_planes(const std::vector<Sig*>& order, std::unordered_map<Sig*, std::v
         }
 }
 
+// Store the actual inputs of the resolver only for nets named by $countdrivers.
+// The scheduler must see a change even if the resolved value stays the same.
+struct DriverSample {
+    Sig* value;
+    Sig* enable; // Four-state values carry Z themselves.
+    uint8_t s0, s1;
+};
+std::unordered_map<Sig*, std::vector<DriverSample>> sampled_drivers_;
+
+void find_counted_nets() {
+    Node* const saved = cur_scope_;
+    for (Node* call : db_.get_factory(OT::SysFuncCall)) {
+        if (!call || call->name() != "$countdrivers") continue;
+        const auto args = lst(call, "Tf_call_args");
+        if (args.empty()) continue;
+        cur_scope_ = call->parent;
+        if (Sig* s = quietly([&] { return z_base(args[0]); })) sampled_drivers_.try_emplace(s);
+    }
+    cur_scope_ = saved;
+}
+
+void sample_drivers(Sig* s, const std::vector<NetDriver>& drivers) {
+    const auto at = sampled_drivers_.find(s);
+    if (at == sampled_drivers_.end()) return;
+    for (const auto& d : drivers) {
+        const auto name = "_g_drv" + std::to_string(s->id) + "_" + std::to_string(at->second.size());
+        Sig* value = new_sig(nullptr, name, s->w, false, false);
+        value->trace_off = true;
+        Sig* enable = nullptr;
+        if (!opts_.four_state) {
+            enable = new_sig(nullptr, name + "_en", s->w, false, false);
+            enable->trace_off = true;
+        }
+        at->second.push_back({value, enable, d.s0, d.s1});
+    }
+}
+
+virtual std::string driver_index(Node* node, Sig*& sig) {
+    const auto lv = parse_lv(node);
+    if (lv.w == 1) sig = lv.sig;
+    return lv.slice ? lv.lo : "0";
+}
+virtual std::string driver_bit(Sig* s, bool force) {
+    if (force && !s->forced) return "0ULL";
+    const auto value = force ? (cur_cls_ ? "_g_top->fz" : "fz") + std::to_string(s->id) : rd(s);
+    return slice_read(value, s->w, "_g_bit", 1);
+}
+virtual std::string count_sample(const DriverSample& d) {
+    return "if (" + driver_bit(d.enable, false) + ") ++_g_count[" + driver_bit(d.value, false) + "]; ";
+}
+virtual void driver_output(Node* n, const std::string& value, std::string& body) {
+    const auto lv = parse_lv(n);
+    if ((!lv.sig && !lv.arr && !lv.concat) || (lv.sig && (lv.sig->vkind || lv.sig->is_net)))
+        return unsupported(n, "$countdrivers output must be an integral variable");
+    emit_store(lv, fit(value, 32, false, lv.w), false, false, body, 1);
+}
+
+std::string count_drivers(Node* n) {
+    const auto args = lst(n, "Tf_call_args");
+    if (args.empty() || args.size() > 6 || !args[0])
+        return unsupported(n, "$countdrivers requires a net and up to five outputs"), "0ULL";
+    Sig* s = nullptr;
+    const auto bit = driver_index(args[0], s);
+    if (!s || !(s->is_net || implicit_net_ports_.contains(s->id)))
+        return unsupported(n, "$countdrivers requires a scalar net or net bit"), "0ULL";
+    const auto at = sampled_drivers_.find(s);
+    if (at == sampled_drivers_.end() || (at->second.empty() && touched_net_sigs_.contains(s->id)))
+        return unsupported(n, "$countdrivers cannot observe this driver"), "0ULL";
+    if (cur_rw_) cur_rw_->reads.insert(s->id);
+    std::string body = "[&]() -> uint64_t { const int64_t _g_bit = " + bit +
+        "; uint32_t _g_count[3]{}; [[maybe_unused]] uint32_t _g_forced = 0; "
+        "if (_g_bit >= 0 && _g_bit < " + std::to_string(s->w) + ") { _g_forced = " + driver_bit(s, true) + "; ";
+    for (const auto& d : at->second) body += count_sample(d);
+    body += "} const uint32_t _g_active = _g_count[0] + _g_count[1] + _g_count[2]; ";
+    static constexpr const char* outputs[] = {"_g_forced", "_g_active", "_g_count[0]", "_g_count[1]", "_g_count[2]"};
+    for (size_t i = 1; i < args.size(); ++i) {
+        Node* arg = args[i];
+        if (!arg || (arg->object_type() == OT::Operation && arg->get_field_int("VpiOpType") == V::VpiNullOp)) continue;
+        driver_output(arg, outputs[i-1], body);
+    }
+    return body + "return _g_active > 1; }()";
+}
+
 void resolve_nets() {
+    find_counted_nets();
     struct Use { Item* item; std::vector<NetTarget> targets; std::vector<Sig*> sigs; uint32_t w = 0; bool ok = true; };
     Node* const saved_scope = cur_scope_;
     std::unordered_map<Sig*, std::vector<NetDriver>> drivers;
@@ -685,6 +769,8 @@ void resolve_nets() {
         cur_scope_ = ds[0].scope;
         if (Sig* from = quietly([&] { return resolve_ref(ds[0].rhs).sig; }); from && from->w == s->w) port_source_[s] = from;
     }
+    for (Sig* s : order)
+        if (sampled_drivers_.contains(s)) resolved.insert(s);
     const std::unordered_set<Sig*> joined_nets = resolved;
     const auto floats = [&](const NetDriver& d) {
         if (d.pull) return false;
@@ -792,7 +878,8 @@ void resolve_nets() {
             plane->is_2state = true;
             drive_planes_[s] = plane;
         }
-        const bool parts = separate(s);
+        const bool parts = !sampled_drivers_.contains(s) && separate(s);
+        sample_drivers(s, drivers[s]);
         std::vector<NetDriver> ds = std::move(drivers[s]);
         if (!parts) return add(std::move(ds), false);
         for (NetDriver& d : ds) add({d}, true);
@@ -868,6 +955,7 @@ void emit_net(const ResolvedNet& net, bool comb, std::string& o, int in) {
     const uint32_t base = net.part ? net.drivers.front().lo : 0, W = net.part ? net.drivers.front().w : s->w;
     Node* const saved = cur_scope_;
     const std::string I = ind_s(in);
+    const auto sampled = sampled_drivers_.find(s);
     bool up = false, down = false, uniform = true;
     std::vector<const NetDriver*> list;
     // A pull is stronger than a weak driver, and as strong as one with the strength pull.
@@ -875,7 +963,7 @@ void emit_net(const ResolvedNet& net, bool comb, std::string& o, int in) {
     const bool beaten = std::any_of(net.drivers.begin(), net.drivers.end(), [&](const NetDriver& d) { return !(d.pull && default_strength(d)) && (weak(d.s0) || weak(d.s1)); });
     for (const NetDriver& d : net.drivers) {
         // Otherwise a pull on the whole net only decides the bits nobody drives.
-        if (d.pull && d.w == W && default_strength(d) && !beaten) (d.pull > 0 ? up : down) = true;
+        if (sampled == sampled_drivers_.end() && d.pull && d.w == W && default_strength(d) && !beaten) (d.pull > 0 ? up : down) = true;
         else list.push_back(&d);
     }
     NetDriver both_low;
@@ -928,6 +1016,16 @@ void emit_net(const ResolvedNet& net, bool comb, std::string& o, int in) {
         if (t.s0 == 1 && t.s1 == 1) t.plane = zeroc(W);
         else if (t.s0 == 1) t.plane = "(" + p + " & " + v + ")";
         else if (t.s1 == 1) t.plane = "(" + p + " & ~" + v + ")";
+    }
+    if (sampled != sampled_drivers_.end()) {
+        for (size_t i = 0; i < texts.size(); ++i) {
+            LV target;
+            target.w = W;
+            target.sig = sampled->second[i].value;
+            emit_store(target, texts[i].value, false, comb, o, in + 1);
+            target.sig = sampled->second[i].enable;
+            emit_store(target, texts[i].plane, false, comb, o, in + 1);
+        }
     }
     const std::string pull = up ? "true" : "false";
     const int kind = s->net_type == V::VpiWor || s->net_type == V::VpiTriOr ? 1 : is_wired(s) ? 2 : 0;

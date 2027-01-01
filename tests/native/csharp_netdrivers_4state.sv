@@ -32,6 +32,38 @@ endmodule
 
 module csharp_netdrivers_4state(input clk);
   parts p(clk); ports q(clk); strengths s(clk);
+  // A forced net still reports the current sources, including X and excluding Z.
+  reg left = 1'bx, right = 1'bz;
+  wire counted, undriven;
+  assign counted = left;
+  assign counted = right;
+  integer f, total, d0, d1, dx, multi;
   int steps = 0;
+  always @(posedge clk) begin
+    multi = $countdrivers(counted, f, total, d0, d1, dx);
+    case (steps)
+      0: begin
+        if ({multi,f,total,d0,d1,dx} !== {32'd0,32'd0,32'd1,32'd0,32'd0,32'd1}) $fatal(1, "X and Z");
+        force counted = 1'bz;
+        right = 1'b1;
+      end
+      1: begin
+        if (counted !== 1'bz || {multi,f,total,d0,d1,dx} !== {32'd1,32'd1,32'd2,32'd0,32'd1,32'd1}) $fatal(1, "force Z");
+        force counted = 1'bx;
+        left = 1'b1;
+      end
+      2: begin
+        if (counted !== 1'bx || {multi,f,total,d0,d1,dx} !== {32'd1,32'd1,32'd2,32'd0,32'd2,32'd0}) $fatal(1, "force X");
+        release counted;
+      end
+      3: begin
+        if (counted !== 1'b1 || f !== 0 || multi !== 1) $fatal(1, "released");
+        multi = $countdrivers(counted, , total);
+        if (total !== 2) $fatal(1, "optional outputs");
+        multi = $countdrivers(undriven, f, total, d0, d1, dx);
+        if ({multi,f,total,d0,d1,dx} !== 0) $fatal(1, "undriven");
+      end
+    endcase
+  end
   always @(posedge clk) begin steps <= steps + 1; if (steps == 17) $finish; end
 endmodule

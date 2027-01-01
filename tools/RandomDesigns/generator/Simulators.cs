@@ -285,11 +285,15 @@ public sealed partial class Simulators
     {
         var four = partners.Contains("four");
         if (Elaborate(folder) is { } failed) return [new("velosim", failed.Kind, failed.Text)];
-        var (kind, usual) = VeloSim(folder, outsideClock: four);
+        var firstLine = File.ReadLines(Path.Combine(folder, "t.sv")).FirstOrDefault() ?? "";
+        // A two-state run would erase the very X values being counted.
+        bool driverFour = firstLine.StartsWith(DriverChecks.Four, StringComparison.Ordinal);
+        var (kind, usual) = VeloSim(folder, model: driverFour ? Models["four"] : null, outsideClock: four || driverFour);
         if (kind != "ok") return [new("velosim", kind, usual)];
         // The generator supplied the expected literals. A matching failure
         // from another simulator cannot vindicate a wrong table read.
-        var firstLine = File.ReadLines(Path.Combine(folder, "t.sv")).FirstOrDefault();
+        if (DriverChecks.IsDesign(firstLine) && usual.Trim() != firstLine["// expected ".Length..])
+            return [new("velosim", "driver check failed", firstLine + "\n" + usual)];
         if (firstLine?.StartsWith(SystemChecks.Prefix, StringComparison.Ordinal) == true && usual.Trim() != firstLine["// expected ".Length..])
             return [new("velosim", "system check failed", firstLine + "\n" + usual)];
         if (firstLine?.StartsWith(NameChecks.Prefix, StringComparison.Ordinal) == true && usual.Trim() != firstLine["// expected ".Length..])
@@ -302,6 +306,7 @@ public sealed partial class Simulators
         // A model times two versions of its settled logic while it runs. Both must agree.
         var plain = RunModel(Path.Combine(folder, "model"), "plain");
         if (plain.Code != 0 || FirstDifference(plain.Text, usual) != "") found.Add(new("plain", "DIFFERENT", FirstDifference(plain.Text, usual)));
+        if (driverFour) return found.Count == 0 ? [new("four", "same", usual)] : found;
         // The design checks its own constraints.
         if (usual.Split('\n').FirstOrDefault(l => l.Contains("RULE")) is { } broken
             && (Hardware.Is(folder) || Verilator == "" || RunVerilator(folder, "-O0").Kind != "Verilator broke a constraint")) found.Add(new("velosim", "broke a constraint", broken));   // if both do, the rule is wrong, for example because the shrinker cut into it. Hardware was made with its right answers

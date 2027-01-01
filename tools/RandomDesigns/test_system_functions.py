@@ -29,6 +29,12 @@ with tempfile.TemporaryDirectory() as directory:
     four = run("compare", "20", "20", "--with", "system-functions", "--against", "four", "--out", root)
     assert "four: same 1" in four, four
 
+    for flags, partner in [([], "nofold"), (["--four"], "four")]:
+        original.write_text(run("30", "--with", "drivers", *flags))
+        assert run("vary", original, "31") == run("31", "--with", "drivers", *flags)
+        good = run("compare", "30", "31", "--with", "drivers", "--against", partner, "--out", root)
+        assert f"{partner}: same 2" in good, good
+
     # Change the design before elaboration, leaving the expected line intact.
     wrapper = root / "inject"
     wrapper.write_text("""#!/usr/bin/env python3
@@ -56,5 +62,17 @@ os.execvp(cmd[0], cmd + sys.argv[1:])
         env.update(OLD=old, NEW=new)
         failed = run("compare", seed, seed, *options, status=1)
         assert f"{seed} velosim system check failed" in failed, failed
+        assert new in (root / f"s{seed}.sv").read_text()
+        print(seed, "detected", new)
+
+    for seed, partner, old, new in [
+        ("30", "four", "zeros, ones, unknowns);", "zeros, unknowns, ones);"),
+        ("31", "four", "release bus;", "force bus = 1'b1;"),
+        ("32", "four", "force bus = 1'bz;", "force bus = 1'bx;"),
+        ("36", "nofold", "wire busy = $countdrivers(bus);", "wire busy = 0;"),
+    ]:
+        env.update(OLD=old, NEW=new)
+        failed = run("compare", seed, seed, "--with", "drivers", "--against", partner, "--out", root, status=1)
+        assert f"{seed} velosim driver check failed" in failed, failed
         assert new in (root / f"s{seed}.sv").read_text()
         print(seed, "detected", new)

@@ -49,6 +49,8 @@ public static class Variation
 
     public static string Of(string s, BigInteger seed)
     {
+        if (s.StartsWith(DriverChecks.Four, StringComparison.Ordinal)) return DriverChecks.Design(seed, true);
+        if (s.StartsWith(DriverChecks.Prefix, StringComparison.Ordinal)) return DriverChecks.Design(seed, false);
         if (s.StartsWith(SystemChecks.Prefix, StringComparison.Ordinal)) return SystemChecks.Design(seed, s.Contains("// system functions, four-state", StringComparison.Ordinal));
         if (s.StartsWith(NameChecks.Prefix, StringComparison.Ordinal)) return NameChecks.Design(seed);
         // Vary the table and its expected literals together.

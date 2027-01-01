@@ -441,3 +441,24 @@ directory because opening for write truncates that file.
 On Linux run `python3 test_system_functions.py` with VFE and READER set.
 It disables Verilator, checks variation, then injects faults in the math,
 time, append, random, type and transcript checks and verifies the saved cases.
+
+### Net drivers
+
+Run `generator compare 30 39 --with drivers --against four` and separately
+`generator compare 30 39 --with drivers --against nofold,save`. The
+four-state design uses X and Z both as source values and as forces.
+The two-state design disconnects individual sources with Z and forces
+binary values. To vary a saved case with its answer, use
+`generator vary t.sv 130`.
+
+Each of twelve steps prints one field. In order, its digits are the
+multiple-driver result, force flag, active count, zero count, one count,
+X count and a continuous copy of the multiple-driver result. Four-state
+cases append the visible resolved or forced bit. The generator limits
+the number of sources to seven so every count fits one digit. It counts
+each source directly, skipping Z and keeping X. Force changes visibility
+while the original sources continue to change.
+
+The integration test `python3 test_system_functions.py` also injects
+swapped output arguments, a missing release, an incorrect force value and
+a stale continuous query. It sets VERILATOR to a nonexistent executable.

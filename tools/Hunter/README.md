@@ -127,3 +127,12 @@ then compares plain execution and the selected VeloSim partner. It skips
 external simulator comparisons for these seeds. Normal startup still prepares
 Verilator headers for other seeds. A mismatch is a `system check failed`
 finding. Keep the whole reproducer so the input and answer stay together.
+
+### Driver counts
+
+Seeds ending in 30 generate four-state `$countdrivers` checks. The four-state
+model is the primary model because a two-state comparison would lose X.
+Endings in 36 check two-state drive enables and a VeloSim partner.
+Both compare with counts calculated by the generator, skip external
+simulators and keep the whole design on failure. The expected line starts
+with DRIVERS4 or DRIVERS. See tools/RandomDesigns/README.md for its fields.
