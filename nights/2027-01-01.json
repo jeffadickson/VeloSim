@@ -1929,6 +1929,118 @@
      "712: if (_moved || _woken) _settle_after(_moved);": 1.7,
      "700: _choose_version();": 1.6
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.17,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.02,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 32,
+    "only_velosim": 4,
+    "only_verilator": 0,
+    "bytes": 20728106
+   }
+  },
+  "NoC-8x8": {
+   "program": "random flits through 64 routers",
+   "started": "00:30",
+   "build": {
+    "velosim": {
+     "elaborate": 0.5,
+     "generate": 1.5,
+     "compile": 9.8
+    },
+    "verilator": {
+     "verilate": 3.4,
+     "compile": 23.9
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 1028
+   },
+   "speed": {
+    "velosim": {
+     "rate": 69843.416551726,
+     "slowest": 69043.32159919705,
+     "fastest": 70369.25779035295,
+     "cycles": 312027,
+     "seconds": 4.468,
+     "start": 0.001,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 47541.66121458946,
+     "slowest": 42358.99798482254,
+     "fastest": 47735.05375094849,
+     "cycles": 210368,
+     "seconds": 4.425,
+     "start": 0.002,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.08,
+    "windows_before": 30.0,
+    "windows_between": [
+     34.0,
+     58.0,
+     35.0,
+     20.0
+    ],
+    "others": 0.04,
+    "windows_after": 36.0
+   },
+   "hot": {
+    "samples": 1146,
+    "functions": {
+     "_shared0": 32.5,
+     "_settle_plain0": 20.9,
+     "commit0": 10.8,
+     "library (library)": 1.7,
+     "eval_p0": 1.2,
+     "vsim_pick<unsigned long, unsigned long, unsigned long, unsigned long>": 1.0,
+     "_clocked21": 0.9,
+     "_clocked15": 0.8,
+     "_clocked32": 0.7,
+     "_clocked44": 0.7
+    },
+    "lines": {
+     "98: if constexpr (Whole && sizeof(next) <= 256) now = next;": 6.2,
+     "89: bool empty() const { return first >= end; }": 3.2,
+     "23628: v17 = static_cast<uint64_t>(((((vsim_slice_shr(static_cast<uint64_t>(v1), static_cast<int64_t>(vsim_sext((static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(3), 32)) * static_cast<uint64_t>(vsim_sext(0x3ULL, 32))), 64))) & 0x7ULL)) == 4U": 0.7,
+     "100: first = N;": 0.6,
+     "23702: v18 = static_cast<uint64_t>(((((vsim_slice_shr(static_cast<uint64_t>(v1), static_cast<int64_t>(vsim_sext((static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(4), 32)) * static_cast<uint64_t>(vsim_sext(0x3ULL, 32))), 64))) & 0x7ULL)) == 4U": 0.6,
+     "23480: v15 = static_cast<uint64_t>(((((vsim_slice_shr(static_cast<uint64_t>(v1), static_cast<int64_t>(vsim_sext((static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(1), 32)) * static_cast<uint64_t>(vsim_sext(0x3ULL, 32))), 64))) & 0x7ULL)) == 4U": 0.6,
+     "300: uint64_t extract_u64(int64_t lo, unsigned width) const { const uint64_t v = get64(lo); return width >= 64 ? v : (v & ((1ULL << width) - 1ULL)); }": 0.5,
+     "23406: v7 = static_cast<uint64_t>(((((vsim_slice_shr(static_cast<uint64_t>(v1), static_cast<int64_t>(vsim_sext((static_cast<uint64_t>(vsim_sext(static_cast<uint64_t>(0), 32)) * static_cast<uint64_t>(vsim_sext(0x3ULL, 32))), 64))) & 0x7ULL)) == 4UL": 0.4,
+     "86033: N0.s121_last = static_cast<uint16_t>((static_cast<uint64_t>(N0.s121_last) & ~_t50083) | (((static_cast<uint64_t>((vsim_slice_shr(static_cast<uint64_t>(s122_grant), static_cast<int64_t>((int64_t{_i50076} * 3))) & 0x7ULL)) >> _t50084) << _t50": 0.3,
+     "96179: N0.s3389_last = static_cast<uint16_t>((static_cast<uint64_t>(N0.s3389_last) & ~_t64105) | (((static_cast<uint64_t>((vsim_slice_shr(static_cast<uint64_t>(s3390_grant), static_cast<int64_t>((int64_t{_i64098} * 3))) & 0x7ULL)) >> _t64106) << _": 0.2
+    }
    }
   }
  },
