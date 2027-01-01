@@ -12421,7 +12421,7 @@ protected:
                     return {a.w, nm == "$signed"};
                 }
                 if (nm == "$stime") return {32, false};
-                if (nm == "$is_signed") return {1, false};
+                if (nm == "$countdrivers" || nm == "$is_signed") return {1, false};
                 if (nm == "$simparam$str") return {1024, false};
                 if (nm == "$sizeof") return {32, false};
                 if (nm == "$mti_random" || nm == "$mti_dist_uniform" || nm == "$fopenr" || nm == "$fopenw" || nm == "$fopena" || nm == "$fputc") return {32, true};
@@ -15957,6 +15957,7 @@ protected:
                         }
                         if (fnm == "$inferred_disable") return "0ULL";
                     }
+                    if (fnm == "$countdrivers") return count_drivers(n);
                     if (fnm == "$sizeof" || fnm == "$is_signed") {
                         if (args.size() != 1 || !args[0]) return unsupported(n, fnm + " requires one argument"), "0ULL";
                         if (fnm == "$is_signed") return self(args[0]).s || is_real_expr(args[0]) ? "1ULL" : "0ULL";

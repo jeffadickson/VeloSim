@@ -41,6 +41,18 @@ module device #(parameter logic [7:0] V = 1) (wires w, input en);
 endmodule
 
 module t;
+  integer forced, active, d0, d1, dx, multiple, which = 70;
+  tri [71:0] observed;
+  assign observed[70] = e0 ? 1'b0 : 1'bz;
+  assign observed[70] = e1 ? 1'b1 : 1'bz;
+  assign observed[4] = 1'b1;
+  task check_drivers(input int f, z, o);
+    begin
+      multiple = $countdrivers(observed[which], forced, active, d0, d1, dx);
+      if (multiple != (z+o > 1) || forced != f || active != z+o || d0 != z || d1 != o || dx != 0)
+        $fatal(1, "driver counts %d %d %d %d %d %d", multiple, forced, active, d0, d1, dx);
+    end
+  endtask
   logic e0 = 0, e1 = 0;
   logic [7:0] en = 0;
   logic [2:0] at = 3;
@@ -112,6 +124,10 @@ module t;
 
   initial begin
     #1;
+    check_drivers(0,0,0);
+    which = 4;
+    check_drivers(0,0,1);
+    which = 70;
     `check(ones, 8'hff)
     `check(zeros, 8'h00)
     `check(open, 1'b1)
@@ -120,6 +136,7 @@ module t;
 
     e0 = 1; en = 8'h0f;
     #1;
+    check_drivers(0,1,0);
     `check(wide, 100'h123456789abcdef0123456789)
     `check(pulled, 100'h123456789abcdef0123456789)
     `yes(bus === 8'hz5 && bus !== 8'h05 && bus[7:4] === 4'hz && bus[at] === 1'b0)
@@ -170,6 +187,19 @@ module t;
     e1 = 0; en = 0;
     #1;
     floating();
+    e0 = 1; e1 = 1;
+    #1;
+    check_drivers(0,1,1);
+    if (!$countdrivers(observed[70])) $fatal(1, "multiple drives");
+    force observed[70] = 0;
+    #1;
+    check_drivers(1,1,1);
+    which = 4;
+    check_drivers(0,0,1);
+    release observed[70];
+    #1;
+    which = 70;
+    check_drivers(0,1,1);
     $display("TRISTATE_OK");
     $finish;
   end

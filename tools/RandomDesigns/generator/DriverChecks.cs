@@ -1,0 +1,82 @@
+using System.Numerics;
+using System.Text;
+
+namespace RandomDesigns;
+
+/// <summary>Count each source before resolution. A force changes visibility only.</summary>
+static class DriverChecks
+{
+    public const string Prefix = "// expected DRIVERS ";
+    public const string Four = "// expected DRIVERS4 ";
+
+    public static bool IsDesign(string line) => line.StartsWith(Prefix, StringComparison.Ordinal) || line.StartsWith(Four, StringComparison.Ordinal);
+
+    public static string Design(BigInteger seed, bool four)
+    {
+        var random = new Choices(seed);
+        int count = random.Between(3, 7);
+        var expected = new StringBuilder(four ? Four.TrimEnd() : Prefix.TrimEnd());
+        var text = new StringBuilder();
+        text.AppendLine($"// driver checks, seed {seed}");
+        text.AppendLine("`timescale 1ps/1ps");
+        text.AppendLine("module t;");
+        text.AppendLine($"  reg [{count-1}:0] enabled, data; tri bus;");
+        for (int i = 0; i < count; i++)
+            text.AppendLine($"  assign bus = enabled[{i}] ? data[{i}] : 1'bz;");
+        string visible = four ? "$write(\"%b\", bus);" : "";
+        text.AppendLine($$"""
+              wire busy = $countdrivers(bus);
+              integer flag, total, zeros, ones, unknowns, multiple;
+              task report;
+                begin
+                  multiple = $countdrivers(bus, flag, total, zeros, ones, unknowns);
+                  $write(" %0d%0d%0d%0d%0d%0d%0d", multiple, flag, total, zeros, ones, unknowns, busy);
+                  {{visible}}
+                end
+              endtask
+              initial begin
+            """);
+        text.AppendLine(four ? "    $write(\"DRIVERS4\");" : "    $write(\"DRIVERS\");");
+        char? forced = null;
+        for (int step = 0; step < 12; step++)
+        {
+            if (step is 3 or 6 or 8)
+            {
+                char force = four && step == 6 ? 'x' : four && step == 8 ? 'z' : (char)('0' + random.Between(0, 1));
+                text.AppendLine($"    force bus = 1'b{force};");
+                forced = force;
+            }
+            if (step == 9)
+            {
+                text.AppendLine("    release bus;");
+                forced = null;
+            }
+            string values = new(Enumerable.Range(0, count).Select(i => step switch
+            {
+                0 or 5 => 'z',
+                1 => i == 0 ? '1' : 'z',
+                2 => '1',
+                3 => i == 0 ? '0' : '1',
+                4 or 10 when four => i == 0 ? 'x' : 'z',
+                7 when four => i == 0 ? 'x' : '1',
+                _ => "01zx"[random.Between(0, four ? 3 : 2)]
+            }).ToArray());
+            int zeros = values.Count(v => v == '0'), ones = values.Count(v => v == '1'), xs = values.Count(v => v == 'x');
+            int active = zeros + ones + xs;
+            int multiple = active > 1 ? 1 : 0;
+            expected.Append($" {multiple}{(forced.HasValue ? 1 : 0)}{active}{zeros}{ones}{xs}{multiple}");
+            if (four)
+            {
+                char resolved = active == 0 ? 'z' : xs != 0 || zeros * ones != 0 ? 'x' : ones != 0 ? '1' : '0';
+                expected.Append(forced ?? resolved);
+            }
+            string mask = new(values.Select(v => v == 'z' ? '0' : '1').ToArray());
+            text.AppendLine($"    enabled = {count}'b{mask}; data = {count}'b{values.Replace('z','0')};");
+            text.AppendLine("    #1; report();");
+        }
+        text.AppendLine("    $display; $finish;");
+        text.AppendLine("  end");
+        text.AppendLine("endmodule");
+        return expected.AppendLine().Append(text).ToString();
+    }
+}

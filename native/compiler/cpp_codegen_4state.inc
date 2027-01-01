@@ -281,7 +281,7 @@ private:
             case OT::SysFuncCall: {
                 const std::string f = n->name();
                 const auto args = lst(n, "Tf_call_args");
-                if (f == "$simparam$str" || f == "$mti_random" || f == "$mti_dist_uniform") return true;
+                if (f == "$countdrivers" || f == "$simparam$str" || f == "$mti_random" || f == "$mti_dist_uniform") return true;
                 if (f == "$random" || f == "$urandom") return args.empty() || f == "$urandom";
                 return f == "$urandom_range" || f == "$rtoi" || f == "$realtobits" || f == "$shortrealtobits";
             }
@@ -2900,6 +2900,30 @@ private:
     }
 
     // ---------------- items ----------------
+    std::string driver_index(Node* node, Sig*& sig) override {
+        const LV4 lv = parse_lv4(node);
+        if (lv.w == 1) sig = lv.sig;
+        return lv.slice ? "vsim_rt::lv_index(" + lv.lo + ")" : "0";
+    }
+    std::string driver_bit(Sig* s, bool force) override {
+        if (force && !s->forced) return "0u";
+        return (force ? forced_bits4(s) : read4(s)) + ".bit_a(_g_bit)";
+    }
+    std::string count_sample(const DriverSample& d) override {
+        // (a,b) is (0,1) for Z and (1,1) for X. A highz strength
+        // also disconnects a driver for the corresponding polarity.
+        return "{ const unsigned a = " + driver_bit(d.value, false) + ", b = " + read4(d.value) +
+            ".bit_b(_g_bit); if (b) { if (a && " + (d.s0 != 1 || d.s1 != 1 ? "true" : "false") +
+            ") ++_g_count[2]; } else if (a ? " + (d.s1 != 1 ? "true" : "false") + " : " +
+            (d.s0 != 1 ? "true" : "false") + ") ++_g_count[a]; } ";
+    }
+    void driver_output(Node* n, const std::string& value, std::string& body) override {
+        const auto lv = parse_lv4(n);
+        if ((!lv.sig && !lv.arr && !lv.concat) || (lv.sig && (lv.sig->vkind || lv.sig->is_net)))
+            return unsupported(n, "$countdrivers output must be an integral variable");
+        emit_store4(lv, LT(lv.w) + "(" + value + ")", false, in_comb4_, body, 1);
+    }
+
     // The value of a net from all its drivers and their strengths (28.12).
     void gen_net4(const ResolvedNet& net, std::string& o) {
         Sig* const s = net.sig;
@@ -2907,6 +2931,8 @@ private:
         // Bits with a driver of their own are resolved and stored by themselves.
         const uint32_t base = net.part ? net.drivers.front().lo : 0, W = net.part ? net.drivers.front().w : s->w;
         std::string list;
+        const auto sampled = sampled_drivers_.find(s);
+        size_t index = 0;
         for (const NetDriver& d : net.drivers) {
             cur_scope_ = d.scope;
             std::string value;
@@ -2919,6 +2945,13 @@ private:
                 if (d.src_lo || d.w != w) value = "(" + value + ").template slice<" + std::to_string(d.w) + ">(" + std::to_string(d.src_lo) + ")";
             }
             if (d.lo != base || d.w != W) value = LT(W) + "::allz().put(" + std::to_string(d.lo - base) + ", " + value + ")";
+            if (sampled != sampled_drivers_.end()) {
+                LV4 target;
+                target.w = W;
+                target.sig = sampled->second[index++].value;
+                emit_store4(target, value, false, true, o, 2);
+                value = read4(target.sig);
+            }
             const auto rank = [&](uint8_t code) { return std::to_string(d.pull && (code == 0 || code == 64) ? 5 : strength_rank(code)); };
             list += (list.empty() ? "" : ", ") + ("{" + value + ", " + rank(d.s0) + ", " + rank(d.s1) + "}");
         }

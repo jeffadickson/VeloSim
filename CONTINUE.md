@@ -2,6 +2,48 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## $countdrivers in both native backends
+
+Use velosim-frontend main at caf42db (PR #158) or later. Rebuild the CLI,
+regenerate UHDM and rebuild the reader and models. Old graphs drop the
+empty output in `$countdrivers(net, , active)`. The call returns one
+unsigned bit set when more than one source drives a scalar net or a
+selected net bit. Outputs in order are the force flag, total active
+drivers, 0 drivers, 1 drivers and X drivers. Z contributes nothing.
+A force affects the flag and visible value. The counts still describe
+the underlying sources, even while those sources change under a force.
+
+cpp_codegen_nets.inc discovers queried nets before driver grouping.
+Only those nets get private per-driver samples. The resolver stores the
+inputs it already computed, so a query does not rerun any driver.
+Keep these samples in the normal dependency tracking. Counts can change
+even when the resolved value never changes. Two-state uses the value and
+drive plane, including tristate enables. Select --four-state for actual
+X/Z data, X/Z forces and X counts. Gen4 uses the existing A/B planes
+and force mask. The query takes one snapshot before writing any outputs.
+A driver outside the resolver, such as a delayed assignment it cannot
+observe, must be diagnosed instead of guessed. These tests cover SV
+force/release. VPI force reporting has not been qualified.
+
+Run the native tristate and netdrivers_4state probes for indexed wide
+nets, undriven nets, optional arguments, X, Z, equal drivers and release.
+Rebuild tools/RandomDesigns/generator and Hunter. Seeds ending in 30 use
+the four-state model directly and 36 the two-state partner plan. The
+first line contains a C# answer for 12 steps. Keep this line with the
+design and use generator vary to regenerate both. See the RandomDesigns
+README for the fields. Run generator compare 30 49 --with drivers
+--against four, then --against nofold,save. Run test_system_functions.py
+with VFE and READER set for the injected faults.
+
+Linux passed three native tests, 89 contracts, 20 seeds per comparison
+mode, the two targeted native
+probes and all four driver fault injections. With Verilator unavailable,
+the native Hunter judge accepted seeds 30 and 36 and detected a changed
+answer for each. Icarus 12 asserted in vpip_count_drivers on a continuous
+query. Moving just that query into the reporting task matched all four
+reference transcripts. Keep the continuous query in Hunter. Windows and
+ARM have not been exercised here.
+
 ## Icarus system functions and independent Hunter checks
 
 Use velosim-frontend main at 4bc9222 (PR #157) or later. Rebuild the C#
@@ -46,10 +88,7 @@ Linux passed mathformats (including MT rollover and reseed), files_4state,
 three native tests and 89 contracts. Four generated designs agreed in
 trace, save and nofold, eight in four-state. Native Hunter agreed on all
 three dedicated seeds and rejected a corrupted first line. Icarus matched
-six generated transcripts. Windows and ARM remain untested. A separate
-standard function still missing is `$countdrivers`. Its optional outputs
-need live per-driver values including X, Z and force state. The resolved
-net value alone cannot supply those counts. Icarus reports `$scale` as
+six generated transcripts. Windows and ARM remain untested. Icarus reports `$scale` as
 unavailable, so it provides no reference for that function.
 
 ## Generator names, independent Hunter checks and $abs
