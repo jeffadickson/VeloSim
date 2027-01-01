@@ -3,6 +3,15 @@ module csharp_files_4state(input clk);
   reg [7:0] m [0:9]; reg [9:0] w [4:0]; reg [70:0] big [0:1]; reg [7:0] a; reg [15:0] b; reg [31:0] txt; integer f, i, n; real r; reg [70:0] g; reg [3:0] nib;
   string s;
   initial begin
+    f = $fopenw("files_byte.dat"); n = $fputc(321, f); $fclose(f);
+    if (n !== 0) $fatal(1, "write failed");
+    f = $fopena("files_byte.dat"); n = $fputc(255, f); $fclose(f);
+    if (n !== 0 || $fputc(65, 1) !== 32'hffffffff) $fatal(1, "put status");
+    f = $fopenr("files_byte.dat");
+    n = $fgetc(f); if (n !== 65) $fatal(1, "low byte");
+    n = $fgetc(f); if (n !== 255) $fatal(1, "append");
+    $fclose(f);
+    if ($sizeof(g) != 71 || !$is_signed(i) || $is_signed(g)) $fatal(1, "type query");
     f = $fopen("files_m1.hex", "w"); $fdisplay(f, "// c\n0 1x zz\n@5 a_b ?1 /* x */ xz\nff"); $fclose(f);
     f = $fopen("files_m1.bin", "w"); $fdisplay(f, "01xz\n1\n@4 zzzzzzzzzz 1x_0z"); $fclose(f);
     $readmemh("files_m1.hex", m); for (i = 0; i < 10; i = i + 1) $write("%b ", m[i]); $display;

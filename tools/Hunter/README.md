@@ -117,3 +117,13 @@ then. `setup.cmd -Check` only looks. On Linux (Ubuntu 24.04) run `setup.sh`. To 
   for the merge and builds. So are trial copies, which also look at the pause file of the Hunter that always runs (`HUNTER_PAUSE`). "Paused" shows once nothing runs.
 - Logs come from LogForge and stay below 8 MB. Designs that agree are only counted. Results are RailwayForge values: what a design printed,
   or the class of failure and its text.
+
+### System function checks
+
+Seeds ending in 16 and 26 use `generator SEED --with system-functions`.
+Seeds ending in 20 use the same checks with a literal delay in picoseconds
+and compare the four-state partner. Hunter compares the complete line with the C# generator's first-line answer,
+then compares plain execution and the selected VeloSim partner. It skips
+external simulator comparisons for these seeds. Normal startup still prepares
+Verilator headers for other seeds. A mismatch is a `system check failed`
+finding. Keep the whole reproducer so the input and answer stay together.

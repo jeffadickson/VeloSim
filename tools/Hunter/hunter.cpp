@@ -517,6 +517,8 @@ static Args generator(long seed) {
     if (seed % 100 == 50) return csharp() + Args{std::to_string(seed), "--with", "mixed-records"};
     // Dynamic arrays and queues use a two-state partner.
     if (seed % 100 == 56) return csharp() + Args{std::to_string(seed), "--with", "array-refs"};
+    if (seed % 100 == 20) return csharp() + Args{std::to_string(seed), "--with", "system-functions", "--four"};
+    if (seed % 100 == 16 || seed % 100 == 26) return csharp() + Args{std::to_string(seed), "--with", "system-functions"};
     if (seed % 100 == 60 || seed % 100 == 66) return csharp() + Args{std::to_string(seed), "--with", "names"};
     if (hardware(seed)) return csharp() + Args{std::to_string(seed), "--with", "hardware"};
     const Plan p = plan(seed);
@@ -537,14 +539,15 @@ static vector<Finding> judge(const fs::path& folder, const Plan& p, bool small =
     const auto design = read(folder / "t.sv");
     const bool lookups = design.starts_with("// lookup checks,");
     const bool names = design.starts_with("// expected NAMES ");
+    const bool functions = design.starts_with("// expected SYSTEM ");
     const Outcome base = elaborate(folder).and_then([&](const string&) { return velosim(folder, BASE, p.four); });
     const bool works = base.is_ok();
     if (!works) add("velosim", base.error().kind, base.error().text);
     else {
-        if (names) {
+        if (names || functions) {
             const auto expected = design.substr(0, design.find('\n')).substr(string("// expected ").size());
             if (const auto diff = first_difference(base.value(), expected); !diff.empty())
-                return {{"VELOSIM", "velosim", "name check failed", diff}};
+                return {{"VELOSIM", "velosim", functions ? "system check failed" : "name check failed", diff}};
         }
         // These literals come from the generator. Report a wrong lookup even
         // when Verilator refuses the design or makes the very same mistake.
@@ -570,7 +573,7 @@ static vector<Finding> judge(const fs::path& folder, const Plan& p, bool small =
         const Model& m = model(p.partner);
         if (same(m.name, velosim(folder, m, p.four)) && m.name == "share") same(m.name, run_model(folder / m.name, "plain"));
     }
-    if (p.four || lookups || names) return found;
+    if (p.four || lookups || names || functions) return found;
     const auto ask_arcilator = [&](const string& more) {
         const Outcome o = arcilator(folder);
         if (o.is_err()) found.push_back({"REFUSED", "arcilator", o.error().kind, brief(o.error().text)});
@@ -699,6 +702,7 @@ static string reason(const string& text) {   // without place, names and numbers
 static vector<string> kinds_of(const string& design) {
     vector<string> k;
     const string first = design.substr(0, design.find('\n'));
+    if (first.starts_with("// expected SYSTEM ")) return {"system-functions"};
     if (first.starts_with("// expected NAMES ")) return {"names"};
     if (first.starts_with("// hardware ")) return {words(first)[3]};
     if (const size_t at = first.find(" with "); at != first.npos) k = words(first.substr(at + 6));
@@ -1030,7 +1034,7 @@ static bool shrink_one(int lane) {
     const string partner = a->f.partner == "verilator" || a->f.partner == "velosim" ? "verilator-O0" : a->f.partner == "plain" ? "nofold" : a->f.partner;
     // A model whose C++ takes minutes is reported as it is, because every cut would take minutes too.
     // Cutting a table without recomputing its expected literals would invent failures.
-    const bool keep_whole = a->f.kind == "C++ takes too long" || a->f.kind == "lookup failed" || design.starts_with("// expected NAMES ");
+    const bool keep_whole = a->f.kind == "C++ takes too long" || a->f.kind == "lookup failed" || design.starts_with("// expected NAMES ") || design.starts_with("// expected SYSTEM ");
     const auto r = keep_whole ? Result{} : sh(csharp() + Args{"shrink", "big.sv", "--against", partner, "--jobs", std::to_string(processors > 6 ? 8 : 4), "--limit", "1200"}, folder, 1800, false, {}, true);
     if (r.code == STOPPED) return true;   // it starts again after the pause
     Plan p = plan(a->seed);

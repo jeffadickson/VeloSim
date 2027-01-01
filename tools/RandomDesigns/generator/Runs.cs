@@ -38,7 +38,7 @@ public static class Runs
                     {
                         counts[$"{partner}: {kind}"] = counts.GetValueOrDefault($"{partner}: {kind}") + 1;
                         if (kind == "same") continue;
-                        different |= kind is "DIFFERENT" or "lookup failed" || (with is "lookups" or "mixed-records" or "array-refs" or "names") && !kind.StartsWith("same");
+                        different |= kind is "DIFFERENT" or "lookup failed" || (with is "lookups" or "mixed-records" or "array-refs" or "names" or "system-functions") && !kind.StartsWith("same");
                         Console.WriteLine($"{seed} {partner} {kind} {Simulators.Brief(detail)}");
                     }
             }
@@ -48,7 +48,7 @@ public static class Runs
     }
 
     static readonly string[] Own = ["trace", "save", "check", "nofold"];
-    static readonly string[] Certain = ["front end crashed", "generator crashed", "bad C++", "model crashed", "model failed", "DIFFERENT", "lookup failed", "broke a constraint"];
+    static readonly string[] Certain = ["front end crashed", "generator crashed", "bad C++", "model crashed", "model failed", "DIFFERENT", "lookup failed", "system check failed", "broke a constraint"];
 
     /// <summary>What is wrong with the design t.sv in this folder, in the groups that Nightly explains.</summary>
     static List<(string Group, string Text)> Judge(Simulators sim, string folder, long seed)
@@ -59,7 +59,8 @@ public static class Runs
             var where = partner == "velosim" ? "" : $"{partner} model: ";
             o.Add(Certain.Contains(kind) ? ("VELOSIM", $"{where}{kind} {Simulators.Brief(detail)}") : four && partner == "four" ? ("REFUSED", $"VeloSim's four-state model: {kind} {Simulators.Brief(detail)}") : ("CHECK", $"{where}{kind} {Simulators.Brief(detail)}"));
         }
-        if (four || found.Any(f => f.Kind == "lookup failed")) return o;
+        if (four || found.Any(f => f.Kind == "lookup failed") ||
+            File.ReadLines(Path.Combine(folder, "t.sv")).FirstOrDefault()?.StartsWith(SystemChecks.Prefix, StringComparison.Ordinal) == true) return o;
         var (how, text) = sim.RunVerilator(folder);
         if (how != "ok") return o.Count > 0 && o[0].Item1 == "CHECK" ? [("REFUSED", $"VeloSim and Verilator: {o[0].Item2} / {how} {Simulators.Brief(text)}")] : [.. o, ("REFUSED", $"{how}: {Simulators.Brief(text)}")];
         if (found[0].Partner == "velosim") return o;

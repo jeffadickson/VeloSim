@@ -290,6 +290,8 @@ public sealed partial class Simulators
         // The generator supplied the expected literals. A matching failure
         // from another simulator cannot vindicate a wrong table read.
         var firstLine = File.ReadLines(Path.Combine(folder, "t.sv")).FirstOrDefault();
+        if (firstLine?.StartsWith(SystemChecks.Prefix, StringComparison.Ordinal) == true && usual.Trim() != firstLine["// expected ".Length..])
+            return [new("velosim", "system check failed", firstLine + "\n" + usual)];
         if (firstLine?.StartsWith(NameChecks.Prefix, StringComparison.Ordinal) == true && usual.Trim() != firstLine["// expected ".Length..])
             return [new("velosim", "name check failed", firstLine + "\n" + usual)];
         if (usual.Contains(LookupChecks.Failure))

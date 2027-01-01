@@ -1459,6 +1459,38 @@ inline FILE* sv_fp(uint32_t fd) {
     auto& F = sv_files();
     return i < F.fd.size() ? F.fd[i] : nullptr;
 }
+// Icarus file extension returns status, unlike C fputc which returns the byte.
+inline int64_t sv_fputc(int64_t value, uint32_t fd) {
+    FILE* file = sv_fp(fd);
+    return !file || std::fputc(static_cast<unsigned char>(value), file) == EOF ? -1 : 0;
+}
+inline std::string sv_simparam_str(const std::string& name, const char* path, const char* module,
+                                   bool supplied, const std::string& fallback) {
+    if (name == "analysis_name" || name == "analysis_type") return "N/A";
+    if (name == "instance" || name == "path") return path;
+    if (name == "module") return module;
+    if (name == "cwd") {
+        std::error_code error;
+        const auto dir = std::filesystem::current_path(error);
+        if (!error) return dir.string();
+    }
+    if (supplied) return fallback;
+    std::fprintf(stderr, "Unknown $simparam$str parameter '%s'\n", name.c_str());
+    Verilated::threadContextp()->recordError();
+    return {};
+}
+inline double sv_simparam(const std::string& name, double unit, double precision, bool supplied, double fallback) {
+    if (name == "timeUnit") return unit;
+    if (name == "timePrecision") return precision;
+    if (name == "CPUWordSize") return sizeof(void*) * 8;
+    // Digital simulation has no analog solver.
+    if (name == "gmin" || name == "iteration" || name == "shrink" || name == "sourceScaleFactor" ||
+        name == "imax" || name == "imelt" || name == "tnom") return 0.0;
+    if (supplied) return fallback;
+    std::fprintf(stderr, "Unknown $simparam parameter '%s'\n", name.c_str());
+    Verilated::threadContextp()->recordError();
+    return 0.0;
+}
 inline uint32_t sv_fopen(const std::string& name, const std::string& mode, bool has_mode) {
     auto& F = sv_files();
     if (!has_mode) {
@@ -2162,6 +2194,34 @@ inline std::mt19937_64& sv_rng() {
     return active_process_rng ? *active_process_rng : shared_rng();
 }
 inline void sv_srandom(uint64_t seed) { sv_rng().seed(seed); }
+// Legacy MT19937 uses the original 69069 initialization. The last word
+// stores the next index plus one, so a zeroed model has no initialized stream.
+using MtiStream = std::array<uint32_t, 625>;
+inline uint32_t sv_mti_random(MtiStream& state, uint32_t seed = 0x1ca1ca1cu) {
+    auto& cursor = state[624];
+    if (!cursor || seed != 0x1ca1ca1cu) {
+        state[0] = seed == 0x1ca1ca1cu ? 4357u : seed;
+        for (unsigned i = 1; i < 624; ++i) state[i] = state[i-1] * 69069u;
+        cursor = 625;
+    }
+    if (cursor == 625) {
+        for (unsigned i = 0; i < 624; ++i) {
+            const uint32_t pair = (state[i] & 0x80000000u) | (state[(i+1)%624] & 0x7fffffffu);
+            state[i] = state[(i+397)%624] ^ (pair >> 1) ^ ((pair & 1) ? 0x9908b0dfu : 0u);
+        }
+        cursor = 1;
+    }
+    uint32_t value = state[cursor++ - 1];
+    value ^= value >> 11;
+    value ^= (value << 7) & 0x9d2c5680u;
+    value ^= (value << 15) & 0xefc60000u;
+    return value ^ (value >> 18);
+}
+// Unlike $dist_uniform, the legacy function ignores its seed and excludes high.
+inline uint32_t sv_mti_uniform(MtiStream& state, int32_t low, int32_t high) {
+    if (high <= low) return static_cast<uint32_t>(low);
+    return static_cast<uint32_t>(low) + sv_mti_random(state) % (static_cast<uint32_t>(high) - static_cast<uint32_t>(low));
+}
 inline uint64_t sv_rand() { return sv_rng()(); }
 inline uint64_t sv_urandom_range(uint64_t hi, uint64_t lo) {
     if (lo > hi) std::swap(lo, hi);

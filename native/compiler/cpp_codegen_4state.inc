@@ -281,6 +281,7 @@ private:
             case OT::SysFuncCall: {
                 const std::string f = n->name();
                 const auto args = lst(n, "Tf_call_args");
+                if (f == "$simparam$str" || f == "$mti_random" || f == "$mti_dist_uniform") return true;
                 if (f == "$random" || f == "$urandom") return args.empty() || f == "$urandom";
                 return f == "$urandom_range" || f == "$rtoi" || f == "$realtobits" || f == "$shortrealtobits";
             }
@@ -771,10 +772,12 @@ private:
                     const SW a = self(args[0]);
                     return gen4(args[0], a.w, a.s);
                 }
-                if ((n->name() == "$time" || n->name() == "$stime") && args.empty())
+                if ((n->name() == "$simtime" || n->name() == "$time" || n->name() == "$stime") && args.empty())
                     return LT(sw.w) + "::from({" + time_value(n->name()) + "}, {0ULL})";
                 // The size comes from the type; the argument isn't evaluated.
-                if (n->name() == "$bits" && args.size() == 1 && args[0] && !resolve_arr_expr(args[0]) &&
+                if (n->name() == "$is_signed" && args.size() == 1 && args[0])
+                    return LT(1) + (self(args[0]).s || is_real_expr(args[0]) ? "::from({1ULL}, {0ULL})" : "::from({0ULL}, {0ULL})");
+                if ((n->name() == "$sizeof" || n->name() == "$bits") && args.size() == 1 && args[0] && !resolve_arr_expr(args[0]) &&
                     unsized_bits(args[0]).empty())
                     return LT(sw.w) + "::from({" + std::to_string(self(args[0]).w) + "ULL}, {0ULL})";
                 if (const std::string past = history_call4(n, args); !past.empty()) return past;
@@ -2758,7 +2761,7 @@ private:
     // System functions that the two-state generator makes, whose results have no unknown bits.
     std::string io_call4(Node* n, const std::string& name) {
         static const std::unordered_set<std::string> shared = {
-            "$fopen", "$fclose", "$fflush", "$feof", "$fgetc", "$ungetc", "$ftell", "$rewind", "$frewind", "$fseek", "$ferror", "$fgets", "$fscanf", "$sscanf", "$fread",
+            "$fopenr", "$fopenw", "$fopena", "$fputc", "$fopen", "$fclose", "$fflush", "$feof", "$fgetc", "$ungetc", "$ftell", "$rewind", "$frewind", "$fseek", "$ferror", "$fgets", "$fscanf", "$sscanf", "$fread",
             "$readmemb", "$readmemh", "$writememb", "$writememh", "$system", "$timeformat", "$stacktrace", "$timeunit", "$timeprecision", "$isunbounded", "$get_initial_random_seed",
             "$asserton", "$assertoff", "$assertkill", "$assertpasson", "$assertpassoff", "$assertfailon", "$assertfailoff", "$assertnonvacuouson", "$assertvacuousoff", "$assertcontrol",
             "$monitoron", "$monitoroff"};

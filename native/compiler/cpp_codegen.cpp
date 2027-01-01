@@ -4481,7 +4481,7 @@ protected:
                 static const std::unordered_set<std::string> computing{"$signed", "$unsigned", "$bits", "$clog2", "$countones", "$countbits", "$onehot", "$onehot0",
                     "$isunknown", "$size", "$left", "$right", "$low", "$high", "$increment", "$dimensions", "$unpacked_dimensions", "$time", "$stime",
                     "$realtime", "$itor", "$rtoi", "$realtobits", "$bitstoreal", "$shortrealtobits", "$bitstoshortreal", "$sformatf", "$typename",
-                    "$abs", "$ln", "$log10", "$exp", "$sqrt", "$pow", "$floor", "$ceil", "$sin", "$cos", "$tan", "$asin", "$acos", "$atan", "$atan2", "$hypot", "$sinh",
+                    "$min", "$max", "$simtime", "$abstime", "$sizeof", "$is_signed", "$simparam", "$abs", "$ln", "$log10", "$exp", "$sqrt", "$pow", "$floor", "$ceil", "$sin", "$cos", "$tan", "$asin", "$acos", "$atan", "$atan2", "$hypot", "$sinh",
                     "$cosh", "$tanh", "$asinh", "$acosh", "$atanh"};
                 return !computing.contains(e->name()) || children({"Tf_call_args"});
             }
@@ -12421,7 +12421,11 @@ protected:
                     return {a.w, nm == "$signed"};
                 }
                 if (nm == "$stime") return {32, false};
-                if (nm == "$time" || nm == "$realtime") return {64, false};
+                if (nm == "$is_signed") return {1, false};
+                if (nm == "$simparam$str") return {1024, false};
+                if (nm == "$sizeof") return {32, false};
+                if (nm == "$mti_random" || nm == "$mti_dist_uniform" || nm == "$fopenr" || nm == "$fopenw" || nm == "$fopena" || nm == "$fputc") return {32, true};
+                if (nm == "$simtime" || nm == "$time" || nm == "$realtime") return {64, false};
                 if (nm == "$test$plusargs" || nm == "$value$plusargs") return {32, true};
                 if (nm == "$rising_gclk" || nm == "$falling_gclk" || nm == "$changing_gclk" || nm == "$steady_gclk" || nm == "$stable_gclk" || nm == "$changed_gclk" || nm == "$rose_gclk" || nm == "$fell_gclk" || nm == "$inferred_disable") return {1, false};
                 if ((nm == "$past_gclk" || nm == "$future_gclk") && !args.empty()) return self(args[0]);
@@ -12444,7 +12448,7 @@ protected:
                 if (nm == "$shortrealtobits") return {32, false};
                 if (nm == "$countbits" ||
                     nm == "$dist_uniform" || nm == "$dist_normal" || nm == "$dist_poisson" || nm == "$dist_exponential" || nm == "$dist_chi_square" || nm == "$dist_t" || nm == "$dist_erlang") return {32, true};
-                if (nm == "$abs" || nm == "$ceil" || nm == "$floor" || nm == "$sqrt" || nm == "$ln" || nm == "$log10" || nm == "$exp" || nm == "$pow" ||
+                if (nm == "$min" || nm == "$max" || nm == "$abstime" || nm == "$simparam" || nm == "$abs" || nm == "$ceil" || nm == "$floor" || nm == "$sqrt" || nm == "$ln" || nm == "$log10" || nm == "$exp" || nm == "$pow" ||
                     nm == "$sin" || nm == "$cos" || nm == "$tan" || nm == "$asin" || nm == "$acos" || nm == "$atan" || nm == "$atan2" ||
                     nm == "$sinh" || nm == "$cosh" || nm == "$tanh" || nm == "$asinh" || nm == "$acosh" || nm == "$atanh" || nm == "$hypot") return {64, true};
                 if (nm == "$past" && !args.empty()) return self(args[0]);
@@ -13031,7 +13035,7 @@ protected:
             }
             case OT::SysFuncCall: {
                 const std::string nm = n->name();
-                return nm == "$itor" || nm == "$bitstoreal" || nm == "$bitstoshortreal" || nm == "$realtime" || nm == "$abs" || nm == "$ceil" || nm == "$floor" || nm == "$sqrt" ||
+                return nm == "$itor" || nm == "$bitstoreal" || nm == "$bitstoshortreal" || nm == "$realtime" || nm == "$min" || nm == "$max" || nm == "$abstime" || nm == "$simparam" || nm == "$abs" || nm == "$ceil" || nm == "$floor" || nm == "$sqrt" ||
                        nm == "$ln" || nm == "$log10" || nm == "$exp" || nm == "$pow" || nm == "$sin" || nm == "$cos" || nm == "$tan" ||
                        nm == "$asin" || nm == "$acos" || nm == "$atan" || nm == "$atan2" || nm == "$hypot" || nm == "$sinh" ||
                        nm == "$cosh" || nm == "$tanh" || nm == "$asinh" || nm == "$acosh" || nm == "$atanh";
@@ -13064,6 +13068,9 @@ protected:
         const std::string ctx = cur_cls_ ? "_g_top->_ctx" : "_ctx";
         const std::string ticks = "(" + ctx + " ? " + ctx + "->time() : 0ULL)";
         const std::string scale = std::to_string(scope_ticks_per_unit()) + "ULL";
+        if (fnm == "$simtime") return ticks;
+        if (fnm == "$abstime")
+            return "std::bit_cast<uint64_t>(static_cast<double>(" + ticks + ") * 1e" + std::to_string(top_tprec_) + ")";
         if (fnm == "$realtime")
             return "std::bit_cast<uint64_t>(static_cast<double>(" + ticks + ") / " + scale + ")";
         const std::string units = "vsim_rt::sv_time_units(" + ticks + ", " + scale + ")";
@@ -15232,6 +15239,29 @@ protected:
     }
     // Used by both expression and statement calls. Discarding a return
     // value must consume the same stream entries as storing that value.
+    // One shared stream for unseeded calls and one per seeded call site.
+    // Only models using these extensions need storage, including in checkpoints.
+    std::unordered_map<Node*, size_t> mti_streams_;
+    std::string mti_random(Node* n) {
+        const auto args = lst(n, "Tf_call_args");
+        const bool uniform = n->name() == "$mti_dist_uniform";
+        if ((uniform && args.size() != 3) || (!uniform && args.size() > 1) || std::ranges::find(args, nullptr) != args.end())
+            return unsupported(n, "invalid arguments to " + n->name()), "0ULL";
+        const auto id = mti_streams_.try_emplace(uniform || args.empty() ? nullptr : n, mti_streams_.size()).first->second;
+        const std::string stream = (cur_cls_ ? "_g_top->_g_mti" : "_g_mti") + std::to_string(id);
+        if (uniform)
+            return "vsim_rt::sv_mti_uniform(" + stream + ", static_cast<int32_t>(" + gen(args[1],32,true) +
+                   "), static_cast<int32_t>(" + gen(args[2],32,true) + "))";
+        if (args.empty()) return "vsim_rt::sv_mti_random(" + stream + ")";
+        auto lv = parse_lv(args[0]);
+        if (!lv.sig || lv.slice || lv.sig->vkind || lv.sig->w != 32 || !lv.sig->node || lv.sig->node->get_field_bool("VpiConstantVariable"))
+            return unsupported(n, "$mti_random requires a writable 32-bit seed"), "0ULL";
+        std::string body = "[&]() -> uint64_t { const auto _g_draw = vsim_rt::sv_mti_random(" + stream +
+                           ", static_cast<uint32_t>(" + rd(lv.sig) + "));\n";
+        emit_store(lv, "0x1ca1ca1cULL", false, false, body, 1);
+        return body + "  return _g_draw; }()";
+    }
+
     std::string system_random(Node* n) {
         auto args=lst(n,"Tf_call_args");
         const std::string draw="(vsim_rt::sv_rand() & 0xffffffffULL)";
@@ -15927,14 +15957,22 @@ protected:
                         }
                         if (fnm == "$inferred_disable") return "0ULL";
                     }
+                    if (fnm == "$sizeof" || fnm == "$is_signed") {
+                        if (args.size() != 1 || !args[0]) return unsupported(n, fnm + " requires one argument"), "0ULL";
+                        if (fnm == "$is_signed") return self(args[0]).s || is_real_expr(args[0]) ? "1ULL" : "0ULL";
+                    }
+                    if (fnm == "$simtime" || fnm == "$abstime") {
+                        if (!args.empty()) return unsupported(n, fnm + " takes no arguments"), "0ULL";
+                        return time_value(fnm);
+                    }
                     if (fnm == "$time" || fnm == "$stime" || fnm == "$realtime") {
                         return time_value(fnm);
                     }
-                    if (fnm == "$onehot" || fnm == "$onehot0" || fnm == "$countones" || fnm == "$isunknown" || fnm == "$clog2" || fnm == "$bits" ||
+                    if (fnm == "$onehot" || fnm == "$onehot0" || fnm == "$countones" || fnm == "$isunknown" || fnm == "$clog2" || fnm == "$sizeof" || fnm == "$bits" ||
                         fnm == "$past" || fnm == "$rose" || fnm == "$fell" || fnm == "$stable" || fnm == "$changed") {
                         if (args.empty()) return zeroc(sw.w);
                         SW a = self(args[0]);
-                        if (fnm == "$bits") {
+                        if (fnm == "$sizeof" || fnm == "$bits") {
                             if (std::string bits = unsized_bits(args[0]); !bits.empty()) return bits;
                             return std::to_string(a.w) + "ULL";
                         }
@@ -16027,6 +16065,7 @@ protected:
                         unsupported(n, "$cast requires a destination and a source");
                         return "0ULL";
                     }
+                    if (fnm == "$mti_random" || fnm == "$mti_dist_uniform") return mti_random(n);
                     if (fnm=="$random" || fnm=="$urandom") return system_random(n);
                     if (fnm == "$urandom_range") {
                         if (args.empty()) return "(vsim_rt::sv_rand() & 0xffffffffULL)";
@@ -16151,6 +16190,29 @@ protected:
                         return "1ULL";
                     }
                     // Icarus extension. Even an integral operand yields a real.
+                    if (fnm == "$min" || fnm == "$max") {
+                        if (args.size() != 2 || !args[0] || !args[1]) return unsupported(n, fnm + " requires two arguments"), "0ULL";
+                        // Sequence the operands once, including calls with side effects.
+                        return "[&]() -> uint64_t { const double _g_left = " + gen_real(args[0]) +
+                            "; const double _g_right = " + gen_real(args[1]) +
+                            "; return std::bit_cast<uint64_t>(_g_left " + (fnm == "$min" ? "<" : ">") + " _g_right ? _g_left : _g_right); }()";
+                    }
+                    if (fnm == "$simparam$str") {
+                        if (args.empty() || args.size() > 2 || !args[0] || (args.size() == 2 && !args[1]))
+                            return unsupported(n, "$simparam$str requires a name and optional default"), zeroc(1024);
+                        const std::string def = format_lib_scope();
+                        return "vsim_rt::sv_str_to_wide<" + ty(1024) + ">(vsim_rt::sv_simparam_str(" + str_arg(args[0]) +
+                            ", \"" + cstr(format_scope()) + "\", \"" + cstr(def.substr(def.find('.') + 1)) + "\"" +
+                            (args.size() == 2 ? ", true, " + str_arg(args[1]) : ", false, {}") + "), 1024)";
+                    }
+                    if (fnm == "$simparam") {
+                        if (args.empty() || args.size() > 2 || !args[0] || (args.size() == 2 && !args[1]))
+                            return unsupported(n, "$simparam requires a name and optional default"), "0ULL";
+                        const auto scale = time_scale(cur_scope_);
+                        return "std::bit_cast<uint64_t>(vsim_rt::sv_simparam(" + str_arg(args[0]) + ", 1e" +
+                            std::to_string(scale.unit) + ", 1e" + std::to_string(scale.precision) +
+                            (args.size() == 2 ? ", true, " + gen_real(args[1]) : ", false, 0.0") + "))";
+                    }
                     if (fnm == "$abs") {
                         if (args.size() != 1) return unsupported(n, "$abs requires one argument"), "0ULL";
                         return "std::bit_cast<uint64_t>(std::fabs(" + gen_real(args[0]) + "))";
@@ -24495,6 +24557,14 @@ protected:
         auto have = [&](size_t i) { return i < args.size() && args[i] != nullptr; };
         const std::string cp = ctx_ptr();
         auto blk = [&](const std::string& body) { return "[&]() -> uint64_t { " + body + " return 0ULL; }()"; };
+        if (fnm == "$fopenr" || fnm == "$fopenw" || fnm == "$fopena") {
+            if (args.size() != 1 || !have(0)) return unsupported(call_node, fnm + " requires a filename"), "0ULL";
+            return "static_cast<uint64_t>(vsim_rt::sv_fopen(" + str_arg(args[0]) + ", \"" + fnm.back() + "\", true))";
+        }
+        if (fnm == "$fputc") {
+            if (args.size() != 2 || !have(0) || !have(1)) return unsupported(call_node, "$fputc requires a byte and descriptor"), "0ULL";
+            return r32("vsim_rt::sv_fputc(" + as_i64(args[0]) + ", " + fdx(args[1]) + ")");
+        }
         if (fnm == "$fopen") {
             if (!have(0)) return "0ULL";
             return "static_cast<uint64_t>(vsim_rt::sv_fopen(" + str_arg(args[0]) + ", " + (have(1) ? str_arg(args[1]) : "std::string()") + ", " + (have(1) ? "true" : "false") + "))";
@@ -24688,7 +24758,7 @@ protected:
             for (size_t i = first; i < args.size(); ++i) {
                 if (args[i]->object_type() != OT::SysFuncCall) continue;
                 const auto name = args[i]->name();
-                if (name == "$time" || name == "$stime" || name == "$realtime")
+                if (name == "$simtime" || name == "$abstime" || name == "$time" || name == "$stime" || name == "$realtime")
                     time_args += std::to_string(i - first) + ",";
             }
             o += I + "vsim_rt::sv_monitor(" + fd + ", [=, this](vsim_rt::SvMon& _mon, uint64_t _now) {\n" +
@@ -28623,6 +28693,8 @@ protected:
         std::string code = compat()
             ? "  struct ModelExit : vsim_rt::VModelExit {};\n  bool _finalized = false;\n"
             : "  struct ModelExit {};\n  bool _finalized = false;\n";
+        for (size_t i = 0; i < mti_streams_.size(); ++i)
+            code += "  vsim_rt::MtiStream _g_mti" + std::to_string(i) + "{};\n";
         code += "  void final() {\n    if (_finalized) return;\n    _finalized = true;\n";
         if (any_oop_ && !opts_.four_state) code += "    _Owner _owner(this);\n";
         // Termination tasks can also be called from final.

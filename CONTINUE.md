@@ -2,6 +2,56 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Icarus system functions and independent Hunter checks
+
+Use velosim-frontend main at 4bc9222 (PR #157) or later. Rebuild the C#
+CLI, the native reader, all generated models, precompiled runtime headers,
+RandomDesigns and Hunter. The paused front ends and the UHDM schema
+are unchanged. The compatibility reference was a set of small Icarus 12
+runs. These extensions are separate from Verilator 5.050 parity.
+
+- `$min` and `$max` take two real-converted operands. A signed integer
+  pair still returns real. The generated lambda evaluates each operand
+  once in source order. `$sizeof` is the deprecated unsigned 32-bit width
+  query and `$is_signed` returns one bit without evaluating its operand.
+- `$simtime` gives raw simulator ticks. `$abstime` scales those ticks to
+  real seconds using the finest design precision. `$simparam` supports
+  timeUnit, timePrecision, CPUWordSize, digital zero values for selected
+  analog settings and caller defaults. `$simparam$str` returns 1024
+  packed bits for analysis names, instance, path, module, cwd or fallback.
+  Unknown names without defaults report an error. These are digital
+  queries, with no analog solver or spoofed Icarus version.
+- `$fopenr`, `$fopenw` and `$fopena` use the existing descriptor table.
+  `$fputc` writes the low byte and returns 0 on success or -1 on error.
+- `$mti_random` uses legacy MT19937 initialization. The unseeded stream
+  starts at 4357. A writable 32-bit seed selects a call-site stream and
+  receives the continuation marker 0x1ca1ca1c. `$mti_dist_uniform`
+  ignores the seed and consumes the unseeded stream for a half-open
+  interval. Reversed or empty intervals return the lower argument.
+  Both backends emit stream members in final_code only for models that
+  need them. Keep the seeded calls in a loop to test continuation.
+
+Hunter runs system-functions on endings 16 and 26, and 20 for four-state
+with literal picosecond delays. SystemChecks.cs calculates a 21-field
+transcript including direct MT word calculations by modular exponentiation.
+The judge checks the complete output before comparing VeloSim partners.
+Preserve the first line and the full design. Reproduce with generator
+compare 16 19 --with system-functions --against trace,save,nofold and
+separately --against four. Run in scratch directories since each design
+opens system.dat for write. With VFE and READER set, run
+python3 tools/RandomDesigns/test_system_functions.py to check variation,
+the four-state run and six deliberate faults with Verilator unavailable.
+
+Linux passed mathformats (including MT rollover and reseed), files_4state,
+three native tests and 89 contracts. Four generated designs agreed in
+trace, save and nofold, eight in four-state. Native Hunter agreed on all
+three dedicated seeds and rejected a corrupted first line. Icarus matched
+six generated transcripts. Windows and ARM remain untested. A separate
+standard function still missing is `$countdrivers`. Its optional outputs
+need live per-driver values including X, Z and force state. The resolved
+net value alone cannot supply those counts. Icarus reports `$scale` as
+unavailable, so it provides no reference for that function.
+
 ## Generator names, independent Hunter checks and $abs
 
 Regenerate C++ models and rebuild hosts. Port identifiers now come from
