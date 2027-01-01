@@ -2379,6 +2379,118 @@
      "18082: }": 0.6,
      "18012: const bool _vsTrig2 = (((_rose & 0x2ULL) | (_fell & 0x4ULL)) != 0);": 0.6
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.2,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.06,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 2621,
+    "only_velosim": 133,
+    "only_verilator": 171,
+    "bytes": 13091034
+   }
+  },
+  "XiangShan": {
+   "program": "cmark",
+   "started": "00:46",
+   "build": {
+    "velosim": {
+     "elaborate": 19.7,
+     "generate": 88.0,
+     "compile": 430.0
+    },
+    "verilator": {
+     "verilate": 82.8,
+     "compile": 609.8
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 4804
+   },
+   "speed": {
+    "velosim": {
+     "rate": 3382.7901767561993,
+     "slowest": 3310.5759925504094,
+     "fastest": 3526.862631380923,
+     "cycles": 25000,
+     "seconds": 7.39,
+     "start": 0.081,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 4133.8685535627,
+     "slowest": 4042.8653695106177,
+     "fastest": 4318.338966462571,
+     "cycles": 25000,
+     "seconds": 6.048,
+     "start": 0.007,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.93,
+    "windows_before": 36.0,
+    "windows_between": [
+     32.0,
+     33.0,
+     32.0,
+     36.0
+    ],
+    "others": 0.04,
+    "windows_after": 43.0
+   },
+   "hot": {
+    "samples": 1908,
+    "functions": {
+     "void vsim_rt::commit_groups<true, Vt::NbaRegs0, 1130ul, 67258ul, 23140ul>": 12.4,
+     "mark_readers<unsigned int, 195392UL, 67258UL, 23140UL>": 3.4,
+     "to_ullong": 2.5,
+     "_clocked130": 2.3,
+     "_clocked823": 2.1,
+     "list_changes<true, Vt::NbaRegs0>": 2.0,
+     "_clocked382": 1.9,
+     "_clocked825": 1.0,
+     "eval_p0": 1.0,
+     "_clocked824": 1.0
+    },
+    "lines": {
+     "1538502: _now255320_ = static_cast<uint8_t>(static_cast<uint64_t>(((static_cast<uint64_t>((static_cast<uint64_t>(s255419__cs_decoder_decoded_andMatrixOutputs_T_237) == 0xfffffULL)) | (static_cast<uint64_t>((static_cast<uint64_t>(s255417__cs_decoder_": 0.4,
+     "1377452: _now83475_ = vsim_rt::WideJoin<4096>().u64(0, 64, (static_cast<uint64_t>(s79265_data_next_0) | (static_cast<uint64_t>(s79266_data_next_1) << 1) | (static_cast<uint64_t>(s79267_data_next_2) << 2) | (static_cast<uint64_t>(s79268_data_next_3) ": 0.3,
+     "1375649: _now83442_ = static_cast<uint8_t>(((((((((((((((((((((((R0.s78839_data).bit(static_cast<int64_t>(static_cast<int32_t>(static_cast<uint32_t>(0xf00ULL)))) | (0x0ULL << 1)) + ((R0.s78839_data).bit(static_cast<int64_t>(static_cast<int32_t>(stat": 0.2,
+     "263048: void seq709() {": 0.2,
+     "834784: const auto _was250100 = s250054_intrEnable;": 0.2,
+     "1538742: _now275001_ = static_cast<uint8_t>(((static_cast<uint64_t>((static_cast<uint64_t>(s275160__GEN_0) != 0)) != 0) ? (static_cast<uint64_t>(s275158_read_by_0_1) & static_cast<uint64_t>(R0.s274715_r_strict)) : ((static_cast<uint64_t>(s275161__io": 0.2,
+     "510082: void seq2100() {": 0.2,
+     "272449: void seq722() {": 0.1,
+     "498558: if ((static_cast<uint64_t>(s153870__GEN_63) != 0)) {": 0.1,
+     "1261293: if ((static_cast<uint64_t>(_now13502_) != 0)) {": 0.1
+    }
    }
   }
  },

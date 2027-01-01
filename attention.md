@@ -15,7 +15,7 @@
   - Functions: `_settle_after` 8%, `eval_p0` 5%, `_settle_part244` 2%
   - 0.4%, line `380078: const bool t4 = (((_fell & 0x4ULL)) != 0);`
   - 0.4%, line `380077: const bool t3 = (((_rose & 0x4ULL)) != 0);`
-- **XiangShan** behind Verilator since 2026-12-25, last run 2026-12-31: 0.86 of Verilator's speed
-  - Functions: `mark_readers<unsigned int, 195392UL, 67258UL, 23140UL>` 8%, `void vsim_rt::commit_groups<true, Vt::NbaRegs0, 1130ul, 67258ul, 23140ul>` 8%, `to_ullong` 3%
+- **XiangShan** behind Verilator since 2026-12-25, last run 2027-01-01: 0.82 of Verilator's speed
+  - Functions: `void vsim_rt::commit_groups<true, Vt::NbaRegs0, 1130ul, 67258ul, 23140ul>` 12%, `mark_readers<unsigned int, 195392UL, 67258UL, 23140UL>` 3%, `to_ullong` 2%
+  - 0.4%, line `1538502: _now255320_ = static_cast<uint8_t>(static_cast<uint64_t>(((static_cast<uint64_t>((static_cast<uint64_`
   - 0.3%, line `1377452: _now83475_ = vsim_rt::WideJoin<4096>().u64(0, 64, (static_cast<uint64_t>(s79265_data_next_0) | (stati`
-  - 0.2%, line `1538646: _now255702_ = static_cast<uint64_t>((static_cast<uint64_t>(((((static_cast<uint64_t>(R0.s58634_output`
