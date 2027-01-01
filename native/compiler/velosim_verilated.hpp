@@ -3280,7 +3280,9 @@ struct H {
     // iterator
     std::vector<H*> items; size_t cursor = 0;
     // callback
-    s_cb_data cb{}; s_vpi_time cbt{}; s_vpi_value cbv{}; bool active = true; uint64_t fire = 0;
+    s_cb_data cb{}; s_vpi_time cbt{}; s_vpi_value cbv{}; bool active = true;
+    uint8_t snap_bit = 0; // Selected bit in A/B encoding, independent of the parent width.
+    uint64_t fire = 0;
     std::vector<uint64_t> snap; std::string snap_str; uint32_t seq = 0; vpiHandle obj_user = nullptr;
     TimerHeap::handle_type heap_h{}; bool in_heap = false;
 };
@@ -3321,6 +3323,19 @@ struct Runtime {
             canon.insert(h.get());
         }
         return h.get();
+    }
+    // net_bit validated the offset. Narrow two-state storage can be as
+    // small as a byte. Wide values and both four-state planes use words.
+    uint8_t read_net_bit(const H* h) const {
+        const View v = view_of(sigs[static_cast<size_t>(h->a)]);
+        const auto bit = static_cast<uint32_t>(h->b);
+        if (!v.b_ptr && v.width <= 64) return (v_read64(v) >> bit) & 1;
+        const auto plane = [bit](const void* base) {
+            uint64_t word;
+            std::memcpy(&word, static_cast<const char*>(base) + (bit / 64) * sizeof(word), sizeof(word));
+            return (word >> (bit % 64)) & 1;
+        };
+        return static_cast<uint8_t>(plane(v.ptr) | (v.b_ptr ? plane(v.b_ptr) << 1 : 0));
     }
     int64_t net_index(const H* h) const {
         const auto& s = sigs[static_cast<size_t>(h->a)];
@@ -3564,6 +3579,11 @@ inline void get_value(const View& v, p_vpi_value val) {
     }
 }
 
+inline void get_bit_value(uint8_t bits, p_vpi_value value) {
+    uint64_t a = bits & 1, b = bits >> 1;
+    get_value(View{&a, 1, false, &b}, value);
+}
+
 inline int digit_of(char c) { if (c >= '0' && c <= '9') return c - '0'; if (c >= 'a' && c <= 'f') return c - 'a' + 10; if (c >= 'A' && c <= 'F') return c - 'A' + 10; return -1; }
 
 inline bool put_value(const View& v, p_vpi_value val) {
@@ -3674,7 +3694,11 @@ inline bool put_value(const View& v, p_vpi_value val) {
 inline void fill_cb_value(H* h) {
     Runtime& rt = Runtime::instance();
     if (h->cb.time) { h->cbt.type = vpiSimTime; const uint64_t t = rt.now(); h->cbt.high = static_cast<PLI_UINT32>(t >> 32); h->cbt.low = static_cast<PLI_UINT32>(t); h->cbt.real = static_cast<double>(t); }
-    if (h->cb.value && h->cb.obj) { View v = rt.view(reinterpret_cast<H*>(h->cb.obj)); get_value(v, &h->cbv); }
+    if (h->cb.value && h->cb.obj) {
+        H* obj = reinterpret_cast<H*>(h->cb.obj);
+        if (obj->kind == HK_NET_BIT) get_bit_value(h->snap_bit, &h->cbv);
+        else get_value(rt.view(obj), &h->cbv);
+    }
 }
 inline void invoke_cb(H* h) {
     fill_cb_value(h);
@@ -6273,12 +6297,7 @@ inline VS_VPI_EXPORT void vpi_get_value(vpiHandle object, p_vpi_value value) {
     if (!h) { set_err("invalid handle"); return; }
     if (h->kind == HK_RANGE) { if (value->format == vpiIntVal) value->value.integer = static_cast<PLI_INT32>(h->b); else set_err("range supports vpiIntVal"); return; }
     if (h->kind == HK_NET_BIT) {
-        const auto parent = view_of(rt.sigs[static_cast<size_t>(h->a)]);
-        Planes data(nwords(parent.width));
-        v_read_ab(parent, data.a, data.b);
-        uint64_t a = (data.a[h->b / 64] >> (h->b % 64)) & 1;
-        uint64_t b = (data.b[h->b / 64] >> (h->b % 64)) & 1;
-        get_value(View{&a, 1, false, &b}, value);
+        get_bit_value(rt.read_net_bit(h), value);
         return;
     }
     if (h->kind != HK_SIG && h->kind != HK_WORD) { set_err("signal handle required"); return; }
@@ -6430,7 +6449,7 @@ inline VS_VPI_EXPORT vpiHandle vpi_register_cb(p_cb_data data) {
     H* obj = nullptr;
     if (data->reason == cbValueChange) {
         obj = rt.find(data->obj);
-        if (!obj || (obj->kind != HK_SIG && obj->kind != HK_WORD)) { set_err("value-change callback requires a signal"); return nullptr; }
+        if (!obj || (obj->kind != HK_SIG && obj->kind != HK_WORD && obj->kind != HK_NET_BIT)) { set_err("value-change callback requires a signal"); return nullptr; }
     }
     H* h = rt.make(HK_CB, 0, 0);
     h->cb = *data; h->cb.obj = reinterpret_cast<vpiHandle>(obj);
@@ -6448,6 +6467,8 @@ inline VS_VPI_EXPORT vpiHandle vpi_register_cb(p_cb_data data) {
     if (data->reason == cbValueChange) {
         if (obj->kind == HK_SIG && rt.sigs[static_cast<size_t>(obj->a)].kind == 2 && rt.sigs[static_cast<size_t>(obj->a)].str_ptr) {
             h->snap_str = *rt.sigs[static_cast<size_t>(obj->a)].str_ptr;
+        } else if (obj->kind == HK_NET_BIT) {
+            h->snap_bit = rt.read_net_bit(obj);
         } else {
             View v = rt.view(obj); const uint32_t sn = nwords(v.width); h->snap.assign(2u * sn, 0); v_read_ab(v, h->snap.data(), h->snap.data() + sn);
         }
@@ -7823,6 +7844,15 @@ struct VerilatedVpi {
             if (obj && obj->kind == HK_SIG && rt.sigs[static_cast<size_t>(obj->a)].kind == 2 && rt.sigs[static_cast<size_t>(obj->a)].str_ptr) {
                 const std::string& cs = *rt.sigs[static_cast<size_t>(obj->a)].str_ptr;
                 if (cs != h->snap_str) { h->snap_str = cs; invoke_cb(h); any = true; }
+                continue;
+            }
+            if (obj && obj->kind == HK_NET_BIT) {
+                const auto bits = rt.read_net_bit(obj);
+                if (bits != h->snap_bit) {
+                    h->snap_bit = bits;
+                    invoke_cb(h);
+                    any = true;
+                }
                 continue;
             }
             View v = rt.view(obj);

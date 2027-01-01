@@ -145,5 +145,9 @@ and VPI forces. Hunter checks the bit, flag and counts against the
 scalar replay and verifies that `pair[0]` remains one. The host also
 forces `observed[2]` on an ordinary ascending wire, checks its consumer
 against the source or the forced level, and verifies that `observed[1]`
-still follows the source. It files failures as `driver-vpi`.
+still follows the source. At each report it compares the predicted
+level with the preceding one and checks the count and value of
+`cbValueChange` notifications on `observed[2]`. A second poll must be
+quiet. The host returns 17 if registration fails, 18 for an incorrect
+notification and 19 if removal fails. Hunter files these as `driver-vpi`.
 Saved designs from before the command channel still run the SV check.
