@@ -1,6 +1,6 @@
-# To look at after the speed run 2026-12-31
+# To look at after the speed run 2027-01-01
 
-5 open. The run is finished.
+5 open. The run is still going.
 
 - **NVDLA** waveforms differ since 2026-12-26, last run 2026-12-31: verilate: stopped after 900 s
 - **AXI-Crossbar** behind Verilator since 2026-12-25, last run 2026-12-31: 0.90 of Verilator's speed
