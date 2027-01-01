@@ -1,7 +1,7 @@
 {
  "date": "2027-01-01",
  "started": "2027-01-01T00:08:04",
- "finished": false,
+ "finished": true,
  "machine": {
   "name": "Optiplex7090",
   "cpu": "Intel(R) Core(TM) i5-10505 CPU @ 3.20GHz",
@@ -3999,5 +3999,6 @@
  "notes": [
   "Caliptra waveforms: elaborate: stopped after 300 s",
   "NVDLA waveforms: verilate: stopped after 900 s"
- ]
+ ],
+ "ended": "2027-01-01T03:20:44"
 }

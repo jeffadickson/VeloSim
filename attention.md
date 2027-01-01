@@ -1,6 +1,6 @@
 # To look at after the speed run 2027-01-01
 
-6 open. The run is still going.
+6 open. The run is finished.
 
 - **Caliptra** waveforms differ since 2027-01-01, last run 2027-01-01: elaborate: stopped after 300 s
 - **NVDLA** waveforms differ since 2026-12-26, last run 2027-01-01: verilate: stopped after 900 s
