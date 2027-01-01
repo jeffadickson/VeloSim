@@ -1,7 +1,8 @@
 # To look at after the speed run 2027-01-01
 
-5 open. The run is still going.
+6 open. The run is still going.
 
+- **Caliptra** waveforms differ since 2027-01-01, last run 2027-01-01: elaborate: stopped after 300 s
 - **NVDLA** waveforms differ since 2026-12-26, last run 2026-12-31: verilate: stopped after 900 s
 - **AXI-Crossbar** behind Verilator since 2026-12-25, last run 2027-01-01: 0.90 of Verilator's speed
   - Functions: `eval_p0` 12%, `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 7%, `_settle_after` 6%
@@ -19,3 +20,19 @@
   - Functions: `void vsim_rt::commit_groups<true, Vt::NbaRegs0, 1130ul, 67258ul, 23140ul>` 12%, `mark_readers<unsigned int, 195392UL, 67258UL, 23140UL>` 3%, `to_ullong` 2%
   - 0.4%, line `1538502: _now255320_ = static_cast<uint8_t>(static_cast<uint64_t>(((static_cast<uint64_t>((static_cast<uint64_`
   - 0.3%, line `1377452: _now83475_ = vsim_rt::WideJoin<4096>().u64(0, 64, (static_cast<uint64_t>(s79265_data_next_0) | (stati`
+
+## Merges between the good run of 2026-12-31 and that of 2027-01-01: Caliptra
+
+- VeloSim 32dc657d #347: Report VPI forces in $countdrivers and replay driver cases in Hunter
+- VeloSim dc0a99ee #346: Count live net drivers under force and verify X/Z behavior in Hunter
+- VeloSim afabae63 #345: Support 14 Icarus system functions with independent Hunter checks
+- VeloSim f1e2c6ee #344: Protect generated names, test collisions independently in Hunter and support $abs
+- VeloSim f3cb177f #342: Prevent VPI writes and host forces from targeting shadowing locals
+- VeloSim 6d80419a #343: Replay real model callback traces in SpeedBench
+- VeloSim 64ba8796 #341: Benchmark ordered callback grouping against VTimedCalls
+- VeloSim e8cb63de #340: Keep wide packed members and indexed record fields live across ref calls
+- VeloSim 575c0f26 #339: Preserve live ref aliases for associative entries and packed fields
+- velosim-frontend caf42db #158: Preserve optional output slots and scalar type for $countdrivers
+- velosim-frontend 4bc9222 #157: Fold Icarus real min and max and type system functions in C#
+- velosim-frontend 5f8f10d #156: Fold $abs and preserve its real result type
+- velosim-frontend a1f1524 #155: Reduce C# UHDM allocations using measured field counts

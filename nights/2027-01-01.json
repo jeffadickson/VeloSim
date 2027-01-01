@@ -3312,9 +3312,97 @@
      "903472: if ((static_cast<uint64_t>((static_cast<uint64_t>(((vsim_slice_shr(static_cast<uint64_t>(s151381_field_combo_6287), static_cast<int64_t>(0)) & 0xffULL) & 0xf8ULL) == 0x80ULL) != 0) && (static_cast<uint64_t>(s151381_field_combo_6286) != 0)) ": 0.5,
      "959317: if ((static_cast<uint64_t>((static_cast<uint64_t>(((vsim_slice_shr(static_cast<uint64_t>(s151381_field_combo_6287), static_cast<int64_t>(0)) & 0xffULL) & 0xf8ULL) == 0x80ULL) != 0) && (static_cast<uint64_t>(s151381_field_combo_6286) != 0)) ": 0.5
     }
+   },
+   "waves": {
+    "equal": false,
+    "first": "elaborate: stopped after 300 s"
+   }
+  },
+  "NVDLA": {
+   "program": "conv",
+   "started": "01:53",
+   "build": {
+    "velosim": {
+     "elaborate": 120.2,
+     "generate": 463.3,
+     "compile": 1192.1
+    },
+    "verilator": {
+     "verilate": 264.5,
+     "compile": 724.2
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 2400
+   },
+   "speed": {
+    "velosim": {
+     "rate": 8063.909828181283,
+     "slowest": 8019.165043431777,
+     "fastest": 8422.76537596066,
+     "cycles": 47945,
+     "seconds": 5.946,
+     "start": 0.51,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 1002.9016595164456,
+     "slowest": 972.0096475734762,
+     "fastest": 1050.898041381969,
+     "cycles": 3860,
+     "seconds": 3.849,
+     "start": 1.374,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.65,
+    "windows_before": 38.0,
+    "windows_between": [
+     29.0,
+     32.0,
+     43.0,
+     33.0
+    ],
+    "others": 0.05,
+    "windows_after": 33.0
+   },
+   "hot": {
+    "samples": 1617,
+    "functions": {
+     "_settle_after": 15.1,
+     "std::vector<unsigned int, std::allocator<unsigned int> >::_M_fill_assign": 5.5,
+     "list_changes<true, Vt::NbaRegs0>": 4.6,
+     "eval_p0": 4.3,
+     "to_ullong": 4.1,
+     "_settle_part419": 2.4,
+     "void vsim_rt::mark_changed<true, Vt::NbaRegs0, 48592ul, 45642ul>": 2.2,
+     "_settle_part418": 1.8,
+     "commit0": 1.7,
+     "_settle_part420": 1.5
+    },
+    "lines": {
+     "213: uint64_t bit(int64_t i) const { return (i >= 0 && i < static_cast<int64_t>(Bits)) ? ((w[i >> 6] >> (i & 63)) & 1ULL) : 0ULL; }": 1.6,
+     "236: friend Wide operator~(const Wide& a) { Wide r; for (unsigned i = 0; i < Words; ++i) r.w[i] = ~a.w[i]; r.norm(); return r; }": 1.2,
+     "2641046: s334081_r0_dout_tmp.set_u64(_t784427, 1, ((((R0.s334080_collision_ff).bit(vsim_sext(static_cast<uint64_t>(s334078_a), 32)) | ((static_cast<uint64_t>(static_cast<uint64_t>(R0.s334038_ra_lat) == static_cast<uint64_t>(R0.s334035_wa_lat)) & sta": 0.8,
+     "226: else { for (unsigned i = 0; i < Words; ++i) r.w[i] = a.w[i] & b.w[i]; }": 0.6,
+     "486337: template <class T, size_t N> static inline uint64_t vsim_ard(const std::array<T, N>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo); return k < N ? static_cast<uint64_t>(a[k]) : 0ULL; }": 0.6,
+     "2634174: s33230_r0_dout_tmp.set_u64(_t708362, 1, ((((R0.s33229_collision_ff).bit(vsim_sext(static_cast<uint64_t>(s33227_a), 32)) | ((static_cast<uint64_t>(static_cast<uint64_t>(R0.s33187_ra_lat) == static_cast<uint64_t>(R0.s33184_wa_lat)) & static_c": 0.6,
+     "2641050: s334078_a = static_cast<uint32_t>(((static_cast<uint64_t>(s334078_a) + 0x1ULL) & 0xffffffffULL));": 0.4,
+     "171: constexpr void norm() { w[Words - 1] &= Top; }": 0.4,
+     "486339: template <class T, size_t N> static inline T vsim_ard_w(const std::array<T, N>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo); return k < N ? a[k] : T{}; }": 0.3,
+     "2640257: s299125_r0_dout_tmp.set_u64(_t759659, 1, ((((R0.s299124_collision_ff).bit(vsim_sext(static_cast<uint64_t>(s299122_a), 32)) | ((static_cast<uint64_t>(static_cast<uint64_t>(R0.s299082_ra_lat) == static_cast<uint64_t>(R0.s299079_wa_lat)) & sta": 0.3
+    }
    }
   }
  },
  "not_run": [],
- "notes": []
+ "notes": [
+  "Caliptra waveforms: elaborate: stopped after 300 s"
+ ]
 }

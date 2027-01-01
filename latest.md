@@ -25,7 +25,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | VeeR-EH2 | cmark | 49.5K | 76.9K | 1.55x faster (uncertain) | -7% | skipped | same |
 | FFT-stream | 1024 points, 1 sample per clock | 3.47M | 5.87M | 1.69x faster (uncertain) | -4% | skipped | same |
 | RV32I | Fibonacci loop | 4.29M | 7.30M | 1.70x faster (uncertain) | -3% | skipped | same |
-| Caliptra | sha3 | 732 | 1.3K | 1.81x faster (uncertain) | -19% | skipped | not compared |
+| Caliptra | sha3 | 732 | 1.3K | 1.81x faster (uncertain) | -19% | skipped | differ |
 | Ethernet10G | random packets, two clocks | 1.48M | 2.73M | 1.84x faster (uncertain) | -3% | skipped | same |
 | FIR-bank | 32 taps, 16 channels | 2.72M | 5.49M | 2.02x faster (uncertain) | -2% | skipped | same |
 | AES | encrypts and decrypts blocks | 2.89M | 6.29M | 2.17x faster (uncertain) | -3% | skipped | same |
@@ -34,6 +34,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | SHA256 | hashes blocks | 4.66M | 12.03M | 2.58x faster (uncertain) | -3% | skipped | same |
 | ModExp | 1,024-bit exponentiations | 2.81M | 10.66M | 3.79x faster (uncertain) | -4% | skipped | same |
 | FIR-direct | 64 taps, 1 channel | 3.90M | 18.21M | 4.67x faster (uncertain) | -2% | skipped | same |
+| NVDLA | conv | 1.0K | 8.1K | 8.04x faster (uncertain) | -13% | skipped | not compared |
 
 ## Slower than the last time
 
@@ -55,6 +56,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.5%, line `9849: _settle();`
   - 0.4%, line `79929: bool _launched = _coro_nba_pending; // By a process that suspends`
   - 0.4%, line `80441: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x40ULL)) != 0)) { try { seq736(); } catch (const ModelExit&) { if (_finished) throw; } }`
+
+## Notes
+
+- Caliptra waveforms: elaborate: stopped after 300 s
 
 ## Waveform tools
 
@@ -204,6 +209,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.5%, line `1625859: for (int _it = 0; _run[229] | _run[230] | _run[231] | _run[232] | _run[233] | _run[234] | _run[235] |`
   - 0.5%, line `856314: if ((static_cast<uint64_t>((static_cast<uint64_t>(((vsim_slice_shr(static_cast<uint64_t>(s151381_field`
   - 0.5%, line `996547: if ((static_cast<uint64_t>((static_cast<uint64_t>(((vsim_slice_shr(static_cast<uint64_t>(s151381_field`
+- **NVDLA**: `_settle_after` 15% (was 14%), `std::vector<unsigned int, std::allocator<unsigned int> >::_M_fill_assign` 6% (was 6%), `list_changes<true, Vt::NbaRegs0>` 5% (was 5%), `eval_p0` 4% (was 4%), `to_ullong` 4% (was 4%)
+  - 1.6%, line `213: uint64_t bit(int64_t i) const { return (i >= 0 && i < static_cast<int64_t>(Bits)) ? ((w[i >> 6] >> (i & 6`
+  - 1.2%, line `236: friend Wide operator~(const Wide& a) { Wide r; for (unsigned i = 0; i < Words; ++i) r.w[i] = ~a.w[i]; r.n`
+  - 0.8%, line `2641046: s334081_r0_dout_tmp.set_u64(_t784427, 1, ((((R0.s334080_collision_ff).bit(vsim_sext(static_cast<uint6`
 
 ## Uncertain timings
 
@@ -236,5 +245,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - XuanTie-C906: Windows was 29% busy before the runs, Windows was 43% busy after the runs, Windows was up to 44% busy between the runs
 - Vortex: Windows was 41% busy before the runs, Windows was 30% busy after the runs, Windows was up to 40% busy between the runs
 - Caliptra: Windows was 87% busy before the runs, Windows was 55% busy after the runs, Windows was up to 47% busy between the runs, VeloSim's runs went from 1.2K to 1.5K, Verilator's runs went from 669 to 773
+- NVDLA: Windows was 38% busy before the runs, Windows was 33% busy after the runs, Windows was up to 43% busy between the runs
 
 The run was still going when this was written.
