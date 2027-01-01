@@ -12,7 +12,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | XuanTie-E906 | cmark | 122.9K | 132.2K | 1.08x faster (uncertain) | -5% | skipped | same as Verilator -O0 |
 | Servant | cmark | 2.74M | 3.07M | 1.12x faster (uncertain) | -2% | skipped | same |
 | XuanTie-C906 | cmark | 55.5K | 62.7K | 1.13x faster (uncertain) | -6% | skipped | same |
-| OpenPiton | dhry | 72.3K | 84.3K | 1.16x faster (uncertain) | -4% | skipped | not compared |
+| OpenPiton | dhry | 72.3K | 84.3K | 1.16x faster (uncertain) | -4% | skipped | same |
 | CVFPU | random double and single precision operations | 809.9K | 1.03M | 1.27x faster (uncertain) | -4% | skipped | same |
 | Ibex | sorting, CRC, matrices, primes | 2.11M | 2.76M | 1.31x faster (uncertain) | -3% | skipped | same |
 | HummingbirdV2-E203 | cmark | 502.4K | 663.2K | 1.32x faster (uncertain) | -5% | skipped | same as Verilator -O0 |
@@ -34,6 +34,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | AES | encrypts and decrypts blocks | 2.89M | 6.29M | 2.17x faster (uncertain) | -3% | skipped | same |
 | SDRAM | random bursts | 3.61M | 8.77M | 2.43x faster (uncertain) | -4% | skipped | same |
 | ChaCha20 | key stream blocks | 4.35M | 10.66M | 2.45x faster (uncertain) | -2% | skipped | same |
+| OpenTitan | cmark | 8.7K | 21.7K | 2.49x faster (uncertain) | -4% | skipped | not compared |
 | SHA256 | hashes blocks | 4.66M | 12.03M | 2.58x faster (uncertain) | -3% | skipped | same |
 | ModExp | 1,024-bit exponentiations | 2.81M | 10.66M | 3.79x faster (uncertain) | -4% | skipped | same |
 | FIR-direct | 64 taps, 1 channel | 3.90M | 18.21M | 4.67x faster (uncertain) | -2% | skipped | same |
@@ -110,6 +111,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - Vortex (26.1 MB): wavetools same in 0.51 s, WaveForge same in 0.23 s. Values written twice at one time: VeloSim 0, Verilator 0
 - BlackParrot (85.2 MB): wavetools same in 3.44 s, WaveForge same in 1.59 s. Values written twice at one time: VeloSim 0, Verilator 0
 - HammerBlade (82.6 MB): wavetools same in 1.64 s, WaveForge same in 0.73 s. Values written twice at one time: VeloSim 0, Verilator 0
+- OpenPiton (24.5 MB): wavetools same in 1.13 s, WaveForge same in 0.54 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -245,6 +247,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 2.9%, line `89: bool empty() const { return first >= end; }`
   - 1.4%, line `205810: q_a12073_btb_q.push_back({static_cast<uint32_t>(_k), _src[_sk]});`
   - 0.6%, line `155211: const auto _was12766 = s12455_mem_n;`
+- **OpenTitan**: `_settle_part564` 12% (was 12%), `library (library)` 10% (was 9%), `_settle_part563` 9% (was 8%), `_settle_after` 6% (was 7%), `_settle_part567` 4% (was 4%)
+  - 0.6%, line `321: w[wi] = (w[wi] & ~(m << off)) | (v << off);`
+  - 0.4%, line `464194: s240694_key_o.set_u64(_t800709, 1, fn554_bivium_generate_key_stream(s240698_state_update));`
+  - 0.4%, line `1231746: { const uint64_t _new = -static_cast<uint64_t>((!(_was380983 == s316696_tl_d_i_1) | !(_was380984 == s`
 
 ## Uncertain timings
 
@@ -281,5 +287,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - BlackParrot: Windows was 31% busy before the runs, Windows was 37% busy after the runs, Windows was up to 37% busy between the runs
 - HammerBlade: Windows was 26% busy before the runs, Windows was 29% busy after the runs, Windows was up to 34% busy between the runs, Verilator's runs went from 102.9K to 122.6K
 - OpenPiton: Windows was 29% busy before the runs, Windows was 22% busy after the runs, Windows was up to 38% busy between the runs
+- OpenTitan: Windows was 27% busy before the runs, Windows was 37% busy after the runs, Windows was up to 29% busy between the runs
 
 The run was still going when this was written.

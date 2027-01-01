@@ -3763,6 +3763,123 @@
      "191229: { const uint64_t _new = -static_cast<uint64_t>((vsim_rt::stores_change(q_a12073_btb_q, a12073_btb_q)) != 0); _run[22] |= _new & 0x100ULL; _run[36] |= _new & 0x2ULL; }": 0.4,
      "321: w[wi] = (w[wi] & ~(m << off)) | (v << off);": 0.4
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 1.13,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.54,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 40665,
+    "only_velosim": 6660,
+    "only_verilator": 261,
+    "bytes": 24467961
+   }
+  },
+  "OpenTitan": {
+   "program": "cmark",
+   "started": "02:59",
+   "build": {
+    "velosim": {
+     "elaborate": 26.1,
+     "generate": 165.2,
+     "compile": 411.3
+    },
+    "verilator": {
+     "verilate": 69.7,
+     "compile": 126.0
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    163,
+    74,
+    74,
+    74
+   ],
+   "check": {
+    "cycles": 102709
+   },
+   "speed": {
+    "velosim": {
+     "rate": 21746.11506236432,
+     "slowest": 21404.33075476827,
+     "fastest": 22078.497788203505,
+     "cycles": 101254,
+     "seconds": 4.656,
+     "start": 1.05,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 8747.877764854247,
+     "slowest": 8618.655355313549,
+     "fastest": 8894.442183279589,
+     "cycles": 50000,
+     "seconds": 5.716,
+     "start": 0.037,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.5,
+    "windows_before": 27.0,
+    "windows_between": [
+     28.0,
+     29.0,
+     26.0,
+     29.0
+    ],
+    "others": 0.03,
+    "windows_after": 37.0
+   },
+   "hot": {
+    "samples": 1422,
+    "functions": {
+     "_settle_part564": 11.5,
+     "library (library)": 10.4,
+     "_settle_part563": 9.1,
+     "_settle_after": 6.4,
+     "_settle_part567": 4.2,
+     "_settle_part566": 2.5,
+     "std::_Hashtable<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const, vsim_rt::DpiScope*>, std::allocator<std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const, vsim_rt::DpiScope*> >, std::__detail::_Select1st, std::equal_to<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >, std::hash<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >, std::__detail::_Mod_range_hashing, std::__detail::_Default_ranged_hash, std::__detail::_Prime_rehash_policy, std::__detail::_Hashtable_traits<true, false, true> >::find": 2.3,
+     "_settle_part271": 2.0,
+     "_settle_part183": 2.0,
+     "_M_find_before_node_tr<const void *>": 1.7
+    },
+    "lines": {
+     "321: w[wi] = (w[wi] & ~(m << off)) | (v << off);": 0.6,
+     "464194: s240694_key_o.set_u64(_t800709, 1, fn554_bivium_generate_key_stream(s240698_state_update));": 0.4,
+     "1231746: { const uint64_t _new = -static_cast<uint64_t>((!(_was380983 == s316696_tl_d_i_1) | !(_was380984 == s316696_tl_d_i_2) | !(_was380985 == s316696_tl_d_i_16) | !(_was380986 == s316696_tl_d_i_48) | !(_was380987 == s316696_tl_d_i_49) | !(_was380": 0.4,
+     "1229868: { const uint64_t _new = -static_cast<uint64_t>((!(_was369954 == s310206_tl_d_i_1) | !(_was369955 == s310206_tl_d_i_2) | !(_was369956 == s310206_tl_d_i_16) | !(_was369957 == s310206_tl_d_i_48) | !(_was369958 == s310206_tl_d_i_49) | !(_was369": 0.4,
+     "1229870: { const uint64_t _new = -static_cast<uint64_t>((!(_was380299 == s316372_tl_d_i_1) | !(_was380300 == s316372_tl_d_i_2) | !(_was380301 == s316372_tl_d_i_16) | !(_was380302 == s316372_tl_d_i_48) | !(_was380303 == s316372_tl_d_i_49) | !(_was380": 0.4,
+     "1240985: { const uint64_t _new = -static_cast<uint64_t>((!(_was377974 == s315085_data_o_1) | !(_was377975 == s315085_data_o_24) | !(_was377976 == s315085_data_o_56) | !(_was377977 == s315085_data_o_60) | !(_was377978 == s315085_data_o_92) | !(_was37": 0.3,
+     "1240452: { const uint64_t _new = -static_cast<uint64_t>((!(_was376288 == s314119_data_o_1) | !(_was376289 == s314119_data_o_24) | !(_was376290 == s314119_data_o_56) | !(_was376291 == s314119_data_o_60) | !(_was376292 == s314119_data_o_92) | !(_was37": 0.2,
+     "1232583: { const uint64_t _new = -static_cast<uint64_t>((!(_was371001 == s310760_data_o_1) | !(_was371002 == s310760_data_o_24) | !(_was371003 == s310760_data_o_56) | !(_was371004 == s310760_data_o_60) | !(_was371005 == s310760_data_o_92) | !(_was37": 0.2,
+     "1228694: const auto _t992552 = vsim_rt::Wide<66>::zero().put_u64(0, 1, ((static_cast<uint64_t>(s314116_gnt_o) >> 1) & 1ULL)).put_u64(1, 1, static_cast<uint64_t>(static_cast<uint64_t>(s313992_tl_h_o_1))).put_u64(2, 14, static_cast<uint64_t>(static_ca": 0.2,
+     "1282544: void _settle_after(const uint64_t _moved) {": 0.2
+    }
    }
   }
  },
