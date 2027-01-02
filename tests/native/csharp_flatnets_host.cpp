@@ -257,6 +257,66 @@ int main() {
             if (data.bval || ((uint32_t(data.aval) >> (k % 32)) & 1) != expected) return 106;
         }
     }
+    // Write each alignment, alternating immediate and queued deposits.
+    // Check the entire parent independently of the row extraction code.
+    auto pattern = [](int r, int k) { return (r * 3 + k + k / 7) % 4; };
+    for (int r = 0; r < 64; ++r) {
+        s_vpi_vecval input[3]{};
+        for (int k = 0; k < 73; ++k) {
+            const int code = pattern(r, k);
+            input[k / 32].aval |= uint32_t(code & 1) << (k % 32);
+            input[k / 32].bval |= uint32_t(code >> 1) << (k % 32);
+        }
+        vec.value.vector = input;
+        vpi_put_value(vpi_handle_by_index(wide, r), &vec, nullptr, r % 2 ? vpiNoDelay : vpiInertialDelay);
+        if (vpi_chk_error(nullptr)) return 107;
+    }
+    VerilatedVpi::doInertialPuts();
+    vpi_get_value(wide, &vec);
+    if (vpi_chk_error(nullptr) || !vec.value.vector) return 108;
+    for (int i = 0; i < 64 * 73; ++i) {
+        const auto data = vec.value.vector[i / 32];
+        int expected = pattern(i / 73, i % 73);
+#ifndef TEST_FLAT_FOUR_STATE
+        if (expected > 1) expected = 0;
+#endif
+        const int actual = ((uint32_t(data.aval) >> (i % 32)) & 1) |
+                           (((uint32_t(data.bval) >> (i % 32)) & 1) << 1);
+        if (actual != expected) return 109;
+    }
+    // Row 7 starts at bit 511. Queue a row, then a bit overriding it.
+    // Forces installed after enqueue must win at commit, even in the last
+    // word. Keep an independent force in a distant row.
+    if (!put("t.wide_rows[7]", 0, vpiInertialDelay) ||
+        !put("t.wide_rows[7][1]", 1, vpiInertialDelay) ||
+        !put("t.wide_rows[7][0]", 1, vpiForceFlag) ||
+        !put("t.wide_rows[7][72]", 1, vpiForceFlag) ||
+        !put("t.wide_rows[63][72]", 1, vpiForceFlag)) return 110;
+    VerilatedVpi::doInertialPuts();
+    if (get("t.wide_rows[7]") != 3 || get("t.wide_rows[7][72]") != 1 ||
+        get("t.wide_rows[63][72]") != 1) return 111;
+    if (!put("t.wide_rows[7]", 0, vpiNoDelay) || get("t.wide_rows[7]") != 1 ||
+        get("t.wide_rows[7][72]") != 1 || get("t.wide_rows[63][72]") != 1) return 112;
+    if (!put("t.wide_rows", 0, vpiInertialDelay)) return 113;
+    VerilatedVpi::doInertialPuts();
+    if (get("t.wide_rows[7]") != 1 || get("t.wide_rows[7][72]") != 1 ||
+        get("t.wide_rows[63][72]") != 1 || !put("t.wide_rows", 0, vpiReleaseFlag)) return 114;
+#ifdef TEST_FLAT_FOUR_STATE
+    // Force both unknown encodings, then deposit their opposite A bits.
+    // Restoring just one plane would turn X into Z or a known value.
+    auto held_bit = signal("t.wide_rows[7][1]");
+    for (int state : {vpiX, vpiZ}) {
+        s_vpi_value held{};
+        held.format = vpiScalarVal;
+        held.value.scalar = state;
+        vpi_put_value(held_bit, &held, nullptr, vpiForceFlag);
+        if (vpi_chk_error(nullptr) || !put("t.wide_rows[7]", state == vpiX ? 0 : 2, vpiInertialDelay)) return 115;
+        VerilatedVpi::doInertialPuts();
+        vpi_get_value(held_bit, &held);
+        if (vpi_chk_error(nullptr) || held.value.scalar != state) return 116;
+    }
+    if (!put("t.wide_rows[7][1]", 0, vpiReleaseFlag)) return 117;
+#endif
     model.final();
     std::puts("FLAT_OK");
 }

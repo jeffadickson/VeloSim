@@ -3454,8 +3454,14 @@ private:
                 const bool flat = host_only_nets_.contains(s.get());
                 if (flat)
                     names.group += "    rt.net_forces[rt.sigs.back().ptr].capture = [this] { if (!" + mask + ".any_one()) " + unforced4(s.get()) + " = " + val + "; };\n";
-                names.group += "    rt.net_forces[rt.sigs.back().ptr].apply = [this](int _op, int64_t _bit, uint32_t _count) {\n"
-                    "      if (_op == vpiNoDelay) { " + val + " = vsim_rt::lv_under(" + val + ", " + mask + ", " + held + "); return; }\n"
+                names.group += "    rt.net_forces[rt.sigs.back().ptr].apply = [this](int _op, int64_t _bit, uint32_t _count) {\n";
+                if (s->w > 64)
+                    names.group += "      if (_op == vpiNoDelay) {\n"
+                        "        vsim_rt::restore_forced_words(" + val + ".a, " + mask + ".a, " + held + ".a, _bit, _count);\n"
+                        "        vsim_rt::restore_forced_words(" + val + ".b, " + mask + ".a, " + held + ".b, _bit, _count); return; }\n";
+                else
+                    names.group += "      if (_op == vpiNoDelay) { " + val + " = vsim_rt::lv_under(" + val + ", " + mask + ", " + held + "); return; }\n";
+                names.group +=
                     "      auto _bits = " + LT(s->w) + "::ones();\n"
                     "      if (_bit >= 0) { _bits = " + LT(s->w) + "::zero(); for (uint32_t _i = 0; _i < _count; ++_i) _bits.set_bit(_bit + _i, 1, 0); }\n"
                     "      _unfollow" + std::to_string(s->id) + "(_bits);\n";

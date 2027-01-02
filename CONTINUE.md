@@ -2,6 +2,44 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Flat VPI packed row and bit writes
+
+Rebuild the compiler, C# UHDM reader, generated models, runtime PCH
+and hosts together. No front-end or UHDM change. An older generated
+model still restores the entire force mask on a partial deposit.
+Use --public-flat-rw and optionally --four-state.
+
+Runtime::write_interval merges the input planes directly into the
+selected words when a deposit commits. Narrow two-state parents use
+v_read64 and v_write to avoid reading past their storage. Two-state
+writes clear X and Z bits. Four-state writes preserve both planes.
+The two generated wide-net hooks call restore_forced_words only on
+words touched by the deposit. Both four-state planes use the mask's
+A plane. A negative bit denotes the whole net, including queued
+whole writes whose count is unused. Keep force setup, capture and
+release separate. The regular evaluation path is unchanged.
+
+Run flatnets and flatnets_4state. The tests interleave direct and
+queued writes at all 64 alignments and verify the whole parent.
+They also queue overlapping writes and install forces before flush.
+Skipping B-plane restoration in a scratch generated model gave exit
+116 as expected. Both probes passed GCC ASan and UBSan on Linux
+x86-64. All 770 C# probes, 3 native tests and 89 contract checks
+passed. Eight saved Hunter driver hosts rebuilt against the runtime
+matched the previous output. Windows and ARM remain untested.
+
+See tools/SpeedBench/README.md for packed_writes.cpp. Compare with
+e2778786 using the same benchmark source and matching generated
+headers. Clang 19.1.7 -O3, CPU 2, one thread, nine alternating pairs
+after the build, 100,000 calls per sample. For 73-bit row 7 of a
+4,672-bit net, median direct writes dropped from 334.7 to 75.3 ns
+in two-state mode and from 289.7 to 75.2 ns in four-state mode.
+Queued writes including a flush dropped from 409.6 to 159.9 ns and
+370.9 to 162.6 ns respectively. These are VPI timings with a live
+force. Next profile queued deposits to see how much time goes to
+allocating pending entries and their plane buffers. Preserve input
+ownership and flush order if optimizing that path.
+
 ## Flat VPI row reads touch only overlapping words
 
 Rebuild hosts and runtime precompiled headers with the new
@@ -13,9 +51,7 @@ interval. It now uses v_read64 for narrow two-state parents and
 read_row_plane for wide storage and both four-state planes. An
 unaligned row uses a carry word only if the requested bits reach
 that word. Always mask padding or a change in the next row can
-cause a false callback. Writes still stage the full parent. Consider
-optimizing those next, preserving other forces and the commit-time
-merge of adjacent queued writes.
+cause a false callback. See above for the corresponding write path.
 
 See tools/SpeedBench/README.md for packed_rows.cpp. Compare this
 source built against dc540417 and the new header on Linux x86-64.
