@@ -290,8 +290,10 @@ done
 Each result gives the selected row, deposit mode and ns per write.
 The benchmark holds the least significant bit at one while depositing
 values with that bit clear. It checks the final value of every selected
-bit. Direct deposits use vpiNoDelay. Each queued deposit includes
-one doInertialPuts flush. Both include vector conversion and the
+bit. Direct deposits use vpiNoDelay. The queued case flushes after
+each deposit. The batch32 case flushes once per 32 deposits and reports
+the average per deposit. Both reuse one host vector that changes on every
+write. All cases include vector conversion and the
 generated force hook. Handle lookup, force setup, release and model
 evaluation are outside the 100,000 timed calls.
 
