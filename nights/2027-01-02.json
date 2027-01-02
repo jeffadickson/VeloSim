@@ -2613,6 +2613,141 @@
      "121026: if (!_did_snap) { if (!_coro_nba_pending) snap0(); _did_snap = true; }": 0.5,
      "140585: if (!_finishing && _coro_sched.has_timed_at(_now)) { _coro_sched.resume_timed(_now); _coro_settle(); continue; }": 0.4
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.55,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.33,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 28507,
+    "only_velosim": 0,
+    "only_verilator": 0,
+    "bytes": 3763874,
+    "optimized": {
+     "first": "0 tb_top.u_e203_soc_top.io_pads_qspi0_cs_0_o_oval 1 != 0",
+     "tools": {
+      "wavetools": {
+       "differences": 2555,
+       "seconds": 0.48,
+       "all": true,
+       "verdict": "differ",
+       "first": "0 tb_top.u_e203_soc_top.io_pads_qspi0_cs_0_o_oval 1 != 0"
+      },
+      "WaveForge": {
+       "differences": 815,
+       "seconds": 0.28,
+       "all": true,
+       "verdict": "differ",
+       "first": "0 tb_top.u_e203_soc_top.io_pads_qspi0_cs_0_o_oval 1 != 0",
+       "duplicates": {
+        "velosim": 0,
+        "verilator": 0
+       }
+      }
+     }
+    }
+   }
+  },
+  "VeeR-EL2": {
+   "program": "cmark",
+   "started": "00:54",
+   "build": {
+    "velosim": {
+     "elaborate": 3.2,
+     "generate": 5.4,
+     "compile": 12.5
+    },
+    "verilator": {
+     "verilate": 8.8,
+     "compile": 23.4
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 2229
+   },
+   "speed": {
+    "velosim": {
+     "rate": 168151.42112212165,
+     "slowest": 161217.6012614566,
+     "fastest": 170232.96954875972,
+     "cycles": 811394,
+     "seconds": 4.825,
+     "start": 0.043,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 117062.75350812188,
+     "slowest": 115439.0988510092,
+     "fastest": 119035.58659894484,
+     "cycles": 517963,
+     "seconds": 4.425,
+     "start": 0.052,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.73,
+    "windows_before": 26.0,
+    "windows_between": [
+     10.0,
+     16.0,
+     15.0,
+     23.0
+    ],
+    "others": 0.03,
+    "windows_after": 18.0
+   },
+   "hot": {
+    "samples": 1229,
+    "functions": {
+     "_settle_part29": 3.6,
+     "_settle_part5": 3.4,
+     "_settle_part22": 3.3,
+     "_settle_part7": 3.3,
+     "eval_p0": 3.3,
+     "void vsim_rt::commit_groups<false, Vt::NbaRegs0, 287ul, 2260ul, 1481ul>": 3.2,
+     "_settle_part33": 3.0,
+     "mark_readers<unsigned short, 5312UL, 2260UL, 1481UL>": 2.9,
+     "_settle_part17": 2.8,
+     "_settle_part18": 2.8
+    },
+    "lines": {
+     "111479: N0.s41844_rdata = static_cast<uint64_t>((static_cast<uint64_t>(vsim_map_rd(a41863_mem, static_cast<uint64_t>(static_cast<uint64_t>(s41865_read_address)))) | (static_cast<uint64_t>(vsim_map_rd(a41863_mem, static_cast<uint64_t>(((static_cast<": 2.2,
+     "70350: s31621_gpr_in.set_u64(_t29246, 32, ((((vsim_bit(static_cast<uint64_t>(s31622_w0v), (((int64_t{_i29230})) - static_cast<int64_t>(1))) * 0xffffffffULL) & static_cast<uint64_t>(static_cast<uint64_t>(s28474_dec_i0_wdata_r))) | ((vsim_bit(static": 0.9,
+     "49921: for (int32_t _i27678 = 0; _i27678 <= 255; _i27678 += 1) {": 0.9,
+     "50982: if ((static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint64_t>(s10464_bht_rd_addr_f)) == (static_cast<uint64_t>(_i27663) & 0xffULL)) != 0)) {": 0.8,
+     "49898: for (int32_t _i27679 = 0; _i27679 <= 255; _i27679 += 1) {": 0.7,
+     "50980: for (int32_t _i27663 = 0; _i27663 <= 255; _i27663 += 1) {": 0.7,
+     "75200: s29701_mhpmc_inc_r = static_cast<uint8_t>((static_cast<uint64_t>(s29701_mhpmc_inc_r) & ~_t29218) | (((static_cast<uint64_t>(((((~((static_cast<uint64_t>(s29333_mcountinhibit) >> 5) & 1ULL)) & 0x1ULL)) & ((static_cast<uint64_t>(static_cast<u": 0.7,
+     "50988: if ((static_cast<uint64_t>(static_cast<uint64_t>(static_cast<uint64_t>(s10465_bht_rd_addr_p1_f)) == (static_cast<uint64_t>(_i27663) & 0xffULL)) != 0)) {": 0.6,
+     "10643: _settle();": 0.6,
+     "299: uint64_t get64(int64_t pos) const { if (pos < 0) return pos <= -64 ? 0ULL : (w[0] << static_cast<unsigned>(-pos)); if (pos >= static_cast<int64_t>(Bits)) return 0; const unsigned wi = static_cast<unsigned>(pos >> 6), off = static_cast<unsig": 0.6
+    }
    }
   }
  },
