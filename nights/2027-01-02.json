@@ -3665,6 +3665,160 @@
      "363894: if (_run[314]) _settle_part314();": 0.3,
      "41795: }": 0.3
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 1.42,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.64,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 42133,
+    "only_velosim": 34694,
+    "only_verilator": 240,
+    "bytes": 82574490
+   }
+  },
+  "OpenPiton": {
+   "program": "dhry",
+   "started": "02:46",
+   "build": {
+    "velosim": {
+     "elaborate": 3.7,
+     "generate": 22.6,
+     "compile": 23.5
+    },
+    "verilator": {
+     "verilate": 10.3,
+     "compile": 29.8
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    612,
+    507,
+    79,
+    79,
+    43,
+    29,
+    27,
+    18,
+    12,
+    9,
+    5,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "check": {
+    "cycles": 4753
+   },
+   "speed": {
+    "velosim": {
+     "rate": 87499.17552999587,
+     "slowest": 85335.25938442636,
+     "fastest": 87666.70658310826,
+     "cycles": 395326,
+     "seconds": 4.518,
+     "start": 0.066,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 79521.05956397501,
+     "slowest": 76654.35980675116,
+     "fastest": 79856.95517094922,
+     "cycles": 322454,
+     "seconds": 4.055,
+     "start": 0.003,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.23,
+    "windows_before": 22.0,
+    "windows_between": [
+     15.0,
+     15.0,
+     26.0,
+     15.0
+    ],
+    "others": 0.04,
+    "windows_after": 17.0
+   },
+   "hot": {
+    "samples": 1153,
+    "functions": {
+     "commit0": 6.8,
+     "_settle_after": 5.6,
+     "_settle_part91": 5.4,
+     "eval_p0": 4.3,
+     "mark_readers<unsigned short, 8832UL, 2041UL, 2187UL>": 3.8,
+     "library (library)": 3.8,
+     "_settle_part92": 3.5,
+     "_settle_part90": 3.5,
+     "_settle_part77": 2.7,
+     "_settle_part74": 2.6
+    },
+    "lines": {
+     "89: bool empty() const { return first >= end; }": 3.3,
+     "205810: q_a12073_btb_q.push_back({static_cast<uint32_t>(_k), _src[_sk]});": 1.0,
+     "191289: bool _launched = _coro_nba_pending; // By a process that suspends": 0.6,
+     "164911: _run[72] &= 0x7ffULL;": 0.4,
+     "164862: _run[44] &= 0x7fULL;": 0.4,
+     "146623: { const uint64_t _new = -static_cast<uint64_t>((!(_was42784 == s17443_tags_n_0) | !(_was42785 == s17443_tags_n_1) | !(_was42786 == s17443_tags_n_46) | !(_was42787 == s17443_tags_n_47) | !(_was42788 == s17443_tags_n_92) | !(_was42789 == s174": 0.3,
+     "144473: const auto _was20577 = s20262_rdata_o;": 0.3,
+     "153955: s12470_rs2_fwd_req = static_cast<uint16_t>((static_cast<uint64_t>(s12470_rs2_fwd_req) & ~_t96457) | (((static_cast<uint64_t>((((static_cast<uint64_t>(((R0.s12454_mem_q).extract<364>(static_cast<int64_t>(static_cast<int32_t>(static_cast<uint": 0.3,
+     "321: w[wi] = (w[wi] & ~(m << off)) | (v << off);": 0.3,
+     "90710: s12466_gpr_clobber_vld.set_u64(_t96256, 1, 0x1ULL);": 0.3
+    }
    }
   }
  },

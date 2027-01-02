@@ -5,10 +5,11 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 
 | Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Unchanged logic | Waveforms |
 |---|---|---|---|---|---|---|---|
-| HammerBlade | amoadd | 123.5K | 50.7K | 2.4x slower (uncertain) | +9% | skipped | not compared |
+| HammerBlade | amoadd | 123.5K | 50.7K | 2.4x slower (uncertain) | +9% | skipped | same |
 | BlackParrot | cmark | 59.7K | 31.7K | 1.9x slower (uncertain) | +7% | skipped | same |
 | XiangShan | cmark | 4.6K | 3.6K | 1.3x slower (uncertain) | +7% | skipped | same |
 | AXI-Crossbar | random bursts, 8 masters, 8 memories | 282.2K | 256.1K | 1.1x slower (uncertain) | +2% | skipped | same |
+| OpenPiton | dhry | 79.5K | 87.5K | 1.10x faster (uncertain) | +4% | skipped | not compared |
 | Servant | cmark | 2.78M | 3.09M | 1.11x faster (uncertain) | +0% | skipped | same |
 | XuanTie-E906 | cmark | 118.2K | 134.5K | 1.14x faster (uncertain) | +2% | skipped | same as Verilator -O0 |
 | XuanTie-C906 | cmark | 54.1K | 64.4K | 1.19x faster (uncertain) | +3% | skipped | same |
@@ -110,6 +111,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - Vortex (26.1 MB): wavetools same in 0.48 s, WaveForge same in 0.19 s. Values written twice at one time: VeloSim 0, Verilator 0
 - Caliptra (103.5 MB): wavetools same in 7.04 s, WaveForge same in 2.49 s. Values written twice at one time: VeloSim 0, Verilator 0
 - BlackParrot (85.2 MB): wavetools same in 3.04 s, WaveForge same in 1.40 s. Values written twice at one time: VeloSim 0, Verilator 0
+- HammerBlade (82.6 MB): wavetools same in 1.42 s, WaveForge same in 0.64 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -241,6 +243,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.4%, line `14642: vsim_rt::VCoro _coro_per_4(std::shared_ptr<vsim_rt::VProc> _proc) {`
   - 0.4%, line `380077: const bool _vsTrig3 = (((_rose & 0x4ULL)) != 0);`
   - 0.4%, line `363822: for (int _it = 0; _run[244] | _run[245] | _run[246] | _run[247] | _run[248] | _run[249] | _run[250] | `
+- **OpenPiton**: `commit0` 7% (was 6%), `_settle_after` 6% (was 5%), `_settle_part91` 5% (was 6%), `eval_p0` 4% (was 3%), `mark_readers<unsigned short, 8832UL, 2041UL, 2187UL>` 4% (was 3%)
+  - 3.3%, line `89: bool empty() const { return first >= end; }`
+  - 1.0%, line `205810: q_a12073_btb_q.push_back({static_cast<uint32_t>(_k), _src[_sk]});`
+  - 0.6%, line `191289: bool _launched = _coro_nba_pending; // By a process that suspends`
 
 ## Uncertain timings
 
@@ -276,5 +282,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - NVDLA: Windows was 35% busy before the runs, Windows was 21% busy after the runs, Windows was up to 47% busy between the runs
 - BlackParrot: Windows was 26% busy after the runs, Windows was up to 26% busy between the runs
 - HammerBlade: Windows was 22% busy before the runs, Windows was 18% busy after the runs, Windows was up to 30% busy between the runs
+- OpenPiton: Windows was 22% busy before the runs, Windows was 17% busy after the runs, Windows was up to 26% busy between the runs
 
 The run was still going when this was written.
