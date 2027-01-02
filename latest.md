@@ -5,6 +5,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 
 | Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Unchanged logic | Waveforms |
 |---|---|---|---|---|---|---|---|
+| BlackParrot | cmark | 59.7K | 31.7K | 1.9x slower (uncertain) | +7% | skipped | not compared |
 | XiangShan | cmark | 4.6K | 3.6K | 1.3x slower (uncertain) | +7% | skipped | same |
 | AXI-Crossbar | random bursts, 8 masters, 8 memories | 282.2K | 256.1K | 1.1x slower (uncertain) | +2% | skipped | same |
 | Servant | cmark | 2.78M | 3.09M | 1.11x faster (uncertain) | +0% | skipped | same |
@@ -34,7 +35,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | SHA256 | hashes blocks | 4.78M | 12.12M | 2.53x faster (uncertain) | +1% | skipped | same |
 | ModExp | 1,024-bit exponentiations | 2.91M | 11.00M | 3.78x faster (uncertain) | +3% | skipped | same |
 | FIR-direct | 64 taps, 1 channel | 4.01M | 18.94M | 4.72x faster (uncertain) | +4% | skipped | same |
-| NVDLA | conv | 1.3K | 9.3K | 7.36x faster (uncertain) | +15% | skipped | not compared |
+| NVDLA | conv | 1.3K | 9.3K | 7.36x faster (uncertain) | +15% | skipped | differ |
 
 ## Slower than the last time
 
@@ -42,6 +43,13 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 
 ## Where VeloSim is behind, worst first
 
+- **BlackParrot**, 0.53 of Verilator's speed. Functions: `eval_p0` 6%, `_settle_after` 4%, `_settle_part396` 2%
+  - 0.9%, line `452324: const bool _vsTrig0 = (((_rose & 0x1ULL)) != 0);`
+  - 0.5%, line `30259: }`
+  - 0.4%, line `544: else return std::less<K>{}(x, y);`
+  - 0.4%, line `392038: s12273_t_0 = static_cast<uint64_t>(vsim_stream_rl_u64<56>((static_cast<uint64_t>(s12262_reversed)), 1u));`
+  - 0.4%, line `372680: s6977_t_0 = vsim_rt::vsim_stream_rl<65>(vsim_rt::Wide<65>::zero().put_wide(0, s6966_reversed), 1u);`
+  - 0.4%, line `286: Wide sar(uint64_t s) const { const bool neg = top_bit(); if (s >= Bits) return neg ? ones() : Wide(); Wide r = shr(s); if (neg && s > 0) r = r | ones().shl(Bits - s); return r; }`
 - **XiangShan**, 0.79 of Verilator's speed. Functions: `void vsim_rt::commit_groups<true, Vt::NbaRegs0, 1130ul, 67258ul, 23140ul>` 11%, `mark_readers<unsigned int, 195392UL, 67258UL, 23140UL>` 4%, `to_ullong` 3%
   - 0.4%, line `1377452: _now83475_ = vsim_rt::WideJoin<4096>().u64(0, 64, (static_cast<uint64_t>(s79265_data_next_0) | (static_cast<uint64_t>(s79266_data_next_1) << 1) | (static_cast<uint64_t>(s79267_data_next_2) << 2) | (static_cast<uint64_t>(s79268_data_next_3) `
   - 0.2%, line `1538746: _now275404_ = static_cast<uint8_t>(((static_cast<uint64_t>((static_cast<uint64_t>(s275563__GEN_0) != 0)) != 0) ? (static_cast<uint64_t>(s275561_read_by_0_1) & static_cast<uint64_t>(R0.s274724_r_2_strict)) : ((static_cast<uint64_t>(s275564__`
@@ -60,6 +68,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 ## Notes
 
 - The results branch could not be read (git ls-remote: fatal: unable to access 'https://github.com/jeffadickson/VeloSim/': Could not resolve host: github.com).
+- NVDLA waveforms: verilate: stopped after 900 s
 
 ## Waveform tools
 
@@ -215,6 +224,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 1.4%, line `213: uint64_t bit(int64_t i) const { return (i >= 0 && i < static_cast<int64_t>(Bits)) ? ((w[i >> 6] >> (i & 6`
   - 0.9%, line `236: friend Wide operator~(const Wide& a) { Wide r; for (unsigned i = 0; i < Words; ++i) r.w[i] = ~a.w[i]; r.n`
   - 0.8%, line `2641046: s334081_r0_dout_tmp.set_u64(_t784427, 1, ((((R0.s334080_collision_ff).bit(vsim_sext(static_cast<uint6`
+- **BlackParrot**: `eval_p0` 6% (was 6%), `_settle_after` 4% (was 4%), `_settle_part396` 2% (was 0%), `_settle_part24` 2% (was 2%), `library (library)` 2% (was 2%)
+  - 0.9%, line `452324: const bool _vsTrig0 = (((_rose & 0x1ULL)) != 0);`
+  - 0.5%, line `30259: }`
+  - 0.4%, line `544: else return std::less<K>{}(x, y);`
 
 ## Uncertain timings
 
@@ -248,5 +261,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - Vortex: Windows was 18% busy before the runs, Windows was 30% busy after the runs, Windows was up to 28% busy between the runs
 - Caliptra: Windows was 20% busy before the runs, Windows was up to 35% busy between the runs
 - NVDLA: Windows was 35% busy before the runs, Windows was 21% busy after the runs, Windows was up to 47% busy between the runs
+- BlackParrot: Windows was 26% busy after the runs, Windows was up to 26% busy between the runs
 
 The run was still going when this was written.

@@ -2,15 +2,15 @@
 
 5 open. The run is still going.
 
-- **NVDLA** waveforms differ since 2026-12-26, last run 2027-01-01: verilate: stopped after 900 s
+- **NVDLA** waveforms differ since 2026-12-26, last run 2027-01-02: verilate: stopped after 900 s
 - **AXI-Crossbar** behind Verilator since 2026-12-25, last run 2027-01-02: 0.91 of Verilator's speed
   - Functions: `eval_p0` 11%, `mark_readers<unsigned short, 2496UL, 761UL, 1172UL>` 6%, `_settle_part27` 5%
   - 1.1%, line `79929: bool _launched = _coro_nba_pending; // By a process that suspends`
   - 0.6%, line `9849: _settle();`
-- **BlackParrot** behind Verilator since 2026-12-29, last run 2027-01-01: 0.53 of Verilator's speed
-  - Functions: `eval_p0` 6%, `_settle_after` 4%, `void vsim_rt::mark_changed<false, Vt::NbaRegs0, 1717ul, 1716ul>` 2%
-  - 1.2%, line `452325: const bool _vsTrig1 = (((_fell & 0x1ULL)) != 0);`
-  - 0.7%, line `87390: s13901_rs1_rev = vsim_rt::vsim_stream_rl<65>(vsim_rt::Wide<65>::zero().put_wide(0, s13858_data_o_325), `
+- **BlackParrot** behind Verilator since 2026-12-29, last run 2027-01-02: 0.53 of Verilator's speed
+  - Functions: `eval_p0` 6%, `_settle_after` 4%, `_settle_part396` 2%
+  - 0.9%, line `452324: const bool _vsTrig0 = (((_rose & 0x1ULL)) != 0);`
+  - 0.5%, line `30259: }`
 - **HammerBlade** behind Verilator since 2026-12-26, last run 2027-01-01: 0.40 of Verilator's speed
   - Functions: `_settle_after` 8%, `eval_p0` 4%, `_settle_part245` 2%
   - 0.6%, line `363822: for (int _it = 0; _run[244] | _run[245] | _run[246] | _run[247] | _run[248] | _run[249] | _run[250] | `

@@ -3454,11 +3454,103 @@
      "4404910: if (_run[2033]) _settle_part2033();": 0.2,
      "4403222: if (_run[345]) _settle_part345();": 0.2
     }
+   },
+   "waves": {
+    "equal": false,
+    "first": "verilate: stopped after 900 s"
+   }
+  },
+  "BlackParrot": {
+   "program": "cmark",
+   "started": "02:39",
+   "build": {
+    "velosim": {
+     "elaborate": 6.9,
+     "generate": 33.1,
+     "compile": 59.8
+    },
+    "verilator": {
+     "verilate": 17.7,
+     "compile": 25.1
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    43,
+    37,
+    21,
+    18
+   ],
+   "check": {
+    "cycles": 5481
+   },
+   "speed": {
+    "velosim": {
+     "rate": 31725.005151645717,
+     "slowest": 31536.318057295208,
+     "fastest": 32292.34895310446,
+     "cycles": 135481,
+     "seconds": 4.27,
+     "start": 0.05,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 59687.31423771166,
+     "slowest": 59168.408347453136,
+     "fastest": 60317.62447111299,
+     "cycles": 268294,
+     "seconds": 4.495,
+     "start": 0.049,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.3,
+    "windows_before": 14.0,
+    "windows_between": [
+     16.0,
+     26.0,
+     21.0,
+     25.0
+    ],
+    "others": 0.04,
+    "windows_after": 26.0
+   },
+   "hot": {
+    "samples": 1051,
+    "functions": {
+     "eval_p0": 5.7,
+     "_settle_after": 4.2,
+     "_settle_part396": 2.4,
+     "_settle_part24": 1.7,
+     "library (library)": 1.6,
+     "_settle_part335": 1.5,
+     "_settle_part326": 1.4,
+     "_settle_part336": 1.3,
+     "void vsim_rt::mark_changed<false, Vt::NbaRegs0, 1717ul, 1716ul>": 1.2,
+     "_settle_part25": 1.2
+    },
+    "lines": {
+     "452324: const bool _vsTrig0 = (((_rose & 0x1ULL)) != 0);": 0.9,
+     "30259: }": 0.5,
+     "544: else return std::less<K>{}(x, y);": 0.4,
+     "392038: s12273_t_0 = static_cast<uint64_t>(vsim_stream_rl_u64<56>((static_cast<uint64_t>(s12262_reversed)), 1u));": 0.4,
+     "372680: s6977_t_0 = vsim_rt::vsim_stream_rl<65>(vsim_rt::Wide<65>::zero().put_wide(0, s6966_reversed), 1u);": 0.4,
+     "286: Wide sar(uint64_t s) const { const bool neg = top_bit(); if (s >= Bits) return neg ? ones() : Wide(); Wide r = shr(s); if (neg && s > 0) r = r | ones().shl(Bits - s); return r; }": 0.4,
+     "53923: }": 0.3,
+     "430163: void _settle_after(const uint64_t _moved) {": 0.3,
+     "452325: const bool _vsTrig1 = (((_fell & 0x1ULL)) != 0);": 0.3,
+     "40708: ++_sva_pass_count;": 0.3
+    }
    }
   }
  },
  "not_run": [],
  "notes": [
-  "The results branch could not be read (git ls-remote: fatal: unable to access 'https://github.com/jeffadickson/VeloSim/': Could not resolve host: github.com)."
+  "The results branch could not be read (git ls-remote: fatal: unable to access 'https://github.com/jeffadickson/VeloSim/': Could not resolve host: github.com).",
+  "NVDLA waveforms: verilate: stopped after 900 s"
  ]
 }
