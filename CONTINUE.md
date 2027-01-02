@@ -2,6 +2,42 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Reuse storage for queued flat VPI writes
+
+Rebuild the runtime PCH and hosts against velosim_verilated.hpp.
+No generator or UHDM changes. Tested with velosim-frontend ac0d8bc.
+Runtime::PendingBatch owns ordered writes and one vector of numeric
+words. Pend::offset identifies adjacent A and B planes, so growing
+the queue never invalidates earlier entries. decode_value requires
+zeroed words. Decode at enqueue time, roll back invalid input and
+apply masks at commit. Selected immediate writes now decode directly
+into their temporary planes, avoiding a second copy.
+
+doInertialPuts exchanges the current batch with an empty one before
+committing. Never clear a new batch queued by a hook. If no new writes
+arrived, retain the old vectors for reuse. Capacity can persist up to
+the largest batch until model detach. String values still own their
+storage. Do not skip the force refresh on an empty flush.
+
+Run flatnets and flatnets_4state for buffer reuse, malformed input
+and a hook queuing a real and a string for the next flush. Both passed
+GCC ASan and UBSan on Linux x86-64. All 770 probes, three native tests,
+89 contracts and eight saved Hunter replays passed. All 736 generated
+model headers matched 82802871. Front end passed 684 unit tests and
+236 fuzz tests at VFE_FUZZ_ITER=256. Windows and ARM remain untested.
+
+Use tools/SpeedBench/packed_writes.cpp on both revisions with the same
+flatnets models. Clang 19 -O3, one thread pinned to CPU 2, medians of
+31 alternating pairs after the build. Against 82802871 the eight
+row/mode cases improved 1.12–1.42x direct, 1.66–2.09x queued with
+a flush per deposit and 2.62–3.40x with a flush every 32 deposits.
+These are VPI microbenchmarks. A separate two-state build counting
+operator new calls in the loop saw 300,000 calls for 100,000 single
+queued writes before, two on the first small case after, then zero
+at equal capacity. The first batch32 case needed ten growth calls
+versus 218,750 before. Next profile the full signal scan for forced
+variables in doInertialPuts on designs with many unrelated signals.
+
 ## Flat VPI packed row and bit writes
 
 Rebuild the compiler, C# UHDM reader, generated models, runtime PCH
@@ -36,9 +72,7 @@ after the build, 100,000 calls per sample. For 73-bit row 7 of a
 in two-state mode and from 289.7 to 75.2 ns in four-state mode.
 Queued writes including a flush dropped from 409.6 to 159.9 ns and
 370.9 to 162.6 ns respectively. These are VPI timings with a live
-force. Next profile queued deposits to see how much time goes to
-allocating pending entries and their plane buffers. Preserve input
-ownership and flush order if optimizing that path.
+force. See above for queued deposit allocation and timing results.
 
 ## Flat VPI row reads touch only overlapping words
 

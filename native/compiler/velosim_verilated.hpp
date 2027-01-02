@@ -3464,8 +3464,21 @@ struct Runtime {
     std::vector<H*> cbs;
     heapforge::ownership_domain timer_domain;
     H::TimerHeap timer_heap{timer_domain};
-    struct Pend { int64_t bit = -1; uint32_t count = 1; View v; std::vector<uint64_t> a, b; int32_t sig_idx = -1; std::string str_val; bool has_str = false; };
-    std::vector<Pend> pending;
+    struct Pend {
+        View v;
+        int64_t bit = -1;
+        uint32_t count = 0;
+        size_t offset = 0;
+        int32_t sig_idx = -1;
+        std::string str_val;
+        bool has_str = false;
+    };
+    // Offsets remain valid when subsequent deposits grow either vector.
+    // Numeric values own two consecutive planes of nwords(count) each.
+    struct PendingBatch {
+        std::vector<Pend> writes;
+        std::vector<uint64_t> words;
+    } pending;
     std::string err, sbuf;
     std::vector<s_vpi_vecval> vbuf;
     uint32_t cb_seq = 0;
@@ -3484,11 +3497,11 @@ struct Runtime {
         selections.clear(); net_forces.clear(); scopes.clear(); sigs.clear(); arrs.clear(); sig_names.clear(); arr_names.clear(); scope_names.clear();
         // The heap holds raw pointers into dyn, including callbacks registered before any model attached.
         static_cast<void>(timer_heap.try_clear());
-        sig_h.clear(); scope_h.clear(); arr_h.clear(); word_h.clear(); canon.clear(); dyn.clear(); cbs.clear(); pending.clear(); err.clear();
+        sig_h.clear(); scope_h.clear(); arr_h.clear(); word_h.clear(); canon.clear(); dyn.clear(); cbs.clear(); pending = {}; err.clear();
     }
     void detach(const void* who) {
         if (owner != who) return;
-        owner = nullptr; ctx = nullptr; eval_fn = nullptr; model_name.clear(); dump_roots.clear(); dyn.clear(); cbs.clear(); pending.clear(); static_cast<void>(timer_heap.try_clear());
+        owner = nullptr; ctx = nullptr; eval_fn = nullptr; model_name.clear(); dump_roots.clear(); dyn.clear(); cbs.clear(); pending = {}; static_cast<void>(timer_heap.try_clear());
         sig_h.clear(); scope_h.clear(); arr_h.clear(); word_h.clear(); canon.clear(); sigs.clear(); arrs.clear(); scopes.clear();
         selections.clear(); net_forces.clear(); sig_names.clear(); arr_names.clear(); scope_names.clear();
     }
@@ -3684,13 +3697,11 @@ inline void get_bit_value(uint8_t bits, p_vpi_value value) {
 
 inline int digit_of(char c) { if (c >= '0' && c <= '9') return c - '0'; if (c >= 'a' && c <= 'f') return c - 'a' + 10; if (c >= 'A' && c <= 'F') return c - 'A' + 10; return -1; }
 
-inline bool put_value(const View& v, p_vpi_value val) {
-    const uint32_t n = nwords(v.width);
-    const uint32_t nn = std::max<uint32_t>(n, 1u);
-    Planes P(nn);
-    uint64_t* const a = P.a; uint64_t* const b = P.b;
+// Decode into zeroed planes. The commit path masks the final word.
+inline bool decode_value(uint32_t width, p_vpi_value val, uint64_t* a, uint64_t* b) {
+    const uint32_t nn = std::max<uint32_t>(nwords(width), 1u);
     auto setbit = [&](uint32_t pos, unsigned av, unsigned bv) {
-        if (pos >= v.width) return;
+        if (pos >= width) return;
         if (av) a[pos >> 6] |= 1ULL << (pos & 63);
         if (bv) b[pos >> 6] |= 1ULL << (pos & 63);
     };
@@ -3700,7 +3711,7 @@ inline bool put_value(const View& v, p_vpi_value val) {
             const size_t len = std::strlen(s);
             for (size_t i = 0; i < len; ++i) {
                 const size_t bytepos = len - 1 - i;
-                if (bytepos * 8 >= v.width) continue;
+                if (bytepos * 8 >= width) continue;
                 a[bytepos >> 3] |= static_cast<uint64_t>(static_cast<unsigned char>(s[i])) << ((bytepos & 7u) * 8u);
             }
             break;
@@ -3736,10 +3747,10 @@ inline bool put_value(const View& v, p_vpi_value val) {
             const char* s = val->value.str; if (!s || !*s) { set_err("empty decimal string"); return false; }
             if (s[1] == '\0' && (s[0] == 'x' || s[0] == 'X' || s[0] == 'z' || s[0] == 'Z')) {
                 const bool ux = (s[0] == 'x' || s[0] == 'X');
-                for (uint32_t i = 0; i < v.width; ++i) setbit(i, ux ? 1 : 0, 1);
+                for (uint32_t i = 0; i < width; ++i) setbit(i, ux ? 1 : 0, 1);
                 break;
             }
-            if (v.width <= 64) {
+            if (width <= 64) {
                 const size_t slen = std::strlen(s);
                 if (s[0] == '-') {
                     int64_t iv = 0;
@@ -3777,7 +3788,7 @@ inline bool put_value(const View& v, p_vpi_value val) {
         }
         case vpiVectorVal: {
             if (!val->value.vector) { set_err("null vector"); return false; }
-            for (uint32_t i = 0; i < (v.width + 31u) / 32u; ++i) {
+            for (uint32_t i = 0; i < (width + 31u) / 32u; ++i) {
                 const uint64_t av = static_cast<uint32_t>(val->value.vector[i].aval), bv = static_cast<uint32_t>(val->value.vector[i].bval);
                 a[i >> 1] |= av << ((i & 1u) * 32u);
                 b[i >> 1] |= bv << ((i & 1u) * 32u);
@@ -3786,8 +3797,25 @@ inline bool put_value(const View& v, p_vpi_value val) {
         }
         default: set_err("unsupported VPI deposit format"); return false;
     }
-    v_write_ab(v, a, b);
     return true;
+}
+inline bool put_value(const View& v, p_vpi_value val) {
+    Planes data(nwords(v.width));
+    if (!decode_value(v.width, val, data.a, data.b)) return false;
+    v_write_ab(v, data.a, data.b);
+    return true;
+}
+inline void queue_value(Runtime::PendingBatch& batch, Runtime::Pend& pd, p_vpi_value val) {
+    const auto n = std::max<uint32_t>(nwords(pd.count), 1u);
+    pd.offset = batch.words.size();
+    batch.words.resize(pd.offset + 2u * n);
+    auto* a = batch.words.data() + pd.offset;
+    // Report bad input immediately without leaving a partially queued write.
+    if (!decode_value(pd.count, val, a, a + n)) {
+        batch.words.resize(pd.offset);
+        return;
+    }
+    batch.writes.push_back(std::move(pd));
 }
 inline void fill_cb_value(H* h) {
     Runtime& rt = Runtime::instance();
@@ -6465,14 +6493,12 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
         if (flags != vpiForceFlag && flags != vpiNoDelay && flags != vpiInertialDelay) {
             set_err("unsupported VPI put flag"); return nullptr;
         }
-        const auto n = nwords(h->width);
-        Planes data(n);
-        if (!put_value(View{data.a, h->width, false, data.b}, value)) return nullptr;
         if (flags == vpiInertialDelay) {
             Runtime::Pend pd; pd.v = parent; pd.bit = h->b; pd.count = h->width;
-            pd.a.assign(data.a, data.a + n); pd.b.assign(data.b, data.b + n);
-            rt.pending.push_back(std::move(pd));
+            queue_value(rt.pending, pd, value);
         } else {
+            Planes data(nwords(h->width));
+            if (!decode_value(h->width, value, data.a, data.b)) return nullptr;
             if (flags == vpiForceFlag) {
                 auto& hook = rt.net_forces.at(parent.ptr);
                 if (hook.capture) hook.capture();
@@ -6486,7 +6512,12 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
     if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].kind == 1 && value->format == vpiRealVal) {
         if (flags == vpiReleaseFlag) return nullptr;
         uint64_t bits = 0; std::memcpy(&bits, &value->value.real, 8);
-        if (flags == vpiInertialDelay) { Runtime::Pend pd; pd.a.assign(2, 0); pd.b.assign(2, 0); pd.a[0] = bits; pd.v = v; rt.pending.push_back(std::move(pd)); return nullptr; }
+        if (flags == vpiInertialDelay) {
+            Runtime::Pend pd; pd.v = v; pd.count = 64; pd.offset = rt.pending.words.size();
+            rt.pending.words.insert(rt.pending.words.end(), {bits, 0});
+            rt.pending.writes.push_back(std::move(pd));
+            return nullptr;
+        }
         v_write(v, &bits); return nullptr;
     }
     if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].kind == 2 && rt.sigs[static_cast<size_t>(h->a)].str_ptr) {
@@ -6496,7 +6527,7 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
         std::string ns = (value->format == vpiStringVal && value->value.str) ? std::string(value->value.str) : std::string();
         if (flags == vpiInertialDelay) {
             Runtime::Pend pd; pd.sig_idx = h->a; pd.str_val = std::move(ns); pd.has_str = true;
-            rt.pending.push_back(std::move(pd));
+            rt.pending.writes.push_back(std::move(pd));
             return nullptr;
         }
         if (flags != vpiNoDelay && flags != vpiForceFlag) { set_err("unsupported VPI put flag"); return nullptr; }
@@ -6511,12 +6542,7 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
         return nullptr;
     }
     if (flags == vpiInertialDelay) {
-        // Parse into scratch planes so errors surface now; the words are committed by VerilatedVpi::doInertialPuts().
-        const uint32_t n = nwords(v.width);
-        Runtime::Pend pd; pd.a.assign(n + 1, 0); pd.b.assign(n + 1, 0);
-        View sv; sv.ptr = pd.a.data(); sv.b_ptr = pd.b.data(); sv.width = v.width; sv.sgn = v.sgn;
-        if (!put_value(sv, value)) return nullptr;
-        pd.v = v;
+        Runtime::Pend pd; pd.v = v; pd.count = v.width;
         if (h->kind == HK_SIG) {
             pd.sig_idx = h->a;
             if (rt.sigs[static_cast<size_t>(h->a)].kind == 2 && value->format == vpiStringVal && value->value.str) {
@@ -6524,7 +6550,7 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
                 pd.has_str = true;
             }
         }
-        rt.pending.push_back(std::move(pd));
+        queue_value(rt.pending, pd, value);
         return nullptr;
     }
     if (flags != vpiNoDelay && flags != vpiForceFlag) { set_err("unsupported VPI put flag"); return nullptr; }
@@ -8009,17 +8035,26 @@ struct VerilatedVpi {
     }
     static void doInertialPuts() {
         using namespace vsim_rt; Runtime& rt = Runtime::instance();
-        auto q = std::move(rt.pending); rt.pending.clear();
-        for (auto& p : q) {
-            if (p.sig_idx >= 0 && static_cast<size_t>(p.sig_idx) < rt.sigs.size()) {
-                SigDesc& sd = rt.sigs[static_cast<size_t>(p.sig_idx)];
-                if (sd.forced) continue;
-                if (p.has_str) {
-                    if (sd.str_ptr) { *sd.str_ptr = p.str_val; continue; }
-                    sd.str_val = p.str_val; sd.has_str = true;
+        if (!rt.pending.writes.empty()) {
+            // Isolate this flush from any new writes queued by a model hook.
+            auto q = std::exchange(rt.pending, Runtime::PendingBatch{});
+            for (auto& p : q.writes) {
+                if (p.sig_idx >= 0 && static_cast<size_t>(p.sig_idx) < rt.sigs.size()) {
+                    SigDesc& sd = rt.sigs[static_cast<size_t>(p.sig_idx)];
+                    if (sd.forced) continue;
+                    if (p.has_str) {
+                        if (sd.str_ptr) { *sd.str_ptr = p.str_val; continue; }
+                        sd.str_val = p.str_val; sd.has_str = true;
+                    }
                 }
+                const auto* a = q.words.data() + p.offset;
+                rt.write_value(p.v, a, a + nwords(p.count), p.bit, vpiNoDelay, p.count);
             }
-            rt.write_value(p.v, p.a.data(), p.b.data(), p.bit, vpiNoDelay, p.count);
+            if (rt.pending.writes.empty()) {
+                q.writes.clear();
+                q.words.clear();
+                rt.pending = std::move(q);
+            }
         }
         for (auto& sd : rt.sigs) {
             if (sd.forced && sd.ptr && !sd.force_a.empty()) {

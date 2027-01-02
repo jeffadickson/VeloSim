@@ -317,6 +317,62 @@ int main() {
     }
     if (!put("t.wide_rows[7][1]", 0, vpiReleaseFlag)) return 117;
 #endif
+    // Grow both queue buffers, reusing and then overwriting the host
+    // vector each time. A bad deposit between valid writes must not commit.
+    for (int round = 0; round < 2; ++round) {
+        s_vpi_vecval input[3]{};
+        vec.value.vector = input;
+        for (int r = 0; r < 64; ++r) {
+            input[0].aval = 100 * round + r + 1;
+            input[2].aval = 63 - r;
+            vpi_put_value(vpi_handle_by_index(wide, r), &vec, nullptr, vpiInertialDelay);
+            if (vpi_chk_error(nullptr)) return 118;
+        }
+        input[0].aval = input[2].aval = -1;
+        char invalid[] = "x?1";
+        s_vpi_value bad{};
+        bad.format = vpiBinStrVal;
+        bad.value.str = invalid;
+        vpi_put_value(signal("t.wide_rows[3]"), &bad, nullptr, vpiInertialDelay);
+        if (!vpi_chk_error(nullptr) || !put("t.wide_rows[63][72]", 1, vpiInertialDelay)) return 119;
+        VerilatedVpi::doInertialPuts();
+        for (int r = 0; r < 64; ++r) {
+            vpi_get_value(vpi_handle_by_index(wide, r), &vec);
+            if (vpi_chk_error(nullptr) || !vec.value.vector) return 120;
+            auto* result = vec.value.vector;
+            if (result[0].aval != 100 * round + r + 1 || result[1].aval ||
+                result[2].aval != (r == 63 ? 256 : 63 - r) ||
+                result[0].bval || result[1].bval || result[2].bval) return 121;
+        }
+    }
+    // Synthetic flat registrations let a commit hook queue a new write.
+    // The second flush must own that write even after the first returns.
+    auto& rt = vsim_rt::Runtime::instance();
+    uint8_t trigger = 0;
+    double real_value = 0;
+    std::string text;
+    rt.add_sig(0, "trigger", &trigger, 8, 0, false);
+    rt.add_sig(0, "real_value", &real_value, 64, 0, false);
+    rt.sigs.back().kind = 1;
+    rt.add_sig(0, "message", nullptr, 8, 0, false);
+    rt.sigs.back().kind = 2;
+    rt.sigs.back().str_ptr = &text;
+    rt.net_forces[&trigger].apply = [&](int, int64_t, uint32_t) {
+        s_vpi_value next{};
+        next.format = vpiRealVal;
+        next.value.real = 3.25;
+        vpi_put_value(signal("t.real_value"), &next, nullptr, vpiInertialDelay);
+        char message[] = "queued from a commit hook";
+        next.format = vpiStringVal;
+        next.value.str = message;
+        vpi_put_value(signal("t.message"), &next, nullptr, vpiInertialDelay);
+        message[0] = 'X';
+    };
+    if (!put("t.trigger", 42, vpiInertialDelay) || !put("t.matrix", 37, vpiInertialDelay)) return 122;
+    VerilatedVpi::doInertialPuts();
+    if (trigger != 42 || get("t.matrix") != 37 || real_value != 0 || !text.empty()) return 123;
+    VerilatedVpi::doInertialPuts();
+    if (real_value != 3.25 || text != "queued from a commit hook") return 124;
     model.final();
     std::puts("FLAT_OK");
 }
