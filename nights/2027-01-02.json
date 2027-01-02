@@ -1145,6 +1145,118 @@
      "3165: void _settle_after(const uint64_t _moved) {": 1.4,
      "3070: s210_new_sboxw = static_cast<uint32_t>((static_cast<uint64_t>(s210_new_sboxw) & 0xffffff00ULL) | ((static_cast<uint64_t>((vsim_rt::wide_const<2048, 0xe169146355210c7dULL, 0x172b047eba77d626ULL, 0xc8ebbb3c83539961ULL, 0xa0e03b4dae2af5b0ULL, ": 1.2
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.07,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.01,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 255,
+    "only_velosim": 3,
+    "only_verilator": 2,
+    "bytes": 4787781
+   }
+  },
+  "SHA256": {
+   "program": "hashes blocks",
+   "started": "00:20",
+   "build": {
+    "velosim": {
+     "elaborate": 0.0,
+     "generate": 0.0,
+     "compile": 1.3
+    },
+    "verilator": {
+     "verilate": 0.1,
+     "compile": 8.1
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 20404
+   },
+   "speed": {
+    "velosim": {
+     "rate": 12121350.245195841,
+     "slowest": 12033377.362566665,
+     "fastest": 12236249.264263386,
+     "cycles": 55590088,
+     "seconds": 4.586,
+     "start": 0.001,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 4781667.031774715,
+     "slowest": 4749218.0434483895,
+     "fastest": 4796527.029610553,
+     "cycles": 21325599,
+     "seconds": 4.46,
+     "start": 0.001,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.19,
+    "windows_before": 18.0,
+    "windows_between": [
+     39.0,
+     31.0,
+     23.0,
+     24.0
+    ],
+    "others": 0.04,
+    "windows_after": 31.0
+   },
+   "hot": {
+    "samples": 1440,
+    "functions": {
+     "eval_p0": 31.7,
+     "_settle_plain0": 22.2,
+     "commit0": 19.5,
+     "_settle_after": 6.9,
+     "int exercise<Vt>": 4.7,
+     "_osc_tick": 3.5,
+     "seq1": 3.4,
+     "_choose_version": 2.8,
+     "vsim_rt::SettleTimer::step": 2.4,
+     "seq5": 1.0
+    },
+    "lines": {
+     "2381: vsim_rt::copy_registers<NbaRegs0>(R0, N0);": 14.0,
+     "2178: _choose_version();": 4.0,
+     "2400: if (!(_vsTrig0 || _vsTrig1 || _vsTrig2 || _vsTrig3)) break;": 2.7,
+     "82: bool empty() const { return first >= end; }": 2.2,
+     "2188: }": 2.1,
+     "2426: }": 1.7,
+     "2393: const bool _vsTrig0 = _wait_pc0 == 0ULL && ((!_vsClock0 && _wait_last0));": 1.7,
+     "2395: const bool _vsTrig1 = (_vsClock0 && !prev_e0_0);": 1.6,
+     "2391: const uint8_t _vsClock0 = static_cast<uint8_t>(static_cast<uint64_t>(s0_clk) & 1u);": 1.5,
+     "2424: _settle();": 1.4
+    }
    }
   }
  },

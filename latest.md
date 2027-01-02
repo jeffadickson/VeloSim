@@ -13,7 +13,8 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | RV32I | Fibonacci loop | 4.48M | 7.45M | 1.67x faster (uncertain) | +2% | skipped | same |
 | FFT-stream | 1024 points, 1 sample per clock | 3.56M | 5.94M | 1.67x faster (uncertain) | +1% | skipped | same |
 | FIR-bank | 32 taps, 16 channels | 2.78M | 5.66M | 2.04x faster (uncertain) | +3% | skipped | same |
-| AES | encrypts and decrypts blocks | 2.98M | 6.32M | 2.12x faster (uncertain) | +1% | skipped | not compared |
+| AES | encrypts and decrypts blocks | 2.98M | 6.32M | 2.12x faster (uncertain) | +1% | skipped | same |
+| SHA256 | hashes blocks | 4.78M | 12.12M | 2.53x faster (uncertain) | +1% | skipped | not compared |
 | FIR-direct | 64 taps, 1 channel | 4.01M | 18.94M | 4.72x faster (uncertain) | +4% | skipped | same |
 
 ## Waveform tools
@@ -27,6 +28,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - Servant (1.6 MB): wavetools same in 0.11 s, WaveForge same in 0.02 s. Values written twice at one time: VeloSim 0, Verilator 0
 - VeeR-EH1 (26.1 MB): wavetools same in 1.10 s, WaveForge same in 0.38 s. Values written twice at one time: VeloSim 0, Verilator 0
 - XuanTie-E902 (59.8 MB): wavetools same in 1.83 s, WaveForge same in 0.59 s. Values written twice at one time: VeloSim 0, Verilator 0
+- AES (4.8 MB): wavetools same in 0.07 s, WaveForge same in 0.01 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -70,6 +72,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 9.4%, line `3410: vsim_rt::copy_registers<NbaRegs0>(R0, N0);`
   - 5.0%, line `3447: if (_vsTrig2) { _seq_group0_0(); }`
   - 2.6%, line `3171: _choose_version();`
+- **SHA256**: `eval_p0` 32% (was 31%), `_settle_plain0` 22% (was 21%), `commit0` 20% (was 19%), `_settle_after` 7% (was 9%), `int exercise<Vt>` 5% (was 6%)
+  - 14.0%, line `2381: vsim_rt::copy_registers<NbaRegs0>(R0, N0);`
+  - 4.0%, line `2178: _choose_version();`
+  - 2.7%, line `2400: if (!(_vsTrig0 || _vsTrig1 || _vsTrig2 || _vsTrig3)) break;`
 
 ## Uncertain timings
 
@@ -83,5 +89,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - VeeR-EH1: Windows was 16% busy before the runs, Windows was 21% busy after the runs, Windows was up to 27% busy between the runs
 - XuanTie-E902: Windows was 33% busy before the runs, Windows was up to 27% busy between the runs
 - AES: Windows was 23% busy before the runs, Windows was 22% busy after the runs, Windows was up to 25% busy between the runs
+- SHA256: Windows was 18% busy before the runs, Windows was 31% busy after the runs, Windows was up to 39% busy between the runs
 
 The run was still going when this was written.
