@@ -26,7 +26,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | PicoRV32 | Dhrystone | 3.70M | 5.46M | 1.47x faster (uncertain) | +1% | skipped | same |
 | VeeR-EH2 | cmark | 51.1K | 77.8K | 1.52x faster (uncertain) | +1% | skipped | same |
 | JPEG | decodes a 256 x 192 picture | 1.83M | 2.78M | 1.52x faster (uncertain) | +2% | skipped | same |
-| XuanTie-C910 | cmark | 4.1K | 6.8K | 1.66x faster (uncertain) | +17% | skipped | not compared |
+| XuanTie-C910 | cmark | 4.1K | 6.8K | 1.66x faster (uncertain) | +17% | skipped | same |
 | RV32I | Fibonacci loop | 4.48M | 7.45M | 1.67x faster (uncertain) | +2% | skipped | same |
 | FFT-stream | 1024 points, 1 sample per clock | 3.56M | 5.94M | 1.67x faster (uncertain) | +1% | skipped | same |
 | Ethernet10G | random packets, two clocks | 1.50M | 2.73M | 1.81x faster (uncertain) | -0% | skipped | same |
@@ -117,6 +117,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - HammerBlade (82.6 MB): wavetools same in 1.42 s, WaveForge same in 0.64 s. Values written twice at one time: VeloSim 0, Verilator 0
 - OpenPiton (24.5 MB): wavetools same in 1.03 s, WaveForge same in 0.44 s. Values written twice at one time: VeloSim 0, Verilator 0
 - OpenTitan (164.6 MB): wavetools same in 10.61 s, WaveForge same in 5.45 s. Values written twice at one time: VeloSim 0, Verilator 0
+- XuanTie-C910 (63.0 MB): wavetools same in 15.92 s, WaveForge same in 5.15 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -298,5 +299,3 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - OpenPiton: Windows was 22% busy before the runs, Windows was 17% busy after the runs, Windows was up to 26% busy between the runs
 - OpenTitan: Windows was 36% busy after the runs, Windows was up to 28% busy between the runs
 - XuanTie-C910: Windows was 18% busy before the runs, Windows was up to 30% busy between the runs, VeloSim's runs went from 5.3K to 7.0K, Verilator's runs went from 3.6K to 4.2K
-
-The run was still going when this was written.
