@@ -2,6 +2,42 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Flat VPI flushes visit only active numeric variable forces
+
+Rebuild hosts and precompiled headers against velosim_verilated.hpp.
+The generator and C# graph are unchanged. Runtime::forced_vars holds
+unique signal IDs sorted by registration order. This preserves the old
+last-writer result for aliases and survives signal table growth.
+Clear it on attach and detach. doInertialPuts restores these variables
+after committing the queue, even on empty flushes. Generated net masks
+and native string storage remain separate. Insertion and release may
+shift entries in proportion to active force count. Dense force churn
+is worth profiling next, as are wide forced variables whose restoration
+still stages temporary storage in v_write_ab.
+
+The old variable path erased a saved force before validating its
+replacement. The new flatnets and flatnets_4state probes both failed
+at exit 132 on 2f9972c9. Decode into temporary planes before changing
+the saved value. Handle release before checking for a null value.
+Real forces now survive ordinary and queued writes. Queue the signal
+ID with real deposits so a later hook cannot see a transient write
+through a force. Test aliases forced in reverse order, replacement,
+release before commit, malformed input, real values and empty flushes.
+
+Linux x86-64 passed all 770 C# probes, three native tests, 89 contracts,
+eight Hunter replays and GCC ASan/UBSan on both flatnets probes.
+All 736 generated headers matched 2f9972c9. A scratch comparison with
+a full scan passed 120,000 randomized operations across 12 model setups.
+Windows and ARM remain untested.
+
+Use tools/SpeedBench/force_flush.cpp and its README instructions.
+Against 2f9972c9, Clang 19 -O3, one thread pinned to CPU 2, medians
+over 40 alternating pairs after the build, with three active forces
+and one queued deposit per flush, 16 variables went from 88.73 to
+80.52 ns. At 65,536 variables the time fell from 287,953 to 80 ns.
+Empty flushes with three forces at that size fell from 273,787 to
+30.93 ns. Registration, force setup and model evaluation are excluded.
+
 ## Reuse storage for queued flat VPI writes
 
 Rebuild the runtime PCH and hosts against velosim_verilated.hpp.
@@ -35,8 +71,7 @@ These are VPI microbenchmarks. A separate two-state build counting
 operator new calls in the loop saw 300,000 calls for 100,000 single
 queued writes before, two on the first small case after, then zero
 at equal capacity. The first batch32 case needed ten growth calls
-versus 218,750 before. Next profile the full signal scan for forced
-variables in doInertialPuts on designs with many unrelated signals.
+versus 218,750 before. See above for the force refresh measurements.
 
 ## Flat VPI packed row and bit writes
 

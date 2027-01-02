@@ -373,6 +373,65 @@ int main() {
     if (trigger != 42 || get("t.matrix") != 37 || real_value != 0 || !text.empty()) return 123;
     VerilatedVpi::doInertialPuts();
     if (real_value != 3.25 || text != "queued from a commit hook") return 124;
+    // Empty flushes restore variable forces after model stores. Aliases
+    // share storage, so restore them in registration order even when the
+    // host forces them in reverse order or replaces an existing force.
+    uint8_t shared = 0, other = 0;
+    rt.add_sig(0, "first", &shared, 8, 0, false);
+    rt.add_sig(0, "other", &other, 8, 0, false);
+    rt.add_sig(0, "last", &shared, 8, 0, false);
+    if (!put("t.last", 73, vpiForceFlag) || !put("t.other", 14, vpiForceFlag) ||
+        !put("t.first", 11, vpiForceFlag) || !put("t.first", 31, vpiForceFlag)) return 125;
+    shared = other = 0;
+    VerilatedVpi::doInertialPuts();
+    if (shared != 73 || other != 14) return 126;
+    // Decide forced status at commit. Release the middle entry before
+    // flushing and leave the first entry forced through its queued write.
+    if (!put("t.first", 42, vpiInertialDelay) || !put("t.other", 51, vpiInertialDelay) ||
+        !put("t.other", 0, vpiReleaseFlag) || !put("t.last", 0, vpiReleaseFlag)) return 127;
+    VerilatedVpi::doInertialPuts();
+    if (shared != 31 || other != 51 || !put("t.first", 0, vpiReleaseFlag)) return 128;
+    shared = 99;
+    VerilatedVpi::doInertialPuts();
+    if (shared != 99 || other != 51) return 129;
+    // Reject a malformed replacement without losing the previous force.
+    if (!put("t.first", 85, vpiForceFlag)) return 130;
+    char malformed[] = "1?0";
+    s_vpi_value rejected{};
+    rejected.format = vpiBinStrVal;
+    rejected.value.str = malformed;
+    vpi_put_value(signal("t.first"), &rejected, nullptr, vpiForceFlag);
+    if (!vpi_chk_error(nullptr) || shared != 85) return 131;
+    shared = 0;
+    VerilatedVpi::doInertialPuts();
+    if (shared != 85) return 132;
+    vpi_put_value(signal("t.first"), nullptr, nullptr, vpiReleaseFlag);
+    if (vpi_chk_error(nullptr) || !put("t.first", 68, vpiNoDelay)) return 133;
+    VerilatedVpi::doInertialPuts();
+    if (shared != 68) return 134;
+    // Real variables follow the same force and release rules as integers.
+    auto put_real = [&](double number, int flag) {
+        s_vpi_value data{};
+        data.format = vpiRealVal;
+        data.value.real = number;
+        vpi_put_value(signal("t.real_value"), &data, nullptr, flag);
+        return !vpi_chk_error(nullptr);
+    };
+    if (!put_real(-9.5, vpiForceFlag) || real_value != -9.5 ||
+        !put_real(8.25, vpiNoDelay) || real_value != -9.5) return 135;
+    // A later commit hook must not see a transient deposit through a force.
+    double during_flush = 0;
+    rt.net_forces[&trigger].apply = [&](int, int64_t, uint32_t) { during_flush = real_value; };
+    if (!put_real(7.125, vpiInertialDelay) || !put("t.trigger", 43, vpiInertialDelay)) return 136;
+    VerilatedVpi::doInertialPuts();
+    if (real_value != -9.5 || during_flush != -9.5) return 137;
+    real_value = 0;
+    VerilatedVpi::doInertialPuts();
+    if (real_value != -9.5) return 138;
+    vpi_put_value(signal("t.real_value"), nullptr, nullptr, vpiReleaseFlag);
+    if (vpi_chk_error(nullptr) || !put_real(1.75, vpiInertialDelay)) return 139;
+    VerilatedVpi::doInertialPuts();
+    if (real_value != 1.75) return 140;
     model.final();
     std::puts("FLAT_OK");
 }
