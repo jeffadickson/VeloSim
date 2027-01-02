@@ -244,3 +244,25 @@ These are VTimedCalls queue costs only. Coroutine execution and RTL are
 absent during replay. Their effects on insertion order remain in the trace.
 The FIFO echo bench completed without using this queue. Keep the current
 queue for these workloads.
+
+## Flat VPI packed-row reads
+
+Build from the VeloSim root. On Linux choose an available CPU for taskset.
+
+```sh
+clang++ -std=c++26 -O3 -pthread -Inative/compiler tools/SpeedBench/packed_rows.cpp -o /tmp/packed_rows
+taskset -c 2 /tmp/packed_rows
+```
+
+Each line gives the state count, row width in bits, row count, nanoseconds
+per vector read, nanoseconds per unchanged callback poll and a checksum.
+The test registers packed word storage directly with the flat runtime.
+Before timing it checks every row against the original bits, checks zero
+padding, and verifies that only a change inside the watched row triggers
+a notification. In four-state mode it changes the unknown plane alone.
+
+The timed loops use a cached handle to the final row and 100,000 calls
+each. For a comparison, compile this same source against each runtime
+with identical flags. Alternate which binary runs first, compare medians
+over repeated runs and verify that checksums agree. These measurements
+exclude handle lookup, model evaluation, compilation and elaboration.

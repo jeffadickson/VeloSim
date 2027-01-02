@@ -2,6 +2,38 @@
 
 For whoever goes on with this work without having seen it. Each commit brings its part up to date. Keep the parts of others that still hold.
 
+## Flat VPI row reads touch only overlapping words
+
+Rebuild hosts and runtime precompiled headers with the new
+native/compiler/velosim_verilated.hpp. The generated model interface,
+C# front end and simulation evaluation path are unchanged.
+Runtime::read_row used to allocate two temporary parent planes for
+parents over 512 bits and copy both before extracting the selected
+interval. It now uses v_read64 for narrow two-state parents and
+read_row_plane for wide storage and both four-state planes. An
+unaligned row uses a carry word only if the requested bits reach
+that word. Always mask padding or a change in the next row can
+cause a false callback. Writes still stage the full parent. Consider
+optimizing those next, preserving other forces and the commit-time
+merge of adjacent queued writes.
+
+See tools/SpeedBench/README.md for packed_rows.cpp. Compare this
+source built against dc540417 and the new header on Linux x86-64.
+Clang 19.1.7 -O3, one thread pinned to CPU 2, nine alternating pairs
+after the build, medians in ns per call, 100,000 calls per sample.
+For 1,024 rows of 73 bits, two-state vector reads went from 708.8
+to 75.8 and unchanged callback polls from 852.2 to 80.8. Four-state
+reads went from 775.4 to 48.5 and polls from 807.1 to 82.3. This
+measures cached VPI access only. Timings vary on shared hardware.
+
+The benchmark checks both planes, padding and callback isolation.
+flatnets and flatnets_4state sweep all 64 alignments using a 4,672-bit
+parent. Both probes and the benchmark passed GCC ASan and UBSan.
+All 770 C# probes, 3 native tests and 89 contract checks passed.
+Recompiled Hunter driver hosts for the eight previous designs with
+seeds 30,36,130,136,230,236,330,336 passed their independent checks
+and matched prior output. Windows and ARM remain untested here.
+
 ## Partial packed selections and chained indexing in flat VPI
 
 Rebuild the compiler, C# UHDM reader, runtime PCH, generated models
@@ -22,9 +54,7 @@ Offset and width identify a contiguous interval. Copy both value planes
 and merge queued deposits at commit time. Both force generators mask
 the interval in one operation, including links to live SV sources.
 The normal eval path is unchanged. Row callbacks compare only the
-selected planes on explicit polling. A row read currently stages the
-parent in Planes. Consider reading just the overlapping words next
-for very large parents, with narrow two-state storage handled separately.
+selected planes on explicit polling. See above for bounded row reads.
 This does not extend unpacked arrays, arbitrary [msb:lsb] part-select
 strings, untracked nets or the separate object VPI implementation.
 
