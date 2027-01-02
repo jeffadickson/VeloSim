@@ -2041,6 +2041,120 @@
      "98582: N0.s4163_last = static_cast<uint16_t>((static_cast<uint64_t>(N0.s4163_last) & ~_t67426) | (((static_cast<uint64_t>((vsim_slice_shr(static_cast<uint64_t>(s4164_grant), static_cast<int64_t>((int64_t{_i67419} * 3))) & 0x7ULL)) >> _t67427) << _": 0.2,
      "96713: N0.s3561_last = static_cast<uint16_t>((static_cast<uint64_t>(N0.s3561_last) & ~_t64843) | (((static_cast<uint64_t>((vsim_slice_shr(static_cast<uint64_t>(s3562_grant), static_cast<int64_t>((int64_t{_i64836} * 3))) & 0x7ULL)) >> _t64844) << _": 0.2
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 1.78,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.76,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 6469,
+    "only_velosim": 651,
+    "only_verilator": 0,
+    "bytes": 170242517
+   }
+  },
+  "AXI-Crossbar": {
+   "program": "random bursts, 8 masters, 8 memories",
+   "started": "00:31",
+   "build": {
+    "velosim": {
+     "elaborate": 1.1,
+     "generate": 5.2,
+     "compile": 8.9
+    },
+    "verilator": {
+     "verilate": 2.1,
+     "compile": 14.3
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    376
+   ],
+   "check": {
+    "cycles": 7428
+   },
+   "speed": {
+    "velosim": {
+     "rate": 256108.22661532235,
+     "slowest": 251994.58398676847,
+     "fastest": 258750.6324565713,
+     "cycles": 1058598,
+     "seconds": 4.133,
+     "start": 0.002,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 282185.31777425116,
+     "slowest": 274881.48614305485,
+     "fastest": 286686.73187396995,
+     "cycles": 1240939,
+     "seconds": 4.398,
+     "start": 0.002,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.39,
+    "windows_before": 36.0,
+    "windows_between": [
+     15.0,
+     18.0,
+     27.0,
+     30.0
+    ],
+    "others": 0.03,
+    "windows_after": 21.0
+   },
+   "hot": {
+    "samples": 1038,
+    "functions": {
+     "eval_p0": 10.9,
+     "mark_readers<unsigned short, 2496UL, 761UL, 1172UL>": 5.7,
+     "_settle_part27": 5.0,
+     "_settle_part20": 3.5,
+     "_settle_after": 3.3,
+     "void vsim_rt::commit_groups<false, Vt::NbaRegs0, 81ul, 761ul, 1172ul>": 2.4,
+     "_settle_part29": 2.1,
+     "library (library)": 2.1,
+     "_settle_part26": 2.0,
+     "_settle_part16": 1.9
+    },
+    "lines": {
+     "79929: bool _launched = _coro_nba_pending; // By a process that suspends": 1.1,
+     "9849: _settle();": 0.6,
+     "80445: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x400ULL)) != 0)) { try { seq742(); } catch (const ModelExit&) { if (_finished) throw; } }": 0.5,
+     "10081: _coro_sched.call_after(_coro_now(), 5ULL, [](void* m) { static_cast<_Self*>(m)->_clock_0(); }, this, _clock_0_touches);": 0.4,
+     "80441: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x40ULL)) != 0)) { try { seq736(); } catch (const ModelExit&) { if (_finished) throw; } }": 0.3,
+     "73676: if (_run[15]) _settle_part15();": 0.3,
+     "73683: if (_run[22]) _settle_part22();": 0.3,
+     "73642: _run[5] &= 0x3fULL;": 0.3,
+     "80449: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x4000ULL)) != 0)) { try { seq748(); } catch (const ModelExit&) { if (_finished) throw; } }": 0.3,
+     "80439: if ((((_rose0[0] & 0x1ULL) | (_fell0[0] & 0x10ULL)) != 0)) { try { seq733(); } catch (const ModelExit&) { if (_finished) throw; } }": 0.3
+    }
    }
   }
  },
