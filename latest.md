@@ -9,9 +9,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | AXI-Crossbar | random bursts, 8 masters, 8 memories | 282.2K | 256.1K | 1.1x slower (uncertain) | +2% | skipped | same |
 | Servant | cmark | 2.78M | 3.09M | 1.11x faster (uncertain) | +0% | skipped | same |
 | XuanTie-E906 | cmark | 118.2K | 134.5K | 1.14x faster (uncertain) | +2% | skipped | same as Verilator -O0 |
-| XuanTie-C906 | cmark | 54.1K | 64.4K | 1.19x faster (uncertain) | +3% | skipped | not compared |
+| XuanTie-C906 | cmark | 54.1K | 64.4K | 1.19x faster (uncertain) | +3% | skipped | same |
 | CVFPU | random double and single precision operations | 841.4K | 1.05M | 1.25x faster (uncertain) | +2% | skipped | same |
 | Ibex | sorting, CRC, matrices, primes | 2.08M | 2.82M | 1.35x faster (uncertain) | +2% | skipped | same |
+| Vortex | sgemm | 83.7K | 114.2K | 1.36x faster (uncertain) | +4% | skipped | not compared |
 | HummingbirdV2-E203 | cmark | 487.2K | 670.7K | 1.38x faster (uncertain) | +1% | skipped | same as Verilator -O0 |
 | FFT-parallel | 64 points, 1 block per clock | 481.8K | 669.9K | 1.39x faster (uncertain) | -1% | skipped | same |
 | VeeR-EH1 | cmark | 175.0K | 249.8K | 1.43x faster (uncertain) | +3% | skipped | same |
@@ -82,6 +83,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - VeeR-EL2 (62.2 MB): wavetools same in 3.15 s, WaveForge same in 0.76 s. Values written twice at one time: VeloSim 0, Verilator 0
 - VeeR-EH2 (152.3 MB): wavetools same in 6.63 s, WaveForge same in 1.90 s. Values written twice at one time: VeloSim 0, Verilator 0
 - XuanTie-E906 (98.6 MB): wavetools same in 6.28 s, WaveForge same in 2.04 s. Values written twice at one time: VeloSim 0, Verilator 0
+- XuanTie-C906 (17.5 MB): wavetools same in 1.69 s, WaveForge same in 0.58 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -193,6 +195,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.3%, line `268675: }`
   - 0.3%, line `339772: if (!_finishing && _coro_sched.has_timed_at(_now)) { _coro_sched.resume_timed(_now); _coro_settle(); c`
   - 0.3%, line `239448: void _settle_part113() {`
+- **Vortex**: `mark_readers<unsigned short, 12672UL, 1209UL, 1116UL>` 4% (was 4%), `library (library)` 4% (was 3%), `_settle_after` 3% (was 2%), `snap0` 3% (was 3%), `eval_p0` 3% (was 3%)
+  - 1.1%, line `321: w[wi] = (w[wi] & ~(m << off)) | (v << off);`
+  - 1.0%, line `488: template <class T, size_t N> static inline uint64_t vsim_ard(const std::array<T, N>& a, int64_t i, int64_`
+  - 0.6%, line `135584: _run[17] &= 0x7ffULL;`
 
 ## Uncertain timings
 
@@ -223,5 +229,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - VeeR-EH2: Windows was 19% busy before the runs, Windows was 27% busy after the runs, Windows was up to 26% busy between the runs
 - XuanTie-E906: Windows was 36% busy before the runs, Windows was 16% busy after the runs, Windows was up to 31% busy between the runs, Verilator's runs went from 107.5K to 124.8K
 - XuanTie-C906: Windows was 25% busy before the runs, Windows was 16% busy after the runs, Windows was up to 35% busy between the runs
+- Vortex: Windows was 18% busy before the runs, Windows was 30% busy after the runs, Windows was up to 28% busy between the runs
 
 The run was still going when this was written.

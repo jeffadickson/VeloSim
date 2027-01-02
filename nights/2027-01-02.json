@@ -3107,6 +3107,123 @@
      "240070: { const uint64_t _new = -static_cast<uint64_t>((!(_was42026 == s42026_kid_clk)) != 0); _run[115] |= _new & 0x4000000ULL; }": 0.2,
      "302874: if ((static_cast<uint64_t>(!(static_cast<uint64_t>(s38974_ciu_rst_b) != 0)) != 0)) {": 0.2
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 1.69,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.58,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 55109,
+    "only_velosim": 8462,
+    "only_verilator": 3,
+    "bytes": 17507316
+   }
+  },
+  "Vortex": {
+   "program": "sgemm",
+   "started": "01:06",
+   "build": {
+    "velosim": {
+     "elaborate": 2.6,
+     "generate": 27.5,
+     "compile": 22.3
+    },
+    "verilator": {
+     "verilate": 26.0,
+     "compile": 76.7
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    507,
+    507,
+    507,
+    507
+   ],
+   "check": {
+    "cycles": 40897
+   },
+   "speed": {
+    "velosim": {
+     "rate": 114245.95960560326,
+     "slowest": 113021.98583996113,
+     "fastest": 115853.74133750572,
+     "cycles": 460707,
+     "seconds": 4.033,
+     "start": 0.065,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 83739.65891361902,
+     "slowest": 82731.81314114906,
+     "fastest": 84159.86078372784,
+     "cycles": 365037,
+     "seconds": 4.359,
+     "start": 0.002,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 1.84,
+    "windows_before": 18.0,
+    "windows_between": [
+     26.0,
+     14.0,
+     24.0,
+     28.0
+    ],
+    "others": 0.03,
+    "windows_after": 30.0
+   },
+   "hot": {
+    "samples": 1050,
+    "functions": {
+     "mark_readers<unsigned short, 12672UL, 1209UL, 1116UL>": 4.2,
+     "library (library)": 3.8,
+     "_settle_after": 3.3,
+     "snap0": 2.8,
+     "eval_p0": 2.8,
+     "void vsim_rt::commit_groups<false, Vt::NbaRegs0, 76ul, 1209ul, 1116ul>": 2.7,
+     "operator": 2.5,
+     "_settle_part9": 2.4,
+     "to_ullong": 1.7,
+     "_settle_part15": 1.7
+    },
+    "lines": {
+     "321: w[wi] = (w[wi] & ~(m << off)) | (v << off);": 1.1,
+     "488: template <class T, size_t N> static inline uint64_t vsim_ard(const std::array<T, N>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo); return k < N ? static_cast<uint64_t>(a[k]) : 0ULL; }": 1.0,
+     "135584: _run[17] &= 0x7ffULL;": 0.6,
+     "174819: void _seq_group0_18() {": 0.4,
+     "176582: N0.s10101_inp_pipe_valid_q = static_cast<uint16_t>((static_cast<uint64_t>(N0.s10101_inp_pipe_valid_q) & ~_t126584) | (((static_cast<uint64_t>(((static_cast<uint64_t>(s7613_reset_o) != 0) ? 0x0ULL : ((static_cast<uint64_t>(static_cast<uint64": 0.3,
+     "62624: void _settle_part8() {": 0.3,
+     "174752: N0.s9361_inp_pipe_valid_q = static_cast<uint8_t>((static_cast<uint64_t>(N0.s9361_inp_pipe_valid_q) & ~_t121650) | (((static_cast<uint64_t>(((static_cast<uint64_t>(s7613_reset_o) != 0) ? 0x0ULL : ((static_cast<uint64_t>(static_cast<uint64_t>": 0.3,
+     "135557: void _settle_after(const uint64_t _moved) {": 0.3,
+     "165334: N0.s6273_prev_data = vsim_ard_w(a6272_ram, static_cast<int64_t>(static_cast<uint64_t>(R0.s6271_wr_ptr_r)), 0);": 0.3,
+     "183055: N0.s13185_mid_pipe_valid_q = static_cast<uint8_t>((static_cast<uint64_t>(N0.s13185_mid_pipe_valid_q) & ~_t134138) | (((static_cast<uint64_t>(((static_cast<uint64_t>(s7613_reset_o) != 0) ? 0x0ULL : ((static_cast<uint64_t>(static_cast<uint64_": 0.3
+    }
    }
   }
  },
