@@ -2491,6 +2491,128 @@
      "558943: if (((((~static_cast<uint64_t>(s350090_o_reset)) & 0x1ULL) & static_cast<uint64_t>(((vsim_slice_shr(static_cast<uint64_t>(s214825__GEN_2), static_cast<int64_t>(1)) & 0x3ULL) != 0))) != 0)) {": 0.1,
      "1514760: if ((static_cast<uint64_t>(s207724__GEN) != 0)) {": 0.1
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 6.35,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 3.06,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 240009,
+    "only_velosim": 99145,
+    "only_verilator": 0,
+    "bytes": 139638450
+   }
+  },
+  "HummingbirdV2-E203": {
+   "program": "cmark",
+   "started": "00:53",
+   "build": {
+    "velosim": {
+     "elaborate": 1.8,
+     "generate": 9.0,
+     "compile": 12.2
+    },
+    "verilator": {
+     "verilate": 4.4,
+     "compile": 13.2
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    13,
+    13,
+    13,
+    13,
+    8,
+    7,
+    7,
+    7,
+    7
+   ],
+   "check": {
+    "cycles": 5080
+   },
+   "speed": {
+    "velosim": {
+     "rate": 670660.2256151276,
+     "slowest": 641120.972766659,
+     "fastest": 677292.1030025915,
+     "cycles": 2256549,
+     "seconds": 3.365,
+     "start": 0.003,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 487247.59377331036,
+     "slowest": 473751.95913650194,
+     "fastest": 503057.4468286266,
+     "cycles": 1862291,
+     "seconds": 3.822,
+     "start": 0.004,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.32,
+    "windows_before": 20.0,
+    "windows_between": [
+     24.0,
+     29.0,
+     19.0,
+     25.0
+    ],
+    "others": 0.05,
+    "windows_after": 24.0
+   },
+   "hot": {
+    "samples": 826,
+    "functions": {
+     "_settle_part37": 8.2,
+     "_settle_part39": 8.0,
+     "_settle_part38": 7.1,
+     "_settle_part35": 6.9,
+     "_settle_part32": 5.9,
+     "void vsim_rt::commit_groups<false, Vt::NbaRegs0, 136ul, 1200ul, 993ul>": 5.7,
+     "_settle_part40": 5.6,
+     "_dispatch0_0": 5.4,
+     "_settle_after": 5.4,
+     "_settle_part36": 3.6
+    },
+    "lines": {
+     "111087: s5529_read_csr_dat = static_cast<uint32_t>(((((((((((((((((((((((((0x0ULL | ((static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>((static_cast<uint64_t>(s5571_sel_mstatus) & static_cast<uint64_t>(s4486_csr_rd_en))))) * 0xfffffff": 0.7,
+     "13971: _coro_sched.call_after(_coro_now(), 2ULL, [](void* m) { static_cast<_Self*>(m)->_clock_1(); }, this, _clock_1_touches);": 0.7,
+     "121063: if (_marked & 0xff0000000000ULL) _now = (_now & 0xffff00ffffffffffULL) | static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>(static_cast<uint64_t>(s16874_clk_out) & 1u))) << 40 | static_cast<uint64_t>(static_cast<uint8_t>(static": 0.6,
+     "140382: if ((((_rose0[0] & 0x400000000000ULL) | (_fell0[0] & 0x800000000000ULL)) != 0)) {": 0.5,
+     "13697: if (_sva_edge0_ && _ctx->assertions().enabled(1u)) {": 0.5,
+     "121058: if (_marked & 0xffULL) _now = (_now & 0xffffffffffffff00ULL) | static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>(static_cast<uint64_t>(s0_clk) & 1u))) | static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>(static_ca": 0.5,
+     "121059: if (_marked & 0xff00ULL) _now = (_now & 0xffffffffffff00ffULL) | static_cast<uint64_t>(static_cast<uint8_t>(static_cast<uint8_t>(static_cast<uint64_t>(s393_main_rst_n) & 1u))) << 8 | static_cast<uint64_t>(static_cast<uint8_t>(static_cast<ui": 0.5,
+     "140556: _sva_keep(); _sva_tick(); const bool _moved = pin_changed0();": 0.5,
+     "121026: if (!_did_snap) { if (!_coro_nba_pending) snap0(); _did_snap = true; }": 0.5,
+     "140585: if (!_finishing && _coro_sched.has_timed_at(_now)) { _coro_sched.resume_timed(_now); _coro_settle(); continue; }": 0.4
+    }
    }
   }
  },
