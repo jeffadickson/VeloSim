@@ -3313,6 +3313,28 @@ struct Runtime {
     std::set<int32_t> dump_roots; // Scopes named by $dumpvars. Empty means the whole design.
     std::string model_name; // Host-chosen name of the C++ model, or empty.
     std::vector<SigDesc> sigs;
+    // Only numeric variable forces have saved planes to replay. IDs survive
+    // sigs growth. Keep registration order for aliases sharing storage.
+    std::vector<int32_t> forced_vars;
+    void force_variable(int32_t id, const uint64_t* a, const uint64_t* b) {
+        auto& sd = sigs[static_cast<size_t>(id)];
+        const auto n = nwords(sd.width);
+        sd.force_a.assign(a, a + n);
+        sd.force_b.assign(b, b + n);
+        if (!sd.forced) {
+            forced_vars.insert(std::lower_bound(forced_vars.begin(), forced_vars.end(), id), id);
+            sd.forced = true;
+        }
+        v_write_ab(view_of(sd), sd.force_a.data(), sd.force_b.data());
+    }
+    void release_variable(int32_t id) {
+        auto& sd = sigs[static_cast<size_t>(id)];
+        if (!sd.forced) return;
+        const auto it = std::lower_bound(forced_vars.begin(), forced_vars.end(), id);
+        if (it != forced_vars.end() && *it == id) forced_vars.erase(it);
+        sd.forced = false;
+    }
+
     // The model mask owns both SV and VPI forces on tracked nets. Never
     // replay a second host snapshot over a later SV replacement or release.
     // A negative offset denotes the whole net. Key by storage for aliases.
@@ -3494,7 +3516,7 @@ struct Runtime {
         eval_fn = std::move(ev);
         owner = who;
         product = prod ? prod : "VeloSim";
-        selections.clear(); net_forces.clear(); scopes.clear(); sigs.clear(); arrs.clear(); sig_names.clear(); arr_names.clear(); scope_names.clear();
+        forced_vars.clear(); selections.clear(); net_forces.clear(); scopes.clear(); sigs.clear(); arrs.clear(); sig_names.clear(); arr_names.clear(); scope_names.clear();
         // The heap holds raw pointers into dyn, including callbacks registered before any model attached.
         static_cast<void>(timer_heap.try_clear());
         sig_h.clear(); scope_h.clear(); arr_h.clear(); word_h.clear(); canon.clear(); dyn.clear(); cbs.clear(); pending = {}; err.clear();
@@ -3503,7 +3525,7 @@ struct Runtime {
         if (owner != who) return;
         owner = nullptr; ctx = nullptr; eval_fn = nullptr; model_name.clear(); dump_roots.clear(); dyn.clear(); cbs.clear(); pending = {}; static_cast<void>(timer_heap.try_clear());
         sig_h.clear(); scope_h.clear(); arr_h.clear(); word_h.clear(); canon.clear(); sigs.clear(); arrs.clear(); scopes.clear();
-        selections.clear(); net_forces.clear(); sig_names.clear(); arr_names.clear(); scope_names.clear();
+        forced_vars.clear(); selections.clear(); net_forces.clear(); sig_names.clear(); arr_names.clear(); scope_names.clear();
     }
     int32_t add_scope(const char* name, const char* def, int32_t parent, bool is_pkg = false, int32_t timeunit = INT32_MIN, int32_t timeprec = INT32_MIN) {
         ScopeDesc s; s.name = name; s.def = def; s.parent = parent; s.is_pkg = is_pkg;
@@ -6486,6 +6508,11 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
             if (value && value->format != vpiSuppressVal) vpi_get_value(object, value);
             return nullptr;
         }
+        if (h->kind == HK_SIG) {
+            if (sd.is_param) { set_err("cannot write a parameter"); return nullptr; }
+            rt.release_variable(h->a);
+            return nullptr;
+        }
     }
     if (!value) { set_err("null VPI value"); return nullptr; }
     if (h && (h->kind == HK_NET_BIT || h->kind == HK_ROW)) {
@@ -6510,19 +6537,27 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
     if (!h || (h->kind != HK_SIG && h->kind != HK_WORD)) { set_err("signal handle required"); return nullptr; }
     View v = rt.view(h);
     if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].kind == 1 && value->format == vpiRealVal) {
-        if (flags == vpiReleaseFlag) return nullptr;
+        const auto& sd = rt.sigs[static_cast<size_t>(h->a)];
+        if (sd.is_param) { set_err("cannot write a parameter"); return nullptr; }
         uint64_t bits = 0; std::memcpy(&bits, &value->value.real, 8);
         if (flags == vpiInertialDelay) {
-            Runtime::Pend pd; pd.v = v; pd.count = 64; pd.offset = rt.pending.words.size();
+            Runtime::Pend pd; pd.v = v; pd.sig_idx = h->a; pd.count = 64; pd.offset = rt.pending.words.size();
             rt.pending.words.insert(rt.pending.words.end(), {bits, 0});
             rt.pending.writes.push_back(std::move(pd));
             return nullptr;
         }
-        v_write(v, &bits); return nullptr;
+        if (flags == vpiForceFlag) {
+            const uint64_t zero = 0;
+            rt.force_variable(h->a, &bits, &zero);
+        } else if (flags != vpiNoDelay) {
+            set_err("unsupported VPI put flag");
+        } else if (!sd.forced) {
+            v_write(v, &bits);
+        }
+        return nullptr;
     }
     if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].kind == 2 && rt.sigs[static_cast<size_t>(h->a)].str_ptr) {
         SigDesc& sd = rt.sigs[static_cast<size_t>(h->a)];
-        if (flags == vpiReleaseFlag) { sd.forced = false; return nullptr; }
         if (sd.is_param) { set_err("cannot write a parameter"); return nullptr; }
         std::string ns = (value->format == vpiStringVal && value->value.str) ? std::string(value->value.str) : std::string();
         if (flags == vpiInertialDelay) {
@@ -6537,10 +6572,7 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
         return nullptr;
     }
     if (h->kind == HK_SIG && rt.sigs[static_cast<size_t>(h->a)].is_param) { set_err("cannot write a parameter"); return nullptr; }
-    if (flags == vpiReleaseFlag) {
-        if (h->kind == HK_SIG) rt.sigs[static_cast<size_t>(h->a)].forced = false;
-        return nullptr;
-    }
+    if (flags == vpiReleaseFlag) return nullptr;
     if (flags == vpiInertialDelay) {
         Runtime::Pend pd; pd.v = v; pd.count = v.width;
         if (h->kind == HK_SIG) {
@@ -6568,11 +6600,10 @@ inline VS_VPI_EXPORT vpiHandle vpi_put_value(vpiHandle object, p_vpi_value value
                 if (put_value(v, value)) it->second.apply(flags, -1, v.width);
                 return nullptr;
             }
-            sd.force_a.assign(n + 1, 0); sd.force_b.assign(n + 1, 0);
-            View sv; sv.ptr = sd.force_a.data(); sv.b_ptr = sd.force_b.data(); sv.width = v.width; sv.sgn = v.sgn;
-            if (!put_value(sv, value)) return nullptr;
-            sd.forced = true;
-            v_write_ab(v, sd.force_a.data(), sd.force_b.data());
+            // A malformed replacement must leave the previous force intact.
+            Planes data(n);
+            if (!decode_value(v.width, value, data.a, data.b)) return nullptr;
+            rt.force_variable(h->a, data.a, data.b);
             return nullptr;
         }
     }
@@ -8056,11 +8087,10 @@ struct VerilatedVpi {
                 rt.pending = std::move(q);
             }
         }
-        for (auto& sd : rt.sigs) {
-            if (sd.forced && sd.ptr && !sd.force_a.empty()) {
-                View fv{sd.ptr, sd.width, sd.sgn, sd.b_ptr, sd.dirty_w};
-                v_write_ab(fv, sd.force_a.data(), sd.force_b.data());
-            }
+        // Even an empty flush restores variables changed by model evaluation.
+        for (const auto id : rt.forced_vars) {
+            const auto& sd = rt.sigs[static_cast<size_t>(id)];
+            v_write_ab(view_of(sd), sd.force_a.data(), sd.force_b.data());
         }
     }
 private:

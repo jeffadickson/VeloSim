@@ -300,3 +300,26 @@ evaluation are outside the 100,000 timed calls.
 For comparisons use the same benchmark source for both revisions
 and regenerate each model with its own compiler and runtime. Alternate
 the execution order between runs and compare medians on one CPU.
+
+## Flat VPI variable-force flushes
+
+Build from the VeloSim root and choose an available CPU on Linux.
+
+```sh
+clang++ -std=c++26 -O3 -pthread -Inative/compiler tools/SpeedBench/force_flush.cpp -o /tmp/force_flush
+taskset -c 2 /tmp/force_flush
+```
+
+Each line gives the number of registered 32-bit variables, the number of
+active forces, the workload and ns per iteration. The empty case times
+`VerilatedVpi::doInertialPuts()` alone. The queued case includes a single
+`vpiInertialDelay` deposit into an unforced variable before each flush.
+The benchmark registers storage directly with the runtime. It excludes
+model evaluation, registration, handle lookup, force setup and release.
+
+Before each sample the host overwrites the three candidate variables.
+The benchmark checks their restoration, the final deposit and the effect
+of release outside the timed loops. It doubles the iteration count until
+a sample takes at least 10 ms or reaches 2²⁵ iterations. Compare the
+same source and flags on both revisions, alternate which executable
+runs first on one CPU and report the median for each case.
