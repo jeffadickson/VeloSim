@@ -832,6 +832,17 @@ inline void v_write_ab(const View& v, const uint64_t* a, const uint64_t* b) {
     for (uint32_t i = 0; i < n; ++i) { pa[i] = a[i]; pb[i] = b[i]; }
     pa[n - 1] &= tm; pb[n - 1] &= tm;
 }
+// A deposit can only displace forced values in the words it touched.
+// The whole-net path also serves queued writes, whose count is unused.
+template<size_t N>
+inline void restore_forced_words(uint64_t (&dst)[N], const uint64_t* mask, const uint64_t* held,
+                                 int64_t bit, uint32_t count) {
+    const size_t first = bit < 0 ? 0 : static_cast<size_t>(bit / 64);
+    const size_t end = bit < 0 ? N : static_cast<size_t>((bit + count + 63) / 64);
+    for (size_t i = first; i < end; ++i)
+        dst[i] = (dst[i] & ~mask[i]) | (held[i] & mask[i]);
+}
+
 inline View view_of(const SigDesc& s) { View v; v.ptr = s.ptr; v.width = s.width; v.sgn = s.sgn; v.b_ptr = s.b_ptr; v.dirty_w = s.dirty_w; return v; }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -3368,13 +3379,29 @@ struct Runtime {
         };
         return static_cast<uint8_t>(plane(v.ptr) | (v.b_ptr ? plane(v.b_ptr) << 1 : 0));
     }
-    // Copy an arbitrary interval between non-overlapping bit planes.
-    static void copy_interval(uint64_t* dst, uint32_t to, const uint64_t* src, uint32_t from, uint32_t count) {
+    // Merge at commit time so adjacent and overlapping queued deposits
+    // see earlier writes. Input planes are independent of the destination.
+    static void write_interval(const View& v, uint32_t to, const uint64_t* a, const uint64_t* b, uint32_t count) {
+        if (!v.b_ptr && v.width <= 64) {
+            const uint64_t mask = mask64(count) << to;
+            const uint64_t merged = (v_read64(v) & ~mask) | (((a[0] & ~b[0]) << to) & mask);
+            v_write(v, &merged);
+            return;
+        }
+        if (v.dirty_w) ++g_host_writes;
+        auto* dst_a = static_cast<uint64_t*>(v.ptr);
+        auto* dst_b = static_cast<uint64_t*>(v.b_ptr);
+        uint32_t from = 0;
         while (count) {
             const uint32_t n = std::min({count, 64u - to % 64, 64u - from % 64});
             const uint64_t mask = mask64(n) << (to % 64);
-            auto& word = dst[to / 64];
-            word = (word & ~mask) | (((src[from / 64] >> (from % 64)) << (to % 64)) & mask);
+            const auto chunk = [&](const uint64_t* src) {
+                return ((src[from / 64] >> (from % 64)) << (to % 64)) & mask;
+            };
+            const uint64_t av = chunk(a), bv = chunk(b);
+            const auto i = to / 64;
+            dst_a[i] = (dst_a[i] & ~mask) | (dst_b ? av : av & ~bv);
+            if (dst_b) dst_b[i] = (dst_b[i] & ~mask) | bv;
             to += n; from += n; count -= n;
         }
     }
@@ -3423,14 +3450,7 @@ struct Runtime {
     }
     void write_value(const View& v, const uint64_t* a, const uint64_t* b, int64_t bit, int flags, uint32_t count) {
         if (bit < 0) v_write_ab(v, a, b);
-        else {
-            // Merge at commit time, so queued writes to adjacent bits compose.
-            Planes data(nwords(v.width));
-            v_read_ab(v, data.a, data.b);
-            copy_interval(data.a, bit, a, 0, count);
-            copy_interval(data.b, bit, b, 0, count);
-            v_write_ab(v, data.a, data.b);
-        }
+        else write_interval(v, static_cast<uint32_t>(bit), a, b, count);
         if (!net_forces.empty())
             if (auto it = net_forces.find(v.ptr); it != net_forces.end()) it->second.apply(flags, bit, count);
     }

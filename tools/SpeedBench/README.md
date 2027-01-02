@@ -266,3 +266,35 @@ each. For a comparison, compile this same source against each runtime
 with identical flags. Alternate which binary runs first, compare medians
 over repeated runs and verify that checksums agree. These measurements
 exclude handle lookup, model evaluation, compilation and elaboration.
+
+## Packed VPI writes with a live force
+
+Use the same generated model as the native flatnets tests. Set VFE
+to the C# CLI executable and READER to the matching
+velosim_csharp_uhdm executable. Run from the VeloSim root with
+an available CPU in the taskset command.
+
+```sh
+work=$(mktemp -d)
+"$VFE" --no-skip-identical --single-unit --top-module t --uhdm "$work/flat.uhdm" tests/native/csharp_flatnets.sv
+for mode in binary four; do
+    mkdir "$work/$mode"
+    flags=
+    if [ "$mode" = four ]; then flags=--four-state; fi
+    "$READER" "$work/flat.uhdm" "$work/$mode/Vt.h" --public-flat-rw $flags
+    clang++ -std=c++26 -O3 -pthread -I"$work/$mode" -Inative/compiler tools/SpeedBench/packed_writes.cpp -o "$work/$mode/bench"
+    taskset -c 2 "$work/$mode/bench"
+done
+```
+
+Each result gives the selected row, deposit mode and ns per write.
+The benchmark holds the least significant bit at one while depositing
+values with that bit clear. It checks the final value of every selected
+bit. Direct deposits use vpiNoDelay. Each queued deposit includes
+one doInertialPuts flush. Both include vector conversion and the
+generated force hook. Handle lookup, force setup, release and model
+evaluation are outside the 100,000 timed calls.
+
+For comparisons use the same benchmark source for both revisions
+and regenerate each model with its own compiler and runtime. Alternate
+the execution order between runs and compare medians on one CPU.
