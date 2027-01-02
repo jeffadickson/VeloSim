@@ -3224,6 +3224,124 @@
      "165334: N0.s6273_prev_data = vsim_ard_w(a6272_ram, static_cast<int64_t>(static_cast<uint64_t>(R0.s6271_wr_ptr_r)), 0);": 0.3,
      "183055: N0.s13185_mid_pipe_valid_q = static_cast<uint8_t>((static_cast<uint64_t>(N0.s13185_mid_pipe_valid_q) & ~_t134138) | (((static_cast<uint64_t>(((static_cast<uint64_t>(s7613_reset_o) != 0) ? 0x0ULL : ((static_cast<uint64_t>(static_cast<uint64_": 0.3
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.48,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.19,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 14104,
+    "only_velosim": 18107,
+    "only_verilator": 1180,
+    "bytes": 26084131
+   }
+  },
+  "Caliptra": {
+   "program": "sha3",
+   "started": "01:21",
+   "build": {
+    "velosim": {
+     "elaborate": 145.9,
+     "generate": 210.4,
+     "compile": 435.4
+    },
+    "verilator": {
+     "verilate": 141.4,
+     "compile": 336.7
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    184,
+    19,
+    19,
+    19,
+    8
+   ],
+   "check": {
+    "cycles": 4870
+   },
+   "speed": {
+    "velosim": {
+     "rate": 1474.7027048829436,
+     "slowest": 1467.2866243988274,
+     "fastest": 1580.959479471376,
+     "cycles": 7093,
+     "seconds": 4.81,
+     "start": 0.028,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 804.2134832727654,
+     "slowest": 798.4965157024587,
+     "fastest": 819.7795376958356,
+     "cycles": 3566,
+     "seconds": 4.434,
+     "start": 0.055,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.58,
+    "windows_before": 20.0,
+    "windows_between": [
+     18.0,
+     17.0,
+     35.0,
+     19.0
+    ],
+    "others": 0.04,
+    "windows_after": 13.0
+   },
+   "hot": {
+    "samples": 1193,
+    "functions": {
+     "_settle_after": 5.7,
+     "vsim_rt::VProcActiveGuard::VProcActiveGuard": 5.4,
+     "_sva_tick": 3.4,
+     "void vsim_rt::commit_groups<true, Vt::NbaRegs0, 3308ul, 9697ul, 7426ul>": 3.1,
+     "seq2730": 1.6,
+     "commit0": 1.6,
+     "_dispatch0_16": 1.4,
+     "_settle_part394": 1.3,
+     "void vsim_rt::mark_changed<true, Vt::NbaRegs0, 9697ul, 7426ul>": 1.3,
+     "_dispatch0_19": 1.3
+    },
+    "lines": {
+     "43: [[gnu::always_inline]] void push_back(T&& w) { word_ |= bit_; std::vector<T>::push_back(std::move(w)); }": 0.8,
+     "1625859: for (int _it = 0; _run[229] | _run[230] | _run[231] | _run[232] | _run[233] | _run[234] | _run[235] | _run[236] | _run[237] | _run[238] | _run[239] | _run[240] | _run[241] | _run[242] | _run[243] | _run[244] | _run[245] | _run[246] | _run[2": 0.8,
+     "355059: _coro_nba_pending = true;": 0.4,
+     "324: w[wi] = (w[wi] & ~(m << off)) | (v << off);": 0.4,
+     "900990: if ((static_cast<uint64_t>((static_cast<uint64_t>(((vsim_slice_shr(static_cast<uint64_t>(s151381_field_combo_6287), static_cast<int64_t>(0)) & 0xffULL) & 0xf8ULL) == 0x80ULL) != 0) && (static_cast<uint64_t>(s151381_field_combo_6286) != 0)) ": 0.3,
+     "923328: if ((static_cast<uint64_t>((static_cast<uint64_t>(((vsim_slice_shr(static_cast<uint64_t>(s151381_field_combo_6287), static_cast<int64_t>(0)) & 0xffULL) & 0xf8ULL) == 0x80ULL) != 0) && (static_cast<uint64_t>(s151381_field_combo_6286) != 0)) ": 0.3,
+     "912159: if ((static_cast<uint64_t>((static_cast<uint64_t>(((vsim_slice_shr(static_cast<uint64_t>(s151381_field_combo_6287), static_cast<int64_t>(0)) & 0xffULL) & 0xf8ULL) == 0x80ULL) != 0) && (static_cast<uint64_t>(s151381_field_combo_6286) != 0)) ": 0.3,
+     "737178: if ((static_cast<uint64_t>((static_cast<uint64_t>(((vsim_slice_shr(static_cast<uint64_t>(s151381_field_combo_6287), static_cast<int64_t>(0)) & 0xffULL) & 0xf8ULL) == 0x80ULL) != 0) && (static_cast<uint64_t>(s151381_field_combo_6286) != 0)) ": 0.3,
+     "701189: if ((static_cast<uint64_t>((static_cast<uint64_t>(((vsim_slice_shr(static_cast<uint64_t>(s151381_field_combo_6287), static_cast<int64_t>(0)) & 0xffULL) & 0xf8ULL) == 0x80ULL) != 0) && (static_cast<uint64_t>(s151381_field_combo_6286) != 0)) ": 0.3,
+     "920846: if ((static_cast<uint64_t>((static_cast<uint64_t>(((vsim_slice_shr(static_cast<uint64_t>(s151381_field_combo_6287), static_cast<int64_t>(0)) & 0xffULL) & 0xf8ULL) == 0x80ULL) != 0) && (static_cast<uint64_t>(s151381_field_combo_6286) != 0)) ": 0.3
+    }
    }
   }
  },
