@@ -14,8 +14,13 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 | FFT-stream | 1024 points, 1 sample per clock | 3.56M | 5.94M | 1.67x faster (uncertain) | +1% | skipped | same |
 | FIR-bank | 32 taps, 16 channels | 2.78M | 5.66M | 2.04x faster (uncertain) | +3% | skipped | same |
 | AES | encrypts and decrypts blocks | 2.98M | 6.32M | 2.12x faster (uncertain) | +1% | skipped | same |
-| SHA256 | hashes blocks | 4.78M | 12.12M | 2.53x faster (uncertain) | +1% | skipped | not compared |
+| ChaCha20 | key stream blocks | 4.48M | 10.82M | 2.41x faster (uncertain) | +1% | skipped | not compared |
+| SHA256 | hashes blocks | 4.78M | 12.12M | 2.53x faster (uncertain) | +1% | skipped | same |
 | FIR-direct | 64 taps, 1 channel | 4.01M | 18.94M | 4.72x faster (uncertain) | +4% | skipped | same |
+
+## Notes
+
+- The results branch could not be read (git ls-remote: fatal: unable to access 'https://github.com/jeffadickson/VeloSim/': Could not resolve host: github.com).
 
 ## Waveform tools
 
@@ -29,6 +34,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - VeeR-EH1 (26.1 MB): wavetools same in 1.10 s, WaveForge same in 0.38 s. Values written twice at one time: VeloSim 0, Verilator 0
 - XuanTie-E902 (59.8 MB): wavetools same in 1.83 s, WaveForge same in 0.59 s. Values written twice at one time: VeloSim 0, Verilator 0
 - AES (4.8 MB): wavetools same in 0.07 s, WaveForge same in 0.01 s. Values written twice at one time: VeloSim 0, Verilator 0
+- SHA256 (7.7 MB): wavetools same in 0.12 s, WaveForge same in 0.02 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -76,6 +82,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 14.0%, line `2381: vsim_rt::copy_registers<NbaRegs0>(R0, N0);`
   - 4.0%, line `2178: _choose_version();`
   - 2.7%, line `2400: if (!(_vsTrig0 || _vsTrig1 || _vsTrig2 || _vsTrig3)) break;`
+- **ChaCha20**: `_settle_plain0` 38% (was 37%), `eval_p0` 35% (was 32%), `_settle_after` 5% (was 10%), `_osc_tick` 4% (was 3%), `int exercise<Vt>` 3% (was 3%)
+  - 13.5%, line `3226: commit0();`
+  - 3.7%, line `3010: _choose_version();`
+  - 2.2%, line `91: if constexpr (Whole && sizeof(next) <= 256) now = next;`
 
 ## Uncertain timings
 
@@ -90,5 +100,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - XuanTie-E902: Windows was 33% busy before the runs, Windows was up to 27% busy between the runs
 - AES: Windows was 23% busy before the runs, Windows was 22% busy after the runs, Windows was up to 25% busy between the runs
 - SHA256: Windows was 18% busy before the runs, Windows was 31% busy after the runs, Windows was up to 39% busy between the runs
+- ChaCha20: Windows was 26% busy before the runs, Windows was 29% busy after the runs, Windows was up to 28% busy between the runs
 
 The run was still going when this was written.
