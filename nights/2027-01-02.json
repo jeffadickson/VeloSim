@@ -3819,6 +3819,123 @@
      "321: w[wi] = (w[wi] & ~(m << off)) | (v << off);": 0.3,
      "90710: s12466_gpr_clobber_vld.set_u64(_t96256, 1, 0x1ULL);": 0.3
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 1.03,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.44,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 40665,
+    "only_velosim": 6660,
+    "only_verilator": 261,
+    "bytes": 24467961
+   }
+  },
+  "OpenTitan": {
+   "program": "cmark",
+   "started": "02:57",
+   "build": {
+    "velosim": {
+     "elaborate": 24.2,
+     "generate": 147.2,
+     "compile": 358.5
+    },
+    "verilator": {
+     "verilate": 69.7,
+     "compile": 126.0
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [
+    163,
+    74,
+    74,
+    74
+   ],
+   "check": {
+    "cycles": 102709
+   },
+   "speed": {
+    "velosim": {
+     "rate": 23315.774741523426,
+     "slowest": 22571.653211737157,
+     "fastest": 23768.13432152864,
+     "cycles": 105704,
+     "seconds": 4.534,
+     "start": 0.901,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 9676.95985532558,
+     "slowest": 9657.69833483897,
+     "fastest": 9914.587808943512,
+     "cycles": 50000,
+     "seconds": 5.167,
+     "start": 0.038,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.46,
+    "windows_before": 7.0,
+    "windows_between": [
+     22.0,
+     28.0,
+     26.0,
+     24.0
+    ],
+    "others": 0.05,
+    "windows_after": 36.0
+   },
+   "hot": {
+    "samples": 1374,
+    "functions": {
+     "library (library)": 9.7,
+     "_settle_part564": 9.2,
+     "_settle_part563": 8.1,
+     "_settle_after": 7.3,
+     "_settle_part567": 4.2,
+     "std::_Hashtable<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const, vsim_rt::DpiScope*>, std::allocator<std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const, vsim_rt::DpiScope*> >, std::__detail::_Select1st, std::equal_to<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >, std::hash<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >, std::__detail::_Mod_range_hashing, std::__detail::_Default_ranged_hash, std::__detail::_Prime_rehash_policy, std::__detail::_Hashtable_traits<true, false, true> >::find": 2.1,
+     "_settle_part578": 2.0,
+     "_settle_part569": 1.9,
+     "_settle_part597": 1.8,
+     "_settle_part271": 1.8
+    },
+    "lines": {
+     "464194: s240694_key_o.set_u64(_t800709, 1, fn554_bivium_generate_key_stream(s240698_state_update));": 0.6,
+     "321: w[wi] = (w[wi] & ~(m << off)) | (v << off);": 0.5,
+     "316: r.w[wi] = (r.w[wi] & ~(m << off)) | (v << off);": 0.4,
+     "282796: if ((static_cast<uint64_t>((vsim_slice_shr(static_cast<uint64_t>(a227263_key_init_we[(int64_t{_i797976})]), static_cast<int64_t>((int64_t{_i797977} * 3))) & 0x7ULL) == 0x3ULL) != 0)) {": 0.4,
+     "1231746: { const uint64_t _new = -static_cast<uint64_t>((!(_was380983 == s316696_tl_d_i_1) | !(_was380984 == s316696_tl_d_i_2) | !(_was380985 == s316696_tl_d_i_16) | !(_was380986 == s316696_tl_d_i_48) | !(_was380987 == s316696_tl_d_i_49) | !(_was380": 0.4,
+     "464195: s240698_state_update = fn548_bivium_update_state(s240698_state_update);": 0.4,
+     "1229868: { const uint64_t _new = -static_cast<uint64_t>((!(_was369954 == s310206_tl_d_i_1) | !(_was369955 == s310206_tl_d_i_2) | !(_was369956 == s310206_tl_d_i_16) | !(_was369957 == s310206_tl_d_i_48) | !(_was369958 == s310206_tl_d_i_49) | !(_was369": 0.4,
+     "1229870: { const uint64_t _new = -static_cast<uint64_t>((!(_was380299 == s316372_tl_d_i_1) | !(_was380300 == s316372_tl_d_i_2) | !(_was380301 == s316372_tl_d_i_16) | !(_was380302 == s316372_tl_d_i_48) | !(_was380303 == s316372_tl_d_i_49) | !(_was380": 0.3,
+     "971127: void _settle_part337() {": 0.3,
+     "1231747: { const uint64_t _new = -static_cast<uint64_t>((!(_was380982 == s316696_tl_d_i_0) | !(_was380991 == s316696_tl_d_i_65) | !(_was381058 == s316732_tl_d_i_0) | !(_was381067 == s316732_tl_d_i_65) | !(_was381134 == s316768_tl_d_i_0) | !(_was3811": 0.3
+    }
    }
   }
  },
