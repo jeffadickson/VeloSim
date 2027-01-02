@@ -5,7 +5,8 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 
 | Design | Program | Verilator | VeloSim | VeloSim is | Since the last night | Unchanged logic | Waveforms |
 |---|---|---|---|---|---|---|---|
-| BlackParrot | cmark | 59.7K | 31.7K | 1.9x slower (uncertain) | +7% | skipped | not compared |
+| HammerBlade | amoadd | 123.5K | 50.7K | 2.4x slower (uncertain) | +9% | skipped | not compared |
+| BlackParrot | cmark | 59.7K | 31.7K | 1.9x slower (uncertain) | +7% | skipped | same |
 | XiangShan | cmark | 4.6K | 3.6K | 1.3x slower (uncertain) | +7% | skipped | same |
 | AXI-Crossbar | random bursts, 8 masters, 8 memories | 282.2K | 256.1K | 1.1x slower (uncertain) | +2% | skipped | same |
 | Servant | cmark | 2.78M | 3.09M | 1.11x faster (uncertain) | +0% | skipped | same |
@@ -43,6 +44,13 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 
 ## Where VeloSim is behind, worst first
 
+- **HammerBlade**, 0.41 of Verilator's speed. Functions: `_settle_after` 9%, `eval_p0` 5%, `_settle_part245` 2%
+  - 0.4%, line `14642: vsim_rt::VCoro _coro_per_4(std::shared_ptr<vsim_rt::VProc> _proc) {`
+  - 0.4%, line `380077: const bool _vsTrig3 = (((_rose & 0x4ULL)) != 0);`
+  - 0.4%, line `363822: for (int _it = 0; _run[244] | _run[245] | _run[246] | _run[247] | _run[248] | _run[249] | _run[250] | _run[251] | _run[252] | _run[253] | _run[254] | _run[255] | _run[256] | _run[257] | _run[258] | _run[259] | _run[260] | _run[261] | _run[2`
+  - 0.4%, line `272688: void _settle_part243() {`
+  - 0.3%, line `374999: if (_force_from13 == 1000000) { fv13 = static_cast<uint64_t>(static_cast<uint64_t>(s12_trace_arg) == 0x1ULL); const auto _new = static_cast<uint8_t>(fv13); if (!(s13_trace_en == _new)) { s13_trace_en = _new; _live_moved = true; } }`
+  - 0.3%, line `381256: return _left;`
 - **BlackParrot**, 0.53 of Verilator's speed. Functions: `eval_p0` 6%, `_settle_after` 4%, `_settle_part396` 2%
   - 0.9%, line `452324: const bool _vsTrig0 = (((_rose & 0x1ULL)) != 0);`
   - 0.5%, line `30259: }`
@@ -101,6 +109,7 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - XuanTie-C906 (17.5 MB): wavetools same in 1.69 s, WaveForge same in 0.58 s. Values written twice at one time: VeloSim 0, Verilator 0
 - Vortex (26.1 MB): wavetools same in 0.48 s, WaveForge same in 0.19 s. Values written twice at one time: VeloSim 0, Verilator 0
 - Caliptra (103.5 MB): wavetools same in 7.04 s, WaveForge same in 2.49 s. Values written twice at one time: VeloSim 0, Verilator 0
+- BlackParrot (85.2 MB): wavetools same in 3.04 s, WaveForge same in 1.40 s. Values written twice at one time: VeloSim 0, Verilator 0
 
 ## VeloSim's hot spots
 
@@ -228,6 +237,10 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
   - 0.9%, line `452324: const bool _vsTrig0 = (((_rose & 0x1ULL)) != 0);`
   - 0.5%, line `30259: }`
   - 0.4%, line `544: else return std::less<K>{}(x, y);`
+- **HammerBlade**: `_settle_after` 9% (was 8%), `eval_p0` 5% (was 4%), `_settle_part245` 2% (was 2%), `commit0` 1% (was 1%), `_settle_part244` 1% (was 1%)
+  - 0.4%, line `14642: vsim_rt::VCoro _coro_per_4(std::shared_ptr<vsim_rt::VProc> _proc) {`
+  - 0.4%, line `380077: const bool _vsTrig3 = (((_rose & 0x4ULL)) != 0);`
+  - 0.4%, line `363822: for (int _it = 0; _run[244] | _run[245] | _run[246] | _run[247] | _run[248] | _run[249] | _run[250] | `
 
 ## Uncertain timings
 
@@ -262,5 +275,6 @@ Two-state models, 1 thread(s), clang++-19 with `-O3 -fvectorize -fslp-vectorize`
 - Caliptra: Windows was 20% busy before the runs, Windows was up to 35% busy between the runs
 - NVDLA: Windows was 35% busy before the runs, Windows was 21% busy after the runs, Windows was up to 47% busy between the runs
 - BlackParrot: Windows was 26% busy after the runs, Windows was up to 26% busy between the runs
+- HammerBlade: Windows was 22% busy before the runs, Windows was 18% busy after the runs, Windows was up to 30% busy between the runs
 
 The run was still going when this was written.

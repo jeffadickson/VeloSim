@@ -11,10 +11,10 @@
   - Functions: `eval_p0` 6%, `_settle_after` 4%, `_settle_part396` 2%
   - 0.9%, line `452324: const bool _vsTrig0 = (((_rose & 0x1ULL)) != 0);`
   - 0.5%, line `30259: }`
-- **HammerBlade** behind Verilator since 2026-12-26, last run 2027-01-01: 0.40 of Verilator's speed
-  - Functions: `_settle_after` 8%, `eval_p0` 4%, `_settle_part245` 2%
-  - 0.6%, line `363822: for (int _it = 0; _run[244] | _run[245] | _run[246] | _run[247] | _run[248] | _run[249] | _run[250] | `
-  - 0.4%, line `31465: ++_sva_pass_count;`
+- **HammerBlade** behind Verilator since 2026-12-26, last run 2027-01-02: 0.41 of Verilator's speed
+  - Functions: `_settle_after` 9%, `eval_p0` 5%, `_settle_part245` 2%
+  - 0.4%, line `14642: vsim_rt::VCoro _coro_per_4(std::shared_ptr<vsim_rt::VProc> _proc) {`
+  - 0.4%, line `380077: const bool _vsTrig3 = (((_rose & 0x4ULL)) != 0);`
 - **XiangShan** behind Verilator since 2026-12-25, last run 2027-01-02: 0.79 of Verilator's speed
   - Functions: `void vsim_rt::commit_groups<true, Vt::NbaRegs0, 1130ul, 67258ul, 23140ul>` 11%, `mark_readers<unsigned int, 195392UL, 67258UL, 23140UL>` 4%, `to_ullong` 3%
   - 0.4%, line `1377452: _now83475_ = vsim_rt::WideJoin<4096>().u64(0, 64, (static_cast<uint64_t>(s79265_data_next_0) | (stati`
