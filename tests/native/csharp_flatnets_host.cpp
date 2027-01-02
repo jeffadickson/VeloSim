@@ -242,6 +242,21 @@ int main() {
         if (vec.value.vector[k].aval != words[k].aval || vec.value.vector[k].bval != words[k].bval) return 101;
     if (get("t.cube[0][3]") != 0xcaca || !put("t.cube[-1]", 0, vpiReleaseFlag) ||
         !poll(false) || get("t.cube[-1][3]") != 0xcaca) return 102;
+    // 73 is coprime to 64. These rows cover every source word alignment,
+    // including a final row ending exactly at the end of storage.
+    const auto wide = signal("t.wide_rows");
+    if (!wide || !put("t.internal_byte", 0xad, vpiNoDelay) || !poll(false)) return 103;
+    for (int r = 0; r < 64; ++r) {
+        const auto slice = vpi_handle_by_index(wide, r);
+        if (!slice || vpi_get(vpiSize, slice) != 73) return 104;
+        vpi_get_value(slice, &vec);
+        if (vpi_chk_error(nullptr) || !vec.value.vector) return 105;
+        for (int k = 0; k < 96; ++k) {
+            const auto data = vec.value.vector[k / 32];
+            const int expected = k < 73 ? (0xad >> ((73 * r + k) % 8)) & 1 : 0;
+            if (data.bval || ((uint32_t(data.aval) >> (k % 32)) & 1) != expected) return 106;
+        }
+    }
     model.final();
     std::puts("FLAT_OK");
 }

@@ -11,4 +11,5 @@ module t;
   wire [-1:0][3:1][0:15] cube = {12{internal_byte}};
   wire [7:0] mirror = matrix;
   wire cube_tap = cube[-1][3][8];
+  wire [63:0][72:0] wide_rows = {584{internal_byte}};
 endmodule

@@ -3378,12 +3378,40 @@ struct Runtime {
             to += n; from += n; count -= n;
         }
     }
+    // Wide two-state storage and each four-state plane contain whole
+    // words. Only fetch a carry word if the selected bits extend into it.
+    static void read_row_plane(uint64_t* dst, const void* base, uint32_t bit, uint32_t width) {
+        const auto* src = static_cast<const char*>(base) + (bit / 64) * sizeof(uint64_t);
+        const uint32_t shift = bit % 64;
+        const uint32_t n = nwords(width);
+        if (!shift) {
+            std::memcpy(dst, src, n * sizeof(uint64_t));
+        } else {
+            uint64_t word;
+            std::memcpy(&word, src, sizeof(word));
+            for (uint32_t i = 0; i < n; ++i) {
+                dst[i] = word >> shift;
+                if (width - 64 * i > 64 - shift) {
+                    src += sizeof(word);
+                    std::memcpy(&word, src, sizeof(word));
+                    dst[i] |= word << (64 - shift);
+                }
+            }
+        }
+        if (width % 64) dst[n - 1] &= mask64(width % 64);
+    }
     void read_row(const H* h, uint64_t* a, uint64_t* b) const {
         const auto v = view_of(sigs[static_cast<size_t>(h->a)]);
-        Planes data(nwords(v.width));
-        v_read_ab(v, data.a, data.b);
-        copy_interval(a, 0, data.a, h->b, h->width);
-        copy_interval(b, 0, data.b, h->b, h->width);
+        const auto bit = static_cast<uint32_t>(h->b);
+        if (!v.b_ptr && v.width <= 64) {
+            // Narrow parents can occupy as little as a byte.
+            a[0] = (v_read64(v) >> bit) & mask64(h->width);
+            b[0] = 0;
+            return;
+        }
+        read_row_plane(a, v.ptr, bit, h->width);
+        if (v.b_ptr) read_row_plane(b, v.b_ptr, bit, h->width);
+        else std::fill_n(b, nwords(h->width), 0);
     }
     void snapshot(H* obj, std::vector<uint64_t>& out) {
         const bool row = obj->kind == HK_ROW;
