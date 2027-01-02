@@ -2379,6 +2379,118 @@
      "1906: N0.s299_drd = static_cast<uint32_t>(((static_cast<uint64_t>((vsim_slice_shr(static_cast<uint64_t>(s1747_data_addr_w_aligned), static_cast<int64_t>(24)) & 0xffULL) == 0x80ULL) != 0) ? vsim_ard(a288_mem, static_cast<int64_t>((vsim_slice_shr(s": 0.5,
      "18009: const bool _vsTrig0 = _wait_pc0 == 0ULL && ((!_vsClock0 && _wait_last0));": 0.5
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 0.2,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 0.06,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 2621,
+    "only_velosim": 133,
+    "only_verilator": 171,
+    "bytes": 13091034
+   }
+  },
+  "XiangShan": {
+   "program": "cmark",
+   "started": "00:44",
+   "build": {
+    "velosim": {
+     "elaborate": 21.3,
+     "generate": 85.9,
+     "compile": 410.6
+    },
+    "verilator": {
+     "verilate": 82.8,
+     "compile": 609.8
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 4804
+   },
+   "speed": {
+    "velosim": {
+     "rate": 3612.243830504272,
+     "slowest": 3074.887028650567,
+     "fastest": 3770.7066470167597,
+     "cycles": 25000,
+     "seconds": 6.921,
+     "start": 0.07,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 4574.504311287333,
+     "slowest": 3910.624400012451,
+     "fastest": 4830.8385272898895,
+     "cycles": 25000,
+     "seconds": 5.465,
+     "start": 0.006,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.93,
+    "windows_before": 23.0,
+    "windows_between": [
+     21.0,
+     22.0,
+     13.0,
+     20.0
+    ],
+    "others": 0.04,
+    "windows_after": 13.0
+   },
+   "hot": {
+    "samples": 1579,
+    "functions": {
+     "void vsim_rt::commit_groups<true, Vt::NbaRegs0, 1130ul, 67258ul, 23140ul>": 11.4,
+     "mark_readers<unsigned int, 195392UL, 67258UL, 23140UL>": 3.5,
+     "to_ullong": 2.6,
+     "_clocked382": 2.4,
+     "_clocked130": 2.3,
+     "list_changes<true, Vt::NbaRegs0>": 2.2,
+     "_clocked823": 1.6,
+     "eval_p0": 1.5,
+     "_clocked317": 1.1,
+     "library (library)": 1.0
+    },
+    "lines": {
+     "1377452: _now83475_ = vsim_rt::WideJoin<4096>().u64(0, 64, (static_cast<uint64_t>(s79265_data_next_0) | (static_cast<uint64_t>(s79266_data_next_1) << 1) | (static_cast<uint64_t>(s79267_data_next_2) << 2) | (static_cast<uint64_t>(s79268_data_next_3) ": 0.4,
+     "1538746: _now275404_ = static_cast<uint8_t>(((static_cast<uint64_t>((static_cast<uint64_t>(s275563__GEN_0) != 0)) != 0) ? (static_cast<uint64_t>(s275561_read_by_0_1) & static_cast<uint64_t>(R0.s274724_r_2_strict)) : ((static_cast<uint64_t>(s275564__": 0.2,
+     "1538518: _now255319_ = static_cast<uint8_t>((static_cast<uint64_t>((static_cast<uint64_t>(_now255466_) != 0)) | (static_cast<uint64_t>((static_cast<uint64_t>(_now255467_) != 0)) << 1) | (static_cast<uint64_t>((static_cast<uint64_t>(_now255468_) != 0": 0.2,
+     "316: r.w[wi] = (r.w[wi] & ~(m << off)) | (v << off);": 0.2,
+     "1642606: if ((static_cast<uint64_t>(static_cast<uint64_t>(s291520__GEN_29) == 0x0ULL) != 0)) {": 0.2,
+     "1478821: _now154707_ = static_cast<uint8_t>((((((((((((static_cast<uint64_t>(s154277__io_grant_0_bits_output) >> 0) & 1ULL) != 0) ? static_cast<uint64_t>(R0.s154781_payload_0_cf_pd_brType) : 0x0ULL) | ((((static_cast<uint64_t>(s154277__io_grant_0_bi": 0.2,
+     "557906: if ((static_cast<uint64_t>(s214463__GEN_4) != 0)) {": 0.2,
+     "509599: void seq2097() {": 0.1,
+     "558943: if (((((~static_cast<uint64_t>(s350090_o_reset)) & 0x1ULL) & static_cast<uint64_t>(((vsim_slice_shr(static_cast<uint64_t>(s214825__GEN_2), static_cast<int64_t>(1)) & 0x3ULL) != 0))) != 0)) {": 0.1,
+     "1514760: if ((static_cast<uint64_t>(s207724__GEN) != 0)) {": 0.1
+    }
    }
   }
  },
