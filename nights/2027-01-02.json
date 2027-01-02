@@ -3342,6 +3342,118 @@
      "701189: if ((static_cast<uint64_t>((static_cast<uint64_t>(((vsim_slice_shr(static_cast<uint64_t>(s151381_field_combo_6287), static_cast<int64_t>(0)) & 0xffULL) & 0xf8ULL) == 0x80ULL) != 0) && (static_cast<uint64_t>(s151381_field_combo_6286) != 0)) ": 0.3,
      "920846: if ((static_cast<uint64_t>((static_cast<uint64_t>(((vsim_slice_shr(static_cast<uint64_t>(s151381_field_combo_6287), static_cast<int64_t>(0)) & 0xffULL) & 0xf8ULL) == 0x80ULL) != 0) && (static_cast<uint64_t>(s151381_field_combo_6286) != 0)) ": 0.3
     }
+   },
+   "waves": {
+    "equal": true,
+    "agree": true,
+    "tools": {
+     "wavetools": {
+      "differences": 0,
+      "seconds": 7.04,
+      "all": true,
+      "verdict": "same",
+      "first": ""
+     },
+     "WaveForge": {
+      "differences": 0,
+      "seconds": 2.49,
+      "all": true,
+      "verdict": "same",
+      "first": "",
+      "duplicates": {
+       "velosim": 0,
+       "verilator": 0
+      }
+     }
+    },
+    "first": "",
+    "cycles": 2000,
+    "signals": 177617,
+    "only_velosim": 33103,
+    "only_verilator": 4010,
+    "bytes": 103468195
+   }
+  },
+  "NVDLA": {
+   "program": "conv",
+   "started": "01:56",
+   "build": {
+    "velosim": {
+     "elaborate": 65.1,
+     "generate": 253.2,
+     "compile": 1071.9
+    },
+    "verilator": {
+     "verilate": 264.5,
+     "compile": 724.2
+    }
+   },
+   "skipping": {
+    "on": true,
+    "reason": ""
+   },
+   "loops": [],
+   "check": {
+    "cycles": 2400
+   },
+   "speed": {
+    "velosim": {
+     "rate": 9291.748898406318,
+     "slowest": 9247.741749054327,
+     "fastest": 9513.49491016837,
+     "cycles": 44228,
+     "seconds": 4.76,
+     "start": 0.403,
+     "too_short": false
+    },
+    "verilator": {
+     "rate": 1262.4801685754528,
+     "slowest": 1255.5794309588987,
+     "fastest": 1337.4364946022254,
+     "cycles": 4539,
+     "seconds": 3.595,
+     "start": 1.29,
+     "too_short": false
+    }
+   },
+   "load": {
+    "before": 2.71,
+    "windows_before": 35.0,
+    "windows_between": [
+     29.0,
+     25.0,
+     47.0,
+     16.0
+    ],
+    "others": 0.05,
+    "windows_after": 21.0
+   },
+   "hot": {
+    "samples": 1284,
+    "functions": {
+     "_settle_after": 14.8,
+     "std::vector<unsigned int, std::allocator<unsigned int> >::_M_fill_assign": 6.8,
+     "list_changes<true, Vt::NbaRegs0>": 5.5,
+     "void vsim_rt::mark_changed<true, Vt::NbaRegs0, 48592ul, 45642ul>": 3.9,
+     "eval_p0": 3.7,
+     "to_ullong": 3.1,
+     "_settle_part419": 2.8,
+     "_settle_part418": 2.6,
+     "_settle_part424": 1.4,
+     "_settle_part420": 1.4
+    },
+    "lines": {
+     "213: uint64_t bit(int64_t i) const { return (i >= 0 && i < static_cast<int64_t>(Bits)) ? ((w[i >> 6] >> (i & 63)) & 1ULL) : 0ULL; }": 1.4,
+     "236: friend Wide operator~(const Wide& a) { Wide r; for (unsigned i = 0; i < Words; ++i) r.w[i] = ~a.w[i]; r.norm(); return r; }": 0.9,
+     "2641046: s334081_r0_dout_tmp.set_u64(_t784427, 1, ((((R0.s334080_collision_ff).bit(vsim_sext(static_cast<uint64_t>(s334078_a), 32)) | ((static_cast<uint64_t>(static_cast<uint64_t>(R0.s334038_ra_lat) == static_cast<uint64_t>(R0.s334035_wa_lat)) & sta": 0.8,
+     "2634174: s33230_r0_dout_tmp.set_u64(_t708362, 1, ((((R0.s33229_collision_ff).bit(vsim_sext(static_cast<uint64_t>(s33227_a), 32)) | ((static_cast<uint64_t>(static_cast<uint64_t>(R0.s33187_ra_lat) == static_cast<uint64_t>(R0.s33184_wa_lat)) & static_c": 0.7,
+     "226: else { for (unsigned i = 0; i < Words; ++i) r.w[i] = a.w[i] & b.w[i]; }": 0.7,
+     "486339: template <class T, size_t N> static inline T vsim_ard_w(const std::array<T, N>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo); return k < N ? a[k] : T{}; }": 0.5,
+     "486337: template <class T, size_t N> static inline uint64_t vsim_ard(const std::array<T, N>& a, int64_t i, int64_t lo) { const uint64_t k = static_cast<uint64_t>(i - lo); return k < N ? static_cast<uint64_t>(a[k]) : 0ULL; }": 0.5,
+     "2640257: s299125_r0_dout_tmp.set_u64(_t759659, 1, ((((R0.s299124_collision_ff).bit(vsim_sext(static_cast<uint64_t>(s299122_a), 32)) | ((static_cast<uint64_t>(static_cast<uint64_t>(R0.s299082_ra_lat) == static_cast<uint64_t>(R0.s299079_wa_lat)) & sta": 0.3,
+     "4404910: if (_run[2033]) _settle_part2033();": 0.2,
+     "4403222: if (_run[345]) _settle_part345();": 0.2
+    }
    }
   }
  },
